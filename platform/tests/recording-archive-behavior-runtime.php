@@ -437,12 +437,15 @@ wp_set_current_user($studentUser);
 unset($otherGuardianGrant);
 
 // WordPress independently authorises deletion before the recorder may unlink the source.
-$deletionRequest = RecordingSignature::sign(array('recording_uid' => $uid, 'content_version' => 1, 'destination_sha256' => $sha), DZN_RECORDING_SERVICE_SECRET, RecordingFeatureFlags::serviceKeyId(), RecordingControlPlane::DELETION_AUDIENCE, time(), 120);
+$deletionRequest = RecordingSignature::sign(array('recording_uid' => $uid, 'content_version' => 1, 'destination_sha256' => $sha, 'delete_archive' => false, 'legal_hold_state' => 'none', 'legal_hold_generation' => 0), DZN_RECORDING_SERVICE_SECRET, RecordingFeatureFlags::serviceKeyId(), RecordingControlPlane::DELETION_AUDIENCE, time(), 120);
 $deletionResponse = RecordingSignature::verify($control->deletionAuthorisation($deletionRequest), DZN_RECORDING_SERVICE_SECRET, RecordingControlPlane::DELETION_RESPONSE_AUDIENCE, time());
-dzn_ra_assert(($deletionResponse['payload']['authorised'] ?? false) === true, 'archived confirmation must authorise deletion');
-$badDeletionRequest = RecordingSignature::sign(array('recording_uid' => $uid, 'content_version' => 1, 'destination_sha256' => hash('sha256', 'other')), DZN_RECORDING_SERVICE_SECRET, RecordingFeatureFlags::serviceKeyId(), RecordingControlPlane::DELETION_AUDIENCE, time(), 120);
+dzn_ra_assert(($deletionResponse['payload']['authorised'] ?? false) === true && ($deletionResponse['payload']['delete_archive'] ?? true) === false && (int) ($deletionResponse['payload']['legal_hold_generation'] ?? -1) === 0, 'archived confirmation must authorise source cleanup with exact scope and hold generation');
+$badDeletionRequest = RecordingSignature::sign(array('recording_uid' => $uid, 'content_version' => 1, 'destination_sha256' => hash('sha256', 'other'), 'delete_archive' => false, 'legal_hold_state' => 'none', 'legal_hold_generation' => 0), DZN_RECORDING_SERVICE_SECRET, RecordingFeatureFlags::serviceKeyId(), RecordingControlPlane::DELETION_AUDIENCE, time(), 120);
 $badDeletionResponse = RecordingSignature::verify($control->deletionAuthorisation($badDeletionRequest), DZN_RECORDING_SERVICE_SECRET, RecordingControlPlane::DELETION_RESPONSE_AUDIENCE, time());
 dzn_ra_assert(($badDeletionResponse['payload']['authorised'] ?? true) === false, 'digest mismatch must refuse deletion authorisation');
+$archiveScopeRequest = RecordingSignature::sign(array('recording_uid' => $uid, 'content_version' => 1, 'destination_sha256' => $sha, 'delete_archive' => true, 'legal_hold_state' => 'none', 'legal_hold_generation' => 0), DZN_RECORDING_SERVICE_SECRET, RecordingFeatureFlags::serviceKeyId(), RecordingControlPlane::DELETION_AUDIENCE, time(), 120);
+$archiveScopeResponse = RecordingSignature::verify($control->deletionAuthorisation($archiveScopeRequest), DZN_RECORDING_SERVICE_SECRET, RecordingControlPlane::DELETION_RESPONSE_AUDIENCE, time());
+dzn_ra_assert(($archiveScopeResponse['payload']['authorised'] ?? true) === false && ($archiveScopeResponse['payload']['reason'] ?? '') === 'archive_deletion_not_required', 'archive destruction must require a withdrawal deletion state');
 
 // Legal hold prevents source deletion until released; every transition has its own evidence and reconcile work.
 $deletionCommandRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}recording_commands WHERE recording_id=%d AND command_type='source_deletion' ORDER BY id DESC LIMIT 1", $first['recording_id']));
@@ -500,6 +503,12 @@ dzn_ra_assert(count($sourceDeletionRows) === 3 && count(array_unique(array_map(s
 $sourceDeletionStates = array_map(static fn($row) => (string) $row->state, $sourceDeletionRows);
 sort($sourceDeletionStates);
 dzn_ra_assert($sourceDeletionStates === array('cancelled', 'cancelled', 'pending'), 'final legal release must leave one effective pending deletion command');
+$staleHoldRequest = RecordingSignature::sign(array('recording_uid' => $uid, 'content_version' => 1, 'destination_sha256' => $sha, 'delete_archive' => false, 'legal_hold_state' => 'none', 'legal_hold_generation' => 0), DZN_RECORDING_SERVICE_SECRET, RecordingFeatureFlags::serviceKeyId(), RecordingControlPlane::DELETION_AUDIENCE, time(), 120);
+$staleHoldResponse = RecordingSignature::verify($control->deletionAuthorisation($staleHoldRequest), DZN_RECORDING_SERVICE_SECRET, RecordingControlPlane::DELETION_RESPONSE_AUDIENCE, time());
+dzn_ra_assert(($staleHoldResponse['payload']['authorised'] ?? true) === false && ($staleHoldResponse['payload']['reason'] ?? '') === 'legal_hold_state_mismatch', 'deletion authorisation must bind the current legal-hold generation');
+$currentHoldRequest = RecordingSignature::sign(array('recording_uid' => $uid, 'content_version' => 1, 'destination_sha256' => $sha, 'delete_archive' => false, 'legal_hold_state' => 'none', 'legal_hold_generation' => (int) $hold4['version']), DZN_RECORDING_SERVICE_SECRET, RecordingFeatureFlags::serviceKeyId(), RecordingControlPlane::DELETION_AUDIENCE, time(), 120);
+$currentHoldResponse = RecordingSignature::verify($control->deletionAuthorisation($currentHoldRequest), DZN_RECORDING_SERVICE_SECRET, RecordingControlPlane::DELETION_RESPONSE_AUDIENCE, time());
+dzn_ra_assert(($currentHoldResponse['payload']['authorised'] ?? false) === true && (int) ($currentHoldResponse['payload']['legal_hold_generation'] ?? -1) === (int) $hold4['version'], 'current legal-hold generation must authorise source cleanup');
 $deleted = dzn_ra_event($control, array('event' => 'source_deleted', 'recording_uid' => $uid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'source-deleted'), 'deleted_source_bytes' => $bytes, 'deleted_source_sha256' => $sha, 'source' => 'recorder'));
 dzn_ra_assert(($deleted['state'] ?? '') === RecordingLifecycle::ARCHIVED_VPS_DELETED, 'verified deletion must enter archived_vps_deleted');
 dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT authoritative_location FROM {$p}recordings WHERE id=%d", $first['recording_id'])) === 'mbox', 'authoritative location must become the Pi archive');
@@ -541,6 +550,20 @@ dzn_ra_assert(($archiveWithdrawReplay['idempotent'] ?? false) === true && (int) 
 $archiveWithdrawArchiveReplay = dzn_ra_event($control, $emergencyArchivePayload);
 dzn_ra_assert(($archiveWithdrawArchiveReplay['idempotent'] ?? false) === true && ($archiveWithdrawArchiveReplay['state'] ?? '') === RecordingLifecycle::DELETION_REQUIRED, 'exact archive callback replay after withdrawal must be idempotent without restarting deletion');
 dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='source_deletion'", $emergencyRecording['recording_id'])) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='withdrawal_disposition'", $emergencyRecording['recording_id'])) === 1, 'post-withdrawal archive replay must not add commands');
+$withdrawalArchiveRequest = RecordingSignature::sign(array('recording_uid' => $emergencyUid, 'content_version' => 1, 'destination_sha256' => $emergencySha, 'delete_archive' => true, 'legal_hold_state' => 'none', 'legal_hold_generation' => (int) $emergencyRelease['version']), DZN_RECORDING_SERVICE_SECRET, RecordingFeatureFlags::serviceKeyId(), RecordingControlPlane::DELETION_AUDIENCE, time(), 120);
+$withdrawalArchiveResponse = RecordingSignature::verify($control->deletionAuthorisation($withdrawalArchiveRequest), DZN_RECORDING_SERVICE_SECRET, RecordingControlPlane::DELETION_RESPONSE_AUDIENCE, time());
+dzn_ra_assert(($withdrawalArchiveResponse['payload']['authorised'] ?? false) === true && ($withdrawalArchiveResponse['payload']['delete_archive'] ?? false) === true, 'withdrawal deletion state must authorise archive destruction scope');
+// Receipt order A: source-only cleanup during deletion_required must not discharge withdrawal or clear archive authority.
+$emergencySourceOnlyPayload = array('event' => 'source_deleted', 'recording_uid' => $emergencyUid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'emergency-source-only-receipt'), 'deleted_source_bytes' => $emergencyBytes, 'deleted_source_sha256' => $emergencySha, 'archive_deleted' => false, 'source' => 'recorder');
+$emergencySourceOnlyReceipt = dzn_ra_event($control, $emergencySourceOnlyPayload);
+dzn_ra_assert(($emergencySourceOnlyReceipt['applied'] ?? false) === true && ($emergencySourceOnlyReceipt['state'] ?? '') === RecordingLifecycle::DELETION_REQUIRED, 'source-only cleanup during withdrawal must remain deletion_required');
+dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}recordings WHERE id=%d", $emergencyRecording['recording_id'])) === RecordingLifecycle::DELETION_REQUIRED && (string) $wpdb->get_var($wpdb->prepare("SELECT vps_deleted_at FROM {$p}recordings WHERE id=%d", $emergencyRecording['recording_id'])) !== '', 'source-only cleanup must record vps deletion evidence without discharging archive withdrawal');
+$emergencySourceOnlyReplay = dzn_ra_event($control, $emergencySourceOnlyPayload);
+dzn_ra_assert(($emergencySourceOnlyReplay['idempotent'] ?? false) === true, 'source-only deletion receipt replay must be idempotent');
+$emergencyArchiveDeletedPayload = array('event' => 'source_deleted', 'recording_uid' => $emergencyUid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'emergency-archive-deleted-receipt'), 'deleted_source_bytes' => $emergencyBytes, 'deleted_source_sha256' => $emergencySha, 'archive_deleted' => true, 'source' => 'recorder');
+$emergencyArchiveDeletedReceipt = dzn_ra_event($control, $emergencyArchiveDeletedPayload);
+dzn_ra_assert(($emergencyArchiveDeletedReceipt['state'] ?? '') === RecordingLifecycle::ARCHIVED_VPS_DELETED, 'later archive deletion receipt must complete withdrawal');
+dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT authoritative_location FROM {$p}recordings WHERE id=%d", $emergencyRecording['recording_id'])) === 'none', 'archive deletion receipt must clear authoritative location');
 
 // Base-format ARCHIVED recovery: legacy projected event digest is recognised only with the exact matching signed receipt.
 $legacyLesson = dzn_ra_lesson($teacher, $student);
@@ -616,6 +639,41 @@ dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}reco
 dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_events WHERE recording_id=%d AND event_type='deletion_queued'", $legacyRow->id)) === 1, 'legacy recovery must apply deletion_queued once');
 $legacyReplay = dzn_ra_event($control, $legacyArchivePayload);
 dzn_ra_assert(($legacyReplay['idempotent'] ?? false) === true && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='source_deletion'", $legacyRow->id)) === 1, 'legacy recovery replay must not duplicate deletion work');
+// Receipt order B: archive deletion first must not be undone by a delayed source-only receipt.
+$legacyWithdraw = $control->withdrawRecording((int) $legacyRow->id, 1, 'legacy_receipt_order');
+dzn_ra_assert(($legacyWithdraw['state'] ?? '') === RecordingLifecycle::DELETION_REQUIRED, 'legacy withdrawal must enter deletion_required');
+$legacyArchiveReceipt = dzn_ra_event($control, array('event' => 'source_deleted', 'recording_uid' => $legacyUid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'legacy-archive-deleted-receipt'), 'deleted_source_bytes' => $legacyBytes, 'deleted_source_sha256' => $legacySha, 'archive_deleted' => true, 'source' => 'recorder'));
+dzn_ra_assert(($legacyArchiveReceipt['state'] ?? '') === RecordingLifecycle::ARCHIVED_VPS_DELETED && (string) $wpdb->get_var($wpdb->prepare("SELECT authoritative_location FROM {$p}recordings WHERE id=%d", $legacyRow->id)) === 'none', 'archive deletion receipt must enter terminal deletion state with no authoritative location');
+$legacyDelayedSource = dzn_ra_event($control, array('event' => 'source_deleted', 'recording_uid' => $legacyUid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'legacy-delayed-source-receipt'), 'deleted_source_bytes' => $legacyBytes, 'deleted_source_sha256' => $legacySha, 'archive_deleted' => false, 'source' => 'recorder'));
+dzn_ra_assert(($legacyDelayedSource['state'] ?? '') === RecordingLifecycle::ARCHIVED_VPS_DELETED && (string) $wpdb->get_var($wpdb->prepare("SELECT authoritative_location FROM {$p}recordings WHERE id=%d", $legacyRow->id)) === 'none', 'delayed source-only receipt must not restore mbox after archive deletion');
+
+// Archive confirmation validates source identity against the locked recording row, not a stale pre-lock view.
+$lockIdentityLesson = dzn_ra_lesson($teacher, $student);
+update_option(RecordingFeatureFlags::STAGING_COHORT_OPTION, array($lockIdentityLesson['lesson_id']), false);
+dzn_ra_health();
+$lockIdentityRequest = $control->requestRecording($lockIdentityLesson['lesson_id'], 'locked-source-identity-0001', 1);
+$lockIdentityRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}recordings WHERE id=%d", $lockIdentityRequest['recording_id']));
+$lockIdentityUid = (string) $lockIdentityRow->uid;
+$lockIdentitySha = hash('sha256', 'locked-identity-media-' . $lockIdentityUid);
+$lockIdentityBytes = 17202;
+$lockIdentityWrongSha = hash('sha256', 'stale-before-lock-' . $lockIdentityUid);
+dzn_ra_event($control, array('event' => 'egress_started', 'recording_uid' => $lockIdentityUid, 'content_version' => 1, 'provider_egress_id' => 'EG_LOCK_IDENTITY', 'idempotency_key' => hash('sha256', 'locked-identity-start'), 'source' => 'recorder'));
+dzn_ra_event($control, array('event' => 'egress_completed', 'recording_uid' => $lockIdentityUid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'locked-identity-complete'), 'source' => 'recorder'));
+dzn_ra_event($control, dzn_ra_media_payload($lockIdentityUid, hash('sha256', 'locked-identity-media'), $lockIdentitySha, $lockIdentityBytes));
+dzn_ra_event($control, array('event' => 'transfer_started', 'recording_uid' => $lockIdentityUid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'locked-identity-transfer-start'), 'source' => 'recorder'));
+dzn_ra_event($control, array('event' => 'transfer_verified', 'recording_uid' => $lockIdentityUid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'locked-identity-transfer-verified'), 'bytes' => $lockIdentityBytes, 'sha256' => $lockIdentitySha, 'source' => 'recorder'));
+$lockIdentityConfirmation = dzn_ra_signed_confirmation($lockIdentityUid, $lockIdentityBytes, $lockIdentityWrongSha, gmdate('Y-m-d H:i:s'));
+$lockIdentityIdempotency = hash('sha256', 'locked-identity-archive-confirmed');
+$lockIdentityPayload = array('event' => 'archive_confirmed', 'recording_uid' => $lockIdentityUid, 'content_version' => 1, 'idempotency_key' => $lockIdentityIdempotency, 'confirmation' => $lockIdentityConfirmation, 'source' => 'recorder');
+$staleRecording = clone $lockIdentityRow;
+$staleRecording->source_bytes = 0;
+$staleRecording->source_sha256 = '';
+$confirmArchiveMethod = (new ReflectionClass($control))->getMethod('confirmArchive');
+$confirmArchiveMethod->setAccessible(true);
+$staleArchiveResult = $confirmArchiveMethod->invoke($control, $staleRecording, $lockIdentityPayload, $lockIdentityIdempotency, RecordingSignature::payloadDigest($lockIdentityPayload), 'recorder');
+dzn_ra_assert(($staleArchiveResult['state'] ?? '') === RecordingLifecycle::QUARANTINED, 'locked source identity mismatch must quarantine instead of archiving from a stale view');
+dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}recordings WHERE id=%d", (int) $lockIdentityRow->id)) === RecordingLifecycle::QUARANTINED, 'locked source identity mismatch must persist quarantine');
+dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_archive_confirmations WHERE recording_id=%d", (int) $lockIdentityRow->id)) === 0 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='source_deletion'", (int) $lockIdentityRow->id)) === 0, 'locked source identity mismatch must not store a receipt or queue deletion');
 
 // Direct withdrawal success, replay and enqueue rollback.
 $directLesson = dzn_ra_lesson($teacher, $student);

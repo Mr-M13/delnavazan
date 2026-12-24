@@ -94,6 +94,11 @@ final class LocalArchiveAdapter implements ArchivePort {
         return ['verified' => true, 'bytes' => $bytes, 'sha256' => $digest, 'receipt' => $this->receipt($path)];
     }
 
+    public function exists(string $objectKey): bool {
+        $path = $this->path($objectKey);
+        return is_file($path) && !is_link($path);
+    }
+
     public function delete(string $objectKey): array {
         $path = $this->path($objectKey);
         $root = realpath($this->root());

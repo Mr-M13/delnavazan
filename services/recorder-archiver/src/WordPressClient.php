@@ -27,14 +27,24 @@ class WordPressClient {
         $this->post('/wp-json/delnavazan-platform/v1/recording-service/health/', $envelope);
     }
 
-    /** Fresh signed authorisation obtained immediately before VPS source deletion. */
-    public function deletionAuthorisation(string $recordingUid, int $contentVersion, string $destinationSha256): array {
-        $payload = ['recording_uid' => $recordingUid, 'content_version' => $contentVersion, 'destination_sha256' => $destinationSha256, 'requested_at' => time()];
+    /** Fresh signed authorisation obtained immediately before source cleanup or archive destruction. */
+    public function deletionAuthorisation(string $recordingUid, int $contentVersion, string $destinationSha256, bool $deleteArchive, int $expectedLegalHoldGeneration, string $expectedLegalHoldState): array {
+        $payload = [
+            'recording_uid' => $recordingUid, 'content_version' => $contentVersion, 'destination_sha256' => $destinationSha256,
+            'delete_archive' => $deleteArchive, 'legal_hold_generation' => $expectedLegalHoldGeneration,
+            'legal_hold_state' => $expectedLegalHoldState, 'requested_at' => time(),
+        ];
         $envelope = Signer::sign($payload, $this->config->requireSecret('wordpress_service_secret'), (string) $this->config->get('wordpress_service_key_id'), 'recording-deletion-authorisation', time(), 120);
         $response = $this->post('/wp-json/delnavazan-platform/v1/recording-service/deletion-authorisation/', $envelope);
         $verified = Signer::verify($response, $this->config->requireSecret('wordpress_service_secret'), 'recording-deletion-authorisation-response', time());
         $payload = $verified['payload'];
         if ((string) ($payload['recording_uid'] ?? '') !== $recordingUid || (int) ($payload['content_version'] ?? 0) !== $contentVersion || !hash_equals($destinationSha256, (string) ($payload['destination_sha256'] ?? ''))) {
+            throw new \RuntimeException('recording_deletion_authorisation_mismatch');
+        }
+        if (($payload['delete_archive'] ?? null) !== $deleteArchive || (int) ($payload['requested_hold_generation'] ?? -1) !== $expectedLegalHoldGeneration) {
+            throw new \RuntimeException('recording_deletion_authorisation_mismatch');
+        }
+        if (($payload['authorised'] ?? false) === true && ((int) ($payload['legal_hold_generation'] ?? -1) !== $expectedLegalHoldGeneration || (string) ($payload['legal_hold_state'] ?? '') !== $expectedLegalHoldState)) {
             throw new \RuntimeException('recording_deletion_authorisation_mismatch');
         }
         return $payload;

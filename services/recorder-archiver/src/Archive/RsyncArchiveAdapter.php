@@ -56,6 +56,11 @@ final class RsyncArchiveAdapter implements ArchivePort {
         return ['verified' => true, 'bytes' => (int) $result['bytes'], 'sha256' => (string) $result['sha256'], 'receipt' => (string) $result['receipt']];
     }
 
+    public function exists(string $objectKey): bool {
+        $probe = $this->helper(['op' => 'probe', 'path' => $objectKey]);
+        return ($probe['exists'] ?? false) === true;
+    }
+
     public function delete(string $objectKey): array {
         $result = $this->helper(['op' => 'delete', 'path' => $objectKey]);
         return ['deleted' => true, 'receipt' => (string) ($result['receipt'] ?? '')];

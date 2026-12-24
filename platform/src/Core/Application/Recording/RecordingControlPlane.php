@@ -425,12 +425,25 @@ final class RecordingControlPlane {
         $recordingUid=(string)($request['recording_uid']??'');
         $contentVersion=(int)($request['content_version']??0);
         $destinationSha=strtolower((string)($request['destination_sha256']??''));
+        $hasScope=array_key_exists('delete_archive',$request)&&is_bool($request['delete_archive']);
+        $deleteArchive=($request['delete_archive']??false)===true;
+        $holdGeneration=-1;
+        if(array_key_exists('legal_hold_generation',$request)){
+            $rawGeneration=$request['legal_hold_generation'];
+            if(is_int($rawGeneration))$holdGeneration=$rawGeneration;
+            elseif(is_string($rawGeneration)&&preg_match('/^[0-9]+$/D',$rawGeneration)===1)$holdGeneration=(int)$rawGeneration;
+        }
+        $expectedHoldState=isset($request['legal_hold_state'])&&is_string($request['legal_hold_state'])?$request['legal_hold_state']:'';
         $recording=$this->recordingByUid($recordingUid);
+        $currentGeneration=$recording?$this->legalHoldGeneration((int)$recording->id):-1;
         $reason='authorised';
         if(!$recording)$reason='recording_not_found';
         elseif((int)$recording->content_version!==$contentVersion)$reason='content_version_mismatch';
         elseif((string)$recording->legal_hold_state==='active')$reason='legal_hold_active';
+        elseif(!$hasScope)$reason='deletion_scope_invalid';
+        elseif($holdGeneration<0||$currentGeneration<0||$holdGeneration!==$currentGeneration||$expectedHoldState!==(string)$recording->legal_hold_state)$reason='legal_hold_state_mismatch';
         elseif(!in_array((string)$recording->lifecycle_state,array(RecordingLifecycle::ARCHIVED,RecordingLifecycle::VPS_DELETION_PENDING,RecordingLifecycle::ARCHIVED_VPS_DELETED,RecordingLifecycle::DELETION_REQUIRED),true))$reason='recording_not_deletable';
+        elseif($deleteArchive&&((string)$recording->lifecycle_state!==RecordingLifecycle::DELETION_REQUIRED||(string)$recording->disposition_state!=='deletion_required'))$reason='archive_deletion_not_required';
         $confirmation=$recording?$this->confirmationFor((int)$recording->id,$contentVersion):null;
         if($reason==='authorised'){
             if(!$confirmation)$reason='archive_confirmation_missing';
@@ -440,12 +453,23 @@ final class RecordingControlPlane {
         $payload=array(
             'authorised'=>$reason==='authorised','reason'=>$reason,'recording_uid'=>$recordingUid,
             'content_version'=>$contentVersion,'destination_sha256'=>$destinationSha,
+            'delete_archive'=>$deleteArchive,'requested_hold_generation'=>$holdGeneration,
             'legal_hold_state'=>$recording?(string)$recording->legal_hold_state:'unknown',
+            'legal_hold_generation'=>$currentGeneration,
             'confirmation_digest'=>$confirmation?(string)$confirmation->destination_sha256:'',
             'issued_at'=>$this->now(),
         );
         $this->appendEvent((int)($recording->id??0),$contentVersion,$reason==='authorised'?'deletion_authorised':'deletion_refused',(string)($recording->lifecycle_state??''),(string)($recording->lifecycle_state??''),$this->eventKey('deletion-auth|'.$recordingUid.'|'.$contentVersion.'|'.$reason.'|'.$destinationSha),array('reason'=>$reason),0,'wordpress',$reason,$this->now());
         return RecordingSignature::sign($payload,RecordingFeatureFlags::serviceSecret(),RecordingFeatureFlags::serviceKeyId(),self::DELETION_RESPONSE_AUDIENCE,$this->now(),120);
+    }
+
+    private function legalHoldGeneration(int $recordingId):int{
+        global $wpdb;
+        $row=$wpdb->get_row($wpdb->prepare("SELECT evidence_json FROM {$wpdb->prefix}dzn_recording_events WHERE recording_id=%d AND event_type IN ('legal_hold_applied','legal_hold_released') ORDER BY id DESC LIMIT 1",$recordingId));
+        if(!$row)return 0;
+        $evidence=json_decode((string)$row->evidence_json,true);
+        if(!is_array($evidence)||!isset($evidence['transition_version']))return -1;
+        return max(0,(int)$evidence['transition_version']);
     }
 
     private function confirmationFor(int $recordingId,int $contentVersion):?object{
@@ -482,13 +506,25 @@ final class RecordingControlPlane {
         if(!hash_equals($expectedSignature,strtolower((string)$confirmation['confirmation_signature'])))throw new \RuntimeException('recording_archive_confirmation_signature_invalid');
         try{$storedConfirmationTime=$this->datetime($confirmation['confirmation_time']);}
         catch(\InvalidArgumentException $error){throw new \RuntimeException('recording_archive_confirmation_failed');}
-        if((int)$recording->source_bytes>0&&(int)$recording->source_bytes!==$sourceBytes)return $this->archiveMismatch((int)$recording->id,$payload,$idempotency,$digest,$source,'source_bytes_mismatch');
-        if((string)$recording->source_sha256!==''&&!hash_equals((string)$recording->source_sha256,$sourceSha))return $this->archiveMismatch((int)$recording->id,$payload,$idempotency,$digest,$source,'source_digest_mismatch');
         if($sourceBytes!==$destinationBytes||!hash_equals($sourceSha,$destinationSha))return $this->archiveMismatch((int)$recording->id,$payload,$idempotency,$digest,$source,'destination_mismatch');
         return $this->transactional(function() use ($recording,$confirmation,$idempotency,$digest,$source,$now,$p,$storedConfirmationTime,$sourceBytes,$destinationBytes,$sourceSha,$destinationSha):array{
             global $wpdb;
             $locked=$this->lockRecording((int)$recording->id);
             if((int)$locked->content_version!==(int)$confirmation['content_version'])throw new \RuntimeException('recording_archive_confirmation_version_mismatch');
+            // Source identity can be populated by a concurrent media_verified callback while this
+            // confirmation waits for the recording lock; validate it only against the locked row.
+            if((int)$locked->source_bytes>0&&(int)$locked->source_bytes!==$sourceBytes){
+                $mismatch=$this->applyTransitionLocked($locked,'archive_mismatch','archive_mismatch',RecordingLifecycle::ARCHIVE_VERIFICATION,$idempotency,$digest,$source,array('reason'=>'source_bytes_mismatch'),0,'source_bytes_mismatch');
+                if($mismatch['error']!==null)return array('result'=>array(),'throw'=>$mismatch['error']);
+                if(($mismatch['result']['applied']??false)===true||($mismatch['result']['idempotent']??false)===true)return $mismatch;
+                return array('result'=>array(),'throw'=>new \RuntimeException('recording_transition_deferred:out_of_order'));
+            }
+            if((string)$locked->source_sha256!==''&&!hash_equals((string)$locked->source_sha256,$sourceSha)){
+                $mismatch=$this->applyTransitionLocked($locked,'archive_mismatch','archive_mismatch',RecordingLifecycle::ARCHIVE_VERIFICATION,$idempotency,$digest,$source,array('reason'=>'source_digest_mismatch'),0,'source_digest_mismatch');
+                if($mismatch['error']!==null)return array('result'=>array(),'throw'=>$mismatch['error']);
+                if(($mismatch['result']['applied']??false)===true||($mismatch['result']['idempotent']??false)===true)return $mismatch;
+                return array('result'=>array(),'throw'=>new \RuntimeException('recording_transition_deferred:out_of_order'));
+            }
             $existing=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}recording_events WHERE idempotency_key=%s LIMIT 1",$idempotency));
             if($existing){
                 $modernMatch=hash_equals((string)$existing->payload_digest,$digest);
@@ -609,14 +645,50 @@ final class RecordingControlPlane {
     }
 
     private function confirmSourceDeletion(object $recording,array $payload,string $idempotency,string $digest,string $source):array{
-        $confirmation=$this->archiveConfirmationCount((int)$recording->id,(int)$recording->content_version);
-        if($confirmation<1)throw new \RuntimeException('recording_archive_confirmation_required');
-        if((string)$recording->legal_hold_state==='active')throw new \RuntimeException('recording_legal_hold_active');
-        $deletedBytes=(int)($payload['deleted_source_bytes']??0);$deletedSha=strtolower((string)($payload['deleted_source_sha256']??''));
-        if($deletedBytes<1||!hash_equals((string)$recording->source_sha256,$deletedSha)||(int)$recording->source_bytes!==$deletedBytes)return $this->applyTransition((int)$recording->id,$payload,'deletion_refused','require_deletion',(string)$recording->lifecycle_state,$idempotency,$digest,$source,array('reason'=>'source_identity_mismatch'),0,'source_identity_mismatch');
-        $expected=in_array((string)$recording->lifecycle_state,array(RecordingLifecycle::VPS_DELETION_PENDING,RecordingLifecycle::DELETION_REQUIRED),true)?(string)$recording->lifecycle_state:RecordingLifecycle::VPS_DELETION_PENDING;
-        $extra=($payload['archive_deleted']??false)===true?array('authoritative_location'=>'none'):array();
-        return $this->applyTransition((int)$recording->id,$payload,'source_deleted','source_deleted',$expected,$idempotency,$digest,$source,$payload,0,'source_deleted',false,$extra);
+        $recordingId=(int)$recording->id;
+        $archiveDeleted=($payload['archive_deleted']??false)===true;
+        $deletedBytes=(int)($payload['deleted_source_bytes']??0);
+        $deletedSha=strtolower((string)($payload['deleted_source_sha256']??''));
+        return $this->transactional(function() use ($recordingId,$payload,$idempotency,$digest,$source,$archiveDeleted,$deletedBytes,$deletedSha):array{
+            global $wpdb;$p=$wpdb->prefix.'dzn_';$now=$this->now();
+            $locked=$this->lockRecording($recordingId);
+            $confirmation=$this->archiveConfirmationCount($recordingId,(int)$locked->content_version);
+            if($confirmation<1)return array('result'=>array(),'throw'=>new \RuntimeException('recording_archive_confirmation_required'));
+            if((string)$locked->legal_hold_state==='active')return array('result'=>array(),'throw'=>new \RuntimeException('recording_legal_hold_active'));
+            if($deletedBytes<1||(string)$locked->source_sha256===''||!hash_equals((string)$locked->source_sha256,$deletedSha)||(int)$locked->source_bytes!==$deletedBytes){
+                $out=$this->applyTransitionLocked($locked,'deletion_refused','require_deletion',(string)$locked->lifecycle_state,$idempotency,$digest,$source,array('reason'=>'source_identity_mismatch'),0,'source_identity_mismatch');
+                if($out['error']!==null)return array('result'=>array(),'throw'=>$out['error']);
+                if(($out['result']['reason']??'')==='out_of_order')return array('result'=>array(),'throw'=>new \RuntimeException('recording_transition_deferred:out_of_order'));
+                return array('result'=>$out['result'],'throw'=>null);
+            }
+            $current=(string)$locked->lifecycle_state;
+            if(!$archiveDeleted&&$current===RecordingLifecycle::DELETION_REQUIRED){
+                // Withdrawal still requires archive destruction: record source cleanup as
+                // durable evidence without discharging deletion_required or restoring mbox.
+                $existing=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}recording_events WHERE idempotency_key=%s LIMIT 1",$idempotency));
+                if($existing){
+                    if(hash_equals((string)$existing->payload_digest,$digest))return array('result'=>array('accepted'=>true,'applied'=>false,'idempotent'=>true,'reason'=>'duplicate_replay','state'=>$current),'throw'=>null);
+                    $conflictKey=$this->eventKey('idempotency-conflict|'.$idempotency.'|'.$digest);
+                    $this->appendEvent($recordingId,(int)$locked->content_version,'idempotency_conflict',$current,$current,$conflictKey,array('expected_digest'=>(string)$existing->payload_digest,'received_digest'=>$digest),0,$source,'idempotency_payload_conflict',$now,$digest);
+                    return array('result'=>array(),'throw'=>new \RuntimeException('recording_idempotency_conflict'));
+                }
+                $updated=$wpdb->update($p.'recordings',array('vps_deleted_at'=>gmdate('Y-m-d H:i:s',$now),'updated_at'=>gmdate('Y-m-d H:i:s',$now),'version'=>(int)$locked->version+1),array('id'=>$recordingId,'version'=>(int)$locked->version));
+                if($updated!==1)return array('result'=>array(),'throw'=>new \RuntimeException('recording_version_conflict'));
+                $this->appendEvent($recordingId,(int)$locked->content_version,'source_deleted',$current,$current,$idempotency,$payload,0,$source,'source_cleanup_pending_archive',$now,$digest);
+                return array('result'=>array('accepted'=>true,'applied'=>true,'idempotent'=>false,'reason'=>'source_cleanup_pending_archive','state'=>$current,'version'=>(int)$locked->version+1),'throw'=>null);
+            }
+            $expectedState=RecordingLifecycle::VPS_DELETION_PENDING;
+            if($archiveDeleted){
+                if(in_array($current,array(RecordingLifecycle::VPS_DELETION_PENDING,RecordingLifecycle::DELETION_REQUIRED,RecordingLifecycle::ARCHIVED_VPS_DELETED),true))$expectedState=$current;
+            }elseif(in_array($current,array(RecordingLifecycle::VPS_DELETION_PENDING,RecordingLifecycle::ARCHIVED_VPS_DELETED),true)){
+                $expectedState=$current;
+            }
+            $extra=$archiveDeleted?array('authoritative_location'=>'none'):array();
+            $out=$this->applyTransitionLocked($locked,'source_deleted','source_deleted',$expectedState,$idempotency,$digest,$source,$payload,0,'source_deleted',false,$extra);
+            if($out['error']!==null)return array('result'=>array(),'throw'=>$out['error']);
+            if(($out['result']['reason']??'')==='out_of_order')return array('result'=>array(),'throw'=>new \RuntimeException('recording_transition_deferred:out_of_order'));
+            return array('result'=>$out['result'],'throw'=>null);
+        });
     }
 
     private function applyTransition(int $recordingId,array $payload,string $eventType,string $event,string $expectedState,string $idempotency,string $digest,string $source,array $evidence,int $actor,string $reason,bool $force=false,array $extraUpdates=array()):array{

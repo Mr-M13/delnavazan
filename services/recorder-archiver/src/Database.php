@@ -10,9 +10,13 @@ final class Database {
     private PDO $pdo;
     private bool $sqlite;
 
-    public function __construct(private Config $config) {
+    public function __construct(private Config $config, ?PDO $pdo = null) {
         $dsn = (string) $config->get('database_dsn');
         $this->sqlite = str_starts_with($dsn, 'sqlite:');
+        if ($pdo !== null) {
+            $this->pdo = $pdo;
+            return;
+        }
         $options = [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
@@ -45,36 +49,82 @@ final class Database {
 
     public function pdo(): PDO { return $this->pdo; }
     public function isSqlite(): bool { return $this->sqlite; }
+    public function forUpdate(): string { return $this->sqlite ? '' : ' FOR UPDATE'; }
 
     public function migrate(): void {
-        foreach ($this->schema() as $statement) {
-            $this->pdo->exec($statement);
-        }
         if ($this->sqlite) {
+            foreach ($this->schema() as $statement) $this->pdo->exec($statement);
             $this->pdo->exec('BEGIN IMMEDIATE');
             try {
-                $columns = $this->pdo->query('PRAGMA table_info(recording_jobs)')->fetchAll(PDO::FETCH_ASSOC);
-                $hasHoldVersion = false;
-                foreach ($columns as $column) if ((string) ($column['name'] ?? '') === 'legal_hold_version') $hasHoldVersion = true;
-                if (!$hasHoldVersion) $this->pdo->exec('ALTER TABLE recording_jobs ADD COLUMN legal_hold_version INTEGER NOT NULL DEFAULT 0');
+                $this->ensureSqliteColumns();
                 $this->pdo->exec('COMMIT');
             } catch (\Throwable $error) {
                 try { $this->pdo->exec('ROLLBACK'); } catch (\Throwable) {}
-                $columns = $this->pdo->query('PRAGMA table_info(recording_jobs)')->fetchAll(PDO::FETCH_ASSOC);
-                foreach ($columns as $column) if ((string) ($column['name'] ?? '') === 'legal_hold_version') return;
+                try {
+                    if ($this->sqliteColumnsPresent()) return;
+                } catch (\Throwable) {}
                 throw $error;
             }
-        } else {
-            $this->pdo->exec('BEGIN');
-            try {
-                $this->pdo->query("SELECT pg_advisory_xact_lock(hashtext('dzn_recorder_schema'))")->fetchAll();
-                $this->pdo->exec('ALTER TABLE recording_jobs ADD COLUMN IF NOT EXISTS legal_hold_version BIGINT NOT NULL DEFAULT 0');
-                $this->pdo->exec('COMMIT');
-            } catch (\Throwable $error) {
-                try { $this->pdo->exec('ROLLBACK'); } catch (\Throwable) {}
-                throw $error;
+            return;
+        }
+        // PostgreSQL DDL is transactional. Hold the advisory lock for schema bootstrap
+        // and every additive column change so concurrent fresh/upgrade starts serialize.
+        $this->pdo->exec('BEGIN');
+        try {
+            $this->pdo->query("SELECT pg_advisory_xact_lock(hashtext('dzn_recorder_schema'))")->fetchAll();
+            foreach ($this->schema() as $statement) $this->pdo->exec($statement);
+            $this->pdo->exec('ALTER TABLE recording_jobs ADD COLUMN IF NOT EXISTS legal_hold_version BIGINT NOT NULL DEFAULT 0');
+            foreach ([
+                'resume_requested BOOLEAN NOT NULL DEFAULT FALSE',
+                "operation_phase TEXT NOT NULL DEFAULT ''",
+                'source_size BIGINT NULL',
+                'source_sha256 TEXT NULL',
+                'archive_object_key TEXT NULL',
+            ] as $column) {
+                $this->pdo->exec('ALTER TABLE deletion_jobs ADD COLUMN IF NOT EXISTS ' . $column);
+            }
+            $this->pdo->exec('COMMIT');
+        } catch (\Throwable $error) {
+            try { $this->pdo->exec('ROLLBACK'); } catch (\Throwable) {}
+            throw $error;
+        }
+    }
+
+    private function ensureSqliteColumns(): void {
+        $required = [
+            'recording_jobs' => ['legal_hold_version' => 'INTEGER NOT NULL DEFAULT 0'],
+            'deletion_jobs' => [
+                'resume_requested' => 'INTEGER NOT NULL DEFAULT 0',
+                'operation_phase' => "TEXT NOT NULL DEFAULT ''",
+                'source_size' => 'INTEGER NULL',
+                'source_sha256' => 'TEXT NULL',
+                'archive_object_key' => 'TEXT NULL',
+            ],
+        ];
+        foreach ($required as $table => $columns) {
+            $present = [];
+            foreach ($this->pdo->query('PRAGMA table_info(' . $table . ')')->fetchAll(PDO::FETCH_ASSOC) as $column) {
+                $present[(string) ($column['name'] ?? '')] = true;
+            }
+            foreach ($columns as $name => $definition) {
+                if (!isset($present[$name])) $this->pdo->exec('ALTER TABLE ' . $table . ' ADD COLUMN ' . $name . ' ' . $definition);
             }
         }
+    }
+
+    private function sqliteColumnsPresent(): bool {
+        $required = [
+            'recording_jobs' => ['legal_hold_version'],
+            'deletion_jobs' => ['resume_requested', 'operation_phase', 'source_size', 'source_sha256', 'archive_object_key'],
+        ];
+        foreach ($required as $table => $names) {
+            $present = [];
+            foreach ($this->pdo->query('PRAGMA table_info(' . $table . ')')->fetchAll(PDO::FETCH_ASSOC) as $column) {
+                $present[(string) ($column['name'] ?? '')] = true;
+            }
+            foreach ($names as $name) if (!isset($present[$name])) return false;
+        }
+        return true;
     }
 
     public function now(): string {
@@ -163,7 +213,7 @@ final class Database {
                 "CREATE INDEX IF NOT EXISTS transfer_jobs_claimable ON transfer_jobs(state, available_at)",
                 "CREATE TABLE IF NOT EXISTS transfer_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, transfer_job_id INTEGER NOT NULL, attempt INTEGER NOT NULL, started_at TEXT NOT NULL, finished_at TEXT NULL, outcome TEXT NULL, bytes_transferred INTEGER NULL, error_class TEXT NULL)",
                 "CREATE TABLE IF NOT EXISTS archive_confirmations (id INTEGER PRIMARY KEY AUTOINCREMENT, recording_uid TEXT NOT NULL, content_version INTEGER NOT NULL, source_bytes INTEGER NOT NULL, destination_bytes INTEGER NOT NULL, source_sha256 TEXT NOT NULL, destination_sha256 TEXT NOT NULL, archive_node_identity TEXT NOT NULL, destination_object_key TEXT NOT NULL, durable_commit_receipt TEXT NOT NULL, confirmation_signature TEXT NOT NULL, confirmation_time TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(recording_uid, content_version))",
-                "CREATE TABLE IF NOT EXISTS deletion_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, recording_uid TEXT NOT NULL, content_version INTEGER NOT NULL, delete_archive INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 8, available_at TEXT NOT NULL, lease_token_digest TEXT NULL, lease_expires_at TEXT NULL, last_error TEXT NULL, source_device TEXT NULL, source_inode TEXT NULL, deletion_receipt TEXT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, UNIQUE(recording_uid, content_version))",
+                "CREATE TABLE IF NOT EXISTS deletion_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, recording_uid TEXT NOT NULL, content_version INTEGER NOT NULL, delete_archive INTEGER NOT NULL DEFAULT 0, resume_requested INTEGER NOT NULL DEFAULT 0, operation_phase TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 8, available_at TEXT NOT NULL, lease_token_digest TEXT NULL, lease_expires_at TEXT NULL, last_error TEXT NULL, source_device TEXT NULL, source_inode TEXT NULL, source_size INTEGER NULL, source_sha256 TEXT NULL, archive_object_key TEXT NULL, deletion_receipt TEXT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, UNIQUE(recording_uid, content_version))",
                 "CREATE INDEX IF NOT EXISTS deletion_jobs_claimable ON deletion_jobs(state, available_at)",
             ];
         }
@@ -180,7 +230,7 @@ final class Database {
             "CREATE INDEX IF NOT EXISTS transfer_jobs_claimable ON transfer_jobs(state, available_at)",
             "CREATE TABLE IF NOT EXISTS transfer_attempts (id BIGSERIAL PRIMARY KEY, transfer_job_id BIGINT NOT NULL, attempt INTEGER NOT NULL, started_at TIMESTAMP NOT NULL, finished_at TIMESTAMP NULL, outcome TEXT NULL, bytes_transferred BIGINT NULL, error_class TEXT NULL)",
             "CREATE TABLE IF NOT EXISTS archive_confirmations (id BIGSERIAL PRIMARY KEY, recording_uid TEXT NOT NULL, content_version INTEGER NOT NULL, source_bytes BIGINT NOT NULL, destination_bytes BIGINT NOT NULL, source_sha256 TEXT NOT NULL, destination_sha256 TEXT NOT NULL, archive_node_identity TEXT NOT NULL, destination_object_key TEXT NOT NULL, durable_commit_receipt TEXT NOT NULL, confirmation_signature TEXT NOT NULL, confirmation_time TIMESTAMP NOT NULL, created_at TIMESTAMP NOT NULL, UNIQUE(recording_uid, content_version))",
-            "CREATE TABLE IF NOT EXISTS deletion_jobs (id BIGSERIAL PRIMARY KEY, recording_uid TEXT NOT NULL, content_version INTEGER NOT NULL, delete_archive BOOLEAN NOT NULL DEFAULT FALSE, state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 8, available_at TIMESTAMP NOT NULL, lease_token_digest TEXT NULL, lease_expires_at TIMESTAMP NULL, last_error TEXT NULL, source_device TEXT NULL, source_inode TEXT NULL, deletion_receipt TEXT NULL, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL, version BIGINT NOT NULL DEFAULT 1, UNIQUE(recording_uid, content_version))",
+            "CREATE TABLE IF NOT EXISTS deletion_jobs (id BIGSERIAL PRIMARY KEY, recording_uid TEXT NOT NULL, content_version INTEGER NOT NULL, delete_archive BOOLEAN NOT NULL DEFAULT FALSE, resume_requested BOOLEAN NOT NULL DEFAULT FALSE, operation_phase TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 8, available_at TIMESTAMP NOT NULL, lease_token_digest TEXT NULL, lease_expires_at TIMESTAMP NULL, last_error TEXT NULL, source_device TEXT NULL, source_inode TEXT NULL, source_size BIGINT NULL, source_sha256 TEXT NULL, archive_object_key TEXT NULL, deletion_receipt TEXT NULL, created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL, version BIGINT NOT NULL DEFAULT 1, UNIQUE(recording_uid, content_version))",
             "CREATE INDEX IF NOT EXISTS deletion_jobs_claimable ON deletion_jobs(state, available_at)",
         ];
     }

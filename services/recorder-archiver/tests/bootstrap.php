@@ -42,6 +42,7 @@ final class TestWordPressClient extends WordPressClient {
     public ?string $failNextCallbackEvent = null;
     public bool $enforceArchiveOrder = false;
     public array $seenCallbackEvents = [];
+    public $beforeDeletionAuthorisation = null;
     public function configured(): bool { return $this->online; }
     public function pull(int $limit): array { return $this->commands; }
     public function callback(array $payload): void {
@@ -61,7 +62,21 @@ final class TestWordPressClient extends WordPressClient {
         if ($event !== '') $this->seenCallbackEvents[] = $event;
     }
     public function health(array $payload): void { if (!$this->online) throw new RuntimeException('wordpress_offline'); $this->health[] = $payload; }
-    public function deletionAuthorisation(string $recordingUid, int $contentVersion, string $destinationSha256): array { return ['authorised' => $this->deletionAuthorised, 'reason' => $this->deletionReason, 'recording_uid' => $recordingUid, 'content_version' => $contentVersion, 'destination_sha256' => $destinationSha256, 'legal_hold_state' => $this->deletionAuthorised ? 'none' : 'active']; }
+    public function deletionAuthorisation(string $recordingUid, int $contentVersion, string $destinationSha256, bool $deleteArchive = false, int $expectedLegalHoldGeneration = 0, string $expectedLegalHoldState = 'none'): array {
+        if (is_callable($this->beforeDeletionAuthorisation)) {
+            $hook = $this->beforeDeletionAuthorisation;
+            $this->beforeDeletionAuthorisation = null;
+            $hook($recordingUid, $contentVersion, $deleteArchive, $expectedLegalHoldGeneration, $expectedLegalHoldState);
+        }
+        return [
+            'authorised' => $this->deletionAuthorised, 'reason' => $this->deletionReason,
+            'recording_uid' => $recordingUid, 'content_version' => $contentVersion,
+            'destination_sha256' => $destinationSha256, 'delete_archive' => $deleteArchive,
+            'legal_hold_state' => $this->deletionAuthorised ? $expectedLegalHoldState : 'active',
+            'legal_hold_generation' => $expectedLegalHoldGeneration,
+            'requested_hold_generation' => $expectedLegalHoldGeneration,
+        ];
+    }
 }
 
 function dzn_config(string $root, array $overrides = []): Config {

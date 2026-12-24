@@ -175,44 +175,101 @@ final class Repository {
     }
 
     public function deletionCreate(string $recordingUid, int $contentVersion, bool $deleteArchive = false, bool $resume = false): array {
-        $existing = $this->db->fetch('SELECT * FROM deletion_jobs WHERE recording_uid=? AND content_version=?', [$recordingUid, $contentVersion]);
-        if ($existing) {
-            $currentArchive = $existing['delete_archive'] === true || $existing['delete_archive'] === 1 || $existing['delete_archive'] === '1' || $existing['delete_archive'] === 't';
-            $state = (string) $existing['state'];
-            // A live lease is never revoked or rewritten by hold release or metadata upgrade.
-            if ($state === 'leased') return (array) $existing;
-            $upgradeArchive = $deleteArchive && !$currentArchive;
-            $targetArchive = $deleteArchive ? true : $currentArchive;
-            $reopen = ($deleteArchive && $state === 'completed')
-                || (($deleteArchive || $resume) && $state === 'failed')
-                || ($resume && in_array($state, ['pending', 'held'], true))
-                || ($upgradeArchive && $state === 'pending');
-            $parkUpgrade = $upgradeArchive && $state === 'held';
-            if ($reopen || $parkUpgrade) {
+        for ($attempt = 0; $attempt < 25; $attempt++) {
+            $existing = $this->db->fetch('SELECT * FROM deletion_jobs WHERE recording_uid=? AND content_version=?', [$recordingUid, $contentVersion]);
+            if (!$existing) {
                 $now = $this->db->now();
-                $fields = [
-                    'delete_archive' => $targetArchive,
-                    'updated_at' => $now, 'version' => (int) $existing['version'] + 1,
-                ];
-                if ($parkUpgrade) {
-                    $fields['state'] = 'held';
-                    $fields['last_error'] = 'recording_legal_hold_active';
-                } else {
+                try {
+                    $id = $this->db->insert('deletion_jobs', [
+                        'recording_uid' => $recordingUid, 'content_version' => $contentVersion, 'state' => 'pending',
+                        'delete_archive' => $deleteArchive, 'resume_requested' => false, 'attempts' => 0,
+                        'max_attempts' => 8, 'available_at' => $now, 'created_at' => $now, 'updated_at' => $now, 'version' => 1,
+                    ]);
+                    return (array) $this->db->fetch('SELECT * FROM deletion_jobs WHERE id=?', [$id]);
+                } catch (\Throwable $error) {
+                    if ($this->db->fetch('SELECT id FROM deletion_jobs WHERE recording_uid=? AND content_version=?', [$recordingUid, $contentVersion])) continue;
+                    throw $error;
+                }
+            }
+            $now = $this->db->now();
+            $state = (string) $existing['state'];
+            $currentArchive = $this->deletionBool($existing['delete_archive'] ?? false);
+            $targetArchive = $deleteArchive ? true : $currentArchive;
+            $currentResume = $this->deletionBool($existing['resume_requested'] ?? false);
+            $targetResume = $resume || $currentResume;
+            if ($state === 'leased') {
+                if ($targetArchive === $currentArchive && $targetResume === $currentResume) return (array) $existing;
+                // Deletion intent is separate from live lease ownership: persist scope or release
+                // intent without changing the lease token, expiry or version.
+                $updated = $this->db->execute(
+                    "UPDATE deletion_jobs SET delete_archive=?,resume_requested=?,updated_at=? WHERE id=? AND version=? AND state='leased' AND lease_token_digest IS NOT NULL",
+                    [$targetArchive, $targetResume, $now, $existing['id'], $existing['version']]
+                );
+                if ($updated === 1) return (array) $this->db->fetch('SELECT * FROM deletion_jobs WHERE id=?', [$existing['id']]);
+                continue;
+            }
+            $fields = [];
+            if ($targetArchive !== $currentArchive) $fields['delete_archive'] = $targetArchive;
+            if ($state === 'pending') {
+                if ($resume) {
+                    $fields['attempts'] = 0;
+                    $fields['available_at'] = $now;
+                    $fields['last_error'] = null;
+                    $fields['resume_requested'] = false;
+                }
+                if (!$fields) return (array) $existing;
+            } elseif ($state === 'held') {
+                if ($resume) {
                     $fields['state'] = 'pending';
                     $fields['attempts'] = 0;
                     $fields['available_at'] = $now;
                     $fields['last_error'] = null;
                     $fields['lease_token_digest'] = null;
                     $fields['lease_expires_at'] = null;
+                    $fields['resume_requested'] = false;
+                } elseif ($targetArchive !== $currentArchive) {
+                    $fields['state'] = 'held';
+                    $fields['last_error'] = 'recording_legal_hold_active';
+                    $fields['resume_requested'] = false;
+                } else {
+                    return (array) $existing;
                 }
-                $this->db->update('deletion_jobs', $fields, ['id' => $existing['id'], 'version' => $existing['version']]);
-                $existing = $this->db->fetch('SELECT * FROM deletion_jobs WHERE id=?', [$existing['id']]);
+            } elseif ($state === 'failed') {
+                if (!$deleteArchive && !$resume) return (array) $existing;
+                $fields['state'] = 'pending';
+                $fields['attempts'] = 0;
+                $fields['available_at'] = $now;
+                $fields['last_error'] = null;
+                $fields['lease_token_digest'] = null;
+                $fields['lease_expires_at'] = null;
+                $fields['resume_requested'] = false;
+            } elseif ($state === 'completed') {
+                if ($deleteArchive && !$currentArchive) {
+                    $fields['state'] = 'pending';
+                    $fields['attempts'] = 0;
+                    $fields['available_at'] = $now;
+                    $fields['last_error'] = null;
+                    $fields['lease_token_digest'] = null;
+                    $fields['lease_expires_at'] = null;
+                    $fields['operation_phase'] = '';
+                    $fields['source_device'] = null;
+                    $fields['source_inode'] = null;
+                    $fields['source_size'] = null;
+                    $fields['source_sha256'] = null;
+                    $fields['archive_object_key'] = null;
+                    $fields['resume_requested'] = false;
+                } else {
+                    return (array) $existing;
+                }
+            } else {
+                return (array) $existing;
             }
-            return (array) $existing;
+            $fields['updated_at'] = $now;
+            $fields['version'] = (int) $existing['version'] + 1;
+            $updated = $this->db->update('deletion_jobs', $fields, ['id' => $existing['id'], 'version' => $existing['version'], 'state' => $state]);
+            if ($updated === 1) return (array) $this->db->fetch('SELECT * FROM deletion_jobs WHERE id=?', [$existing['id']]);
         }
-        $now = $this->db->now();
-        $id = $this->db->insert('deletion_jobs', ['recording_uid' => $recordingUid, 'content_version' => $contentVersion, 'state' => 'pending', 'delete_archive' => $deleteArchive, 'attempts' => 0, 'max_attempts' => 8, 'available_at' => $now, 'created_at' => $now, 'updated_at' => $now, 'version' => 1]);
-        return (array) $this->db->fetch('SELECT * FROM deletion_jobs WHERE id=?', [$id]);
+        throw new \RuntimeException('recording_deletion_intent_conflict');
     }
 
     /** Park pending deletion rows whose recording job is under legal hold outside the claimable set. */
@@ -221,24 +278,82 @@ final class Repository {
         return $this->db->execute("UPDATE deletion_jobs SET state='held', last_error=?, updated_at=?, version=version+1 WHERE state='pending' AND EXISTS (SELECT 1 FROM recording_jobs j WHERE j.recording_uid=deletion_jobs.recording_uid AND j.content_version=deletion_jobs.content_version AND j.legal_hold_state='active')", ['recording_legal_hold_active', $now]);
     }
 
-    /** Return a legally held leased deletion to held without spending an attempt; never overrides a newer lease. */
-    public function deletionPause(int $id, int $version, string $tokenDigest, bool $requireActiveJobHold = true): bool {
-        $now = $this->db->now();
-        $sql = "UPDATE deletion_jobs SET state='held', attempts=CASE WHEN attempts>0 THEN attempts-1 ELSE 0 END, available_at=?, last_error=?, lease_token_digest=NULL, lease_expires_at=NULL, updated_at=?, version=version+1 WHERE id=? AND version=? AND state='leased' AND lease_token_digest=?";
-        $params = [$now, 'recording_legal_hold_active', $now, $id, $version, $tokenDigest];
-        if ($requireActiveJobHold) {
-            $sql .= " AND EXISTS (SELECT 1 FROM recording_jobs j WHERE j.recording_uid=deletion_jobs.recording_uid AND j.content_version=deletion_jobs.content_version AND j.legal_hold_state='active')";
-        }
-        return $this->db->execute($sql, $params) === 1;
+    public function deletionById(int $id): ?array {
+        return $this->db->fetch('SELECT * FROM deletion_jobs WHERE id=?', [$id]);
     }
 
-    /** Complete or retry a deletion only while this worker still holds the exact leased row version. */
+    public function lockDeletionRow(int $id): ?array {
+        return $this->db->fetch('SELECT * FROM deletion_jobs WHERE id=?' . $this->db->forUpdate(), [$id]);
+    }
+
+    public function lockJob(string $recordingUid): ?array {
+        return $this->db->fetch('SELECT * FROM recording_jobs WHERE recording_uid=?' . $this->db->forUpdate(), [$recordingUid]);
+    }
+
+    /** Advance a live deletion operation while keeping the current lease token and expiry. */
+    public function deletionLeaseProgress(int $id, int $version, string $tokenDigest, array $fields): ?array {
+        $now = $this->db->now();
+        $fields['updated_at'] = $now;
+        $fields['version'] = $version + 1;
+        $updated = $this->db->update('deletion_jobs', $fields, ['id' => $id, 'version' => $version, 'state' => 'leased', 'lease_token_digest' => $tokenDigest]);
+        if ($updated !== 1) return null;
+        return $this->deletionById($id);
+    }
+
+    /** Park a WordPress hold refusal unless a durable release intent arrived while the worker was in flight. */
+    public function deletionHoldOutcome(int $id, int $version, string $tokenDigest): string {
+        return $this->db->transaction(function (Database $db) use ($id, $version, $tokenDigest): string {
+            $deletion = $this->lockDeletionRow($id);
+            if (!$deletion) return 'lost';
+            $job = $this->lockJob((string) $deletion['recording_uid']);
+            $now = $db->now();
+            if ((string) $deletion['state'] !== 'leased' || (int) $deletion['version'] !== $version || !hash_equals((string) ($deletion['lease_token_digest'] ?? ''), $tokenDigest) || (string) ($deletion['lease_expires_at'] ?? '') <= $now) return 'lost';
+            $holdActive = $job && (string) $job['legal_hold_state'] === 'active';
+            $resume = !$holdActive && $this->deletionBool($deletion['resume_requested'] ?? false);
+            $fields = [
+                'attempts' => max(0, (int) $deletion['attempts'] - 1),
+                'available_at' => $now, 'lease_token_digest' => null, 'lease_expires_at' => null,
+                'resume_requested' => false, 'updated_at' => $now, 'version' => $version + 1,
+            ];
+            if ($holdActive || !$resume) {
+                $fields['state'] = 'held';
+                $fields['last_error'] = 'recording_legal_hold_active';
+            } else {
+                $fields['state'] = 'pending';
+                $fields['attempts'] = 0;
+                $fields['last_error'] = null;
+            }
+            $updated = $db->update('deletion_jobs', $fields, ['id' => $id, 'version' => $version, 'state' => 'leased', 'lease_token_digest' => $tokenDigest]);
+            if ($updated !== 1) return 'lost';
+            return $fields['state'] === 'pending' ? 'pending' : 'held';
+        });
+    }
+
+    /** Return a legally held leased deletion to held without spending an attempt; never overrides a newer lease. */
+    public function deletionPause(int $id, int $version, string $tokenDigest, bool $requireActiveJobHold = true): bool {
+        return $this->deletionHoldOutcome($id, $version, $tokenDigest) === 'held';
+    }
+
+    /** Requeue a lease after a concurrent intent change without consuming an attempt or losing progress. */
+    public function deletionRequeue(int $id, int $version, string $tokenDigest): bool {
+        $now = $this->db->now();
+        return $this->db->execute(
+            "UPDATE deletion_jobs SET state='pending', attempts=CASE WHEN attempts>0 THEN attempts-1 ELSE 0 END, available_at=?, last_error=NULL, lease_token_digest=NULL, lease_expires_at=NULL, resume_requested=?, updated_at=?, version=version+1 WHERE id=? AND version=? AND state='leased' AND lease_token_digest=?",
+            [$now, false, $now, $id, $version, $tokenDigest]
+        ) === 1;
+    }
+
+    /** Complete, retry or requeue a deletion only while this worker holds the exact leased row version. */
     public function deletionLeaseUpdate(int $id, int $version, string $tokenDigest, array $fields): bool {
         $fields['updated_at'] = $this->db->now();
         $fields['version'] = $version + 1;
         $fields['lease_token_digest'] = null;
         $fields['lease_expires_at'] = null;
         return $this->db->update('deletion_jobs', $fields, ['id' => $id, 'version' => $version, 'state' => 'leased', 'lease_token_digest' => $tokenDigest]) === 1;
+    }
+
+    private function deletionBool(mixed $value): bool {
+        return $value === true || $value === 1 || $value === '1' || $value === 't';
     }
 
     public function deletionClaim(int $limit = 10): array { return $this->claim('deletion_jobs', ['state' => 'pending'], $limit); }

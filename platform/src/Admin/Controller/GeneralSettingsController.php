@@ -35,31 +35,48 @@ final class GeneralSettingsController {
     public static function render(): void {
         if (!current_user_can(self::CAPABILITY)) wp_die('Forbidden', 403);
         $status = [];
-        try { $status = (new DiagnosticsService())->status(); } catch (\Throwable) { $status = []; }
+        $statusAvailable = true;
+        try { $status = (new DiagnosticsService())->status(); }
+        catch (\Throwable) { $status = []; $statusAvailable = false; }
+        $recordedSchemaRaw = get_option('dzn_platform_schema_version', '');
+        $recordedSchema = is_scalar($recordedSchemaRaw) ? trim((string) $recordedSchemaRaw) : '';
         $environment = function_exists('wp_get_environment_type') ? (string) wp_get_environment_type() : 'unknown';
 
         echo '<div class="wrap dzn-settings-page" dir="ltr">';
         echo '<h1>General</h1>';
         echo '<p class="dzn-settings-lede">Platform identity, public contact details and a plain-language health pointer. Legal and policy pages live under Policy; roles and delegated access live under Roles; provider setup is under Integrations; runtime evidence is under Diagnostics; backup and rollback are the last card below.</p>';
-        self::renderSiteInformation($status, $environment);
+        self::renderSiteInformation($status, $environment, $statusAvailable, $recordedSchema);
         self::renderContactAndPresence();
         self::renderBackupAndRollback($environment);
         echo '</div>';
     }
 
-    private static function renderSiteInformation(array $status, string $environment): void {
-        $schemaCurrent = !empty($status['schema_current']);
-        $tablesHealthy = !empty($status['tables_healthy']);
-        $schemaVersion = (string) ($status['schema_version'] ?? 'not installed');
-        if ($schemaCurrent && $tablesHealthy) {
-            $schemaSummary = 'Current — the platform schema and core tables are ready.';
-        } elseif ($schemaCurrent && !$tablesHealthy) {
-            $schemaSummary = 'Attention needed — the schema version is current, but at least one core table is not ready.';
-        } elseif (!$schemaCurrent && $schemaVersion === 'not installed') {
-            $schemaSummary = 'Not installed — the platform database has not recorded a schema version.';
+    private static function renderSiteInformation(array $status, string $environment, bool $statusAvailable = true, string $recordedSchema = ''): void {
+        $schemaCurrent = $statusAvailable && !empty($status['schema_current']);
+        $tablesHealthy = $statusAvailable && !empty($status['tables_healthy']);
+        if (!$statusAvailable) {
+            $schemaVersion = $recordedSchema !== '' ? $recordedSchema : 'Unavailable';
+            if ($recordedSchema !== '') {
+                $matchesBuild = defined('DZN_PLATFORM_SCHEMA_VERSION') && $recordedSchema === (string) DZN_PLATFORM_SCHEMA_VERSION;
+                $schemaSummary = $matchesBuild
+                    ? 'Unavailable — the recorded schema version matches this build, but core table health could not be read.'
+                    : 'Unavailable — the recorded schema version is ' . $recordedSchema . ', but core table health could not be read.';
+            } else {
+                $schemaSummary = 'Unavailable — core table and schema diagnostics could not be read. This does not prove the database is not installed.';
+            }
         } else {
-            $schemaSummary = 'Update needed — the recorded schema version differs from this build.';
+            $schemaVersion = (string) ($status['schema_version'] ?? ($recordedSchema !== '' ? $recordedSchema : 'not installed'));
+            if ($schemaCurrent && $tablesHealthy) {
+                $schemaSummary = 'Current — the platform schema and core tables are ready.';
+            } elseif ($schemaCurrent && !$tablesHealthy) {
+                $schemaSummary = 'Attention needed — the schema version is current, but at least one core table is not ready.';
+            } elseif (!$schemaCurrent && $schemaVersion === 'not installed') {
+                $schemaSummary = 'Not installed — the platform database has not recorded a schema version.';
+            } else {
+                $schemaSummary = 'Update needed — the recorded schema version differs from this build.';
+            }
         }
+        $schemaHealthy = $statusAvailable && $schemaCurrent && $tablesHealthy;
         $rows = [
             'Site name' => function_exists('get_bloginfo') ? (string) get_bloginfo('name') : '',
             'Website URL' => function_exists('home_url') ? (string) home_url('/') : '',
@@ -72,7 +89,7 @@ final class GeneralSettingsController {
         echo '<section class="dzn-settings-card" id="site-information">';
         echo '<h2>Site information</h2>';
         echo '<p class="dzn-settings-note">Plain-language platform identity. Table-level findings, migrations and queue evidence are in Diagnostics.</p>';
-        echo '<p><strong>Schema status:</strong> <span class="dzn-status-badge ' . ($schemaCurrent && $tablesHealthy ? 'is-ok' : 'is-warn') . '">' . esc_html($schemaSummary) . '</span></p>';
+        echo '<p><strong>Schema status:</strong> <span class="dzn-status-badge ' . ($schemaHealthy ? 'is-ok' : 'is-warn') . '">' . esc_html($schemaSummary) . '</span></p>';
         echo '<table class="widefat striped dzn-settings-table"><tbody>';
         foreach ($rows as $label => $value) {
             echo '<tr><th scope="row">' . esc_html($label) . '</th><td>' . esc_html((string) $value) . '</td></tr>';

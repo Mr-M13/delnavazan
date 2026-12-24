@@ -37,17 +37,17 @@ final class NotificationDiagnosticsReadService {
             if($version===null)$registered[$intent]=true;
         }
         $aggregates=NotificationRule::OUTBOX_AGGREGATES;
-        $unregistered=(int)$wpdb->get_var($wpdb->prepare(
+        $unregistered=$this->countQuery($wpdb->prepare(
             "SELECT COUNT(*) FROM {$prefix}platform_outbox WHERE aggregate_type IN (".implode(',',array_fill(0,count($aggregates),'%s')).") AND notification_id IS NULL AND invitation_id IS NULL AND generation_id IS NULL AND status='pending' AND event_type NOT IN (".implode(',',array_fill(0,count(NotificationRule::INTENTS),'%s')).")",
             ...array_merge($aggregates,NotificationRule::INTENTS)
         ));
-        $backlog=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$prefix}notifications WHERE state IN ('pending','scheduled') AND scheduled_for IS NOT NULL AND scheduled_for<=%s",$now));
+        $backlog=$this->countQuery($wpdb->prepare("SELECT COUNT(*) FROM {$prefix}notifications WHERE state IN ('pending','scheduled') AND scheduled_for IS NOT NULL AND scheduled_for<=%s",$now));
         // The outbox is shared with the Finance, recurring-delivery and invitation seams.
         // Only a leased row that owns a notification can testify about notification delivery;
         // another seam's lease is never a notification failure.
-        $stuck=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$prefix}platform_outbox WHERE notification_id IS NOT NULL AND status='leased' AND leased_at IS NOT NULL AND available_at<=%s",$now));
-        $orphan=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$prefix}platform_outbox WHERE notification_id IS NOT NULL AND notification_id NOT IN (SELECT id FROM {$prefix}notifications)");
-        $expiredLeases=count($this->attempts->expiredLeases($now,200));
+        $stuck=$this->countQuery($wpdb->prepare("SELECT COUNT(*) FROM {$prefix}platform_outbox WHERE notification_id IS NOT NULL AND status='leased' AND leased_at IS NOT NULL AND available_at<=%s",$now));
+        $orphan=$this->countQuery("SELECT COUNT(*) FROM {$prefix}platform_outbox WHERE notification_id IS NOT NULL AND notification_id NOT IN (SELECT id FROM {$prefix}notifications)");
+        $expiredLeases=count($this->attempts->expiredLeasesForDiagnostics($now,200));
         $exhausted=(int)($states['failed']??0);
         $window=(int)($states['expired']??0);
         return array(
@@ -63,6 +63,12 @@ final class NotificationDiagnosticsReadService {
             'retry_window_exhausted'=>$window,
             'generated_at'=>$now,
         );
+    }
+    private function countQuery(string $sql):int{
+        global $wpdb;
+        $value=$wpdb->get_var($sql);
+        if($value===null||!is_numeric($value)||(isset($wpdb->last_error)&&(string)$wpdb->last_error!==''))throw new \RuntimeException('diagnostic_query_failed');
+        return (int)$value;
     }
     /** One diagnostic by name, so a caller never depends on the whole projection's shape. */
     public function one(string $diagnostic):array{

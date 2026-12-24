@@ -235,4 +235,7 @@ $contains($dashboard, array(
 // Responsive visual layer retained and extended.
 $contains($css, array('.dzn-attention-group', '@media (max-width: 782px)', '.dzn-intro-response'), 'The attention inbox and the intro bundle must remain responsive.');
 
+/* The required source gate also executes the rendered Overview/diagnostics failure-honesty unit. */
+(static function (): void { require __DIR__ . '/diagnostics-read-service-unit.php'; })();
+
 echo "Admin Overview completion contract passed\n";

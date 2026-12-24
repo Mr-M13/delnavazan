@@ -173,7 +173,7 @@ final class DiagnosticRegistry {
         if (!current_user_can(self::READ_CAPABILITY) && !current_user_can('manage_options')) throw new \RuntimeException('diagnostics_forbidden');
         $results = array();
         foreach ($categories[$key]['checks'] as $check) {
-            if (!current_user_can($check['permission']) && !current_user_can('manage_options')) continue;
+            if (!$this->canRun($check)) continue;
             $results[] = $this->execute($key, $check);
         }
         return array('key' => $key, 'label' => $categories[$key]['label'], 'description' => $categories[$key]['description'], 'checks' => $results, 'summary' => $this->summariseResults($results));
@@ -182,10 +182,14 @@ final class DiagnosticRegistry {
     /**
      * Cached overall health. The cache can be bypassed with a manual refresh; a failed check is
      * counted as unknown and never silently promoted to healthy.
+     *
+     * The cache key includes the current effective per-check permission map, so a cached summary
+     * can never keep returning checks for a capability the user has since lost (or omit checks for
+     * a capability granted after the cache entry was written).
      */
     public function summary(bool $fresh = false): array {
         if (!current_user_can(self::READ_CAPABILITY) && !current_user_can('manage_options')) throw new \RuntimeException('diagnostics_forbidden');
-        $cacheKey = self::SUMMARY_TRANSIENT . '_' . get_current_user_id();
+        $cacheKey = $this->summaryCacheKey();
         if (!$fresh) {
             if (isset(self::$memo[$cacheKey])) return self::$memo[$cacheKey];
             if (function_exists('get_transient')) {
@@ -198,7 +202,7 @@ final class DiagnosticRegistry {
         foreach ($this->categories() as $key => $category) {
             $results = array();
             foreach ($category['checks'] as $check) {
-                if (!current_user_can($check['permission']) && !current_user_can('manage_options')) continue;
+                if (!$this->canRun($check)) continue;
                 $result = $this->execute($key, $check);
                 $results[] = $result;
                 $all[] = $result;
@@ -219,8 +223,26 @@ final class DiagnosticRegistry {
     }
 
     public function invalidateSummary(): void {
-        if (function_exists('delete_transient')) delete_transient(self::SUMMARY_TRANSIENT . '_' . get_current_user_id());
+        if (function_exists('delete_transient')) {
+            delete_transient($this->summaryCacheKey());
+            // Clear the legacy user-only key left by earlier builds as well.
+            delete_transient(self::SUMMARY_TRANSIENT . '_' . get_current_user_id());
+        }
         self::$memo = array();
+    }
+
+    private function canRun(array $check): bool {
+        return current_user_can($check['permission']) || current_user_can('manage_options');
+    }
+
+    private function summaryCacheKey(): string {
+        $permissions = array();
+        foreach ($this->categories() as $statement) {
+            foreach ($statement['checks'] as $check) {
+                $permissions[(string) $check['id']] = $this->canRun($check);
+            }
+        }
+        return self::SUMMARY_TRANSIENT . '_' . get_current_user_id() . '_' . substr(hash('sha256', serialize($permissions)), 0, 16);
     }
 
     /** @return array<string,int> */

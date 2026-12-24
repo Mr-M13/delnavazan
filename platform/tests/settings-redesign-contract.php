@@ -96,6 +96,13 @@ foreach (array('checkBookingDuplicates', 'checkAttendanceEvidence', 'checkGoogle
 }
 $fail(!str_contains($diagnostics, 'shell_exec') && !str_contains($diagnostics, 'eval('), 'Diagnostics must not execute commands');
 $fail(!str_contains($diagnosticRegistry, 'SELECT * FROM') && !str_contains($diagnosticRegistry, 'message_body'), 'Diagnostic checks must remain aggregate and redacted');
+foreach (array('errors_available', '$totalRaw === null', 'Notification delivery diagnostics are unavailable.', 'Structured operational exceptions could not be read.', 'The notification register is unavailable.') as $needle) {
+    $fail(str_contains($diagnostics, $needle), 'Diagnostics controller must preserve and show unavailable read states: ' . $needle);
+}
+$readService = $read('src/Core/Application/DiagnosticsReadService.php');
+foreach (array('errors_available', "errors' => \$errorsAvailable ? count(\$errors) : null", 'diagnostic_query_failed', 'Portal diagnostics could not be read.') as $needle) {
+    $fail(str_contains($readService, $needle), 'Diagnostics read service must preserve failed-read states: ' . $needle);
+}
 
 /* Recording capture UI retired, shared Google Meet/consent infrastructure preserved. */
 foreach (array('dzn-recordings', 'Recording capture') as $removed) {

@@ -45,12 +45,38 @@ final class PortalCapabilityController {
     }
 
     public static function render():void {
-        if(!current_user_can(self::CAPABILITY))wp_die('Forbidden','Delnavazan',array('response'=>403)); global $wpdb; $table=$wpdb->prefix.'dzn_portal_public_capabilities';
-        $rows=$wpdb->get_results("SELECT c.id,c.lesson_id,c.purpose,c.generation,c.state,c.expires_at,c.revocation_reason_code,(SELECT COUNT(*) FROM {$wpdb->prefix}dzn_portal_public_action_events a WHERE a.capability_id=c.id) redemption_count,(SELECT a2.action_state FROM {$wpdb->prefix}dzn_portal_public_action_events a2 WHERE a2.capability_id=c.id ORDER BY a2.id DESC LIMIT 1) last_outcome FROM {$table} c ORDER BY c.id DESC LIMIT 100"); $diagnostics=(new PortalDiagnosticsService())->summary();
+        if(!current_user_can(self::CAPABILITY))wp_die('Forbidden','Delnavazan',array('response'=>403));
+        global $wpdb;
+        $table=$wpdb->prefix.'dzn_portal_public_capabilities';
+        $rows=array();
+        $registerAvailable=true;
+        try {
+            $raw=$wpdb->get_results("SELECT c.id,c.lesson_id,c.purpose,c.generation,c.state,c.expires_at,c.revocation_reason_code,(SELECT COUNT(*) FROM {$wpdb->prefix}dzn_portal_public_action_events a WHERE a.capability_id=c.id) redemption_count,(SELECT a2.action_state FROM {$wpdb->prefix}dzn_portal_public_action_events a2 WHERE a2.capability_id=c.id ORDER BY a2.id DESC LIMIT 1) last_outcome FROM {$table} c ORDER BY c.id DESC LIMIT 100");
+            if(!is_array($raw)||(isset($wpdb->last_error)&&(string)$wpdb->last_error!=='')){$registerAvailable=false;}
+            else{$rows=$raw;}
+        } catch(\Throwable) { $registerAvailable=false; }
+        $diagnostics=null;
+        $diagnosticsAvailable=true;
+        try {
+            $diagnostics=(new PortalDiagnosticsService())->summary();
+            if(!is_array($diagnostics)||($diagnostics['available']??false)!==true){$diagnosticsAvailable=false;}
+        } catch(\Throwable) { $diagnosticsAvailable=false; }
         echo '<div class="wrap"><h1>Portal capabilities</h1><p>Bounded capability state, redemption outcomes and durable refusals. Public actions remain disabled by default.</p>';
         if(current_user_can('dzn_manage_portal_capabilities')){self::form('mint','Mint');self::form('rotate','Rotate');self::form('revoke','Revoke');}
-        echo '<table class="widefat"><thead><tr><th>ID</th><th>Lesson</th><th>Purpose</th><th>Generation</th><th>State</th><th>Expiry</th><th>Redemptions</th><th>Last outcome</th><th>Reason</th></tr></thead><tbody>';
-        foreach((array)$rows as $row)echo '<tr><td>'.esc_html($row->id).'</td><td>'.esc_html($row->lesson_id).'</td><td>'.esc_html($row->purpose).'</td><td>'.esc_html($row->generation).'</td><td>'.esc_html($row->state).'</td><td>'.esc_html($row->expires_at).'</td><td>'.esc_html($row->redemption_count).'</td><td>'.esc_html((string)$row->last_outcome).'</td><td>'.esc_html((string)$row->revocation_reason_code).'</td></tr>';
-        echo '</tbody></table><h2>Diagnostics</h2><pre>'.esc_html(wp_json_encode($diagnostics)).'</pre></div>';
+        if($registerAvailable){
+            echo '<table class="widefat"><thead><tr><th>ID</th><th>Lesson</th><th>Purpose</th><th>Generation</th><th>State</th><th>Expiry</th><th>Redemptions</th><th>Last outcome</th><th>Reason</th></tr></thead><tbody>';
+            foreach($rows as $row)echo '<tr><td>'.esc_html($row->id).'</td><td>'.esc_html($row->lesson_id).'</td><td>'.esc_html($row->purpose).'</td><td>'.esc_html($row->generation).'</td><td>'.esc_html($row->state).'</td><td>'.esc_html($row->expires_at).'</td><td>'.esc_html($row->redemption_count).'</td><td>'.esc_html((string)$row->last_outcome).'</td><td>'.esc_html((string)$row->revocation_reason_code).'</td></tr>';
+            echo '</tbody></table>';
+            if($rows===array())echo '<p>No capability rows are recorded.</p>';
+        } else {
+            echo '<p><strong>Capability register unavailable.</strong> The capability rows could not be read; this is not an empty register.</p>';
+        }
+        echo '<h2>Diagnostics</h2>';
+        if($diagnosticsAvailable){
+            echo '<pre>'.esc_html((string)wp_json_encode($diagnostics)).'</pre>';
+        } else {
+            echo '<p><strong>Portal diagnostics are unavailable.</strong> Counts could not be read and are not reported as zero.</p>';
+        }
+        echo '</div>';
     }
 }

@@ -58,7 +58,8 @@ final class NotificationRepository {
     public function insertCommand(array $data):int{return $this->insert('notification_commands',$data,'Notification command persistence failed');}
     /** Operational read models: counts by status, never a payload (the diagnostics projection, §14). */
     public function countsByState():array{
-        global $wpdb;$rows=$wpdb->get_results("SELECT state,COUNT(*) AS total FROM {$this->p}notifications GROUP BY state")?:array();
+        global $wpdb;$rows=$wpdb->get_results("SELECT state,COUNT(*) AS total FROM {$this->p}notifications GROUP BY state");
+        if(!is_array($rows)||(isset($wpdb->last_error)&&(string)$wpdb->last_error!==''))throw new \RuntimeException('diagnostic_query_failed');
         $counts=array();foreach($rows as $row)$counts[(string)$row->state]=(int)$row->total;return $counts;
     }
     public function idsByState(string $state,int $limit=100):array{

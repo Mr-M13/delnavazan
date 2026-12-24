@@ -23,66 +23,109 @@ final class DiagnosticsReadService {
         $window = array_key_exists($window, self::WINDOWS) ? $window : '24h';
         $now = gmdate('Y-m-d H:i:s');
         $rows = array();
-        $platform = $this->safe(fn() => (new DiagnosticsService())->status(), array());
+        $platformAvailable = true;
+        try {
+            $platform = (new DiagnosticsService())->status();
+        } catch (\Throwable) {
+            $platform = array();
+            $platformAvailable = false;
+        }
         $schemaCurrent = !empty($platform['schema_current']);
         $tablesHealthy = !empty($platform['tables_healthy']);
-        $rows[] = $this->row('Platform', 'site-build-schema', !$schemaCurrent || !$tablesHealthy ? 'attention' : 'healthy', !$schemaCurrent || !$tablesHealthy ? 'Schema or core tables need attention.' : 'Platform, build and schema are current.', $now, 'DiagnosticsService', '', '', admin_url('admin.php?page=dzn-general#site-information'), 'warning', $schemaCurrent ? 'schema_current' : 'schema_update_required');
+        if (!$platformAvailable) {
+            $rows[] = $this->row('Platform', 'site-build-schema', 'unavailable', 'Platform diagnostics could not be read. This is unavailable, not healthy.', $now, 'DiagnosticsService', '', '', admin_url('admin.php?page=dzn-general#site-information'), 'error', 'diagnostic_query_failed');
+        } else {
+            $rows[] = $this->row('Platform', 'site-build-schema', !$schemaCurrent || !$tablesHealthy ? 'attention' : 'healthy', !$schemaCurrent || !$tablesHealthy ? 'Schema or core tables need attention.' : 'Platform, build and schema are current.', $now, 'DiagnosticsService', '', '', admin_url('admin.php?page=dzn-general#site-information'), 'warning', $schemaCurrent ? 'schema_current' : 'schema_update_required');
+        }
 
-        $outbox = $this->outboxCounts();
-        $stuck = (int) ($outbox['leased'] ?? 0);
-        $rows[] = $this->row('Scheduled jobs', 'scheduled-jobs', $stuck > 0 ? 'attention' : 'healthy', $stuck > 0 ? $stuck . ' leased job(s) are being checked.' : 'No stuck scheduled job is visible.', $now, 'platform_outbox', '', '', admin_url('admin.php?page=dzn-system-health&component=scheduled-jobs'), $stuck > 0 ? 'warning' : 'info', $stuck > 0 ? 'leased_jobs_present' : 'no_stuck_jobs');
+        $outboxAvailable = true;
+        try {
+            $outbox = $this->outboxCounts();
+        } catch (\Throwable) {
+            $outbox = array();
+            $outboxAvailable = false;
+        }
+        if ($outboxAvailable) {
+            $stuck = (int) ($outbox['leased'] ?? 0);
+            $rows[] = $this->row('Scheduled jobs', 'scheduled-jobs', $stuck > 0 ? 'attention' : 'healthy', $stuck > 0 ? $stuck . ' leased job(s) are being checked.' : 'No stuck scheduled job is visible.', $now, 'platform_outbox', '', '', admin_url('admin.php?page=dzn-system-health&component=scheduled-jobs'), $stuck > 0 ? 'warning' : 'info', $stuck > 0 ? 'leased_jobs_present' : 'no_stuck_jobs');
+        } else {
+            $rows[] = $this->row('Scheduled jobs', 'scheduled-jobs', 'unavailable', 'The platform outbox could not be read. This is unavailable, not an empty queue.', $now, 'platform_outbox', '', '', admin_url('admin.php?page=dzn-system-health&component=scheduled-jobs'), 'error', 'diagnostic_query_failed');
+        }
 
-        $notifications = $this->safe(fn() => (new NotificationDiagnosticsReadService())->report(), array());
-        $failed = (int) ($notifications['counts']['failed'] ?? 0);
-        $notificationCounts = (array) ($notifications['counts'] ?? array());
-        $notificationDetail = 'Queued ' . (int) ($notificationCounts['queued'] ?? 0)
-            . ' · Handed off ' . (int) ($notificationCounts['dispatched'] ?? 0)
-            . ' · Delivery confirmed ' . (int) ($notificationCounts['delivered'] ?? 0)
-            . ' · Failed ' . $failed . '.';
-        $rows[] = $this->row('Notifications', 'notification-queues', $failed > 0 ? 'attention' : 'healthy', $notificationDetail, $now, 'Notification diagnostics', '', '', admin_url('admin.php?page=dzn-notifications'), $failed > 0 ? 'warning' : 'info', $failed > 0 ? 'notification_failures' : 'notification_queues_clear');
+        $notifications = array();
+        $notificationsAvailable = true;
+        try {
+            $notifications = (new NotificationDiagnosticsReadService())->report();
+            if (!is_array($notifications)) throw new \RuntimeException('diagnostic_query_failed');
+        } catch (\Throwable) {
+            $notifications = array();
+            $notificationsAvailable = false;
+        }
+        if ($notificationsAvailable) {
+            $failed = (int) ($notifications['counts']['failed'] ?? 0);
+            $notificationCounts = (array) ($notifications['counts'] ?? array());
+            $notificationDetail = 'Queued ' . (int) ($notificationCounts['queued'] ?? 0)
+                . ' · Handed off ' . (int) ($notificationCounts['dispatched'] ?? 0)
+                . ' · Delivery confirmed ' . (int) ($notificationCounts['delivered'] ?? 0)
+                . ' · Failed ' . $failed . '.';
+            $rows[] = $this->row('Notifications', 'notification-queues', $failed > 0 ? 'attention' : 'healthy', $notificationDetail, $now, 'Notification diagnostics', '', '', admin_url('admin.php?page=dzn-notifications'), $failed > 0 ? 'warning' : 'info', $failed > 0 ? 'notification_failures' : 'notification_queues_clear');
+        } else {
+            $rows[] = $this->row('Notifications', 'notification-queues', 'unavailable', 'Notification diagnostics could not be read. Counts are unavailable, not zero.', $now, 'Notification diagnostics', '', '', admin_url('admin.php?page=dzn-notifications'), 'error', 'diagnostic_query_failed');
+        }
 
-        $settings = $this->safe(fn() => new IntegrationSettingsService(), null);
+        $portalSummary = array();
+        $portalAvailable = true;
+        try {
+            $portalSummary = (new PortalDiagnosticsService())->summary();
+            if (!is_array($portalSummary) || ($portalSummary['available'] ?? true) !== true) throw new \RuntimeException('diagnostic_query_failed');
+        } catch (\Throwable) { $portalSummary = array(); $portalAvailable = false; }
+
+        $settingsAvailable = true;
+        try { $settings = new IntegrationSettingsService(); }
+        catch (\Throwable) { $settings = null; $settingsAvailable = false; }
         foreach (array('email' => 'Email', 'whatsapp' => 'WhatsApp', 'sms' => 'SMS') as $key => $label) {
-            $row = $this->providerRow($settings, $key, $label, $now);
+            $row = $this->providerRow($settings, $key, $label, $now, $settingsAvailable);
             $rows[] = $row;
         }
-        $rows[] = $this->portalRow($now);
+        $rows[] = $this->portalRow($now, $portalSummary, $portalAvailable);
         $rows[] = $this->googleRow($settings, $platform, $now);
         $rows[] = $this->stripeRow($now);
         $rows[] = $this->classroomRow($now);
         $rows[] = $this->exceptionRow($now);
 
-        $errors = $this->exceptionErrors($window);
+        $errorResult = $this->exceptionErrors($window);
+        $errors = (array) $errorResult['rows'];
+        $errorsAvailable = (bool) $errorResult['available'];
         if ($component !== '' && !in_array(strtolower($component), array('exceptions', 'errors'), true)) $errors = array();
         if ($severity !== '') $errors = array_values(array_filter($errors, static fn(array $error): bool => strtolower((string) $error['severity']) === strtolower($severity)));
-        $portalSummary = $this->safe(fn() => (new PortalDiagnosticsService())->summary(), array());
         $queues = array(
-            'platform_outbox' => $outbox,
-            'notifications' => (array) ($notifications['counts'] ?? array()),
-            'portal' => array(
+            'platform_outbox' => $outboxAvailable ? $outbox : array(),
+            'notifications' => $notificationsAvailable ? (array) ($notifications['counts'] ?? array()) : array(),
+            'portal' => $portalAvailable ? array(
                 'expired_not_rotated' => (int) ($portalSummary['expired_not_rotated'] ?? 0),
                 'confirmed_unresolved' => (int) ($portalSummary['confirmed_unresolved'] ?? 0),
                 'delegations_in_flight' => (int) ($portalSummary['delegations_in_flight'] ?? 0),
                 'access_denials' => (int) ($portalSummary['access_denials'] ?? 0),
-            ),
+            ) : array(),
         );
         $rows = array_values(array_filter($rows, static function (array $row) use ($component, $severity): bool {
             if ($component !== '' && strtolower($component) !== strtolower((string) $row['component_key']) && strtolower($component) !== strtolower((string) $row['component'])) return false;
             if ($severity !== '' && strtolower($severity) !== strtolower((string) $row['severity'])) return false;
             return true;
         }));
-        $summary = array('healthy' => 0, 'attention' => 0, 'unavailable' => 0, 'errors' => count($errors));
+        $summary = array('healthy' => 0, 'attention' => 0, 'unavailable' => 0, 'errors' => $errorsAvailable ? count($errors) : null, 'errors_available' => $errorsAvailable);
         foreach ($rows as $row) $summary[(string) $row['state']] = (int) ($summary[(string) $row['state']] ?? 0) + 1;
-        return array('generated_at' => $now, 'window' => $window, 'rows' => $rows, 'errors' => $errors, 'summary' => $summary, 'queues' => $queues);
+        return array('generated_at' => $now, 'window' => $window, 'rows' => $rows, 'errors' => $errors, 'errors_available' => $errorsAvailable, 'summary' => $summary, 'queues' => $queues);
     }
 
     /** A compact, pasteable support summary. It contains no user contact data. */
     public function supportSummary(array $report): string {
+        $errorsAvailable = ($report['summary']['errors_available'] ?? ($report['errors_available'] ?? true)) === true;
         $lines = array(
             'Delnavazan support summary',
             'Generated (UTC): ' . (string) ($report['generated_at'] ?? ''),
             'Window: ' . (string) ($report['window'] ?? '24h'),
-            'Healthy: ' . (int) ($report['summary']['healthy'] ?? 0) . ' · Attention: ' . (int) ($report['summary']['attention'] ?? 0) . ' · Unavailable: ' . (int) ($report['summary']['unavailable'] ?? 0) . ' · Errors: ' . (int) ($report['summary']['errors'] ?? 0),
+            'Healthy: ' . (int) ($report['summary']['healthy'] ?? 0) . ' · Attention: ' . (int) ($report['summary']['attention'] ?? 0) . ' · Unavailable: ' . (int) ($report['summary']['unavailable'] ?? 0) . ' · Errors: ' . ($errorsAvailable ? (string) (int) ($report['summary']['errors'] ?? 0) : 'unavailable'),
             '',
             'Component | State | Detail | Technical code',
         );
@@ -109,10 +152,10 @@ final class DiagnosticsReadService {
         return implode("\n", $lines);
     }
 
-    /** @return array<int,array<string,mixed>> */
+    /** @return array{available:bool,rows:array<int,array<string,mixed>>} */
     private function exceptionErrors(string $window): array {
         global $wpdb;
-        if (!is_object($wpdb) || !method_exists($wpdb, 'get_results')) return array();
+        if (!is_object($wpdb) || !method_exists($wpdb, 'get_results')) return array('available' => false, 'rows' => array());
         $seconds = array('1h' => 3600, '24h' => 86400, '7d' => 604800, '30d' => 2592000)[$window] ?? 86400;
         $cutoff = gmdate('Y-m-d H:i:s', time() - $seconds);
         $table = $wpdb->prefix . 'dzn_operational_exceptions';
@@ -121,9 +164,12 @@ final class DiagnosticsReadService {
                 "SELECT exception_type,severity,entity_type,error_code,status,detected_at,last_seen_at FROM {$table} WHERE detected_at>=%s ORDER BY id DESC LIMIT 100",
                 $cutoff
             ));
-        } catch (\Throwable) { return array(); }
+            if (!is_array($rows) || (isset($wpdb->last_error) && (string) $wpdb->last_error !== '')) {
+                return array('available' => false, 'rows' => array());
+            }
+        } catch (\Throwable) { return array('available' => false, 'rows' => array()); }
         $out = array();
-        foreach (is_array($rows) ? $rows : array() as $row) {
+        foreach ($rows as $row) {
             $out[] = array(
                 'component' => 'Exceptions',
                 'error_code' => (string) ($row->error_code ?? '') !== '' ? (string) $row->error_code : (string) ($row->exception_type ?? 'unknown'),
@@ -135,28 +181,34 @@ final class DiagnosticsReadService {
                 'last_seen_at' => (string) ($row->last_seen_at ?? ''),
             );
         }
-        return $out;
+        return array('available' => true, 'rows' => $out);
     }
 
-    private function providerRow($settings, string $key, string $label, string $now): array {
+    private function providerRow($settings, string $key, string $label, string $now, bool $settingsAvailable = true): array {
         $ready = false;
         $secret = false;
+        $readable = $settingsAvailable;
         if (is_object($settings)) {
             try {
                 $ready = (bool) $settings->ready($key);
                 $redacted = (array) $settings->redacted($key);
                 foreach ($redacted as $value) if ($value === true) { $secret = true; break; }
-            } catch (\Throwable) {}
+            } catch (\Throwable) { $readable = false; }
         }
         $last = (array) get_option('dzn_integration_test_' . $key, array());
+        if (!$readable) {
+            return $this->row('Providers', $label, 'unavailable', 'Integration settings could not be read. This is unavailable, not unconfigured.', $now, 'Integration settings + last explicit test', '', '', admin_url('admin.php?page=dzn-integrations'), 'error', 'diagnostic_query_failed');
+        }
         $state = $ready ? 'healthy' : ($secret ? 'attention' : 'unavailable');
         $detail = $ready ? 'Configured locally; provider verification is still separate.' : ($secret ? 'Credentials are stored, but the provider is not ready.' : 'No credentials are stored.');
         $link = admin_url('admin.php?page=dzn-integrations');
         return $this->row('Providers', $label, $state, $detail, $now, 'Integration settings + last explicit test', (string) ($last['state'] ?? '') === 'success' ? (string) ($last['at'] ?? '') : '', (string) ($last['state'] ?? '') === 'failed' ? (string) ($last['at'] ?? '') : '', $link, $state === 'healthy' ? 'info' : ($state === 'unavailable' ? 'error' : 'warning'), (string) ($last['code'] ?? ($ready ? 'configured_unverified' : 'not_configured')));
     }
 
-    private function portalRow(string $now): array {
-        $summary = $this->safe(fn() => (new PortalDiagnosticsService())->summary(), array());
+    private function portalRow(string $now, array $summary, bool $available): array {
+        if (!$available) {
+            return $this->row('Portal', 'Portal', 'unavailable', 'Portal diagnostics could not be read. This is unavailable, not an empty portal state.', $now, 'Portal diagnostics', '', '', admin_url('admin.php?page=dzn-system-health&component=portal'), 'error', 'diagnostic_query_failed');
+        }
         $expired = (int) ($summary['expired_not_rotated'] ?? 0);
         $denials = (int) ($summary['access_denials'] ?? 0);
         $state = $expired > 0 ? 'attention' : 'healthy';
@@ -167,17 +219,22 @@ final class DiagnosticsReadService {
         $ready = false;
         if (is_object($settings)) { try { $ready = (bool) $settings->ready('google'); } catch (\Throwable) {} }
         $configured = class_exists(GoogleOAuthController::class) && GoogleOAuthController::configured();
-        $projection = $this->safe(function (): array {
+        $projection = array();
+        $projectionAvailable = true;
+        try {
             global $wpdb;
             $rows = $wpdb->get_results("SELECT projection_state AS state,COUNT(*) AS total FROM {$wpdb->prefix}dzn_provider_calendar_event_mappings GROUP BY projection_state");
-            return is_array($rows) ? $rows : array();
-        }, array());
+            if (!is_array($rows) || (isset($wpdb->last_error) && (string) $wpdb->last_error !== '')) throw new \RuntimeException('diagnostic_query_failed');
+            $projection = $rows;
+        } catch (\Throwable) { $projection = array(); $projectionAvailable = false; }
         $states = array();
         foreach ($projection as $row) $states[] = (string) $row->state . ': ' . (int) $row->total;
         $detail = ($configured ? 'Academy OAuth client is configured; Teacher-owned authorisation remains separate.' : 'Academy Google OAuth is not configured. Teacher authorisation is separate.');
         if ($states !== array()) $detail .= ' Calendar projection — ' . implode(', ', $states) . '.';
-        $state = $configured && $ready ? 'healthy' : 'attention';
-        return $this->row('Providers', 'Google', $state, $detail, $now, 'Integration settings + OAuth controller + projection states', '', '', admin_url('admin.php?page=dzn-integration-google'), $state === 'healthy' ? 'info' : 'warning', $configured ? 'google_configured_unverified' : 'google_not_configured');
+        if (!$projectionAvailable) $detail .= ' Calendar projection state could not be read.';
+        $state = !$projectionAvailable ? 'unavailable' : ($configured && $ready ? 'healthy' : 'attention');
+        $code = !$projectionAvailable ? 'diagnostic_query_failed' : ($configured ? 'google_configured_unverified' : 'google_not_configured');
+        return $this->row('Providers', 'Google', $state, $detail, $now, 'Integration settings + OAuth controller + projection states', '', '', admin_url('admin.php?page=dzn-integration-google'), $state === 'healthy' ? 'info' : ($state === 'unavailable' ? 'error' : 'warning'), $code);
     }
 
     private function stripeRow(string $now): array {
@@ -194,33 +251,47 @@ final class DiagnosticsReadService {
             catch (\Throwable) { $state = 'unavailable'; $detail = 'LiveKit classroom credentials are not configured.'; $code = 'livekit_not_configured'; }
             return $this->row('Classroom', 'Classroom provisioning', $state, $detail, $now, 'LiveKit configuration', '', '', admin_url('admin.php?page=dzn-system-health&component=classroom'), $state === 'healthy' ? 'info' : 'error', $code);
         }
-        $states = $this->safe(function (): array {
+        $states = array();
+        $projectionAvailable = true;
+        try {
             global $wpdb;
             $table = $wpdb->prefix . 'dzn_provider_calendar_event_mappings';
             $rows = $wpdb->get_results("SELECT projection_state AS state,COUNT(*) AS total FROM {$table} GROUP BY projection_state");
-            return is_array($rows) ? $rows : array();
-        }, array());
+            if (!is_array($rows) || (isset($wpdb->last_error) && (string) $wpdb->last_error !== '')) throw new \RuntimeException('diagnostic_query_failed');
+            $states = $rows;
+        } catch (\Throwable) { $states = array(); $projectionAvailable = false; }
+        if (!$projectionAvailable) {
+            return $this->row('Classroom', 'Classroom provisioning', 'unavailable', 'Calendar projection evidence could not be read. This is unavailable, not an empty classroom state.', $now, 'Provider calendar projection', '', '', admin_url('admin.php?page=dzn-system-health&component=classroom'), 'error', 'diagnostic_query_failed');
+        }
         return $this->row('Classroom', 'Classroom provisioning', 'healthy', 'No classroom provider is active in this build; calendar projection evidence is ' . count($states) . ' state group(s).', $now, 'Provider calendar projection', '', '', admin_url('admin.php?page=dzn-system-health&component=classroom'), 'info', 'classroom_not_active');
     }
 
     private function exceptionRow(string $now): array {
         global $wpdb;
-        if (!is_object($wpdb) || !method_exists($wpdb, 'get_var')) return $this->row('Exceptions', 'Recent operational exceptions', 'unavailable', 'The exception table is not readable.', $now, 'operational_exceptions', '', '', admin_url('admin.php?page=dzn-exception'), 'error', 'exceptions_unavailable');
+        if (!is_object($wpdb) || !method_exists($wpdb, 'get_var')) return $this->row('Exceptions', 'Recent operational exceptions', 'unavailable', 'The exception table is not readable. This is unavailable, not an empty exception log.', $now, 'operational_exceptions', '', '', admin_url('admin.php?page=dzn-exception'), 'error', 'diagnostic_query_failed');
         try {
-            $open = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}dzn_operational_exceptions WHERE status='open'");
-            $critical = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}dzn_operational_exceptions WHERE status='open' AND severity IN ('error','critical')");
-        } catch (\Throwable) { $open = 0; $critical = 0; }
+            $openRaw = $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}dzn_operational_exceptions WHERE status='open'");
+            if ($openRaw === null || (isset($wpdb->last_error) && (string) $wpdb->last_error !== '')) throw new \RuntimeException('diagnostic_query_failed');
+            $criticalRaw = $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}dzn_operational_exceptions WHERE status='open' AND severity IN ('error','critical')");
+            if ($criticalRaw === null || (isset($wpdb->last_error) && (string) $wpdb->last_error !== '')) throw new \RuntimeException('diagnostic_query_failed');
+            $open = (int) $openRaw;
+            $critical = (int) $criticalRaw;
+        } catch (\Throwable) {
+            return $this->row('Exceptions', 'Recent operational exceptions', 'unavailable', 'The exception summary could not be read. This is unavailable, not a clean exception log.', $now, 'operational_exceptions', '', '', admin_url('admin.php?page=dzn-exception'), 'error', 'diagnostic_query_failed');
+        }
         return $this->row('Exceptions', 'Recent operational exceptions', $critical > 0 ? 'attention' : 'healthy', $open . ' open exception(s); ' . $critical . ' high severity.', $now, 'operational_exceptions', '', '', admin_url('admin.php?page=dzn-exception'), $critical > 0 ? 'error' : 'info', $critical > 0 ? 'open_high_severity_exceptions' : 'exceptions_clear');
     }
 
+    /** @return array<string,int> */
     private function outboxCounts(): array {
         global $wpdb;
-        if (!is_object($wpdb) || !method_exists($wpdb, 'get_results')) return array();
+        if (!is_object($wpdb) || !method_exists($wpdb, 'get_results')) throw new \RuntimeException('diagnostic_query_failed');
         try {
             $rows = $wpdb->get_results("SELECT status,COUNT(*) AS total FROM {$wpdb->prefix}dzn_platform_outbox GROUP BY status");
-        } catch (\Throwable) { return array(); }
+        } catch (\Throwable) { throw new \RuntimeException('diagnostic_query_failed'); }
+        if (!is_array($rows) || (isset($wpdb->last_error) && (string) $wpdb->last_error !== '')) throw new \RuntimeException('diagnostic_query_failed');
         $out = array();
-        foreach (is_array($rows) ? $rows : array() as $row) $out[(string) $row->status] = (int) $row->total;
+        foreach ($rows as $row) $out[(string) $row->status] = (int) $row->total;
         return $out;
     }
 

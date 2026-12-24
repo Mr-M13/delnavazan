@@ -68,8 +68,9 @@ final class DiagnosticsController {
      */
     private static function renderNotificationAttention(): void {
         if (!current_user_can('dzn_view_notification_authority') && !current_user_can('manage_options')) return;
+        $available = true;
         try { $report = (new NotificationDiagnosticsReadService())->report(); }
-        catch (\Throwable) { $report = array(); }
+        catch (\Throwable) { $report = array(); $available = false; }
         $classes = array(
             'retry_exhausted' => array('Retry exhausted', 'Open the owning record and retry the exact notification when its window still allows it. A retry is bound to one existing notification and never changes the recipient or template.'),
             'retry_window_exhausted' => array('Send window expired (closed)', 'The permitted window closed. This is a closed outcome and is not counted as open work on the Overview. Review the record only when a replacement message is now justified.'),
@@ -80,13 +81,17 @@ final class DiagnosticsController {
         );
         echo '<section class="dzn-settings-card" id="notification-attention"><h2>Notification delivery attention</h2>';
         echo '<p class="dzn-settings-meta">A failed notification, a lost delivery lease, an unregistered queued event or a queue row without a notification is an open delivery failure. An expired send window is a closed outcome, and an event without an active route is a configuration gap; both are shown here but do not keep the Overview warning open.</p>';
-        echo '<table class="widefat striped dzn-settings-table"><thead><tr><th>Class</th><th>Count</th><th>What resolves it</th></tr></thead><tbody>';
-        foreach ($classes as $key => $definition) {
-            $count = (int) ($report[$key] ?? 0);
-            $state = $count > 0 ? '<span class="dzn-status-badge is-warn">' . esc_html(number_format_i18n($count)) . '</span>' : '<span class="dzn-status-badge is-ok">0</span>';
-            echo '<tr><td><strong>' . esc_html($definition[0]) . '</strong><br><code dir="ltr">' . esc_html($key) . '</code></td><td>' . $state . '</td><td>' . esc_html($definition[1]) . '</td></tr>';
+        if (!$available) {
+            echo '<p><strong>Notification delivery diagnostics are unavailable.</strong> Counts could not be read and are not reported as zero.</p>';
+        } else {
+            echo '<table class="widefat striped dzn-settings-table"><thead><tr><th>Class</th><th>Count</th><th>What resolves it</th></tr></thead><tbody>';
+            foreach ($classes as $key => $definition) {
+                $count = (int) ($report[$key] ?? 0);
+                $state = $count > 0 ? '<span class="dzn-status-badge is-warn">' . esc_html(number_format_i18n($count)) . '</span>' : '<span class="dzn-status-badge is-ok">0</span>';
+                echo '<tr><td><strong>' . esc_html($definition[0]) . '</strong><br><code dir="ltr">' . esc_html($key) . '</code></td><td>' . $state . '</td><td>' . esc_html($definition[1]) . '</td></tr>';
+            }
+            echo '</tbody></table>';
         }
-        echo '</tbody></table>';
         echo '<p><a class="button" href="#notification-register">Open delivery register</a> <a class="button" href="' . esc_url(admin_url('admin.php?page=dzn-notifications')) . '">Open Notifications events</a> <a class="button" href="#diagnostic-support">Open support bundle</a> <a class="button" href="#diagnostic-recovery">Recovery actions</a></p>';
         echo '</section>';
     }
@@ -169,7 +174,9 @@ final class DiagnosticsController {
         if (!$where) $where[] = '1=1';
         $whereSql = implode(' AND ', $where);
         try {
-            $total = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$table} n WHERE {$whereSql}", ...$args));
+            $totalRaw = $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$table} n WHERE {$whereSql}", ...$args));
+            if ($totalRaw === null || !is_numeric($totalRaw) || (isset($wpdb->last_error) && (string) $wpdb->last_error !== '')) throw new \RuntimeException('diagnostic_query_failed');
+            $total = (int) $totalRaw;
             $offset = ($paged - 1) * $perPage;
             $rows = $wpdb->get_results($wpdb->prepare(
                 "SELECT n.id,n.intent_key,n.audience,n.subject_aggregate,n.subject_aggregate_id,n.state,n.failure_reason_code,n.created_at,n.updated_at,
@@ -179,7 +186,8 @@ final class DiagnosticsController {
                     (SELECT d.delivery_state FROM {$deliveries} d WHERE d.notification_id=n.id ORDER BY d.delivery_sequence DESC LIMIT 1) AS delivery_state
                  FROM {$table} n WHERE {$whereSql} ORDER BY n.id DESC LIMIT %d OFFSET %d",
                 ...array_merge($args, array($perPage, $offset))
-            )) ?: array();
+            ));
+            if (!is_array($rows) || (isset($wpdb->last_error) && (string) $wpdb->last_error !== '')) throw new \RuntimeException('diagnostic_query_failed');
         } catch (\Throwable) {
             echo '<section class="dzn-settings-card" id="notification-register"><h2>Notification delivery register</h2><p>The notification register is unavailable. It is reported as unknown, not healthy.</p></section>';
             return;
@@ -268,7 +276,7 @@ final class DiagnosticsController {
     private static function renderErrors(string $window, string $severity, int $paged = 1): void {
         $service = new DiagnosticsReadService();
         try { $report = $service->report($window, 'exceptions', $severity); }
-        catch (\Throwable) { $report = ['errors' => [], 'window' => $window]; }
+        catch (\Throwable) { $report = ['errors' => [], 'errors_available' => false, 'window' => $window]; }
         echo '<section class="dzn-settings-card" id="recent-errors"><h2>Recent structured errors</h2>';
         echo '<form method="get" action="' . esc_url(admin_url('admin.php')) . '" class="dzn-settings-filter"><input type="hidden" name="page" value="' . esc_attr(self::PAGE) . '"><label>Time <select name="window">';
         foreach (DiagnosticsReadService::WINDOWS as $key => $label) echo '<option value="' . esc_attr($key) . '"' . selected($window, $key, false) . '>' . esc_html($label) . '</option>';
@@ -276,6 +284,10 @@ final class DiagnosticsController {
         foreach (['info' => 'Info', 'warning' => 'Warning', 'error' => 'Error'] as $key => $label) echo '<option value="' . esc_attr($key) . '"' . selected($severity, $key, false) . '>' . esc_html($label) . '</option>';
         echo '</select></label> <button class="button">Apply filters</button></form>';
         $errors = (array) ($report['errors'] ?? []);
+        if (($report['errors_available'] ?? true) !== true) {
+            echo '<p>Structured operational exceptions could not be read. This is unavailable, not an empty window.</p></section>';
+            return;
+        }
         if ($errors === []) { echo '<p>No structured operational exception was recorded in this window.</p></section>'; return; }
         $perPage = 20;
         $total = count($errors);

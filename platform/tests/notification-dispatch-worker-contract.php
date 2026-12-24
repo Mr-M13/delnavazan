@@ -5,4 +5,7 @@ foreach($ordered as$n){$i=strpos($p,$n);if($i===false||$i<=$last)throw new Runti
 foreach(array("NotificationSystemActor::run","NotificationSupport::uid()","evidence_channel'=>'system'","failure_class'=>'terminal'","failure_class'=>'retryable'") as$n)if(strpos($p,$n)===false)throw new RuntimeException('Worker contract missing '.$n);
 if(strpos($p,"gmdate('YmdHis')")!==false)throw new RuntimeException('Worker run identity must not use second-resolution clock text');
 if(strpos($p,'wp_schedule_event')!==false||strpos($p,'add_action')!==false)throw new RuntimeException('Worker must remain unregistered until live bindings exist');
+/* The required source gate also executes the worker recovery-scan boundary unit. */
+(static function (): void { require __DIR__ . '/notification-dispatch-worker-recovery-unit.php'; })();
+
 echo "Notification dispatch worker source contract passed\n";

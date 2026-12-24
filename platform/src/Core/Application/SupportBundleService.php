@@ -39,6 +39,7 @@ final class SupportBundleService {
                 'last_seen_at' => (string) ($error['last_seen_at'] ?? ''),
             );
         }
+        $errorsAvailable = ($report['summary']['errors_available'] ?? ($report['errors_available'] ?? true)) === true;
         $bundle = array(
             'bundle_version' => self::VERSION,
             'product' => 'Delnavazan Platform',
@@ -63,7 +64,8 @@ final class SupportBundleService {
                 'healthy' => (int) ($report['summary']['healthy'] ?? 0),
                 'attention' => (int) ($report['summary']['attention'] ?? 0),
                 'unavailable' => (int) ($report['summary']['unavailable'] ?? 0),
-                'errors' => (int) ($report['summary']['errors'] ?? 0),
+                'errors' => $errorsAvailable ? (int) ($report['summary']['errors'] ?? 0) : null,
+                'errors_available' => $errorsAvailable,
             ),
             'queues' => array(
                 'platform_outbox' => $this->counts($report['queues']['platform_outbox'] ?? array()),

@@ -13,8 +13,17 @@ final class CoreStatusRepository {
         $tables = [];
         foreach (self::TABLES as $suffix) {
             $table = $wpdb->prefix . 'dzn_' . $suffix;
-            $exists = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table)) === $table;
-            $tables[$suffix] = ['exists' => $exists, 'count' => $exists ? (int) $wpdb->get_var("SELECT COUNT(*) FROM {$table}") : null];
+            $existsRaw = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table));
+            $this->assertQueryOk();
+            $exists = $existsRaw === $table;
+            $count = null;
+            if ($exists) {
+                $countRaw = $wpdb->get_var("SELECT COUNT(*) FROM {$table}");
+                $this->assertQueryOk();
+                if ($countRaw === null || !is_numeric($countRaw)) throw new \RuntimeException('diagnostic_query_failed');
+                $count = (int) $countRaw;
+            }
+            $tables[$suffix] = ['exists' => $exists, 'count' => $count];
         }
 
         $exceptions = $tables['operational_exceptions']['exists'] ? $wpdb->prefix . 'dzn_operational_exceptions' : null;
@@ -29,6 +38,14 @@ final class CoreStatusRepository {
 
     private function exceptionCount(string $table, string $status): int {
         global $wpdb;
-        return (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$table} WHERE status = %s", $status));
+        $raw = $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$table} WHERE status = %s", $status));
+        $this->assertQueryOk();
+        if ($raw === null || !is_numeric($raw)) throw new \RuntimeException('diagnostic_query_failed');
+        return (int) $raw;
+    }
+
+    private function assertQueryOk(): void {
+        global $wpdb;
+        if (isset($wpdb->last_error) && (string) $wpdb->last_error !== '') throw new \RuntimeException('diagnostic_query_failed');
     }
 }

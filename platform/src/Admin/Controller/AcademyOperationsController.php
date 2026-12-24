@@ -57,11 +57,20 @@ final class AcademyOperationsController {
      * button all open the existing authority that completes the work.
      */
     private static function pendingActions(array $summary, array $snapshot): void {
-        $items = array_values(array_filter(self::pendingActionItems($summary), static fn(array $item): bool => (int) $item['count'] > 0));
+        $items = array_values(array_filter(self::pendingActionItems($summary), static function (array $item): bool {
+            if (array_key_exists('available', $item) && $item['available'] === false) return true;
+            return (int) $item['count'] > 0;
+        }));
         $introCount = count(self::introResponseRequests());
         $total = 0;
+        $unavailableCount = 0;
         $grouped = array();
         foreach ($items as $item) {
+            if (array_key_exists('available', $item) && $item['available'] === false) {
+                $unavailableCount++;
+                $grouped[(string) $item['area']][] = $item;
+                continue;
+            }
             $total += (int) $item['count'];
             $grouped[(string) $item['area']][] = $item;
         }
@@ -74,8 +83,12 @@ final class AcademyOperationsController {
         self::snapshotBand($snapshot);
         echo '<div class="dzn-panel__head"><div><h2>Needs Attention</h2><p>Every open administrator task, bundled by the nature of the work. Each card opens the existing authority that resolves it; nothing is repeated from Enrolment or Finance.</p></div>';
         if ($total > 0) echo '<span class="dzn-badge dzn-badge--red">' . esc_html(number_format_i18n($total)) . ' open</span>';
+        if ($unavailableCount > 0) echo '<span class="dzn-badge dzn-badge--red">Unavailable</span>';
         echo '</div>';
-        if ($total < 1) {
+        if ($unavailableCount > 0) {
+            echo '<p class="dzn-settings-meta dzn-attention-unavailable" role="status">Some attention sources could not be read. Unknown counts are excluded from the open total and shown as Unavailable; this is not an all-clear.</p>';
+        }
+        if ($total < 1 && $unavailableCount === 0) {
             echo '<p class="dzn-all-clear"><span aria-hidden="true">✓</span> No administrator task is waiting in your work areas.</p></section>';
             return;
         }
@@ -84,18 +97,27 @@ final class AcademyOperationsController {
             $hasIntroRequests = $areaKey === 'learners' && $introCount > 0;
             if (!$areaItems && !$hasIntroRequests) continue;
             usort($areaItems, static function (array $a, array $b): int {
+                $aUnavailable = array_key_exists('available', $a) && $a['available'] === false;
+                $bUnavailable = array_key_exists('available', $b) && $b['available'] === false;
+                if ($aUnavailable !== $bUnavailable) return $bUnavailable <=> $aUnavailable;
                 $aUrgent = empty($a['urgent']) ? 0 : 1;
                 $bUrgent = empty($b['urgent']) ? 0 : 1;
                 if ($aUrgent !== $bUrgent) return $bUrgent <=> $aUrgent;
-                return (int) $b['count'] <=> (int) $a['count'];
+                return (int) ($b['count'] ?? 0) <=> (int) ($a['count'] ?? 0);
             });
             $areaTotal = $hasIntroRequests ? $introCount : 0;
             $areaUrgent = $hasIntroRequests ? $introCount : 0;
+            $areaUnavailable = 0;
             foreach ($areaItems as $item) {
+                if (array_key_exists('available', $item) && $item['available'] === false) { $areaUnavailable++; continue; }
                 $areaTotal += (int) $item['count'];
                 if (!empty($item['urgent'])) $areaUrgent += (int) $item['count'];
             }
-            echo '<details class="dzn-attention-group" id="dzn-attention-' . esc_attr($areaKey) . '"' . ($areaUrgent > 0 ? ' open' : '') . '><summary class="dzn-attention-group__title"><span class="dzn-attention-group__name">' . esc_html($areaLabel) . '</span><span class="dzn-badge dzn-badge--gold">' . esc_html(number_format_i18n($areaTotal)) . '</span><span class="dzn-attention-group__urgent' . ($areaUrgent > 0 ? '' : ' is-waiting') . '">' . ($areaUrgent > 0 ? esc_html(number_format_i18n($areaUrgent)) . ' need attention' : 'Waiting') . '</span></summary><div class="dzn-attention-group__body"><p class="dzn-attention-group__description">' . esc_html(self::attentionAreaDescription((string) $areaKey)) . '</p>';
+            $areaBadge = $areaUnavailable > 0 && $areaTotal === 0 ? 'Unavailable' : number_format_i18n($areaTotal);
+            $areaUrgentLabel = $areaUnavailable > 0 && $areaUrgent === 0
+                ? 'Unavailable'
+                : ($areaUrgent > 0 ? number_format_i18n($areaUrgent) . ' need attention' : 'Waiting');
+            echo '<details class="dzn-attention-group" id="dzn-attention-' . esc_attr($areaKey) . '"' . ($areaUrgent > 0 ? ' open' : '') . '><summary class="dzn-attention-group__title"><span class="dzn-attention-group__name">' . esc_html($areaLabel) . '</span><span class="dzn-badge dzn-badge--gold">' . esc_html($areaBadge) . '</span><span class="dzn-attention-group__urgent' . ($areaUrgent > 0 ? '' : ' is-waiting') . '">' . esc_html($areaUrgentLabel) . '</span></summary><div class="dzn-attention-group__body"><p class="dzn-attention-group__description">' . esc_html(self::attentionAreaDescription((string) $areaKey)) . '</p>';
             if ($hasIntroRequests) self::introResponseQueue();
             if ($areaItems) {
                 echo '<div class="dzn-action-grid">';
@@ -201,7 +223,12 @@ final class AcademyOperationsController {
     private static function attentionCard(array $item): void {
         $url = add_query_arg(array_merge(array('page' => $item['page']), $item['args']), admin_url('admin.php'));
         if (!empty($item['anchor'])) $url .= '#' . $item['anchor'];
-        echo '<article class="dzn-action-card' . (!empty($item['urgent']) ? ' is-urgent' : '') . '"><div class="dzn-action-card__top"><span class="dzn-action-card__count">' . esc_html(number_format_i18n((int) $item['count'])) . '</span><span class="dzn-badge' . (!empty($item['urgent']) ? ' dzn-badge--red' : ' dzn-badge--gold') . '">' . (!empty($item['urgent']) ? 'Needs attention' : 'Waiting') . '</span></div><h3>' . esc_html($item['label']) . '</h3><p>' . esc_html($item['description']) . '</p>';
+        $unavailable = array_key_exists('available', $item) && $item['available'] === false;
+        $countLabel = $unavailable ? 'Unavailable' : number_format_i18n((int) $item['count']);
+        $badgeLabel = $unavailable ? 'Unavailable' : (!empty($item['urgent']) ? 'Needs attention' : 'Waiting');
+        $urgent = $unavailable || !empty($item['urgent']);
+        $badgeClass = ($unavailable || !empty($item['urgent'])) ? ' dzn-badge--red' : ' dzn-badge--gold';
+        echo '<article class="dzn-action-card' . ($urgent ? ' is-urgent' : '') . '"><div class="dzn-action-card__top"><span class="dzn-action-card__count">' . esc_html($countLabel) . '</span><span class="dzn-badge' . $badgeClass . '">' . esc_html($badgeLabel) . '</span></div><h3>' . esc_html($item['label']) . '</h3><p>' . esc_html($item['description']) . '</p>';
         $details = (array) ($item['details'] ?? array());
         if ($details) {
             $visible = array_slice($details, 0, 3);
@@ -224,10 +251,10 @@ final class AcademyOperationsController {
             echo '</ul>';
             if ($remaining > 0) echo '<p class="dzn-action-card__more">+' . esc_html(number_format_i18n($remaining)) . ' more in this list. Open the action to see every record.</p>';
         }
-        echo '<a class="button' . (!empty($item['urgent']) ? ' button-primary' : '') . '" href="' . esc_url($url) . '">' . esc_html($item['action']) . '</a></article>';
+        echo '<a class="button' . ($urgent ? ' button-primary' : '') . '" href="' . esc_url($url) . '">' . esc_html($item['action']) . '</a></article>';
     }
 
-    /** @return list<array{area:string,label:string,count:int,page:string,action:string,args:array<string,mixed>,description:string,urgent:bool,anchor:string,details?:list<array<string,mixed>>}> */
+    /** @return list<array{area:string,label:string,count:int|null,available?:bool,page:string,action:string,args:array<string,mixed>,description:string,urgent:bool,anchor:string,details?:list<array<string,mixed>>}> */
     private static function pendingActionItems(array $summary = array()): array {
         if (self::$pendingCache !== null) return self::$pendingCache;
         global $wpdb;
@@ -405,13 +432,29 @@ final class AcademyOperationsController {
             $items[] = array('area' => 'teachers', 'label' => 'Teacher profiles still in setup', 'count' => $setup, 'page' => 'dzn-teachers-menu', 'action' => 'Follow up onboarding', 'args' => array('view' => 'onboarding'), 'description' => 'A Teacher has not submitted a complete profile and availability, or their submission was returned. Follow up before they can be assigned.', 'urgent' => false, 'anchor' => 'teacher-onboarding');
         }
         if (current_user_can(NotificationRule::READ_CAPABILITY)) {
+            $notificationAvailable = true;
             try {
                 $report = (new NotificationDiagnosticsReadService())->report();
             } catch (\Throwable) {
                 $report = array();
+                $notificationAvailable = false;
             }
-            $attention = self::notificationAttention($report);
-            $items[] = array('area' => 'platform', 'label' => 'Notification delivery failures', 'count' => $attention['count'], 'page' => $attention['page'], 'action' => 'Open notification diagnostics', 'args' => $attention['args'], 'description' => 'A notification exhausted its retries, lost its lease, a queued event has no registered route, or a queue row points at a missing record. Each class below names the surface that resolves it; a provider hand-off is never reported as delivery.', 'urgent' => $attention['count'] > 0, 'anchor' => '', 'details' => $attention['details']);
+            $attention = self::notificationAttention($report, $notificationAvailable);
+            $items[] = array(
+                'area' => 'platform',
+                'label' => 'Notification delivery failures',
+                'count' => $attention['count'],
+                'available' => $attention['available'],
+                'page' => $attention['page'],
+                'action' => 'Open notification diagnostics',
+                'args' => $attention['args'],
+                'description' => $attention['available']
+                    ? 'A notification exhausted its retries, lost its lease, a queued event has no registered route, or a queue row points at a missing record. Each class below names the surface that resolves it; a provider hand-off is never reported as delivery.'
+                    : 'Notification delivery diagnostics could not be read. Counts are unavailable, never zero and never an all-clear; open notification diagnostics to inspect the read failure.',
+                'urgent' => $attention['available'] ? (int) $attention['count'] > 0 : true,
+                'anchor' => '',
+                'details' => $attention['details'],
+            );
         }
         if (current_user_can('dzn_manage_exceptions')) {
             $count = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}operational_exceptions WHERE status='open'");
@@ -434,12 +477,15 @@ final class AcademyOperationsController {
      * Overview warning permanently un-clearable.
      *
      * @param array<string,mixed> $report
-     * @return array{count:int,page:string,args:array<string,mixed>,details:list<array<string,mixed>>}
+     * @return array{available:bool,count:int|null,page:string,args:array<string,mixed>,details:list<array<string,mixed>>}
      */
-    private static function notificationAttention(array $report): array {
+    private static function notificationAttention(array $report, bool $available = true): array {
         $canDiagnostics = current_user_can('dzn_view_diagnostics') || current_user_can('manage_options');
         $page = $canDiagnostics ? 'dzn-system-health' : 'dzn-notifications';
         $args = $canDiagnostics ? array('component' => 'notifications') : array();
+        if (!$available) {
+            return array('available' => false, 'count' => null, 'page' => $page, 'args' => $args, 'details' => array());
+        }
         $surface = static function (string $state, string $fragment) use ($canDiagnostics): string {
             if (!$canDiagnostics) return admin_url('admin.php?page=dzn-notifications');
             $url = 'admin.php?page=dzn-system-health&component=notifications&ndays=0';
@@ -489,7 +535,7 @@ final class AcademyOperationsController {
                 'url' => (string) $class['url'],
             );
         }
-        return array('count' => $count, 'page' => $page, 'args' => $args, 'details' => $details);
+        return array('available' => true, 'count' => $count, 'page' => $page, 'args' => $args, 'details' => $details);
     }
 
     /**

@@ -157,7 +157,6 @@ delivery_event_stale
 diagnostic_category_unknown
 diagnostic_database_unavailable
 diagnostic_invalid_outcome
-diagnostic_query_failed
 diagnostics_forbidden
 dispatch_descriptor_incomplete
 eligibility_abort_invalid

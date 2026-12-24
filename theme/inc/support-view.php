@@ -12,7 +12,13 @@
 
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
-/** @return array<string,mixed>|null */
+/**
+ * The live Support View context. The service enforces the signed-cookie server
+ * expiry, the server-side target session binding and the request guard enforces
+ * containment; the theme only reads it and never swaps sessions itself.
+ *
+ * @return array<string,mixed>|null
+ */
 function dzn_theme_support_view_context(): ?array {
 	$class = '\\Delnavazan\\Platform\\Portals\\SupportViewSessionService';
 	if ( ! class_exists( $class ) ) { return null; }

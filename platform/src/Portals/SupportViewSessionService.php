@@ -29,6 +29,7 @@ final class SupportViewSessionService {
 
     private const COOKIE = 'dzn_support_view_session';
     private const TRANSIENT_PREFIX = 'dzn_support_switch_';
+    private const TARGET_PREFIX = 'dzn_support_target_';
     private const AUDIT_AGGREGATE = 'support_view';
     /** The cookie outlives the view slightly so Exit still restores the operator. */
     private const COOKIE_GRACE = 300;
@@ -64,12 +65,19 @@ final class SupportViewSessionService {
     public static function start(string $kind, int $principalId, string $returnUrl = ''): array {
         // One browser holds one view: close the previous one before switching
         // again, so no target session token is left behind.
-        if (self::context() !== null) self::end();
+        $previous = self::context();
+        $previousActorToken = is_array($previous) ? (string) ($previous['actor_session_token'] ?? '') : '';
+        if (is_array($previous)) self::end($previous);
         $actorId = (int) get_current_user_id();
         if ($actorId < 1) throw new \InvalidArgumentException('portal_principal_required');
         if (!current_user_can(self::CAPABILITY)) throw new \InvalidArgumentException('support_view_not_permitted');
         $owner = self::ownerUserId();
         if ($owner > 0 && $owner !== $actorId) throw new \InvalidArgumentException('support_view_not_owner');
+        // Record trusted server-side evidence of the operator's own session before switching.
+        $actorSessionToken = $previousActorToken !== '' ? $previousActorToken : self::currentSessionToken();
+        if ($actorSessionToken === '' || !self::sessionTokenValid($actorId, $actorSessionToken)) {
+            throw new \RuntimeException('support_view_unavailable');
+        }
         $kind = sanitize_key($kind);
         if (!in_array($kind, self::kinds(), true) || $principalId < 1) throw new \InvalidArgumentException('support_view_target_invalid');
 
@@ -99,6 +107,7 @@ final class SupportViewSessionService {
         if ($owner < 1 && function_exists('update_option')) update_option(self::OWNER_OPTION, $actorId, false);
 
         $now = time();
+        $expiresAt = $now + self::TTL_SECONDS;
         $context = array(
             'reference' => 'DZNSUP-' . strtoupper(bin2hex(random_bytes(6))),
             'token' => bin2hex(random_bytes(32)),
@@ -110,12 +119,30 @@ final class SupportViewSessionService {
             'reference_code' => (string) $row->reference_code,
             'return_url' => $returnUrl,
             'started_at' => $now,
-            'expires_at' => $now + self::TTL_SECONDS,
+            'expires_at' => $expiresAt,
             'mode' => self::MODE_READ_ONLY,
+            'actor_session_token' => $actorSessionToken,
+            'target_session_hash' => '',
         );
+        // The target session token expires with the signed switch cookie so the
+        // browser cannot retain the target authentication past the view lifetime.
+        $targetToken = self::createTargetSession($targetUserId, $expiresAt + self::COOKIE_GRACE);
+        if ($targetToken === '') throw new \RuntimeException('support_view_unavailable');
+        $targetHash = hash('sha256', $targetToken);
+        $context['target_session_hash'] = $targetHash;
         set_transient(self::key($context['token']), $context, self::TTL_SECONDS + self::COOKIE_GRACE);
+        set_transient(self::TARGET_PREFIX . $targetHash, array(
+            'reference' => $context['reference'],
+            'context_token' => (string) $context['token'],
+            'context_token_hash' => hash('sha256', (string) $context['token']),
+            'actor_id' => $actorId,
+            'kind' => $kind,
+            'principal_id' => $principalId,
+            'target_user_id' => $targetUserId,
+            'expires_at' => $expiresAt + self::COOKIE_GRACE,
+        ), self::TTL_SECONDS + self::COOKIE_GRACE);
         self::writeCookie($context);
-        self::switchSession($targetUserId);
+        self::switchSession($targetUserId, $targetToken);
         self::audit('support_view.started', $context, array());
         return $context;
     }
@@ -132,7 +159,7 @@ final class SupportViewSessionService {
     public static function context(): ?array {
         if (!function_exists('get_transient')) return null;
         $cookie = self::readCookie();
-        if ($cookie === null) return null;
+        if ($cookie === null || !empty($cookie['expired'])) return null;
         $context = get_transient(self::key($cookie['token']));
         if (!is_array($context)) return null;
         if (!hash_equals((string) ($context['token'] ?? ''), $cookie['token'])) return null;
@@ -142,6 +169,18 @@ final class SupportViewSessionService {
         // is the operator (or nobody), the view is over: report no context so the
         // request guard restores the operator instead of blocking their admin.
         if (function_exists('get_current_user_id') && (int) get_current_user_id() !== (int) ($context['target_user_id'] ?? 0)) return null;
+        // The live context is bound to the exact target session token created for
+        // this browser and its server-side marker; a different/revoked target
+        // session must not inherit the view.
+        $sessionToken = self::currentSessionToken();
+        if ($sessionToken === '') return null;
+        $targetHash = hash('sha256', $sessionToken);
+        if (!hash_equals((string) ($context['target_session_hash'] ?? ''), $targetHash)) return null;
+        $marker = get_transient(self::TARGET_PREFIX . $targetHash);
+        if (!is_array($marker)) return null;
+        if (!hash_equals((string) ($marker['context_token_hash'] ?? ''), hash('sha256', (string) $context['token']))) return null;
+        if ((int) ($marker['actor_id'] ?? 0) !== (int) ($context['actor_id'] ?? 0)) return null;
+        if ((int) ($marker['target_user_id'] ?? 0) !== (int) ($context['target_user_id'] ?? 0)) return null;
         return $context;
     }
 
@@ -158,38 +197,85 @@ final class SupportViewSessionService {
         return self::readCookie() !== null;
     }
 
+    /** Whether this browser's current WordPress session is tracked as a Support View target. */
+    public static function hasTargetSessionMarker(): bool {
+        return self::markerForCurrentSession() !== null;
+    }
+
     /**
-     * Leave the view and restore the operator's own session.
+     * Leave the view and restore the operator's own session when server-side
+     * operator-session evidence still verifies and the owner gate passes.
+     * Otherwise the target session is destroyed and authentication is cleared.
      *
      * @param array<string,mixed>|null $context
      */
     public static function end(?array $context = null): void {
         $context ??= self::context();
         if (!is_array($context)) {
-            self::clearCookie();
+            $cookie = self::readCookie();
+            $marker = self::markerForCurrentSession();
+            if ($cookie !== null || $marker !== null) {
+                $actorId = (int) ($cookie['actor'] ?? $marker['actor_id'] ?? 0);
+                if (is_array($marker)) self::audit('support_view.expired', self::contextFromMarker($marker), array('restored' => 0));
+                if ($cookie !== null) delete_transient(self::key($cookie['token']));
+                if (is_array($marker) && !empty($marker['context_token'])) delete_transient(self::key((string) $marker['context_token']));
+                self::destroySupportSession(null, $marker, $actorId);
+                self::clearCookie();
+            }
             return;
         }
-        delete_transient(self::key((string) ($context['token'] ?? '')));
+        $marker = self::markerForCurrentSession();
+        $willRestore = self::canRestoreActor($context);
+        $token = (string) ($context['token'] ?? '');
+        if ($token !== '') delete_transient(self::key($token));
+        if (is_array($marker) && !empty($marker['context_token'])) delete_transient(self::key((string) $marker['context_token']));
+        self::destroySupportSession($context, $marker, (int) ($context['actor_id'] ?? 0));
         self::clearCookie();
-        self::restoreActor((int) ($context['actor_id'] ?? 0));
-        self::audit('support_view.ended', $context, array());
+        $restored = false;
+        if ($willRestore) $restored = self::restoreActor($context);
+        self::audit('support_view.ended', $context, array('restored' => $restored ? 1 : 0));
     }
 
     /**
-     * Recover a browser whose switch record is gone: restore the operator and
-     * drop the stale cookie. Returns true when a cookie was found.
+     * Recover a browser whose switch record expired or is gone.
+     *
+     * The operator is restored only when the signed cookie is unexpired, the
+     * server-side context matches, the owner gate and capability still hold and
+     * the operator's original WordPress session token is still valid. In every
+     * other case the target session is destroyed and authentication is cleared,
+     * requiring explicit reauthentication. Returns true only when the operator
+     * was restored.
      */
     public static function recover(): bool {
         $cookie = self::readCookie();
-        if ($cookie === null) return false;
-        $context = get_transient(self::key($cookie['token']));
-        if (is_array($context)) {
-            delete_transient(self::key($cookie['token']));
-            self::audit('support_view.expired', $context, array());
+        $marker = self::markerForCurrentSession();
+        if ($cookie === null && $marker === null) return false;
+        $context = null;
+        if ($cookie !== null) {
+            $stored = get_transient(self::key($cookie['token']));
+            if (is_array($stored)
+                && hash_equals((string) ($stored['token'] ?? ''), $cookie['token'])
+                && (int) ($stored['actor_id'] ?? 0) === (int) $cookie['actor']) {
+                $context = $stored;
+            }
         }
+        $willRestore = $cookie !== null && empty($cookie['expired']) && $context !== null && self::canRestoreActor($context);
+        if ($context !== null) {
+            self::audit('support_view.expired', $context, array('restored' => $willRestore ? 1 : 0));
+        } elseif ($marker !== null) {
+            self::audit('support_view.expired', self::contextFromMarker($marker), array('restored' => 0));
+        }
+        if ($context !== null) {
+            delete_transient(self::key((string) ($context['token'] ?? '')));
+        } elseif ($cookie !== null) {
+            delete_transient(self::key($cookie['token']));
+        }
+        if ($marker !== null && !empty($marker['context_token'])) delete_transient(self::key((string) $marker['context_token']));
+        self::destroySupportSession($context, $marker, (int) ($cookie['actor'] ?? $marker['actor_id'] ?? 0));
         self::clearCookie();
-        self::restoreActor((int) $cookie['actor']);
-        return true;
+        $restored = false;
+        if ($willRestore && $context !== null) $restored = self::restoreActor($context);
+        return $restored;
     }
 
     /** Record one portal screen opened during the session, once per session. */
@@ -264,25 +350,148 @@ final class SupportViewSessionService {
 
     // ------------------------------------------------------------------ session
 
-    /** Make this browser's WordPress session the target person's. */
-    private static function switchSession(int $userId): void {
-        if (!function_exists('wp_set_auth_cookie')) return;
+    /** Create the target's server-side session token with the view-aligned expiry. */
+    private static function createTargetSession(int $userId, int $expiresAt): string {
+        $manager = self::sessionManager($userId);
+        if ($manager === null) return '';
+        try {
+            return (string) $manager->create($expiresAt);
+        } catch (\Throwable $e) {
+            return '';
+        }
+    }
+
+    /** Make this browser's WordPress session the target person's using the created token. */
+    private static function switchSession(int $userId, string $token): void {
         if (function_exists('wp_set_current_user')) wp_set_current_user($userId);
-        wp_set_auth_cookie($userId, false, function_exists('is_ssl') ? (bool) is_ssl() : false);
+        if (!function_exists('wp_set_auth_cookie')) return;
+        $ssl = function_exists('is_ssl') ? (bool) is_ssl() : false;
+        if ($token !== '') wp_set_auth_cookie($userId, false, $ssl, $token);
+        else wp_set_auth_cookie($userId, false, $ssl);
+    }
+
+    private static function sessionManager(int $userId): ?object {
+        if ($userId < 1 || !class_exists('\WP_Session_Tokens')) return null;
+        try {
+            return \WP_Session_Tokens::get_instance($userId);
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    private static function sessionTokenValid(int $userId, string $token): bool {
+        if ($userId < 1 || $token === '') return false;
+        $manager = self::sessionManager($userId);
+        if ($manager === null) return false;
+        try {
+            return (bool) $manager->verify($token);
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    private static function currentSessionToken(): string {
+        if (!function_exists('wp_get_session_token')) return '';
+        try {
+            $token = wp_get_session_token();
+        } catch (\Throwable $e) {
+            return '';
+        }
+        return is_string($token) ? $token : '';
+    }
+
+    /** @return array<string,mixed>|null */
+    private static function markerForCurrentSession(): ?array {
+        $token = self::currentSessionToken();
+        if ($token === '' || !function_exists('get_transient')) return null;
+        $marker = get_transient(self::TARGET_PREFIX . hash('sha256', $token));
+        return is_array($marker) ? $marker : null;
     }
 
     /**
-     * Sign the browser back in as the operator. The target's session token
-     * created for this view is destroyed; the person's other sessions are not
-     * touched.
+     * @param array<string,mixed> $marker
+     * @return array<string,mixed>
      */
-    private static function restoreActor(int $actorId): void {
-        if ($actorId < 1 || !function_exists('wp_set_auth_cookie')) return;
-        if (function_exists('get_current_user_id') && (int) get_current_user_id() !== $actorId && function_exists('wp_destroy_current_session')) {
-            wp_destroy_current_session();
-        }
+    private static function contextFromMarker(array $marker): array {
+        return array(
+            'reference' => (string) ($marker['reference'] ?? ''),
+            'actor_id' => (int) ($marker['actor_id'] ?? 0),
+            'kind' => (string) ($marker['kind'] ?? ''),
+            'principal_id' => (int) ($marker['principal_id'] ?? 0),
+            'target_user_id' => (int) ($marker['target_user_id'] ?? 0),
+        );
+    }
+
+    /**
+     * Restoring the operator requires the owner gate, capability and a still
+     * valid server-side session token recorded before the switch.
+     *
+     * @param array<string,mixed> $context
+     */
+    private static function canRestoreActor(array $context): bool {
+        $actorId = (int) ($context['actor_id'] ?? 0);
+        if ($actorId < 1) return false;
+        if ((int) ($context['target_user_id'] ?? 0) === $actorId) return false;
+        $owner = self::ownerUserId();
+        if ($owner < 1 || $owner !== $actorId) return false;
+        if (!function_exists('user_can') || !user_can($actorId, self::CAPABILITY)) return false;
+        $token = (string) ($context['actor_session_token'] ?? '');
+        return self::sessionTokenValid($actorId, $token);
+    }
+
+    /**
+     * Sign the browser back in as the operator on the verified original session
+     * token; never mints a new operator session from cookie data alone.
+     *
+     * @param array<string,mixed> $context
+     */
+    private static function restoreActor(array $context): bool {
+        if (!self::canRestoreActor($context)) return false;
+        $actorId = (int) ($context['actor_id'] ?? 0);
+        $token = (string) ($context['actor_session_token'] ?? '');
+        if (!function_exists('wp_set_auth_cookie')) return false;
         if (function_exists('wp_set_current_user')) wp_set_current_user($actorId);
-        wp_set_auth_cookie($actorId, false, function_exists('is_ssl') ? (bool) is_ssl() : false);
+        $ssl = function_exists('is_ssl') ? (bool) is_ssl() : false;
+        wp_set_auth_cookie($actorId, false, $ssl, $token);
+        return true;
+    }
+
+    /**
+     * Destroy the target session token created for this browser and clear auth
+     * cookies so the browser cannot remain signed in as the target.
+     *
+     * @param array<string,mixed>|null $context
+     * @param array<string,mixed>|null $marker
+     */
+    private static function destroySupportSession(?array $context, ?array $marker, int $actorId): bool {
+        $token = self::currentSessionToken();
+        if ($marker === null && $token !== '' && function_exists('get_transient')) {
+            $candidate = get_transient(self::TARGET_PREFIX . hash('sha256', $token));
+            if (is_array($candidate)) $marker = $candidate;
+        }
+        $current = function_exists('get_current_user_id') ? (int) get_current_user_id() : 0;
+        $targetId = (int) ($context['target_user_id'] ?? $marker['target_user_id'] ?? 0);
+        if ($targetId < 1 && $current > 0 && $actorId > 0 && $current !== $actorId) $targetId = $current;
+        $isTarget = is_array($marker)
+            || ($targetId > 0 && $current === $targetId)
+            || ($current > 0 && $actorId > 0 && $current !== $actorId);
+        if (!$isTarget) return false;
+        if ($token !== '') {
+            if ($targetId > 0) {
+                $manager = self::sessionManager($targetId);
+                if ($manager !== null) {
+                    try { $manager->destroy($token); } catch (\Throwable $e) {}
+                }
+            }
+            delete_transient(self::TARGET_PREFIX . hash('sha256', $token));
+        }
+        if (is_array($context) && !empty($context['target_session_hash'])) {
+            delete_transient(self::TARGET_PREFIX . (string) $context['target_session_hash']);
+        }
+        if (function_exists('wp_destroy_current_session')) wp_destroy_current_session();
+        if (function_exists('wp_clear_auth_cookie')) wp_clear_auth_cookie();
+        if (function_exists('wp_set_current_user')) wp_set_current_user(0);
+        return true;
     }
 
     // ------------------------------------------------------------------- cookie
@@ -298,7 +507,7 @@ final class SupportViewSessionService {
         self::storeCookie($value, $expires);
     }
 
-    /** @return array{token:string,actor:int,expires:int}|null */
+    /** @return array{token:string,actor:int,expires:int,expired:bool}|null */
     private static function readCookie(): ?array {
         $raw = isset($_COOKIE[self::COOKIE]) ? (string) $_COOKIE[self::COOKIE] : '';
         if ($raw === '') return null;
@@ -311,7 +520,7 @@ final class SupportViewSessionService {
         if ($actor < 1 || $expires < 1) return null;
         $expected = self::signature($token, $actor, $expires);
         if ($expected === '' || !hash_equals($expected, (string) $parts[3])) return null;
-        return array('token' => $token, 'actor' => $actor, 'expires' => $expires);
+        return array('token' => $token, 'actor' => $actor, 'expires' => $expires, 'expired' => $expires <= time());
     }
 
     private static function clearCookie(): void {

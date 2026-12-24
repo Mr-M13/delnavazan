@@ -54,6 +54,11 @@ $fail( str_contains( $session, 'support_view.full_access' ) && str_contains( $se
 $fail( str_contains( $session, 'support_view.screen' ), 'Each portal screen opened must be audited' );
 $fail( str_contains( $session, "hash_equals((string) (\$context['token'] ?? ''), \$cookie['token'])" ), 'A cookie that does not match the server-side token must be rejected' );
 $fail( str_contains( $session, "hash_hmac('sha256', 'support-view|'" ), 'The switch cookie must be signed' );
+$fail( str_contains( $session, 'WP_Session_Tokens' ) && str_contains( $session, 'wp_get_session_token' ), 'The switch must bind to server-side WordPress session tokens' );
+$fail( str_contains( $session, 'actor_session_token' ) && str_contains( $session, 'sessionTokenValid' ) && str_contains( $session, 'canRestoreActor' ), 'Operator restoration must require verified server-side session evidence, capability and owner gate' );
+$fail( str_contains( $session, 'target_session_hash' ) && str_contains( $session, 'TARGET_PREFIX' ) && str_contains( $session, 'hasTargetSessionMarker' ), 'The target session token must be tracked and bound to the server-side view record' );
+$fail( str_contains( $session, "'expired' => \$expires <= time()" ) && str_contains( $session, "!empty(\$cookie['expired'])" ), 'The signed switch cookie expiry must be enforced against server time' );
+$fail( str_contains( $session, 'wp_clear_auth_cookie' ) && str_contains( $session, 'destroySupportSession' ), 'Expired or missing context must destroy the target session and clear auth cookies' );
 
 /* The read-only boundary is a real session plus a request guard, not a resolver hack. */
 $fail( ! str_contains( $guard, 'portal_support_view_active' ) && ! str_contains( $guard, 'SupportViewSessionService' ), 'The ordinary resolver must no longer carry a support-view refusal: the session is real' );
@@ -62,6 +67,7 @@ $fail( str_contains( $requestGuard, 'class SupportViewRequestGuard' ), 'The read
 $fail( str_contains( $requestGuard, "add_action('init', array(__CLASS__, 'enforce'), 0)" ), 'The guard must run before routing' );
 $fail( str_contains( $requestGuard, "!in_array(\$method, array('GET', 'HEAD', 'OPTIONS'), true)" ) && str_contains( $requestGuard, 'SupportViewSessionService::recordBlocked(' ), 'Every state-changing request must be refused and audited' );
 $fail( str_contains( $requestGuard, "str_starts_with(\$path, '/wp-admin')" ) && str_contains( $requestGuard, 'SupportViewSessionService::recover()' ), 'The guard must keep the operator out of wp-admin and restore them when the view is gone' );
+$fail( str_contains( $requestGuard, 'SupportViewSessionService::hasTargetSessionMarker()' ) && str_contains( $requestGuard, 'self::toLogin()' ), 'The guard must contain a stale target session without a switch cookie and require reauthentication' );
 $fail( str_contains( $requestGuard, 'SupportViewController::START' ) && str_contains( $requestGuard, 'SupportViewController::END' ), 'The view\'s own start and end commands must always reach their handlers, so a replayed start cannot dead-end' );
 $fail( str_contains( $requestGuard, "\$_POST['action']" ) && ! str_contains( $requestGuard, "\$_REQUEST['action']" ) && str_contains( $requestGuard, "\$method === 'POST' && self::isAdminPostPath(\$path)" ), 'Support View command exemption must be scoped to POST admin-post.php handler requests only' );
 $fail( str_contains( $requestGuard, 'SupportViewController::exitForm(' ), 'A refusal page must offer a way back to the portal and an Exit command' );
@@ -95,7 +101,7 @@ $fail( str_contains( $controller, 'check_admin_referer(' ), 'Both commands must 
 $fail( str_contains( $controller, 'wp_nonce_field(' ) || str_contains( $controller, 'wp_nonce_url(' ), 'The entry button must carry a nonce' );
 $fail( str_contains( $controller, 'SupportViewSessionService::canStart()' ), 'The controller must gate on the owner and administrator check' );
 $fail( str_contains( $controller, '$active = SupportViewSessionService::context();' ), 'A start that arrives while a view is open must return to that portal instead of being refused' );
-$fail( str_contains( $controller, 'SupportViewSessionService::end(null)' ), 'Ending without a context must still clear a stale switch cookie' );
+$fail( str_contains( $controller, 'SupportViewSessionService::recover()' ) && str_contains( $controller, 'SupportViewSessionService::hasTargetSessionMarker()' ), 'Ending or starting without a live context must recover with server-side evidence or destroy the target session' );
 $fail( str_contains( $controller, "MODE = 'dzn_support_view_mode'" ) && str_contains( $controller, 'public static function handleMode()' ), 'The owner must be able to lift and restore read-only from inside the view' );
 $fail( str_contains( $controller, 'public static function modeForm(' ) && str_contains( $controller, 'SupportViewSessionService::setMode(' ), 'The banner must render the mode command and apply it' );
 $fail( str_contains( $controller, 'user_can($actor, SupportViewSessionService::CAPABILITY)' ), 'The mode command must prove the capability on the operator, not on the person the browser is signed in as' );
@@ -124,6 +130,7 @@ $fail( str_contains( $themeSession, 'نمای پشتیبانی' ) && str_contain
 $fail( str_contains( $themeSession, 'data-dzn-support-view' ), 'The portal must be marked as a support view' );
 $fail( str_contains( $themeSession, 'preventDefault' ) && str_contains( $themeSession, 'pointer-events:none' ), 'The operator copy must make its action controls inert' );
 $fail( str_contains( $themeSession, 'location.reload' ), 'The operator copy must refresh so it shows the result of the person\'s action' );
+$fail( str_contains( $themeSession, '$class::context()' ) && ! str_contains( $themeSession, 'wp_set_auth_cookie' ), 'The theme must read the live service context and never swap sessions itself' );
 $fail( str_contains( $themeSession, 'SupportViewController::exitForm' ), 'The banner must offer an Exit command' );
 $fail( str_contains( $themeSession, 'SupportViewController::modeForm(' ), 'The banner must offer the mode command' );
 $inertCss   = strpos( $themeSession, 'opacity:.55' );

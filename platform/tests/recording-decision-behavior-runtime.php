@@ -236,4 +236,68 @@ dzn_rda_assert($wpdb->query($wpdb->prepare("DELETE FROM {$p}student_principal_li
 dzn_rda_assert($wpdb->query("ALTER TABLE {$p}student_principal_links ADD UNIQUE KEY principal_active(wordpress_user_id,active_slot)")!==false,'fixture must restore the Student link uniqueness index');
 foreach(array($studentI1,$studentI2)as$student)dzn_rda_assert(dzn_rda_count('student',$student)===0,'ambiguous Student must not gain a decision');
 
+// Two-connection consent worker stale-lease race: a reclaimed attempt must not overwrite the new
+// owner's dataset state or append stale evidence.
+dzn_rda_assert(function_exists('proc_open'),'consent worker two-connection regression requires proc_open');
+$raceSource='consent-worker-race-'.substr(Identifier::uid(),0,12);
+$raceNow=gmdate('Y-m-d H:i:s');
+dzn_rda_assert($wpdb->insert($p.'consent_dataset_items',array(
+    'uid'=>Identifier::uid(),'dataset_key'=>'persian_music_research','dataset_version'=>'v1',
+    'source_recording_id'=>$raceSource,'lesson_id'=>1,'teacher_id'=>1,'student_id'=>1,
+    'content_digest'=>hash('sha256',$raceSource),'consent_evidence_digest'=>hash('sha256','consent-worker-race'),
+    'eligibility_result'=>'eligible','eligibility_reason'=>'race_fixture',
+    'pseudonym_subject'=>substr(hash('sha256',$raceSource),0,64),'exclusion_state'=>'none',
+    'created_at'=>$raceNow,'created_by'=>7,'updated_at'=>$raceNow,'updated_by'=>7,
+))!==false,'consent worker race item fixture must insert');
+$raceItem=(int)$wpdb->insert_id;
+dzn_rda_assert($wpdb->insert($p.'consent_processing_jobs',array(
+    'uid'=>Identifier::uid(),'job_key_digest'=>hash('sha256','consent-worker-race-job-'.Identifier::uid()),
+    'job_type'=>'dataset_exclusion','subject_type'=>'student','subject_id'=>1,
+    'purpose_code'=>Delnavazan\Platform\Core\Application\ConsentPurposeRegistry::STUDENT_RESEARCH,
+    'source_kind'=>'dataset_item','source_id'=>$raceItem,'state'=>'pending','attempts'=>0,'max_attempts'=>5,
+    'available_at'=>gmdate('Y-m-d H:i:s',time()-60),
+    'created_at'=>$raceNow,'created_by'=>7,'updated_at'=>$raceNow,'updated_by'=>7,
+))!==false,'consent worker race job fixture must insert');
+$raceJob=(int)$wpdb->insert_id;
+$raceDir=rtrim(sys_get_temp_dir(),'/').'/dzn-consent-worker-race-'.bin2hex(random_bytes(6));
+dzn_rda_assert(mkdir($raceDir,0700,true),'consent worker race fixture directory must be creatable');
+$raceClaimed=$raceDir.'/claimed';$raceGo=$raceDir.'/go';$raceResult=$raceDir.'/result';$raceError=$raceDir.'/child-error';
+$childEnv=getenv();if(!is_array($childEnv))$childEnv=array();
+$childEnv=array_merge($childEnv,array(
+    'DZN_CONSENT_WORKER_RACE'=>'authority','DZN_WP_ROOT'=>ABSPATH,'DZN_CONSENT_JOB_ID'=>(string)$raceJob,
+    'DZN_CONSENT_CLAIMED_FILE'=>$raceClaimed,'DZN_CONSENT_GO_FILE'=>$raceGo,
+    'DZN_CONSENT_RESULT_FILE'=>$raceResult,'DZN_CONSENT_ERROR_FILE'=>$raceError,
+));
+$raceChild=proc_open(array(PHP_BINARY,__DIR__.'/consent-worker-lease-race-helper.php'),array(1=>array('pipe','w'),2=>array('pipe','w')),$racePipes,null,$childEnv);
+dzn_rda_assert(is_resource($raceChild),'consent worker race child process must start');
+$raceDeadline=microtime(true)+20.0;
+while(!is_file($raceClaimed)&&microtime(true)<$raceDeadline)usleep(50000);
+dzn_rda_assert(is_file($raceClaimed),'consent worker race child must claim the fixture job');
+$raceClaim=json_decode((string)file_get_contents($raceClaimed),true);
+dzn_rda_assert(is_array($raceClaim)&&(int)($raceClaim['job_id']??0)===$raceJob&&(string)($raceClaim['token']??'')!=='','consent worker race child must record its claimed job and lease token');
+dzn_rda_assert($wpdb->update($p.'consent_processing_jobs',array('lease_expires_at'=>gmdate('Y-m-d H:i:s',time()-60)),array('id'=>$raceJob,'state'=>'running'))===1,'fixture must expire the child lease');
+$raceOwner=(new Delnavazan\Platform\Core\Application\ConsentLifecycleWorker())->run(10);
+dzn_rda_assert(($raceOwner['completed']??0)>=1,'new owner must reclaim and complete the expired job');
+$raceJobRow=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}consent_processing_jobs WHERE id=%d",$raceJob));
+dzn_rda_assert($raceJobRow!==null&&(string)$raceJobRow->state==='completed'&&(int)$raceJobRow->attempts===2,'new owner must complete the reclaimed attempt');
+$raceItemRow=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}consent_dataset_items WHERE id=%d",$raceItem));
+dzn_rda_assert($raceItemRow!==null&&(string)$raceItemRow->exclusion_state==='excluded'&&(string)$raceItemRow->exclusion_reason==='research_consent_withdrawn','new owner must exclude the dataset item');
+dzn_rda_assert($wpdb->update($p.'consent_dataset_items',array('eligibility_result'=>'quarantined','eligibility_reason'=>'new_owner_quarantine','exclusion_state'=>'quarantine_pending','exclusion_reason'=>'new_owner_quarantine','updated_by'=>99),array('id'=>$raceItem))===1,'fixture must install the new owner state before the stale attempt runs');
+$raceEventsBefore=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}consent_processing_events WHERE job_id=%d",$raceJob));
+file_put_contents($raceGo,'go');
+$raceResultDeadline=microtime(true)+20.0;
+while(!is_file($raceResult)&&!is_file($raceError)&&microtime(true)<$raceResultDeadline)usleep(50000);
+$raceOut=stream_get_contents($racePipes[1]);$raceErr=stream_get_contents($racePipes[2]);
+fclose($racePipes[1]);fclose($racePipes[2]);$raceExit=proc_close($raceChild);
+$raceChildError=is_file($raceError)?trim((string)file_get_contents($raceError)):'';
+$raceOutcome=is_file($raceResult)?(json_decode((string)file_get_contents($raceResult),true)['outcome']??''):'';
+foreach(array($raceClaimed,$raceGo,$raceResult,$raceError) as $raceFile)@unlink($raceFile);
+@rmdir($raceDir);
+dzn_rda_assert($raceExit===0&&$raceChildError==='', 'consent worker race child must finish cleanly: '.$raceChildError.' '.trim($raceErr).' '.trim($raceOut));
+dzn_rda_assert($raceOutcome==='lease_lost','stale consent worker must be refused as lease_lost, got '.$raceOutcome);
+$raceItemAfter=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}consent_dataset_items WHERE id=%d",$raceItem));
+dzn_rda_assert($raceItemAfter!==null&&(string)$raceItemAfter->exclusion_state==='quarantine_pending'&&(string)$raceItemAfter->exclusion_reason==='new_owner_quarantine'&&(int)$raceItemAfter->updated_by===99,'stale consent worker must not overwrite the new owner dataset state');
+$raceEventsAfter=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}consent_processing_events WHERE job_id=%d",$raceJob));
+dzn_rda_assert($raceEventsAfter===$raceEventsBefore,'stale consent worker must not append evidence');
+
 echo "Recording decision behavior runtime: PASS\n";

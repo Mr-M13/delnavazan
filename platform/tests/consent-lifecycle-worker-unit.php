@@ -2,15 +2,22 @@
 /** ConsentLifecycleWorker: expired-lease reclaim and lease-token fencing. */
 final class DznConsentWorkerFakeWpdb {
     public string $prefix = 'wp_';
+    public string $last_error = '';
     public array $jobs = array();
     public array $events = array();
     public bool $fail_start = false;
     public bool $fail_commit = false;
     public bool $fail_event = false;
+    public bool $fail_get_row = false;
+    public bool $fail_update = false;
+    public int $fail_commit_at = 0;
+    public int $commit_calls = 0;
+    public ?object $lock_row_override = null;
     private ?array $snapshot = null;
 
     public function query(string $sql): bool {
         $sql = trim($sql);
+        $this->last_error = '';
         if (strcasecmp($sql, 'START TRANSACTION') === 0) {
             if ($this->fail_start) return false;
             $this->snapshot = array(
@@ -20,7 +27,8 @@ final class DznConsentWorkerFakeWpdb {
             return true;
         }
         if (strcasecmp($sql, 'COMMIT') === 0) {
-            if ($this->fail_commit) return false;
+            $this->commit_calls++;
+            if ($this->fail_commit || ($this->fail_commit_at > 0 && $this->commit_calls === $this->fail_commit_at)) return false;
             $this->snapshot = null;
             return true;
         }
@@ -38,6 +46,9 @@ final class DznConsentWorkerFakeWpdb {
     }
 
     public function get_row(string $sql) {
+        $this->last_error = '';
+        if ($this->fail_get_row) { $this->last_error = 'db_error'; return null; }
+        if ($this->lock_row_override !== null && preg_match('/WHERE id=\d+\s+LIMIT 1\s+FOR UPDATE/i', $sql)) return clone $this->lock_row_override;
         if (preg_match('/WHERE id=(\d+)\s+LIMIT 1/i', $sql, $m)) {
             return $this->jobById((int) $m[1]);
         }
@@ -54,7 +65,9 @@ final class DznConsentWorkerFakeWpdb {
         return null;
     }
 
-    public function update(string $table, array $data, array $where): int {
+    public function update(string $table, array $data, array $where): int|false {
+        $this->last_error = '';
+        if ($this->fail_update) { $this->last_error = 'db_error'; return false; }
         if (!str_contains($table, 'consent_processing_jobs')) return 0;
         $updated = 0;
         foreach ($this->jobs as $index => $job) {
@@ -67,8 +80,9 @@ final class DznConsentWorkerFakeWpdb {
     }
 
     public function insert(string $table, array $data): int|false {
+        $this->last_error = '';
         if (!str_contains($table, 'consent_processing_events')) return 0;
-        if ($this->fail_event) return false;
+        if ($this->fail_event) { $this->last_error = 'db_error'; return false; }
         $this->events[] = (object) $data;
         return 1;
     }
@@ -78,9 +92,15 @@ final class DznConsentWorkerFakeWpdb {
         foreach ($jobs as $job) $this->jobs[] = (object) $job;
         $this->events = $events;
         $this->snapshot = null;
+        $this->last_error = '';
         $this->fail_start = false;
         $this->fail_commit = false;
         $this->fail_event = false;
+        $this->fail_get_row = false;
+        $this->fail_update = false;
+        $this->fail_commit_at = 0;
+        $this->commit_calls = 0;
+        $this->lock_row_override = null;
     }
 
     public function jobById(int $id): ?object {
@@ -202,5 +222,48 @@ $caught = null;
 try { $failMethod->invoke($worker, $lease9['job'], new RuntimeException('retryable_failure'), $lease9['token']); } catch (Throwable $error) { $caught = $error; }
 $fail($caught instanceof RuntimeException && $caught->getMessage() === 'consent_processing_job_persistence_failed', 'A failed retry event insert must surface persistence failure');
 $fail($db->jobById(9)->state === 'running' && $db->events === array(), 'A failed retry event insert must roll back the state update and append no event');
+
+/* Public run() must surface completion persistence failures without converting them to job failures. */
+$runWorker = $reflection->newInstanceWithoutConstructor();
+$db->reset(array(array_merge($base, array('id' => 10, 'job_type' => 'recording_disposition'))));
+$db->fail_event = true;
+$caught = null;
+try { $runWorker->run(1); } catch (Throwable $error) { $caught = $error; }
+$fail($caught instanceof RuntimeException && $caught->getMessage() === 'consent_processing_job_persistence_failed', 'A completion event failure from run() must surface persistence failure, not be swallowed');
+$fail($db->jobById(10)->state === 'running' && (int) $db->jobById(10)->attempts === 1 && $db->events === array(), 'A completion event failure must leave the claimed running attempt rolled back with no event');
+
+$db->reset(array(array_merge($base, array('id' => 11, 'job_type' => 'recording_disposition'))));
+$db->fail_commit_at = 2;
+$caught = null;
+try { $runWorker->run(1); } catch (Throwable $error) { $caught = $error; }
+$fail($caught instanceof RuntimeException && $caught->getMessage() === 'consent_processing_job_persistence_failed', 'A completion commit failure from run() must surface persistence failure');
+$fail($db->jobById(11)->state === 'running' && (int) $db->jobById(11)->attempts === 1 && $db->events === array(), 'A completion commit failure must roll back the completion state and event');
+
+/* Claim database failures must surface, not masquerade as an empty queue. */
+$db->reset(array(array_merge($base, array('id' => 12))));
+$db->fail_get_row = true;
+$caught = null;
+try { $runWorker->run(1); } catch (Throwable $error) { $caught = $error; }
+$fail($caught instanceof RuntimeException && $caught->getMessage() === 'consent_processing_job_persistence_failed', 'A failed claim SELECT must surface persistence failure');
+$fail($db->jobById(12)->state === 'pending' && (int) $db->jobById(12)->attempts === 0, 'A failed claim SELECT must not alter the job');
+
+$db->reset(array(array_merge($base, array('id' => 13))));
+$db->fail_update = true;
+$caught = null;
+try { $runWorker->run(1); } catch (Throwable $error) { $caught = $error; }
+$fail($caught instanceof RuntimeException && $caught->getMessage() === 'consent_processing_job_persistence_failed', 'A failed claim UPDATE must surface persistence failure');
+$fail($db->jobById(13)->state === 'pending' && (int) $db->jobById(13)->attempts === 0, 'A failed claim UPDATE must roll back the claim');
+
+/* Lease-lost accounting and ordinary execution failure retry through public run(). */
+$db->reset(array(array_merge($base, array('id' => 14, 'job_type' => 'recording_disposition'))));
+$db->lock_row_override = (object) array_merge($base, array('id' => 14, 'state' => 'running', 'attempts' => 1, 'lease_token_digest' => hash('sha256', 'another-owner')));
+$lost = $runWorker->run(1);
+$fail(($lost['processed'] ?? 0) === 1 && ($lost['lease_lost'] ?? 0) === 1 && ($lost['completed'] ?? 0) === 0, 'A lease lost before execution must be counted as lease_lost without completing');
+$fail($db->jobById(14)->state === 'running' && (int) $db->jobById(14)->attempts === 1 && $db->events === array(), 'A stale claimed attempt must not execute or append evidence after lock verification fails');
+
+$db->reset(array(array_merge($base, array('id' => 15, 'job_type' => 'unsupported_job_type'))));
+$retried = $runWorker->run(1);
+$fail(($retried['processed'] ?? 0) === 1 && ($retried['retried'] ?? 0) === 1 && ($retried['failed'] ?? 0) === 0, 'An execution failure within retry budget must record a retry');
+$fail($db->jobById(15)->state === 'pending' && $db->jobById(15)->last_error_code === 'consent_processing_job_type_unknown' && count($db->events) === 1, 'An execution failure must roll back work effects and record one retry event');
 
 echo "Consent lifecycle worker lease unit passed\n";

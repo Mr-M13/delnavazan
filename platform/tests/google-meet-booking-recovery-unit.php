@@ -23,6 +23,8 @@ namespace Delnavazan\Platform\Integrations\GoogleWorkspace {
         public string $memberErrorClass = '';
         public int $spaceStatus = 200;
         public string $spaceErrorClass = '';
+        public int $patchStatus = 200;
+        public string $patchErrorClass = '';
         public bool $legacyReplacement = false;
         public bool $replacementAttached = false;
         public function createSpace(): array { $this->calls[] = array('createSpace'); return array('status' => 200, 'body' => array('name' => 'spaces/abc-defg-hij', 'meetingUri' => 'https://meet.google.com/abc-defg-hij', 'meetingCode' => 'abc-defg-hij')); }
@@ -36,7 +38,7 @@ namespace Delnavazan\Platform\Integrations\GoogleWorkspace {
             if ($this->memberStatus < 200 || $this->memberStatus >= 300) return array('status' => $this->memberStatus, 'body' => array(), 'error_class' => $this->memberErrorClass);
             return array('status' => 200, 'body' => array('members' => array(array('email' => 'teacher@example.test', 'role' => 'COHOST'))));
         }
-        public function patchSpace(string $space,array $config,?string $mask=null): array { $this->calls[] = array('patchSpace', $space); return array('status' => 200, 'body' => array()); }
+        public function patchSpace(string $space,array $config,?string $mask=null): array { $this->calls[] = array('patchSpace', $space); return array('status' => $this->patchStatus, 'body' => array(), 'error_class' => $this->patchErrorClass); }
         public function createCalendarEvent(array $body): array { throw new \RuntimeException('A recovered booking must reuse its existing event.'); }
         public function getCalendarEvent(string $eventId): array {
             if (!$this->legacyReplacement) throw new \RuntimeException('An app-owned recovered booking must reuse its sealed event.');
@@ -183,6 +185,35 @@ namespace {
     $assert(!empty($nonReady['updated']) && ($nonReady['recording_state'] ?? '') === 'disabled', 'A non-ready classroom must still converge recording/transcription OFF.');
     $assert(count(array_filter($apiNonReady->calls, static fn(array $call): bool => ($call[0] ?? '') === 'patchSpace')) === 1, 'A non-ready classroom must receive the capture-OFF provider patch.');
     $assert((string) $repoNonReady->rows[0]->recording_state === 'disabled', 'A non-ready classroom must persist recording_state disabled after convergence.');
+    $assert((string) ($repoNonReady->rows[0]->failure_reason_code ?? '') === 'meet_cohost_assignment_blocked', 'A successful OFF patch must preserve a non-recording provisioning failure reason.');
+    $assert((string) $repoNonReady->rows[0]->classroom_state === 'failed' && (string) $repoNonReady->rows[0]->cohost_state === 'blocked', 'Capture convergence must not change provisioning or co-host states.');
+
+    // A failed capture-OFF patch on a non-ready classroom must not overwrite the provisioning
+    // refusal code with a recording failure code (which could change retry classification).
+    $repoBlockedFail = new GoogleWorkspaceRepository();
+    $repoBlockedFail->rows[0]->classroom_state = 'failed';
+    $repoBlockedFail->rows[0]->cohost_state = 'blocked';
+    $repoBlockedFail->rows[0]->failure_reason_code = 'meet_cohost_assignment_refused';
+    $repoBlockedFail->rows[0]->recording_state = 'configured';
+    $repoBlockedFail->rows[0]->recording_consent_digest = null;
+    $apiBlockedFail = new GoogleWorkspaceApiClient();
+    $apiBlockedFail->patchStatus = 403;
+    $apiBlockedFail->patchErrorClass = 'permission_denied';
+    $blockedFail = (new GoogleWorkspaceClassroomService($repoBlockedFail, $apiBlockedFail, new GoogleWorkspaceOAuthService(), new ProviderReferenceVault(), new RecordingDecisionAuthorityService()))->syncRecordingConfiguration(9);
+    $assert(($blockedFail['reason'] ?? '') === 'meet_recording_config_failed', 'A refused capture-OFF patch must report the recording failure.');
+    $assert((string) $repoBlockedFail->rows[0]->recording_state === 'reconciliation_failed', 'A refused capture-OFF patch must persist reconciliation_failed.');
+    $assert((string) $repoBlockedFail->rows[0]->failure_reason_code === 'meet_cohost_assignment_refused', 'A failed capture-OFF patch must preserve the provisioning refusal code.');
+
+    // A recording-owned failure code is still cleared by successful convergence.
+    $repoRecordingFailure = new GoogleWorkspaceRepository();
+    $repoRecordingFailure->rows[0]->classroom_state = 'failed';
+    $repoRecordingFailure->rows[0]->cohost_state = 'blocked';
+    $repoRecordingFailure->rows[0]->failure_reason_code = 'meet_recording_config_failed';
+    $repoRecordingFailure->rows[0]->recording_state = 'reconciliation_failed';
+    $repoRecordingFailure->rows[0]->recording_consent_digest = null;
+    $apiRecordingFailure = new GoogleWorkspaceApiClient();
+    $recordingRecovered = (new GoogleWorkspaceClassroomService($repoRecordingFailure, $apiRecordingFailure, new GoogleWorkspaceOAuthService(), new ProviderReferenceVault(), new RecordingDecisionAuthorityService()))->syncRecordingConfiguration(9);
+    $assert(!empty($recordingRecovered['updated']) && $repoRecordingFailure->rows[0]->failure_reason_code === null, 'Successful convergence must clear a recording-owned failure code.');
 
     // Still-refused provider membership remains blocked on the same row and never falls back.
     $repo2 = new GoogleWorkspaceRepository();

@@ -578,6 +578,11 @@ final class GoogleWorkspaceClassroomService {
         // blocked or failed, so an old space cannot auto-record when manually opened.
         $eligibility=$this->captureEligibility();
         $digest=self::captureEligibilityDigest($eligibility);
+        // Only recording-owned failure codes may be replaced or cleared here. A provisioning or
+        // co-host refusal recorded on the same classroom row must stay intact for block diagnosis
+        // and retry classification while capture convergence runs on a non-ready classroom.
+        $priorFailure=(string)($classroom->failure_reason_code??'');
+        $keepPriorFailure=$priorFailure!==''&&!str_starts_with($priorFailure,'meet_recording_')&&!str_starts_with($priorFailure,'recording_');
         if((string)($classroom->recording_state??'')==='disabled'&&hash_equals((string)($classroom->recording_consent_digest??''),$digest)){
             // Refresh only the recording guard (hourly skip), never classroom updated_at, so the
             // booking join-policy guard is not starved. No provider call or audit row is emitted.
@@ -601,7 +606,8 @@ final class GoogleWorkspaceClassroomService {
         if($response['status']<200||$response['status']>=300){
             $detail=$this->providerDetail($response);
             $this->repository->updateClassroom($classroomId,array(
-                'recording_state'=>'reconciliation_failed','failure_reason_code'=>'meet_recording_config_failed',
+                'recording_state'=>'reconciliation_failed',
+                'failure_reason_code'=>$keepPriorFailure?$priorFailure:'meet_recording_config_failed',
                 'updated_at'=>$now,'updated_by'=>0,
             ),array('id'=>$classroomId));
             $this->audit($classroomId,'sync_recording','failed','meet_recording_config_failed',$response);
@@ -611,7 +617,8 @@ final class GoogleWorkspaceClassroomService {
         $this->repository->updateClassroom($classroomId,array(
             'recording_state'=>'disabled',
             'recording_consent_digest'=>$digest,
-            'recording_consent_at'=>$now,'failure_reason_code'=>null,
+            'recording_consent_at'=>$now,
+            'failure_reason_code'=>$keepPriorFailure?$priorFailure:null,
             'updated_by'=>0,
         ),array('id'=>$classroomId));
         $this->audit($classroomId,'update','recording_disabled',$eligibility['reason']??null,$response);

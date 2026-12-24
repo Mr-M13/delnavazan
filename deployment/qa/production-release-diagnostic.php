@@ -430,6 +430,50 @@ $meetWorkerHealth = array(
     'internal_failure_code' => is_array($meetWorkerHealthIoRaw) && (string) ($meetWorkerHealthIoRaw['code'] ?? '') !== ''
         ? $meetEventCode((string) $meetWorkerHealthIoRaw['code']) : '',
 );
+$meetCodeProbe = array();
+foreach (array(
+    'worker' => $meetWorkerClass,
+    'classroom_service' => 'Delnavazan\\Platform\\Integrations\\GoogleWorkspace\\GoogleWorkspaceClassroomService',
+    'repository' => 'Delnavazan\\Platform\\Integrations\\GoogleWorkspace\\GoogleWorkspaceRepository',
+    'reconciler' => 'Delnavazan\\Platform\\Integrations\\GoogleWorkspace\\GoogleWorkspaceClassroomReconciler',
+) as $label => $class) {
+    $meetCodeProbe[$label . '_sha256'] = null;
+    if (!class_exists($class)) continue;
+    try {
+        $file = (new \ReflectionClass($class))->getFileName();
+        $meetCodeProbe[$label . '_sha256'] = is_string($file) && is_file($file) ? hash_file('sha256', $file) : null;
+    } catch (\Throwable) {
+        $meetCodeProbe[$label . '_sha256'] = null;
+    }
+}
+$meetUpcomingProbe = array('available' => false, 'count' => null, 'configured_actionable' => null, 'disabled_guard_current' => null, 'by_recording_state' => array(), 'error' => null);
+$meetRepoClass = 'Delnavazan\\Platform\\Integrations\\GoogleWorkspace\\GoogleWorkspaceRepository';
+if (class_exists($meetRepoClass)) {
+    $meetUpcomingProbe['available'] = true;
+    try {
+        $meetRepoProbe = new $meetRepoClass();
+        $meetUpcomingRows = $meetRepoProbe->upcoming(100);
+        $meetUpcomingByState = array();
+        $meetConfiguredActionable = 0;
+        $meetDisabledGuardCurrent = 0;
+        foreach ($meetUpcomingRows as $upcomingRow) {
+            $state = (string) ($upcomingRow->recording_state ?? '');
+            if (!in_array($state, array('configured', 'disabled', 'reconciliation_failed'), true)) $state = 'other';
+            $meetUpcomingByState[$state] = ($meetUpcomingByState[$state] ?? 0) + 1;
+            $last = (string) ($upcomingRow->recording_consent_at ?? '');
+            $guardCurrent = $state === 'disabled' && $last !== '' && strtotime($last . ' UTC') > time() - 3600;
+            if ($guardCurrent) $meetDisabledGuardCurrent++;
+            if ($state === 'configured') $meetConfiguredActionable++;
+        }
+        $meetUpcomingProbe['count'] = count($meetUpcomingRows);
+        $meetUpcomingProbe['configured_actionable'] = $meetConfiguredActionable;
+        $meetUpcomingProbe['disabled_guard_current'] = $meetDisabledGuardCurrent;
+        $meetUpcomingProbe['by_recording_state'] = $meetUpcomingByState;
+    } catch (\Throwable $error) {
+        $message = trim((string) $error->getMessage());
+        $meetUpcomingProbe['error'] = preg_match('/^[a-z0-9_]{3,64}$/D', $message) === 1 ? $message : 'other';
+    }
+}
 $meetGateClass = 'Delnavazan\\Platform\\Core\\Application\\RecordingAuthorisationGate';
 $meetProviderControlVerified = class_exists($meetGateClass)
     && method_exists($meetGateClass, 'providerConsentEnforced')
@@ -555,6 +599,8 @@ $out = array(
             'health' => $meetWorkerHealth,
         ),
         'organizer_oauth' => $meetOrganizer,
+        'code_probe' => $meetCodeProbe,
+        'upcoming_probe' => $meetUpcomingProbe,
         'recording_configuration' => $meetRecordingConfiguration,
         'lessons' => $meetLessons,
         'booking_confirmation' => $meetBooking,

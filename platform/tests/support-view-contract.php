@@ -63,6 +63,8 @@ $fail( str_contains( $session, 'private static function targetSessionBound(' ) &
 $fail( str_contains( $session, "'target_session_token' => \$targetToken" ) && str_contains( $session, 'private static function publicContext(' ) && str_contains( $session, "unset(\$context['actor_session_token'])" ), 'Raw session tokens must stay server-side and never be exposed in public context' );
 $fail( ! str_contains( $session, 'else wp_set_auth_cookie(' ) && ! str_contains( $session, '$current !== $actorId' ), 'The switch must never mint an unaligned token or treat an arbitrary non-actor session as the target' );
 $fail( str_contains( $session, 'auditCookieOnlyExpiry(' ) && str_contains( $session, "cookie_only" ), 'Cookie-only expiry cleanup must still be audited' );
+$fail( str_contains( $session, 'Pre-deploy legacy view' ) && str_contains( $session, '$legacyTargetId' ) && str_contains( $session, '$currentUserId === $legacyTargetId' ), 'A pre-deploy markerless legacy context must clean up only its exact target user session' );
+$fail( str_contains( $teacherDoc, 'Deployment note:' ) && str_contains( $teacherDoc, 'close any active Support View before deploying' ), 'The deployment containment requirement for pre-deploy Support View tokens must be documented' );
 
 /* The read-only boundary is a real session plus a request guard, not a resolver hack. */
 $fail( ! str_contains( $guard, 'portal_support_view_active' ) && ! str_contains( $guard, 'SupportViewSessionService' ), 'The ordinary resolver must no longer carry a support-view refusal: the session is real' );

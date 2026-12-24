@@ -46,6 +46,9 @@ final class SupportViewRequestGuard {
             // session is destroyed and reauthentication is required.
             if (SupportViewSessionService::hasSwitchCookie() || SupportViewSessionService::hasTargetSessionMarker()) {
                 if (SupportViewSessionService::recover()) self::toAdmin();
+                // A preserved unrelated logged-in user remains authenticated; only
+                // a cleared/never-authenticated browser is sent to login.
+                if (function_exists('get_current_user_id') && (int) get_current_user_id() > 0) return;
                 self::toLogin();
             }
             return;

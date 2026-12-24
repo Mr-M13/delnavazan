@@ -380,21 +380,97 @@ namespace Delnavazan\Platform\Portals {
     $expired = array_values(array_filter($GLOBALS['wpdb']->inserts, static fn(array $row): bool => $row['data']['event_type'] === 'support_view.expired'));
     $assert(count($expired) === 1, 'Missing-context cleanup must write one expired audit event from the target marker');
 
-    /* Legacy context missing the new session-binding/evidence fields fails closed. */
+    /* True pre-deploy legacy context (no session evidence, no target hash, no marker) cleans up the target session. */
+    $reset();
+    $context = SupportViewSessionService::start('student', 42);
+    $targetToken = (string) $GLOBALS['dzn_current_token'];
+    $switchKey = 'dzn_support_switch_' . $context['token'];
+    $markerKey = 'dzn_support_target_' . hash('sha256', $targetToken);
+    $stored = $GLOBALS['dzn_transients'][$switchKey];
+    unset($stored['actor_session_token'], $stored['target_session_hash']);
+    $GLOBALS['dzn_transients'][$switchKey] = $stored;
+    delete_transient($markerKey);
+    $assert(SupportViewSessionService::context() === null, 'A legacy context without session evidence/binding/marker must not resolve');
+    $assert(!SupportViewSessionService::hasTargetSessionMarker(), 'The genuine legacy fixture must have no target marker');
+    $assert(SupportViewSessionService::recover() === false, 'A legacy context must not restore admin');
+    $assert(get_current_user_id() === 0, 'Legacy context cleanup must clear target authentication');
+    $assert($GLOBALS['dzn_auth_cookies'] === array(42), 'Legacy context must not sign the operator in');
+    $assert(!isset($GLOBALS['dzn_session_tokens'][42][$targetToken]), 'Legacy context cleanup must destroy the current legacy target session token');
+    $assert($GLOBALS['dzn_cleared_auth'] >= 1, 'Legacy context cleanup must clear target auth cookies');
+    $assert(!SupportViewSessionService::hasSwitchCookie(), 'Legacy context cleanup must clear the switch cookie');
+    $expired = array_values(array_filter($GLOBALS['wpdb']->inserts, static fn(array $row): bool => $row['data']['event_type'] === 'support_view.expired'));
+    $assert(count($expired) === 1, 'Legacy context cleanup must write one expired audit event');
+
+    /* Markerless legacy context on an unrelated logged-in user preserves that user's auth. */
     $reset();
     $context = SupportViewSessionService::start('student', 42);
     $targetToken = (string) $GLOBALS['dzn_current_token'];
     $switchKey = 'dzn_support_switch_' . $context['token'];
     $stored = $GLOBALS['dzn_transients'][$switchKey];
-    unset($stored['actor_session_token']);
-    $stored['target_session_hash'] = '';
+    unset($stored['actor_session_token'], $stored['target_session_hash']);
     $GLOBALS['dzn_transients'][$switchKey] = $stored;
-    $assert(SupportViewSessionService::context() === null, 'A legacy context without session evidence/binding must not resolve');
-    $assert(SupportViewSessionService::recover() === false, 'A legacy context must not restore admin');
-    $assert(get_current_user_id() === 0, 'Legacy context cleanup must clear target authentication');
-    $assert($GLOBALS['dzn_auth_cookies'] === array(42), 'Legacy context must not sign the operator in');
-    $assert(!isset($GLOBALS['dzn_session_tokens'][42][$targetToken]), 'Legacy context cleanup must destroy the current bound target session token');
-    $assert($GLOBALS['dzn_cleared_auth'] >= 1, 'Legacy context cleanup must clear target auth cookies');
+    delete_transient('dzn_support_target_' . hash('sha256', $targetToken));
+    $GLOBALS['dzn_session_tokens'][99]['other-user-99'] = $GLOBALS['dzn_now'] + 7200;
+    $GLOBALS['dzn_current_token'] = 'other-user-99';
+    $GLOBALS['dzn_user_id'] = 99;
+    $assert(SupportViewSessionService::recover() === false, 'A markerless legacy switch cookie must not restore admin on an unrelated user');
+    $assert(get_current_user_id() === 99, 'A markerless legacy cleanup must preserve an unrelated logged-in user');
+    $assert($GLOBALS['dzn_current_token'] === 'other-user-99' && isset($GLOBALS['dzn_session_tokens'][99]['other-user-99']), 'A markerless legacy cleanup must preserve the unrelated user session token');
+    $assert($GLOBALS['dzn_cleared_auth'] === 0, 'A markerless legacy cleanup must not clear unrelated auth cookies');
+    $assert($GLOBALS['dzn_auth_cookies'] === array(42), 'A markerless legacy cleanup must not issue an operator auth cookie');
+    $assert(!SupportViewSessionService::hasSwitchCookie(), 'A markerless legacy cleanup must clear the switch cookie');
+
+    /* Markerless legacy context on the operator session preserves the operator's own auth. */
+    $reset();
+    $context = SupportViewSessionService::start('student', 42);
+    $targetToken = (string) $GLOBALS['dzn_current_token'];
+    $switchKey = 'dzn_support_switch_' . $context['token'];
+    $stored = $GLOBALS['dzn_transients'][$switchKey];
+    unset($stored['actor_session_token'], $stored['target_session_hash']);
+    $GLOBALS['dzn_transients'][$switchKey] = $stored;
+    delete_transient('dzn_support_target_' . hash('sha256', $targetToken));
+    $GLOBALS['dzn_current_token'] = 'actor-session-7';
+    $GLOBALS['dzn_user_id'] = 7;
+    $assert(SupportViewSessionService::recover() === false, 'A markerless legacy switch cookie must not restore admin from cookie data');
+    $assert(get_current_user_id() === 7, 'An operator already signed in must remain current');
+    $assert(isset($GLOBALS['dzn_session_tokens'][7]['actor-session-7']), 'The operator session token must remain intact');
+    $assert($GLOBALS['dzn_cleared_auth'] === 0, 'The operator auth cookies must not be cleared by legacy cleanup');
+    $assert(!SupportViewSessionService::hasSwitchCookie(), 'The legacy switch cookie must still be cleared');
+
+    /* Legacy expired switch cookie with live legacy context destroys the target session and requires reauth. */
+    $reset();
+    $context = SupportViewSessionService::start('student', 42);
+    $targetToken = (string) $GLOBALS['dzn_current_token'];
+    $switchKey = 'dzn_support_switch_' . $context['token'];
+    $stored = $GLOBALS['dzn_transients'][$switchKey];
+    unset($stored['actor_session_token'], $stored['target_session_hash']);
+    $GLOBALS['dzn_transients'][$switchKey] = $stored;
+    delete_transient('dzn_support_target_' . hash('sha256', $targetToken));
+    $GLOBALS['dzn_transient_expiry'][$switchKey] = $GLOBALS['dzn_now'] + 99999;
+    $GLOBALS['dzn_now'] += SupportViewSessionService::TTL_SECONDS + 301;
+    $assert(SupportViewSessionService::recover() === false, 'An expired legacy switch cookie must not restore admin');
+    $assert(get_current_user_id() === 0, 'Expired legacy cleanup must clear the target user');
+    $assert(!isset($GLOBALS['dzn_session_tokens'][42][$targetToken]), 'Expired legacy cleanup must destroy the target session token');
+    $assert($GLOBALS['dzn_cleared_auth'] >= 1, 'Expired legacy cleanup must clear target auth cookies');
+    $assert(!SupportViewSessionService::hasSwitchCookie(), 'Expired legacy cleanup must clear the switch cookie');
+
+    /* Controller Exit on a markerless legacy expired context cleans up and requires reauth. */
+    $reset();
+    $context = SupportViewSessionService::start('student', 42);
+    $targetToken = (string) $GLOBALS['dzn_current_token'];
+    $switchKey = 'dzn_support_switch_' . $context['token'];
+    $stored = $GLOBALS['dzn_transients'][$switchKey];
+    unset($stored['actor_session_token'], $stored['target_session_hash']);
+    $GLOBALS['dzn_transients'][$switchKey] = $stored;
+    delete_transient('dzn_support_target_' . hash('sha256', $targetToken));
+    $GLOBALS['dzn_now'] += SupportViewSessionService::TTL_SECONDS + 1;
+    $redirected = false;
+    try { \Delnavazan\Platform\Admin\Controller\SupportViewController::handleEnd(); }
+    catch (\RuntimeException $error) { $redirected = $error->getMessage() === 'wp_safe_redirect'; }
+    $assert($redirected, 'Legacy controller Exit must redirect');
+    $assert(get_current_user_id() === 0, 'Legacy controller Exit must clear target authentication');
+    $assert(!isset($GLOBALS['dzn_session_tokens'][42][$targetToken]), 'Legacy controller Exit must destroy the target session token');
+    $assert($GLOBALS['dzn_auth_cookies'] === array(42), 'Legacy controller Exit must not restore admin');
 
     /* A revoked operator session cannot be restored from the signed cookie alone. */
     $reset();

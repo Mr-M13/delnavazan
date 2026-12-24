@@ -239,7 +239,7 @@ final class SupportViewSessionService {
     public static function end(?array $context = null): void {
         if (is_array($context)) {
             $stored = self::storedContextFor($context);
-            if (is_array($stored)) $context = $stored;
+            $context = is_array($stored) ? $stored : null;
         } else {
             $context = self::liveContext();
         }
@@ -567,6 +567,21 @@ final class SupportViewSessionService {
             }
             delete_transient(self::TARGET_PREFIX . $currentHash);
             $currentIsTarget = true;
+        }
+        // Pre-deploy legacy view: no target_session_hash and no marker transient.
+        // The current target identity must match the stored target exactly; never
+        // touch unrelated users or the operator.
+        if (!$currentIsTarget && $token !== '' && $currentHash !== '' && is_array($context)
+            && (string) ($context['target_session_hash'] ?? '') === '') {
+            $legacyTargetId = (int) ($context['target_user_id'] ?? 0);
+            $currentUserId = function_exists('get_current_user_id') ? (int) get_current_user_id() : 0;
+            if ($legacyTargetId > 0 && $currentUserId === $legacyTargetId) {
+                $manager = self::sessionManager($legacyTargetId);
+                if ($manager !== null) {
+                    try { $manager->destroy($token); } catch (\Throwable $e) {}
+                }
+                $currentIsTarget = true;
+            }
         }
         if (!$currentIsTarget) return false;
         if (function_exists('wp_destroy_current_session')) wp_destroy_current_session();

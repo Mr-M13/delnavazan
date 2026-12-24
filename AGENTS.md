@@ -766,7 +766,9 @@ is optional strict parity. Docker is required only for the runtime suites.
   `support_view.expired` are audited, and the Student's or Teacher's own sessions are unaffected.
   The Overview is exactly two sections — the Needs Attention
   inbox and the Coverage Clock — and that shape is covered by
-  `php platform/tests/admin-overview-completion-contract.php`,
+  `php platform/tests/admin-overview-completion-contract.php` (which also executes the
+  behavioral diagnostics failure-honesty unit, including the Overview unavailable
+  notification state, notification attention and structured-error rendering),
   `php platform/tests/admin-dashboard-ux-contract.php`,
   `php platform/tests/admin-dashboard-screen-unit.php` and the navigation contracts: classes,
   introductory bookings and money stay in their own workspaces instead of being repeated, and the
@@ -918,7 +920,10 @@ is optional strict parity. Docker is required only for the runtime suites.
   `platform/tests/teacher-intro-opportunity-board-contract.php` (which runs
   `platform/tests/booking-coordination-notification-unit.php`),
   `platform/tests/notification-template-readiness-contract.php`,
-  `platform/tests/notification-management-contract.php` and the regenerated
+  `platform/tests/notification-management-contract.php` (which also executes
+  `platform/tests/diagnostic-registry-unit.php`),
+  `platform/tests/notification-dispatch-worker-contract.php` (which also executes
+  `platform/tests/notification-dispatch-worker-recovery-unit.php`) and the regenerated
   `platform/docs/NOTIFICATION-TEMPLATE-INVENTORY.{json,md}`.
 - **Runtime suites:** `platform/runtime/bin/run-<suite>-runtime.sh`. These already drive Docker
   with the CI images `mariadb:11.4`, `wordpress:php8.3-apache` and `wordpress:cli-php8.3`.

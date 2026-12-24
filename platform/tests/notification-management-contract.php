@@ -193,4 +193,7 @@ $fail('student inbox has read state and nonce', str_contains($studentInbox, 'dzn
 preg_match_all('/name="action" value="([^"]*)"/', $studentInbox, $studentInboxActions);
 $fail('student inbox never approves a business action', array() !== $studentInboxActions[1] && array_diff($studentInboxActions[1], array('dzn_portal_notification_read', 'dzn_portal_notification_read_all')) === array());
 
+/* The required source gate also executes the permission-scoped diagnostics cache unit. */
+(static function (): void { require __DIR__ . '/diagnostic-registry-unit.php'; })();
+
 echo "Notification management contract passed\n";

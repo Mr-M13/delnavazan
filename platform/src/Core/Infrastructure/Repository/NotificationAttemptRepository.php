@@ -33,6 +33,14 @@ final class NotificationAttemptRepository {
     }
     public function expiredLeases(string $now,int $limit=50):array{
         global $wpdb;$limit=max(1,min($limit,200));
+        return $wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$this->p}notification_attempts WHERE state='leased' AND lease_expires_at<=%s AND finished_at IS NULL ORDER BY lease_expires_at ASC LIMIT %d",
+            $now,$limit
+        ))?:array();
+    }
+    /** Strict diagnostics-only read: an unreadable lease scan is unavailable, never an empty result. */
+    public function expiredLeasesForDiagnostics(string $now,int $limit=50):array{
+        global $wpdb;$limit=max(1,min($limit,200));
         $rows=$wpdb->get_results($wpdb->prepare(
             "SELECT * FROM {$this->p}notification_attempts WHERE state='leased' AND lease_expires_at<=%s AND finished_at IS NULL ORDER BY lease_expires_at ASC LIMIT %d",
             $now,$limit

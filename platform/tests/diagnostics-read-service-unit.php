@@ -87,13 +87,22 @@ if (!defined('ABSPATH')) define('ABSPATH', dirname(__DIR__, 2) . '/');
 if (!defined('ARRAY_A')) define('ARRAY_A', 'ARRAY_A');
 if (!defined('DZN_PLATFORM_SCHEMA_VERSION')) define('DZN_PLATFORM_SCHEMA_VERSION', '66');
 if (!defined('DZN_PLATFORM_VERSION')) define('DZN_PLATFORM_VERSION', '0.1.0');
-function current_user_can(string $capability): bool { return true; }
+function current_user_can(string $capability): bool {
+    $caps = $GLOBALS['dzn_diag_caps'] ?? null;
+    if (!is_array($caps)) return true;
+    return in_array($capability, $caps, true) || in_array('manage_options', $caps, true);
+}
 function is_user_logged_in(): bool { return true; }
 function get_current_user_id(): int { return 1; }
 function admin_url(string $path = ''): string { return 'https://example.test/wp-admin/' . ltrim($path, '/'); }
+function add_query_arg(array $args, string $url): string {
+    return $url . (str_contains($url, '?') ? '&' : '?') . http_build_query($args);
+}
+function wp_timezone_string(): string { return 'Europe/London'; }
 function get_option(string $key, $default = false) {
     if ($key === 'dzn_platform_schema_version') return $GLOBALS['dzn_diag_schema_version'] === null ? $default : $GLOBALS['dzn_diag_schema_version'];
     if ($key === 'dzn_platform_completed_migrations') return array('001_initial_core_schema');
+    if ($key === 'dzn_booking_availability_policy') return array();
     return $default;
 }
 function get_transient(string $key) { return false; }
@@ -134,11 +143,15 @@ require_once dirname(__DIR__) . '/src/Core/Infrastructure/Repository/Notificatio
 require_once dirname(__DIR__) . '/src/Core/Application/NotificationDiagnosticsReadService.php';
 require_once dirname(__DIR__) . '/src/Core/Application/SupportBundleService.php';
 require_once dirname(__DIR__) . '/src/Core/Application/DiagnosticsReadService.php';
+require_once dirname(__DIR__) . '/src/Core/Application/BookingAvailabilityPolicy.php';
+require_once dirname(__DIR__) . '/src/Core/Application/AcademyClock.php';
+require_once dirname(__DIR__) . '/src/Admin/Controller/AcademyOperationsController.php';
 require_once dirname(__DIR__) . '/src/Admin/Controller/DiagnosticsController.php';
 require_once dirname(__DIR__) . '/src/Admin/Controller/GeneralSettingsController.php';
 require_once dirname(__DIR__) . '/src/Admin/Controller/PortalCapabilityController.php';
 require_once dirname(__DIR__, 2) . '/theme/inc/operations.php';
 
+use Delnavazan\Platform\Admin\Controller\AcademyOperationsController;
 use Delnavazan\Platform\Admin\Controller\DiagnosticsController;
 use Delnavazan\Platform\Admin\Controller\GeneralSettingsController;
 use Delnavazan\Platform\Admin\Controller\PortalCapabilityController;
@@ -327,5 +340,61 @@ $fail(!str_contains($registerHtml, 'No notification matches these filters.'), 'A
 $wpdb->reset();
 $registerHtml = $render(static fn() => $register->invoke(null));
 $fail(str_contains($registerHtml, 'No notification matches these filters.') && !str_contains($registerHtml, 'The notification register is unavailable.'), 'A successful empty notification register must remain genuinely empty');
+
+/* 8. Academy Overview and Diagnostics rendered failure/empty states stay honest. */
+$overviewPending = new ReflectionMethod(AcademyOperationsController::class, 'pendingActions');
+$overviewPending->setAccessible(true);
+$overviewItems = new ReflectionMethod(AcademyOperationsController::class, 'pendingActionItems');
+$overviewItems->setAccessible(true);
+$pendingCache = new ReflectionProperty(AcademyOperationsController::class, 'pendingCache');
+$pendingCache->setAccessible(true);
+$introCache = new ReflectionProperty(AcademyOperationsController::class, 'introResponseCache');
+$introCache->setAccessible(true);
+$resetOverviewCaches = static function () use ($pendingCache, $introCache): void {
+    $pendingCache->setValue(null, null);
+    $introCache->setValue(null, null);
+};
+$GLOBALS['dzn_diag_caps'] = array('dzn_view_notification_authority');
+$wpdb->failOn('FROM wp_dzn_notifications GROUP BY state');
+$resetOverviewCaches();
+$pendingItems = $overviewItems->invoke(null, array());
+$notificationItem = null;
+foreach ($pendingItems as $item) if (($item['label'] ?? '') === 'Notification delivery failures') $notificationItem = $item;
+$fail(is_array($notificationItem) && ($notificationItem['available'] ?? true) === false && array_key_exists('count', $notificationItem) && $notificationItem['count'] === null, 'Overview notification item must carry available=false and an unknown null count on read failure');
+$overviewFailure = $render(static function () use ($overviewPending): void {
+    $overviewPending->invoke(null, array(), array('read_health' => array('status' => 'ok')));
+});
+$fail(str_contains($overviewFailure, 'Some attention sources could not be read'), 'Overview must render an unavailable notice when notification diagnostics fail');
+$fail(str_contains($overviewFailure, 'Notification delivery failures') && str_contains($overviewFailure, 'Unavailable'), 'Overview must keep the failed notification card visible as unavailable');
+$fail(!str_contains($overviewFailure, 'No administrator task is waiting in your work areas.'), 'A failed notification read must never render the Overview all-clear');
+$wpdb->reset();
+$resetOverviewCaches();
+$overviewEmpty = $render(static function () use ($overviewPending): void {
+    $overviewPending->invoke(null, array(), array('read_health' => array('status' => 'ok')));
+});
+$fail(str_contains($overviewEmpty, 'No administrator task is waiting in your work areas.'), 'A genuinely empty Overview must still render the all-clear');
+$fail(!str_contains($overviewEmpty, 'Some attention sources could not be read') && !str_contains($overviewEmpty, 'Notification delivery failures'), 'A genuinely empty Overview must not show unavailable work');
+$GLOBALS['dzn_diag_caps'] = null;
+
+$notificationAttentionRenderer = new ReflectionMethod(DiagnosticsController::class, 'renderNotificationAttention');
+$notificationAttentionRenderer->setAccessible(true);
+$wpdb->failOn('FROM wp_dzn_notifications GROUP BY state');
+$attentionFailure = $render(static fn() => $notificationAttentionRenderer->invoke(null));
+$fail(str_contains($attentionFailure, 'Notification delivery diagnostics are unavailable.'), 'Notification attention must render an explicit unavailable message on read failure');
+$fail(!str_contains($attentionFailure, 'retry_exhausted</code>'), 'Notification attention must not render failure classes as zero on read failure');
+$wpdb->reset();
+$attentionEmpty = $render(static fn() => $notificationAttentionRenderer->invoke(null));
+$fail(str_contains($attentionEmpty, 'retry_exhausted') && str_contains($attentionEmpty, 'is-ok') && !str_contains($attentionEmpty, 'Notification delivery diagnostics are unavailable.'), 'Notification attention must render genuine zero counts on a successful empty read');
+
+$errorsRenderer = new ReflectionMethod(DiagnosticsController::class, 'renderErrors');
+$errorsRenderer->setAccessible(true);
+$wpdb->failOn('FROM wp_dzn_operational_exceptions WHERE detected_at');
+$errorsFailure = $render(static fn() => $errorsRenderer->invoke(null, '24h', '', 1));
+$fail(str_contains($errorsFailure, 'Structured operational exceptions could not be read.'), 'Structured-error rendering must show an explicit unavailable message on read failure');
+$fail(!str_contains($errorsFailure, 'No structured operational exception was recorded in this window.'), 'A failed structured-error read must not render an empty-window claim');
+$wpdb->reset();
+$errorsEmpty = $render(static fn() => $errorsRenderer->invoke(null, '24h', '', 1));
+$fail(str_contains($errorsEmpty, 'No structured operational exception was recorded in this window.'), 'Genuine empty structured-error rendering must keep the empty-window message');
+$fail(!str_contains($errorsEmpty, 'Structured operational exceptions could not be read.'), 'A genuine empty structured-error read must not claim unavailable');
 
 echo "DiagnosticsReadService failure honesty unit passed\n";

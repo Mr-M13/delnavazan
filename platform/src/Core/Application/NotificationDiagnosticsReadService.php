@@ -47,7 +47,7 @@ final class NotificationDiagnosticsReadService {
         // another seam's lease is never a notification failure.
         $stuck=$this->countQuery($wpdb->prepare("SELECT COUNT(*) FROM {$prefix}platform_outbox WHERE notification_id IS NOT NULL AND status='leased' AND leased_at IS NOT NULL AND available_at<=%s",$now));
         $orphan=$this->countQuery("SELECT COUNT(*) FROM {$prefix}platform_outbox WHERE notification_id IS NOT NULL AND notification_id NOT IN (SELECT id FROM {$prefix}notifications)");
-        $expiredLeases=count($this->attempts->expiredLeases($now,200));
+        $expiredLeases=count($this->attempts->expiredLeasesForDiagnostics($now,200));
         $exhausted=(int)($states['failed']??0);
         $window=(int)($states['expired']??0);
         return array(

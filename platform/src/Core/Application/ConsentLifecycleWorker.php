@@ -28,18 +28,54 @@ final class ConsentLifecycleWorker {
     }
 
     public function run(int $limit=20):array{
-        $out=array('processed'=>0,'completed'=>0,'failed'=>0,'retried'=>0,'lease_lost'=>0);
-        for($i=0;$i<$limit;$i++){
-            $claimed=$this->claim();
-            if($claimed===null)break;
-            $out['processed']++;
-            $outcome=$this->processClaimed($claimed['job'],$claimed['token']);
-            if($outcome==='completed')$out['completed']++;
-            elseif($outcome==='retried')$out['retried']++;
-            elseif($outcome==='failed')$out['failed']++;
-            else$out['lease_lost']++;
+        return $this->withTransactionSession(function() use($limit):array{
+            $out=array('processed'=>0,'completed'=>0,'failed'=>0,'retried'=>0,'lease_lost'=>0);
+            for($i=0;$i<$limit;$i++){
+                $claimed=$this->claim();
+                if($claimed===null)break;
+                $out['processed']++;
+                $outcome=$this->processClaimed($claimed['job'],$claimed['token']);
+                if($outcome==='completed')$out['completed']++;
+                elseif($outcome==='retried')$out['retried']++;
+                elseif($outcome==='failed')$out['failed']++;
+                else$out['lease_lost']++;
+            }
+            return $out;
+        });
+    }
+
+    /**
+     * Run one bounded worker pass on a dedicated database session whose wordpress reconnect/replay
+     * path is disabled. A dropped connection therefore fails closed instead of silently reconnecting
+     * and autocommitting a retried statement outside the transaction that verified the lease.
+     */
+    private function withTransactionSession(callable $work):mixed{
+        global $wpdb;
+        if(!class_exists('wpdb')||!($wpdb instanceof \wpdb)||!isset($wpdb->dbh)||!($wpdb->dbh instanceof \mysqli)){
+            return $work();
         }
-        return $out;
+        $source=$wpdb;
+        $session=new class($source) extends \wpdb {
+            public function __construct($source){
+                $this->charset=(string)$source->charset;
+                $this->collate=(string)$source->collate;
+                $this->prefix=(string)$source->prefix;
+                $this->base_prefix=(string)($source->base_prefix??$source->prefix);
+                parent::__construct((string)$source->dbuser,(string)$source->dbpassword,(string)$source->dbname,(string)$source->dbhost);
+            }
+            public function check_connection($allow_bail=true){return false;}
+        };
+        if(!isset($session->dbh)||!($session->dbh instanceof \mysqli)){
+            throw new \RuntimeException('consent_processing_job_persistence_failed');
+        }
+        $previous=$GLOBALS['wpdb']??null;
+        $GLOBALS['wpdb']=$session;
+        try{return $work();}
+        finally{
+            if($previous!==null)$GLOBALS['wpdb']=$previous;else unset($GLOBALS['wpdb']);
+            if(isset($session->dbh)&&$session->dbh instanceof \mysqli)@mysqli_close($session->dbh);
+            $session->dbh=null;
+        }
     }
 
     /**

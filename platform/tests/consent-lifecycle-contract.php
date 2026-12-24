@@ -77,11 +77,17 @@ $need(str_contains($worker, 'function processClaimed') && str_contains($worker, 
 $need(str_contains($worker, 'SELECT * FROM {$p}consent_processing_jobs WHERE id=%d LIMIT 1 FOR UPDATE'), 'Worker must lock the claimed job row before executing durable effects');
 $need(str_contains($worker, 'if($job===false||$this->dbError())') && str_contains($worker, 'if($updated===false)throw new \RuntimeException(\'consent_processing_job_persistence_failed\')'), 'Worker must distinguish claim database read/write failures from an empty queue');
 $need(str_contains($worker, 'if($workError===null){') && str_contains($worker, '$this->completeLocked('), 'Worker must surface completion persistence failures separately from execution failures');
+$need(str_contains($worker, 'function withTransactionSession') && str_contains($worker, 'extends \\wpdb') && str_contains($worker, 'public function check_connection($allow_bail=true){return false;}'), 'Worker must run on one transaction-bound session with WordPress reconnect/replay disabled');
 $need(str_contains($worker, 'no_capture_assets'), 'Worker must report truthful recording disposition when no asset exists');
 $runtime = $read('tests/recording-decision-behavior-runtime.php');
 $helper = $read('tests/consent-worker-lease-race-helper.php');
 $need(str_contains($runtime, 'consent-worker-lease-race-helper.php') && str_contains($runtime, 'proc_open') && str_contains($runtime, 'new owner dataset state') && str_contains($runtime, 'must not append evidence'), 'Runtime must prove a reclaimed worker cannot overwrite the new owner dataset state or append stale evidence');
 $need(str_contains($helper, 'DZN_CONSENT_WORKER_RACE') && str_contains($helper, 'processClaimed'), 'Two-connection helper must use its own WP database connection and exercise the stale claimed attempt');
+$dropHelper = $read('tests/consent-worker-connection-drop-helper.php');
+$need(str_contains($runtime, 'consent-worker-connection-drop-helper.php') && str_contains($runtime, 'SHOW PROCESSLIST') && str_contains($runtime, "'KILL '") && str_contains($runtime, 'dropped worker session must leave no stray dataset write') && str_contains($runtime, 'dropped worker session must leave no stray job event'), 'Runtime must kill the worker connection after lease verification and prove no stray dataset write or event survives');
+$need(str_contains($dropHelper, 'DZN_CONSENT_WORKER_FAULT') && str_contains($dropHelper, 'ConsentLifecycleWorker())->run(1)'), 'Connection-drop helper must execute the public worker pass on its own connection');
+$unit = $read('tests/consent-lifecycle-worker-unit.php');
+$need(str_contains($unit, 'fail_event_once') && str_contains($unit, 'event_insert_calls === 1'), 'Unit test must use a one-shot completion event fault and prove no failure transition is attempted');
 
 /* Administration. */
 $need(str_contains($plugin, 'PoliciesController::register()'), 'The plugin must register Policies');

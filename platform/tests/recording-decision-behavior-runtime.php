@@ -300,4 +300,71 @@ dzn_rda_assert($raceItemAfter!==null&&(string)$raceItemAfter->exclusion_state===
 $raceEventsAfter=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}consent_processing_events WHERE job_id=%d",$raceJob));
 dzn_rda_assert($raceEventsAfter===$raceEventsBefore,'stale consent worker must not append evidence');
 
+// Connection-drop fault: kill the worker's transaction-bound database session after lease
+// verification and while its dataset write is blocked; no stray write or event may survive.
+$faultSource='consent-worker-fault-'.substr(Identifier::uid(),0,12);
+$faultNow=gmdate('Y-m-d H:i:s');
+dzn_rda_assert($wpdb->insert($p.'consent_dataset_items',array(
+    'uid'=>Identifier::uid(),'dataset_key'=>'persian_music_research','dataset_version'=>'v1',
+    'source_recording_id'=>$faultSource,'lesson_id'=>1,'teacher_id'=>1,'student_id'=>1,
+    'content_digest'=>hash('sha256',$faultSource),'consent_evidence_digest'=>hash('sha256','consent-worker-fault'),
+    'eligibility_result'=>'eligible','eligibility_reason'=>'fault_fixture',
+    'pseudonym_subject'=>substr(hash('sha256',$faultSource),0,64),'exclusion_state'=>'none',
+    'created_at'=>$faultNow,'created_by'=>7,'updated_at'=>$faultNow,'updated_by'=>7,
+))!==false,'consent worker fault item fixture must insert');
+$faultItem=(int)$wpdb->insert_id;
+dzn_rda_assert($wpdb->insert($p.'consent_processing_jobs',array(
+    'uid'=>Identifier::uid(),'job_key_digest'=>hash('sha256','consent-worker-fault-job-'.Identifier::uid()),
+    'job_type'=>'dataset_exclusion','subject_type'=>'student','subject_id'=>1,
+    'purpose_code'=>Delnavazan\Platform\Core\Application\ConsentPurposeRegistry::STUDENT_RESEARCH,
+    'source_kind'=>'dataset_item','source_id'=>$faultItem,'state'=>'pending','attempts'=>0,'max_attempts'=>5,
+    'available_at'=>gmdate('Y-m-d H:i:s',time()-60),
+    'created_at'=>$faultNow,'created_by'=>7,'updated_at'=>$faultNow,'updated_by'=>7,
+))!==false,'consent worker fault job fixture must insert');
+$faultJob=(int)$wpdb->insert_id;
+$faultDir=rtrim(sys_get_temp_dir(),'/').'/dzn-consent-worker-fault-'.bin2hex(random_bytes(6));
+dzn_rda_assert(mkdir($faultDir,0700,true),'consent worker fault fixture directory must be creatable');
+$faultStarted=$faultDir.'/started';$faultResult=$faultDir.'/result';$faultError=$faultDir.'/child-error';
+$faultParentId=(int)$wpdb->get_var('SELECT CONNECTION_ID()');
+dzn_rda_assert($wpdb->query('START TRANSACTION')!==false,'fault fixture must open the blocking transaction');
+$faultLock=$wpdb->get_row($wpdb->prepare("SELECT id FROM {$p}consent_dataset_items WHERE id=%d FOR UPDATE",$faultItem));
+dzn_rda_assert($faultLock!==null&&(int)$faultLock->id===$faultItem,'fault fixture must lock the dataset item row');
+$faultEnv=getenv();if(!is_array($faultEnv))$faultEnv=array();
+$faultEnv=array_merge($faultEnv,array(
+    'DZN_CONSENT_WORKER_FAULT'=>'authority','DZN_WP_ROOT'=>ABSPATH,'DZN_CONSENT_JOB_ID'=>(string)$faultJob,
+    'DZN_CONSENT_STARTED_FILE'=>$faultStarted,'DZN_CONSENT_RESULT_FILE'=>$faultResult,'DZN_CONSENT_ERROR_FILE'=>$faultError,
+));
+$faultChild=proc_open(array(PHP_BINARY,__DIR__.'/consent-worker-connection-drop-helper.php'),array(1=>array('pipe','w'),2=>array('pipe','w')),$faultPipes,null,$faultEnv);
+dzn_rda_assert(is_resource($faultChild),'consent worker fault child process must start');
+$faultDeadline=microtime(true)+20.0;
+while(!is_file($faultStarted)&&microtime(true)<$faultDeadline)usleep(50000);
+dzn_rda_assert(is_file($faultStarted),'consent worker fault child must start its worker pass');
+$faultConn=0;
+while(microtime(true)<$faultDeadline){
+    $processes=(array)$wpdb->get_results('SHOW PROCESSLIST');
+    foreach($processes as $processRow){
+        $pid=(int)($processRow->Id??$processRow->id??0);
+        $info=(string)($processRow->Info??$processRow->info??'');
+        if($pid>0&&$pid!==$faultParentId&&str_contains($info,'UPDATE')&&str_contains($info,'consent_dataset_items')){$faultConn=$pid;break 2;}
+    }
+    usleep(100000);
+}
+dzn_rda_assert($faultConn>0,'fault fixture must find the worker connection blocked on the dataset write');
+dzn_rda_assert($wpdb->query('KILL '.(int)$faultConn)!==false,'fault fixture must drop the worker database connection');
+$wpdb->query('ROLLBACK');
+$faultResultDeadline=microtime(true)+20.0;
+while(!is_file($faultResult)&&!is_file($faultError)&&microtime(true)<$faultResultDeadline)usleep(50000);
+$faultOut=stream_get_contents($faultPipes[1]);$faultErr=stream_get_contents($faultPipes[2]);
+fclose($faultPipes[1]);fclose($faultPipes[2]);$faultExit=proc_close($faultChild);
+$faultChildError=is_file($faultError)?trim((string)file_get_contents($faultError)):'';
+foreach(array($faultStarted,$faultResult,$faultError) as $faultFile)@unlink($faultFile);
+@rmdir($faultDir);
+dzn_rda_assert($faultExit===1&&str_contains($faultChildError,'consent_processing_job_persistence_failed'),'dropped worker session must surface consent_processing_job_persistence_failed: '.$faultChildError.' '.trim($faultErr).' '.trim($faultOut));
+$faultItemAfter=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}consent_dataset_items WHERE id=%d",$faultItem));
+dzn_rda_assert($faultItemAfter!==null&&(string)$faultItemAfter->eligibility_result==='eligible'&&(string)$faultItemAfter->exclusion_state==='none'&&(int)$faultItemAfter->updated_by===7,'dropped worker session must leave no stray dataset write');
+$faultJobAfter=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}consent_processing_jobs WHERE id=%d",$faultJob));
+dzn_rda_assert($faultJobAfter!==null&&(string)$faultJobAfter->state==='running'&&(int)$faultJobAfter->attempts===1,'dropped worker session must leave the claimed job uncompleted');
+$faultEvents=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}consent_processing_events WHERE job_id=%d",$faultJob));
+dzn_rda_assert($faultEvents===0,'dropped worker session must leave no stray job event');
+
 echo "Recording decision behavior runtime: PASS\n";

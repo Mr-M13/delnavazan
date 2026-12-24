@@ -8,6 +8,8 @@ final class DznConsentWorkerFakeWpdb {
     public bool $fail_start = false;
     public bool $fail_commit = false;
     public bool $fail_event = false;
+    public bool $fail_event_once = false;
+    public int $event_insert_calls = 0;
     public bool $fail_get_row = false;
     public bool $fail_update = false;
     public int $fail_commit_at = 0;
@@ -82,7 +84,12 @@ final class DznConsentWorkerFakeWpdb {
     public function insert(string $table, array $data): int|false {
         $this->last_error = '';
         if (!str_contains($table, 'consent_processing_events')) return 0;
-        if ($this->fail_event) { $this->last_error = 'db_error'; return false; }
+        $this->event_insert_calls++;
+        if ($this->fail_event || $this->fail_event_once) {
+            $this->last_error = 'db_error';
+            $this->fail_event_once = false;
+            return false;
+        }
         $this->events[] = (object) $data;
         return 1;
     }
@@ -96,6 +103,8 @@ final class DznConsentWorkerFakeWpdb {
         $this->fail_start = false;
         $this->fail_commit = false;
         $this->fail_event = false;
+        $this->fail_event_once = false;
+        $this->event_insert_calls = 0;
         $this->fail_get_row = false;
         $this->fail_update = false;
         $this->fail_commit_at = 0;
@@ -226,10 +235,11 @@ $fail($db->jobById(9)->state === 'running' && $db->events === array(), 'A failed
 /* Public run() must surface completion persistence failures without converting them to job failures. */
 $runWorker = $reflection->newInstanceWithoutConstructor();
 $db->reset(array(array_merge($base, array('id' => 10, 'job_type' => 'recording_disposition'))));
-$db->fail_event = true;
+$db->fail_event_once = true;
 $caught = null;
 try { $runWorker->run(1); } catch (Throwable $error) { $caught = $error; }
 $fail($caught instanceof RuntimeException && $caught->getMessage() === 'consent_processing_job_persistence_failed', 'A completion event failure from run() must surface persistence failure, not be swallowed');
+$fail($db->event_insert_calls === 1, 'A completion event failure must not trigger a failure-transition event insert');
 $fail($db->jobById(10)->state === 'running' && (int) $db->jobById(10)->attempts === 1 && $db->events === array(), 'A completion event failure must leave the claimed running attempt rolled back with no event');
 
 $db->reset(array(array_merge($base, array('id' => 11, 'job_type' => 'recording_disposition'))));

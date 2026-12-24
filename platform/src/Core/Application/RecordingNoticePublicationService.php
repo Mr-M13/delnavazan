@@ -52,6 +52,8 @@ final class RecordingNoticePublicationService {
         if($errors!==array())throw new \InvalidArgumentException((string)$errors[0]);
         $body=trim((string)wp_kses_post($raw));
         if(''===trim(wp_strip_all_tags($body)))throw new \InvalidArgumentException('recording_notice_body_required');
+        $postErrors=ConsentNoticeDraftValidator::validate(array('audience'=>$audience,'language'=>$language,'body'=>$body));
+        if($postErrors!==array())throw new \InvalidArgumentException((string)$postErrors[0]);
         global $wpdb; $p=$wpdb->prefix.'dzn_'; $now=gmdate('Y-m-d H:i:s');
         for($attempt=0;$attempt<5;$attempt++){
             $max=(int)$wpdb->get_var($wpdb->prepare("SELECT MAX(version_number) FROM {$p}recording_notice_versions WHERE audience_code=%s AND language_code=%s",$audience,$language));

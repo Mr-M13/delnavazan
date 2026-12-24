@@ -335,6 +335,67 @@ $meetRecentEventRows = $wpdb->get_results($wpdb->prepare(
 $meetEventCode = static function (string $value): string {
     return preg_match('/^[a-z0-9_]{3,64}$/D', $value) === 1 ? $value : 'other';
 };
+$meetReferenceProbe = array();
+$meetReferenceProbeRows = $wpdb->get_results($wpdb->prepare(
+    "SELECT mc.id classroom_id,mc.classroom_state,mc.recording_state,
+            CASE WHEN mc.lesson_id IS NOT NULL AND mc.lesson_id>0 THEN 'lesson'
+                 WHEN mc.booking_confirmation_id IS NOT NULL AND mc.booking_confirmation_id>0 THEN 'booking'
+                 ELSE 'other' END subject_kind,
+            r.id reference_id,r.state reference_state,r.active_slot reference_active_slot,
+            r.key_version,r.cipher_version,r.nonce,r.ciphertext
+     FROM {$p}meet_classrooms mc
+     LEFT JOIN {$p}meet_classroom_references r ON r.classroom_id=mc.id AND r.active_slot=1
+     WHERE mc.active_slot=1 AND mc.classroom_state IN ('provisioning','ready','rescheduled','failed','blocked')
+       AND mc.starts_at_utc>=%s
+     ORDER BY mc.id LIMIT 200",
+    gmdate('Y-m-d H:i:s', time() - 3600)
+), ARRAY_A) ?: array();
+$meetVaultClass = 'Delnavazan\\Platform\\Core\\Application\\ProviderReferenceVault';
+$meetVault = class_exists($meetVaultClass) ? new $meetVaultClass() : null;
+$meetProbeCounts = array();
+foreach ($meetReferenceProbeRows as $row) {
+    $state = (string) ($row['recording_state'] ?? '');
+    if (!in_array($state, array('configured', 'disabled', 'reconciliation_failed'), true)) $state = 'other';
+    $profile = 'no_active_reference';
+    if ((int) ($row['reference_id'] ?? 0) > 0 && (string) ($row['reference_state'] ?? '') === 'active'
+        && (int) ($row['reference_active_slot'] ?? 0) === 1) {
+        if ($meetVault === null) {
+            $profile = 'vault_unavailable';
+        } else {
+            try {
+                $references = $meetVault->open('meet_classroom', (int) $row['classroom_id'], (array) $row);
+                $hasProvider = trim((string) ($references['provider_object_reference'] ?? '')) !== '';
+                $hasJoin = trim((string) ($references['join_uri_reference'] ?? '')) !== '';
+                $hasSpace = trim((string) ($references['space_name'] ?? '')) !== '';
+                $origin = (string) ($references['space_origin'] ?? '');
+                if (!$hasProvider && !$hasJoin) $profile = 'open_missing_both';
+                elseif (!$hasProvider) $profile = 'open_missing_provider_reference';
+                elseif (!$hasJoin) $profile = 'open_missing_join_reference';
+                elseif ($origin === 'app') $profile = 'open_ok_app_origin';
+                elseif ($origin === 'calendar') $profile = 'open_ok_calendar_origin';
+                else $profile = 'open_ok_unknown_origin';
+                if ($hasSpace && strpos($profile, 'open_ok_') === 0) $profile .= '_with_named_space';
+            } catch (\Throwable $error) {
+                $message = trim((string) $error->getMessage());
+                $code = preg_match('/^[a-z0-9_]{3,64}$/D', $message) === 1 ? $message : 'other';
+                $profile = 'open_error_' . $code;
+            }
+        }
+    }
+    $bucket = (string) ($row['classroom_state'] ?? '') . '|' . $state . '|' . (string) ($row['subject_kind'] ?? 'other') . '|' . $profile;
+    if (!isset($meetProbeCounts[$bucket])) {
+        $meetProbeCounts[$bucket] = array(
+            'classroom_state' => (string) ($row['classroom_state'] ?? ''),
+            'recording_state' => $state,
+            'subject_kind' => (string) ($row['subject_kind'] ?? 'other'),
+            'reference_profile' => $profile,
+            'total' => 0,
+        );
+    }
+    $meetProbeCounts[$bucket]['total']++;
+}
+uasort($meetProbeCounts, static function (array $a, array $b): int { return $b['total'] <=> $a['total']; });
+$meetReferenceProbe = array_values($meetProbeCounts);
 foreach ($meetRecentEventRows as $row) {
     $reason = $row['reason_code'] ?? null;
     $meetRecentEvents[] = array(
@@ -383,6 +444,7 @@ $meetRecordingConfiguration = array(
         'configured' => (int) ($meetRecordingUpcoming['configured'] ?? 0),
     ),
     'upcoming_breakdown' => $meetRecordingBreakdown,
+    'upcoming_reference_probe' => $meetReferenceProbe,
     'recent_events' => $meetRecentEvents,
 );
 

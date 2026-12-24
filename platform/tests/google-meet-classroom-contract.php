@@ -85,6 +85,12 @@ $check('capture convergence digest is deterministic and bound to stable eligibil
 $workerSource = $read('platform/src/Integrations/GoogleWorkspace/GoogleWorkspaceWorker.php');
 $check('worker applies the hourly recording guard to both lesson and booking classrooms', str_contains($workerSource, '$recordingGuardCurrent') && str_contains($workerSource, 'recording_consent_at') && substr_count($workerSource, '$recordingGuardCurrent') >= 3);
 $check('worker capture convergence covers more than the first 25 upcoming classrooms', str_contains($workerSource, 'upcoming(100)'));
+$repository = $read('platform/src/Integrations/GoogleWorkspace/GoogleWorkspaceRepository.php');
+$check('upcoming classroom selection is restricted to the active slot', (bool) preg_match('/function upcoming.*?return \$this->rows\("SELECT \* FROM \{\$this->p\}meet_classrooms WHERE active_slot=1 AND classroom_state IN/s', $repository));
+$check('capture withdrawal selection is restricted to the active slot', substr_count($service, "WHERE m.active_slot=1 AND m.classroom_state IN ('provisioning','ready','rescheduled','failed','blocked')") >= 2);
+$check('capture convergence can resolve a space-only app-owned reference', str_contains($service, '$references=$this->openSpaceReference($classroom);'));
+$check('capture convergence raises a visible alert when no reference opens', str_contains($service, 'recording_reference_unavailable'));
+$check('rescheduling keeps the active slot for the existing classroom', !str_contains($service, "'active_slot'=>in_array(\$state,array('ready','rescheduled'),true)?1:null"));
 $check('capture convergence is not gated on co-host readiness for non-cancelled classrooms', str_contains($service, "\$classroom->classroom_state??''),array('cancelled','retired')") && str_contains($service, "classroom_inactive") && str_contains($service, "'failed','blocked'"));
 $decision = $read('platform/src/Core/Application/RecordingDecisionAuthorityService.php');
 $consentPolicy = $read('platform/src/Core/Application/RecordingConsentPolicy.php');

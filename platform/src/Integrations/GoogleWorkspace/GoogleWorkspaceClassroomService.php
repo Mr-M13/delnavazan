@@ -358,7 +358,7 @@ final class GoogleWorkspaceClassroomService {
         $this->repository->updateClassroom((int)$classroom->id,array(
             'schedule_version_id'=>$scheduleVersionId,'starts_at_utc'=>(string)$version->starts_at_utc,
             'ends_at_utc'=>(string)$version->ends_at_utc,'schedule_timezone'=>(string)$version->schedule_timezone,
-            'classroom_state'=>$state,'active_slot'=>in_array($state,array('ready','rescheduled'),true)?1:null,
+            'classroom_state'=>$state,'active_slot'=>1,
             'cohost_attempt_count'=>0,'cohost_next_attempt_at'=>null,
             'version'=>(int)$classroom->version+1,'updated_at'=>$now,'updated_by'=>0,
         ),array('id'=>(int)$classroom->id));
@@ -573,9 +573,11 @@ final class GoogleWorkspaceClassroomService {
         $classroom=$this->repository->classroom($classroomId);
         if(!$classroom||((int)$classroom->lesson_id<1&&(int)($classroom->booking_confirmation_id??0)<1))return array('updated'=>false,'reason'=>'classroom_not_found');
         if(in_array((string)($classroom->classroom_state??''),array('cancelled','retired'),true))return array('updated'=>false,'reason'=>'classroom_inactive');
-        // Containment is independent of co-host readiness: any non-cancelled classroom with an open
-        // provider reference must converge recording/transcription to OFF even while provisioning,
-        // blocked or failed, so an old space cannot auto-record when manually opened.
+        // Containment is independent of co-host readiness: any active-slot (active_slot=1)
+        // non-cancelled classroom with an open provider reference must converge
+        // recording/transcription to OFF even while provisioning, blocked or failed, so an old
+        // space cannot auto-record when manually opened. Terminal inactive history rows are not
+        // selected by the worker's active-only upcoming pass.
         $eligibility=$this->captureEligibility();
         $digest=self::captureEligibilityDigest($eligibility);
         // Only recording-owned failure codes may be replaced or cleared here. A provisioning or
@@ -590,7 +592,19 @@ final class GoogleWorkspaceClassroomService {
             return array('updated'=>false,'reason'=>'already_disabled','recording_state'=>'disabled','eligibility'=>$eligibility);
         }
         $references=$this->openReferences($classroom);
-        if($references===null)return array('updated'=>false,'reason'=>'reference_unavailable');
+        if($references===null){
+            // A sealed app-owned space can exist while its Calendar event reference is still
+            // pending (provider_object_reference empty). Containment must still be able to patch
+            // that provider space OFF; joins/provisioning keep their stricter full-reference path.
+            $references=$this->openSpaceReference($classroom);
+        }
+        if($references===null){
+            $this->raiseClassroomAlert($classroomId,'recording_config_failed','meet_recording_reference_unavailable','Provider reference unavailable for capture convergence.');
+            if(!method_exists($this->repository,'classroomEventExists')||!$this->repository->classroomEventExists($classroomId,array('recording_reference_unavailable'))){
+                $this->audit($classroomId,'update','recording_reference_unavailable','meet_recording_reference_unavailable',null);
+            }
+            return array('updated'=>false,'reason'=>'reference_unavailable');
+        }
         $space=$this->spaceFor($references,$classroom);
         // The explicit mask is not optional: without it Google accepted the PATCH and left
         // config.moderation untouched, so converged spaces kept their waiting room.
@@ -635,9 +649,9 @@ final class GoogleWorkspaceClassroomService {
         if($subjectId<1)return array('updated'=>0,'failed'=>0,'classrooms'=>array());
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         if($subjectType==='teacher'){
-            $ids=(array)$wpdb->get_col($wpdb->prepare("SELECT DISTINCT m.id FROM {$p}meet_classrooms m LEFT JOIN {$p}lessons l ON l.id=m.lesson_id AND m.lesson_id IS NOT NULL WHERE m.classroom_state IN ('provisioning','ready','rescheduled','failed','blocked') AND m.starts_at_utc>=%s AND ((m.lesson_id IS NOT NULL AND l.teacher_id=%d) OR (m.booking_confirmation_id IS NOT NULL AND m.teacher_id=%d)) ORDER BY m.id LIMIT 100",gmdate('Y-m-d H:i:s',time()-3600),$subjectId,$subjectId));
+            $ids=(array)$wpdb->get_col($wpdb->prepare("SELECT DISTINCT m.id FROM {$p}meet_classrooms m LEFT JOIN {$p}lessons l ON l.id=m.lesson_id AND m.lesson_id IS NOT NULL WHERE m.active_slot=1 AND m.classroom_state IN ('provisioning','ready','rescheduled','failed','blocked') AND m.starts_at_utc>=%s AND ((m.lesson_id IS NOT NULL AND l.teacher_id=%d) OR (m.booking_confirmation_id IS NOT NULL AND m.teacher_id=%d)) ORDER BY m.id LIMIT 100",gmdate('Y-m-d H:i:s',time()-3600),$subjectId,$subjectId));
         }else{
-            $ids=(array)$wpdb->get_col($wpdb->prepare("SELECT DISTINCT m.id FROM {$p}meet_classrooms m LEFT JOIN {$p}lessons l ON l.id=m.lesson_id AND m.lesson_id IS NOT NULL LEFT JOIN {$p}booking_request_confirmations c ON c.id=m.booking_confirmation_id AND m.booking_confirmation_id IS NOT NULL LEFT JOIN {$p}booking_requests r ON r.id=c.booking_request_id WHERE m.classroom_state IN ('provisioning','ready','rescheduled','failed','blocked') AND m.starts_at_utc>=%s AND ((m.lesson_id IS NOT NULL AND l.student_id=%d) OR (m.booking_confirmation_id IS NOT NULL AND r.student_id=%d)) ORDER BY m.id LIMIT 100",gmdate('Y-m-d H:i:s',time()-3600),$subjectId,$subjectId));
+            $ids=(array)$wpdb->get_col($wpdb->prepare("SELECT DISTINCT m.id FROM {$p}meet_classrooms m LEFT JOIN {$p}lessons l ON l.id=m.lesson_id AND m.lesson_id IS NOT NULL LEFT JOIN {$p}booking_request_confirmations c ON c.id=m.booking_confirmation_id AND m.booking_confirmation_id IS NOT NULL LEFT JOIN {$p}booking_requests r ON r.id=c.booking_request_id WHERE m.active_slot=1 AND m.classroom_state IN ('provisioning','ready','rescheduled','failed','blocked') AND m.starts_at_utc>=%s AND ((m.lesson_id IS NOT NULL AND l.student_id=%d) OR (m.booking_confirmation_id IS NOT NULL AND r.student_id=%d)) ORDER BY m.id LIMIT 100",gmdate('Y-m-d H:i:s',time()-3600),$subjectId,$subjectId));
         }
         $updated=0;$failed=0;$rows=array();
         foreach($ids as $id){

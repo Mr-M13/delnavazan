@@ -52,13 +52,14 @@ if ! php -r '$b=json_decode(file_get_contents($argv[1]),true); $l=json_decode($a
 fi
 
 lock="$backup_root/.deployment.lock"
+lock_owner_token="$$-${RANDOM}-$(date +%s)"
 if ! mkdir -m 700 "$lock" 2>/dev/null; then
   echo 'FAIL another deployment/rollback holds the host lock; refusing automatic rollback' >&2
   exit 1
 fi
-lock_owner_token="$$-${RANDOM}-$(date +%s)"
 lock_owner="$lock/owner"
 if ! printf '%s\n' "$lock_owner_token" > "$lock_owner"; then
+  rm -f "$lock_owner" 2>/dev/null || true
   rmdir "$lock" 2>/dev/null || true
   echo 'FAIL could not record rollback lock ownership' >&2
   exit 1

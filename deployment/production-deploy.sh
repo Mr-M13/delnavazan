@@ -233,13 +233,14 @@ install -d -m 700 "$backup_root"
 # Host-level deployment lock: fail closed rather than allowing two overlapping
 # deployments to replace the live directories or write backups concurrently.
 deployment_lock="$backup_root/.deployment.lock"
+deployment_lock_token="$$-${RANDOM}-$(date +%s)"
 if ! mkdir -m 700 "$deployment_lock" 2>/dev/null; then
   echo "FAIL another production deployment holds the host lock: $deployment_lock" >&2
   exit 1
 fi
-deployment_lock_token="$$-${RANDOM}-$(date +%s)"
 deployment_lock_owner="$deployment_lock/owner"
 if ! printf '%s\n' "$deployment_lock_token" > "$deployment_lock_owner"; then
+  rm -f "$deployment_lock_owner" 2>/dev/null || true
   rmdir "$deployment_lock" 2>/dev/null || true
   echo 'FAIL could not record deployment lock ownership' >&2
   exit 1

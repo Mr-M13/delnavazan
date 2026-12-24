@@ -215,6 +215,46 @@ namespace {
     $recordingRecovered = (new GoogleWorkspaceClassroomService($repoRecordingFailure, $apiRecordingFailure, new GoogleWorkspaceOAuthService(), new ProviderReferenceVault(), new RecordingDecisionAuthorityService()))->syncRecordingConfiguration(9);
     $assert(!empty($recordingRecovered['updated']) && $repoRecordingFailure->rows[0]->failure_reason_code === null, 'Successful convergence must clear a recording-owned failure code.');
 
+    // A sealed app-owned space whose Calendar event reference is still pending (no
+    // provider_object_reference) must still converge capture OFF.
+    $repoSpaceOnly = new GoogleWorkspaceRepository();
+    $repoSpaceOnly->rows[0]->classroom_state = 'ready';
+    $repoSpaceOnly->rows[0]->cohost_state = 'verified';
+    $repoSpaceOnly->rows[0]->recording_state = 'configured';
+    $repoSpaceOnly->rows[0]->recording_consent_digest = null;
+    $repoSpaceOnly->reference = (object) array(
+        'id' => 11, 'classroom_id' => 9, 'state' => 'active', 'active_slot' => 1,
+        'references' => array(
+            'join_uri_reference' => 'https://meet.google.com/abc-defg-hij',
+            'space_name' => 'spaces/abc-defg-hij',
+            'space_origin' => 'app',
+        ),
+    );
+    $apiSpaceOnly = new GoogleWorkspaceApiClient();
+    $spaceOnly = (new GoogleWorkspaceClassroomService($repoSpaceOnly, $apiSpaceOnly, new GoogleWorkspaceOAuthService(), new ProviderReferenceVault(), new RecordingDecisionAuthorityService()))->syncRecordingConfiguration(9);
+    $assert(!empty($spaceOnly['updated']) && ($spaceOnly['recording_state'] ?? '') === 'disabled', 'A space-only app-owned reference must converge capture OFF.');
+    $assert(count(array_filter($apiSpaceOnly->calls, static fn(array $call): bool => ($call[0] ?? '') === 'patchSpace')) === 1, 'A space-only app-owned reference must receive the capture-OFF provider patch.');
+
+    // A Calendar-origin space-only reference is not app-manageable and must fail closed without a provider patch.
+    $repoForeign = new GoogleWorkspaceRepository();
+    $repoForeign->rows[0]->classroom_state = 'ready';
+    $repoForeign->rows[0]->cohost_state = 'verified';
+    $repoForeign->rows[0]->recording_state = 'configured';
+    $repoForeign->rows[0]->recording_consent_digest = null;
+    $repoForeign->reference = (object) array(
+        'id' => 12, 'classroom_id' => 9, 'state' => 'active', 'active_slot' => 1,
+        'references' => array(
+            'join_uri_reference' => 'https://meet.google.com/abc-defg-hij',
+            'space_name' => 'spaces/abc-defg-hij',
+            'space_origin' => 'calendar',
+        ),
+    );
+    $apiForeign = new GoogleWorkspaceApiClient();
+    $foreign = (new GoogleWorkspaceClassroomService($repoForeign, $apiForeign, new GoogleWorkspaceOAuthService(), new ProviderReferenceVault(), new RecordingDecisionAuthorityService()))->syncRecordingConfiguration(9);
+    $assert(($foreign['reason'] ?? '') === 'reference_unavailable', 'A Calendar-origin space-only reference must fail closed as unavailable.');
+    $assert($apiForeign->calls === array(), 'A non-app space-only reference must not call the provider.');
+    $assert((string) $repoForeign->rows[0]->recording_state === 'configured', 'A non-app space-only reference must not claim recording disabled.');
+
     // Still-refused provider membership remains blocked on the same row and never falls back.
     $repo2 = new GoogleWorkspaceRepository();
     $api2 = new GoogleWorkspaceApiClient();

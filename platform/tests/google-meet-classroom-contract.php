@@ -85,6 +85,8 @@ $check('capture convergence digest is deterministic and bound to stable eligibil
 $workerSource = $read('platform/src/Integrations/GoogleWorkspace/GoogleWorkspaceWorker.php');
 $check('worker applies the hourly recording guard to both lesson and booking classrooms', str_contains($workerSource, '$recordingGuardCurrent') && str_contains($workerSource, 'recording_consent_at') && substr_count($workerSource, '$recordingGuardCurrent') >= 3);
 $check('worker capture convergence covers more than the first 25 upcoming classrooms', str_contains($workerSource, 'upcoming(100)'));
+$repository = $read('platform/src/Integrations/GoogleWorkspace/GoogleWorkspaceRepository.php');
+$check('upcoming classroom selection is restricted to the active slot', (bool) preg_match('/function upcoming.*?WHERE active_slot=1 AND classroom_state IN/s', $repository));
 $check('capture convergence is not gated on co-host readiness for non-cancelled classrooms', str_contains($service, "\$classroom->classroom_state??''),array('cancelled','retired')") && str_contains($service, "classroom_inactive") && str_contains($service, "'failed','blocked'"));
 $decision = $read('platform/src/Core/Application/RecordingDecisionAuthorityService.php');
 $consentPolicy = $read('platform/src/Core/Application/RecordingConsentPolicy.php');

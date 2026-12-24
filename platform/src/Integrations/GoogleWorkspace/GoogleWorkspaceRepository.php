@@ -118,7 +118,10 @@ final class GoogleWorkspaceRepository {
     /** Future canonical classrooms for the pre-lesson configuration sync. */
     public function upcoming(int $limit=50):array{
         $limit=max(1,min(200,$limit));
-        return $this->rows("SELECT * FROM {$this->p}meet_classrooms WHERE classroom_state IN ('provisioning','ready','rescheduled','failed','blocked') AND starts_at_utc>=%s AND (cohost_next_attempt_at IS NULL OR cohost_next_attempt_at<=%s) ORDER BY starts_at_utc ASC LIMIT ".$limit,gmdate('Y-m-d H:i:s',time()-3600),gmdate('Y-m-d H:i:s'));
+        // Only the active classroom slot is upcoming. Inactive/blocked history rows share the
+        // future lesson time; including them let 100 disabled history rows crowd out the real
+        // active configured classrooms in the bounded worker convergence pass.
+        return $this->rows("SELECT * FROM {$this->p}meet_classrooms WHERE active_slot=1 AND classroom_state IN ('provisioning','ready','rescheduled','failed','blocked') AND starts_at_utc>=%s AND (cohost_next_attempt_at IS NULL OR cohost_next_attempt_at<=%s) ORDER BY starts_at_utc ASC LIMIT ".$limit,gmdate('Y-m-d H:i:s',time()-3600),gmdate('Y-m-d H:i:s'));
     }
 
     /**

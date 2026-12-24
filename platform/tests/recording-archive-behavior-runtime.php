@@ -318,10 +318,10 @@ dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FRO
 dzn_ra_event($control, array('event' => 'transfer_started', 'recording_uid' => $uid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'transfer-start-2'), 'source' => 'recorder'));
 dzn_ra_event($control, array('event' => 'transfer_verified', 'recording_uid' => $uid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'transfer-verified'), 'bytes' => $bytes, 'sha256' => $sha, 'source' => 'recorder'));
 $confirmationTime = gmdate('Y-m-d H:i:s');
-$confirmation = dzn_ra_signed_confirmation($uid, $bytes, $bytes, $sha, $confirmationTime);
+$confirmation = dzn_ra_signed_confirmation($uid, $bytes, $sha, $confirmationTime);
 // Signed timestamps are validated only after signature verification and normalized for storage.
 foreach (array('impossible' => '2026-02-30 12:00:00', 'malformed' => 'not-a-timestamp') as $label => $badTime) {
-    $badConfirmation = dzn_ra_signed_confirmation($uid, $bytes, $bytes, $sha, $badTime);
+    $badConfirmation = dzn_ra_signed_confirmation($uid, $bytes, $sha, $badTime);
     $failure = '';
     try {
         dzn_ra_event($control, array('event' => 'archive_confirmed', 'recording_uid' => $uid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'archive-bad-' . $label), 'confirmation' => $badConfirmation, 'source' => 'recorder'));
@@ -491,7 +491,7 @@ dzn_ra_event($control, dzn_ra_media_payload($emergencyUid, hash('sha256', 'emerg
 dzn_ra_event($control, array('event' => 'transfer_started', 'recording_uid' => $emergencyUid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'emergency-transfer-start'), 'source' => 'recorder'));
 dzn_ra_event($control, array('event' => 'transfer_verified', 'recording_uid' => $emergencyUid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'emergency-transfer-verified'), 'bytes' => $emergencyBytes, 'sha256' => $emergencySha, 'source' => 'recorder'));
 $unixTime = 1700000000;
-$emergencyConfirmation = dzn_ra_signed_confirmation($emergencyUid, $emergencyBytes, $emergencyBytes, $emergencySha, $unixTime);
+$emergencyConfirmation = dzn_ra_signed_confirmation($emergencyUid, $emergencyBytes, $emergencySha, $unixTime);
 $emergencyArchived = dzn_ra_event($control, array('event' => 'archive_confirmed', 'recording_uid' => $emergencyUid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'emergency-archive-confirmed'), 'confirmation' => $emergencyConfirmation, 'source' => 'recorder'));
 dzn_ra_assert(($emergencyArchived['state'] ?? '') === RecordingLifecycle::ARCHIVED, 'Unix-timestamp archive confirmation must archive');
 dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT confirmation_time FROM {$p}recording_archive_confirmations WHERE recording_id=%d", $emergencyRecording['recording_id'])) === gmdate('Y-m-d H:i:s', $unixTime), 'Unix archive confirmation timestamp must be normalized for storage');

@@ -23,6 +23,10 @@ php "$ROOT/deployment/qa/production-rollback-decision-unit.php" || fail 'rollbac
 need "$deploy" 'deployment_lock="$backup_root/.deployment.lock"'
 need "$deploy" 'if ! mkdir -m 700 "$deployment_lock" 2>/dev/null'
 need "$deploy" 'another production deployment holds the host lock'
+need "$deploy" 'deployment_lock_token='
+need "$deploy" 'deployment_lock_owner="$deployment_lock/owner"'
+need "$deploy" 'release_deployment_lock(){'
+need "$deploy" 'trap release_deployment_lock EXIT'
 need "$deploy" 'trap on_exit EXIT'
 need "$deploy" 'dzn_platform_completed_migrations'
 need "$deploy" 'db_compatibility'
@@ -65,16 +69,81 @@ need "$rollback" 'plugin_failed'
 need "$rollback" 'staged_build'
 need "$rollback" 'restored_build'
 need "$rollback" 'trap cleanup EXIT'
-# Lock ownership: the rollback must keep the lock through maintenance deactivation,
-# disarm the EXIT trap before its single final removal, and never remove it earlier.
+need "$rollback" 'lock_owner_token='
+need "$rollback" 'lock_owner="$lock/owner"'
+need "$rollback" 'release_lock(){'
+need "$rollback" 'if [[ -f "$lock_owner" && "$(cat "$lock_owner" 2>/dev/null)" == "$lock_owner_token" ]]'
+need "$deploy" 'if [[ -f "$deployment_lock_owner" && "$(cat "$deployment_lock_owner" 2>/dev/null)" == "$deployment_lock_token" ]]'
+# Lock ownership: both paths record a per-run owner token, remove the lock only when
+# the owner file still matches, keep the lock through maintenance deactivation, and
+# disarm the EXIT trap before the final rollback release_lock call.
 rollback_deactivate_line="$(grep -nF 'maintenance-mode deactivate' "$rollback" | tail -1 | cut -d: -f1)"
 rollback_disarm_line="$(grep -nF 'trap - EXIT' "$rollback" | tail -1 | cut -d: -f1)"
-rollback_lock_line="$(grep -nF 'rmdir "$lock"' "$rollback" | tail -1 | cut -d: -f1)"
-[[ -n "$rollback_deactivate_line" && -n "$rollback_disarm_line" && -n "$rollback_lock_line" && "$rollback_deactivate_line" -lt "$rollback_disarm_line" && "$rollback_disarm_line" -lt "$rollback_lock_line" ]] || fail 'rollback must deactivate maintenance and disarm the EXIT trap before its final lock removal'
+rollback_release_line="$(grep -nF 'release_lock' "$rollback" | tail -1 | cut -d: -f1)"
+[[ -n "$rollback_deactivate_line" && -n "$rollback_disarm_line" && -n "$rollback_release_line" && "$rollback_deactivate_line" -lt "$rollback_disarm_line" && "$rollback_disarm_line" -lt "$rollback_release_line" ]] || fail 'rollback must deactivate maintenance and disarm the EXIT trap before its final ownership-checked lock release'
 # Deploy's EXIT trap owns lock removal after the committed path; no separate pre-exit rmdir.
 if awk '/deployment_committed=1/{committed=1} committed && /rmdir "\$deployment_lock"/{found=1} /cat "\$backup\/deployment.json"/{committed=0} END{exit found?0:1}' "$deploy"; then
   fail 'production deploy must not remove the host lock before EXIT-trap cleanup owns it'
 fi
+# Both trap handlers must use the ownership-checked release helper, never a direct rmdir.
+deploy_on_exit_body="$(awk '/^on_exit\(\)\{/{f=1} f{print} f&&/^}/{exit}' "$deploy")"
+[[ -n "$deploy_on_exit_body" ]] || fail 'production deploy on_exit function not found'
+grep -Fq 'release_deployment_lock' <<<"$deploy_on_exit_body" || fail 'production deploy on_exit must call release_deployment_lock'
+if grep -Fq 'rmdir "$deployment_lock"' <<<"$deploy_on_exit_body"; then fail 'production deploy on_exit must not remove the lock directly'; fi
+rollback_cleanup_body="$(awk '/^cleanup\(\)\{/{f=1} f{print} f&&/^}/{exit}' "$rollback")"
+[[ -n "$rollback_cleanup_body" ]] || fail 'production rollback cleanup function not found'
+grep -Fq 'release_lock' <<<"$rollback_cleanup_body" || fail 'production rollback cleanup must call release_lock'
+if grep -Fq 'rmdir "$lock"' <<<"$rollback_cleanup_body"; then fail 'production rollback cleanup must not remove the lock directly'; fi
+# Token generation must happen before lock acquisition so a command-substitution failure cannot leak a lock.
+deploy_token_line="$(grep -nF 'deployment_lock_token=' "$deploy" | head -1 | cut -d: -f1)"
+deploy_mkdir_line="$(grep -nF 'if ! mkdir -m 700 "$deployment_lock"' "$deploy" | head -1 | cut -d: -f1)"
+[[ -n "$deploy_token_line" && -n "$deploy_mkdir_line" && "$deploy_token_line" -lt "$deploy_mkdir_line" ]] || fail 'deploy lock token must be prepared before mkdir'
+rollback_token_line="$(grep -nF 'lock_owner_token=' "$rollback" | head -1 | cut -d: -f1)"
+rollback_mkdir_line="$(grep -nF 'if ! mkdir -m 700 "$lock"' "$rollback" | head -1 | cut -d: -f1)"
+[[ -n "$rollback_token_line" && -n "$rollback_mkdir_line" && "$rollback_token_line" -lt "$rollback_mkdir_line" ]] || fail 'rollback lock token must be prepared before mkdir'
+need "$deploy" 'rm -f "$deployment_lock_owner" 2>/dev/null || true'
+need "$rollback" 'rm -f "$lock_owner" 2>/dev/null || true'
+need "$ROOT/docs/BACKUP-ROLLBACK-RUNBOOK.md" '.deployment.lock/owner'
+# Offline behavioral check of the actual extracted release functions.
+lock_test_dir="$(mktemp -d)"
+trap 'rm -rf "$lock_test_dir"' EXIT
+deploy_release_fn="$(awk '/^release_deployment_lock\(\)\{/{f=1} f{print} f&&/^}/{exit}' "$deploy")"
+rollback_release_fn="$(awk '/^release_lock\(\)\{/{f=1} f{print} f&&/^}/{exit}' "$rollback")"
+[[ -n "$deploy_release_fn" && -n "$rollback_release_fn" ]] || fail 'lock release helpers missing for behavioral check'
+(
+  set -Eeuo pipefail
+  deployment_lock="$lock_test_dir/deploy.lock"
+  deployment_lock_owner="$deployment_lock/owner"
+  deployment_lock_token="token-a"
+  eval "$deploy_release_fn"
+  mkdir -m 700 "$deployment_lock"; printf '%s\n' 'token-a' > "$deployment_lock_owner"
+  release_deployment_lock
+  [[ ! -e "$deployment_lock" ]] || exit 11
+  mkdir -m 700 "$deployment_lock"
+  release_deployment_lock >/dev/null 2>&1
+  [[ -d "$deployment_lock" ]] || exit 12
+  rmdir "$deployment_lock"
+  mkdir -m 700 "$deployment_lock"; printf '%s\n' 'token-b' > "$deployment_lock_owner"
+  release_deployment_lock >/dev/null 2>&1
+  [[ -f "$deployment_lock_owner" && "$(cat "$deployment_lock_owner")" == 'token-b' ]] || exit 13
+  rm -f "$deployment_lock_owner"; rmdir "$deployment_lock"
+  lock="$lock_test_dir/rollback.lock"
+  lock_owner="$lock/owner"
+  lock_owner_token="token-r"
+  eval "$rollback_release_fn"
+  mkdir -m 700 "$lock"; printf '%s\n' 'token-r' > "$lock_owner"
+  release_lock
+  [[ ! -e "$lock" ]] || exit 14
+  mkdir -m 700 "$lock"
+  release_lock >/dev/null 2>&1
+  [[ -d "$lock" ]] || exit 15
+  rmdir "$lock"
+  mkdir -m 700 "$lock"; printf '%s\n' 'token-other' > "$lock_owner"
+  release_lock >/dev/null 2>&1
+  [[ -f "$lock_owner" && "$(cat "$lock_owner")" == 'token-other' ]] || exit 16
+  rm -f "$lock_owner"; rmdir "$lock"
+) || fail 'lock ownership release behavior check failed'
+rm -rf "$lock_test_dir"; trap - EXIT
 
 # Workflow wires the guarded rollback only after a confirmed smoke failure and
 # preserves readable deployment/rollback records; failure creates a notification.

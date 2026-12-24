@@ -77,14 +77,17 @@ changes constantly. Uploads and everything else are inside the archive.
 
 ### 2.1 Guarded automatic application rollback and deployment lock
 
-Every production deploy takes a host lock at `$PRODUCTION_BACKUP_DIR/.deployment.lock` (atomic
-`mkdir`, mode 0700) after the backup root is present, and releases it on success or failure. If the
-lock exists, a deploy refuses to start; this is a second layer behind the workflow's non-cancelling
-concurrency group. A stale lock can remain only after an abrupt host/runner termination. An
-operator may recover it only after proving no deployment workflow is queued/running
-(`gh run list --workflow deploy-production.yml`) and no deploy process is alive on the host; then
-remove the empty lock directory with `rmdir "$PRODUCTION_BACKUP_DIR/.deployment.lock"`. Never remove
-it during an active deploy.
+Every production deploy and guarded automatic rollback share a host lock at
+`$PRODUCTION_BACKUP_DIR/.deployment.lock` (atomic `mkdir`, mode 0700) after the backup root is
+present. The lock directory contains an `owner` token file written by the acquiring process;
+cleanup removes the lock only when that token still matches, so a run whose ownership changed warns
+and preserves the current lock. If the lock exists, a deploy/rollback refuses to start; this is a
+second layer behind the workflow's non-cancelling concurrency group. A stale lock can remain only
+after an abrupt host/runner termination. An operator may recover it only after proving no deployment
+workflow is queued/running (`gh run list --workflow deploy-production.yml`) and no deploy or
+rollback process is alive on the host; then remove the owner file and lock directory with
+`rm -f "$PRODUCTION_BACKUP_DIR/.deployment.lock/owner" && rmdir "$PRODUCTION_BACKUP_DIR/.deployment.lock"`.
+Never remove it during an active deploy or rollback.
 
 On a confirmed post-deploy smoke failure, `.github/workflows/deploy-production.yml` runs
 `deployment/qa/production-rollback-decision.sh`. Only when the deployment committed, the primary

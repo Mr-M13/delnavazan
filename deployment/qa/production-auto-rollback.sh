@@ -52,10 +52,26 @@ if ! php -r '$b=json_decode(file_get_contents($argv[1]),true); $l=json_decode($a
 fi
 
 lock="$backup_root/.deployment.lock"
+lock_owner_token="$$-${RANDOM}-$(date +%s)"
 if ! mkdir -m 700 "$lock" 2>/dev/null; then
   echo 'FAIL another deployment/rollback holds the host lock; refusing automatic rollback' >&2
   exit 1
 fi
+lock_owner="$lock/owner"
+if ! printf '%s\n' "$lock_owner_token" > "$lock_owner"; then
+  rm -f "$lock_owner" 2>/dev/null || true
+  rmdir "$lock" 2>/dev/null || true
+  echo 'FAIL could not record rollback lock ownership' >&2
+  exit 1
+fi
+release_lock(){
+  if [[ -f "$lock_owner" && "$(cat "$lock_owner" 2>/dev/null)" == "$lock_owner_token" ]]; then
+    rm -f "$lock_owner" 2>/dev/null || true
+    rmdir "$lock" 2>/dev/null || true
+  else
+    echo 'WARN rollback lock ownership changed; preserving the current lock' >&2
+  fi
+}
 stage="$HOME/.dzn-auto-rollback-${sha}-$$"
 plugin_failed="${plugin}.dzn-rollback-failed-$$"
 theme_failed="${theme}.dzn-rollback-failed-$$"
@@ -70,7 +86,7 @@ cleanup(){
     echo 'Automatic rollback attempt failed; maintenance mode remains active and the failed deployment files were left in place.' >&2
   fi
   rm -rf "$stage" 2>/dev/null || true
-  rmdir "$lock" 2>/dev/null || true
+  release_lock
   exit "$rc"
 }
 trap cleanup EXIT
@@ -113,7 +129,7 @@ printf '%s\n' "$history_record" >> "$backup_root/deployment-history.jsonl"
 chmod 600 "$backup_root/deployment-history.jsonl" 2>/dev/null || true
 wp --path="$root" --skip-plugins --skip-themes maintenance-mode deactivate >/dev/null
 trap - EXIT
-rmdir "$lock" 2>/dev/null || true
+release_lock
 rm -rf "$stage" 2>/dev/null || true
 printf '{"status":"auto_rolled_back","sha":"%s","restored_build":"%s","backup":"%s","database_restore":"not_performed_database_unchanged","maintenance_mode":"deactivated"}\n' "$sha" "$previous_build" "$backup"
 REMOTE

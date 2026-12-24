@@ -77,7 +77,6 @@ final class RegionalPricingService {
         foreach ($this->activeAll() as $row) $active[$row['region_code']] = $row;
         $regions = array();
         foreach (RegionalPricingRule::REGIONS as $code => $currency) {
-            if ($onlyRegions !== null && !in_array($code, $onlyRegions, true)) continue;
             $row = $active[$code] ?? null;
             $label = RegionalPricingRule::REGION_LABELS[$code] ?? array('fa' => $code, 'en' => $code);
             // The two-instalment plan splits the standard term price exactly, using the same
@@ -199,7 +198,9 @@ final class RegionalPricingService {
         foreach ($this->activeAll() as $row) $active[$row['region_code']] = $row;
         $rows = array();
         $changed = 0;
+        $scoped = $onlyRegions === null ? null : array_values(array_unique(array_map('strval', $onlyRegions)));
         foreach (RegionalPricingRule::REGIONS as $code => $currency) {
+            if ($scoped !== null && !in_array($code, $scoped, true)) continue;
             $provided = (array)($input['regions'][$code] ?? array());
             $standard = trim((string)($provided['standard_price'] ?? ''));
             $intro = trim((string)($provided['introductory_price'] ?? ''));

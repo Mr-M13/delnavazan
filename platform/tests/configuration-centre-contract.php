@@ -200,6 +200,7 @@ $contains($controller, 'pricing_region_invalid', 'regional pricing rejects unkno
 $contains($controller, '$service->previewBundle($input, array($region))', 'single-region pricing preview preserves other regions');
 $contains($controller, 'private static function confirmed(): bool', 'strict confirmation parser');
 $contains($controller, 'previewBundle($input, array($region))', 'single-region preview is filtered to one region');
+$contains($read('platform/src/Core/Application/Finance/Pricing/RegionalPricingService.php'), 'if ($scoped !== null && !in_array($code, $scoped, true)) continue;', 'regional pricing preview honours its submitted-region scope');
 
 /* 7. Business parameters wired into reminder workers with backward-compatible defaults. */
 $contains($introWorker, 'ConfigurationRuntime::reminderLeadSeconds', 'intro reminder reads configured lead');

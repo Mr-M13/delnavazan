@@ -725,6 +725,22 @@ $assert(count($auditRows) === 3, 'Only the committed regions may be audited');
 $auditedRegions = array_map(static fn(array $row): string => (string) $row['safe_detail'], $auditRows);
 sort($auditedRegions);
 $assert($auditedRegions === array('AU', 'GB', 'US'), 'The audit trail must name exactly the regions the bundle committed');
+
+// DRY-RUN scope parity: a subset preview evaluates only the submitted region, so another
+// configured region's active effective_from can never reject or inflate the preview.
+$subsetPreview = $pricingService->previewBundle(array(
+    'introductory_mode' => 'free',
+    'effective_from' => $effectiveFrom,
+    'regions' => array('AU' => array('standard_price' => '41.00', 'introductory_price' => '')),
+), array('AU'));
+$assert(count($subsetPreview['rows']) === 1 && ($subsetPreview['rows'][0]['region_code'] ?? '') === 'AU', 'Scoped preview must include only the submitted region');
+$assert((int) $subsetPreview['changed'] === 1 && ($subsetPreview['rows'][0]['changed'] ?? false) === true, 'Scoped preview must report the submitted region change');
+$fullPreview = $pricingService->previewBundle(array(
+    'introductory_mode' => 'free',
+    'effective_from' => $effectiveFrom,
+    'regions' => array('AU' => array('standard_price' => '41.00', 'introductory_price' => '')),
+));
+$assert(count($fullPreview['rows']) === 3, 'Unscoped preview must retain all configured regions');
 $activeIds = array_map(static fn(array $row): int => (int) $row['id'], $db->rows('finance_regional_prices'));
 $auditedIds = array_map(static fn(array $row): int => (int) $row['aggregate_id'], $auditRows);
 sort($activeIds);

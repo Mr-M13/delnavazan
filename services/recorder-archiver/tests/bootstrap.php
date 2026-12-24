@@ -39,9 +39,17 @@ final class TestWordPressClient extends WordPressClient {
     public bool $online = true;
     public bool $deletionAuthorised = true;
     public string $deletionReason = 'authorised';
+    public ?string $failNextCallbackEvent = null;
     public function configured(): bool { return $this->online; }
     public function pull(int $limit): array { return $this->commands; }
-    public function callback(array $payload): void { if (!$this->online) throw new RuntimeException('wordpress_offline'); $this->callbacks[] = $payload; }
+    public function callback(array $payload): void {
+        if (!$this->online) throw new RuntimeException('wordpress_offline');
+        if ($this->failNextCallbackEvent !== null && ($payload['event'] ?? '') === $this->failNextCallbackEvent) {
+            $this->failNextCallbackEvent = null;
+            throw new RuntimeException('recording_transition_refused:archive_not_ready');
+        }
+        $this->callbacks[] = $payload;
+    }
     public function health(array $payload): void { if (!$this->online) throw new RuntimeException('wordpress_offline'); $this->health[] = $payload; }
     public function deletionAuthorisation(string $recordingUid, int $contentVersion, string $destinationSha256): array { return ['authorised' => $this->deletionAuthorised, 'reason' => $this->deletionReason, 'recording_uid' => $recordingUid, 'content_version' => $contentVersion, 'destination_sha256' => $destinationSha256, 'legal_hold_state' => $this->deletionAuthorised ? 'none' : 'active']; }
 }

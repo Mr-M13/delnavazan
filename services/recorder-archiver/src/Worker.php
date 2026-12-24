@@ -46,7 +46,7 @@ final class Worker {
     }
 
     public function runOnce(bool $pull = true, bool $skipDeletions = false): array {
-        $this->stats = ['pulled' => 0, 'leases_recovered' => $this->repository->recoverExpiredLeases(), 'inbox_completed' => 0, 'inbox_failed' => 0, 'reconciled' => 0, 'transfers' => 0, 'transfer_failures' => 0, 'deletions' => 0, 'deletion_failures' => 0, 'outbox_sent' => 0, 'outbox_failed' => 0];
+        $this->stats = ['pulled' => 0, 'leases_recovered' => $this->repository->recoverExpiredLeases(), 'inbox_completed' => 0, 'inbox_failed' => 0, 'reconciled' => 0, 'transfers' => 0, 'transfer_failures' => 0, 'deletions' => 0, 'deletions_paused' => 0, 'deletion_failures' => 0, 'outbox_sent' => 0, 'outbox_failed' => 0];
         if ($pull && $this->wordpress->configured()) {
             try { $this->stats['pulled'] = $this->pullCommands(); } catch (\Throwable $error) { $this->stats['pull_failed'] = Support::safeReason($error->getMessage()); }
         }
@@ -147,14 +147,28 @@ final class Worker {
     private function handleReconcile(array $payload): void {
         $job = $this->repository->job((string) ($payload['recording_uid'] ?? ''));
         if (!$job) return;
-        if (isset($payload['legal_hold_state'])) {
-            $desired = (string) $payload['legal_hold_state'] === 'active' ? 'active' : 'none';
-            if ((string) $job['legal_hold_state'] !== $desired && !$this->repository->jobUpdate((string) $job['recording_uid'], (int) $job['version'], ['legal_hold_state' => $desired])) {
-                throw new \RuntimeException('recording_job_version_conflict');
-            }
-            $job = $this->repository->job((string) $job['recording_uid']) ?: $job;
+        $updated = $this->applyLegalHoldPayload($job, $payload);
+        if ($updated === null) return;
+        $this->reconcileJob($updated);
+    }
+
+    /** Apply hold transitions only when their authoritative recording version is not older than the stored one. */
+    private function applyLegalHoldPayload(array $job, array $payload): ?array {
+        if (!isset($payload['legal_hold_state'])) return $job;
+        $desired = (string) $payload['legal_hold_state'] === 'active' ? 'active' : 'none';
+        $incoming = (int) ($payload['recording_version'] ?? 0);
+        $currentVersion = (int) ($job['legal_hold_version'] ?? 0);
+        if ($incoming > 0 && $incoming < $currentVersion) return null;
+        if ($incoming > 0 && $incoming === $currentVersion && (string) $job['legal_hold_state'] !== $desired) {
+            throw new \RuntimeException('recording_job_version_conflict');
         }
-        $this->reconcileJob($job);
+        if ((string) $job['legal_hold_state'] === $desired && ($incoming === 0 || $incoming === $currentVersion)) return $job;
+        $fields = ['legal_hold_state' => $desired];
+        if ($incoming > 0) $fields['legal_hold_version'] = $incoming;
+        if (!$this->repository->jobUpdate((string) $job['recording_uid'], (int) $job['version'], $fields)) {
+            throw new \RuntimeException('recording_job_version_conflict');
+        }
+        return $this->repository->job((string) $job['recording_uid']) ?: $job;
     }
 
     private function reconcileActive(): void {
@@ -311,6 +325,12 @@ final class Worker {
             $tokenDigest = Support::digest((string) $deletion['_lease_token']);
             $recordingUid = (string) $deletion['recording_uid'];
             $contentVersion = (int) $deletion['content_version'];
+            $heldJob = $this->repository->job($recordingUid);
+            if ($heldJob && (string) $heldJob['legal_hold_state'] === 'active') {
+                $this->repository->deletionPause((int) $deletion['id'], (int) $deletion['version'], $tokenDigest);
+                $this->stats['deletions_paused']++;
+                continue;
+            }
             try {
                 $job = $this->repository->job($recordingUid);
                 $asset = $this->repository->asset($recordingUid, $contentVersion);
@@ -390,6 +410,11 @@ final class Worker {
                 $this->outboxEnqueue('source_deleted', $recordingUid, $contentVersion, $this->callbackPayload('source_deleted', $job, ['deleted_source_bytes' => (int) $asset['bytes'], 'deleted_source_sha256' => (string) $asset['sha256'], 'deletion_receipt' => $receipt, 'archive_deleted' => $archiveDeleted]), $this->eventKey('source_deleted|' . $recordingUid . '|' . $contentVersion));
                 $this->stats['deletions']++;
             } catch (\Throwable $error) {
+                if (str_contains($error->getMessage(), 'legal_hold_active')) {
+                    $this->repository->deletionPause((int) $deletion['id'], (int) $deletion['version'], $tokenDigest);
+                    $this->stats['deletions_paused']++;
+                    continue;
+                }
                 $this->stats['deletion_failures']++;
                 $attempts = (int) $deletion['attempts'];
                 $state = $attempts >= (int) $deletion['max_attempts'] ? 'failed' : 'pending';
@@ -423,13 +448,11 @@ final class Worker {
     private function handleDeletionCommand(array $payload): void {
         $job = $this->repository->job((string) ($payload['recording_uid'] ?? ''));
         if (!$job) return;
-        if (isset($payload['legal_hold_state'])) {
-            $desired = (string) $payload['legal_hold_state'] === 'active' ? 'active' : 'none';
-            if ((string) $job['legal_hold_state'] !== $desired && !$this->repository->jobUpdate((string) $job['recording_uid'], (int) $job['version'], ['legal_hold_state' => $desired])) {
-                throw new \RuntimeException('recording_job_version_conflict');
-            }
-        }
-        $this->repository->deletionCreate((string) $job['recording_uid'], (int) $job['content_version'], (bool) ($payload['delete_archive'] ?? false));
+        $updated = $this->applyLegalHoldPayload($job, $payload);
+        if ($updated === null) return;
+        $job = $updated;
+        $resume = isset($payload['legal_hold_state']) && (string) $payload['legal_hold_state'] !== 'active';
+        $this->repository->deletionCreate((string) $job['recording_uid'], (int) $job['content_version'], (bool) ($payload['delete_archive'] ?? false), $resume);
     }
 
     private function handleWithdrawal(array $payload): void {

@@ -210,6 +210,11 @@ dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}reco
 // Command completion acknowledges durable execution by command identity, matching the recorder Worker.
 $uid = (string) $recording->uid;
 $startKey = (string) $wpdb->get_var($wpdb->prepare("SELECT idempotency_key FROM {$p}recording_commands WHERE recording_id=%d AND command_type='start' LIMIT 1", $first['recording_id']));
+$missingKeyFailure = '';
+try {
+    dzn_ra_event($control, array('event' => 'command_completed', 'recording_uid' => $uid, 'content_version' => 1, 'result_code' => 'completed', 'idempotency_key' => hash('sha256', 'completion-missing-key'), 'source' => 'recorder', 'occurred_at' => gmdate('Y-m-d H:i:s')));
+} catch (RuntimeException $error) { $missingKeyFailure = $error->getMessage(); }
+dzn_ra_assert($missingKeyFailure === 'recording_command_payload_invalid', 'command completion with no command key must be rejected; got ' . $missingKeyFailure);
 $claimedStart = (new RecordingControlPlane())->claimCommands(10);
 $leasedStart = false;
 foreach ($claimedStart as $envelope) if (($envelope['payload']['idempotency_key'] ?? '') === $startKey) $leasedStart = true;
@@ -219,6 +224,11 @@ dzn_ra_assert(($completedStart['applied'] ?? false) === true, 'command completio
 dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}recording_commands WHERE idempotency_key=%s", $startKey)) === 'completed', 'claimed command must be completed by its command identity');
 $duplicateStart = dzn_ra_completion($control, $uid, $startKey);
 dzn_ra_assert(($duplicateStart['idempotent'] ?? false) === true && ($duplicateStart['applied'] ?? true) === false, 'duplicate command completion must be idempotent');
+$wpdb->update($p . 'recording_commands', array('content_version' => 2), array('idempotency_key' => $startKey));
+$wrongContentVersionFailure = '';
+try { dzn_ra_completion($control, $uid, $startKey); } catch (RuntimeException $error) { $wrongContentVersionFailure = $error->getMessage(); }
+dzn_ra_assert($wrongContentVersionFailure === 'recording_command_payload_invalid', 'command completion must bind the command row content version; got ' . $wrongContentVersionFailure);
+$wpdb->update($p . 'recording_commands', array('content_version' => 1), array('idempotency_key' => $startKey));
 $stopRequeue = $control->requestStop($first['recording_id'], 0, 'completion_requeue');
 $stopRequeueRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}recording_commands WHERE id=%d", (int) $stopRequeue['command_id']));
 $stopRequeueKey = (string) $stopRequeueRow->idempotency_key;
@@ -316,9 +326,19 @@ dzn_ra_assert(($transfer['state'] ?? '') === RecordingLifecycle::TRANSFERRING, '
 dzn_ra_event($control, array('event' => 'transfer_failed', 'recording_uid' => $uid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'transfer-fail-1'), 'failure_class' => 'archive_mount_absent', 'source' => 'recorder'));
 dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}recordings WHERE id=%d", $first['recording_id'])) === RecordingLifecycle::TRANSFER_RETRY_PENDING, 'transfer failure must enter retry pending');
 dzn_ra_event($control, array('event' => 'transfer_started', 'recording_uid' => $uid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'transfer-start-2'), 'source' => 'recorder'));
-dzn_ra_event($control, array('event' => 'transfer_verified', 'recording_uid' => $uid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'transfer-verified'), 'bytes' => $bytes, 'sha256' => $sha, 'source' => 'recorder'));
 $confirmationTime = gmdate('Y-m-d H:i:s');
 $confirmation = dzn_ra_signed_confirmation($uid, $bytes, $sha, $confirmationTime);
+$archivePayload = array('event' => 'archive_confirmed', 'recording_uid' => $uid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'archive-confirmed'), 'confirmation' => $confirmation, 'source' => 'recorder');
+// Archive confirmation before transfer_verified must be deferred and retried, without receipt or deletion side effects.
+$deferredFailure = '';
+try { dzn_ra_event($control, $archivePayload); } catch (RuntimeException $error) { $deferredFailure = $error->getMessage(); }
+dzn_ra_assert($deferredFailure === 'recording_transition_refused:archive_not_ready', 'archive confirmation before transfer_verified must remain deferred for retry; got ' . $deferredFailure);
+dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}recordings WHERE id=%d", $first['recording_id'])) === RecordingLifecycle::TRANSFERRING, 'deferred archive confirmation must keep transferring state');
+dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_archive_confirmations WHERE recording_id=%d", $first['recording_id'])) === 0, 'deferred archive confirmation must not persist a receipt');
+dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='source_deletion'", $first['recording_id'])) === 0, 'deferred archive confirmation must not queue deletion');
+$deferredEventKey = hash('sha256', 'dzn-recording-event|out-of-order|' . $first['recording_id'] . '|' . hash('sha256', 'archive-confirmed'));
+dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_events WHERE idempotency_key=%s", $deferredEventKey)) === 1, 'deferred archive confirmation must retain out-of-order evidence for retry');
+dzn_ra_event($control, array('event' => 'transfer_verified', 'recording_uid' => $uid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'transfer-verified'), 'bytes' => $bytes, 'sha256' => $sha, 'source' => 'recorder'));
 // Signed timestamps are validated only after signature verification and normalized for storage.
 foreach (array('impossible' => '2026-02-30 12:00:00', 'malformed' => 'not-a-timestamp') as $label => $badTime) {
     $badConfirmation = dzn_ra_signed_confirmation($uid, $bytes, $sha, $badTime);
@@ -330,7 +350,6 @@ foreach (array('impossible' => '2026-02-30 12:00:00', 'malformed' => 'not-a-time
 }
 dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}recordings WHERE id=%d", $first['recording_id'])) === RecordingLifecycle::ARCHIVE_VERIFICATION, 'invalid archive timestamp must not advance lifecycle state');
 dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_archive_confirmations WHERE recording_id=%d", $first['recording_id'])) === 0, 'invalid archive timestamp must not persist a receipt');
-$archivePayload = array('event' => 'archive_confirmed', 'recording_uid' => $uid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'archive-confirmed'), 'confirmation' => $confirmation, 'source' => 'recorder');
 // A failure while enqueuing deletion must roll back the receipt and archive transition.
 $trigger = 'dzn_ra_fail_' . bin2hex(random_bytes(4));
 dzn_ra_trigger($trigger, "CREATE TRIGGER `{$trigger}` BEFORE INSERT ON {$p}recording_commands FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected deletion enqueue failure'");
@@ -492,10 +511,118 @@ dzn_ra_event($control, array('event' => 'transfer_started', 'recording_uid' => $
 dzn_ra_event($control, array('event' => 'transfer_verified', 'recording_uid' => $emergencyUid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'emergency-transfer-verified'), 'bytes' => $emergencyBytes, 'sha256' => $emergencySha, 'source' => 'recorder'));
 $unixTime = 1700000000;
 $emergencyConfirmation = dzn_ra_signed_confirmation($emergencyUid, $emergencyBytes, $emergencySha, $unixTime);
-$emergencyArchived = dzn_ra_event($control, array('event' => 'archive_confirmed', 'recording_uid' => $emergencyUid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'emergency-archive-confirmed'), 'confirmation' => $emergencyConfirmation, 'source' => 'recorder'));
+$emergencyArchivePayload = array('event' => 'archive_confirmed', 'recording_uid' => $emergencyUid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'emergency-archive-confirmed'), 'confirmation' => $emergencyConfirmation, 'source' => 'recorder');
+// Hold before confirmation: archive receipt is durable but deletion work is withheld until release.
+$emergencyHold = $control->setLegalHold($emergencyRecording['recording_id'], true, 1, 'hold_before_archive');
+dzn_ra_assert(($emergencyHold['legal_hold_state'] ?? '') === 'active' && ($emergencyHold['idempotent'] ?? true) === false, 'hold before archive must apply');
+$emergencyArchived = dzn_ra_event($control, $emergencyArchivePayload);
 dzn_ra_assert(($emergencyArchived['state'] ?? '') === RecordingLifecycle::ARCHIVED, 'Unix-timestamp archive confirmation must archive');
 dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT confirmation_time FROM {$p}recording_archive_confirmations WHERE recording_id=%d", $emergencyRecording['recording_id'])) === gmdate('Y-m-d H:i:s', $unixTime), 'Unix archive confirmation timestamp must be normalized for storage');
-dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}recordings WHERE id=%d", $emergencyRecording['recording_id'])) === RecordingLifecycle::VPS_DELETION_PENDING, 'Unix-timestamp archive must enter vps_deletion_pending');
+dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}recordings WHERE id=%d", $emergencyRecording['recording_id'])) === RecordingLifecycle::ARCHIVED, 'held archive confirmation must remain archived without queuing deletion');
+dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='source_deletion'", $emergencyRecording['recording_id'])) === 0, 'held archive confirmation must not enqueue deletion');
+$emergencyHeldReplay = dzn_ra_event($control, $emergencyArchivePayload);
+dzn_ra_assert(($emergencyHeldReplay['idempotent'] ?? false) === true && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='source_deletion'", $emergencyRecording['recording_id'])) === 0, 'held archive replay must not queue deletion');
+$emergencyRelease = $control->setLegalHold($emergencyRecording['recording_id'], false, 1, 'release_after_archive');
+dzn_ra_assert(($emergencyRelease['legal_hold_state'] ?? '') === 'none' && ($emergencyRelease['idempotent'] ?? true) === false, 'release after held archive must apply');
+dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}recordings WHERE id=%d", $emergencyRecording['recording_id'])) === RecordingLifecycle::VPS_DELETION_PENDING, 'release after held archive must queue deletion and enter vps_deletion_pending');
+$emergencyDeletionRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}recording_commands WHERE recording_id=%d AND command_type='source_deletion' ORDER BY id DESC LIMIT 1", $emergencyRecording['recording_id']));
+$emergencyDeletionPayload = json_decode((string) $emergencyDeletionRow->payload_json, true);
+dzn_ra_assert(($emergencyDeletionRow->state ?? '') === 'pending' && ($emergencyDeletionPayload['legal_hold_state'] ?? '') === 'none' && (int) ($emergencyDeletionPayload['recording_version'] ?? 0) === (int) $emergencyRelease['version'], 'release deletion command must be pending and carry the release transition version');
+$archiveWithdraw = $control->withdrawRecording($emergencyRecording['recording_id'], 1, 'direct_archive_withdrawal');
+dzn_ra_assert(($archiveWithdraw['state'] ?? '') === RecordingLifecycle::DELETION_REQUIRED, 'direct withdrawal of archived recording must require deletion');
+dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='withdrawal_disposition' AND state='pending'", $emergencyRecording['recording_id'])) === 1, 'direct withdrawal of archived recording must queue the archive disposition command');
+$archiveWithdrawReplay = $control->withdrawRecording($emergencyRecording['recording_id'], 1, 'direct_archive_withdrawal');
+dzn_ra_assert(($archiveWithdrawReplay['idempotent'] ?? false) === true && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='withdrawal_disposition'", $emergencyRecording['recording_id'])) === 1, 'archive withdrawal replay must be idempotent');
+
+// Base-format ARCHIVED recovery: legacy projected event digest is recognised only with the exact matching signed receipt.
+$legacyLesson = dzn_ra_lesson($teacher, $student);
+update_option(RecordingFeatureFlags::STAGING_COHORT_OPTION, array($legacyLesson['lesson_id']), false);
+dzn_ra_health();
+$legacyRequest = $control->requestRecording($legacyLesson['lesson_id'], 'legacy-archive-request-0001', 1);
+$legacyRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}recordings WHERE id=%d", $legacyRequest['recording_id']));
+$legacyUid = (string) $legacyRow->uid;
+$legacySha = hash('sha256', 'legacy-archive-media-' . $legacyUid);
+$legacyBytes = 17202;
+dzn_ra_event($control, array('event' => 'egress_started', 'recording_uid' => $legacyUid, 'content_version' => 1, 'provider_egress_id' => 'EG_LEGACY_ARCHIVE', 'idempotency_key' => hash('sha256', 'legacy-egress-start'), 'source' => 'recorder'));
+dzn_ra_event($control, array('event' => 'egress_completed', 'recording_uid' => $legacyUid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'legacy-egress-complete'), 'source' => 'recorder'));
+dzn_ra_event($control, dzn_ra_media_payload($legacyUid, hash('sha256', 'legacy-media-verified'), $legacySha, $legacyBytes));
+dzn_ra_event($control, array('event' => 'transfer_started', 'recording_uid' => $legacyUid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'legacy-transfer-start'), 'source' => 'recorder'));
+dzn_ra_event($control, array('event' => 'transfer_verified', 'recording_uid' => $legacyUid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'legacy-transfer-verified'), 'bytes' => $legacyBytes, 'sha256' => $legacySha, 'source' => 'recorder'));
+$legacyCurrent = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}recordings WHERE id=%d", $legacyRow->id));
+$legacyConfirmationTime = gmdate('Y-m-d H:i:s');
+$legacyConfirmation = dzn_ra_signed_confirmation($legacyUid, $legacyBytes, $legacySha, $legacyConfirmationTime);
+$legacyIdem = hash('sha256', 'legacy-archive-confirmed');
+$legacyEvidence = array('destination_object_key' => (string) $legacyConfirmation['destination_object_key']);
+$legacyDigest = RecordingSignature::payloadDigest($legacyEvidence);
+$legacyNow = gmdate('Y-m-d H:i:s');
+$legacyReceiptInserted = $wpdb->insert($p . 'recording_archive_confirmations', array(
+    'uid' => Identifier::uid(), 'recording_id' => (int) $legacyRow->id, 'content_version' => 1,
+    'source_bytes' => $legacyBytes, 'destination_bytes' => $legacyBytes,
+    'source_sha256' => $legacySha, 'destination_sha256' => $legacySha,
+    'archive_node_identity' => 'mbox-test-node', 'destination_object_key' => (string) $legacyConfirmation['destination_object_key'],
+    'durable_commit_receipt' => (string) $legacyConfirmation['durable_commit_receipt'],
+    'confirmation_signature' => (string) $legacyConfirmation['confirmation_signature'],
+    'confirmation_time' => $legacyConfirmationTime, 'received_at' => $legacyNow, 'created_at' => $legacyNow,
+));
+dzn_ra_assert($legacyReceiptInserted !== false, 'legacy receipt fixture failed: ' . $wpdb->last_error);
+$legacyReceiptId = (int) $wpdb->insert_id;
+$legacyEventInserted = $wpdb->insert($p . 'recording_events', array(
+    'uid' => Identifier::uid(), 'recording_id' => (int) $legacyRow->id, 'content_version' => 1,
+    'event_type' => 'archive_confirmed', 'expected_state' => RecordingLifecycle::ARCHIVE_VERIFICATION, 'resulting_state' => RecordingLifecycle::ARCHIVED,
+    'idempotency_key' => $legacyIdem, 'payload_digest' => $legacyDigest, 'actor_type' => 'system', 'actor_id' => null,
+    'source' => 'recorder', 'reason_code' => 'archive_confirmed', 'evidence_json' => RecordingSignature::canonicalJson($legacyEvidence),
+    'occurred_at' => $legacyNow, 'received_at' => $legacyNow, 'created_at' => $legacyNow,
+));
+dzn_ra_assert($legacyEventInserted !== false, 'legacy event fixture failed: ' . $wpdb->last_error);
+$legacyUpdated = $wpdb->update($p . 'recordings', array('lifecycle_state' => RecordingLifecycle::ARCHIVED, 'version' => (int) $legacyCurrent->version + 1, 'archived_at' => $legacyNow, 'authoritative_location' => 'mbox', 'archive_object_key' => (string) $legacyConfirmation['destination_object_key'], 'archive_node_identity' => 'mbox-test-node', 'updated_at' => $legacyNow), array('id' => (int) $legacyRow->id, 'version' => (int) $legacyCurrent->version));
+dzn_ra_assert($legacyUpdated === 1, 'legacy state fixture failed');
+$legacyArchivePayload = array('event' => 'archive_confirmed', 'recording_uid' => $legacyUid, 'content_version' => 1, 'idempotency_key' => $legacyIdem, 'confirmation' => $legacyConfirmation, 'source' => 'recorder');
+$legacyConflictFailure = '';
+try { dzn_ra_event($control, $legacyArchivePayload); } catch (RuntimeException $error) { $legacyConflictFailure = $error->getMessage(); }
+dzn_ra_assert($legacyConflictFailure === 'recording_idempotency_conflict', 'archived legacy receipt with conflicting object key must be refused');
+dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='source_deletion'", $legacyRow->id)) === 0, 'conflicting legacy receipt must not queue deletion');
+$legacyObjectKey = (string) $legacyConfirmation['destination_object_key'];
+$wpdb->update($p . 'recording_archive_confirmations', array('destination_object_key' => $legacyObjectKey), array('id' => $legacyReceiptId));
+$wpdb->update($p . 'recording_archive_confirmations', array('archive_node_identity' => 'wrong-archive-node'), array('id' => $legacyReceiptId));
+$legacyConflictFailure = '';
+try { dzn_ra_event($control, $legacyArchivePayload); } catch (RuntimeException $error) { $legacyConflictFailure = $error->getMessage(); }
+dzn_ra_assert($legacyConflictFailure === 'recording_idempotency_conflict', 'archived legacy receipt with conflicting archive node must be refused');
+$wpdb->update($p . 'recording_archive_confirmations', array('archive_node_identity' => 'mbox-test-node'), array('id' => $legacyReceiptId));
+dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='source_deletion'", $legacyRow->id)) === 0, 'conflicting legacy receipt must not queue deletion');
+$legacyRecovered = dzn_ra_event($control, $legacyArchivePayload);
+dzn_ra_assert(($legacyRecovered['idempotent'] ?? false) === true && ($legacyRecovered['state'] ?? '') === RecordingLifecycle::VPS_DELETION_PENDING, 'matching legacy receipt must recover archived deletion work');
+dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}recordings WHERE id=%d", $legacyRow->id)) === RecordingLifecycle::VPS_DELETION_PENDING, 'legacy recovery must enter vps_deletion_pending');
+dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='source_deletion' AND state='pending'", $legacyRow->id)) === 1, 'legacy recovery must queue exactly one pending deletion command');
+dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_events WHERE idempotency_key=%s", $legacyIdem)) === 1 && (string) $wpdb->get_var($wpdb->prepare("SELECT payload_digest FROM {$p}recording_events WHERE idempotency_key=%s", $legacyIdem)) === $legacyDigest, 'legacy event evidence must remain immutable after recovery');
+dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_events WHERE recording_id=%d AND event_type='deletion_queued'", $legacyRow->id)) === 1, 'legacy recovery must apply deletion_queued once');
+$legacyReplay = dzn_ra_event($control, $legacyArchivePayload);
+dzn_ra_assert(($legacyReplay['idempotent'] ?? false) === true && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='source_deletion'", $legacyRow->id)) === 1, 'legacy recovery replay must not duplicate deletion work');
+
+// Direct withdrawal success, replay and enqueue rollback.
+$directLesson = dzn_ra_lesson($teacher, $student);
+$rollbackLesson = dzn_ra_lesson($teacher, $student);
+update_option(RecordingFeatureFlags::STAGING_COHORT_OPTION, array($directLesson['lesson_id']), false);
+dzn_ra_health();
+$directRequest = $control->requestRecording($directLesson['lesson_id'], 'direct-withdrawal-request-0001', 1);
+$directWithdraw = $control->withdrawRecording($directRequest['recording_id'], 1, 'direct_withdrawal');
+dzn_ra_assert(($directWithdraw['state'] ?? '') === RecordingLifecycle::DELETION_REQUIRED, 'direct withdrawal must apply the lifecycle transition');
+dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='stop' AND state='pending'", $directRequest['recording_id'])) === 1, 'direct withdrawal must queue the stop command');
+dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT disposition_state FROM {$p}recordings WHERE id=%d", $directRequest['recording_id'])) === 'deletion_required', 'direct withdrawal must persist the disposition state');
+$directReplay = $control->withdrawRecording($directRequest['recording_id'], 1, 'direct_withdrawal');
+dzn_ra_assert(($directReplay['idempotent'] ?? false) === true && ($directReplay['applied'] ?? true) === false, 'direct withdrawal replay must be idempotent');
+dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_events WHERE recording_id=%d AND event_type='withdrawal_stop'", $directRequest['recording_id'])) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='stop'", $directRequest['recording_id'])) === 1, 'direct withdrawal replay must not duplicate evidence or commands');
+update_option(RecordingFeatureFlags::STAGING_COHORT_OPTION, array($rollbackLesson['lesson_id']), false);
+$rollbackRequest = $control->requestRecording($rollbackLesson['lesson_id'], 'direct-withdrawal-rollback-0001', 1);
+$trigger = 'dzn_ra_fail_' . bin2hex(random_bytes(4));
+dzn_ra_trigger($trigger, "CREATE TRIGGER `{$trigger}` BEFORE INSERT ON {$p}recording_commands FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected withdrawal enqueue failure'");
+$withdrawEnqueueFailed = false;
+try { $control->withdrawRecording($rollbackRequest['recording_id'], 1, 'direct_withdrawal_rollback'); } catch (RuntimeException $error) { $withdrawEnqueueFailed = true; } finally { dzn_ra_drop_trigger($trigger); }
+dzn_ra_assert($withdrawEnqueueFailed, 'injected withdrawal enqueue failure must abort the withdrawal transaction');
+dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}recordings WHERE id=%d", $rollbackRequest['recording_id'])) === RecordingLifecycle::RECORDING_REQUESTED, 'failed withdrawal enqueue must roll back lifecycle state');
+dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT disposition_state FROM {$p}recordings WHERE id=%d", $rollbackRequest['recording_id'])) === 'none', 'failed withdrawal enqueue must roll back disposition state');
+dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_events WHERE recording_id=%d AND event_type='withdrawal_stop'", $rollbackRequest['recording_id'])) === 0 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='stop'", $rollbackRequest['recording_id'])) === 0, 'failed withdrawal enqueue must roll back event and command');
+$rollbackWithdraw = $control->withdrawRecording($rollbackRequest['recording_id'], 1, 'direct_withdrawal_rollback');
+dzn_ra_assert(($rollbackWithdraw['state'] ?? '') === RecordingLifecycle::DELETION_REQUIRED && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='stop' AND state='pending'", $rollbackRequest['recording_id'])) === 1, 'direct withdrawal must succeed after clearing the enqueue failure');
 
 // A reschedule before capture invalidates; a started recording is never re-bound.
 $rescheduleLesson = dzn_ra_lesson($teacher, $student);

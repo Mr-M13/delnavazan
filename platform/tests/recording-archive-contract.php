@@ -116,6 +116,9 @@ $need(str_contains($control, 'private function transactional(callable $work):mix
 $need(str_contains($control, "if(\$count===null||\$count===false)throw new \RuntimeException('recording_persistence_failed')"), 'Archive confirmation reads must fail closed on database read errors');
 $need(str_contains($control, "'legal-hold-reconcile|'.") && str_contains($control, "'source-deletion-release|'.") && str_contains($control, "SELECT * FROM {\$p}recording_events WHERE idempotency_key=%s"), 'Legal-hold transitions and archive replay must use distinct version-bound identities and replay digests');
 $need(str_contains($control, "if(\$state==='cancelled')") && str_contains($control, "in_array(\$state,array('pending','leased','failed','expired','dead'),true)"), 'Command completion must acknowledge durable execution by command identity and ignore cancelled work');
+$need(str_contains($control, "recording_command_payload_invalid") && str_contains($control, "(int)\$command->content_version!==\$contentVersion"), 'Command completion must reject missing keys and bind the command content version');
+$need(str_contains($control, "recording_transition_refused:archive_not_ready") && str_contains($control, 'archiveReceiptMatches') && str_contains($control, 'legacyMatch'), 'Archive confirmation must defer non-applicable transitions and verify legacy receipts');
+$need(str_contains($worker, 'applyLegalHoldPayload') && str_contains($worker, 'deletionPause') && str_contains($worker, 'legal_hold_version'), 'Recorder hold transitions must be fenced by recording version and held deletion work must pause without consuming retries');
 $need(str_contains($worker, "'completion_basis' => 'command_identity'") && str_contains($worker, 'recording_job_version_conflict'), 'Recorder acknowledgement and legal-hold reconciliation must state and enforce the command-identity completion protocol');
 
 if ($fail) {

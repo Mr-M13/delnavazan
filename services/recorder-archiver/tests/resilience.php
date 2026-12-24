@@ -385,4 +385,83 @@ try {
     echo "Concurrent lease claim: PASS\n";
 } finally { dzn_cleanup($root); }
 
+// 10. Recorder legal-hold transitions are fenced by their authoritative WordPress recording version.
+$root = dzn_tmp('hold-order');
+try {
+    [$config, $db, $repo, $storage, $client] = dzn_environment($root);
+    $uid = Support::uid();
+    $repo->jobCreate(dzn_start_payload($uid));
+    dzn_command($client, 'reconcile', ['recording_uid' => $uid, 'content_version' => 1, 'legal_hold_state' => 'none', 'recording_version' => 6], hash('sha256', 'hold-order-release'), null);
+    $worker = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker->runOnce(true, true);
+    $job = $repo->job($uid);
+    dzn_assert_true(($job['legal_hold_state'] ?? '') === 'none' && (int) ($job['legal_hold_version'] ?? -1) === 6, 'newer release hold transition must be recorded');
+    dzn_command($client, 'reconcile', ['recording_uid' => $uid, 'content_version' => 1, 'legal_hold_state' => 'active', 'recording_version' => 5], hash('sha256', 'hold-order-active'), null);
+    $worker2 = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $stats = $worker2->runOnce(true, true);
+    $job = $repo->job($uid);
+    dzn_assert_true(($job['legal_hold_state'] ?? '') === 'none' && (int) ($job['legal_hold_version'] ?? -1) === 6, 'delayed older hold command must not overwrite newer release');
+    dzn_assert_true(($stats['inbox_completed'] ?? 0) === 1, 'stale older hold command must complete without applying');
+    echo "Legal hold ordering: PASS\n";
+} finally { dzn_cleanup($root); }
+
+// 11. Held deletion work is paused without spending attempts and resumes on a newer release.
+$root = dzn_tmp('hold-deletion');
+try {
+    [$config, $db, $repo, $storage, $client] = dzn_environment($root);
+    $uid = Support::uid();
+    $job = $repo->jobCreate(dzn_start_payload($uid));
+    dzn_assert_true($repo->jobUpdate($uid, (int) $job['version'], ['state' => 'archived', 'legal_hold_state' => 'active', 'legal_hold_version' => 5]), 'held job fixture must update');
+    $deletion = $repo->deletionCreate($uid, 1, false);
+    $db->execute("UPDATE deletion_jobs SET state='failed', attempts=8, max_attempts=8, last_error=? WHERE id=?", ['recording_legal_hold_active', (int) $deletion['id']]);
+    dzn_command($client, 'source_deletion', ['recording_uid' => $uid, 'content_version' => 1, 'legal_hold_state' => 'none', 'recording_version' => 6], hash('sha256', 'hold-deletion-release'), null);
+    $worker = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker->runOnce(true, true);
+    $job = $repo->job($uid);
+    $deletion = $repo->deletion($uid, 1);
+    dzn_assert_true(($job['legal_hold_state'] ?? '') === 'none' && (int) ($job['legal_hold_version'] ?? -1) === 6, 'release command must update the held job state and version');
+    dzn_assert_true(($deletion['state'] ?? '') === 'pending' && (int) ($deletion['attempts'] ?? -1) === 0, 'release after retry exhaustion must reopen failed deletion work');
+    $db->execute("UPDATE deletion_jobs SET state='pending', attempts=3, available_at=? WHERE recording_uid=?", [$db->now(), $uid]);
+    dzn_command($client, 'reconcile', ['recording_uid' => $uid, 'content_version' => 1, 'legal_hold_state' => 'active', 'recording_version' => 7], hash('sha256', 'hold-deletion-active'), null);
+    $worker2 = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker2->runOnce(true, true);
+    $job = $repo->job($uid);
+    dzn_assert_true(($job['legal_hold_state'] ?? '') === 'active' && (int) ($job['legal_hold_version'] ?? -1) === 7, 'newer hold transition must apply at the recorder');
+    $worker3 = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $stats = $worker3->runOnce(false, false);
+    $deletion = $repo->deletion($uid, 1);
+    dzn_assert_true(($stats['deletions_paused'] ?? 0) === 1 && ($stats['deletion_failures'] ?? 0) === 0, 'held deletion must pause without counting a failure');
+    dzn_assert_true(($deletion['state'] ?? '') === 'pending' && (int) ($deletion['attempts'] ?? -1) === 3 && ($deletion['last_error'] ?? '') === 'recording_legal_hold_active', 'held deletion must remain pending with its prior attempt count');
+    dzn_command($client, 'source_deletion', ['recording_uid' => $uid, 'content_version' => 1, 'legal_hold_state' => 'none', 'recording_version' => 8], hash('sha256', 'hold-deletion-release-2'), null);
+    $worker4 = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker4->runOnce(true, true);
+    $job = $repo->job($uid);
+    $deletion = $repo->deletion($uid, 1);
+    dzn_assert_true(($job['legal_hold_state'] ?? '') === 'none' && (int) ($job['legal_hold_version'] ?? -1) === 8, 'second release must apply at the recorder');
+    dzn_assert_true(($deletion['state'] ?? '') === 'pending' && (int) ($deletion['attempts'] ?? -1) === 0 && (string) ($deletion['last_error'] ?? '') === '', 'second release must resume and reset the paused deletion work');
+    echo "Legal hold deletion pause/resume: PASS\n";
+} finally { dzn_cleanup($root); }
+
+// 12. Delayed archive confirmation stays in the outbox and is retried after WordPress defers it.
+$root = dzn_tmp('archive-retry');
+try {
+    [$config, $db, $repo, $storage, $client] = dzn_environment($root);
+    $client->failNextCallbackEvent = 'archive_confirmed';
+    $uid = Support::uid();
+    dzn_command($client, 'start', dzn_start_payload($uid), hash('sha256', 'archive-retry-start'), 'recording_requested');
+    $worker = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $first = $worker->runOnce(true, true);
+    dzn_assert_true(($first['outbox_failed'] ?? 0) >= 1, 'deferred archive confirmation must retry via the outbox');
+    $failedArchive = (array) $db->fetch("SELECT * FROM service_outbox WHERE event_type='archive_confirmed' AND recording_uid=?", [$uid]);
+    dzn_assert_true(($failedArchive['state'] ?? '') === 'pending' && (int) ($failedArchive['attempts'] ?? 0) >= 1, 'deferred archive outbox row must remain pending');
+    $db->execute('UPDATE service_outbox SET available_at=? WHERE recording_uid=?', [$db->now(), $uid]);
+    $worker2 = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $second = $worker2->runOnce(false, true);
+    $sentArchive = (array) $db->fetch("SELECT * FROM service_outbox WHERE event_type='archive_confirmed' AND recording_uid=?", [$uid]);
+    $archiveCallbacks = array_values(array_filter($client->callbacks, static fn(array $payload): bool => ($payload['event'] ?? '') === 'archive_confirmed'));
+    dzn_assert_true(($second['outbox_sent'] ?? 0) >= 1 && ($sentArchive['state'] ?? '') === 'sent', 'retried archive confirmation must be delivered');
+    dzn_assert_true(count($archiveCallbacks) === 1, 'retried archive confirmation must be delivered once');
+    echo "Deferred archive callback retry: PASS\n";
+} finally { dzn_cleanup($root); }
+
 echo "Recorder/archiver resilience: PASS\n";

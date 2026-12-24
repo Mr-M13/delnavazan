@@ -60,7 +60,7 @@ final class Repository {
             'state' => 'recording_requested', 'authorisation_evidence_id' => (int) ($payload['authorisation_evidence_id'] ?? 0),
             'authorisation_digest' => (string) ($payload['authorisation_digest'] ?? ''), 'scheduled_duration_seconds' => (int) ($payload['scheduled_duration_seconds'] ?? 0),
             'capture_mode' => (string) ($payload['capture_mode'] ?? 'room_composite'), 'layout' => (string) ($payload['layout'] ?? 'dzn-two-person'),
-            'watermark_required' => !empty($payload['watermark_required']), 'legal_hold_state' => 'none',
+            'watermark_required' => !empty($payload['watermark_required']), 'legal_hold_state' => 'none', 'legal_hold_version' => 0,
             'created_at' => $now, 'updated_at' => $now, 'version' => 1,
         ]);
         return (array) $this->db->fetch('SELECT * FROM recording_jobs WHERE id=?', [$id]);
@@ -174,17 +174,19 @@ final class Repository {
         return $this->db->fetch('SELECT * FROM archive_confirmations WHERE recording_uid=? AND content_version=?', [$recordingUid, $contentVersion]);
     }
 
-    public function deletionCreate(string $recordingUid, int $contentVersion, bool $deleteArchive = false): array {
+    public function deletionCreate(string $recordingUid, int $contentVersion, bool $deleteArchive = false, bool $resume = false): array {
         $existing = $this->db->fetch('SELECT * FROM deletion_jobs WHERE recording_uid=? AND content_version=?', [$recordingUid, $contentVersion]);
         if ($existing) {
             $currentArchive = $existing['delete_archive'] === true || $existing['delete_archive'] === 1 || $existing['delete_archive'] === '1' || $existing['delete_archive'] === 't';
-            $reopen = in_array((string) $existing['state'], ['completed', 'failed'], true) && $deleteArchive;
-            if (($deleteArchive && !$currentArchive) || $reopen) {
+            $state = (string) $existing['state'];
+            $upgradeArchive = $deleteArchive && !$currentArchive;
+            $reopen = ($deleteArchive && $state === 'completed') || (($deleteArchive || $resume) && $state === 'failed');
+            $wake = $resume && in_array($state, ['pending', 'leased'], true);
+            if ($upgradeArchive || $reopen || $wake) {
                 $now = $this->db->now();
                 $this->db->update('deletion_jobs', [
-                    'delete_archive' => $deleteArchive,
-                    'state' => $reopen ? 'pending' : (string) $existing['state'],
-                    'attempts' => $reopen ? 0 : (int) $existing['attempts'],
+                    'delete_archive' => $deleteArchive ? true : $currentArchive,
+                    'state' => 'pending', 'attempts' => 0,
                     'available_at' => $now, 'last_error' => null, 'lease_token_digest' => null,
                     'lease_expires_at' => null, 'updated_at' => $now, 'version' => (int) $existing['version'] + 1,
                 ], ['id' => $existing['id']]);
@@ -197,6 +199,11 @@ final class Repository {
         return (array) $this->db->fetch('SELECT * FROM deletion_jobs WHERE id=?', [$id]);
     }
 
+    /** Return a legally held deletion lease to pending without spending a retry attempt. */
+    public function deletionPause(int $id, int $version, string $tokenDigest): bool {
+        $now = $this->db->now();
+        return $this->db->execute("UPDATE deletion_jobs SET state='pending', attempts=CASE WHEN attempts>0 THEN attempts-1 ELSE 0 END, available_at=?, last_error=?, lease_token_digest=NULL, lease_expires_at=NULL, updated_at=?, version=version+1 WHERE id=? AND version=? AND state='leased' AND lease_token_digest=?", [$now, 'recording_legal_hold_active', $now, $id, $version, $tokenDigest]) === 1;
+    }
     public function deletionClaim(int $limit = 10): array { return $this->claim('deletion_jobs', ['state' => 'pending'], $limit); }
     public function deletion(string $recordingUid, int $contentVersion): ?array { return $this->db->fetch('SELECT * FROM deletion_jobs WHERE recording_uid=? AND content_version=?', [$recordingUid, $contentVersion]); }
     /** True when a durable callback already attests that the VPS source was deleted. */

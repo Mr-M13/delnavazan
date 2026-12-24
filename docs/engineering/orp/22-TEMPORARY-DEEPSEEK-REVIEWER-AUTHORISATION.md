@@ -3,13 +3,14 @@
 **Authorisation date:** 2026-12-24
 **Authorising authority:** Academy Administrator
 **Status:** temporary governance arrangement while the primary OpenAI GPT-6.2 Sol reviewer is unavailable due to its weekly usage limit (expected reset approximately two days from 2026-12-24).
+**Model amendment (2026-12-24):** by subsequent Administrator instruction, temporary reviews must use **DeepSeek V4.1 Flash 1214 max (`deepseek/deepseek-flash#max`) only** from that point until ChatGPT becomes available. The earlier `deepseek/deepseek-v4-pro#max` temporary substitution model is superseded for future reviews; earlier verdicts remain recorded as temporary substitution with their exact model. Verdicts under this amendment are labelled **DeepSeek independent-session review (temporary substitution)** on `deepseek/deepseek-flash#max`.
 
 ## 1. Authorised arrangement
 
 The primary ChatGPT independent reviewer reached its weekly usage limit. The Academy Administrator authorised temporary use of a separate OpenCode DeepSeek session as the independent reviewer for the ORP during this period, with these conditions:
 
 - dedicated, fresh OpenCode session with isolated context;
-- strongest available DeepSeek reasoning model (`deepseek/deepseek-v4-pro#max`);
+- DeepSeek V4.1 Flash 1214 max (`deepseek/deepseek-flash#max`) only, per the 2026-12-24 model amendment (superseding the earlier `deepseek/deepseek-v4-pro#max` selection);
 - separation between implementation and review responsibilities;
 - read-only access to relevant source, exact revision, requirements, tests and evidence;
 - no ability for the reviewer to modify the implementation;
@@ -20,7 +21,7 @@ The primary ChatGPT independent reviewer reached its weekly usage limit. The Aca
 
 ## 2. Minimum configuration adjustment
 
-- New project agent `.opencode/agents/deepseek-reviewer.md` (`mode: all`, so it can run as a dedicated primary read-only OpenCode session or as a read-only subagent) mirrors the primary `reviewer` deny-by-default read-only permission array and evidence/preflight rules, uses model `deepseek/deepseek-v4-pro#max`, and identifies itself explicitly as a temporary DeepSeek independent-session reviewer.
+- New project agent `.opencode/agents/deepseek-reviewer.md` (`mode: all`, so it can run as a dedicated primary read-only OpenCode session or as a read-only subagent) mirrors the primary `reviewer` deny-by-default read-only permission array and evidence/preflight rules, uses model `deepseek/deepseek-flash#max` per the 2026-12-24 model amendment, and identifies itself explicitly as a temporary DeepSeek independent-session reviewer.
 - Root `opencode.jsonc` allows delegation to `deepseek-reviewer` in addition to `reviewer`.
 - `.opencode/agents/reviewer.md` and the primary GPT-6.2 Sol configuration are unchanged; primary review automatically resumes when ChatGPT access returns. No other workflow, CI, production or agent-permission control is changed.
 - AGENTS.md §1.6 records this temporary exception and the non-waiver/non-GPT-approval labelling rule.

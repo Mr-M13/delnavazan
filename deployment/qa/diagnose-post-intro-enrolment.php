@@ -71,12 +71,17 @@ $arg  = static function ( int $index ) use ( $args ): string {
 
 $enrolment_ref = strtoupper( str_replace( '-', '', $arg( 0 ) ) );
 $request_id    = (int) $arg( 1 );
+$job_id_raw    = $arg( 2 );
+$job_id        = (int) $job_id_raw;
 
-if ( '' === $enrolment_ref && $request_id < 1 ) {
+if ( '' === $enrolment_ref && $request_id < 1 && $job_id < 1 ) {
 	dzn_diag_enrol_emit( array( 'ok' => false, 'read_only' => true, 'error' => 'args_invalid' ) );
 }
 if ( '' !== $enrolment_ref && ! preg_match( '/\AENR[0-9]{6}\z/', $enrolment_ref ) ) {
 	dzn_diag_enrol_emit( array( 'ok' => false, 'read_only' => true, 'error' => 'enrolment_reference_invalid' ) );
+}
+if ( '' !== $job_id_raw && ! preg_match( '/\A[1-9][0-9]*\z/', $job_id_raw ) ) {
+	dzn_diag_enrol_emit( array( 'ok' => false, 'read_only' => true, 'error' => 'job_id_invalid' ) );
 }
 
 // Run as a real administrator so capability-guarded read services behave exactly
@@ -86,14 +91,58 @@ if ( ! empty( $admin_ids ) ) {
 	wp_set_current_user( (int) $admin_ids[0] );
 }
 
+// Resolve a bounded activation job identifier to its preparation, booking
+// request and enrolment references using SELECTs only. An explicit request or
+// enrolment input takes precedence over values derived from the job.
+$activation_job = null;
+if ( $job_id > 0 ) {
+	$activation_job = dzn_diag_enrol_plain( $wpdb->get_row( $wpdb->prepare(
+		"SELECT id,uid,purchase_id,preparation_id,offer_id,entitlement_id,state,attempt_count,next_attempt_at,last_error_code,checkpoint,completed_at,created_at,updated_at FROM {$wpdb->prefix}dzn_post_intro_activation_jobs WHERE id=%d",
+		$job_id
+	) ) );
+	if ( is_array( $activation_job ) ) {
+		$job_preparation_id = (int) ( $activation_job['preparation_id'] ?? 0 );
+		if ( $job_preparation_id > 0 ) {
+			$job_preparation = dzn_diag_enrol_plain( $wpdb->get_row( $wpdb->prepare(
+				"SELECT id,booking_request_id,student_id,enrolment_id,state FROM {$wpdb->prefix}dzn_post_intro_preparations WHERE id=%d",
+				$job_preparation_id
+			) ) );
+			if ( is_array( $job_preparation ) ) {
+				if ( $request_id < 1 && (int) ( $job_preparation['booking_request_id'] ?? 0 ) > 0 ) {
+					$request_id = (int) $job_preparation['booking_request_id'];
+				}
+				if ( '' === $enrolment_ref && (int) ( $job_preparation['enrolment_id'] ?? 0 ) > 0 ) {
+					$enrolment_ref = 'ENR' . str_pad( (string) (int) $job_preparation['enrolment_id'], 6, '0', STR_PAD_LEFT );
+				}
+			}
+		}
+	}
+}
+
 $report = array(
 	'ok'        => true,
 	'read_only' => true,
 	'requested' => array(
 		'enrolment_reference' => '' === $enrolment_ref ? null : 'ENR' . $enrolment_ref,
 		'request_id'          => $request_id > 0 ? $request_id : null,
+		'job_id'              => $job_id > 0 ? $job_id : null,
 	),
+	'activation_job'         => $activation_job,
+	'failed_activation_jobs' => array(),
 );
+
+// Bounded failed-job inventory: identifiers/references and safe state fields only.
+$failed_jobs = $wpdb->get_results(
+	"SELECT j.id,j.uid,j.preparation_id,j.offer_id,j.entitlement_id,j.state,j.attempt_count,j.last_error_code,j.checkpoint,j.created_at,j.updated_at,j.completed_at,p.booking_request_id,p.enrolment_id,p.student_id,p.state preparation_state,br.reference_code booking_request_reference,en.reference_code enrolment_reference
+	   FROM {$wpdb->prefix}dzn_post_intro_activation_jobs j
+	   LEFT JOIN {$wpdb->prefix}dzn_post_intro_preparations p ON p.id=j.preparation_id
+	   LEFT JOIN {$wpdb->prefix}dzn_booking_requests br ON br.id=p.booking_request_id
+	   LEFT JOIN {$wpdb->prefix}dzn_enrolments en ON en.id=p.enrolment_id
+	  WHERE j.state='failed'
+	  ORDER BY j.id DESC
+	  LIMIT 20"
+);
+$report['failed_activation_jobs'] = array_map( 'dzn_diag_enrol_plain', is_array( $failed_jobs ) ? $failed_jobs : array() );
 
 // --- enrolment -----------------------------------------------------------------
 $enrolment = null;

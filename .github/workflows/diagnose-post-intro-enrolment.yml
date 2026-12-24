@@ -35,6 +35,10 @@ on:
         description: Booking request numeric id (for example 56) or none
         type: string
         required: false
+      job_id:
+        description: Post-intro activation job numeric id (for example 6) or none
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -70,15 +74,18 @@ jobs:
           COMMIT_SHA: ${{ inputs.commit_sha }}
           ENROLMENT_REFERENCE: ${{ inputs.enrolment_reference }}
           REQUEST_ID: ${{ inputs.request_id }}
+          JOB_ID: ${{ inputs.job_id }}
         run: |
           set -Eeuo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Provide one full 40-character reviewed source SHA.' >&2; exit 1; }
           [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Provide one full 40-character deployed SHA.' >&2; exit 1; }
           enrolment_ref="${ENROLMENT_REFERENCE:-none}"
           request_id="${REQUEST_ID:-none}"
+          job_id="${JOB_ID:-none}"
           [[ "$enrolment_ref" =~ ^(ENR-?[0-9]{6}|none)$ ]] || { echo 'Enrolment reference must look like ENR000018 or none.' >&2; exit 1; }
           [[ "$request_id" =~ ^([0-9]+|none)$ ]] || { echo 'Request id must be numeric or none.' >&2; exit 1; }
-          [[ "$enrolment_ref" != 'none' || "$request_id" != 'none' ]] || { echo 'Provide an enrolment reference or a request id.' >&2; exit 1; }
+          [[ "$job_id" =~ ^([1-9][0-9]*|none)$ ]] || { echo 'Activation job id must be positive numeric or none.' >&2; exit 1; }
+          [[ "$enrolment_ref" != 'none' || "$request_id" != 'none' || "$job_id" != 'none' ]] || { echo 'Provide an enrolment reference, a request id or an activation job id.' >&2; exit 1; }
           git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
           git merge-base --is-ancestor "$SOURCE_SHA" origin/main \
             || { echo 'The reviewed source SHA must be a commit on main.' >&2; exit 1; }
@@ -117,12 +124,14 @@ jobs:
           COMMIT_SHA: ${{ inputs.commit_sha }}
           ENROLMENT_REFERENCE: ${{ inputs.enrolment_reference }}
           REQUEST_ID: ${{ inputs.request_id }}
+          JOB_ID: ${{ inputs.job_id }}
         run: |
           set -Eeuo pipefail
           [[ -n "$PRODUCTION_SSH_USER" ]] || { echo 'Production SSH user is not configured.' >&2; exit 1; }
           enrolment_ref="${ENROLMENT_REFERENCE:-none}"
           request_id="${REQUEST_ID:-none}"
-          bash deployment/qa/diagnose-post-intro-enrolment.sh "$COMMIT_SHA" "$enrolment_ref" "$request_id" \
+          job_id="${JOB_ID:-none}"
+          bash deployment/qa/diagnose-post-intro-enrolment.sh "$COMMIT_SHA" "$enrolment_ref" "$request_id" "$job_id" \
             > "$RUNNER_TEMP/diagnose-post-intro-enrolment.json"
           jq -e '.read_only == true' "$RUNNER_TEMP/diagnose-post-intro-enrolment.json" >/dev/null \
             || { echo 'Post-intro diagnostic did not complete; see the explicit-retention artifact.' >&2; exit 1; }

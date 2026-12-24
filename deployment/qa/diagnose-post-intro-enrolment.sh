@@ -12,6 +12,7 @@ readonly ROOT_REL="domains/delnavazan.com/public_html"
 readonly SHA_RE='^[0-9a-f]{40}$'
 readonly ENR_RE='^(ENR-?[0-9]{6}|none)$'
 readonly REQ_ID_RE='^([0-9]+|none)$'
+readonly JOB_ID_RE='^([1-9][0-9]*|none)$'
 readonly QA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 fail(){ printf 'FAIL  %s\n' "$1" >&2; exit 1; }
@@ -19,19 +20,20 @@ fail(){ printf 'FAIL  %s\n' "$1" >&2; exit 1; }
 usage() {
   cat >&2 <<EOF
 usage:
-  bash deployment/qa/diagnose-post-intro-enrolment.sh <full-current-main-sha> <enrolment-reference-or-none> <request-id-or-none>
+  bash deployment/qa/diagnose-post-intro-enrolment.sh <full-current-main-sha> <enrolment-reference-or-none> <request-id-or-none> <activation-job-id-or-none>
 EOF
   exit 64
 }
 
-[[ $# == 3 ]] || usage
-sha="$1"; enrolment_ref="$2"; request_id="$3"
+[[ $# == 4 ]] || usage
+sha="$1"; enrolment_ref="$2"; request_id="$3"; job_id="$4"
 
 [[ -f "$QA_DIR/diagnose-post-intro-enrolment.php" ]] || fail 'diagnostic payload is missing'
 [[ "$sha" =~ $SHA_RE ]] || fail 'first argument must be the full 40-character current main SHA'
 [[ "$enrolment_ref" =~ $ENR_RE ]] || fail 'enrolment reference must look like ENR000018 or none'
 [[ "$request_id" =~ $REQ_ID_RE ]] || fail 'request id must be numeric or none'
-[[ "$enrolment_ref" != 'none' || "$request_id" != 'none' ]] || fail 'provide an enrolment reference or a request id'
+[[ "$job_id" =~ $JOB_ID_RE ]] || fail 'activation job id must be numeric or none'
+[[ "$enrolment_ref" != 'none' || "$request_id" != 'none' || "$job_id" != 'none' ]] || fail 'provide an enrolment reference, a request id or an activation job id'
 : "${PRODUCTION_SSH_USER:?Set the protected production SSH user}"
 [[ "$PRODUCTION_SSH_USER" =~ ^[A-Za-z0-9._-]+$ ]] || fail 'SSH username contains unsupported characters'
 
@@ -39,9 +41,9 @@ bundle="$(tar -czf - -C "$QA_DIR" diagnose-post-intro-enrolment.php | base64 | t
 [[ -n "$bundle" ]] || fail 'payload bundle is empty'
 
 ssh -T "${PRODUCTION_SSH_USER}@${HOST}" bash -s -- \
-  "$ROOT_REL" "$bundle" "$sha" "$enrolment_ref" "$request_id" <<'REMOTE'
+  "$ROOT_REL" "$bundle" "$sha" "$enrolment_ref" "$request_id" "$job_id" <<'REMOTE'
 set -Eeuo pipefail
-root_rel="$1"; bundle="$2"; sha="$3"; enrolment_ref="$4"; request_id="$5"
+root_rel="$1"; bundle="$2"; sha="$3"; enrolment_ref="$4"; request_id="$5"; job_id="$6"
 
 fail(){ printf 'FAIL  %s\n' "$1" >&2; exit 1; }
 
@@ -60,5 +62,5 @@ trap cleanup EXIT
 printf '%s' "$bundle" | base64 -d | tar -xzf - -C "$tmp"
 [[ -f "$tmp/diagnose-post-intro-enrolment.php" ]] || fail 'payload extraction failed'
 
-wp --path="$root" eval-file "$tmp/diagnose-post-intro-enrolment.php" "$enrolment_ref" "$request_id"
+wp --path="$root" eval-file "$tmp/diagnose-post-intro-enrolment.php" "$enrolment_ref" "$request_id" "$job_id"
 REMOTE

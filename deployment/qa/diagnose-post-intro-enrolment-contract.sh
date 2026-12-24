@@ -38,6 +38,10 @@ must_contain "$payload" "\$report['booking_requests']" "booking request section"
 must_contain "$payload" "continuation_reservations" "continuation hold section"
 must_contain "$payload" "checkout_sessions" "checkout section"
 must_contain "$payload" "activation_jobs" "activation section"
+must_contain "$payload" "activation_job" "resolved activation job section"
+must_contain "$payload" "failed_activation_jobs" "bounded failed activation job inventory"
+must_contain "$payload" "job_id_invalid" "job identifier validation"
+must_contain "$payload" "FROM {\$wpdb->prefix}dzn_post_intro_activation_jobs WHERE id=%d" "activation job identifier lookup"
 must_contain "$payload" "audit_events" "audit trail section"
 must_contain "$payload" "dzn_platform_audit_events" "audit trail source"
 must_contain "$payload" "'[redacted]'" "free-text redaction marker"
@@ -63,6 +67,8 @@ fi
 must_contain "$wrapper" "eval-file" "WP-CLI eval-file"
 must_contain "$wrapper" 'main-${sha:0:12}' "deployed build identity binding"
 must_contain "$wrapper" 'ENR-?[0-9]{6}' "enrolment reference validation"
+must_contain "$wrapper" 'JOB_ID_RE' "activation job id validation"
+must_contain "$wrapper" 'activation job id' "activation job argument validation"
 
 # --- workflow -----------------------------------------------------------------
 must_contain "$workflow" "workflow_dispatch:" "manual-only trigger"
@@ -73,6 +79,7 @@ must_contain "$workflow" "source_sha" "reviewed source SHA"
 must_contain "$workflow" "commit_sha" "deployed build SHA"
 must_contain "$workflow" "enrolment_reference" "enrolment reference input"
 must_contain "$workflow" "request_id" "request id input"
+must_contain "$workflow" "job_id" "activation job id input"
 
 if grep -Eq '^  (push|pull_request|schedule):' "$workflow"; then
   echo 'The diagnostic workflow must be workflow_dispatch only.' >&2

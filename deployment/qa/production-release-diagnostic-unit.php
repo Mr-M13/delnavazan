@@ -254,6 +254,11 @@ namespace {
     $assert(($worker['recurrence'] ?? '') === 'dzn_five_minutes', 'Worker recurrence is wrong.');
     $assert(is_string($worker['next_run_utc'] ?? null), 'Worker next run is missing.');
 
+    $codeProbe = $meet['code_probe'] ?? array();
+    $assert(preg_match('/^[0-9a-f]{64}$/', (string) ($codeProbe['worker_sha256'] ?? '')) === 1, 'Worker code hash is missing.');
+    $upcomingProbe = $meet['upcoming_probe'] ?? array();
+    $assert(array_key_exists('available', $upcomingProbe) && array_key_exists('count', $upcomingProbe), 'Upcoming probe section is missing.');
+
     $oauth = $meet['organizer_oauth'] ?? array();
     $assert(($oauth['configured'] ?? false) === true, 'Organizer configured state is missing.');
     $assert(($oauth['connection_state'] ?? '') === 'connected', 'Organizer connection state is wrong.');

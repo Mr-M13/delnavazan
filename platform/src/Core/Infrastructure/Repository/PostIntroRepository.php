@@ -18,7 +18,16 @@ final class PostIntroRepository {
         $this->p = $wpdb->prefix . 'dzn_';
     }
 
-    public function begin(): void { global $wpdb; $wpdb->query('START TRANSACTION'); }    public function commit(): void { global $wpdb; $wpdb->query('COMMIT'); }
+    public function begin(): void {
+        global $wpdb;
+        if ($wpdb->query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED') === false || $wpdb->query('START TRANSACTION') === false) {
+            throw new \RuntimeException('post_intro_transaction_start_failed');
+        }
+    }
+    public function commit(): void {
+        global $wpdb;
+        if ($wpdb->query('COMMIT') === false) throw new \RuntimeException('post_intro_transaction_commit_failed');
+    }
     public function rollback(): void { global $wpdb; $wpdb->query('ROLLBACK'); }
 
     /**
@@ -176,9 +185,12 @@ final class PostIntroRepository {
         ) ?: array();
     }
 
-    public function purchaseForOffer(int $offerId): ?object {
+    public function purchaseForOffer(int $offerId, bool $lock = false): ?object {
         global $wpdb;
-        return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}commercial_purchases WHERE offer_id=%d ORDER BY id DESC LIMIT 1", $offerId));
+        return $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$this->p}commercial_purchases WHERE offer_id=%d ORDER BY id DESC LIMIT 1" . ($lock ? ' FOR UPDATE' : ''),
+            $offerId
+        ));
     }
 
     public function insertPreparation(array $data): int {

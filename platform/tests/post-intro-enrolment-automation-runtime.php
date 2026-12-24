@@ -2080,4 +2080,254 @@ dzn_pia_assert(($rCard[0]['hold_expires_at'] ?? '') !== '' && strtotime((string)
 $rStudentModel = dzn_theme_platform_student_model('home');
 dzn_pia_assert((string) ($rStudentModel['post_intro'][0]['intro_starts_at_utc'] ?? '') === (string) $rCard[0]['intro_starts_at_utc'], 'the Student theme model must expose the same past occurrence');
 
+/* -------------------------------------------------------------------------------------------------
+ * S. Post-intro notification administration transactional concurrency (ORP-NOT-003).
+ * Real two-connection MariaDB races for resend/reminder same-key, distinct-key, cross-booking
+ * conflict and concurrent Student-decision eligibility visibility.
+ * ------------------------------------------------------------------------------------------------- */
+dzn_pia_assert(function_exists('proc_open'), 'The notification administration race proof requires proc_open');
+$notificationAdminRace = static function (array $specs) use ($actor): array {
+    $dir = rtrim(sys_get_temp_dir(), '/') . '/dzn-notif-admin-race-' . bin2hex(random_bytes(6));
+    if (!mkdir($dir, 0700, true) && !is_dir($dir)) throw new RuntimeException('notification race directory unavailable');
+    $barrier = $dir . '/start';
+    $baseEnv = getenv();
+    if (!is_array($baseEnv)) $baseEnv = array();
+    $children = array();
+    foreach ($specs as $index => $spec) {
+        $env = array_merge($baseEnv, array(
+            'DZN_NOTIF_ADMIN_RACE' => 'authority',
+            'DZN_WP_ROOT' => ABSPATH,
+            'DZN_RACE_ACTOR' => (string) $actor,
+            'DZN_RACE_ACTION' => (string) $spec['action'],
+            'DZN_RACE_REQUEST' => (string) $spec['request'],
+            'DZN_RACE_KEY' => (string) $spec['key'],
+            'DZN_RACE_START' => $barrier,
+        ));
+        $process = proc_open(array(PHP_BINARY, __DIR__ . '/post-intro-notification-admin-race-helper.php'), array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes, null, $env);
+        if (!is_resource($process)) throw new RuntimeException('notification race child failed to start');
+        $children[$index] = array($process, $pipes);
+    }
+    file_put_contents($barrier, 'go');
+    $results = array();
+    foreach ($children as $index => $child) {
+        list($process, $pipes) = $child;
+        $stdout = (string) stream_get_contents($pipes[1]);
+        $stderr = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $exit = proc_close($process);
+        $decoded = json_decode($stdout, true);
+        if (!is_array($decoded)) $decoded = array('error' => 'invalid_child_output');
+        $decoded['_exit'] = $exit;
+        $decoded['_stderr'] = $stderr;
+        $results[$index] = $decoded;
+    }
+    return $results;
+};
+$raceRows = static function (int $requestId, string $kind) use ($wpdb, $p): array {
+    return $wpdb->get_results($wpdb->prepare(
+        "SELECT n.* FROM {$p}booking_request_student_notifications n
+         INNER JOIN {$p}booking_request_teacher_deliveries d ON d.id=n.delivery_id
+         WHERE d.booking_request_id=%d AND n.notification_kind=%s",
+        $requestId, $kind
+    )) ?: array();
+};
+$raceAuditCount = static function (array $requestIds, string $eventType) use ($wpdb, $p): int {
+    if ($requestIds === array()) return 0;
+    $sql = "SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='booking_request' AND event_type=%s AND aggregate_id IN (";
+    $args = array($eventType);
+    $parts = array();
+    foreach ($requestIds as $id) { $parts[] = '%d'; $args[] = (int) $id; }
+    $sql .= implode(',', $parts) . ')';
+    return (int) $wpdb->get_var($wpdb->prepare($sql, ...$args));
+};
+$raceClearAudit = static function (array $requestIds, array $events) use ($wpdb, $p): void {
+    foreach ($requestIds as $id) {
+        foreach ($events as $event) {
+            $wpdb->query($wpdb->prepare("DELETE FROM {$p}platform_audit_events WHERE aggregate_type='booking_request' AND aggregate_id=%d AND event_type=%s", (int) $id, $event));
+        }
+    }
+};
+$raceDeleteNotifications = static function (int $requestId, string $kind) use ($wpdb, $p): void {
+    $wpdb->query($wpdb->prepare(
+        "DELETE n FROM {$p}booking_request_student_notifications n
+         INNER JOIN {$p}booking_request_teacher_deliveries d ON d.id=n.delivery_id
+         WHERE d.booking_request_id=%d AND n.notification_kind=%s",
+        $requestId, $kind
+    ));
+};
+$raceEnsureInvitation = static function (int $requestId) use ($repository): void {
+    $confirmation = $repository->confirmationByBooking($requestId);
+    dzn_pia_assert($confirmation !== null, 'notification race confirmation required');
+    $repository->insertNotificationIfMissing((int) $confirmation->delivery_id, (int) $confirmation->id, 'post_intro_invitation', gmdate('Y-m-d H:i:s'));
+};
+$raceResetInvitation = static function (int $requestId) use ($wpdb, $p): void {
+    $wpdb->query($wpdb->prepare(
+        "UPDATE {$p}booking_request_student_notifications n
+         INNER JOIN {$p}booking_request_teacher_deliveries d ON d.id=n.delivery_id
+         SET n.state='failed',n.attempt_count=1,n.next_attempt_at=NULL,n.lease_token_digest=NULL,
+             n.lease_expires_at=NULL,n.last_error_code='race_fixture',n.handed_off_at=NULL,
+             n.updated_at='2026-01-01 00:00:00'
+         WHERE d.booking_request_id=%d AND n.notification_kind='post_intro_invitation'",
+        $requestId
+    ));
+};
+$raceResetReminderFailed = static function (int $requestId) use ($wpdb, $p): void {
+    $wpdb->query($wpdb->prepare(
+        "UPDATE {$p}booking_request_student_notifications n
+         INNER JOIN {$p}booking_request_teacher_deliveries d ON d.id=n.delivery_id
+         SET n.state='failed',n.attempt_count=1,n.next_attempt_at=NULL,n.lease_token_digest=NULL,
+             n.lease_expires_at=NULL,n.last_error_code='race_fixture',n.handed_off_at=NULL,
+             n.updated_at='2026-01-01 00:00:00'
+         WHERE d.booking_request_id=%d AND n.notification_kind='post_intro_reminder'",
+        $requestId
+    ));
+};
+$racePrep = static function (int $requestId) use ($wpdb, $p, $repository): void {
+    dzn_pia_assert($repository->preparationByBooking($requestId) !== null, 'notification race preparation required');
+    $updated = $wpdb->update($p . 'post_intro_preparations', array('state' => 'checkout_pending', 'student_action_at' => null, 'offer_id' => null), array('booking_request_id' => $requestId));
+    dzn_pia_assert($updated !== false, 'notification race preparation update failed');
+};
+$requestA = (int) $rBooking['request'];
+$requestB = (int) $q2Booking['request'];
+$racePrep($requestA);
+$racePrep($requestB);
+$raceEnsureInvitation($requestA);
+$raceEnsureInvitation($requestB);
+
+// S1. Concurrent same-key resend: one queue mutation/audit, one stable replay.
+$raceResetInvitation($requestA);
+$raceClearAudit(array($requestA), array('post_intro.payment_link_resend'));
+$resendSame = $notificationAdminRace(array(
+    array('action' => 'resend', 'request' => $requestA, 'key' => 'race-resend-same'),
+    array('action' => 'resend', 'request' => $requestA, 'key' => 'race-resend-same'),
+));
+dzn_pia_assert(($resendSame[0]['_exit'] ?? 1) === 0 && ($resendSame[1]['_exit'] ?? 1) === 0 && empty($resendSame[0]['error']) && empty($resendSame[1]['error']), 'same-key resend race failed: ' . wp_json_encode($resendSame));
+$resendSameFresh = count(array_filter($resendSame, static fn(array $r): bool => ($r['state'] ?? '') === 'queued' && empty($r['replayed'])));
+$resendSameReplay = count(array_filter($resendSame, static fn(array $r): bool => ($r['state'] ?? '') === 'queued' && !empty($r['replayed'])));
+dzn_pia_assert($resendSameFresh === 1 && $resendSameReplay === 1, 'same-key resend race must return one queued and one replay: ' . wp_json_encode($resendSame));
+dzn_pia_assert($raceAuditCount(array($requestA), 'post_intro.payment_link_resend') === 1, 'same-key resend race must record one audit outcome');
+$resendRows = $raceRows($requestA, 'post_intro_invitation');
+dzn_pia_assert(count($resendRows) === 1 && (string) $resendRows[0]->state === 'queued', 'same-key resend race must leave one queued notification');
+
+// S2. Concurrent distinct-key resend on one booking: one requeue, one already_queued no-op.
+$raceResetInvitation($requestA);
+$raceClearAudit(array($requestA), array('post_intro.payment_link_resend'));
+$resendDistinct = $notificationAdminRace(array(
+    array('action' => 'resend', 'request' => $requestA, 'key' => 'race-resend-a'),
+    array('action' => 'resend', 'request' => $requestA, 'key' => 'race-resend-b'),
+));
+dzn_pia_assert(($resendDistinct[0]['_exit'] ?? 1) === 0 && ($resendDistinct[1]['_exit'] ?? 1) === 0 && empty($resendDistinct[0]['error']) && empty($resendDistinct[1]['error']), 'distinct-key resend race failed: ' . wp_json_encode($resendDistinct));
+$distinctStates = array_map(static fn(array $r): string => (string) ($r['state'] ?? ''), $resendDistinct);
+sort($distinctStates);
+dzn_pia_assert($distinctStates === array('already_queued', 'queued'), 'distinct-key resend race must return queued + already_queued: ' . wp_json_encode($resendDistinct));
+dzn_pia_assert($raceAuditCount(array($requestA), 'post_intro.payment_link_resend') === 2, 'distinct-key resend race must record both command outcomes once');
+$resendRows = $raceRows($requestA, 'post_intro_invitation');
+dzn_pia_assert(count($resendRows) === 1 && (string) $resendRows[0]->state === 'queued', 'distinct-key resend race must leave one queued notification');
+
+// S3. Concurrent same-key resend on two bookings: one wins, the loser conflicts and rolls back.
+$raceResetInvitation($requestA);
+$raceResetInvitation($requestB);
+$raceClearAudit(array($requestA, $requestB), array('post_intro.payment_link_resend'));
+$resendConflict = $notificationAdminRace(array(
+    array('action' => 'resend', 'request' => $requestA, 'key' => 'race-resend-shared'),
+    array('action' => 'resend', 'request' => $requestB, 'key' => 'race-resend-shared'),
+));
+dzn_pia_assert(($resendConflict[0]['_exit'] ?? 1) === 0 && ($resendConflict[1]['_exit'] ?? 1) === 0, 'cross-booking resend conflict race did not terminate cleanly');
+$conflictWins = count(array_filter($resendConflict, static fn(array $r): bool => ($r['state'] ?? '') === 'queued' && empty($r['replayed']) && empty($r['error'])));
+$conflictErrors = count(array_filter($resendConflict, static fn(array $r): bool => ($r['error'] ?? '') === 'notification_action_idempotency_conflict'));
+dzn_pia_assert($conflictWins === 1 && $conflictErrors === 1, 'cross-booking resend race must return one winner and one conflict: ' . wp_json_encode($resendConflict));
+dzn_pia_assert($raceAuditCount(array($requestA, $requestB), 'post_intro.payment_link_resend') === 1, 'cross-booking resend race must record one audit outcome');
+$rowA = $raceRows($requestA, 'post_intro_invitation');
+$rowB = $raceRows($requestB, 'post_intro_invitation');
+dzn_pia_assert(count($rowA) === 1 && count($rowB) === 1 && count(array_filter(array((string) $rowA[0]->state, (string) $rowB[0]->state), static fn(string $s): bool => $s === 'queued')) === 1 && count(array_filter(array((string) $rowA[0]->state, (string) $rowB[0]->state), static fn(string $s): bool => $s === 'failed')) === 1, 'cross-booking resend race must leave winner queued and loser unchanged');
+
+// S4. Concurrent same-key reminder: one insert/audit, one stable replay, one notification row.
+$racePrep($requestA);
+$raceDeleteNotifications($requestA, 'post_intro_reminder');
+$raceClearAudit(array($requestA), array('post_intro.payment_reminder'));
+$reminderSame = $notificationAdminRace(array(
+    array('action' => 'reminder', 'request' => $requestA, 'key' => 'race-reminder-same'),
+    array('action' => 'reminder', 'request' => $requestA, 'key' => 'race-reminder-same'),
+));
+dzn_pia_assert(($reminderSame[0]['_exit'] ?? 1) === 0 && ($reminderSame[1]['_exit'] ?? 1) === 0 && empty($reminderSame[0]['error']) && empty($reminderSame[1]['error']), 'same-key reminder race failed: ' . wp_json_encode($reminderSame));
+$reminderSameFresh = count(array_filter($reminderSame, static fn(array $r): bool => ($r['state'] ?? '') === 'queued' && empty($r['replayed'])));
+$reminderSameReplay = count(array_filter($reminderSame, static fn(array $r): bool => ($r['state'] ?? '') === 'queued' && !empty($r['replayed'])));
+dzn_pia_assert($reminderSameFresh === 1 && $reminderSameReplay === 1, 'same-key reminder race must return one queued and one replay: ' . wp_json_encode($reminderSame));
+dzn_pia_assert($raceAuditCount(array($requestA), 'post_intro.payment_reminder') === 1, 'same-key reminder race must record one audit outcome');
+$reminderRows = $raceRows($requestA, 'post_intro_reminder');
+dzn_pia_assert(count($reminderRows) === 1 && (string) $reminderRows[0]->state === 'queued', 'same-key reminder race must leave one queued reminder row');
+
+// S5. Concurrent distinct-key reminder on one booking: one queued outcome; the other is refused by 24h policy.
+$raceResetReminderFailed($requestA);
+$raceClearAudit(array($requestA), array('post_intro.payment_reminder'));
+$reminderDistinct = $notificationAdminRace(array(
+    array('action' => 'reminder', 'request' => $requestA, 'key' => 'race-reminder-a'),
+    array('action' => 'reminder', 'request' => $requestA, 'key' => 'race-reminder-b'),
+));
+dzn_pia_assert(($reminderDistinct[0]['_exit'] ?? 1) === 0 && ($reminderDistinct[1]['_exit'] ?? 1) === 0, 'distinct-key reminder race did not terminate cleanly');
+$reminderQueued = count(array_filter($reminderDistinct, static fn(array $r): bool => ($r['state'] ?? '') === 'queued' && empty($r['replayed'])));
+$reminderRefused = count(array_filter($reminderDistinct, static fn(array $r): bool => str_contains((string) ($r['error'] ?? ''), 'last 24 hours')));
+dzn_pia_assert($reminderQueued === 1 && $reminderRefused === 1, 'distinct-key reminder race must return one queued and one 24h refusal: ' . wp_json_encode($reminderDistinct));
+dzn_pia_assert($raceAuditCount(array($requestA), 'post_intro.payment_reminder') === 1, 'distinct-key reminder race must record one mutation audit outcome');
+$reminderRows = $raceRows($requestA, 'post_intro_reminder');
+dzn_pia_assert(count($reminderRows) === 1 && (string) $reminderRows[0]->state === 'queued', 'distinct-key reminder race must leave one queued reminder row');
+
+// S6. Concurrent same-key reminder on two bookings: one inserts, the loser conflicts and rolls back its insert.
+$racePrep($requestA);
+$racePrep($requestB);
+$raceDeleteNotifications($requestA, 'post_intro_reminder');
+$raceDeleteNotifications($requestB, 'post_intro_reminder');
+$raceClearAudit(array($requestA, $requestB), array('post_intro.payment_reminder'));
+$reminderConflict = $notificationAdminRace(array(
+    array('action' => 'reminder', 'request' => $requestA, 'key' => 'race-reminder-shared'),
+    array('action' => 'reminder', 'request' => $requestB, 'key' => 'race-reminder-shared'),
+));
+dzn_pia_assert(($reminderConflict[0]['_exit'] ?? 1) === 0 && ($reminderConflict[1]['_exit'] ?? 1) === 0, 'cross-booking reminder conflict race did not terminate cleanly');
+$reminderConflictWins = count(array_filter($reminderConflict, static fn(array $r): bool => ($r['state'] ?? '') === 'queued' && empty($r['replayed']) && empty($r['error'])));
+$reminderConflictErrors = count(array_filter($reminderConflict, static fn(array $r): bool => ($r['error'] ?? '') === 'notification_action_idempotency_conflict'));
+dzn_pia_assert($reminderConflictWins === 1 && $reminderConflictErrors === 1, 'cross-booking reminder race must return one winner and one conflict: ' . wp_json_encode($reminderConflict));
+dzn_pia_assert($raceAuditCount(array($requestA, $requestB), 'post_intro.payment_reminder') === 1, 'cross-booking reminder race must record one audit outcome');
+dzn_pia_assert(count($raceRows($requestA, 'post_intro_reminder')) + count($raceRows($requestB, 'post_intro_reminder')) === 1, 'cross-booking reminder race must leave exactly one reminder row');
+
+// S7. Concurrent Student-decision eligibility visibility: READ COMMITTED + row lock refuses after the writer commits.
+$racePrep($requestB);
+$raceDeleteNotifications($requestB, 'post_intro_reminder');
+$raceClearAudit(array($requestB), array('post_intro.payment_reminder'));
+$decisionDir = rtrim(sys_get_temp_dir(), '/') . '/dzn-notif-decision-race-' . bin2hex(random_bytes(6));
+if (!mkdir($decisionDir, 0700, true) && !is_dir($decisionDir)) throw new RuntimeException('decision race directory unavailable');
+$decisionLocked = $decisionDir . '/locked';
+$decisionEnv = getenv();
+if (!is_array($decisionEnv)) $decisionEnv = array();
+$decisionEnv = array_merge($decisionEnv, array(
+    'DZN_NOTIF_ADMIN_RACE' => 'authority',
+    'DZN_WP_ROOT' => ABSPATH,
+    'DZN_RACE_ACTOR' => (string) $actor,
+    'DZN_RACE_ACTION' => 'hold_decision',
+    'DZN_RACE_REQUEST' => (string) $requestB,
+    'DZN_RACE_KEY' => '',
+    'DZN_RACE_LOCKED' => $decisionLocked,
+    'DZN_RACE_START' => '',
+));
+$decisionChild = proc_open(array(PHP_BINARY, __DIR__ . '/post-intro-notification-admin-race-helper.php'), array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $decisionPipes, null, $decisionEnv);
+dzn_pia_assert(is_resource($decisionChild), 'decision race child must start');
+$decisionDeadline = microtime(true) + 20.0;
+while (!is_file($decisionLocked) && microtime(true) < $decisionDeadline) usleep(20000);
+dzn_pia_assert(is_file($decisionLocked), 'decision race child must hold the preparation lock');
+$decisionRefused = false;
+try {
+    (new \Delnavazan\Platform\Core\Application\PostIntroNotificationAdministrationService())->sendReminder($requestB, 'race-reminder-decision');
+} catch (\InvalidArgumentException $error) {
+    $decisionRefused = str_contains($error->getMessage(), 'already made a decision');
+}
+$decisionStdout = (string) stream_get_contents($decisionPipes[1]);
+$decisionStderr = (string) stream_get_contents($decisionPipes[2]);
+fclose($decisionPipes[1]);
+fclose($decisionPipes[2]);
+$decisionExit = proc_close($decisionChild);
+$decisionResult = json_decode($decisionStdout, true);
+dzn_pia_assert($decisionExit === 0 && is_array($decisionResult) && ($decisionResult['state'] ?? '') === 'decision_committed', 'decision race child must commit the Student decision: ' . $decisionStdout . ' ' . $decisionStderr);
+dzn_pia_assert($decisionRefused, 'the blocked reminder must observe the committed Student decision and refuse');
+dzn_pia_assert(count($raceRows($requestB, 'post_intro_reminder')) === 0 && $raceAuditCount(array($requestB), 'post_intro.payment_reminder') === 0, 'eligibility refusal must leave no reminder row or audit outcome');
+
 echo "Post-intro enrolment automation runtime passed\n";

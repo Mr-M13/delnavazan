@@ -271,6 +271,8 @@ $contains($postIntro, array(
     'notification_action_idempotency_conflict',
     'notification_action_idempotency_key_required',
     "'replayed' => true",
+    "'result_state' => 'already_queued'",
+    "'legacy' => true",
     '$this->repository->requeueNotification($notificationId, $now);',
 ), 'Post-intro resend and reminder commands must be transactional and idempotent with stable replay responses.');
 $contains($postIntro, array(
@@ -278,16 +280,26 @@ $contains($postIntro, array(
     "notificationForBookingKind(\$bookingRequestId, 'post_intro_invitation', true)",
     "notificationForBookingKind(\$bookingRequestId, 'post_intro_reminder', true)",
     'confirmationByBooking($bookingRequestId, true)',
-), 'Post-intro admin commands must lock preparation, notification and confirmation rows inside the transaction.');
+    'purchaseForOffer((int) $prep->offer_id, $lock)',
+), 'Post-intro admin commands must lock preparation, notification, purchase and confirmation rows inside the transaction.');
 $repositoryForAdmin = $read('src/Core/Infrastructure/Repository/PostIntroRepository.php');
 $contains($repositoryForAdmin, array(
+    'SET TRANSACTION ISOLATION LEVEL READ COMMITTED',
+    "post_intro_transaction_start_failed",
+    "post_intro_transaction_commit_failed",
     'function confirmationByBooking(int $bookingRequestId, bool $lock = false)',
     'function notificationForBookingKind(int $bookingRequestId, string $kind, bool $lock = false)',
+    'function purchaseForOffer(int $offerId, bool $lock = false)',
     "(\$lock ? ' FOR UPDATE' : '')",
     'preparationByBooking(int $bookingRequestId, bool $lock = false)',
-), 'Post-intro repository reads used by admin commands must support row locks.');
+), 'Post-intro repository reads used by admin commands must support checked READ COMMITTED transactions and row locks.');
 $operatorCopy = $read('src/Admin/OperatorRefusalCopy.php');
-$contains($operatorCopy, array("'notification_action_idempotency_key_required'", "'notification_action_idempotency_conflict'"), 'New post-intro command refusal codes must have operator sentences.');
+$contains($operatorCopy, array(
+    "'notification_action_idempotency_key_required'",
+    "'notification_action_idempotency_conflict'",
+    "'post_intro_transaction_start_failed'",
+    "'post_intro_transaction_commit_failed'",
+), 'New post-intro command refusal codes must have operator sentences.');
 $contains($worker, array("post_intro_reminder", 'Reminder: complete your Delnavazan enrolment'), 'The notification worker must understand the distinct reminder kind.');
 $contains($readService, array('pendingDelivery(', "d.state='pending_request'", "'Awaiting teacher response'", "'Monitor the Teacher response'", "'Awaiting coordination'"), 'The workspace must show the pending Teacher delivery as a real match, not as an unselected Teacher.');
 $contains($readService, array(

@@ -46,8 +46,16 @@ final class PostIntroNotificationAdministrationService {
             if (!$notification) throw new \InvalidArgumentException('No post-intro invitation notification exists to resend');
             $state = (string) $notification->state;
             if (in_array($state, array('queued', 'sending'), true)) {
+                $message = 'The invitation is already queued; no second send was created.';
+                $now = gmdate('Y-m-d H:i:s');
+                $this->recordCommand($bookingRequestId, $event, $key, array(
+                    'notification_id' => (int) $notification->id,
+                    'prior_state' => $state,
+                    'result_state' => 'already_queued',
+                    'result_message' => $message,
+                ), $now);
                 $this->repository->commit();
-                return array('state' => 'already_queued', 'message' => 'The invitation is already queued; no second send was created.', 'notification_id' => (int) $notification->id);
+                return array('state' => 'already_queued', 'message' => $message, 'notification_id' => (int) $notification->id);
             }
             if ($state === 'handed_off') {
                 $handedOff = (string) ($notification->handed_off_at ?? '');
@@ -59,10 +67,16 @@ final class PostIntroNotificationAdministrationService {
             }
             $now = gmdate('Y-m-d H:i:s');
             $notificationId = (int) $notification->id;
+            $message = 'The payment link was queued again. Delivery is not confirmed until transport evidence exists.';
             $this->repository->requeueNotification($notificationId, $now);
-            $this->recordCommand($bookingRequestId, $event, $key, array('notification_id' => $notificationId, 'prior_state' => $state, 'result_state' => 'queued'), $now);
+            $this->recordCommand($bookingRequestId, $event, $key, array(
+                'notification_id' => $notificationId,
+                'prior_state' => $state,
+                'result_state' => 'queued',
+                'result_message' => $message,
+            ), $now);
             $this->repository->commit();
-            return array('state' => 'queued', 'message' => 'The payment link was queued again. Delivery is not confirmed until transport evidence exists.', 'notification_id' => $notificationId);
+            return array('state' => 'queued', 'message' => $message, 'notification_id' => $notificationId);
         } catch (\Throwable $error) {
             $this->repository->rollback();
             return $this->commandFailure($bookingRequestId, $event, $key, $error);
@@ -96,8 +110,16 @@ final class PostIntroNotificationAdministrationService {
                 }
                 $state = (string) $existing->state;
                 if (in_array($state, array('queued', 'sending', 'retryable'), true)) {
+                    $message = 'A reminder is already queued; no duplicate was created.';
+                    $now = gmdate('Y-m-d H:i:s');
+                    $this->recordCommand($bookingRequestId, $event, $key, array(
+                        'notification_id' => (int) $existing->id,
+                        'prior_state' => $state,
+                        'result_state' => 'already_queued',
+                        'result_message' => $message,
+                    ), $now);
                     $this->repository->commit();
-                    return array('state' => 'already_queued', 'message' => 'A reminder is already queued; no duplicate was created.', 'notification_id' => (int) $existing->id);
+                    return array('state' => 'already_queued', 'message' => $message, 'notification_id' => (int) $existing->id);
                 }
                 if (!in_array($state, array('failed', 'handed_off'), true)) {
                     throw new \InvalidArgumentException('The existing reminder policy does not permit a resend in this state');
@@ -116,9 +138,15 @@ final class PostIntroNotificationAdministrationService {
             }
             if (!$existing) throw new \RuntimeException('Reminder could not be queued');
             $notificationId = (int) $existing->id;
-            $this->recordCommand($bookingRequestId, $event, $key, array('notification_id' => $notificationId, 'prior_state' => $priorState, 'result_state' => 'queued'), $now);
+            $message = 'A reminder was queued. Delivery is not confirmed until transport evidence exists.';
+            $this->recordCommand($bookingRequestId, $event, $key, array(
+                'notification_id' => $notificationId,
+                'prior_state' => $priorState,
+                'result_state' => 'queued',
+                'result_message' => $message,
+            ), $now);
             $this->repository->commit();
-            return array('state' => 'queued', 'message' => 'A reminder was queued. Delivery is not confirmed until transport evidence exists.', 'notification_id' => $notificationId);
+            return array('state' => 'queued', 'message' => $message, 'notification_id' => $notificationId);
         } catch (\Throwable $error) {
             $this->repository->rollback();
             return $this->commandFailure($bookingRequestId, $event, $key, $error);
@@ -141,11 +169,21 @@ final class PostIntroNotificationAdministrationService {
         $detail = json_decode((string) ($row->safe_detail ?? ''), true);
         $detail = is_array($detail) ? $detail : array();
         $notificationId = (int) ($detail['notification_id'] ?? 0);
-        $state = (string) ($detail['result_state'] ?? 'queued');
-        if ($state !== 'queued') $state = 'queued';
+        $state = (string) ($detail['result_state'] ?? '');
+        if (!in_array($state, array('queued', 'already_queued'), true)) {
+            return array(
+                'state' => 'recorded',
+                'message' => 'This action was recorded before transactional replay tracking was available; check the notification state before sending again.',
+                'notification_id' => $notificationId,
+                'replayed' => true,
+                'legacy' => true,
+            );
+        }
+        $message = trim((string) ($detail['result_message'] ?? ''));
+        if ($message === '') $message = 'This action was already recorded; no duplicate notification was queued.';
         return array(
             'state' => $state,
-            'message' => 'This action was already recorded; no duplicate notification was queued.',
+            'message' => $message,
             'notification_id' => $notificationId,
             'replayed' => true,
         );
@@ -175,8 +213,9 @@ final class PostIntroNotificationAdministrationService {
             'occurred_at' => $now,
         ));
         if ($inserted === false) {
-            $duplicate = $this->commandRow($event, $key, false) !== null
-                || stripos((string) ($wpdb->last_error ?? ''), 'duplicate') !== false;
+            $lastError = (string) ($wpdb->last_error ?? '');
+            $duplicate = stripos($lastError, 'duplicate') !== false
+                || $this->commandRow($event, $key, false) !== null;
             if ($duplicate) throw new \RuntimeException('notification_action_duplicate_command');
             throw new \RuntimeException('Notification action audit could not be recorded');
         }
@@ -202,7 +241,7 @@ final class PostIntroNotificationAdministrationService {
         if (!in_array((string) $prep->state, array('prepared', 'checkout_pending', 'payment_received'), true)) throw new \InvalidArgumentException('The continuation is not in an open decision or payment period');
         if ($prep->student_action_at !== null) throw new \InvalidArgumentException('The Student already made a decision; do not send another payment prompt');
         if ((int) ($prep->offer_id ?? 0) > 0) {
-            $purchase = $this->repository->purchaseForOffer((int) $prep->offer_id);
+            $purchase = $this->repository->purchaseForOffer((int) $prep->offer_id, $lock);
             if ($purchase) throw new \InvalidArgumentException('Verified payment already exists; no payment prompt is permitted');
         }
         if ((string) $prep->state === 'expired') throw new \InvalidArgumentException('The continuation reservation has expired');

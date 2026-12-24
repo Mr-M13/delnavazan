@@ -66,7 +66,7 @@ need "$auto_merge" "'OAuth scope MariaDB regression'"
 need "$auto_merge" "'Booking stress runtime and fairness'"
 need "$auto_merge" "'RCA trusted guard'"
 need "$auto_merge" 'scheduled-regression.yml/runs?branch=main&status=completed'
-need "$auto_merge" '(.workflow_runs | type == "array") and ((.workflow_runs | length) == 0 or (.workflow_runs[0] | type == "object"))'
+need "$auto_merge" 'jq -e -s '\''length == 1 and (.[0] | type == "object") and (.[0].workflow_runs | type == "array") and ((.[0].workflow_runs | length) == 0 or (.[0].workflow_runs[0] | type == "object"))'\'''
 need "$auto_merge" 'Scheduled regression run list is malformed or missing workflow_runs array; fail closed.'
 need "$auto_merge" 'repos/$REPO/actions/runs/$RUN_ID'
 need "$auto_merge" '.path == ".github/workflows/pr-runtime-gate.yml"'
@@ -130,19 +130,20 @@ need "$verify" 'bash deployment/qa/rca-classifier.sh "$deployed_sha" "$SHA"'
 need "$verify" 'Last successfully deployed commit is not on the first-parent'
 need "$verify" 'Deployment history API unavailable; fail closed.'
 need "$verify" 'scheduled-regression.yml/runs?branch=main&status=completed'
-need "$verify" '(.workflow_runs | type == "array") and ((.workflow_runs | length) == 0 or (.workflow_runs[0] | type == "object"))'
+need "$verify" 'jq -e -s '\''length == 1 and (.[0] | type == "object") and (.[0].workflow_runs | type == "array") and ((.[0].workflow_runs | length) == 0 or (.[0].workflow_runs[0] | type == "object"))'\'''
 need "$verify" 'Scheduled regression run list is malformed or missing workflow_runs array; fail closed.'
 need "$verify" '.path == ".github/workflows/pr-runtime-gate.yml"'
 if grep -Fq 'rev-parse "$SHA^1"' "$verify" || grep -Fq 'rev-parse "$SHA^"' "$verify"; then fail 'auto-deploy must not classify only a single merge parent'; fi
 if grep -Fq 'tail -n1' "$verify"; then fail 'auto-deploy must require exactly one RCA= line'; fi
 if grep -Eq 'scheduled-regression\.yml/runs[^"`]*\|\| true' "$verify"; then fail 'auto-deploy must fail closed on scheduled regression API errors'; fi
-# Prove the shared shape guard rejects missing/null/non-array workflow_runs and accepts empty/object arrays.
-reg_shape_guard='(.workflow_runs | type == "array") and ((.workflow_runs | length) == 0 or (.workflow_runs[0] | type == "object"))'
-for bad in '{}' '{"workflow_runs":null}' '{"workflow_runs":{}}' '{"workflow_runs":"x"}' '{"workflow_runs":[null]}' '{"workflow_runs":["x"]}'; do
-  if jq -e "$reg_shape_guard" >/dev/null 2>&1 <<<"$bad"; then fail "scheduled regression guard accepted malformed response: $bad"; fi
+# Prove the shared shape guard requires exactly one top-level object, rejects malformed/multi-document
+# responses, and accepts a single object with an empty or object-entry workflow_runs array.
+reg_shape_guard='length == 1 and (.[0] | type == "object") and (.[0].workflow_runs | type == "array") and ((.[0].workflow_runs | length) == 0 or (.[0].workflow_runs[0] | type == "object"))'
+for bad in '' '{' '[]' '{}' '{"workflow_runs":null}' '{"workflow_runs":{}}' '{"workflow_runs":"x"}' '{"workflow_runs":[null]}' '{"workflow_runs":["x"]}' '{"workflow_runs":[]}{"workflow_runs":[]}' '{"workflow_runs":[{"path":".github/workflows/scheduled-regression.yml","head_branch":"main","conclusion":"success"}]}{"workflow_runs":[]}'; do
+  if jq -e -s "$reg_shape_guard" >/dev/null 2>&1 <<<"$bad"; then fail "scheduled regression guard accepted malformed response: $bad"; fi
 done
 for good in '{"workflow_runs":[]}' '{"workflow_runs":[{"path":".github/workflows/scheduled-regression.yml","head_branch":"main","conclusion":"success"}]}'; do
-  jq -e "$reg_shape_guard" >/dev/null 2>&1 <<<"$good" || fail "scheduled regression guard rejected valid response: $good"
+  jq -e -s "$reg_shape_guard" >/dev/null 2>&1 <<<"$good" || fail "scheduled regression guard rejected valid response: $good"
 done
 for forbidden in 'production-deploy.sh' 'PRODUCTION_SSH' 'scp ' 'ssh '; do
   if grep -Fq -- "$forbidden" "$verify" "$auto_deploy"; then fail "auto-deploy must not bypass canonical deploy workflow: $forbidden"; fi

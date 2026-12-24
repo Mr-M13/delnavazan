@@ -137,7 +137,7 @@ fi
 # Block while the latest completed scheduled regression on main is
 # not successful; API errors fail closed.
 reg_json="$(gh api "repos/$REPO/actions/workflows/scheduled-regression.yml/runs?branch=main&status=completed&per_page=1")" || { echo 'Scheduled regression API unavailable; fail closed.'; exit 1; }
-if ! jq -e '(.workflow_runs | type == "array") and ((.workflow_runs | length) == 0 or (.workflow_runs[0] | type == "object"))' >/dev/null <<<"$reg_json"; then
+if ! jq -e -s 'length == 1 and (.[0] | type == "object") and (.[0].workflow_runs | type == "array") and ((.[0].workflow_runs | length) == 0 or (.[0].workflow_runs[0] | type == "object"))' >/dev/null <<<"$reg_json"; then
   echo 'Scheduled regression run list is malformed or missing workflow_runs array; fail closed.'
   exit 1
 fi

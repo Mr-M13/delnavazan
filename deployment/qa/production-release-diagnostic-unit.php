@@ -27,6 +27,21 @@ namespace {
         'dzn_replacement_system_user_id' => 0,
         'dzn_reschedule_system_user_id' => 0,
         'dzn_reschedule_calendar_system_user_id' => 0,
+        'dzn_worker_health_dzn_google_meet_classroom_worker' => array(
+            'last_started_at' => 1790000000,
+            'last_heartbeat_at' => 1790000060,
+            'last_success_at' => 1790000080,
+            'last_failure_at' => 0,
+            'last_outcome' => 'success',
+            'last_failure_error_code' => '',
+            'consecutive_failures' => 0,
+            'active_runs' => array(),
+            'timed_out_runs' => array(),
+        ),
+        'dzn_worker_health_io_dzn_google_meet_classroom_worker_' . substr(hash('sha256', 'dzn_google_meet_classroom_worker'), 0, 8) => array(
+            'at' => 1790000000,
+            'code' => 'worker_health_write_failed',
+        ),
     );
     $GLOBALS['dzn_diag_cron'] = array(
         time() + 300 => array(
@@ -98,6 +113,32 @@ namespace {
             return null;
         }
         public function get_results(string $sql, mixed $mode = null): array {
+            if (str_contains($sql, 'meet_classroom_events') && str_contains($sql, 'GROUP BY operation')) {
+                return array(
+                    array(
+                        'operation' => 'update', 'result_state' => 'reminders_failed',
+                        'reason_code' => 'HTTP 403 permission_denied · secret-provider-text',
+                        'total' => 2, 'latest_at' => '2026-11-05 01:20:00',
+                    ),
+                    array(
+                        'operation' => 'update', 'result_state' => 'recording_disabled',
+                        'reason_code' => 'recording_provider_not_consent_enforced',
+                        'total' => 3, 'latest_at' => '2026-11-05 01:10:00',
+                    ),
+                );
+            }
+            if (str_contains($sql, 'meet_classroom_references r') && str_contains($sql, 'GROUP BY mc.classroom_state')) {
+                return array(
+                    array(
+                        'classroom_state' => 'ready', 'cohost_state' => 'verified', 'cohost_due' => 1,
+                        'subject_kind' => 'lesson', 'reference_active' => 1, 'recording_state' => 'configured', 'total' => 4,
+                    ),
+                    array(
+                        'classroom_state' => 'failed', 'cohost_state' => 'blocked', 'cohost_due' => 0,
+                        'subject_kind' => 'booking', 'reference_active' => 0, 'recording_state' => 'mystery', 'total' => 1,
+                    ),
+                );
+            }
             if (str_contains($sql, 'lessons l') && str_contains($sql, 'meet_classrooms')) {
                 return array(
                     array(
@@ -187,6 +228,24 @@ namespace {
     $assert(($oauth['credential_state'] ?? '') === 'active', 'Organizer credential state is wrong.');
     $assert(($oauth['credential_expiration'] ?? '') === 'valid', 'Organizer credential expiration is wrong.');
 
+    $health = $worker['health'] ?? array();
+    $assert(($health['last_outcome'] ?? '') === 'success', 'Worker health last outcome is wrong.');
+    $assert(($health['last_heartbeat_at'] ?? '') === gmdate('Y-m-d H:i:s', 1790000060), 'Worker health heartbeat missing.');
+    $assert(($health['last_failure_error_code'] ?? 'x') === '', 'Worker health must keep an empty failure code empty.');
+    $assert(($health['internal_failure_code'] ?? '') === 'worker_health_write_failed', 'Worker health must read the suffixed internal failure option.');
+
+    $recording = $meet['recording_configuration'] ?? array();
+    $breakdown = $recording['upcoming_breakdown'] ?? array();
+    $assert(count($breakdown) === 2, 'Recording breakdown rows are missing.');
+    $assert(($breakdown[0]['cohost_due'] ?? false) === true && ($breakdown[0]['reference_active'] ?? false) === true, 'Recording breakdown booleans are wrong.');
+    $assert(($breakdown[1]['cohost_due'] ?? true) === false && ($breakdown[1]['reference_active'] ?? true) === false, 'Recording breakdown false booleans are wrong.');
+    $assert(($breakdown[1]['recording_state'] ?? '') === 'other', 'Recording breakdown state must use the safe other bucket.');
+    $events = $recording['recent_events'] ?? array();
+    $assert(count($events) === 2, 'Recording recent events are missing.');
+    $assert(($events[0]['reason_code'] ?? '') === 'other', 'Free-text reason_code must be normalised to other.');
+    $assert(($events[1]['reason_code'] ?? '') === 'recording_provider_not_consent_enforced', 'Machine reason_code must be preserved.');
+    $assert(strpos($meetJson = (string) json_encode($meet, JSON_UNESCAPED_SLASHES), 'secret-provider-text') === false, 'Recent events must not leak free-text provider detail.');
+
     $lesson22 = $meet['lessons'][22] ?? array();
     $assert(($lesson22['found'] ?? false) === true, 'Lesson 22 row is missing.');
     $assert(($lesson22['classroom_exists'] ?? false) === true, 'Lesson 22 central classroom is missing.');
@@ -213,7 +272,7 @@ namespace {
     $assert(($booking['attempt_count'] ?? 0) === 6 && array_key_exists('next_attempt_at', $booking) && $booking['next_attempt_at'] === null, 'Booking #9 retry state is wrong.');
 
     $meetJson = json_encode($meet, JSON_UNESCAPED_SLASHES);
-    foreach (array('@', 'ciphertext', 'access_token', 'refresh_token', 'client_secret', 'client_id', 'organizer_email', 'teacher_email', 'student_email', 'teacher_email_digest', 'student_email_digest', 'event_digest', 'meet_uri_digest', 'conference_digest', 'space_name', 'calendar_id', 'provider_payload', 'meeting_code') as $forbidden) {
+    foreach (array('@', 'ciphertext', 'access_token', 'refresh_token', 'client_secret', 'client_id', 'organizer_email', 'teacher_email', 'student_email', 'teacher_email_digest', 'student_email_digest', 'event_digest', 'meet_uri_digest', 'conference_digest', 'space_name', 'calendar_id', 'provider_payload', 'meeting_code', 'secret-provider-text') as $forbidden) {
         $assert(strpos($meetJson, $forbidden) === false, 'Meet diagnostic leaked a sensitive field or raw address: ' . $forbidden);
     }
 

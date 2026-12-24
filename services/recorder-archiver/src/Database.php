@@ -27,10 +27,16 @@ final class Database {
                 }
             }
             $this->pdo = new PDO($dsn, null, null, $options);
-            $this->pdo->exec('PRAGMA journal_mode=WAL');
+            $this->pdo->exec('PRAGMA busy_timeout=10000');
+            for ($attempt = 0; $attempt < 50; $attempt++) {
+                try { $this->pdo->exec('PRAGMA journal_mode=WAL'); break; }
+                catch (PDOException $error) {
+                    if (!str_contains($error->getMessage(), 'locked') || $attempt === 49) throw $error;
+                    usleep(100000);
+                }
+            }
             $this->pdo->exec('PRAGMA synchronous=FULL');
             $this->pdo->exec('PRAGMA foreign_keys=ON');
-            $this->pdo->exec('PRAGMA busy_timeout=10000');
         } else {
             $this->pdo = new PDO($dsn, (string) $config->get('database_user'), (string) $config->get('database_password'), $options);
             $this->pdo->exec("SET TIME ZONE 'UTC'");
@@ -45,12 +51,29 @@ final class Database {
             $this->pdo->exec($statement);
         }
         if ($this->sqlite) {
-            $columns = $this->pdo->query('PRAGMA table_info(recording_jobs)')->fetchAll(PDO::FETCH_ASSOC);
-            $hasHoldVersion = false;
-            foreach ($columns as $column) if ((string) ($column['name'] ?? '') === 'legal_hold_version') $hasHoldVersion = true;
-            if (!$hasHoldVersion) $this->pdo->exec('ALTER TABLE recording_jobs ADD COLUMN legal_hold_version INTEGER NOT NULL DEFAULT 0');
+            $this->pdo->exec('BEGIN IMMEDIATE');
+            try {
+                $columns = $this->pdo->query('PRAGMA table_info(recording_jobs)')->fetchAll(PDO::FETCH_ASSOC);
+                $hasHoldVersion = false;
+                foreach ($columns as $column) if ((string) ($column['name'] ?? '') === 'legal_hold_version') $hasHoldVersion = true;
+                if (!$hasHoldVersion) $this->pdo->exec('ALTER TABLE recording_jobs ADD COLUMN legal_hold_version INTEGER NOT NULL DEFAULT 0');
+                $this->pdo->exec('COMMIT');
+            } catch (\Throwable $error) {
+                try { $this->pdo->exec('ROLLBACK'); } catch (\Throwable) {}
+                $columns = $this->pdo->query('PRAGMA table_info(recording_jobs)')->fetchAll(PDO::FETCH_ASSOC);
+                foreach ($columns as $column) if ((string) ($column['name'] ?? '') === 'legal_hold_version') return;
+                throw $error;
+            }
         } else {
-            $this->pdo->exec('ALTER TABLE recording_jobs ADD COLUMN IF NOT EXISTS legal_hold_version BIGINT NOT NULL DEFAULT 0');
+            $this->pdo->exec('BEGIN');
+            try {
+                $this->pdo->query("SELECT pg_advisory_xact_lock(hashtext('dzn_recorder_schema'))")->fetchAll();
+                $this->pdo->exec('ALTER TABLE recording_jobs ADD COLUMN IF NOT EXISTS legal_hold_version BIGINT NOT NULL DEFAULT 0');
+                $this->pdo->exec('COMMIT');
+            } catch (\Throwable $error) {
+                try { $this->pdo->exec('ROLLBACK'); } catch (\Throwable) {}
+                throw $error;
+            }
         }
     }
 

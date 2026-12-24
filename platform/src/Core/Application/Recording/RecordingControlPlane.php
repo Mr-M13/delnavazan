@@ -522,7 +522,7 @@ final class RecordingControlPlane {
                     if(($deletionOutcome['result']['applied']??false)!==true&&($deletionOutcome['result']['idempotent']??false)!==true)throw new \RuntimeException('recording_archive_confirmation_failed');
                     return array('result'=>array('accepted'=>true,'applied'=>false,'idempotent'=>true,'reason'=>'duplicate_replay','state'=>(string)$deletionOutcome['result']['state']),'throw'=>null);
                 }
-                if(in_array($state,array(RecordingLifecycle::VPS_DELETION_PENDING,RecordingLifecycle::ARCHIVED_VPS_DELETED),true)){
+                if(in_array($state,array(RecordingLifecycle::VPS_DELETION_PENDING,RecordingLifecycle::ARCHIVED_VPS_DELETED,RecordingLifecycle::DELETION_REQUIRED,RecordingLifecycle::QUARANTINED,RecordingLifecycle::FAILED),true)){
                     $this->storeArchiveConfirmation($locked,$confirmation,$storedConfirmationTime,$sourceBytes,$destinationBytes,$sourceSha,$destinationSha,$now);
                     return array('result'=>array('accepted'=>true,'applied'=>false,'idempotent'=>true,'reason'=>'duplicate_replay','state'=>$state),'throw'=>null);
                 }
@@ -539,7 +539,7 @@ final class RecordingControlPlane {
             if(($archiveResult['applied']??false)!==true){
                 if(($archiveResult['idempotent']??false)===true)return array('result'=>$archiveResult,'throw'=>null);
                 // Deferred archive confirmation: keep out-of-order evidence but no receipt/deletion side effects, and force recorder retry.
-                return array('result'=>array(),'throw'=>new \RuntimeException('recording_transition_refused:archive_not_ready'));
+                return array('result'=>array(),'throw'=>new \RuntimeException('recording_transition_deferred:out_of_order'));
             }
             $this->storeArchiveConfirmation($locked,$confirmation,$storedConfirmationTime,$sourceBytes,$destinationBytes,$sourceSha,$destinationSha,$now);
             $fresh=$this->lockRecording((int)$locked->id);
@@ -556,7 +556,7 @@ final class RecordingControlPlane {
     private function archiveMismatch(int $recordingId,array $payload,string $idempotency,string $digest,string $source,string $reason):array{
         $result=$this->applyTransition($recordingId,$payload,'archive_mismatch','archive_mismatch',RecordingLifecycle::ARCHIVE_VERIFICATION,$idempotency,$digest,$source,array('reason'=>$reason),0,$reason);
         if(($result['applied']??false)===true||($result['idempotent']??false)===true)return $result;
-        throw new \RuntimeException('recording_transition_refused:archive_not_ready');
+        throw new \RuntimeException('recording_transition_deferred:out_of_order');
     }
 
     private function archiveReceiptMatches(object $receipt,array $confirmation,string $storedConfirmationTime,int $sourceBytes,int $destinationBytes,string $sourceSha,string $destinationSha):bool{
@@ -592,12 +592,20 @@ final class RecordingControlPlane {
     }
 
     private function enqueueSourceDeletionCommand(object $recording,array $confirmation,int $sourceBytes,string $sourceSha,int $version,int $now):array{
-        return $this->enqueueCommandInternal((int)$recording->id,(int)$recording->content_version,'source_deletion',$this->commandKey('source-deletion|'.(int)$recording->id.'|'.(int)$recording->content_version.'|'.$version),array(
+        global $wpdb;$p=$wpdb->prefix.'dzn_';
+        $payload=array(
             'recording_uid'=>(string)$recording->uid,'content_version'=>(int)$recording->content_version,
             'expected_source_bytes'=>$sourceBytes,'expected_source_sha256'=>$sourceSha,
             'archive_object_key'=>(string)$confirmation['destination_object_key'],
             'archive_node_identity'=>(string)$confirmation['archive_node_identity'],
-        ),RecordingLifecycle::ARCHIVED,0,$now);
+        );
+        $payloadDigest=RecordingSignature::payloadDigest($payload);
+        $legacyKey=$this->commandKey('source-deletion|'.(int)$recording->id.'|'.(int)$recording->content_version);
+        $legacy=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}recording_commands WHERE idempotency_key=%s LIMIT 1",$legacyKey));
+        if($legacy&&hash_equals((string)$legacy->payload_digest,$payloadDigest)&&in_array((string)$legacy->state,array('pending','leased'),true)){
+            return array('command_id'=>(int)$legacy->id,'idempotent'=>true);
+        }
+        return $this->enqueueCommandInternal((int)$recording->id,(int)$recording->content_version,'source_deletion',$this->commandKey('source-deletion|'.(int)$recording->id.'|'.(int)$recording->content_version.'|'.$version),$payload,RecordingLifecycle::ARCHIVED,0,$now);
     }
 
     private function confirmSourceDeletion(object $recording,array $payload,string $idempotency,string $digest,string $source):array{
@@ -612,11 +620,13 @@ final class RecordingControlPlane {
     }
 
     private function applyTransition(int $recordingId,array $payload,string $eventType,string $event,string $expectedState,string $idempotency,string $digest,string $source,array $evidence,int $actor,string $reason,bool $force=false,array $extraUpdates=array()):array{
-        return $this->transactional(function() use ($recordingId,$eventType,$event,$expectedState,$idempotency,$digest,$source,$evidence,$actor,$reason,$force,$extraUpdates):array{
+        $result=$this->transactional(function() use ($recordingId,$eventType,$event,$expectedState,$idempotency,$digest,$source,$evidence,$actor,$reason,$force,$extraUpdates):array{
             $recording=$this->lockRecording($recordingId);
             $outcome=$this->applyTransitionLocked($recording,$eventType,$event,$expectedState,$idempotency,$digest,$source,$evidence,$actor,$reason,$force,$extraUpdates);
             return array('result'=>$outcome['result'],'throw'=>$outcome['error']);
         });
+        if(($result['reason']??'')==='out_of_order')throw new \RuntimeException('recording_transition_deferred:out_of_order');
+        return $result;
     }
 
     private function applyTransitionLocked(object $recording,string $eventType,string $event,string $expectedState,string $idempotency,string $digest,string $source,array $evidence,int $actor,string $reason,bool $force=false,array $extraUpdates=array()):array{

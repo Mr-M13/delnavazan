@@ -40,15 +40,25 @@ final class TestWordPressClient extends WordPressClient {
     public bool $deletionAuthorised = true;
     public string $deletionReason = 'authorised';
     public ?string $failNextCallbackEvent = null;
+    public bool $enforceArchiveOrder = false;
+    public array $seenCallbackEvents = [];
     public function configured(): bool { return $this->online; }
     public function pull(int $limit): array { return $this->commands; }
     public function callback(array $payload): void {
         if (!$this->online) throw new RuntimeException('wordpress_offline');
-        if ($this->failNextCallbackEvent !== null && ($payload['event'] ?? '') === $this->failNextCallbackEvent) {
+        $event = (string) ($payload['event'] ?? '');
+        if ($this->failNextCallbackEvent !== null && $event === $this->failNextCallbackEvent) {
             $this->failNextCallbackEvent = null;
-            throw new RuntimeException('recording_transition_refused:archive_not_ready');
+            throw new RuntimeException('wordpress_callback_transport_failed');
+        }
+        if ($this->enforceArchiveOrder) {
+            $requires = ['transfer_verified' => ['transfer_started'], 'archive_confirmed' => ['transfer_verified'], 'source_deleted' => ['archive_confirmed']];
+            foreach ($requires[$event] ?? [] as $required) {
+                if (!in_array($required, $this->seenCallbackEvents, true)) throw new RuntimeException('recording_transition_deferred:out_of_order');
+            }
         }
         $this->callbacks[] = $payload;
+        if ($event !== '') $this->seenCallbackEvents[] = $event;
     }
     public function health(array $payload): void { if (!$this->online) throw new RuntimeException('wordpress_offline'); $this->health[] = $payload; }
     public function deletionAuthorisation(string $recordingUid, int $contentVersion, string $destinationSha256): array { return ['authorised' => $this->deletionAuthorised, 'reason' => $this->deletionReason, 'recording_uid' => $recordingUid, 'content_version' => $contentVersion, 'destination_sha256' => $destinationSha256, 'legal_hold_state' => $this->deletionAuthorised ? 'none' : 'active']; }

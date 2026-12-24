@@ -46,7 +46,7 @@ final class Worker {
     }
 
     public function runOnce(bool $pull = true, bool $skipDeletions = false): array {
-        $this->stats = ['pulled' => 0, 'leases_recovered' => $this->repository->recoverExpiredLeases(), 'inbox_completed' => 0, 'inbox_failed' => 0, 'reconciled' => 0, 'transfers' => 0, 'transfer_failures' => 0, 'deletions' => 0, 'deletions_paused' => 0, 'deletion_failures' => 0, 'outbox_sent' => 0, 'outbox_failed' => 0];
+        $this->stats = ['pulled' => 0, 'leases_recovered' => $this->repository->recoverExpiredLeases(), 'inbox_completed' => 0, 'inbox_failed' => 0, 'reconciled' => 0, 'transfers' => 0, 'transfer_failures' => 0, 'deletions' => 0, 'deletions_paused' => 0, 'deletions_parked' => 0, 'deletion_lease_lost' => 0, 'deletion_failures' => 0, 'outbox_sent' => 0, 'outbox_failed' => 0];
         if ($pull && $this->wordpress->configured()) {
             try { $this->stats['pulled'] = $this->pullCommands(); } catch (\Throwable $error) { $this->stats['pull_failed'] = Support::safeReason($error->getMessage()); }
         }
@@ -158,11 +158,16 @@ final class Worker {
         $desired = (string) $payload['legal_hold_state'] === 'active' ? 'active' : 'none';
         $incoming = (int) ($payload['recording_version'] ?? 0);
         $currentVersion = (int) ($job['legal_hold_version'] ?? 0);
-        if ($incoming > 0 && $incoming < $currentVersion) return null;
-        if ($incoming > 0 && $incoming === $currentVersion && (string) $job['legal_hold_state'] !== $desired) {
-            throw new \RuntimeException('recording_job_version_conflict');
+        if ($incoming > 0) {
+            if ($incoming < $currentVersion) return null;
+            if ($incoming === $currentVersion && (string) $job['legal_hold_state'] !== $desired) {
+                throw new \RuntimeException('recording_job_version_conflict');
+            }
+        } elseif ($currentVersion > 0) {
+            // Mixed-version rollout: an unversioned legacy command must not overwrite versioned hold state.
+            return null;
         }
-        if ((string) $job['legal_hold_state'] === $desired && ($incoming === 0 || $incoming === $currentVersion)) return $job;
+        if ($incoming === 0 && (string) $job['legal_hold_state'] === $desired) return $job;
         $fields = ['legal_hold_state' => $desired];
         if ($incoming > 0) $fields['legal_hold_version'] = $incoming;
         if (!$this->repository->jobUpdate((string) $job['recording_uid'], (int) $job['version'], $fields)) {
@@ -321,15 +326,22 @@ final class Worker {
     }
 
     private function processDeletions(): void {
+        $this->stats['deletions_parked'] = $this->repository->parkHeldDeletions();
         foreach ($this->repository->deletionClaim(10) as $deletion) {
             $tokenDigest = Support::digest((string) $deletion['_lease_token']);
             $recordingUid = (string) $deletion['recording_uid'];
             $contentVersion = (int) $deletion['content_version'];
             $heldJob = $this->repository->job($recordingUid);
             if ($heldJob && (string) $heldJob['legal_hold_state'] === 'active') {
-                $this->repository->deletionPause((int) $deletion['id'], (int) $deletion['version'], $tokenDigest);
-                $this->stats['deletions_paused']++;
-                continue;
+                if ($this->repository->deletionPause((int) $deletion['id'], (int) $deletion['version'], $tokenDigest)) {
+                    $this->stats['deletions_paused']++;
+                    continue;
+                }
+                $heldJob = $this->repository->job($recordingUid);
+                if ($heldJob && (string) $heldJob['legal_hold_state'] === 'active') {
+                    $this->stats['deletion_lease_lost']++;
+                    continue;
+                }
             }
             try {
                 $job = $this->repository->job($recordingUid);
@@ -360,14 +372,14 @@ final class Worker {
                         $archiveDeleted = true;
                     }
                     $receipt = 'source_missing=1;size=' . (int) $asset['bytes'] . ';sha256=' . $asset['sha256'] . ';archive_deleted=' . ($archiveDeleted ? '1' : '0') . ';deleted_at=' . $this->dbNow();
-                    $deletionFields = ['state' => 'completed', 'deletion_receipt' => $receipt];
-                    if (!$this->repository->deletionUpdate((int) $deletion['id'], (int) $deletion['version'], $deletionFields)) {
-                        $freshDeletion = $this->repository->deletion($recordingUid, $contentVersion);
-                        if ($freshDeletion) $this->repository->deletionUpdate((int) $freshDeletion['id'], (int) $freshDeletion['version'], $deletionFields);
+                    if (!$this->repository->deletionLeaseUpdate((int) $deletion['id'], (int) $deletion['version'], $tokenDigest, ['state' => 'completed', 'deletion_receipt' => $receipt])) {
+                        $this->stats['deletion_lease_lost']++;
+                        continue;
                     }
                     $this->repository->jobUpdate($recordingUid, (int) $job['version'], ['state' => 'archived_vps_deleted']);
                     $this->repository->assetUpsert(['recording_uid' => $recordingUid, 'content_version' => $contentVersion, 'path_relative' => $relative, 'state' => 'deleted', 'bytes' => (int) $asset['bytes'], 'sha256' => (string) $asset['sha256'], 'duration_ms' => $asset['duration_ms'], 'width' => $asset['width'], 'height' => $asset['height'], 'video_codec' => $asset['video_codec'], 'audio_codec' => $asset['audio_codec'], 'video_streams' => $asset['video_streams'], 'audio_streams' => $asset['audio_streams'], 'sync_offset_ms' => $asset['sync_offset_ms'], 'verified_at' => $asset['verified_at']]);
-                    $this->outboxEnqueue('source_deleted', $recordingUid, $contentVersion, $this->callbackPayload('source_deleted', $job, ['deleted_source_bytes' => (int) $asset['bytes'], 'deleted_source_sha256' => (string) $asset['sha256'], 'deletion_receipt' => $receipt, 'archive_deleted' => $archiveDeleted]), $this->eventKey('source_deleted|' . $recordingUid . '|' . $contentVersion));
+                    $sourceDeletedKey = $this->eventKey('source_deleted|' . $recordingUid . '|' . $contentVersion . '|' . ($archiveDeleted ? 'archive' : 'source'));
+                    $this->outboxEnqueue('source_deleted', $recordingUid, $contentVersion, $this->callbackPayload('source_deleted', $job, ['idempotency_key' => $sourceDeletedKey, 'deleted_source_bytes' => (int) $asset['bytes'], 'deleted_source_sha256' => (string) $asset['sha256'], 'deletion_receipt' => $receipt, 'archive_deleted' => $archiveDeleted]), $sourceDeletedKey);
                     $this->stats['deletions']++;
                     continue;
                 }
@@ -400,26 +412,32 @@ final class Worker {
                     $archiveDeleted = true;
                 }
                 $receipt = 'dev=' . $before['dev'] . ';ino=' . $before['ino'] . ';size=' . $before['size'] . ';sha256=' . $asset['sha256'] . ';archive_deleted=' . ($archiveDeleted ? '1' : '0') . ';deleted_at=' . $this->dbNow();
-                $deletionFields = ['state' => 'completed', 'deletion_receipt' => $receipt, 'source_device' => (string) $before['dev'], 'source_inode' => (string) $before['ino']];
-                if (!$this->repository->deletionUpdate((int) $deletion['id'], (int) $deletion['version'], $deletionFields)) {
-                    $freshDeletion = $this->repository->deletion($recordingUid, $contentVersion);
-                    if ($freshDeletion) $this->repository->deletionUpdate((int) $freshDeletion['id'], (int) $freshDeletion['version'], $deletionFields);
+                if (!$this->repository->deletionLeaseUpdate((int) $deletion['id'], (int) $deletion['version'], $tokenDigest, ['state' => 'completed', 'deletion_receipt' => $receipt, 'source_device' => (string) $before['dev'], 'source_inode' => (string) $before['ino']])) {
+                    $this->stats['deletion_lease_lost']++;
+                    continue;
                 }
                 $this->repository->jobUpdate($recordingUid, (int) $job['version'], ['state' => 'archived_vps_deleted']);
                 $this->repository->assetUpsert(['recording_uid' => $recordingUid, 'content_version' => $contentVersion, 'path_relative' => $relative, 'state' => 'deleted', 'bytes' => (int) $asset['bytes'], 'sha256' => (string) $asset['sha256'], 'duration_ms' => $asset['duration_ms'], 'width' => $asset['width'], 'height' => $asset['height'], 'video_codec' => $asset['video_codec'], 'audio_codec' => $asset['audio_codec'], 'video_streams' => $asset['video_streams'], 'audio_streams' => $asset['audio_streams'], 'sync_offset_ms' => $asset['sync_offset_ms'], 'verified_at' => $asset['verified_at']]);
-                $this->outboxEnqueue('source_deleted', $recordingUid, $contentVersion, $this->callbackPayload('source_deleted', $job, ['deleted_source_bytes' => (int) $asset['bytes'], 'deleted_source_sha256' => (string) $asset['sha256'], 'deletion_receipt' => $receipt, 'archive_deleted' => $archiveDeleted]), $this->eventKey('source_deleted|' . $recordingUid . '|' . $contentVersion));
+                $sourceDeletedKey = $this->eventKey('source_deleted|' . $recordingUid . '|' . $contentVersion . '|' . ($archiveDeleted ? 'archive' : 'source'));
+                $this->outboxEnqueue('source_deleted', $recordingUid, $contentVersion, $this->callbackPayload('source_deleted', $job, ['idempotency_key' => $sourceDeletedKey, 'deleted_source_bytes' => (int) $asset['bytes'], 'deleted_source_sha256' => (string) $asset['sha256'], 'deletion_receipt' => $receipt, 'archive_deleted' => $archiveDeleted]), $sourceDeletedKey);
                 $this->stats['deletions']++;
             } catch (\Throwable $error) {
                 if (str_contains($error->getMessage(), 'legal_hold_active')) {
-                    $this->repository->deletionPause((int) $deletion['id'], (int) $deletion['version'], $tokenDigest);
-                    $this->stats['deletions_paused']++;
+                    if ($this->repository->deletionPause((int) $deletion['id'], (int) $deletion['version'], $tokenDigest, false)) {
+                        $this->stats['deletions_paused']++;
+                    } else {
+                        $this->stats['deletion_lease_lost']++;
+                    }
                     continue;
                 }
-                $this->stats['deletion_failures']++;
                 $attempts = (int) $deletion['attempts'];
                 $state = $attempts >= (int) $deletion['max_attempts'] ? 'failed' : 'pending';
                 $delay = min(3600, 15 * (2 ** max(0, $attempts - 1)));
-                $this->repository->deletionUpdate((int) $deletion['id'], (int) $deletion['version'], ['state' => $state, 'available_at' => gmdate('Y-m-d H:i:s', $this->clock->now() + $delay), 'last_error' => Support::safeReason($error->getMessage()), 'lease_token_digest' => null, 'lease_expires_at' => null]);
+                if (!$this->repository->deletionLeaseUpdate((int) $deletion['id'], (int) $deletion['version'], $tokenDigest, ['state' => $state, 'available_at' => gmdate('Y-m-d H:i:s', $this->clock->now() + $delay), 'last_error' => Support::safeReason($error->getMessage())])) {
+                    $this->stats['deletion_lease_lost']++;
+                    continue;
+                }
+                $this->stats['deletion_failures']++;
                 $job = $this->repository->job($recordingUid);
                 if ($job) { $failedKey = $this->eventKey('deletion_failed|' . $recordingUid . '|' . $contentVersion . '|' . $attempts); $this->outboxEnqueue('deletion_failed', $recordingUid, $contentVersion, $this->callbackPayload('deletion_failed', $job, ['idempotency_key' => $failedKey, 'failure_class' => Support::safeReason($error->getMessage()), 'attempt' => $attempts]), $failedKey); }
             }
@@ -461,8 +479,13 @@ final class Worker {
         if ((string) $job['provider_egress_id'] !== '' && in_array((string) $job['state'], ['recording_requested', 'recording_active'], true)) {
             $this->egress->stop((string) $job['provider_egress_id']);
         }
-        $this->repository->jobUpdate((string) $job['recording_uid'], (int) $job['version'], ['state' => 'deletion_required']);
-        $this->repository->deletionCreate((string) $job['recording_uid'], (int) $job['content_version'], false);
+        if ((string) $job['state'] !== 'deletion_required') {
+            if (!$this->repository->jobUpdate((string) $job['recording_uid'], (int) $job['version'], ['state' => 'deletion_required'])) {
+                throw new \RuntimeException('recording_job_version_conflict');
+            }
+            $job = $this->repository->job((string) $job['recording_uid']) ?: $job;
+        }
+        $this->repository->deletionCreate((string) $job['recording_uid'], (int) $job['content_version'], (bool) ($payload['delete_archive'] ?? false), false);
     }
 
     private function sendOutbox(): void {

@@ -292,6 +292,21 @@ application-code change.
   verification evidence lives in
   `docs/engineering/DUAL-MODEL-REVIEW-VERIFICATION-20261217.md`. Changes to these files are
   governance changes under §1.1.
+- **Temporary reviewer substitution (Administrator authorisation 2026-12-24):** while the primary
+  GPT-6.2 Sol reviewer is unavailable because of its weekly usage limit, the Academy Administrator
+  authorised a separate fresh OpenCode session running the strongest available DeepSeek reasoning
+  model (`deepseek/deepseek-v4-pro#max`) as the temporary independent reviewer. Project agent
+  `deepseek-reviewer` (`.opencode/agents/deepseek-reviewer.md`, `mode: all`) implements the same deny-by-default
+  read-only permissions, preflight/evidence requirements, review dimensions and response format as
+  `reviewer`; root `opencode.jsonc` approves delegation to it. Temporary verdicts must be recorded
+  explicitly as **DeepSeek independent-session review (temporary substitution)**, never as GPT-6.2
+  Sol approvals, and this authorisation does not waive findings, testing requirements, production
+  safeguards or programme acceptance criteria. The primary `reviewer` configuration and GPT-6.2
+  model remain unchanged and are primary again as soon as access returns; at that point conduct a
+  consolidated cross-model review of high-risk changes and material decisions made during the
+  temporary substitution, reusing existing evidence and resolving any substantive discrepancies.
+  The authoritative authorisation, scope and return procedure is
+  `docs/engineering/orp/22-TEMPORARY-DEEPSEEK-REVIEWER-AUTHORISATION.md`.
 - **Enforced reviewer restrictions:** the reviewer's OpenCode permission array denies all actions by
   default, then allows only native `read`/`glob` with no shell commands at all. Native `read` is
   narrowed to explicit project surface files/directories (`AGENTS.md`, `README.md`,

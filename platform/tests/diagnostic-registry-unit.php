@@ -66,6 +66,19 @@ $GLOBALS['dzn_caps'] = array('dzn_manage_students');
 try { $registry->category('security'); throw new RuntimeException('An unrelated capability must not read diagnostics'); }
 catch (RuntimeException $error) { $fail($error->getMessage() === 'diagnostics_forbidden', 'Diagnostics must default-deny unrelated capabilities'); }
 
+/* A cached summary must never retain checks after the user loses their per-check capability. */
+$GLOBALS['dzn_caps'] = array('dzn_view_diagnostics', 'dzn_view_booking_requests');
+$withBooking = $registry->summary(true);
+$fail(($withBooking['categories']['booking']['summary']['total'] ?? 0) === 5, 'Booking-permitted summary must include its five booking checks');
+$bookingTotalWithPermission = (int) $withBooking['total'];
+$GLOBALS['dzn_caps'] = array('dzn_view_diagnostics');
+$withoutBooking = $registry->summary(false);
+$fail(($withoutBooking['categories']['booking']['summary']['total'] ?? -1) === 0, 'A cached summary must not keep booking checks after dzn_view_booking_requests is removed');
+$fail((int) $withoutBooking['total'] < $bookingTotalWithPermission, 'Permission loss must recompute the cached summary totals');
+$GLOBALS['dzn_caps'] = array('dzn_view_diagnostics', 'dzn_view_booking_requests');
+$restored = $registry->summary(false);
+$fail(($restored['categories']['booking']['summary']['total'] ?? 0) === 5 && (int) $restored['total'] === $bookingTotalWithPermission, 'Restoring the capability must select the matching permission-scoped cache entry');
+
 /* Redaction and safety of the registry source. */
 $source = (string) file_get_contents(dirname(__DIR__) . '/src/Core/Application/Diagnostics/DiagnosticRegistry.php');
 foreach (array('SELECT *', 'message_body', 'access_token', 'phone_number', 'recipient_contact') as $forbidden) {

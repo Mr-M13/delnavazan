@@ -257,7 +257,10 @@ The full operating model is in `docs/engineering/RCA-RAPID-CHANGE-ARCHITECTURE.m
   auto-merge job waits for its exact post-merge gate run and then invokes the same shared
   dispatcher under a global non-cancelling auto-merge concurrency group. Also
   `.github/workflows/scheduled-regression.yml` (weekly Monday 03:00 UTC full RCA-3 regression with
-  durable report artifact and maintainer failure issue; blocks fast-track while unresolved). A
+  durable report artifact and maintainer failure issue; blocks fast-track while unresolved). Both
+  `rca-auto-merge.yml` and `rca-auto-deploy-verify.sh` require the scheduled-regression API response
+  `.workflow_runs` to be an array (and its first entry an object when present), failing closed on
+  missing, null, malformed or non-array metadata before evaluating regression health. A
   workflow_dispatch `base_sha` is accepted only on `refs/heads/main` and only for a prior
   first-parent main commit; any other dispatch fails closed as RCA-3.
 - **Deployment reliability:** production deploys use the host lock, database-compatibility

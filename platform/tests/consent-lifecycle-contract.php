@@ -69,6 +69,10 @@ $need(str_contains($withdrawal, 'queueJob'), 'Withdrawal must create durable dow
 $need(str_contains($withdrawal, 'dataset_exclusion') && str_contains($withdrawal, 'recording_disposition'), 'Withdrawal must cover dataset and recording dispositions');
 $need(str_contains($worker, 'FOR UPDATE'), 'Worker claim must be serialised');
 $need(str_contains($worker, 'max_attempts') && str_contains($worker, 'lease_token_digest'), 'Worker must have bounded retries and a lease');
+$need(str_contains($worker, "state='running' AND lease_expires_at IS NOT NULL AND lease_expires_at<=%s"), 'Worker must reclaim expired running leases');
+$need(str_contains($worker, "'lease_expired_attempts_exhausted'"), 'Worker must close exhausted expired leases as failed');
+$need(str_contains($worker, "'state'=>'running','lease_token_digest'=>hash('sha256',\$leaseToken)"), 'Worker completion and failure updates must be fenced by the claimed lease token');
+$need(str_contains($worker, "'lease_lost'") && str_contains($worker, "'consent_processing_job_persistence_failed'") && str_contains($worker, 'function begin():void') && str_contains($worker, 'function commit():void'), 'Worker must record lease-lost outcomes, check transaction begin/commit and fail closed on event persistence failure');
 $need(str_contains($worker, 'no_capture_assets'), 'Worker must report truthful recording disposition when no asset exists');
 
 /* Administration. */

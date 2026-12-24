@@ -28,18 +28,20 @@ final class ConsentLifecycleWorker {
     }
 
     public function run(int $limit=20):array{
-        $out=array('processed'=>0,'completed'=>0,'failed'=>0,'retried'=>0);
+        $out=array('processed'=>0,'completed'=>0,'failed'=>0,'retried'=>0,'lease_lost'=>0);
         for($i=0;$i<$limit;$i++){
-            $job=$this->claim();
-            if($job===null)break;
+            $claimed=$this->claim();
+            if($claimed===null)break;
+            $job=$claimed['job'];$leaseToken=$claimed['token'];
             $out['processed']++;
             try{
                 $result=$this->execute($job);
-                $this->complete((int)$job->id,$result);
-                $out['completed']++;
+                if($this->complete((int)$job->id,$result,$leaseToken))$out['completed']++;else$out['lease_lost']++;
             }catch(\Throwable $error){
-                $retry=$this->fail($job,$error);
-                if($retry)$out['retried']++;else$out['failed']++;
+                $retry=$this->fail($job,$error,$leaseToken);
+                if($retry===null)$out['lease_lost']++;
+                elseif($retry)$out['retried']++;
+                else$out['failed']++;
             }
         }
         return $out;
@@ -53,19 +55,34 @@ final class ConsentLifecycleWorker {
         return $updated===1;
     }
 
-    private function claim():?object{
-        global $wpdb;$p=$wpdb->prefix.'dzn_';$now=gmdate('Y-m-d H:i:s');
-        $wpdb->query('START TRANSACTION');
-        try{
-            $job=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}consent_processing_jobs WHERE state='pending' AND available_at<=%s ORDER BY id ASC LIMIT 1 FOR UPDATE",$now));
-            if(!$job){$wpdb->query('COMMIT');return null;}
-            $token=Identifier::uid();
-            $updated=$wpdb->query($wpdb->prepare("UPDATE {$p}consent_processing_jobs SET state='running',attempts=attempts+1,lease_token_digest=%s,leased_at=%s,lease_expires_at=%s,updated_at=%s WHERE id=%d AND state='pending'",hash('sha256',$token),$now,gmdate('Y-m-d H:i:s',time()+900),$now,(int)$job->id));
-            if($updated!==1){$wpdb->query('ROLLBACK');return null;}
-            $wpdb->query('COMMIT');
-            $job->attempts=(int)$job->attempts+1;
-            return $job;
-        }catch(\Throwable $error){$wpdb->query('ROLLBACK');throw $error;}
+    /** @return array{job:object,token:string}|null */
+    private function claim():?array{
+        global $wpdb;$p=$wpdb->prefix.'dzn_';$now=gmdate('Y-m-d H:i:s');$leaseExpires=gmdate('Y-m-d H:i:s',time()+900);
+        // Reclaim expired running leases as well as due pending jobs. An expired job that already
+        // reached max_attempts is closed as failed rather than reclaimed forever.
+        for($scan=0;$scan<50;$scan++){
+            $this->begin();
+            try{
+                $job=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}consent_processing_jobs WHERE (state='pending' AND available_at<=%s) OR (state='running' AND lease_expires_at IS NOT NULL AND lease_expires_at<=%s) ORDER BY id ASC LIMIT 1 FOR UPDATE",$now,$now));
+                if(!$job){$this->commit();return null;}
+                $attempts=(int)$job->attempts;$max=max(1,(int)$job->max_attempts);
+                $expired=(string)$job->state==='running'&&(string)$job->lease_expires_at!==''&&strcmp((string)$job->lease_expires_at,$now)<=0;
+                if($expired&&$attempts>=$max){
+                    $failed=$wpdb->update($p.'consent_processing_jobs',array('state'=>'failed','available_at'=>$now,'last_error_code'=>'lease_expired_attempts_exhausted','lease_token_digest'=>null,'leased_at'=>null,'lease_expires_at'=>null,'updated_at'=>$now),array('id'=>(int)$job->id,'state'=>'running','attempts'=>$attempts));
+                    if($failed!==1){$this->rollback();return null;}
+                    $this->event((int)$job->id,$job,'failed','lease_expired_attempts_exhausted');
+                    $this->commit();
+                    continue;
+                }
+                $token=Identifier::uid();$digest=hash('sha256',$token);
+                $updated=$wpdb->update($p.'consent_processing_jobs',array('state'=>'running','attempts'=>$attempts+1,'lease_token_digest'=>$digest,'leased_at'=>$now,'lease_expires_at'=>$leaseExpires,'updated_at'=>$now),array('id'=>(int)$job->id,'state'=>(string)$job->state,'attempts'=>$attempts));
+                if($updated!==1){$this->rollback();return null;}
+                $this->commit();
+                $job->state='running';$job->attempts=$attempts+1;$job->lease_token_digest=$digest;$job->leased_at=$now;$job->lease_expires_at=$leaseExpires;
+                return array('job'=>$job,'token'=>$token);
+            }catch(\Throwable $error){$this->rollback();throw $error;}
+        }
+        return null;
     }
 
     private function execute(object $job):array{
@@ -87,28 +104,48 @@ final class ConsentLifecycleWorker {
         throw new \RuntimeException('consent_processing_job_type_unknown');
     }
 
-    private function complete(int $jobId,array $result):void{
+    /** Fenced completion: only the claimed lease holder may complete the running attempt. */
+    private function complete(int $jobId,array $result,string $leaseToken):bool{
         global $wpdb;$p=$wpdb->prefix.'dzn_';$now=gmdate('Y-m-d H:i:s');
-        $job=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}consent_processing_jobs WHERE id=%d LIMIT 1",$jobId));
-        $wpdb->update($p.'consent_processing_jobs',array('state'=>'completed','result_code'=>substr((string)$result['result'],0,64),'last_error_code'=>null,'completed_at'=>$now,'lease_token_digest'=>null,'leased_at'=>null,'lease_expires_at'=>null,'updated_at'=>$now),array('id'=>$jobId));
-        $this->event($jobId,$job, 'completed',(string)$result['reason']);
+        $this->begin();
+        try{
+            $job=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}consent_processing_jobs WHERE id=%d LIMIT 1",$jobId));
+            $updated=$wpdb->update($p.'consent_processing_jobs',array('state'=>'completed','result_code'=>substr((string)$result['result'],0,64),'last_error_code'=>null,'completed_at'=>$now,'lease_token_digest'=>null,'leased_at'=>null,'lease_expires_at'=>null,'updated_at'=>$now),array('id'=>$jobId,'state'=>'running','lease_token_digest'=>hash('sha256',$leaseToken)));
+            if($updated===false)throw new \RuntimeException('consent_processing_job_persistence_failed');
+            if($updated!==1){$this->rollback();return false;}
+            $this->event($jobId,$job,'completed',(string)$result['reason']);
+            $this->commit();
+            return true;
+        }catch(\Throwable $error){$this->rollback();throw $error;}
     }
 
-    private function fail(object $job,\Throwable $error):bool{
+    /** Fenced failure: stale workers cannot overwrite a newer attempt or emit a stale event. */
+    private function fail(object $job,\Throwable $error,string $leaseToken):?bool{
         global $wpdb;$p=$wpdb->prefix.'dzn_';$now=gmdate('Y-m-d H:i:s');
         $code=$this->code($error->getMessage());
         $attempts=(int)$job->attempts;$max=max(1,(int)$job->max_attempts);
         $retry=$attempts<$max;
         $state=$retry?'pending':'failed';
         $available=$retry?gmdate('Y-m-d H:i:s',time()+min(3600,60*(2**max(0,$attempts-1)))):$now;
-        $wpdb->update($p.'consent_processing_jobs',array('state'=>$state,'available_at'=>$available,'last_error_code'=>$code,'lease_token_digest'=>null,'leased_at'=>null,'lease_expires_at'=>null,'updated_at'=>$now),array('id'=>(int)$job->id));
-        $this->event((int)$job->id,$job,$retry?'retry_scheduled':'failed',$code);
-        return $retry;
+        $this->begin();
+        try{
+            $updated=$wpdb->update($p.'consent_processing_jobs',array('state'=>$state,'available_at'=>$available,'last_error_code'=>$code,'lease_token_digest'=>null,'leased_at'=>null,'lease_expires_at'=>null,'updated_at'=>$now),array('id'=>(int)$job->id,'state'=>'running','lease_token_digest'=>hash('sha256',$leaseToken)));
+            if($updated===false)throw new \RuntimeException('consent_processing_job_persistence_failed');
+            if($updated!==1){$this->rollback();return null;}
+            $this->event((int)$job->id,$job,$retry?'retry_scheduled':'failed',$code);
+            $this->commit();
+            return $retry;
+        }catch(\Throwable $error){$this->rollback();throw $error;}
     }
+
+    private function begin():void{global $wpdb;if($wpdb->query('START TRANSACTION')===false)throw new \RuntimeException('consent_processing_job_persistence_failed');}
+    private function commit():void{global $wpdb;if($wpdb->query('COMMIT')===false)throw new \RuntimeException('consent_processing_job_persistence_failed');}
+    private function rollback():void{global $wpdb;$wpdb->query('ROLLBACK');}
 
     private function event(int $jobId,?object $job,string $eventType,string $reason):void{
         global $wpdb;$p=$wpdb->prefix.'dzn_';$now=gmdate('Y-m-d H:i:s');
-        $wpdb->insert($p.'consent_processing_events',array('uid'=>Identifier::uid(),'job_id'=>$jobId,'dataset_item_id'=>(string)($job->source_kind??'')==='dataset_item'?(int)$job->source_id:null,'subject_type'=>(string)($job->subject_type??'system'),'subject_id'=>(int)($job->subject_id??0),'purpose_code'=>(string)($job->purpose_code??''),'event_type'=>$eventType,'reason_code'=>$this->code($reason),'evidence_digest'=>hash('sha256',$eventType.'|'.$reason.'|'.$jobId),'occurred_at'=>$now,'created_at'=>$now,'created_by'=>max(0,(int)($job->created_by??0))));
+        $inserted=$wpdb->insert($p.'consent_processing_events',array('uid'=>Identifier::uid(),'job_id'=>$jobId,'dataset_item_id'=>(string)($job->source_kind??'')==='dataset_item'?(int)$job->source_id:null,'subject_type'=>(string)($job->subject_type??'system'),'subject_id'=>(int)($job->subject_id??0),'purpose_code'=>(string)($job->purpose_code??''),'event_type'=>$eventType,'reason_code'=>$this->code($reason),'evidence_digest'=>hash('sha256',$eventType.'|'.$reason.'|'.$jobId),'occurred_at'=>$now,'created_at'=>$now,'created_by'=>max(0,(int)($job->created_by??0))));
+        if($inserted===false)throw new \RuntimeException('consent_processing_job_persistence_failed');
     }
 
     private function code(string $value):string{$value=sanitize_key($value);return $value!==''?substr($value,0,64):'consent_processing_failed';}

@@ -1,0 +1,206 @@
+<?php
+/** ConsentLifecycleWorker: expired-lease reclaim and lease-token fencing. */
+final class DznConsentWorkerFakeWpdb {
+    public string $prefix = 'wp_';
+    public array $jobs = array();
+    public array $events = array();
+    public bool $fail_start = false;
+    public bool $fail_commit = false;
+    public bool $fail_event = false;
+    private ?array $snapshot = null;
+
+    public function query(string $sql): bool {
+        $sql = trim($sql);
+        if (strcasecmp($sql, 'START TRANSACTION') === 0) {
+            if ($this->fail_start) return false;
+            $this->snapshot = array(
+                array_map(static fn(object $job): object => clone $job, $this->jobs),
+                array_map(static fn(object $event): object => clone $event, $this->events),
+            );
+            return true;
+        }
+        if (strcasecmp($sql, 'COMMIT') === 0) {
+            if ($this->fail_commit) return false;
+            $this->snapshot = null;
+            return true;
+        }
+        if (strcasecmp($sql, 'ROLLBACK') === 0) { if ($this->snapshot !== null) { [$this->jobs, $this->events] = $this->snapshot; $this->snapshot = null; } return true; }
+        return false;
+    }
+
+    public function prepare(string $sql, ...$args): string {
+        $i = 0;
+        return (string) preg_replace_callback('/%[sd]/', static function (array $m) use (&$i, $args): string {
+            $value = $args[$i++] ?? '';
+            if ($m[0] === '%d') return (string) (int) $value;
+            return "'" . str_replace("'", "\\'", (string) $value) . "'";
+        }, $sql);
+    }
+
+    public function get_row(string $sql) {
+        if (preg_match('/WHERE id=(\d+)\s+LIMIT 1/i', $sql, $m)) {
+            return $this->jobById((int) $m[1]);
+        }
+        if (str_contains($sql, "state='pending' AND available_at<=") && str_contains($sql, "state='running' AND lease_expires_at")) {
+            preg_match_all("/'(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})'/", $sql, $matches);
+            $now = $matches[1][0] ?? gmdate('Y-m-d H:i:s');
+            foreach ($this->jobs as $job) {
+                if (($job->state === 'pending' && (string) $job->available_at <= $now)
+                    || ($job->state === 'running' && (string) $job->lease_expires_at !== '' && (string) $job->lease_expires_at <= $now)) {
+                    return clone $job;
+                }
+            }
+        }
+        return null;
+    }
+
+    public function update(string $table, array $data, array $where): int {
+        if (!str_contains($table, 'consent_processing_jobs')) return 0;
+        $updated = 0;
+        foreach ($this->jobs as $index => $job) {
+            if (!$this->matches($job, $where)) continue;
+            foreach ($data as $key => $value) $job->{$key} = $value;
+            $this->jobs[$index] = $job;
+            $updated++;
+        }
+        return $updated;
+    }
+
+    public function insert(string $table, array $data): int|false {
+        if (!str_contains($table, 'consent_processing_events')) return 0;
+        if ($this->fail_event) return false;
+        $this->events[] = (object) $data;
+        return 1;
+    }
+
+    public function reset(array $jobs, array $events = array()): void {
+        $this->jobs = array();
+        foreach ($jobs as $job) $this->jobs[] = (object) $job;
+        $this->events = $events;
+        $this->snapshot = null;
+        $this->fail_start = false;
+        $this->fail_commit = false;
+        $this->fail_event = false;
+    }
+
+    public function jobById(int $id): ?object {
+        foreach ($this->jobs as $job) if ((int) $job->id === $id) return clone $job;
+        return null;
+    }
+
+    private function matches(object $job, array $where): bool {
+        foreach ($where as $key => $value) {
+            if (!property_exists($job, $key)) return false;
+            if (is_int($value) || is_float($value)) {
+                if ((int) $job->{$key} !== (int) $value) return false;
+            } elseif ((string) $job->{$key} !== (string) $value) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+$GLOBALS['wpdb'] = new DznConsentWorkerFakeWpdb();
+function sanitize_key(string $key): string { return strtolower((string) preg_replace('/[^a-z0-9_\-]/i', '', $key)); }
+require_once dirname(__DIR__) . '/src/Core/Support/Identifier.php';
+require_once dirname(__DIR__) . '/src/Core/Application/ConsentLifecycleWorker.php';
+
+use Delnavazan\Platform\Core\Application\ConsentLifecycleWorker;
+
+$fail = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
+$reflection = new ReflectionClass(ConsentLifecycleWorker::class);
+$worker = $reflection->newInstanceWithoutConstructor();
+$claim = $reflection->getMethod('claim'); $claim->setAccessible(true);
+$complete = $reflection->getMethod('complete'); $complete->setAccessible(true);
+$failMethod = $reflection->getMethod('fail'); $failMethod->setAccessible(true);
+$db = $GLOBALS['wpdb'];
+$now = gmdate('Y-m-d H:i:s');
+$past = gmdate('Y-m-d H:i:s', time() - 120);
+$base = array(
+    'uid' => 'JOB', 'job_key_digest' => str_repeat('a', 64), 'job_type' => 'recording_disposition',
+    'subject_type' => 'student', 'subject_id' => 1, 'purpose_code' => 'lesson_recording',
+    'source_kind' => 'recording', 'source_id' => 1, 'state' => 'pending', 'attempts' => 0,
+    'max_attempts' => 3, 'available_at' => $past, 'lease_token_digest' => null, 'leased_at' => null,
+    'lease_expires_at' => null, 'last_error_code' => null, 'result_code' => null, 'completed_at' => null,
+    'created_at' => $past, 'created_by' => 1, 'updated_at' => $past, 'updated_by' => 1,
+);
+
+/* Normal claim fences completion to the claimed lease token. */
+$db->reset(array(array_merge($base, array('id' => 1))));
+$first = $claim->invoke($worker);
+$fail(is_array($first) && (int) $first['job']->id === 1 && $first['token'] !== '', 'Due pending job must be claimed');
+$running = $db->jobById(1);
+$fail($running->state === 'running' && (int) $running->attempts === 1 && $running->lease_token_digest === hash('sha256', $first['token']), 'Claim must record running lease token/attempt');
+$fail($complete->invoke($worker, 1, array('result' => 'no_capture_assets', 'reason' => 'provider_disabled'), 'wrong-token') === false, 'Wrong lease token must not complete the job');
+$fail($db->jobById(1)->state === 'running' && $db->events === array(), 'Rejected completion must not write state or event');
+$fail($complete->invoke($worker, 1, array('result' => 'no_capture_assets', 'reason' => 'provider_disabled'), $first['token']) === true, 'Claimed lease token must complete the job');
+$fail($db->jobById(1)->state === 'completed' && $db->jobById(1)->lease_token_digest === null && count($db->events) === 1 && $db->events[0]->event_type === 'completed', 'Completion must clear lease and append exactly one event');
+
+/* Expired running lease is reclaimed; the stale worker cannot complete or fail the new attempt. */
+$db->reset(array(array_merge($base, array('id' => 2, 'state' => 'running', 'attempts' => 1, 'lease_token_digest' => hash('sha256', 'stale'), 'leased_at' => $past, 'lease_expires_at' => $past))));
+$reclaim = $claim->invoke($worker);
+$fail(is_array($reclaim) && (int) $reclaim['job']->id === 2 && $reclaim['token'] !== 'stale', 'Expired running lease must be reclaimed with a new token');
+$fail((int) $db->jobById(2)->attempts === 2 && $db->jobById(2)->state === 'running', 'Reclaim must increment attempts and stay running');
+$staleFail = $failMethod->invoke($worker, (object) array_merge($base, array('id' => 2, 'state' => 'running', 'attempts' => 2, 'max_attempts' => 3)), new RuntimeException('stale_failure'), 'stale');
+$fail($staleFail === null && $db->jobById(2)->state === 'running' && (int) $db->jobById(2)->attempts === 2 && $db->events === array(), 'Stale worker failure must not overwrite the reclaimed attempt or emit an event');
+$fail($complete->invoke($worker, 2, array('result' => 'no_capture_assets', 'reason' => 'provider_disabled'), 'stale') === false, 'Stale worker completion must be refused after reclaim');
+$fail($complete->invoke($worker, 2, array('result' => 'no_capture_assets', 'reason' => 'provider_disabled'), $reclaim['token']) === true, 'Reclaimed lease holder must complete the job');
+
+/* Reclaim during a live attempt (lease expiry after reclaim) fences the first worker too. */
+$db->reset(array(array_merge($base, array('id' => 3, 'state' => 'running', 'attempts' => 1, 'lease_token_digest' => hash('sha256', 'old'), 'leased_at' => $past, 'lease_expires_at' => $past))));
+$second = $claim->invoke($worker);
+$db->jobs[0]->leased_at = $past; $db->jobs[0]->lease_expires_at = $past;
+$third = $claim->invoke($worker);
+$fail(is_array($second) && is_array($third) && $third['token'] !== $second['token'], 'A second reclaim must issue a fresh lease token');
+$fail($complete->invoke($worker, 3, array('result' => 'no_capture_assets', 'reason' => 'provider_disabled'), $second['token']) === false, 'First reclaimed worker must be fenced out after a second reclaim');
+$fail($db->jobById(3)->state === 'running' && (int) $db->jobById(3)->attempts === 3, 'Fenced completion must leave the newest attempt running');
+$fail($complete->invoke($worker, 3, array('result' => 'no_capture_assets', 'reason' => 'provider_disabled'), $third['token']) === true, 'Newest lease holder must complete the job');
+
+/* Exhausted expired lease becomes terminal failed instead of running forever. */
+$db->reset(array(array_merge($base, array('id' => 4, 'state' => 'running', 'attempts' => 3, 'max_attempts' => 3, 'lease_token_digest' => hash('sha256', 'dead'), 'leased_at' => $past, 'lease_expires_at' => $past))));
+$none = $claim->invoke($worker);
+$exhausted = $db->jobById(4);
+$fail($none === null, 'No claimable job should remain after an exhausted expired lease is closed');
+$fail($exhausted->state === 'failed' && $exhausted->last_error_code === 'lease_expired_attempts_exhausted' && $exhausted->lease_token_digest === null, 'Exhausted expired lease must be closed as failed with bounded reason');
+$fail(count($db->events) === 1 && $db->events[0]->event_type === 'failed' && $db->events[0]->reason_code === 'lease_expired_attempts_exhausted', 'Exhausted expired lease must append one failed event');
+
+/* Transaction boundaries: failed begin/commit/event persistence surfaces and rolls back. */
+$db->reset(array(array_merge($base, array('id' => 5))));
+$db->fail_start = true;
+$caught = null;
+try { $claim->invoke($worker); } catch (Throwable $error) { $caught = $error; }
+$fail($caught instanceof RuntimeException && $caught->getMessage() === 'consent_processing_job_persistence_failed', 'A failed claim begin must surface consent_processing_job_persistence_failed');
+$fail($db->jobById(5)->state === 'pending' && (int) $db->jobById(5)->attempts === 0, 'A failed claim begin must not change the job');
+
+$db->reset(array(array_merge($base, array('id' => 6))));
+$db->fail_commit = true;
+$caught = null;
+try { $claim->invoke($worker); } catch (Throwable $error) { $caught = $error; }
+$fail($caught instanceof RuntimeException && $caught->getMessage() === 'consent_processing_job_persistence_failed', 'A failed claim commit must surface consent_processing_job_persistence_failed');
+$fail($db->jobById(6)->state === 'pending' && (int) $db->jobById(6)->attempts === 0, 'A failed claim commit must roll back the claim update');
+
+$db->reset(array(array_merge($base, array('id' => 7))));
+$lease7 = $claim->invoke($worker);
+$db->fail_event = true;
+$caught = null;
+try { $complete->invoke($worker, 7, array('result' => 'no_capture_assets', 'reason' => 'provider_disabled'), $lease7['token']); } catch (Throwable $error) { $caught = $error; }
+$fail($caught instanceof RuntimeException && $caught->getMessage() === 'consent_processing_job_persistence_failed', 'A failed completion event insert must surface persistence failure');
+$fail($db->jobById(7)->state === 'running' && $db->events === array(), 'A failed completion event insert must roll back the state update and append no event');
+
+$db->reset(array(array_merge($base, array('id' => 8))));
+$lease8 = $claim->invoke($worker);
+$db->fail_commit = true;
+$caught = null;
+try { $complete->invoke($worker, 8, array('result' => 'no_capture_assets', 'reason' => 'provider_disabled'), $lease8['token']); } catch (Throwable $error) { $caught = $error; }
+$fail($caught instanceof RuntimeException && $caught->getMessage() === 'consent_processing_job_persistence_failed', 'A failed completion commit must surface persistence failure');
+$fail($db->jobById(8)->state === 'running' && $db->events === array(), 'A failed completion commit must roll back the state update and event');
+
+$db->reset(array(array_merge($base, array('id' => 9))));
+$lease9 = $claim->invoke($worker);
+$db->fail_event = true;
+$caught = null;
+try { $failMethod->invoke($worker, $lease9['job'], new RuntimeException('retryable_failure'), $lease9['token']); } catch (Throwable $error) { $caught = $error; }
+$fail($caught instanceof RuntimeException && $caught->getMessage() === 'consent_processing_job_persistence_failed', 'A failed retry event insert must surface persistence failure');
+$fail($db->jobById(9)->state === 'running' && $db->events === array(), 'A failed retry event insert must roll back the state update and append no event');
+
+echo "Consent lifecycle worker lease unit passed\n";

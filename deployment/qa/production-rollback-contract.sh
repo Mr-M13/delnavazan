@@ -65,6 +65,16 @@ need "$rollback" 'plugin_failed'
 need "$rollback" 'staged_build'
 need "$rollback" 'restored_build'
 need "$rollback" 'trap cleanup EXIT'
+# Lock ownership: the rollback must keep the lock through maintenance deactivation,
+# disarm the EXIT trap before its single final removal, and never remove it earlier.
+rollback_deactivate_line="$(grep -nF 'maintenance-mode deactivate' "$rollback" | tail -1 | cut -d: -f1)"
+rollback_disarm_line="$(grep -nF 'trap - EXIT' "$rollback" | tail -1 | cut -d: -f1)"
+rollback_lock_line="$(grep -nF 'rmdir "$lock"' "$rollback" | tail -1 | cut -d: -f1)"
+[[ -n "$rollback_deactivate_line" && -n "$rollback_disarm_line" && -n "$rollback_lock_line" && "$rollback_deactivate_line" -lt "$rollback_disarm_line" && "$rollback_disarm_line" -lt "$rollback_lock_line" ]] || fail 'rollback must deactivate maintenance and disarm the EXIT trap before its final lock removal'
+# Deploy's EXIT trap owns lock removal after the committed path; no separate pre-exit rmdir.
+if awk '/deployment_committed=1/{committed=1} committed && /rmdir "\$deployment_lock"/{found=1} /cat "\$backup\/deployment.json"/{committed=0} END{exit found?0:1}' "$deploy"; then
+  fail 'production deploy must not remove the host lock before EXIT-trap cleanup owns it'
+fi
 
 # Workflow wires the guarded rollback only after a confirmed smoke failure and
 # preserves readable deployment/rollback records; failure creates a notification.

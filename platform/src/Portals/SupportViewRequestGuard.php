@@ -8,8 +8,9 @@ namespace Delnavazan\Platform\Portals;
  * portal renders exactly what they see. That makes this guard the safety
  * boundary: while the view is live it refuses every state-changing request, keeps
  * the operator out of wp-admin, and only lets the target portal's own pages and
- * static assets load. It also restores the operator as soon as the view expires
- * or its server-side record is gone.
+ * static assets load. When the view expires or its server-side record is gone it
+ * restores the operator only with verified server-side session evidence; otherwise
+ * it destroys the target session and requires explicit reauthentication.
  */
 final class SupportViewRequestGuard {
 
@@ -41,9 +42,14 @@ final class SupportViewRequestGuard {
         $context = SupportViewSessionService::context();
         if ($context === null) {
             // A browser left switched after the record expired or was cleared:
-            // sign the operator back in rather than leaving them as the person.
-            if (SupportViewSessionService::hasSwitchCookie() && SupportViewSessionService::recover()) {
-                self::toAdmin();
+            // recover only with server-side evidence; otherwise the target
+            // session is destroyed and reauthentication is required.
+            if (SupportViewSessionService::hasSwitchCookie() || SupportViewSessionService::hasTargetSessionMarker()) {
+                if (SupportViewSessionService::recover()) self::toAdmin();
+                // A preserved unrelated logged-in user remains authenticated; only
+                // a cleared/never-authenticated browser is sent to login.
+                if (function_exists('get_current_user_id') && (int) get_current_user_id() > 0) return;
+                self::toLogin();
             }
             return;
         }
@@ -121,6 +127,12 @@ final class SupportViewRequestGuard {
     private static function toAdmin(): void {
         if (!function_exists('wp_safe_redirect')) return;
         wp_safe_redirect(admin_url('admin.php?page=dzn-student'));
+        exit;
+    }
+
+    private static function toLogin(): void {
+        $url = function_exists('wp_login_url') ? wp_login_url() : home_url('/wp-login.php');
+        if (function_exists('wp_safe_redirect')) wp_safe_redirect($url);
         exit;
     }
 

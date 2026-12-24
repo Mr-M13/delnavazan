@@ -8,7 +8,9 @@ use Delnavazan\Platform\Portals\SupportViewSessionService;
  *
  * Starting signs this browser in as the target person so the portal renders
  * exactly what they see; SupportViewRequestGuard keeps that session read-only.
- * Ending restores the operator's own session without a password prompt.
+ * Ending restores the operator's own session only when its saved server-side
+ * session evidence still verifies; otherwise the target session is destroyed
+ * and explicit reauthentication is required.
  */
 final class SupportViewController {
     public const START = 'dzn_support_view_start';
@@ -77,9 +79,10 @@ final class SupportViewController {
             wp_safe_redirect(home_url('/' . (string) ($active['kind'] ?? 'student') . '-portal/'));
             exit;
         }
-        // A stale switch cookie (expired view, cleared record) leaves this browser
-        // signed in as the person; restore the operator before refusing anything.
-        if (SupportViewSessionService::hasSwitchCookie()) {
+        // A stale switch cookie or target-session marker (expired view, cleared
+        // record) leaves this browser signed in as the person; recover with
+        // server-side evidence or destroy the target session before refusing.
+        if (SupportViewSessionService::hasSwitchCookie() || SupportViewSessionService::hasTargetSessionMarker()) {
             SupportViewSessionService::recover();
             wp_safe_redirect(admin_url('admin.php?page=dzn-student'));
             exit;
@@ -105,9 +108,9 @@ final class SupportViewController {
         check_admin_referer(self::END);
         $context = SupportViewSessionService::context();
         if (!is_array($context)) {
-            // Nothing to end, but a stale switch cookie must not survive and leave
-            // this browser unable to start a new view.
-            SupportViewSessionService::end(null);
+            // Expired or absent context: recover with server-side evidence or
+            // destroy the target session and require reauthentication.
+            SupportViewSessionService::recover();
             wp_safe_redirect(admin_url('admin.php?page=dzn-student'));
             exit;
         }
@@ -127,6 +130,7 @@ final class SupportViewController {
         check_admin_referer(self::MODE);
         $context = SupportViewSessionService::context();
         if (!is_array($context)) {
+            SupportViewSessionService::recover();
             wp_safe_redirect(admin_url('admin.php?page=dzn-student'));
             exit;
         }

@@ -126,10 +126,22 @@ payments and failure states. `SupportViewRequestGuard` runs on `init` and refuse
 every state-changing request (POST, PUT, PATCH, DELETE), every `wp-admin` page and
 every path outside the Teacher portal; each refused write is audited as
 `support_view.blocked`. The view expires after 30 minutes; Exit destroys only the
-session token created for the view, signs the administrator back in without a
-password prompt, and the Teacher's other sessions are untouched. Every attempt is
-recorded in `dzn_platform_audit_events` (start, each screen, refused writes, end,
-expiry).
+session token created for the view and restores the administrator only when the
+original server-side session evidence, owner gate and administrator capability
+still verify — otherwise the target session is destroyed and reauthentication is
+required — and the Teacher's other sessions are untouched. The view's target
+session token is bound to the server-side view record and expires with the signed
+switch cookie; signed cookie expiry is enforced server-side, and a stale target
+session without a live switch cookie is contained and signed out instead of
+restoring admin from cookie data alone. Every attempt is recorded in
+`dzn_platform_audit_events` (start, each screen, refused writes, end, expiry).
+
+Deployment note: close any active Support View before deploying a release that
+changes the Support View session format. A pre-deploy view has no target-session
+marker and its WordPress target token may retain the default session lifetime;
+if the operator cannot confirm that no view is active, invalidate the viewed
+account's linked WordPress sessions (or require those accounts to
+re-authenticate) as part of the deployment containment step.
 
 The claimed owner can lift that boundary for troubleshooting with «فعال‌سازی دسترسی کامل» in the banner. In full access every state-changing request is allowed as the person's own action and recorded as a `support_view.write` audit event; the mode change itself is recorded as `support_view.full_access` or `support_view.read_only`. Full access never opens `wp-admin` screens — only `wp-admin/admin-post.php`, which the portal's own forms submit to. Read-only is the default for every new view, the banner button restores it, and the 30-minute bound still applies.
 

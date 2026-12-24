@@ -16,6 +16,23 @@ namespace Delnavazan\Platform\Integrations\GoogleWorkspace {
     }
 }
 
+namespace Delnavazan\Platform\Core\Application {
+    final class ProviderReferenceVault {
+        public function open(string $kind, int $mappingId, object|array $row): array {
+            $row = (array) $row;
+            if ((string) ($row['ciphertext'] ?? '') === 'malformed') {
+                throw new \RuntimeException('provider_reference_authentication_failed');
+            }
+            return array(
+                'provider_object_reference' => 'event-' . $mappingId,
+                'join_uri_reference' => 'https://meet.google.com/abc-defg-hij',
+                'space_name' => 'spaces/abc-defg-hij',
+                'space_origin' => (string) ($row['ciphertext'] ?? 'app'),
+            );
+        }
+    }
+}
+
 namespace {
     defined('ARRAY_A') || define('ARRAY_A', 'ARRAY_A');
 
@@ -125,6 +142,22 @@ namespace {
                         'reason_code' => 'recording_provider_not_consent_enforced',
                         'total' => 3, 'latest_at' => '2026-11-05 01:10:00',
                     ),
+                );
+            }
+            if (str_contains($sql, 'r.ciphertext') && str_contains($sql, 'mc.id classroom_id')) {
+                return array(
+                    array('classroom_id' => 101, 'classroom_state' => 'ready', 'recording_state' => 'configured',
+                        'subject_kind' => 'lesson', 'reference_id' => 1, 'reference_state' => 'active',
+                        'reference_active_slot' => 1, 'ciphertext' => 'app'),
+                    array('classroom_id' => 102, 'classroom_state' => 'ready', 'recording_state' => 'configured',
+                        'subject_kind' => 'booking', 'reference_id' => 2, 'reference_state' => 'active',
+                        'reference_active_slot' => 1, 'ciphertext' => 'calendar'),
+                    array('classroom_id' => 103, 'classroom_state' => 'ready', 'recording_state' => 'configured',
+                        'subject_kind' => 'lesson', 'reference_id' => 3, 'reference_state' => 'active',
+                        'reference_active_slot' => 1, 'ciphertext' => 'malformed'),
+                    array('classroom_id' => 104, 'classroom_state' => 'failed', 'recording_state' => 'other',
+                        'subject_kind' => 'other', 'reference_id' => null, 'reference_state' => null,
+                        'reference_active_slot' => null, 'ciphertext' => null),
                 );
             }
             if (str_contains($sql, 'meet_classroom_references r') && str_contains($sql, 'GROUP BY mc.classroom_state')) {
@@ -240,6 +273,13 @@ namespace {
     $assert(($breakdown[0]['cohost_due'] ?? false) === true && ($breakdown[0]['reference_active'] ?? false) === true, 'Recording breakdown booleans are wrong.');
     $assert(($breakdown[1]['cohost_due'] ?? true) === false && ($breakdown[1]['reference_active'] ?? true) === false, 'Recording breakdown false booleans are wrong.');
     $assert(($breakdown[1]['recording_state'] ?? '') === 'other', 'Recording breakdown state must use the safe other bucket.');
+    $probe = $recording['upcoming_reference_probe'] ?? array();
+    $assert(count($probe) === 4, 'Reference probe profiles are missing.');
+    $profiles = array_column($probe, 'total', 'reference_profile');
+    $assert(($profiles['open_ok_app_origin_with_named_space'] ?? 0) === 1, 'App-origin reference profile is wrong.');
+    $assert(($profiles['open_ok_calendar_origin_with_named_space'] ?? 0) === 1, 'Calendar-origin reference profile is wrong.');
+    $assert(($profiles['open_error_provider_reference_authentication_failed'] ?? 0) === 1, 'Open-error reference profile is wrong.');
+    $assert(($profiles['no_active_reference'] ?? 0) === 1, 'No-reference profile is wrong.');
     $events = $recording['recent_events'] ?? array();
     $assert(count($events) === 2, 'Recording recent events are missing.');
     $assert(($events[0]['reason_code'] ?? '') === 'other', 'Free-text reason_code must be normalised to other.');
@@ -272,7 +312,7 @@ namespace {
     $assert(($booking['attempt_count'] ?? 0) === 6 && array_key_exists('next_attempt_at', $booking) && $booking['next_attempt_at'] === null, 'Booking #9 retry state is wrong.');
 
     $meetJson = json_encode($meet, JSON_UNESCAPED_SLASHES);
-    foreach (array('@', 'ciphertext', 'access_token', 'refresh_token', 'client_secret', 'client_id', 'organizer_email', 'teacher_email', 'student_email', 'teacher_email_digest', 'student_email_digest', 'event_digest', 'meet_uri_digest', 'conference_digest', 'space_name', 'calendar_id', 'provider_payload', 'meeting_code', 'secret-provider-text') as $forbidden) {
+    foreach (array('@', 'ciphertext', 'access_token', 'refresh_token', 'client_secret', 'client_id', 'organizer_email', 'teacher_email', 'student_email', 'teacher_email_digest', 'student_email_digest', 'event_digest', 'meet_uri_digest', 'conference_digest', 'space_name', 'calendar_id', 'provider_payload', 'meeting_code', 'secret-provider-text', 'ciphertext', 'nonce', 'key_version') as $forbidden) {
         $assert(strpos($meetJson, $forbidden) === false, 'Meet diagnostic leaked a sensitive field or raw address: ' . $forbidden);
     }
 

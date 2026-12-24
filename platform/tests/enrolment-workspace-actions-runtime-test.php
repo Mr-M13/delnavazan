@@ -59,14 +59,22 @@ $assert($caught !== null, 'A duplicate attendance settlement on the old case ver
 $assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d", (int) $case->id)) === $decisions, 'Duplicate attendance decision created a new immutable decision');
 
 $postIntro = new PostIntroNotificationAdministrationService();
-$resend = $postIntro->resendPaymentLink(2, $key('resend'));
-$assert((string) $resend['state'] === 'queued', 'Resend did not queue the existing invitation');
-$reminder = $postIntro->sendReminder(2, $key('reminder'));
-$assert((string) $reminder['state'] === 'queued', 'Reminder did not queue');
+$resendKey = $key('resend');
+$resend = $postIntro->resendPaymentLink(2, $resendKey);
+$assert((string) $resend['state'] === 'queued' && empty($resend['replayed']), 'Resend did not queue the existing invitation');
+$resendReplay = $postIntro->resendPaymentLink(2, $resendKey);
+$assert(($resendReplay['replayed'] ?? false) === true && (int) ($resendReplay['notification_id'] ?? 0) === (int) ($resend['notification_id'] ?? 0), 'Same-key resend replay was not stable');
+$assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type='post_intro.payment_link_resend' AND aggregate_id=2")) === 1, 'Same-key resend replay created a second audit outcome');
+$reminderKey = $key('reminder');
+$reminder = $postIntro->sendReminder(2, $reminderKey);
+$assert((string) $reminder['state'] === 'queued' && empty($reminder['replayed']), 'Reminder did not queue');
+$reminderReplay = $postIntro->sendReminder(2, $reminderKey);
+$assert(($reminderReplay['replayed'] ?? false) === true && (int) ($reminderReplay['notification_id'] ?? 0) === (int) ($reminder['notification_id'] ?? 0), 'Same-key reminder replay was not stable');
 $caught = null;
 try { $postIntro->sendReminder(2, $key('reminder-duplicate')); } catch (Throwable $exception) { $caught = $exception; }
 $assert($caught !== null, 'A duplicate reminder within 24 hours was accepted');
 $reminderCount = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_student_notifications WHERE notification_kind='post_intro_reminder' AND delivery_id=(SELECT delivery_id FROM {$p}booking_request_confirmations WHERE booking_request_id=2 LIMIT 1)"));
 $assert($reminderCount === 1, 'Reminder policy created a duplicate notification row');
+$assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type='post_intro.payment_reminder' AND aggregate_id=2")) === 1, 'Same-key reminder replay created a second audit outcome');
 
 echo "Enrolment class action, attendance and post-intro delivery runtime proof passed\n";

@@ -9,10 +9,16 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\PostIntroRepository;
  * It never creates a charge, invents a payment, or claims recipient delivery. Re-sending re-arms
  * the existing canonical booking notification only when the transport state permits it; reminders
  * are distinct queue rows and are refused after a verified payment or a Student decision.
+ *
+ * Each command runs in one transaction: the idempotency audit row, any notification insert and the
+ * queue requeue commit or roll back together. A replay with the same key returns the recorded
+ * stable result without touching the queue again.
  */
 final class PostIntroNotificationAdministrationService {
     private const CAPABILITY = 'dzn_manage_post_intro_automation';
     private const REMINDER_INTERVAL_SECONDS = 86400;
+    private const EVENT_RESEND = 'post_intro.payment_link_resend';
+    private const EVENT_REMINDER = 'post_intro.payment_reminder';
 
     public function __construct(private ?PostIntroRepository $repository = null) {
         $this->repository ??= new PostIntroRepository();
@@ -21,56 +27,177 @@ final class PostIntroNotificationAdministrationService {
     /** @return array<string,mixed> */
     public function resendPaymentLink(int $bookingRequestId, string $idempotencyKey): array {
         $this->guard();
-        $prep = $this->eligiblePreparation($bookingRequestId, false);
-        $notification = $this->repository->notificationForBookingKind($bookingRequestId, 'post_intro_invitation');
-        if (!$notification) throw new \InvalidArgumentException('No post-intro invitation notification exists to resend');
-        $state = (string) $notification->state;
-        if (in_array($state, array('queued', 'sending'), true)) {
-            return array('state' => 'already_queued', 'message' => 'The invitation is already queued; no second send was created.', 'notification_id' => (int) $notification->id);
-        }
-        if ($state === 'handed_off') {
-            $handedOff = (string) ($notification->handed_off_at ?? '');
-            if ($handedOff !== '' && strtotime($handedOff . ' UTC') > time() - self::REMINDER_INTERVAL_SECONDS) {
-                throw new \InvalidArgumentException('A link was sent less than 24 hours ago. Use Send reminder when a reminder is appropriate.');
+        $key = $this->idempotencyKey($idempotencyKey);
+        $event = self::EVENT_RESEND;
+        $this->repository->begin();
+        try {
+            $replay = $this->replay($bookingRequestId, $event, $key, false);
+            if ($replay !== null) {
+                $this->repository->commit();
+                return $replay;
             }
-        } elseif (!in_array($state, array('failed', 'retryable'), true)) {
-            throw new \InvalidArgumentException('The existing notification policy does not permit a resend in this state');
+            $this->eligiblePreparation($bookingRequestId, false, true);
+            $replay = $this->replay($bookingRequestId, $event, $key, true);
+            if ($replay !== null) {
+                $this->repository->commit();
+                return $replay;
+            }
+            $notification = $this->repository->notificationForBookingKind($bookingRequestId, 'post_intro_invitation', true);
+            if (!$notification) throw new \InvalidArgumentException('No post-intro invitation notification exists to resend');
+            $state = (string) $notification->state;
+            if (in_array($state, array('queued', 'sending'), true)) {
+                $this->repository->commit();
+                return array('state' => 'already_queued', 'message' => 'The invitation is already queued; no second send was created.', 'notification_id' => (int) $notification->id);
+            }
+            if ($state === 'handed_off') {
+                $handedOff = (string) ($notification->handed_off_at ?? '');
+                if ($handedOff !== '' && strtotime($handedOff . ' UTC') > time() - self::REMINDER_INTERVAL_SECONDS) {
+                    throw new \InvalidArgumentException('A link was sent less than 24 hours ago. Use Send reminder when a reminder is appropriate.');
+                }
+            } elseif (!in_array($state, array('failed', 'retryable'), true)) {
+                throw new \InvalidArgumentException('The existing notification policy does not permit a resend in this state');
+            }
+            $now = gmdate('Y-m-d H:i:s');
+            $notificationId = (int) $notification->id;
+            $this->repository->requeueNotification($notificationId, $now);
+            $this->recordCommand($bookingRequestId, $event, $key, array('notification_id' => $notificationId, 'prior_state' => $state, 'result_state' => 'queued'), $now);
+            $this->repository->commit();
+            return array('state' => 'queued', 'message' => 'The payment link was queued again. Delivery is not confirmed until transport evidence exists.', 'notification_id' => $notificationId);
+        } catch (\Throwable $error) {
+            $this->repository->rollback();
+            return $this->commandFailure($bookingRequestId, $event, $key, $error);
         }
-        $now = gmdate('Y-m-d H:i:s');
-        $this->audit($bookingRequestId, 'post_intro.payment_link_resend', $idempotencyKey, array('notification_id' => (int) $notification->id, 'prior_state' => $state), $now);
-        $this->repository->requeueNotification((int) $notification->id, $now);
-        return array('state' => 'queued', 'message' => 'The payment link was queued again. Delivery is not confirmed until transport evidence exists.', 'notification_id' => (int) $notification->id);
     }
 
     /** @return array<string,mixed> */
     public function sendReminder(int $bookingRequestId, string $idempotencyKey): array {
         $this->guard();
-        $prep = $this->eligiblePreparation($bookingRequestId, true);
-        $existing = $this->repository->notificationForBookingKind($bookingRequestId, 'post_intro_reminder');
-        if ($existing) {
-            $last = (string) $existing->updated_at;
-            if ($last !== '' && strtotime($last . ' UTC') > time() - self::REMINDER_INTERVAL_SECONDS) {
-                throw new \InvalidArgumentException('A payment reminder was already created in the last 24 hours');
+        $key = $this->idempotencyKey($idempotencyKey);
+        $event = self::EVENT_REMINDER;
+        $this->repository->begin();
+        try {
+            $replay = $this->replay($bookingRequestId, $event, $key, false);
+            if ($replay !== null) {
+                $this->repository->commit();
+                return $replay;
             }
-            if (in_array((string) $existing->state, array('queued', 'sending', 'retryable'), true)) {
-                return array('state' => 'already_queued', 'message' => 'A reminder is already queued; no duplicate was created.', 'notification_id' => (int) $existing->id);
+            $this->eligiblePreparation($bookingRequestId, true, true);
+            $replay = $this->replay($bookingRequestId, $event, $key, true);
+            if ($replay !== null) {
+                $this->repository->commit();
+                return $replay;
             }
+            $existing = $this->repository->notificationForBookingKind($bookingRequestId, 'post_intro_reminder', true);
+            $priorState = null;
+            if ($existing) {
+                $last = (string) $existing->updated_at;
+                if ($last !== '' && strtotime($last . ' UTC') > time() - self::REMINDER_INTERVAL_SECONDS) {
+                    throw new \InvalidArgumentException('A payment reminder was already created in the last 24 hours');
+                }
+                $state = (string) $existing->state;
+                if (in_array($state, array('queued', 'sending', 'retryable'), true)) {
+                    $this->repository->commit();
+                    return array('state' => 'already_queued', 'message' => 'A reminder is already queued; no duplicate was created.', 'notification_id' => (int) $existing->id);
+                }
+                if (!in_array($state, array('failed', 'handed_off'), true)) {
+                    throw new \InvalidArgumentException('The existing reminder policy does not permit a resend in this state');
+                }
+                $priorState = $state;
+            }
+            $confirmation = $this->repository->confirmationByBooking($bookingRequestId, true);
+            if (!$confirmation) throw new \InvalidArgumentException('Confirmed introductory booking required');
+            $now = gmdate('Y-m-d H:i:s');
+            if (!$existing) {
+                $this->repository->insertNotificationIfMissing((int) $confirmation->delivery_id, (int) $confirmation->id, 'post_intro_reminder', $now);
+                $existing = $this->repository->notificationForBookingKind($bookingRequestId, 'post_intro_reminder', true);
+                $priorState = 'missing';
+            } else {
+                $this->repository->requeueNotification((int) $existing->id, $now);
+            }
+            if (!$existing) throw new \RuntimeException('Reminder could not be queued');
+            $notificationId = (int) $existing->id;
+            $this->recordCommand($bookingRequestId, $event, $key, array('notification_id' => $notificationId, 'prior_state' => $priorState, 'result_state' => 'queued'), $now);
+            $this->repository->commit();
+            return array('state' => 'queued', 'message' => 'A reminder was queued. Delivery is not confirmed until transport evidence exists.', 'notification_id' => $notificationId);
+        } catch (\Throwable $error) {
+            $this->repository->rollback();
+            return $this->commandFailure($bookingRequestId, $event, $key, $error);
         }
-        $confirmation = $this->repository->confirmationByBooking($bookingRequestId);
-        if (!$confirmation) throw new \InvalidArgumentException('Confirmed introductory booking required');
-        $now = gmdate('Y-m-d H:i:s');
-        if (!$existing) {
-            $this->repository->insertNotificationIfMissing((int) $confirmation->delivery_id, (int) $confirmation->id, 'post_intro_reminder', $now);
-            $existing = $this->repository->notificationForBookingKind($bookingRequestId, 'post_intro_reminder');
-        }
-        if (!$existing) throw new \RuntimeException('Reminder could not be queued');
-        $this->audit($bookingRequestId, 'post_intro.payment_reminder', $idempotencyKey, array('notification_id' => (int) $existing->id), $now);
-        if (in_array((string) $existing->state, array('failed', 'retryable', 'handed_off'), true)) $this->repository->requeueNotification((int) $existing->id, $now);
-        return array('state' => 'queued', 'message' => 'A reminder was queued. Delivery is not confirmed until transport evidence exists.', 'notification_id' => (int) $existing->id);
     }
 
-    private function eligiblePreparation(int $bookingRequestId, bool $allowExistingReminder): object {
-        $prep = $this->repository->preparationByBooking($bookingRequestId);
+    private function idempotencyKey(string $idempotencyKey): string {
+        $key = trim($idempotencyKey);
+        if ($key === '') throw new \InvalidArgumentException('notification_action_idempotency_key_required');
+        return $key;
+    }
+
+    /** @return array<string,mixed>|null stable prior command response, or null when no command exists. */
+    private function replay(int $bookingRequestId, string $event, string $key, bool $lock): ?array {
+        $row = $this->commandRow($event, $key, $lock);
+        if ($row === null) return null;
+        if ((int) $row->aggregate_id !== $bookingRequestId || (string) $row->event_type !== $event) {
+            throw new \InvalidArgumentException('notification_action_idempotency_conflict');
+        }
+        $detail = json_decode((string) ($row->safe_detail ?? ''), true);
+        $detail = is_array($detail) ? $detail : array();
+        $notificationId = (int) ($detail['notification_id'] ?? 0);
+        $state = (string) ($detail['result_state'] ?? 'queued');
+        if ($state !== 'queued') $state = 'queued';
+        return array(
+            'state' => $state,
+            'message' => 'This action was already recorded; no duplicate notification was queued.',
+            'notification_id' => $notificationId,
+            'replayed' => true,
+        );
+    }
+
+    private function commandRow(string $event, string $key, bool $lock): ?object {
+        global $wpdb;
+        $digest = $this->digest($event, $key);
+        $table = $wpdb->prefix . 'dzn_platform_audit_events';
+        $sql = "SELECT id,aggregate_type,aggregate_id,event_type,safe_detail,idempotency_key FROM {$table} WHERE idempotency_key=%s LIMIT 1" . ($lock ? ' FOR UPDATE' : '');
+        return $wpdb->get_row($wpdb->prepare($sql, $digest));
+    }
+
+    /** @param array<string,mixed> $detail */
+    private function recordCommand(int $bookingRequestId, string $event, string $key, array $detail, string $now): void {
+        global $wpdb;
+        $digest = $this->digest($event, $key);
+        $inserted = $wpdb->insert($wpdb->prefix . 'dzn_platform_audit_events', array(
+            'aggregate_type' => 'booking_request',
+            'aggregate_id' => $bookingRequestId,
+            'event_type' => $event,
+            'actor_type' => 'administrator',
+            'actor_id' => (int) get_current_user_id(),
+            'reason_code' => 'staff_delivery_action',
+            'safe_detail' => wp_json_encode($detail),
+            'idempotency_key' => $digest,
+            'occurred_at' => $now,
+        ));
+        if ($inserted === false) {
+            $duplicate = $this->commandRow($event, $key, false) !== null
+                || stripos((string) ($wpdb->last_error ?? ''), 'duplicate') !== false;
+            if ($duplicate) throw new \RuntimeException('notification_action_duplicate_command');
+            throw new \RuntimeException('Notification action audit could not be recorded');
+        }
+    }
+
+    /** @return array<string,mixed> */
+    private function commandFailure(int $bookingRequestId, string $event, string $key, \Throwable $error): array {
+        if ($error->getMessage() === 'notification_action_duplicate_command') {
+            $replay = $this->replay($bookingRequestId, $event, $key, false);
+            if ($replay !== null) return $replay;
+            throw new \InvalidArgumentException('notification_action_idempotency_conflict');
+        }
+        throw $error;
+    }
+
+    private function digest(string $event, string $key): string {
+        return hash_hmac('sha256', $event . ':' . $key, wp_salt('dzn_platform_audit'));
+    }
+
+    private function eligiblePreparation(int $bookingRequestId, bool $allowExistingReminder, bool $lock = false): object {
+        $prep = $this->repository->preparationByBooking($bookingRequestId, $lock);
         if (!$prep) throw new \InvalidArgumentException('No post-intro preparation exists for this request');
         if (!in_array((string) $prep->state, array('prepared', 'checkout_pending', 'payment_received'), true)) throw new \InvalidArgumentException('The continuation is not in an open decision or payment period');
         if ($prep->student_action_at !== null) throw new \InvalidArgumentException('The Student already made a decision; do not send another payment prompt');
@@ -84,23 +211,5 @@ final class PostIntroNotificationAdministrationService {
 
     private function guard(): void {
         if (!current_user_can(self::CAPABILITY)) throw new \RuntimeException('Unauthorized');
-    }
-
-    private function audit(int $bookingRequestId, string $event, string $key, array $detail, string $now): void {
-        global $wpdb;
-        $digest = hash_hmac('sha256', $event . ':' . $key, wp_salt('dzn_platform_audit'));
-        if ($wpdb->get_var($wpdb->prepare("SELECT id FROM {$wpdb->prefix}dzn_platform_audit_events WHERE idempotency_key=%s", $digest)) !== null) return;
-        $inserted = $wpdb->insert($wpdb->prefix . 'dzn_platform_audit_events', array(
-            'aggregate_type' => 'booking_request',
-            'aggregate_id' => $bookingRequestId,
-            'event_type' => $event,
-            'actor_type' => 'administrator',
-            'actor_id' => (int) get_current_user_id(),
-            'reason_code' => 'staff_delivery_action',
-            'safe_detail' => wp_json_encode($detail),
-            'idempotency_key' => $digest,
-            'occurred_at' => $now,
-        ));
-        if ($inserted === false) throw new \RuntimeException('Notification action audit could not be recorded');
     }
 }

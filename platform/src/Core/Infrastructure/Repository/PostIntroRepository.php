@@ -67,7 +67,7 @@ final class PostIntroRepository {
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}booking_request_intro_outcomes WHERE booking_request_id=%d" . ($lock ? ' FOR UPDATE' : ''), $bookingRequestId));
     }
 
-    public function confirmationByBooking(int $bookingRequestId): ?object {
+    public function confirmationByBooking(int $bookingRequestId, bool $lock = false): ?object {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare(
             "SELECT c.*, s.adult_self_attested, r.privacy_erased_at,
@@ -78,7 +78,7 @@ final class PostIntroRepository {
              LEFT JOIN {$this->p}booking_request_contact_snapshots s ON s.booking_request_id=r.id AND s.snapshot_sequence=1
              LEFT JOIN {$this->p}courses course ON course.id=COALESCE(r.selected_intro_course_id,0)
              LEFT JOIN {$this->p}teachers t ON t.id=c.teacher_id
-             WHERE c.booking_request_id=%d AND c.state='confirmed' ORDER BY c.id DESC LIMIT 1",
+             WHERE c.booking_request_id=%d AND c.state='confirmed' ORDER BY c.id DESC LIMIT 1" . ($lock ? ' FOR UPDATE' : ''),
             $bookingRequestId
         ));
     }
@@ -960,12 +960,12 @@ final class PostIntroRepository {
                 AND NOT EXISTS (SELECT 1 FROM {$this->p}booking_request_intro_outcomes o WHERE o.booking_request_id=r.id)";
     }
 
-    public function notificationForBookingKind(int $bookingRequestId, string $kind): ?object {
+    public function notificationForBookingKind(int $bookingRequestId, string $kind, bool $lock = false): ?object {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare(
             "SELECT n.* FROM {$this->p}booking_request_student_notifications n
              INNER JOIN {$this->p}booking_request_teacher_deliveries d ON d.id=n.delivery_id
-             WHERE d.booking_request_id=%d AND n.notification_kind=%s LIMIT 1",
+             WHERE d.booking_request_id=%d AND n.notification_kind=%s LIMIT 1" . ($lock ? ' FOR UPDATE' : ''),
             $bookingRequestId, $kind
         ));
     }

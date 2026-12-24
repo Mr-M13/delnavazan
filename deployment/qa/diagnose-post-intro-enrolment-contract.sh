@@ -40,6 +40,18 @@ must_contain "$payload" "checkout_sessions" "checkout section"
 must_contain "$payload" "activation_jobs" "activation section"
 must_contain "$payload" "audit_events" "audit trail section"
 must_contain "$payload" "dzn_platform_audit_events" "audit trail source"
+must_contain "$payload" "'[redacted]'" "free-text redaction marker"
+must_contain "$payload" "dzn_diag_enrol_sensitive_key" "free-text key redaction"
+for key in 'note' 'exception_detail' 'conflict_detail' 'last_error_detail' 'feedback_reason' 'summary'; do
+  if ! grep -Fq "'$key'" "$payload"; then
+    echo "Post-intro diagnostic redaction list must cover $key" >&2
+    exit 1
+  fi
+done
+if grep -Fq "status,archived_at,timezone,city,country_code,created_at" "$payload"; then
+  echo "Post-intro diagnostic must not select student timezone/city/country" >&2
+  exit 1
+fi
 
 # Every SQL statement must be a SELECT; the payload may never reach a write path.
 if grep -nE '(^|[^A-Za-z_])(INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|TRUNCATE|GRANT|CREATE)[[:space:]]' "$payload"; then
@@ -71,6 +83,12 @@ if grep -Eq '^[[:space:]]+confirm:' "$workflow" || grep -Eq 'PURGE_ATTESTATION_T
   echo 'The read-only diagnostic must not carry a confirm token or attestation secret.' >&2
   exit 1
 fi
+if grep -Fq '| tee' "$workflow"; then
+  echo 'The diagnostic workflow must not tee raw payloads to Actions logs.' >&2
+  exit 1
+fi
+must_contain "$workflow" '> "$RUNNER_TEMP/diagnose-post-intro-enrolment.json"' "artifact-only diagnostic output"
+must_contain "$workflow" "retention-days: 30" "explicit artifact retention"
 
 # --- wiring and documentation -------------------------------------------------
 must_contain "$pr_gate" "diagnose-post-intro-enrolment-contract.sh" "PR gate wiring"

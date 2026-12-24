@@ -12,7 +12,9 @@ name: Diagnose post-intro enrolment
 # and audit trail.
 #
 # It writes nothing: no backup, no confirm token, no attestation, no provider
-# call and no notification.
+# call and no notification. Free-text notes/details are redacted and the
+# payload is written only to its explicit-retention artifact, never teed to
+# Actions logs.
 
 on:
   workflow_dispatch:
@@ -121,8 +123,9 @@ jobs:
           enrolment_ref="${ENROLMENT_REFERENCE:-none}"
           request_id="${REQUEST_ID:-none}"
           bash deployment/qa/diagnose-post-intro-enrolment.sh "$COMMIT_SHA" "$enrolment_ref" "$request_id" \
-            | tee "$RUNNER_TEMP/diagnose-post-intro-enrolment.json"
-          jq -e '.read_only == true' "$RUNNER_TEMP/diagnose-post-intro-enrolment.json" >/dev/null
+            > "$RUNNER_TEMP/diagnose-post-intro-enrolment.json"
+          jq -e '.read_only == true' "$RUNNER_TEMP/diagnose-post-intro-enrolment.json" >/dev/null \
+            || { echo 'Post-intro diagnostic did not complete; see the explicit-retention artifact.' >&2; exit 1; }
 
       - name: Preserve diagnostic evidence
         if: always()

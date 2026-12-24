@@ -46,7 +46,11 @@ final class ConfigurationRestController {
     }
 
     private static function fail(\Throwable $error, int $status = 400): WP_Error {
-        return new WP_Error('configuration_rejected', $error->getMessage(), array('status' => $status));
+        $message = trim((string) $error->getMessage());
+        // Service refusals are stable snake_case machine codes. Never expose raw PHP/engine
+        // messages (type/argument errors or internal details) through the REST response.
+        $code = preg_match('/^[a-z0-9_]{3,64}$/D', $message) === 1 ? $message : 'configuration_request_failed';
+        return new WP_Error('configuration_rejected', $code, array('status' => $status));
     }
 
     private static function body(WP_REST_Request $request): array {
@@ -84,11 +88,13 @@ final class ConfigurationRestController {
             if (!$draft || (int) ($draft['owner_id'] ?? 0) !== get_current_user_id() || ($draft['status'] ?? '') !== 'draft') {
                 throw new \RuntimeException('draft_unavailable');
             }
-            $service->validateDraftFreshness((array) ($draft['base_versions'] ?? array()));
-            $preview = $service->previewDraft($draftId);
+            if (!$service->validateDraftFreshness($draft)) throw new \RuntimeException('stale_configuration_version');
+            $preview = $service->previewDraft($draft);
         } else {
             if ($values === array()) throw new \InvalidArgumentException('configuration_changes_required');
-            if ($expected !== array()) $service->validateDraftFreshness($expected);
+            if ($expected !== array() && !$service->validateDraftFreshness(array('base_versions' => $expected))) {
+                throw new \RuntimeException('stale_configuration_version');
+            }
             $preview = $service->previewValues($values);
         }
         $preview['dry_run'] = true;
@@ -106,14 +112,23 @@ final class ConfigurationRestController {
         ));
     }
 
-    public static function values(): WP_REST_Response {
-        $service = self::service();
-        return self::ok(array('values' => $service->currentWithVersion(), 'all' => $service->allActive()));
+    public static function values() {
+        try {
+            $service = self::service();
+            $values = array();
+            foreach (array_keys(ConfigurationCatalogue::all()) as $key) {
+                $values[$key] = $service->currentWithVersion((string) $key);
+            }
+            return self::ok(array('values' => $values, 'all' => $service->allActive()));
+        } catch (\Throwable $error) {
+            return self::fail($error);
+        }
     }
 
     public static function validate(WP_REST_Request $request) {
         try {
-            return self::ok(array('valid' => true, 'values' => self::service()->validateValues(self::values(self::body($request)))));
+            $values = self::payloadValues(self::body($request));
+            return self::ok(array('valid' => true, 'values' => self::service()->validateValues($values)));
         } catch (\Throwable $error) {
             return self::fail($error);
         }
@@ -176,7 +191,9 @@ final class ConfigurationRestController {
             $confirmed = self::confirmed($body);
             if (!empty($body['dry_run'])) {
                 $resolved = $service->resolveRestore($key, $version);
-                $service->validateDraftFreshness(array($key => $resolved['current_version']));
+                if (!$service->validateDraftFreshness(array('base_versions' => array($key => $resolved['current_version'])))) {
+                    throw new \RuntimeException('stale_configuration_version');
+                }
                 $preview = $service->previewValues(array($key => $resolved['value']));
                 $preview['dry_run'] = true;
                 $preview['confirmation_required'] = !empty($preview['sensitive_keys']);

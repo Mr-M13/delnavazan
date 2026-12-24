@@ -346,4 +346,6 @@ $a2 = $service->publish(array('feature.public_announcements' => true), 20, 'scop
 check_true(($a2['rows']['feature.public_announcements']['value'] ?? null) === true, 'same raw key with different payload applies new payload');
 check_true(count($service->history('feature.public_announcements')) >= 2, 'scoped idempotency retains immutable history');
 
+require __DIR__ . '/configuration-rest-controller-unit.php';
+
 echo "Configuration centre unit: PASS\n";

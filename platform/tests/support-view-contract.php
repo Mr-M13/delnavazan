@@ -59,6 +59,10 @@ $fail( str_contains( $session, 'actor_session_token' ) && str_contains( $session
 $fail( str_contains( $session, 'target_session_hash' ) && str_contains( $session, 'TARGET_PREFIX' ) && str_contains( $session, 'hasTargetSessionMarker' ), 'The target session token must be tracked and bound to the server-side view record' );
 $fail( str_contains( $session, "'expired' => \$expires <= time()" ) && str_contains( $session, "!empty(\$cookie['expired'])" ), 'The signed switch cookie expiry must be enforced against server time' );
 $fail( str_contains( $session, 'wp_clear_auth_cookie' ) && str_contains( $session, 'destroySupportSession' ), 'Expired or missing context must destroy the target session and clear auth cookies' );
+$fail( str_contains( $session, 'private static function targetSessionBound(' ) && substr_count( $session, 'self::targetSessionBound(' ) >= 3, 'Every operator restoration path must require the bound target session token' );
+$fail( str_contains( $session, "'target_session_token' => \$targetToken" ) && str_contains( $session, 'private static function publicContext(' ) && str_contains( $session, "unset(\$context['actor_session_token'])" ), 'Raw session tokens must stay server-side and never be exposed in public context' );
+$fail( ! str_contains( $session, 'else wp_set_auth_cookie(' ) && ! str_contains( $session, '$current !== $actorId' ), 'The switch must never mint an unaligned token or treat an arbitrary non-actor session as the target' );
+$fail( str_contains( $session, 'auditCookieOnlyExpiry(' ) && str_contains( $session, "cookie_only" ), 'Cookie-only expiry cleanup must still be audited' );
 
 /* The read-only boundary is a real session plus a request guard, not a resolver hack. */
 $fail( ! str_contains( $guard, 'portal_support_view_active' ) && ! str_contains( $guard, 'SupportViewSessionService' ), 'The ordinary resolver must no longer carry a support-view refusal: the session is real' );

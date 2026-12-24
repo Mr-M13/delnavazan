@@ -322,11 +322,11 @@ $confirmation = dzn_ra_signed_confirmation($uid, $bytes, $bytes, $sha, $confirma
 // Signed timestamps are validated only after signature verification and normalized for storage.
 foreach (array('impossible' => '2026-02-30 12:00:00', 'malformed' => 'not-a-timestamp') as $label => $badTime) {
     $badConfirmation = dzn_ra_signed_confirmation($uid, $bytes, $bytes, $sha, $badTime);
-    $rejected = false;
+    $failure = '';
     try {
         dzn_ra_event($control, array('event' => 'archive_confirmed', 'recording_uid' => $uid, 'content_version' => 1, 'idempotency_key' => hash('sha256', 'archive-bad-' . $label), 'confirmation' => $badConfirmation, 'source' => 'recorder'));
-    } catch (RuntimeException $error) { $rejected = $error->getMessage() === 'recording_archive_confirmation_failed'; }
-    dzn_ra_assert($rejected, 'archive confirmation with ' . $label . ' timestamp must fail closed');
+    } catch (RuntimeException $error) { $failure = $error->getMessage(); }
+    dzn_ra_assert($failure === 'recording_archive_confirmation_failed', 'archive confirmation with ' . $label . ' timestamp must fail closed; got ' . $failure);
 }
 dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}recordings WHERE id=%d", $first['recording_id'])) === RecordingLifecycle::ARCHIVE_VERIFICATION, 'invalid archive timestamp must not advance lifecycle state');
 dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_archive_confirmations WHERE recording_id=%d", $first['recording_id'])) === 0, 'invalid archive timestamp must not persist a receipt');

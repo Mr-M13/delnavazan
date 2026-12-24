@@ -663,7 +663,9 @@ $withdrawal = (new ConsentWithdrawalService())->withdrawStudentRecording($notice
 dzn_ra_assert($withdrawal['state'] === 'decline', 'withdrawal must append a decline decision');
 dzn_ra_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_commands WHERE recording_id=%d AND command_type='stop'", $withdrawRecording['recording_id'])) === 0, 'a recording decline must not stop capture');
 dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT disposition_state FROM {$p}recordings WHERE id=%d", $withdrawRecording['recording_id'])) === 'none', 'a recording decline must not dispose of the recording');
-dzn_ra_event($control, dzn_ra_media_payload((string) $withdrawRow->uid, hash('sha256', 'withdraw-media'), hash('sha256', 'withdraw-sha'), $bytes));
+$declineMediaFailure = '';
+try { dzn_ra_event($control, dzn_ra_media_payload((string) $withdrawRow->uid, hash('sha256', 'withdraw-media'), hash('sha256', 'withdraw-sha'), $bytes)); } catch (RuntimeException $error) { $declineMediaFailure = $error->getMessage(); }
+dzn_ra_assert($declineMediaFailure === 'recording_transition_deferred:out_of_order', 'media verification before finalisation must remain retryable out-of-order evidence');
 dzn_ra_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}recordings WHERE id=%d", $withdrawRecording['recording_id'])) !== RecordingLifecycle::QUARANTINED, 'a recording decline must not quarantine the media');
 $granted=(new RecordingPlaybackGrantService())->issueForRecording((string)$recording->uid,'runtime');
 dzn_ra_assert(!empty($granted),'a decline must not revoke already archived playback');

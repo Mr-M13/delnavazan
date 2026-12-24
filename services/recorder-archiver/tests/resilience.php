@@ -5,6 +5,7 @@ require __DIR__ . '/bootstrap.php';
 
 use Delnavazan\Recorder\Archive\ArchivePort;
 use Delnavazan\Recorder\Archive\LocalArchiveAdapter;
+use Delnavazan\Recorder\Archive\RsyncArchiveAdapter;
 use Delnavazan\Recorder\Database;
 use Delnavazan\Recorder\Media\MediaVerifier;
 use Delnavazan\Recorder\Provider\FakeEgress;
@@ -814,10 +815,9 @@ try {
     $confirmation = $repo->confirmationFor($uid, 1);
     $source = $storage->readyPath($uid, 1, (string) $asset['sha256']);
     $archiveFile = $config->get('archive_root') . '/' . $confirmation['destination_object_key'];
-    $db->pdo()->exec("CREATE TRIGGER archive_outbox_failure BEFORE INSERT ON service_outbox FOR EACH ROW WHEN NEW.event_type = 'source_deleted' BEGIN SELECT RAISE(ABORT, 'injected archive outbox failure'); END");
+    $db->pdo()->exec("CREATE TRIGGER archive_outbox_failure BEFORE INSERT ON service_outbox FOR EACH ROW WHEN NEW.event_type = 'source_deleted' BEGIN SELECT RAISE(ABORT, 'injected_archive_outbox_failure'); END");
     $worker2 = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
     $stats = $worker2->runOnce(false, false);
-    $db->pdo()->exec('DROP TRIGGER archive_outbox_failure');
     dzn_assert_true(!is_file($source) && !is_file($archiveFile) && (int) ($stats['deletion_failures'] ?? 0) === 1, 'failure after archive delete must not lose deletion evidence');
     $row = $repo->deletion($uid, 1);
     dzn_assert_true(($row['state'] ?? '') === 'pending' && ($row['operation_phase'] ?? '') === 'archive_prepared', 'archive deletion must remain recoverable at archive_prepared');
@@ -827,6 +827,21 @@ try {
     $job = $repo->job($uid);
     dzn_assert_true($repo->jobUpdate($uid, (int) $job['version'], ['legal_hold_state' => 'active', 'legal_hold_version' => 11]), 'hold after archive unlink fixture must apply');
     $authCallsBefore = $client->deletionAuthorisationCalls;
+    unlink($config->get('archive_mount_marker'));
+    $db->execute('UPDATE deletion_jobs SET available_at=? WHERE recording_uid=?', [$db->now(), $uid]);
+    $workerProbe = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $workerProbe->runOnce(false, false);
+    $row = $repo->deletion($uid, 1);
+    dzn_assert_true(($row['state'] ?? '') === 'pending' && str_contains((string) ($row['last_error'] ?? ''), 'archive_mount_absent'), 'transient archive probe failure during hold must remain retryable with the real error');
+    dzn_assert_true((int) $db->scalar("SELECT COUNT(*) FROM service_outbox WHERE event_type='source_deleted' AND recording_uid=?", [$uid]) === 0, 'probe failure during hold must not emit a receipt');
+    file_put_contents($config->get('archive_mount_marker'), 'mbox-test-node');
+    $db->execute('UPDATE deletion_jobs SET available_at=? WHERE recording_uid=?', [$db->now(), $uid]);
+    $workerReceiptFailure = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $workerReceiptFailure->runOnce(false, false);
+    $row = $repo->deletion($uid, 1);
+    dzn_assert_true(($row['state'] ?? '') === 'pending' && (string) ($row['last_error'] ?? '') !== '' && (string) ($row['last_error'] ?? '') !== 'recording_legal_hold_active', 'transient receipt-write failure during hold must remain retryable with the real error');
+    dzn_assert_true((int) $client->deletionAuthorisationCalls === $authCallsBefore, 'receipt recovery retries must not request new deletion authorization');
+    $db->pdo()->exec('DROP TRIGGER archive_outbox_failure');
     $db->execute('UPDATE deletion_jobs SET available_at=? WHERE recording_uid=?', [$db->now(), $uid]);
     $worker3 = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
     $recovered = $worker3->runOnce(false, false);
@@ -1272,15 +1287,165 @@ try {
     $receipt = (string) $commit['json']['receipt'];
     $probe = $runPi(['op' => 'probe', 'path' => $finalKey]);
     dzn_assert_true($probe['code'] === 0 && ($probe['json']['exists'] ?? false) === true && ($probe['json']['sha256'] ?? '') === $sha, 'probe must verify committed object');
-    $wrongIdentity = $runPi(['op' => 'delete', 'path' => $finalKey, 'deadline' => time() + 60, 'sha256' => hash('sha256', 'other'), 'bytes' => $bytes, 'receipt' => $receipt]);
+    $legacyDelete = $runPi(['op' => 'delete', 'path' => $finalKey, 'deadline' => time() + 60, 'sha256' => $sha, 'bytes' => $bytes, 'receipt' => $receipt]);
+    dzn_assert_true($legacyDelete['code'] !== 0 && str_contains($legacyDelete['stderr'], 'archive_operation_invalid') && is_file($archiveRoot . '/' . $finalKey), 'base-format delete operation must be refused by versioned helper before unlink');
+    $wrongIdentity = $runPi(['op' => 'delete_v2', 'path' => $finalKey, 'deadline' => time() + 60, 'sha256' => hash('sha256', 'other'), 'bytes' => $bytes, 'receipt' => $receipt]);
     dzn_assert_true($wrongIdentity['code'] !== 0 && str_contains($wrongIdentity['stderr'], 'archive_object_identity_mismatch') && is_file($archiveRoot . '/' . $finalKey), 'Pi delete must reject confirmed identity mismatch before unlink');
-    $expired = $runPi(['op' => 'delete', 'path' => $finalKey, 'deadline' => time() - 5, 'sha256' => $sha, 'bytes' => $bytes, 'receipt' => $receipt]);
+    $expired = $runPi(['op' => 'delete_v2', 'path' => $finalKey, 'deadline' => time() - 5, 'sha256' => $sha, 'bytes' => $bytes, 'receipt' => $receipt]);
     dzn_assert_true($expired['code'] !== 0 && str_contains($expired['stderr'], 'archive_deletion_deadline_expired') && is_file($archiveRoot . '/' . $finalKey), 'Pi delete must enforce deadline before unlink');
-    $deleted = $runPi(['op' => 'delete', 'path' => $finalKey, 'deadline' => time() + 60, 'sha256' => $sha, 'bytes' => $bytes, 'receipt' => $receipt]);
+    $deleted = $runPi(['op' => 'delete_v2', 'path' => $finalKey, 'deadline' => time() + 60, 'sha256' => $sha, 'bytes' => $bytes, 'receipt' => $receipt]);
     dzn_assert_true($deleted['code'] === 0 && ($deleted['json']['ok'] ?? false) === true && !is_file($archiveRoot . '/' . $finalKey), 'Pi delete with confirmed identity and fresh deadline must succeed');
     $afterDelete = $runPi(['op' => 'probe', 'path' => $finalKey]);
     dzn_assert_true($afterDelete['code'] === 0 && ($afterDelete['json']['exists'] ?? true) === false, 'probe after delete must report verified absence');
+    $fakeBin = $root . '/bin';
+    mkdir($fakeBin, 0700, true);
+    $fakeSsh = $fakeBin . '/ssh';
+    file_put_contents($fakeSsh, <<<'SH'
+#!/bin/sh
+for last in "$@"; do :; done
+export SSH_ORIGINAL_COMMAND="$last"
+exec python3 "$DZN_TEST_PI_HELPER"
+SH
+    );
+    chmod($fakeSsh, 0700);
+    $legacyHelper = $root . '/legacy-pi-helper.py';
+    file_put_contents($legacyHelper, <<<'PYHELPER'
+import base64, json, os, sys
+payload = json.loads(base64.urlsafe_b64decode(os.environ['SSH_ORIGINAL_COMMAND'].split(' ', 1)[1] + '==').decode())
+op = payload.get('op')
+if op == 'delete':
+    os.unlink(os.path.join(os.environ['DZN_ARCHIVE_ROOT'], payload['path']))
+    print(json.dumps({'ok': True, 'receipt': 'legacy'}))
+    sys.exit(0)
+print('archive_operation_invalid', file=sys.stderr)
+sys.exit(1)
+PYHELPER
+    );
+    $oldPath = getenv('PATH');
+    $oldHelperEnv = getenv('DZN_TEST_PI_HELPER');
+    putenv('PATH=' . $fakeBin . ':' . (string) $oldPath);
+    putenv('DZN_ARCHIVE_ROOT=' . $archiveRoot);
+    putenv('DZN_ARCHIVE_MARKER=' . $marker);
+    try {
+        $adapterConfig = dzn_config($root, [
+            'archive_root' => $archiveRoot, 'archive_mount_marker' => $marker,
+            'archive_node_identity' => 'mbox-test-node', 'archive_ssh_host' => 'fakehost',
+            'archive_ssh_user' => 'dzn-archive', 'archive_ssh_key' => $root . '/id',
+            'archive_ssh_known_hosts' => '',
+        ]);
+        $adapter = new RsyncArchiveAdapter($adapterConfig);
+        $adapterContent = 'adapter-pi-content';
+        $adapterSha = hash('sha256', $adapterContent);
+        $adapterBytes = strlen($adapterContent);
+        $adapterKey = $lesson . '/' . $uid . '/1/' . $adapterSha . '.mp4';
+        if (!is_dir($archiveRoot . '/' . dirname($adapterKey))) mkdir($archiveRoot . '/' . dirname($adapterKey), 0700, true);
+        $adapterPath = $archiveRoot . '/' . $adapterKey;
+        file_put_contents($adapterPath, $adapterContent);
+        clearstatcache(true, $adapterPath);
+        $st = stat($adapterPath);
+        $adapterReceipt = 'dev=' . $st['dev'] . ';ino=' . $st['ino'] . ';size=' . $st['size'] . ';mtime=' . $st['mtime'];
+        putenv('DZN_TEST_PI_HELPER=' . $legacyHelper);
+        $basePairRefused = false;
+        try { $adapter->delete($adapterKey, time() + 60, $adapterSha, $adapterBytes, $adapterReceipt); } catch (Throwable $error) { $basePairRefused = true; }
+        dzn_assert_true($basePairRefused && is_file($adapterPath), 'actual recorder adapter against base Pi helper must fail before unlink');
+        putenv('DZN_TEST_PI_HELPER=' . $helper);
+        $adapterDelete = $adapter->delete($adapterKey, time() + 60, $adapterSha, $adapterBytes, $adapterReceipt);
+        dzn_assert_true(($adapterDelete['deleted'] ?? false) === true && !is_file($adapterPath), 'actual recorder adapter against current Pi helper must delete after identity and deadline checks');
+    } finally {
+        putenv('PATH=' . (string) $oldPath);
+        if ($oldHelperEnv === false) putenv('DZN_TEST_PI_HELPER'); else putenv('DZN_TEST_PI_HELPER=' . $oldHelperEnv);
+    }
     echo "Pi helper fresh tree and destructive boundary: PASS\n";
+} finally { dzn_cleanup($root); }
+
+// 32. Ten older ambiguous no-permit archive rows fail visibly and cannot starve healthy deletion work.
+$root = dzn_tmp('ambiguous-queue');
+try {
+    [$config, $db, $repo, $storage, $client] = dzn_environment($root);
+    $lessonPrefix = '01ARZ3NDEKTSV4RRFFQ69G5FAV';
+    $ambiguousIds = [];
+    for ($i = 0; $i < 10; $i++) {
+        $fakeUid = Support::uid();
+        $job = $repo->jobCreate(dzn_start_payload($fakeUid));
+        dzn_assert_true($repo->jobUpdate($fakeUid, (int) $job['version'], ['state' => 'archived']), 'ambiguous job fixture must apply');
+        $fakeSha = hash('sha256', 'ambiguous-' . $i);
+        $objectKey = $lessonPrefix . '/' . $fakeUid . '/1/' . $fakeSha . '.mp4';
+        $archiveParent = $config->get('archive_root') . '/' . $lessonPrefix . '/' . $fakeUid . '/1';
+        if (!is_dir($archiveParent)) mkdir($archiveParent, 0700, true);
+        $storage->ensureDirectory($storage->readyDirectory($fakeUid, 1));
+        $repo->assetUpsert([
+            'recording_uid' => $fakeUid, 'content_version' => 1, 'path_relative' => $fakeUid . '/1/' . $fakeSha . '.mp4',
+            'state' => 'verified', 'bytes' => 10, 'sha256' => $fakeSha, 'duration_ms' => 1000, 'width' => 1, 'height' => 1,
+            'video_codec' => 'h264', 'audio_codec' => 'aac', 'video_streams' => 1, 'audio_streams' => 1,
+            'sync_offset_ms' => 0, 'verified_at' => gmdate('Y-m-d H:i:s'),
+        ]);
+        $repo->confirmation([
+            'recording_uid' => $fakeUid, 'content_version' => 1, 'source_bytes' => 10, 'destination_bytes' => 10,
+            'source_sha256' => $fakeSha, 'destination_sha256' => $fakeSha, 'archive_node_identity' => 'mbox-test-node',
+            'destination_object_key' => $objectKey, 'durable_commit_receipt' => 'dev=1;ino=2;size=10;mtime=1',
+            'confirmation_signature' => hash('sha256', 'ambiguous-sig-' . $i), 'confirmation_time' => gmdate('Y-m-d H:i:s'),
+        ]);
+        $row = $repo->deletionCreate($fakeUid, 1, true);
+        $db->execute("UPDATE deletion_jobs SET operation_phase='archive_prepared',operation_authorisation_id=NULL,attempts=7,max_attempts=8,state='pending',available_at=? WHERE id=?", [$db->now(), (int) $row['id']]);
+        $ambiguousIds[] = $fakeUid;
+    }
+    $healthyUid = Support::uid();
+    dzn_command($client, 'start', dzn_start_payload($healthyUid), hash('sha256', 'ambiguous-healthy-start'), 'recording_requested');
+    $worker = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker->runOnce(true, true);
+    $healthyAsset = $repo->asset($healthyUid, 1);
+    $healthySource = $storage->readyPath($healthyUid, 1, (string) $healthyAsset['sha256']);
+    $worker2 = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker2->runOnce(false, false);
+    foreach ($ambiguousIds as $fakeUid) {
+        $row = $repo->deletion($fakeUid, 1);
+        dzn_assert_true(($row['state'] ?? '') === 'failed' && str_contains((string) ($row['last_error'] ?? ''), 'recording_archive_authorisation_missing'), 'ambiguous archive row must fail visibly and boundedly');
+    }
+    dzn_assert_true(is_file($healthySource) && ($repo->deletion($healthyUid, 1)['state'] ?? '') === 'pending', 'healthy row behind ambiguous batch must remain pending after first pass');
+    $worker3 = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker3->runOnce(false, false);
+    dzn_assert_true(!is_file($healthySource) && ($repo->deletion($healthyUid, 1)['state'] ?? '') === 'completed', 'healthy deletion work must complete behind failed ambiguous rows');
+    echo "Ambiguous queue starvation guard: PASS\n";
+} finally { dzn_cleanup($root); }
+
+// 33. Source recovery without persisted authorization or with an unavailable source directory never emits a deletion receipt.
+$root = dzn_tmp('source-missing-permit');
+try {
+    [$config, $db, $repo, $storage, $client] = dzn_environment($root);
+    $uid = Support::uid();
+    dzn_command($client, 'start', dzn_start_payload($uid), hash('sha256', 'source-missing-permit-start'), 'recording_requested');
+    $worker = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker->runOnce(true, true);
+    $asset = $repo->asset($uid, 1);
+    $source = $storage->readyPath($uid, 1, (string) $asset['sha256']);
+    @unlink($source);
+    $db->execute("UPDATE deletion_jobs SET operation_phase='source_prepared',operation_authorisation_id=NULL,attempts=7,max_attempts=8,state='pending',available_at=? WHERE recording_uid=?", [$db->now(), $uid]);
+    $worker2 = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker2->runOnce(false, false);
+    $row = $repo->deletion($uid, 1);
+    dzn_assert_true(($row['state'] ?? '') === 'failed' && str_contains((string) ($row['last_error'] ?? ''), 'recording_source_authorisation_missing'), 'source recovery without permit must fail visibly');
+    dzn_assert_true(($row['operation_phase'] ?? '') === 'source_prepared' && ($repo->asset($uid, 1)['state'] ?? '') !== 'deleted' && ($repo->job($uid)['state'] ?? '') !== 'archived_vps_deleted' && (int) $db->scalar("SELECT COUNT(*) FROM service_outbox WHERE event_type='source_deleted' AND recording_uid=?", [$uid]) === 0, 'source recovery without permit must not emit deletion evidence');
+    echo "Source recovery permit requirement: PASS\n";
+} finally { dzn_cleanup($root); }
+
+$root = dzn_tmp('source-parent-unavailable');
+try {
+    [$config, $db, $repo, $storage, $client] = dzn_environment($root);
+    $uid = Support::uid();
+    dzn_command($client, 'start', dzn_start_payload($uid), hash('sha256', 'source-parent-start'), 'recording_requested');
+    $worker = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker->runOnce(true, true);
+    $asset = $repo->asset($uid, 1);
+    $source = $storage->readyPath($uid, 1, (string) $asset['sha256']);
+    @unlink($source);
+    @rmdir(dirname($source));
+    $db->execute("UPDATE deletion_jobs SET operation_phase='source_prepared',operation_authorisation_id=?,attempts=7,max_attempts=8,state='pending',available_at=? WHERE recording_uid=?", [str_repeat('a', 32), $db->now(), $uid]);
+    $worker2 = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);
+    $worker2->runOnce(false, false);
+    $row = $repo->deletion($uid, 1);
+    dzn_assert_true(($row['state'] ?? '') === 'failed' && str_contains((string) ($row['last_error'] ?? ''), 'recording_source_probe_unavailable'), 'unavailable source directory must be a storage error, not deletion evidence');
+    dzn_assert_true(($repo->asset($uid, 1)['state'] ?? '') !== 'deleted' && ($repo->job($uid)['state'] ?? '') !== 'archived_vps_deleted' && (int) $db->scalar("SELECT COUNT(*) FROM service_outbox WHERE event_type='source_deleted' AND recording_uid=?", [$uid]) === 0, 'unavailable source parent must not produce a deletion receipt');
+    echo "Unavailable source parent fail-closed: PASS\n";
 } finally { dzn_cleanup($root); }
 
 // 16. Existing SQLite databases migrate concurrently without duplicate-column failure.

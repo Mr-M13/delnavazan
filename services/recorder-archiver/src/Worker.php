@@ -351,6 +351,11 @@ final class Worker {
             $version = (int) $deletion['version'];
             $recordingUid = (string) $deletion['recording_uid'];
             $contentVersion = (int) $deletion['content_version'];
+            $phaseAtStart = (string) ($deletion['operation_phase'] ?? '');
+            $deleteArchiveAtStart = $this->deletionFlag($deletion['delete_archive'] ?? false);
+            $receiptOnlyMode = $phaseAtStart === 'archive_prepared'
+                || ($phaseAtStart === 'source_deleted' && !$deleteArchiveAtStart)
+                || $phaseAtStart === 'source_prepared';
             try {
                 $job = $this->repository->job($recordingUid);
                 $asset = $this->repository->asset($recordingUid, $contentVersion);
@@ -367,7 +372,7 @@ final class Worker {
                 $path = $this->storage->readyRoot() . '/' . $relative;
                 $objectKey = (string) $confirmation['destination_object_key'];
                 $phase = (string) ($deletion['operation_phase'] ?? '');
-                $sourceExists = is_file($path) && !is_link($path);
+                $sourceExists = $this->sourceProbe($path, $relative);
                 $legacyMissing = $phase === '' && !$sourceExists;
                 $legacyAlreadyDeleted = $legacyMissing && (
                     (string) ($job['state'] ?? '') === 'archived_vps_deleted'
@@ -466,7 +471,7 @@ final class Worker {
                 }
 
                 if ($phase === 'source_prepared') {
-                    $sourceExists = is_file($path) && !is_link($path);
+                    $sourceExists = $this->sourceProbe($path, $relative);
                     if ($sourceExists) {
                         $sourceJob = $this->repository->job($recordingUid) ?: $job;
                         $sourceAuth = $this->beginDeletionAuthorisation($recordingUid, $contentVersion, $sha, $deleteArchive, $sourceJob, true);
@@ -474,6 +479,7 @@ final class Worker {
                         $holdState = (string) $sourceAuth['hold_state'];
                         $authExpires = (int) $sourceAuth['expires_at'];
                         $sourceAuthId = (string) $sourceAuth['authorisation_id'];
+                        $receiptOnlyMode = true;
                         $deletion = $this->repository->db()->transaction(function (Database $db) use ($deletionId, $version, $tokenDigest, $recordingUid, $deleteArchive, $holdVersion, $holdState, $sourceAuthId): array {
                             $row = $this->repository->lockDeletionRow($deletionId);
                             if (!$row) throw new \RuntimeException('recording_deletion_lease_lost');
@@ -506,7 +512,7 @@ final class Worker {
                             return $progress;
                         });
                     } else {
-                        $deletion = $this->repository->db()->transaction(function (Database $db) use ($deletionId, $version, $tokenDigest, $recordingUid, $deleteArchive, $path, $bytes, $sha): array {
+                        $deletion = $this->repository->db()->transaction(function (Database $db) use ($deletionId, $version, $tokenDigest, $recordingUid, $deleteArchive, $path, $relative, $bytes, $sha): array {
                             $row = $this->repository->lockDeletionRow($deletionId);
                             if (!$row) throw new \RuntimeException('recording_deletion_lease_lost');
                             $this->requireDeletionLease($row, $version, $tokenDigest, $db->now());
@@ -514,11 +520,13 @@ final class Worker {
                             if (!$lockedJob) throw new \RuntimeException('recording_archive_confirmation_required');
                             if ((string) ($row['operation_phase'] ?? '') !== 'source_prepared') throw new \RuntimeException('recording_deletion_scope_changed');
                             if ($this->deletionFlag($row['delete_archive'] ?? false) !== $deleteArchive) throw new \RuntimeException('recording_deletion_scope_changed');
+                            $permit = (string) ($row['operation_authorisation_id'] ?? '');
+                            if (preg_match('/^[a-f0-9]{32}$/D', $permit) !== 1) throw new \RuntimeException('recording_source_authorisation_missing');
                             if ((string) ($row['source_device'] ?? '') === '' || (string) ($row['source_inode'] ?? '') === ''
                                 || (int) ($row['source_size'] ?? -1) !== $bytes || (string) ($row['source_sha256'] ?? '') !== $sha) {
                                 throw new \RuntimeException('recording_source_identity_changed');
                             }
-                            if (is_file($path) || is_link($path)) throw new \RuntimeException('recording_source_identity_changed');
+                            if ($this->sourceProbe($path, $relative)) throw new \RuntimeException('recording_source_identity_changed');
                             $progress = $this->repository->deletionLeaseProgress($deletionId, $version, $tokenDigest, ['operation_phase' => 'source_deleted']);
                             if (!$progress) throw new \RuntimeException('recording_deletion_lease_lost');
                             return $progress;
@@ -539,7 +547,7 @@ final class Worker {
                     if ($phase !== 'source_deleted') throw new \RuntimeException('recording_deletion_scope_changed');
                     // Source cleanup is already complete: record its receipt under the original
                     // permit even if a legal hold has since been applied. No destructive action occurs.
-                    $this->repository->db()->transaction(function (Database $db) use ($deletionId, $version, $tokenDigest, $recordingUid, $contentVersion, $asset, $confirmation, $path): void {
+                    $this->repository->db()->transaction(function (Database $db) use ($deletionId, $version, $tokenDigest, $recordingUid, $contentVersion, $asset, $confirmation, $path, $relative): void {
                         $row = $this->repository->lockDeletionRow($deletionId);
                         if (!$row) throw new \RuntimeException('recording_deletion_lease_lost');
                         $this->requireDeletionLease($row, $version, $tokenDigest, $db->now());
@@ -547,8 +555,10 @@ final class Worker {
                         if (!$lockedJob) throw new \RuntimeException('recording_archive_confirmation_required');
                         if ((string) ($row['operation_phase'] ?? '') !== 'source_deleted') throw new \RuntimeException('recording_deletion_scope_changed');
                         if ($this->deletionFlag($row['delete_archive'] ?? false)) throw new \RuntimeException('recording_deletion_scope_changed');
-                        if (is_file($path) || is_link($path)) throw new \RuntimeException('recording_source_identity_changed');
-                        $this->finalizeDeletionLocked($row, $lockedJob, $asset, $confirmation, $tokenDigest, $recordingUid, $contentVersion, false, '', false, (string) ($row['operation_authorisation_id'] ?? ''));
+                        $permit = (string) ($row['operation_authorisation_id'] ?? '');
+                        if (preg_match('/^[a-f0-9]{32}$/D', $permit) !== 1) throw new \RuntimeException('recording_source_authorisation_missing');
+                        if ($this->sourceProbe($path, $relative)) throw new \RuntimeException('recording_source_identity_changed');
+                        $this->finalizeDeletionLocked($row, $lockedJob, $asset, $confirmation, $tokenDigest, $recordingUid, $contentVersion, false, '', false, $permit);
                     });
                     $this->stats['deletions']++;
                     continue;
@@ -583,7 +593,7 @@ final class Worker {
                 $archiveExistsNow = $this->archive->exists($objectKey);
                 if (!$archiveExistsNow) {
                     $originalPermit = (string) ($currentRow['operation_authorisation_id'] ?? '');
-                    if (preg_match('/^[a-f0-9]{32}$/D', $originalPermit) !== 1) throw new \RuntimeException('recording_deletion_scope_changed');
+                    if (preg_match('/^[a-f0-9]{32}$/D', $originalPermit) !== 1) throw new \RuntimeException('recording_archive_authorisation_missing');
                     // Recovery of an already-completed archive unlink: emit one receipt using the
                     // original operation permit, without requesting permission for a new unlink.
                     $this->repository->db()->transaction(function (Database $db) use ($deletionId, $version, $tokenDigest, $recordingUid, $contentVersion, $asset, $confirmation, $objectKey, $path): void {
@@ -597,7 +607,7 @@ final class Worker {
                         if ((string) ($row['archive_object_key'] ?? '') !== '' && (string) $row['archive_object_key'] !== $objectKey) throw new \RuntimeException('recording_archive_identity_mismatch');
                         if (is_file($path) || is_link($path)) throw new \RuntimeException('recording_source_identity_changed');
                         $permit = (string) ($row['operation_authorisation_id'] ?? '');
-                        if (preg_match('/^[a-f0-9]{32}$/D', $permit) !== 1) throw new \RuntimeException('recording_deletion_scope_changed');
+                        if (preg_match('/^[a-f0-9]{32}$/D', $permit) !== 1) throw new \RuntimeException('recording_archive_authorisation_missing');
                         $this->assertArchiveIdentity($confirmation);
                         if ($this->archive->exists($objectKey)) throw new \RuntimeException('recording_deletion_scope_changed');
                         $this->finalizeDeletionLocked($row, $lockedJob, $asset, $confirmation, $tokenDigest, $recordingUid, $contentVersion, true, 'missing_recovery', false, $permit);
@@ -628,6 +638,7 @@ final class Worker {
                     return $progress;
                 });
                 $version = (int) $deletion['version'];
+                $receiptOnlyMode = true;
                 $this->repository->db()->transaction(function (Database $db) use ($deletionId, $version, $tokenDigest, $recordingUid, $contentVersion, $holdVersion, $holdState, $archiveAuthExpires, $asset, $confirmation, $objectKey, $path): void {
                     $row = $this->repository->lockDeletionRow($deletionId);
                     if (!$row) throw new \RuntimeException('recording_deletion_lease_lost');
@@ -677,7 +688,7 @@ final class Worker {
                 $attempts = (int) $deletion['attempts'];
                 $state = $attempts >= (int) $deletion['max_attempts'] ? 'failed' : 'pending';
                 $delay = min(3600, 15 * (2 ** max(0, $attempts - 1)));
-                $outcome = $this->repository->deletionFailureOutcome($deletionId, (int) $deletion['version'], $tokenDigest, Support::safeReason($message), gmdate('Y-m-d H:i:s', $this->clock->now() + $delay), $state);
+                $outcome = $this->repository->deletionFailureOutcome($deletionId, (int) $deletion['version'], $tokenDigest, Support::safeReason($message), gmdate('Y-m-d H:i:s', $this->clock->now() + $delay), $state, $receiptOnlyMode);
                 if ($outcome === 'lost') {
                     $this->stats['deletion_lease_lost']++;
                     continue;
@@ -691,6 +702,20 @@ final class Worker {
                 if ($job) { $failedKey = $this->eventKey('deletion_failed|' . $recordingUid . '|' . $contentVersion . '|' . $attempts); $this->outboxEnqueue('deletion_failed', $recordingUid, $contentVersion, $this->callbackPayload('deletion_failed', $job, ['idempotency_key' => $failedKey, 'failure_class' => Support::safeReason($message), 'attempt' => $attempts]), $failedKey); }
             }
         }
+    }
+
+    private function sourceProbe(string $path, string $relative): bool {
+        $root = realpath($this->storage->readyRoot());
+        if (!$root) throw new \RuntimeException('recording_source_probe_unavailable');
+        $expected = $root . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
+        if ($path !== $this->storage->readyRoot() . '/' . $relative) throw new \RuntimeException('recording_source_path_invalid');
+        $parent = dirname($expected);
+        if (!is_dir($parent) || !is_readable($parent) || !is_executable($parent)) throw new \RuntimeException('recording_source_probe_unavailable');
+        clearstatcache(true, $expected);
+        $stat = @lstat($expected);
+        if ($stat === false) return false;
+        if (is_link($expected) || (($stat['mode'] & 0170000) !== 0100000)) throw new \RuntimeException('recording_source_identity_changed');
+        return true;
     }
 
     private function deletionFlag(mixed $value): bool {

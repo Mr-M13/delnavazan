@@ -137,7 +137,7 @@ def perform(payload: dict) -> dict:
         if size != int(payload["bytes"]) or sha != str(payload["sha256"]).lower():
             raise ValueError("archive_checksum_mismatch")
         return {"ok": True, "bytes": size, "sha256": sha, "receipt": receipt(path)}
-    if op == "delete":
+    if op == "delete_v2":
         identity()
         path = safe(payload["path"])
         deadline = payload.get("deadline")

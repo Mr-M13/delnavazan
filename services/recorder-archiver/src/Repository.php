@@ -338,8 +338,8 @@ final class Repository {
     }
 
     /** Record a deletion failure without stranding a durable release intent or an active hold. */
-    public function deletionFailureOutcome(int $id, int $version, string $tokenDigest, string $error, string $availableAt, string $failureState): string {
-        return $this->db->transaction(function (Database $db) use ($id, $version, $tokenDigest, $error, $availableAt, $failureState): string {
+    public function deletionFailureOutcome(int $id, int $version, string $tokenDigest, string $error, string $availableAt, string $failureState, bool $receiptOnly = false): string {
+        return $this->db->transaction(function (Database $db) use ($id, $version, $tokenDigest, $error, $availableAt, $failureState, $receiptOnly): string {
             $deletion = $this->lockDeletionRow($id);
             if (!$deletion) return 'lost';
             $job = $this->lockJob((string) $deletion['recording_uid']);
@@ -348,13 +348,13 @@ final class Repository {
             $holdActive = $job && (string) $job['legal_hold_state'] === 'active';
             $resume = !$holdActive && $this->deletionBool($deletion['resume_requested'] ?? false);
             $fields = ['lease_token_digest' => null, 'lease_expires_at' => null, 'updated_at' => $now, 'version' => $version + 1];
-            if ($holdActive) {
+            if ($holdActive && !$receiptOnly) {
                 $fields['state'] = 'held';
                 $fields['attempts'] = max(0, (int) $deletion['attempts'] - 1);
                 $fields['available_at'] = $now;
                 $fields['last_error'] = 'recording_legal_hold_active';
                 $fields['resume_requested'] = false;
-            } elseif ($resume) {
+            } elseif ($resume && !$holdActive) {
                 $fields['state'] = 'pending';
                 $fields['attempts'] = 0;
                 $fields['available_at'] = $now;
@@ -472,6 +472,7 @@ final class Repository {
                 // claim() increments the persisted version; callers must use the current version for
                 // their subsequent optimistic update or every completion/retry would be rejected.
                 $row['version'] = (int) $row['version'] + 1;
+                $row['attempts'] = (int) $fields['attempts'];
                 $row['_lease_token'] = $token;
                 $out[] = $row;
             }

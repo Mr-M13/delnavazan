@@ -73,7 +73,7 @@ final class RsyncArchiveAdapter implements ArchivePort {
         if ($deadline < 1) throw new \RuntimeException('archive_deadline_invalid');
         $expectedSha256 = strtolower($expectedSha256);
         if (preg_match('/^[a-f0-9]{64}$/D', $expectedSha256) !== 1 || $expectedBytes < 1 || $expectedIdentity === '') throw new \RuntimeException('archive_delete_identity_required');
-        $result = $this->helper(['op' => 'delete', 'path' => $objectKey, 'deadline' => $deadline, 'sha256' => $expectedSha256, 'bytes' => $expectedBytes, 'receipt' => $expectedIdentity]);
+        $result = $this->helper(['op' => 'delete_v2', 'path' => $objectKey, 'deadline' => $deadline, 'sha256' => $expectedSha256, 'bytes' => $expectedBytes, 'receipt' => $expectedIdentity]);
         if (($result['ok'] ?? false) !== true) throw new \RuntimeException('archive_deletion_failed');
         if (!hash_equals($expectedIdentity, (string) ($result['receipt'] ?? ''))) throw new \RuntimeException('archive_object_identity_mismatch');
         return ['deleted' => true, 'receipt' => (string) $result['receipt']];

@@ -817,25 +817,27 @@ final class RecordingControlPlane {
             $confirmation=$this->archiveConfirmationCount($recordingId,(int)$locked->content_version);
             if($confirmation<1)return array('result'=>array(),'throw'=>new \RuntimeException('recording_archive_confirmation_required'));
             $holdActive=(string)$locked->legal_hold_state==='active';
-            if($holdActive){
-                $proven=false;
-                $authId=isset($payload['authorisation_id'])&&is_string($payload['authorisation_id'])?$payload['authorisation_id']:'';
-                if(preg_match('/^[a-f0-9]{32}$/D',$authId)===1){
-                    $startEvent=$this->eventByIdempotencyKey($this->eventKey('deletion-start|'.$authId));
-                    $startEvidence=$startEvent?json_decode((string)$startEvent->evidence_json,true):null;
-                    $confirmationRow=$this->confirmationFor($recordingId,(int)$locked->content_version);
-                    if($startEvent&&is_array($startEvidence)
-                        &&(int)$startEvent->recording_id===$recordingId
-                        &&(int)$startEvent->content_version===(int)$locked->content_version
-                        &&(string)($startEvidence['authorisation_id']??'')===$authId
-                        &&(bool)($startEvidence['delete_archive']??false)===$archiveDeleted
-                        &&$confirmationRow
-                        &&hash_equals((string)($startEvidence['destination_sha256']??''),strtolower((string)$confirmationRow->destination_sha256))){
-                        $proven=true;
-                    }
+            $wpdb->last_error='';
+            $startedCount=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_events WHERE recording_id=%d AND content_version=%d AND event_type='deletion_started'",$recordingId,(int)$locked->content_version));
+            if((string)$wpdb->last_error!=='')return array('result'=>array(),'throw'=>new \RuntimeException('recording_persistence_failed'));
+            $proven=false;
+            $authId=isset($payload['authorisation_id'])&&is_string($payload['authorisation_id'])?$payload['authorisation_id']:'';
+            if(preg_match('/^[a-f0-9]{32}$/D',$authId)===1){
+                $startEvent=$this->eventByIdempotencyKey($this->eventKey('deletion-start|'.$authId));
+                $startEvidence=$startEvent?json_decode((string)$startEvent->evidence_json,true):null;
+                $confirmationRow=$this->confirmationFor($recordingId,(int)$locked->content_version);
+                if($startEvent&&is_array($startEvidence)
+                    &&(int)$startEvent->recording_id===$recordingId
+                    &&(int)$startEvent->content_version===(int)$locked->content_version
+                    &&(string)($startEvidence['authorisation_id']??'')===$authId
+                    &&(bool)($startEvidence['delete_archive']??false)===$archiveDeleted
+                    &&$confirmationRow
+                    &&hash_equals((string)($startEvidence['destination_sha256']??''),strtolower((string)$confirmationRow->destination_sha256))){
+                    $proven=true;
                 }
-                if(!$proven)return array('result'=>array(),'throw'=>new \RuntimeException('recording_legal_hold_active'));
             }
+            if($startedCount>0&&!$proven)return array('result'=>array(),'throw'=>new \RuntimeException('recording_transition_refused:unproven_deletion'));
+            if($holdActive&&!$proven)return array('result'=>array(),'throw'=>new \RuntimeException('recording_legal_hold_active'));
             if($deletedBytes<1||(string)$locked->source_sha256===''||!hash_equals((string)$locked->source_sha256,$deletedSha)||(int)$locked->source_bytes!==$deletedBytes){
                 $out=$this->applyTransitionLocked($locked,'deletion_refused','require_deletion',(string)$locked->lifecycle_state,$idempotency,$digest,$source,array('reason'=>'source_identity_mismatch'),0,'source_identity_mismatch');
                 if($out['error']!==null)return array('result'=>array(),'throw'=>$out['error']);

@@ -112,14 +112,28 @@ final class GoogleWorkspaceClassroomService {
      * @return array{eligible:bool,reason:string,evaluated_at:string,provider_control_verified:bool}
      */
     private function captureEligibility():array{
-        $gate='Delnavazan\\Platform\\Core\\Application\\RecordingAuthorisationGate';
-        $verified=class_exists($gate)&&method_exists($gate,'providerConsentEnforced')&&call_user_func(array($gate,'providerConsentEnforced'),'google_meet');
         return array(
             'eligible'=>false,
             'reason'=>'recording_provider_not_consent_enforced',
             'evaluated_at'=>gmdate('Y-m-d H:i:s'),
-            'provider_control_verified'=>(bool)$verified,
+            'provider_control_verified'=>self::providerCaptureControlVerified(),
         );
+    }
+
+    /** Stable capture-eligibility digest; wall-clock evaluation time is deliberately excluded. */
+    public static function captureEligibilityDigest(array $eligibility):string{
+        $stable=array(
+            'eligible'=>!empty($eligibility['eligible']),
+            'reason'=>(string)($eligibility['reason']??''),
+            'provider_control_verified'=>!empty($eligibility['provider_control_verified']),
+        );
+        $encoded=function_exists('wp_json_encode')?wp_json_encode($stable,JSON_UNESCAPED_SLASHES):json_encode($stable,JSON_UNESCAPED_SLASHES);
+        return hash('sha256',is_string($encoded)?$encoded:'');
+    }
+
+    private static function providerCaptureControlVerified():bool{
+        $gate='Delnavazan\\Platform\\Core\\Application\\RecordingAuthorisationGate';
+        return class_exists($gate)&&method_exists($gate,'providerConsentEnforced')&&call_user_func(array($gate,'providerConsentEnforced'),'google_meet');
     }
 
     /** Ensure an introductory booking has one organizer-owned Meet classroom. */
@@ -562,8 +576,11 @@ final class GoogleWorkspaceClassroomService {
             return array('updated'=>false,'reason'=>'classroom_not_ready');
         }
         $eligibility=$this->captureEligibility();
-        $digest=hash('sha256',wp_json_encode($eligibility,JSON_UNESCAPED_SLASHES) ?: '');
+        $digest=self::captureEligibilityDigest($eligibility);
         if((string)($classroom->recording_state??'')==='disabled'&&hash_equals((string)($classroom->recording_consent_digest??''),$digest)){
+            // Refresh only the recording guard (hourly skip), never classroom updated_at, so the
+            // booking join-policy guard is not starved. No provider call or audit row is emitted.
+            $this->repository->updateClassroom($classroomId,array('recording_consent_at'=>gmdate('Y-m-d H:i:s')),array('id'=>$classroomId));
             return array('updated'=>false,'reason'=>'already_disabled','recording_state'=>'disabled','eligibility'=>$eligibility);
         }
         $references=$this->openReferences($classroom);
@@ -594,7 +611,7 @@ final class GoogleWorkspaceClassroomService {
             'recording_state'=>'disabled',
             'recording_consent_digest'=>$digest,
             'recording_consent_at'=>$now,'failure_reason_code'=>null,
-            'updated_at'=>$now,'updated_by'=>0,
+            'updated_by'=>0,
         ),array('id'=>$classroomId));
         $this->audit($classroomId,'update','recording_disabled',$eligibility['reason']??null,$response);
         return array('updated'=>true,'recording_state'=>'disabled','eligibility'=>$eligibility);
@@ -923,7 +940,7 @@ final class GoogleWorkspaceClassroomService {
             'cohost_verified_at'=>$now,'cohost_error_code'=>null,'cohost_error_detail'=>null,
             'cohost_attempt_count'=>1,'cohost_next_attempt_at'=>null,
             'recording_state'=>$recordingOn?'configured':'disabled',
-            'recording_consent_digest'=>hash('sha256',wp_json_encode($eligibility,JSON_UNESCAPED_SLASHES) ?: ''),
+            'recording_consent_digest'=>self::captureEligibilityDigest($eligibility),
             'recording_consent_at'=>$now,'version'=>(int)$classroom->version+1,
             'failure_reason_code'=>null,'last_provider_response_code'=>null,'updated_at'=>$now,'updated_by'=>0,
         ),array('id'=>(int)$classroom->id));

@@ -81,6 +81,9 @@ $check('Meet capture is fail-closed until provider consent controls are verified
 $check('recording auto-generation is explicitly ON or OFF', str_contains($service, "'autoRecordingGeneration'=>\$recordingOn?'ON':'OFF'"));
 $check('recording and transcription are forcibly OFF in the convergence path', str_contains($service, "'autoRecordingGeneration'=>'OFF'") && str_contains($service, "'autoTranscriptionGeneration'=>'OFF'"));
 $check('booking and test classrooms also use the fail-closed capture eligibility', substr_count($service, '$this->captureEligibility()') >= 4);
+$check('capture convergence digest is deterministic and bound to stable eligibility facts', str_contains($service, 'captureEligibilityDigest') && substr_count($service, 'self::captureEligibilityDigest(') >= 2 && str_contains($service, "'eligible'=>!empty(\$eligibility['eligible'])" ) && !preg_match('/function captureEligibilityDigest.*?evaluated_at.*?\}/s', $service));
+$workerSource = $read('platform/src/Integrations/GoogleWorkspace/GoogleWorkspaceWorker.php');
+$check('worker applies the hourly recording guard to both lesson and booking classrooms', str_contains($workerSource, '$recordingGuardCurrent') && str_contains($workerSource, 'recording_consent_at') && substr_count($workerSource, '$recordingGuardCurrent') >= 3);
 $decision = $read('platform/src/Core/Application/RecordingDecisionAuthorityService.php');
 $consentPolicy = $read('platform/src/Core/Application/RecordingConsentPolicy.php');
 $check('Meet eligibility consumes the consent-first gate', str_contains($decision, 'playbackConsent(') && !str_contains($decision, "'lesson_recording_required'"));

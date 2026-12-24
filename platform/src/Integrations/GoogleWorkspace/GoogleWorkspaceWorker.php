@@ -120,17 +120,17 @@ final class GoogleWorkspaceWorker {
                 WorkerHealthService::heartbeat(self::HOOK);
                 try{
                     $service=new GoogleWorkspaceClassroomService();
+                    $last=(string)($classroom->recording_consent_at??'');
+                    $recordingGuardCurrent=(string)($classroom->recording_state??'')==='disabled'
+                        && $last!=='' && strtotime($last.' UTC')>time()-3600;
                     if((int)$classroom->lesson_id<1){
                         if((string)($classroom->updated_at??'')<=gmdate('Y-m-d H:i:s',time()-3600)){
                             $service->syncSpaceAccess((int)$classroom->id);
                         }
-                        $service->syncRecordingConfiguration((int)$classroom->id);
+                        if(!$recordingGuardCurrent)$service->syncRecordingConfiguration((int)$classroom->id);
                         continue;
                     }
-                    if((string)($classroom->recording_state??'')==='disabled'){
-                        $last=(string)($classroom->recording_consent_at??'');
-                        if($last!==''&&strtotime($last.' UTC')>time()-3600)continue;
-                    }
+                    if($recordingGuardCurrent)continue;
                     $service->syncRecordingConfiguration((int)$classroom->id);
                 }catch(\Throwable $error){do_action('dzn_meet_configuration_failed',(int)$classroom->id,get_class($error));}
             }

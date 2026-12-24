@@ -61,7 +61,6 @@ final class RecordingDecisionController {
         $key=sanitize_text_field((string)wp_unslash($_POST['idempotency_key']??''));
         try{
             if(!in_array($purpose,array(ConsentPurposeRegistry::STUDENT_RECORDING,ConsentPurposeRegistry::STUDENT_RESEARCH,ConsentPurposeRegistry::PRIVACY_TERMS),true))throw new \InvalidArgumentException('recording_decision_purpose_invalid');
-            $withdrawal=($purpose===ConsentPurposeRegistry::STUDENT_RESEARCH&&$choice==='withdraw')||($purpose===ConsentPurposeRegistry::STUDENT_RECORDING&&$choice==='decline');
             $service=new ConsentWithdrawalService();
             if($purpose===ConsentPurposeRegistry::STUDENT_RESEARCH&&$choice==='withdraw')$service->withdrawStudentResearch($noticeUid,$language,$key);
             elseif($purpose===ConsentPurposeRegistry::STUDENT_RECORDING&&$choice==='decline')$service->withdrawStudentRecording($noticeUid,$language,$key);

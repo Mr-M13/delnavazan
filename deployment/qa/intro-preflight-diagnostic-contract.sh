@@ -38,6 +38,22 @@ must_contain "$payload" "continuation_hold" "continuation hold check"
 must_contain "$payload" "student_occupancy" "student occupancy check"
 must_contain "$payload" "recent_requests" "recent request evidence"
 must_contain "$payload" "wp_set_current_user" "administrator read context"
+must_contain "$payload" "dzn_diag_safe_code" "safe message code redaction"
+must_contain "$payload" "diagnostic_check_refused" "free-text refusal redaction"
+for forbidden in "'city' =>" "'country' =>" "'detail' => \$error->getMessage()" "display_name"; do
+  if grep -Fq -- "$forbidden" "$payload"; then
+    echo "Intro diagnostic must redact PII/free text: $forbidden" >&2
+    exit 1
+  fi
+done
+if grep -Fq "'name' =>" "$payload"; then
+  echo "Intro diagnostic must not emit teacher or course names" >&2
+  exit 1
+fi
+if grep -Fq "wp_json_encode( \$rows )" "$payload" || grep -Fq "wp_json_encode( \$preview )" "$payload"; then
+  echo "Intro diagnostic must not emit raw occupancy rows or preview payloads" >&2
+  exit 1
+fi
 
 # --- wrapper ------------------------------------------------------------------
 must_contain "$wrapper" "eval-file" "WP-CLI eval-file"
@@ -61,6 +77,12 @@ if grep -Eq '^[[:space:]]+confirm:' "$workflow" || grep -Eq 'PURGE_ATTESTATION_T
   echo 'The read-only diagnostic must not carry a confirm token or attestation secret.' >&2
   exit 1
 fi
+if grep -Fq '| tee' "$workflow"; then
+  echo 'The diagnostic workflow must not tee raw payloads to Actions logs.' >&2
+  exit 1
+fi
+must_contain "$workflow" '> "$RUNNER_TEMP/intro-preflight-diagnostic.json"' "artifact-only diagnostic output"
+must_contain "$workflow" "retention-days: 30" "explicit artifact retention"
 
 # --- wiring and documentation -------------------------------------------------
 must_contain "$pr_gate" "intro-preflight-diagnostic-contract.sh" "PR gate wiring"

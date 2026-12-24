@@ -5,7 +5,8 @@ name: Diagnose intro preflight
 # A failed manual intro creation shows only an opaque EWI reference, and the
 # host keeps no readable PHP error log for that path, so the operator cannot
 # see which precondition refused. This workflow runs the same services the
-# action uses and prints each check with the exact exception.
+# action uses and writes only safe machine refusal codes to its artifact; raw
+# payloads and free-text messages are never teed to Actions logs.
 #
 # It writes nothing: no backup, no confirm token, no attestation, no provider
 # call and no notification.
@@ -139,8 +140,9 @@ jobs:
           set -Eeuo pipefail
           [[ -n "$PRODUCTION_SSH_USER" ]] || { echo 'Production SSH user is not configured.' >&2; exit 1; }
           bash deployment/qa/intro-preflight-diagnostic.sh "$COMMIT_SHA" "$STUDENT_REFERENCE" "$TEACHER_ID" "$COURSE_ID" "$LOCAL_DATE" "$LOCAL_TIME" "$TIMEZONE" \
-            | tee "$RUNNER_TEMP/intro-preflight-diagnostic.json"
-          jq -e '.ok == true and .read_only == true' "$RUNNER_TEMP/intro-preflight-diagnostic.json" >/dev/null
+            > "$RUNNER_TEMP/intro-preflight-diagnostic.json"
+          jq -e '.ok == true and .read_only == true' "$RUNNER_TEMP/intro-preflight-diagnostic.json" >/dev/null \
+            || { echo 'Intro pre-flight diagnostic did not complete; see the explicit-retention artifact.' >&2; exit 1; }
 
       - name: Preserve diagnostic evidence
         if: always()

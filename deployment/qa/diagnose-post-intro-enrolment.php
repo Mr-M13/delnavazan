@@ -32,13 +32,32 @@ function dzn_diag_enrol_cap( array $rows, int $limit = 60 ): array {
 	return array_slice( array_values( $rows ), 0, $limit );
 }
 
-/** Convert a wpdb row to a plain array of scalar values. */
+/** Detect free-text note/detail/summary fields that must never be emitted. */
+function dzn_diag_enrol_sensitive_key( string $key ): bool {
+	$normalised = strtolower( $key );
+	if ( in_array( $normalised, array(
+		'note', 'notes', 'detail', 'reason', 'feedback_reason', 'summary', 'description', 'message',
+		'exception_detail', 'conflict_detail', 'last_error_detail',
+	), true ) ) {
+		return true;
+	}
+	return str_ends_with( $normalised, '_detail' )
+		|| str_ends_with( $normalised, '_notes' )
+		|| str_ends_with( $normalised, '_note' )
+		|| str_contains( $normalised, 'payload' );
+}
+
+/** Convert a wpdb row to a plain array of scalar values with free text redacted. */
 function dzn_diag_enrol_plain( ?object $row ): ?array {
 	if ( null === $row ) {
 		return null;
 	}
 	$out = array();
 	foreach ( (array) $row as $key => $value ) {
+		if ( dzn_diag_enrol_sensitive_key( (string) $key ) ) {
+			$out[ $key ] = null === $value || '' === (string) $value ? $value : '[redacted]';
+			continue;
+		}
 		$out[ $key ] = is_scalar( $value ) || null === $value ? $value : wp_json_encode( $value );
 	}
 	return $out;
@@ -108,7 +127,7 @@ if ( is_array( $enrolment ) && (int) ( $enrolment['student_id'] ?? 0 ) > 0 ) {
 }
 if ( $student_id > 0 ) {
 	$student = dzn_diag_enrol_plain( $wpdb->get_row( $wpdb->prepare(
-		"SELECT id,uid,reference_code,status,archived_at,timezone,city,country_code,created_at FROM {$wpdb->prefix}dzn_students WHERE id=%d",
+		"SELECT id,uid,reference_code,status,archived_at,created_at FROM {$wpdb->prefix}dzn_students WHERE id=%d",
 		$student_id
 	) ) );
 }
@@ -166,12 +185,12 @@ if ( $request_ids !== array() ) {
 	}
 
 	$report['intro_outcomes'] = dzn_diag_enrol_cap( array_map( 'dzn_diag_enrol_plain', (array) $wpdb->get_results( $wpdb->prepare(
-		"SELECT id,uid,booking_request_id,confirmation_id,teacher_id,student_id,outcome,note,occurred_at,source,recorded_by,recorded_at FROM {$wpdb->prefix}dzn_booking_request_intro_outcomes WHERE booking_request_id IN ($placeholders) ORDER BY id DESC LIMIT 60",
+		"SELECT id,uid,booking_request_id,confirmation_id,teacher_id,student_id,outcome,occurred_at,source,recorded_by,recorded_at FROM {$wpdb->prefix}dzn_booking_request_intro_outcomes WHERE booking_request_id IN ($placeholders) ORDER BY id DESC LIMIT 60",
 		...$request_ids
 	) ) ), 60 );
 
 	$report['preparations'] = dzn_diag_enrol_cap( array_map( 'dzn_diag_enrol_plain', (array) $wpdb->get_results( $wpdb->prepare(
-		"SELECT id,uid,booking_request_id,outcome_id,student_id,teacher_id,intro_lesson_id,standard_course_id,product_id,region_code,coordination_case_id,candidate_id,assent_id,proposal_family_id,proposal_option_id,proposal_version_id,provisional_event_id,arrangement_id,enrolment_id,continuation_case_id,slot_authority_id,reservation_id,offer_id,offer_uid,pattern_id,state,exception_code,exception_detail,prepared_at,student_action_at,teacher_notified_at,last_attempt_at,created_at,updated_at FROM {$wpdb->prefix}dzn_post_intro_preparations WHERE booking_request_id IN ($placeholders) ORDER BY id DESC LIMIT 60",
+		"SELECT id,uid,booking_request_id,outcome_id,student_id,teacher_id,intro_lesson_id,standard_course_id,product_id,region_code,coordination_case_id,candidate_id,assent_id,proposal_family_id,proposal_option_id,proposal_version_id,provisional_event_id,arrangement_id,enrolment_id,continuation_case_id,slot_authority_id,reservation_id,offer_id,offer_uid,pattern_id,state,exception_code,prepared_at,student_action_at,teacher_notified_at,last_attempt_at,created_at,updated_at FROM {$wpdb->prefix}dzn_post_intro_preparations WHERE booking_request_id IN ($placeholders) ORDER BY id DESC LIMIT 60",
 		...$request_ids
 	) ) ), 60 );
 
@@ -215,7 +234,7 @@ if ( $lesson_ids !== array() ) {
 	$lplaceholders = implode( ',', array_fill( 0, count( $lesson_ids ), '%d' ) );
 
 	$report['lesson_schedule_versions'] = dzn_diag_enrol_cap( array_map( 'dzn_diag_enrol_plain', (array) $wpdb->get_results( $wpdb->prepare(
-		"SELECT id,lesson_id,version_number,starts_at_utc,ends_at_utc,schedule_timezone,local_wall_date,local_wall_time,reason,changed_by,created_at,superseded_at FROM {$wpdb->prefix}dzn_lesson_schedule_versions WHERE lesson_id IN ($lplaceholders) ORDER BY lesson_id,version_number LIMIT 80",
+		"SELECT id,lesson_id,version_number,starts_at_utc,ends_at_utc,schedule_timezone,local_wall_date,local_wall_time,changed_by,created_at,superseded_at FROM {$wpdb->prefix}dzn_lesson_schedule_versions WHERE lesson_id IN ($lplaceholders) ORDER BY lesson_id,version_number LIMIT 80",
 		...$lesson_ids
 	) ) ), 80 );
 
@@ -257,12 +276,12 @@ if ( $student_id > 0 ) {
 		$kplaceholders = implode( ',', array_fill( 0, count( $case_ids ), '%d' ) );
 
 		$report['continuation_decisions'] = dzn_diag_enrol_cap( array_map( 'dzn_diag_enrol_plain', (array) $wpdb->get_results( $wpdb->prepare(
-			"SELECT id,uid,continuation_case_id,decision_sequence,decision,source,actor_basis,actor_user_id,principal_link_id,guardian_grant_id,feedback_reason,evidence_at,occurred_at,recorded_at FROM {$wpdb->prefix}dzn_canonical_continuation_decisions WHERE continuation_case_id IN ($kplaceholders) ORDER BY decision_sequence LIMIT 40",
+			"SELECT id,uid,continuation_case_id,decision_sequence,decision,source,actor_basis,actor_user_id,principal_link_id,guardian_grant_id,evidence_at,occurred_at,recorded_at FROM {$wpdb->prefix}dzn_canonical_continuation_decisions WHERE continuation_case_id IN ($kplaceholders) ORDER BY decision_sequence LIMIT 40",
 			...$case_ids
 		) ) ), 40 );
 
 		$report['continuation_reservations'] = dzn_diag_enrol_cap( array_map( 'dzn_diag_enrol_plain', (array) $wpdb->get_results( $wpdb->prepare(
-			"SELECT id,uid,continuation_case_id,decision_id,slot_authority_id,teacher_id,student_id,course_id,source_intro_lesson_id,source_intro_schedule_version_id,starts_at_utc,ends_at_utc,occupied_ends_at_utc,duration_minutes,buffer_minutes,schedule_timezone,local_wall_date,local_wall_time,reserved_at,expires_at,state,conflict_detail,rule_version,reservation_version FROM {$wpdb->prefix}dzn_canonical_continuation_reservations WHERE continuation_case_id IN ($kplaceholders) ORDER BY id DESC LIMIT 20",
+			"SELECT id,uid,continuation_case_id,decision_id,slot_authority_id,teacher_id,student_id,course_id,source_intro_lesson_id,source_intro_schedule_version_id,starts_at_utc,ends_at_utc,occupied_ends_at_utc,duration_minutes,buffer_minutes,schedule_timezone,local_wall_date,local_wall_time,reserved_at,expires_at,state,rule_version,reservation_version FROM {$wpdb->prefix}dzn_canonical_continuation_reservations WHERE continuation_case_id IN ($kplaceholders) ORDER BY id DESC LIMIT 20",
 			...$case_ids
 		) ) ), 20 );
 	}
@@ -397,13 +416,13 @@ if ( $student_id > 0 ) {
 	if ( $preparation_ids !== array() ) {
 		$prepplaceholders = implode( ',', array_fill( 0, count( $preparation_ids ), '%d' ) );
 		$report['activation_jobs'] = dzn_diag_enrol_cap( array_map( 'dzn_diag_enrol_plain', (array) $wpdb->get_results( $wpdb->prepare(
-			"SELECT id,uid,purchase_id,preparation_id,offer_id,entitlement_id,state,attempt_count,next_attempt_at,last_error_code,last_error_detail,checkpoint,completed_at,created_at,updated_at FROM {$wpdb->prefix}dzn_post_intro_activation_jobs WHERE preparation_id IN ($prepplaceholders) ORDER BY id DESC LIMIT 20",
+			"SELECT id,uid,purchase_id,preparation_id,offer_id,entitlement_id,state,attempt_count,next_attempt_at,last_error_code,checkpoint,completed_at,created_at,updated_at FROM {$wpdb->prefix}dzn_post_intro_activation_jobs WHERE preparation_id IN ($prepplaceholders) ORDER BY id DESC LIMIT 20",
 			...$preparation_ids
 		) ) ), 20 );
 	}
 
 	$report['commercial_exceptions'] = dzn_diag_enrol_cap( array_map( 'dzn_diag_enrol_plain', (array) $wpdb->get_results( $wpdb->prepare(
-		"SELECT id,uid,reference_code,reason_code,severity,state,fingerprint,summary,offer_id,purchase_id,obligation_id,evidence_id,claim_id,term_id,detected_at,last_seen_at,occurrence_count,resolved_at,resolved_by FROM {$wpdb->prefix}dzn_commercial_exceptions WHERE student_id=%d ORDER BY id DESC LIMIT 40",
+		"SELECT id,uid,reference_code,reason_code,severity,state,fingerprint,offer_id,purchase_id,obligation_id,evidence_id,claim_id,term_id,detected_at,last_seen_at,occurrence_count,resolved_at,resolved_by FROM {$wpdb->prefix}dzn_commercial_exceptions WHERE student_id=%d ORDER BY id DESC LIMIT 40",
 		$student_id
 	) ) ), 40 );
 }

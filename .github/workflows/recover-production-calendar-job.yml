@@ -92,7 +92,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           [[ -n "$PRODUCTION_SSH_USER" ]] || { echo 'Production SSH user is not configured.' >&2; exit 1; }
-          bash deployment/qa/production-calendar-job-recovery.sh "$COMMIT_SHA" "$JOB_ID" "$CONFIRM" | tee "$RUNNER_TEMP/calendar-job-recovery.txt"
+          bash deployment/qa/production-calendar-job-recovery.sh "$COMMIT_SHA" "$JOB_ID" "$CONFIRM" > "$RUNNER_TEMP/calendar-job-recovery.txt"
 
       - name: Preserve recovery evidence
         if: always() && hashFiles('${{ runner.temp }}/calendar-job-recovery.txt') != ''
@@ -100,3 +100,4 @@ jobs:
         with:
           name: calendar-job-recovery-${{ inputs.job_id }}
           path: ${{ runner.temp }}/calendar-job-recovery.txt
+          retention-days: 7

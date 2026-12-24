@@ -1158,9 +1158,12 @@ is optional strict parity. Docker is required only for the runtime suites.
 - **Intro pre-flight diagnostic:** a failed admin "Create intro" shows only an opaque
   `EWI-…` reference and the host keeps no readable PHP error log for it, so
   `deployment/qa/intro-preflight-diagnostic.sh` runs the same read-only pre-flight on the host
-  and prints each check with the exact exception. It writes nothing, takes no backup, needs no
-  confirm token and no attestation, and is dispatched only through the protected
-  workflow-dispatch-only `diagnose-intro-preflight.yml` from `main`. Its offline source contract,
+  and reports only safe machine refusal codes/counts for each check (never student
+  location/timezone, teacher or course names, raw occupancy rows, preview payloads or free-text
+  exception messages). It writes nothing, takes no backup, needs no confirm token and no
+  attestation, and is dispatched only through the protected workflow-dispatch-only
+  `diagnose-intro-preflight.yml` from `main`; that workflow writes the JSON only to its
+  explicit-retention artifact and never tees raw output to Actions logs. Its offline source contract,
   `bash deployment/qa/intro-preflight-diagnostic-contract.sh`, runs in the PR gate's
   production-tooling step.
 - **Post-intro enrolment read-only diagnosis:** a stuck post-intro enrolment recovery has no
@@ -1170,12 +1173,21 @@ is optional strict parity. Docker is required only for the runtime suites.
   reports the recorded states for one Enrolment (by `ENR-…` reference) or one booking request
   (by numeric id) on the host: the historical lesson and schedule occurrence, the continuation
   hold, the offer, checkout, settlement and activation states, and the notification and audit
-  trail. It writes nothing, takes no backup, needs no confirm token and no attestation, and is
+  trail. Free-text notes, exception/conflict/last-error details, summaries and feedback reasons
+  are removed or redacted as `[redacted]`, and student city/country/timezone are not selected or
+  emitted. It writes nothing, takes no backup, needs no confirm token and no attestation, and is
   dispatched only through the protected, workflow-dispatch-only
   `diagnose-post-intro-enrolment.yml` from `main` with the exact current `main` SHA and the
-  deployed build SHA. Its offline source contract,
+  deployed build SHA; that workflow writes the JSON only to its explicit-retention artifact and
+  never tees raw output to Actions logs. Its offline source contract,
   `bash deployment/qa/diagnose-post-intro-enrolment-contract.sh`, runs in the PR gate's
   production-tooling step and proves the payload executes SELECT statements only.
+- **Calendar recovery and static-serving diagnostics:** `production-calendar-job-recovery.php`
+  emits safe machine error codes only (no character-filtered error hint text), and
+  `production-static-serving-diagnostic.sh` emits only `.htaccess` directive names and
+  DocumentRoot presence (never directive values, rule lines or DocumentRoot paths). Their
+  workflow-dispatch-only outputs are written directly to artifacts (never teed to Actions logs)
+  with explicit 7-day retention.
 - **Backup and rollback tooling:** `deployment/qa/backup-point.sh` takes one verified production
   rollback point on the host — a gzip + SHA-256 database export, a `public_html` archive without
   `wp-content/cache`, and a manifest recording the `main-<12 SHA>` build identity and

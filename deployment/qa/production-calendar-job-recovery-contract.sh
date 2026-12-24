@@ -21,4 +21,8 @@ grep -Fq 'workflow_dispatch' "$workflow" || fail 'recovery workflow must be manu
 grep -Fq 'environment: production' "$workflow" || fail 'recovery workflow must use production environment'
 grep -Fq 'refs/heads/main' "$workflow" || fail 'recovery workflow must require main'
 grep -Fq 'RECOVER' "$workflow" || fail 'recovery workflow must require confirmation'
+if grep -Fq 'dispatch_error_hint' "$payload"; then fail 'recovery must not emit character-filtered free-text hints'; fi
+if grep -Fq '| tee' "$workflow"; then fail 'recovery workflow must not tee output to Actions logs'; fi
+grep -Fq '> "$RUNNER_TEMP/calendar-job-recovery.txt"' "$workflow" || fail 'recovery workflow must write artifact-only output'
+grep -Fq 'retention-days: 7' "$workflow" || fail 'recovery artifact must set explicit short retention'
 echo 'calendar job recovery contract: PASS'

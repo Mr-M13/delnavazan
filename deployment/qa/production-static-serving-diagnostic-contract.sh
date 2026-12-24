@@ -21,7 +21,19 @@ if grep -Eiq '\b(db export|db import|maintenance-mode|DELETE FROM|wp_update|wp_i
   echo 'FAIL production static diagnostic must remain read-only' >&2
   exit 1
 fi
-echo 'PASS production static serving diagnostic contract'
 
 need "$diagnostic" 'bash -s -- "$ROOT_REL" "$THEME_REL"'
 need "$diagnostic" 'for rel in wp-content wp-content/themes "$theme_rel"'
+if grep -Fq 'VHOST_DOCUMENT_ROOT=' "$diagnostic"; then
+  echo 'FAIL static diagnostic must not print DocumentRoot values' >&2
+  exit 1
+fi
+need "$diagnostic" 'VHOST_DOCUMENT_ROOT_PRESENT=yes'
+need "$diagnostic" 'HTACCESS_RULE path=$file directive='
+if grep -Fq '| tee' "$workflow"; then
+  echo 'FAIL static diagnostic workflow must not tee output to Actions logs' >&2
+  exit 1
+fi
+need "$workflow" '> "$RUNNER_TEMP/production-static-serving-diagnostic.txt"'
+need "$workflow" 'retention-days: 7'
+echo 'PASS production static serving diagnostic contract'

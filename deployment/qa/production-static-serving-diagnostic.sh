@@ -72,7 +72,7 @@ done
 for file in "$root/.htaccess" "$root/wp-content/.htaccess" "$root/wp-content/themes/.htaccess" "$theme/.htaccess"; do
   if [[ -f "$file" ]]; then
     printf 'HTACCESS path=%s real=%s mode=%s\n' "$file" "$(realpath "$file")" "$(stat -c '%a:%F' "$file")"
-    awk 'BEGIN{IGNORECASE=1} /^[[:space:]]*(RewriteEngine|RewriteBase|RewriteCond|RewriteRule|<IfModule|<Files|Require|Deny|Allow|Options|</ {print}' "$file" | sed "s#^#HTACCESS_RULE path=$file rule=#"
+    awk 'BEGIN{IGNORECASE=1} /^[[:space:]]*(RewriteEngine|RewriteBase|RewriteCond|RewriteRule|<IfModule|<Files|Require|Deny|Allow|Options|<\/?[A-Za-z]+)/ {line=$0; sub(/^[[:space:]]+/,"",line); split(line,parts,/[[:space:]]+/); directive=parts[1]; gsub(/[^A-Za-z0-9_<>\/-]/,"",directive); if(directive!="") print directive}' "$file" | sed "s#^#HTACCESS_RULE path=$file directive=#"
   fi
 done
 
@@ -83,7 +83,7 @@ for file in \
   "$HOME/.config/apache/domains/delnavazan.com.conf" \
   "/usr/local/directadmin/data/users/$USER/domains/delnavazan.com.conf"; do
   if [[ -r "$file" ]]; then
-    awk 'BEGIN{IGNORECASE=1} /^[[:space:]]*(DocumentRoot|documentroot)[[:space:]=]/ {value=$2; sub(/^[[:space:]]*/, "", value); print "VHOST_DOCUMENT_ROOT=" value}' "$file"
+    awk 'BEGIN{IGNORECASE=1} /^[[:space:]]*(DocumentRoot|documentroot)[[:space:]=]/ {print "VHOST_DOCUMENT_ROOT_PRESENT=yes"}' "$file"
   fi
 done
 REMOTE

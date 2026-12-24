@@ -21,7 +21,7 @@ rows and entry-point detail below remain the inventory source.
 
 | ID | Component | Location | Responsibility | Verification | Notes |
 |---|---|---|---|---|---|
-| C-01 | WordPress core | Hosted WordPress | CMS, users, roles, options, cron, REST foundation | UNVERIFIED_HOST | Version/active plugins to be captured read-only. |
+| C-01 | WordPress core | Hosted WordPress | CMS, users, roles, options, cron, REST foundation | SOURCE_COMPLETE (Phase 1 source scope; live host/provider fields UNVERIFIED_HOST, deferred A-11/WP-M1) | WP-M1 `work-packages/WP-M1-HOST-BASELINE.md` maps C-01 fields/checklist; recorded Phase 0 diagnostics cover WP 7.2/plugin build/schema/5 cron hooks/SSL/DNS; live host/provider fields remain approved read-only operator evidence and Phase 3/4/9. |
 | C-02 | Delnavazan Platform plugin | `platform/` (`platform/delnavazan-platform.php`) | Canonical domain/backend, workflows, APIs, admin, integrations | VERIFIED_REPO | Version 0.1.0; schema 66; migration head `103_notification_rule_engine`; build ID `stripe-live-mode-20261106.1`. |
 | C-03 | Core/Application/Infrastructure | `platform/src/Core/**` | Container/bootstrap, migrations, persistence, scheduling, configuration, support services | PARTIAL | Migration runner `Core/Infrastructure/Migration/Migrator.php`. Full service map pending Phase 1. |
 | C-04 | Admin dashboard / Academy console | `platform/src/Admin/**`, `theme/` views | Overview, Enrolments ledger, Operations/System Health target, Configuration Centre, diagnostics, record actions | PARTIAL | Overview = Needs Attention + Coverage Clock; Academy/Enrolments joined ledger documented in `AGENTS.md`. |
@@ -43,6 +43,19 @@ rows and entry-point detail below remain the inventory source.
 | C-20 | Deployment and corrective tooling | `deployment/**`, `.github/workflows/**`, `tools/ci/**` | Guarded deploy, RCA pipeline, backup/restore, QA/corrective commands, CI contracts | VERIFIED_REPO | 30 workflow files; no local build. |
 | C-21 | Operational and engineering docs | `docs/**`, `README.md`, `AGENTS.md` | Runbooks, architecture, audits, policies, governance | VERIFIED_REPO | Prior reliability register at `docs/engineering/RELIABILITY-PROGRAMME-REGISTER-20261214.md`. |
 
+**Phase 1 coverage reconciliation (2026-12-23):** the authoritative source-scope status is
+[`17-PHASE1-COVERAGE-REGISTER.md`](17-PHASE1-COVERAGE-REGISTER.md): all **C-01..C-20** are
+`SOURCE_COMPLETE` for Phase 1 source-investigation scope, with C-01 live host/provider fields
+explicitly deferred under A-11/WP-M1 operator actions and **all runtime/external verification still
+open**. Earlier working labels elsewhere in this inventory (for example `PARTIAL` on C-03..C-19)
+are retained as historical inventory snapshots, not contrary coverage totals. WP-C3/WP-D5
+package-accuracy corrections and unresolved reviewer findings are in
+[`18-REVIEW-EXCEPTION-ACTION-REGISTER.md`](18-REVIEW-EXCEPTION-ACTION-REGISTER.md); Meta Pixel
+corrective findings/CAPI investigation are in [`08-AUDIT-FINDINGS.md`](08-AUDIT-FINDINGS.md) and
+[`19-META-PIXEL-CAPI-INVESTIGATION.md`](19-META-PIXEL-CAPI-INVESTIGATION.md); consolidated Phase 1
+gate submission evidence is in
+[`work-packages/WP-M2-PHASE1-GATE.md`](work-packages/WP-M2-PHASE1-GATE.md). WP-M2 §5.1 is the revision-bound source-delta ledger reconciling all 21 files changed between package baselines and candidate base `3ab36b69` (PR #1317 Meta consent + PR #1319 presentation hotfix), including X-10/X-11 external edges and their coverage owners; no intervening production source is unassigned.
+
 Repository size at baseline (measured for orientation only, not a completeness metric):
 `platform/` ~950 PHP files under `platform/src`; `platform/tests/` ~810 top-level files;
 `theme/` ~225 files; `services/` ~68 files; 30 workflows in `.github/workflows/`.
@@ -60,6 +73,8 @@ Repository size at baseline (measured for orientation only, not a completeness m
 | X-07 | Hosting: `cp119.hosting-cloud.net` (per README) | Web host, PHP/MariaDB, SSH deploy target, backups | GitHub `production` environment secrets | UNVERIFIED_HOST (not accessed this session) |
 | X-08 | GitHub Actions / protected environment | CI, deploy, corrective workflows, backup install | Repository settings/ruleset | VERIFIED_GITHUB (ruleset, environment, recent runs) |
 | X-09 | Optional encrypted rclone remote | Offsite backup copy | Host cron env (owner action) | UNVERIFIED_HOST; latest install recorded OFFSITE=skipped in tooling |
+| X-10 | Meta Pixel (browser-side advertising measurement) | Optional browser PageView after affirmative consent; one-shot browser `Lead` after authoritative successful intro booking reference; no server-side CAPI | `IntegrationSettingsService` provider `meta_pixel` (public pixel id + enabled switch); theme `consent.js`/`MetaPixel.php` gated by `dzn_marketing_consent=accepted` | Repository source-reviewed (PR #1317; presentation hotfix #1319): public pixel-id meta/config only, no server CAPI, no generic events; `ORP-SEC-005`/`ORP-GOV-006`/`ORP-DATA-002`/`ORP-GOV-007`/`ORP-OPS-002` remain OPEN; live provider/consent state UNVERIFIED_PROVIDER beyond recorded post-#1319 browser verification; external CAPI provenance requires operator evidence (`19-META-PIXEL-CAPI-INVESTIGATION.md`). |
+| X-11 | OpenAI Ads / ChatGPT Ads conversion delivery (server-side worker) | Hourly WP-Cron worker sends confirmed introductory conversion events (`appointment_scheduled`) to `https://bzr.openai.com/v1/events` with local option/lease/idempotency state | `ChatGptAdsConversionWorker.php:21–46,80–124`; config `chatgpt_ads` settings/env names `DZN_CHATGPT_ADS_API_KEY`, `DZN_CHATGPT_ADS_PIXEL_ID` (names only, never values); registered in plugin bootstrap `platform/delnavazan-platform.php:157` | Source-reviewed dependency (distinct from Meta Pixel/CAPI; no credentials or live send claimed); `UNVERIFIED_PROVIDER` for live configuration/delivery/retention; worker/outbox runtime is Phase 3/4/7 work. |
 
 No credential values, tokens, private keys, host passwords or personal data may be recorded in this
 inventory.
@@ -190,16 +205,17 @@ Detailed evidence and limitations: `PROGRAMME-STATUS.md` §3 and §3b (read-only
 | Field | Status | Evidence / remaining limitation |
 |---|---|---|
 | WordPress core / PHP / schema | **VERIFIED (CLI only for PHP):** WP `7.2`, **production-host WP-CLI PHP `8.1.34`**, schema `66`, `completed_052=true`; web-serving PHP/FPM version NOT measured | Release diagnostic run 49982477241 executes via WP-CLI; its PHP_VERSION is the CLI process, not proven web runtime. Host WP-CLI differs from local/CI PHP 8.3.35 → ORP-INFRA-001. MariaDB server version not reported. |
-| Plugin deployed build / active state | **VERIFIED** build `main-d06aa46dff2a`, plugin version `0.1.0`, plugin active, maintenance inactive, stylesheet present | Release diagnostic run 49982477241; full active-plugin list not output. |
+| Plugin deployed build / active state (historical 2026-12-17 Phase 0 baseline) | **VERIFIED AT PHASE 0** build `main-d06aa46dff2a`, plugin version `0.1.0`, plugin active, maintenance inactive, stylesheet present | Release diagnostic run 49982477241; full active-plugin list not output; current production build is `main-3ab36b69fe53` per dated release evidence in PROGRAMME-STATUS §3/§6. |
 | Hosting plan / PHP workers / limits / cron mode / disk | **PARTIAL / UNVERIFIED** | WP-Cron enabled, LiteSpeed/Cloudflare visible; worker count/limits, PHP extensions/FPM config, disk quota, host logs still require operator/host report. |
 | SSL / DNS / public HTTP | **VERIFIED (basic)** | HTTPS 200 (Cloudflare/LiteSpeed) and Let's Encrypt cert valid 2026-11-26→2027-02-24; A records Cloudflare `172.67.162.68`/`104.21.73.116`; renewal automation/full DNS unverified. |
 | Static serving / `.htaccess` / vhost paths | **PARTIAL** | Path/theme metadata partial via run 49982481802 (real non-symlink paths, theme asset SHA-256); diagnostic tool failed at `.htaccess` awk regex (ORP-OPS-001), so rules/vhost/HTTP assets unverified. |
 | Scheduled jobs / workers (live) | **VERIFIED for 5 WP-Cron hooks** | Release diagnostic: Meet classroom worker scheduled `dzn_five_minutes` (next 2026-12-17 05:18:49 UTC), post-intro activation, lesson reschedule, lesson completion automation, calendar projection dispatch scheduled; projection worker ready; host cron/Pi/gateway services still unverified. |
 | Backup points / restore / offsite | **UNVERIFIED_HOST** | Tooling documented in backup runbook; latest host backup point, cron run, rclone offsite and restore rehearsal not verified (ORP-RISK-004; Phase 9). |
 | External integration connectivity (presence/state) | **PARTIAL** | Google OAuth configured and provider reachable; Meet organizer OAuth connected/active/valid; Stripe live account active/enabled with secret/webhook present and test disabled. Operator observation 2026-12-17: email Inbox (not Spam), WhatsApp received, SMS.ir received using default academy contacts (values not recorded). Storage/Meta template approval/other live checks remain unverified; ongoing monitoring Phase 7/8. |
-| Feature flags/runtime settings | **PARTIAL** | Meet classroom flags/cron and Stripe mode observed; tune pilot/full option list not yet enumerated. |
-| Known incidents/unresolved defects | **PARTIAL** | Prior register seeds + live diagnostic signals: failed activation jobs/notifications (ORP-ENR-001); historical GitHub incidents/open PRs #1100/#1129. |
+| Feature flags/runtime settings | **PARTIAL** | Meet classroom flags/cron and Stripe mode observed; tune pilot/full option list not yet enumerated. WP-M1 `work-packages/WP-M1-HOST-BASELINE.md` §2/§3 provides the approved read-only non-secret flag/cutover checklist (no sealed options/secrets); live collection remains deferred. |
+| Known incidents/unresolved defects | **PARTIAL** | Prior register seeds + live diagnostic signals: failed activation jobs/notifications (ORP-ENR-001); historical GitHub incidents/open PRs #1100/#1129. Findings register now records 38 open findings (10 confirmed/28 potential) including Meta Pixel `ORP-SEC-005`/`ORP-GOV-006` confirmed and `ORP-DATA-002`/`ORP-GOV-007`/`ORP-OPS-002` potential; none closed. |
 | Operational data signals (sanitised counts) | **OBSERVED** | Activation jobs grouped by state: completed 5 / failed 3 (`meet_calendar_conference_mismatch`); bounded recent-job sample identifies `checkpoint=paid` for failed ids 6 and 7 only (third failed job's checkpoint not shown); calendar jobs completed 14 / failed 1; notifications sent 39/cancelled 65/failed 13; preparation activated 7/checkout_pending 4/exception 3/expired 1/prepared 6; canonical lessons authorised 64/completed 14; attendance conflicts 0; payability pending 0; settlements 8; instalment policy active v5. Aggregates/samples are not linked per job; investigate under ORP-ENR-001/Phase 3/8; counts do not prove health. |
+| Meta Pixel / advertising consent and external CAPI provenance | **CORRECTIVE DEPLOYED/VERIFIED (CURRENT PRODUCTION BUILD `main-3ab36b69fe53`); FINDINGS OPEN pending independent/legal/operator closure** | Pre-corrective production HTML/network showed Meta Pixel loading/PageView without affirmative consent and published policies contradicted it; PR #1317 merged `e346373e` (reviewer-unavailability fallback; not approval) and deployed run `51317356463` (build `main-e346373ed42c`, schema 66 unchanged, smoke passed) implements consent-first default-deny UI/loader/tests and draft policy updates (unpublished). Urgent presentation-only consent hotfix PR #1319 merged `3ab36b69` (reviewer-unavailability fallback; not approval) and deployed run `51323721010` (completed 2026-12-23T11:46:02Z; after build `main-3ab36b69fe53`, schema 66 unchanged, smoke passed, maintenance not required); current production serves that build. #1317 browser verification is not attributed to #1319; separate post-#1319 live browser verification confirmed compact 272×66px notice/exact copy/actions, no Meta script/request/cookie before consent, Accept loads PageView, Cookie settings/Withdraw clears/denies, denied reload has no Meta load, and Privacy/Terms-matching policy typography. Meta Events Manager reported connected CAPI source with no repository server-side CAPI implementation; browser `Lead` is a Pixel event distinct from a server CAPI sender and public browser checks cannot exclude external server/plugin/edge senders; read-only investigation/operator evidence request in `19-META-PIXEL-CAPI-INVESTIGATION.md`; no CAPI implementation created; temporary admin disable escalated (no authenticated admin session). |
 
 ## 6. Legacy and duplicated functionality candidates
 
@@ -218,9 +234,21 @@ automatically. Initial candidates from repository documentation and prior regist
 
 ## 7. Phase 1 completion checklist
 
+**Status at 2026-12-23 gate submission:** source-side evidence for checklist items 1, 3 and 4 is
+consolidated in the Phase 1 coverage register/work packages; item 2 host/provider fields are mapped
+in `work-packages/WP-M1-HOST-BASELINE.md` with recorded Phase 0 evidence and an approved read-only
+operator checklist, but live fields remain explicitly deferred (not verified). Item 5 independent
+reviewer verification is requested via `work-packages/WP-M2-PHASE1-GATE.md`; Phase 1 is not marked
+PASSED until that verification succeeds.
+
 - [ ] Enumerate every REST route, AJAX/admin-post handler, webhook, shortcode, cron event, WP-CLI
-      command, worker and admin command with the required fields.
-- [ ] Populate every host/provider baseline field with dated, sanitised evidence.
-- [ ] Draw verified dependency map and assign authoritative owner for each major operation.
-- [ ] Document legacy/duplicate usage evidence for each candidate.
-- [ ] Independent reviewer verifies completeness, including components not easy to test.
+      command, worker and admin command with the required fields. (Source evidence consolidated; final
+      gate verification pending.)
+- [ ] Populate every host/provider baseline field with dated, sanitised evidence. (Recorded Phase 0
+      and repository source mapped; live operator fields/deferrals recorded in WP-M1 §2/§3.)
+- [ ] Draw verified dependency map and assign authoritative owner for each major operation. (Source
+      closure across WP-A1/B1/C1/D1/D2/D3/C2/D4/C3/D5/M1; runtime edges explicitly unverified.)
+- [ ] Document legacy/duplicate usage evidence for each candidate. (Evidence in 03a/03-architecture and
+      owner packages; no deletion under freeze.)
+- [ ] Independent reviewer verifies completeness, including components not easy to test. (Submitted;
+      not yet approved.)

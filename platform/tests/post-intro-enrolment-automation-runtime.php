@@ -2085,7 +2085,10 @@ dzn_pia_assert((string) ($rStudentModel['post_intro'][0]['intro_starts_at_utc'] 
  * Real two-connection MariaDB races for resend/reminder same-key, distinct-key, cross-booking
  * conflict and concurrent Student-decision eligibility visibility.
  * ------------------------------------------------------------------------------------------------- */
+wp_set_current_user($actor);
+dzn_pia_assert(user_can($actor, 'dzn_manage_post_intro_automation'), 'the notification race administrator must hold the post-intro automation capability');
 dzn_pia_assert(function_exists('proc_open'), 'The notification administration race proof requires proc_open');
+$raceKey = static fn(string $label): string => 'race-' . $suffix . '-' . $label;
 $notificationAdminRace = static function (array $specs) use ($actor): array {
     $dir = rtrim(sys_get_temp_dir(), '/') . '/dzn-notif-admin-race-' . bin2hex(random_bytes(6));
     if (!mkdir($dir, 0700, true) && !is_dir($dir)) throw new RuntimeException('notification race directory unavailable');
@@ -2199,8 +2202,8 @@ $raceEnsureInvitation($requestB);
 $raceResetInvitation($requestA);
 $raceClearAudit(array($requestA), array('post_intro.payment_link_resend'));
 $resendSame = $notificationAdminRace(array(
-    array('action' => 'resend', 'request' => $requestA, 'key' => 'race-resend-same'),
-    array('action' => 'resend', 'request' => $requestA, 'key' => 'race-resend-same'),
+    array('action' => 'resend', 'request' => $requestA, 'key' => $raceKey('resend-same')),
+    array('action' => 'resend', 'request' => $requestA, 'key' => $raceKey('resend-same')),
 ));
 dzn_pia_assert(($resendSame[0]['_exit'] ?? 1) === 0 && ($resendSame[1]['_exit'] ?? 1) === 0 && empty($resendSame[0]['error']) && empty($resendSame[1]['error']), 'same-key resend race failed: ' . wp_json_encode($resendSame));
 $resendSameFresh = count(array_filter($resendSame, static fn(array $r): bool => ($r['state'] ?? '') === 'queued' && empty($r['replayed'])));
@@ -2214,8 +2217,8 @@ dzn_pia_assert(count($resendRows) === 1 && (string) $resendRows[0]->state === 'q
 $raceResetInvitation($requestA);
 $raceClearAudit(array($requestA), array('post_intro.payment_link_resend'));
 $resendDistinct = $notificationAdminRace(array(
-    array('action' => 'resend', 'request' => $requestA, 'key' => 'race-resend-a'),
-    array('action' => 'resend', 'request' => $requestA, 'key' => 'race-resend-b'),
+    array('action' => 'resend', 'request' => $requestA, 'key' => $raceKey('resend-a')),
+    array('action' => 'resend', 'request' => $requestA, 'key' => $raceKey('resend-b')),
 ));
 dzn_pia_assert(($resendDistinct[0]['_exit'] ?? 1) === 0 && ($resendDistinct[1]['_exit'] ?? 1) === 0 && empty($resendDistinct[0]['error']) && empty($resendDistinct[1]['error']), 'distinct-key resend race failed: ' . wp_json_encode($resendDistinct));
 $distinctStates = array_map(static fn(array $r): string => (string) ($r['state'] ?? ''), $resendDistinct);
@@ -2230,8 +2233,8 @@ $raceResetInvitation($requestA);
 $raceResetInvitation($requestB);
 $raceClearAudit(array($requestA, $requestB), array('post_intro.payment_link_resend'));
 $resendConflict = $notificationAdminRace(array(
-    array('action' => 'resend', 'request' => $requestA, 'key' => 'race-resend-shared'),
-    array('action' => 'resend', 'request' => $requestB, 'key' => 'race-resend-shared'),
+    array('action' => 'resend', 'request' => $requestA, 'key' => $raceKey('resend-shared')),
+    array('action' => 'resend', 'request' => $requestB, 'key' => $raceKey('resend-shared')),
 ));
 dzn_pia_assert(($resendConflict[0]['_exit'] ?? 1) === 0 && ($resendConflict[1]['_exit'] ?? 1) === 0, 'cross-booking resend conflict race did not terminate cleanly');
 $conflictWins = count(array_filter($resendConflict, static fn(array $r): bool => ($r['state'] ?? '') === 'queued' && empty($r['replayed']) && empty($r['error'])));
@@ -2247,8 +2250,8 @@ $racePrep($requestA);
 $raceDeleteNotifications($requestA, 'post_intro_reminder');
 $raceClearAudit(array($requestA), array('post_intro.payment_reminder'));
 $reminderSame = $notificationAdminRace(array(
-    array('action' => 'reminder', 'request' => $requestA, 'key' => 'race-reminder-same'),
-    array('action' => 'reminder', 'request' => $requestA, 'key' => 'race-reminder-same'),
+    array('action' => 'reminder', 'request' => $requestA, 'key' => $raceKey('reminder-same')),
+    array('action' => 'reminder', 'request' => $requestA, 'key' => $raceKey('reminder-same')),
 ));
 dzn_pia_assert(($reminderSame[0]['_exit'] ?? 1) === 0 && ($reminderSame[1]['_exit'] ?? 1) === 0 && empty($reminderSame[0]['error']) && empty($reminderSame[1]['error']), 'same-key reminder race failed: ' . wp_json_encode($reminderSame));
 $reminderSameFresh = count(array_filter($reminderSame, static fn(array $r): bool => ($r['state'] ?? '') === 'queued' && empty($r['replayed'])));
@@ -2262,8 +2265,8 @@ dzn_pia_assert(count($reminderRows) === 1 && (string) $reminderRows[0]->state ==
 $raceResetReminderFailed($requestA);
 $raceClearAudit(array($requestA), array('post_intro.payment_reminder'));
 $reminderDistinct = $notificationAdminRace(array(
-    array('action' => 'reminder', 'request' => $requestA, 'key' => 'race-reminder-a'),
-    array('action' => 'reminder', 'request' => $requestA, 'key' => 'race-reminder-b'),
+    array('action' => 'reminder', 'request' => $requestA, 'key' => $raceKey('reminder-a')),
+    array('action' => 'reminder', 'request' => $requestA, 'key' => $raceKey('reminder-b')),
 ));
 dzn_pia_assert(($reminderDistinct[0]['_exit'] ?? 1) === 0 && ($reminderDistinct[1]['_exit'] ?? 1) === 0, 'distinct-key reminder race did not terminate cleanly');
 $reminderQueued = count(array_filter($reminderDistinct, static fn(array $r): bool => ($r['state'] ?? '') === 'queued' && empty($r['replayed'])));
@@ -2280,8 +2283,8 @@ $raceDeleteNotifications($requestA, 'post_intro_reminder');
 $raceDeleteNotifications($requestB, 'post_intro_reminder');
 $raceClearAudit(array($requestA, $requestB), array('post_intro.payment_reminder'));
 $reminderConflict = $notificationAdminRace(array(
-    array('action' => 'reminder', 'request' => $requestA, 'key' => 'race-reminder-shared'),
-    array('action' => 'reminder', 'request' => $requestB, 'key' => 'race-reminder-shared'),
+    array('action' => 'reminder', 'request' => $requestA, 'key' => $raceKey('reminder-shared')),
+    array('action' => 'reminder', 'request' => $requestB, 'key' => $raceKey('reminder-shared')),
 ));
 dzn_pia_assert(($reminderConflict[0]['_exit'] ?? 1) === 0 && ($reminderConflict[1]['_exit'] ?? 1) === 0, 'cross-booking reminder conflict race did not terminate cleanly');
 $reminderConflictWins = count(array_filter($reminderConflict, static fn(array $r): bool => ($r['state'] ?? '') === 'queued' && empty($r['replayed']) && empty($r['error'])));
@@ -2314,11 +2317,11 @@ dzn_pia_assert(is_resource($decisionChild), 'decision race child must start');
 $decisionDeadline = microtime(true) + 20.0;
 while (!is_file($decisionLocked) && microtime(true) < $decisionDeadline) usleep(20000);
 dzn_pia_assert(is_file($decisionLocked), 'decision race child must hold the preparation lock');
-$decisionRefused = false;
+$decisionError = null;
 try {
-    (new \Delnavazan\Platform\Core\Application\PostIntroNotificationAdministrationService())->sendReminder($requestB, 'race-reminder-decision');
-} catch (\InvalidArgumentException $error) {
-    $decisionRefused = str_contains($error->getMessage(), 'already made a decision');
+    (new \Delnavazan\Platform\Core\Application\PostIntroNotificationAdministrationService())->sendReminder($requestB, $raceKey('reminder-decision'));
+} catch (\Throwable $error) {
+    $decisionError = $error;
 }
 $decisionStdout = (string) stream_get_contents($decisionPipes[1]);
 $decisionStderr = (string) stream_get_contents($decisionPipes[2]);
@@ -2327,7 +2330,51 @@ fclose($decisionPipes[2]);
 $decisionExit = proc_close($decisionChild);
 $decisionResult = json_decode($decisionStdout, true);
 dzn_pia_assert($decisionExit === 0 && is_array($decisionResult) && ($decisionResult['state'] ?? '') === 'decision_committed', 'decision race child must commit the Student decision: ' . $decisionStdout . ' ' . $decisionStderr);
-dzn_pia_assert($decisionRefused, 'the blocked reminder must observe the committed Student decision and refuse');
+dzn_pia_assert($decisionError instanceof \InvalidArgumentException && str_contains($decisionError->getMessage(), 'already made a decision'), 'the blocked reminder must observe the committed Student decision and refuse, got ' . ($decisionError !== null ? get_class($decisionError) . ': ' . $decisionError->getMessage() : 'none'));
 dzn_pia_assert(count($raceRows($requestB, 'post_intro_reminder')) === 0 && $raceAuditCount(array($requestB), 'post_intro.payment_reminder') === 0, 'eligibility refusal must leave no reminder row or audit outcome');
+
+// S8. Concurrent verified-payment visibility: child holds the preparation lock and commits a purchase while the parent reminder waits.
+$requestQ = (int) $qBooking['request'];
+$qPrepFresh = $repository->preparationByBooking($requestQ);
+dzn_pia_assert($qPrepFresh !== null && (int) ($qPrepFresh->offer_id ?? 0) > 0, 'the Q offer fixture is required for the payment race');
+$wpdb->update($p . 'post_intro_preparations', array('state' => 'checkout_pending', 'student_action_at' => null), array('id' => (int) $qPrepFresh->id));
+$wpdb->query($wpdb->prepare("DELETE FROM {$p}commercial_purchases WHERE offer_id=%d", (int) $qPrepFresh->offer_id));
+$raceDeleteNotifications($requestQ, 'post_intro_reminder');
+$raceClearAudit(array($requestQ), array('post_intro.payment_reminder'));
+$paymentDir = rtrim(sys_get_temp_dir(), '/') . '/dzn-notif-payment-race-' . bin2hex(random_bytes(6));
+if (!mkdir($paymentDir, 0700, true) && !is_dir($paymentDir)) throw new RuntimeException('payment race directory unavailable');
+$paymentLocked = $paymentDir . '/locked';
+$paymentEnv = getenv();
+if (!is_array($paymentEnv)) $paymentEnv = array();
+$paymentEnv = array_merge($paymentEnv, array(
+    'DZN_NOTIF_ADMIN_RACE' => 'authority',
+    'DZN_WP_ROOT' => ABSPATH,
+    'DZN_RACE_ACTOR' => (string) $actor,
+    'DZN_RACE_ACTION' => 'hold_payment',
+    'DZN_RACE_REQUEST' => (string) $requestQ,
+    'DZN_RACE_KEY' => '',
+    'DZN_RACE_LOCKED' => $paymentLocked,
+    'DZN_RACE_START' => '',
+));
+$paymentChild = proc_open(array(PHP_BINARY, __DIR__ . '/post-intro-notification-admin-race-helper.php'), array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $paymentPipes, null, $paymentEnv);
+dzn_pia_assert(is_resource($paymentChild), 'payment race child must start');
+$paymentDeadline = microtime(true) + 20.0;
+while (!is_file($paymentLocked) && microtime(true) < $paymentDeadline) usleep(20000);
+dzn_pia_assert(is_file($paymentLocked), 'payment race child must hold the preparation lock');
+$paymentError = null;
+try {
+    (new \Delnavazan\Platform\Core\Application\PostIntroNotificationAdministrationService())->sendReminder($requestQ, $raceKey('reminder-payment'));
+} catch (\Throwable $error) {
+    $paymentError = $error;
+}
+$paymentStdout = (string) stream_get_contents($paymentPipes[1]);
+$paymentStderr = (string) stream_get_contents($paymentPipes[2]);
+fclose($paymentPipes[1]);
+fclose($paymentPipes[2]);
+$paymentExit = proc_close($paymentChild);
+$paymentResult = json_decode($paymentStdout, true);
+dzn_pia_assert($paymentExit === 0 && is_array($paymentResult) && ($paymentResult['state'] ?? '') === 'payment_committed', 'payment race child must commit the verified purchase: ' . $paymentStdout . ' ' . $paymentStderr);
+dzn_pia_assert($paymentError instanceof \InvalidArgumentException && str_contains($paymentError->getMessage(), 'Verified payment already exists'), 'the blocked reminder must observe the committed verified purchase and refuse, got ' . ($paymentError !== null ? get_class($paymentError) . ': ' . $paymentError->getMessage() : 'none'));
+dzn_pia_assert(count($raceRows($requestQ, 'post_intro_reminder')) === 0 && $raceAuditCount(array($requestQ), 'post_intro.payment_reminder') === 0, 'verified-payment refusal must leave no reminder row or audit outcome');
 
 echo "Post-intro enrolment automation runtime passed\n";

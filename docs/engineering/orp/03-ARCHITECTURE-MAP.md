@@ -342,7 +342,9 @@ single named authority.
   `work-packages/WP-M2-PHASE1-GATE.md`; register 18 §4.1 records explicit pre-gate materiality/
   disposition for residual product/control findings; independent reviewer verification is pending
   (review cycles and corrections are recorded in PR #1318 body); material residuals are
-  **GATE-BLOCKING** and escalated for explicit Academy Administrator decision
-  (`18-REVIEW-EXCEPTION-ACTION-REGISTER.md` §4.1, `PROGRAMME-STATUS.md` A-13), so Phase 1 remains
-  IN PROGRESS and Phase 2 is not started until the gate blockers are resolved/decided and
-  independent verification succeeds.
+  **GATE-BLOCKING**. On 2026-12-24 the Academy Administrator selected "Authorize scoped Stage B
+  fixes" under A-13 (scoped freeze exceptions for separate correction branches/PRs; not a waiver
+  or gate pass), while `ORP-ENR-001` operator reconciliation and the Meet capture/withdrawal policy
+  decision remain separate open escalations (`18-REVIEW-EXCEPTION-ACTION-REGISTER.md` §4.1,
+  `PROGRAMME-STATUS.md` A-13), so Phase 1 remains IN PROGRESS and Phase 2 is not started until the
+  gate blockers are resolved and independent verification succeeds.

@@ -276,4 +276,6 @@ $retried = $runWorker->run(1);
 $fail(($retried['processed'] ?? 0) === 1 && ($retried['retried'] ?? 0) === 1 && ($retried['failed'] ?? 0) === 0, 'An execution failure within retry budget must record a retry');
 $fail($db->jobById(15)->state === 'pending' && $db->jobById(15)->last_error_code === 'consent_processing_job_type_unknown' && count($db->events) === 1, 'An execution failure must roll back work effects and record one retry event');
 
+require __DIR__ . '/recording-notice-publication-unit.php';
+
 echo "Consent lifecycle worker lease unit passed\n";

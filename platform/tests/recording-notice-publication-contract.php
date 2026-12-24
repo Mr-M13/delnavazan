@@ -40,6 +40,7 @@ $need(str_contains($service, "recording_notice_body_required"), 'empty approved 
 $need(str_contains($service, "recording_notice_audience_invalid"), 'unsupported audiences must be refused');
 $need(str_contains($service, "recording_decision_language_invalid"), 'unsupported languages must be refused');
 $need(str_contains($service, 'wp_kses_post('), 'approved notice text must be sanitized before storage');
+$need(str_contains($service, 'ConsentNoticeDraftValidator::validate('), 'every publication path must enforce the draft notice validator');
 $need(str_contains($service, 'RecordingDecisionAuthorityService::AUDIENCE_TEACHER_TERMS'), 'Teacher terms must be a supported audience');
 $need(str_contains($service, 'RecordingDecisionAuthorityService::AUDIENCE_STUDENT_RECORDING'), 'Student recording must be a supported audience');
 $need(str_contains($service, 'RecordingDecisionAuthorityService::AUDIENCE_STUDENT_RESEARCH'), 'Student research must be a supported audience');

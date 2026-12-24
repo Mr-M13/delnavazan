@@ -45,7 +45,12 @@ final class RecordingNoticePublicationService {
         $this->assertAudience($audience);
         $this->assertLanguage($language);
         if($actor<1)throw new \InvalidArgumentException('recording_notice_actor_required');
-        $body=trim((string)wp_kses_post($body));
+        $raw=trim($body);
+        if(''===trim(wp_strip_all_tags($raw)))throw new \InvalidArgumentException('recording_notice_body_required');
+        // Every publication path (admin UI, Policies form and CLI) shares this central guard.
+        $errors=ConsentNoticeDraftValidator::validate(array('audience'=>$audience,'language'=>$language,'body'=>$raw));
+        if($errors!==array())throw new \InvalidArgumentException((string)$errors[0]);
+        $body=trim((string)wp_kses_post($raw));
         if(''===trim(wp_strip_all_tags($body)))throw new \InvalidArgumentException('recording_notice_body_required');
         global $wpdb; $p=$wpdb->prefix.'dzn_'; $now=gmdate('Y-m-d H:i:s');
         for($attempt=0;$attempt<5;$attempt++){

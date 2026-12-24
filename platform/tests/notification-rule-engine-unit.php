@@ -87,9 +87,13 @@ final class SqliteWpdb {
     public $last_error = '';
     public $rows_affected = 0;
     public $insert_id = 0;
+    public ?string $failNextQueryContains = null;
+    public ?string $failNextInsertTable = null;
+    public string $failNextInsertMessage = '';
     private $suppressedErrors = false;
     public function suppress_errors($suppress = true) { $this->suppressedErrors = (bool) $suppress; return $this->suppressedErrors; }
     private $pdo;
+    private bool $inTransaction = false;
     public function __construct() { $this->pdo = new PDO('sqlite::memory:'); $this->pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); }
     public function prepare($query, ...$args) {
         if (count($args) === 1 && is_array($args[0])) $args = $args[0];
@@ -109,12 +113,29 @@ final class SqliteWpdb {
     }
     public function query($sql) {
         $trim = trim((string) $sql);
-        if (preg_match('/^(SET TRANSACTION|START TRANSACTION|COMMIT|ROLLBACK)/i', $trim)) return 1;
+        if ($this->failNextQueryContains !== null && str_starts_with($trim, $this->failNextQueryContains)) {
+            $this->failNextQueryContains = null;
+            $this->last_error = 'injected_query_failure';
+            return false;
+        }
+        if (preg_match('/^SET TRANSACTION/i', $trim)) return 1;
+        if (preg_match('/^START TRANSACTION/i', $trim)) {
+            if (!$this->inTransaction) { try { $this->pdo->exec('BEGIN'); $this->inTransaction = true; } catch (PDOException $e) { $this->last_error = $e->getMessage(); return false; } }
+            return 1;
+        }
+        if (preg_match('/^COMMIT/i', $trim)) {
+            if ($this->inTransaction) { try { $this->pdo->exec('COMMIT'); } catch (PDOException $e) { $this->last_error = $e->getMessage(); return false; } $this->inTransaction = false; }
+            return 1;
+        }
+        if (preg_match('/^ROLLBACK/i', $trim)) {
+            if ($this->inTransaction) { try { $this->pdo->exec('ROLLBACK'); } catch (PDOException $e) { $this->last_error = $e->getMessage(); return false; } $this->inTransaction = false; }
+            return 1;
+        }
         $sql = str_replace(' FOR UPDATE', '', $sql);
         try {
             $stmt = $this->pdo->query($sql);
             $this->last_error = '';
-            return $stmt;
+            return preg_match('/^\s*(SELECT|WITH|PRAGMA|EXPLAIN)\b/i', $sql) ? $stmt : $stmt->rowCount();
         } catch (PDOException $e) {
             $this->last_error = $e->getMessage();
             if (!$this->suppressedErrors) throw new RuntimeException($e->getMessage());
@@ -166,6 +187,12 @@ final class SqliteWpdb {
     }
     public function insert($table, $data, $format = null) {
         $this->last_error = '';
+        if ($this->failNextInsertTable === $table) {
+            $this->failNextInsertTable = null;
+            $this->rows_affected = 0;
+            $this->last_error = $this->failNextInsertMessage !== '' ? $this->failNextInsertMessage : "Duplicate entry 'x' for key 'idempotency_key'";
+            return false;
+        }
         $cols = array_keys($data);
         $sql = 'INSERT INTO ' . $table . ' (' . implode(',', $cols) . ') VALUES (' . implode(',', array_fill(0, count($cols), '?')) . ')';
         try {
@@ -247,8 +274,11 @@ dzn_sqlite("CREATE TABLE wp_dzn_notification_rule_logs (id INTEGER PRIMARY KEY A
 dzn_sqlite("CREATE TABLE wp_dzn_students (id INTEGER PRIMARY KEY AUTOINCREMENT,uid char(26) NOT NULL,reference_code varchar(32) NULL,display_name varchar(191) NULL,email varchar(191) NULL,phone varchar(32) NULL,whatsapp_phone varchar(32) NULL,timezone varchar(64) NULL,calendar_preference varchar(16) NULL,locale varchar(16) NULL,status varchar(16) NULL,wordpress_user_id integer NULL,archived_at datetime NULL)");
 dzn_sqlite("CREATE TABLE wp_dzn_booking_request_confirmations (id INTEGER PRIMARY KEY,delivery_id integer NOT NULL,booking_request_id integer NOT NULL,teacher_id integer NOT NULL,state varchar(24) NOT NULL,starts_at_utc datetime NOT NULL,ends_at_utc datetime NOT NULL,schedule_timezone varchar(64) NOT NULL)");
 dzn_sqlite("CREATE TABLE wp_dzn_booking_request_teacher_deliveries (id INTEGER PRIMARY KEY,booking_request_id integer NOT NULL)");
-dzn_sqlite("CREATE TABLE wp_dzn_booking_requests (id INTEGER PRIMARY KEY,student_id integer NULL,selected_intro_course_id integer NULL,requested_instrument_id integer NOT NULL)");
-dzn_sqlite("CREATE TABLE wp_dzn_booking_request_contact_snapshots (booking_request_id integer NOT NULL,snapshot_sequence integer NOT NULL,full_name varchar(191) NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_booking_requests (id INTEGER PRIMARY KEY,student_id integer NULL,selected_intro_course_id integer NULL,requested_instrument_id integer NOT NULL,privacy_erased_at datetime NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_booking_request_contact_snapshots (booking_request_id integer NOT NULL,snapshot_sequence integer NOT NULL,full_name varchar(191) NULL,adult_self_attested tinyint NOT NULL DEFAULT 0)");
+dzn_sqlite("CREATE TABLE wp_dzn_post_intro_preparations (id INTEGER PRIMARY KEY AUTOINCREMENT,booking_request_id integer NOT NULL,state varchar(32) NOT NULL,student_action_at datetime NULL,offer_id integer NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_commercial_purchases (id INTEGER PRIMARY KEY AUTOINCREMENT,offer_id integer NOT NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_booking_request_student_notifications (id INTEGER PRIMARY KEY AUTOINCREMENT,uid char(26) NOT NULL,delivery_id integer NOT NULL,confirmation_id integer NULL,notification_kind varchar(24) NOT NULL,state varchar(16) NOT NULL,attempt_count integer NOT NULL DEFAULT 0,next_attempt_at datetime NULL,lease_token_digest char(64) NULL,lease_expires_at datetime NULL,last_error_code varchar(64) NULL,handed_off_at datetime NULL,created_at datetime NOT NULL,updated_at datetime NOT NULL,UNIQUE(delivery_id,notification_kind))");
 dzn_sqlite("CREATE TABLE wp_dzn_instruments (id INTEGER PRIMARY KEY,name_fa varchar(191) NULL,name_en varchar(191) NULL)");
 dzn_sqlite("CREATE TABLE wp_dzn_courses (id INTEGER PRIMARY KEY,instrument_id integer NOT NULL,name_fa varchar(191) NULL,name_en varchar(191) NULL)");
 dzn_sqlite("CREATE TABLE wp_dzn_telnyx_messages (id INTEGER PRIMARY KEY AUTOINCREMENT,notification_id integer NOT NULL,attempt_id integer NOT NULL,channel varchar(16) NULL,correlation_scope varchar(64) NULL,message_reference_digest varchar(64) NULL,provider varchar(16) NULL,state varchar(16) NULL,correlation_kind varchar(32) NULL,provider_template_name varchar(191) NULL,provider_template_language varchar(16) NULL,created_at datetime NULL,updated_at datetime NULL)");
@@ -260,7 +290,8 @@ dzn_sqlite("CREATE TABLE wp_dzn_notification_student_sms_opted_in (student_id IN
 dzn_sqlite("CREATE TABLE wp_dzn_notification_suppressions (id INTEGER PRIMARY KEY AUTOINCREMENT,uid char(26) NOT NULL,reference_code varchar(32) NULL,subject_kind varchar(32) NOT NULL,subject_digest char(64) NOT NULL,purpose varchar(64) NOT NULL,reason_code varchar(64) NULL,state varchar(16) NOT NULL,effective_from datetime NOT NULL,expires_at datetime NULL,released_at datetime NULL,released_by integer NULL,suppression_version integer NOT NULL DEFAULT 1,created_at datetime NOT NULL,updated_at datetime NOT NULL)");
 dzn_sqlite("CREATE TABLE wp_dzn_portal_notifications (id INTEGER PRIMARY KEY AUTOINCREMENT,uid char(26) NOT NULL,event_key varchar(64) NOT NULL,category varchar(24) NOT NULL,audience varchar(16) NOT NULL,recipient_id integer NOT NULL,wp_user_id integer NULL,title varchar(191) NOT NULL,body text NOT NULL,link_url varchar(255) NULL,source_kind varchar(32) NOT NULL,source_id integer NOT NULL,dedupe_key char(64) NOT NULL,read_at datetime NULL,created_at datetime NOT NULL,expires_at datetime NULL)");
 dzn_sqlite("CREATE UNIQUE INDEX portal_dedupe ON wp_dzn_portal_notifications(dedupe_key)");
-dzn_sqlite("CREATE TABLE wp_dzn_platform_audit_events (id INTEGER PRIMARY KEY AUTOINCREMENT,aggregate_type varchar(64) NOT NULL,aggregate_id varchar(64) NOT NULL,event_type varchar(96) NOT NULL,actor_type varchar(32) NOT NULL,actor_id integer NULL,reason_code varchar(64) NULL,safe_detail text NULL,idempotency_key char(64) NULL,occurred_at datetime NOT NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_platform_audit_events (id INTEGER PRIMARY KEY AUTOINCREMENT,aggregate_type varchar(64) NOT NULL,aggregate_id varchar(64) NOT NULL,event_type varchar(96) NOT NULL,actor_type varchar(32) NOT NULL,actor_id integer NULL,reason_code varchar(64) NULL,safe_detail text NULL,idempotency_key char(64) NOT NULL,occurred_at datetime NOT NULL)");
+dzn_sqlite("CREATE UNIQUE INDEX audit_idempotency ON wp_dzn_platform_audit_events(idempotency_key)");
 
 $GLOBALS['wpdb']->query("INSERT INTO wp_dzn_students (id,uid,display_name,email,phone,whatsapp_phone,timezone,calendar_preference,locale,status,archived_at) VALUES (7,'U07','Sara Testi','student7@example.com','09121234567','09121234567','Asia/Tehran','gregorian','fa-IR','active',NULL)");
 $GLOBALS['wpdb']->query("INSERT INTO wp_dzn_teachers (id,uid,display_name,email,timezone,locale,status,archived_at) VALUES (3,'T03','Reza Asadi','teacher3@example.com','Asia/Tehran','fa-IR','active',NULL)");
@@ -270,6 +301,11 @@ $GLOBALS['wpdb']->query("INSERT INTO wp_dzn_booking_requests (id,student_id,sele
 $GLOBALS['wpdb']->query("INSERT INTO wp_dzn_booking_request_teacher_deliveries (id,booking_request_id) VALUES (51,101)");
 $GLOBALS['wpdb']->query("INSERT INTO wp_dzn_booking_request_confirmations (id,delivery_id,booking_request_id,teacher_id,state,starts_at_utc,ends_at_utc,schedule_timezone) VALUES (62,51,101,3,'confirmed','2026-12-21 06:30:00','2026-12-21 07:00:00','Asia/Tehran')");
 $GLOBALS['wpdb']->query("INSERT INTO wp_dzn_booking_request_contact_snapshots (booking_request_id,snapshot_sequence,full_name) VALUES (101,1,'Sara Snapshot')");
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_booking_requests (id,student_id,selected_intro_course_id,requested_instrument_id,privacy_erased_at) VALUES (201,7,1,1,NULL),(202,7,1,1,NULL),(203,7,1,1,NULL)");
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_booking_request_teacher_deliveries (id,booking_request_id) VALUES (201,201),(202,202),(203,203)");
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_booking_request_confirmations (id,delivery_id,booking_request_id,teacher_id,state,starts_at_utc,ends_at_utc,schedule_timezone) VALUES (201,201,201,3,'confirmed','2026-12-23 06:30:00','2026-12-23 07:00:00','Asia/Tehran'),(202,202,202,3,'confirmed','2026-12-23 07:30:00','2026-12-23 08:00:00','Asia/Tehran'),(203,203,203,3,'confirmed','2026-12-23 08:30:00','2026-12-23 09:00:00','Asia/Tehran')");
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_post_intro_preparations (id,booking_request_id,state,student_action_at,offer_id) VALUES (201,201,'checkout_pending',NULL,NULL),(202,202,'checkout_pending',NULL,NULL),(203,203,'checkout_pending',NULL,NULL)");
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_booking_request_student_notifications (id,uid,delivery_id,confirmation_id,notification_kind,state,attempt_count,next_attempt_at,lease_token_digest,lease_expires_at,last_error_code,handed_off_at,created_at,updated_at) VALUES (201,'N201',201,201,'post_intro_invitation','failed',0,NULL,NULL,NULL,NULL,NULL,'2026-01-01 00:00:00','2026-01-01 00:00:00'),(202,'N202',202,202,'post_intro_invitation','failed',0,NULL,NULL,NULL,NULL,NULL,'2026-01-01 00:00:00','2026-01-01 00:00:00')");
 
 // The shipped student read model only resolves when the route/consent filters resolve.
 add_filter('dzn_notification_student_route', fn() => 'email');
@@ -295,6 +331,8 @@ require_once __DIR__ . '/../src/Core/Infrastructure/Repository/NotificationProvi
 require_once __DIR__ . '/../src/Core/Infrastructure/Repository/NotificationRepository.php';
 require_once __DIR__ . '/../src/Core/Infrastructure/Repository/NotificationAttemptRepository.php';
 require_once __DIR__ . '/../src/Core/Infrastructure/Repository/NotificationTemplateRepository.php';
+require_once __DIR__ . '/../src/Core/Infrastructure/Repository/PostIntroRepository.php';
+require_once __DIR__ . '/../src/Core/Application/PostIntroNotificationAdministrationService.php';
 require_once __DIR__ . '/../src/Integrations/Notifications/MetaWhatsAppConfiguration.php';
 require_once __DIR__ . '/../src/Integrations/Notifications/MetaWhatsAppTemplateAuthority.php';
 require_once __DIR__ . '/../src/Integrations/Notifications/PhoneNumberNormalizer.php';
@@ -808,7 +846,211 @@ check('cutover: stale flag on guard-only event is ignored and legacy stays in co
 NotificationRuleCutoverService::set('booking.new.teacher', false, 1, 'clear stale');
 check('cutover: stale flag on guard-only event can be cleared', !isset(NotificationRuleCutoverService::map()['booking.new.teacher']) || empty(NotificationRuleCutoverService::map()['booking.new.teacher']));
 
-/* ============================== 5. Verdict ============================== */
+/* ============================== 5. Post-intro notification administration atomic commands (ORP-NOT-003) ============================== */
+
+$GLOBALS['wpdb']->query("DELETE FROM wp_dzn_platform_audit_events");
+$GLOBALS['wpdb']->query("DELETE FROM wp_dzn_booking_request_student_notifications WHERE notification_kind='post_intro_reminder' AND delivery_id IN (201,203)");
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',updated_at='2026-01-01 00:00:00',handed_off_at=NULL,next_attempt_at=NULL,lease_token_digest=NULL,lease_expires_at=NULL,last_error_code=NULL WHERE id IN (201,202)");
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_post_intro_preparations SET state='checkout_pending',student_action_at=NULL,offer_id=NULL WHERE booking_request_id IN (201,202,203)");
+$notificationRow = static function (int $deliveryId, string $kind) {
+    global $wpdb;
+    return $wpdb->get_row($wpdb->prepare("SELECT * FROM wp_dzn_booking_request_student_notifications WHERE delivery_id=%d AND notification_kind=%s LIMIT 1", $deliveryId, $kind));
+};
+$auditCount = static function (string $eventType): int {
+    global $wpdb;
+    return (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM wp_dzn_platform_audit_events WHERE event_type=%s", $eventType));
+};
+$postIntroAdmin = new \Delnavazan\Platform\Core\Application\PostIntroNotificationAdministrationService();
+
+// Resend: first call atomically requeues + audits; same-key replay is stable; conflict and policy refusals hold.
+$resend = $postIntroAdmin->resendPaymentLink(201, 'orp-not-003-resend-1');
+check('ORP-NOT-003: resend requeues and audits atomically', ($resend['state'] ?? '') === 'queued' && (int) ($resend['notification_id'] ?? 0) === 201 && empty($resend['replayed']) && $auditCount('post_intro.payment_link_resend') === 1);
+$resendRow = $notificationRow(201, 'post_intro_invitation');
+check('ORP-NOT-003: resend notification is queued', is_object($resendRow) && (string) $resendRow->state === 'queued');
+$resendAudit = $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_platform_audit_events WHERE event_type='post_intro.payment_link_resend' LIMIT 1");
+$resendDetail = is_object($resendAudit) ? json_decode((string) $resendAudit->safe_detail, true) : array();
+check('ORP-NOT-003: resend audit carries result, prior state, actor and reason', is_array($resendDetail) && ($resendDetail['result_state'] ?? '') === 'queued' && ($resendDetail['prior_state'] ?? '') === 'failed' && (int) ($resendDetail['notification_id'] ?? 0) === 201 && is_object($resendAudit) && (string) $resendAudit->actor_type === 'administrator' && (int) $resendAudit->actor_id === 1 && (string) $resendAudit->reason_code === 'staff_delivery_action' && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', (string) $resendAudit->occurred_at) === 1);
+$resendUpdatedAt = (string) $resendRow->updated_at;
+$resendReplay = $postIntroAdmin->resendPaymentLink(201, 'orp-not-003-resend-1');
+$resendRowAfter = $notificationRow(201, 'post_intro_invitation');
+check('ORP-NOT-003: same-key resend replay is stable and does not mutate', ($resendReplay['state'] ?? '') === 'queued' && ($resendReplay['replayed'] ?? false) === true && (string) ($resendReplay['message'] ?? '') === (string) $resend['message'] && (int) ($resendReplay['notification_id'] ?? 0) === 201 && $auditCount('post_intro.payment_link_resend') === 1 && (string) $resendRowAfter->updated_at === $resendUpdatedAt);
+
+$resendConflict = false;
+try { $postIntroAdmin->resendPaymentLink(202, 'orp-not-003-resend-1'); }
+catch (\InvalidArgumentException $error) { $resendConflict = $error->getMessage() === 'notification_action_idempotency_conflict'; }
+check('ORP-NOT-003: same key on another booking conflicts without mutation', $resendConflict && $auditCount('post_intro.payment_link_resend') === 1 && (string) $notificationRow(202, 'post_intro_invitation')->state === 'failed');
+
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='handed_off',handed_off_at='" . gmdate('Y-m-d H:i:s') . "',updated_at='" . gmdate('Y-m-d H:i:s') . "' WHERE id=202");
+$recentResendRefused = false;
+try { $postIntroAdmin->resendPaymentLink(202, 'orp-not-003-resend-recent'); }
+catch (\InvalidArgumentException $error) { $recentResendRefused = str_contains($error->getMessage(), 'less than 24 hours'); }
+check('ORP-NOT-003: recent handed_off resend is refused', $recentResendRefused && $auditCount('post_intro.payment_link_resend') === 1 && (string) $notificationRow(202, 'post_intro_invitation')->state === 'handed_off');
+
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET handed_off_at='2026-01-01 00:00:00',updated_at='2026-01-01 00:00:00' WHERE id=202");
+$oldResend = $postIntroAdmin->resendPaymentLink(202, 'orp-not-003-resend-old');
+check('ORP-NOT-003: old handed_off resend requeues and audits', ($oldResend['state'] ?? '') === 'queued' && $auditCount('post_intro.payment_link_resend') === 2 && (string) $notificationRow(202, 'post_intro_invitation')->state === 'queued');
+
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='queued',updated_at='2026-01-01 00:00:00' WHERE id=202");
+$alreadyResend = $postIntroAdmin->resendPaymentLink(202, 'orp-not-003-resend-already');
+check('ORP-NOT-003: queued resend returns already_queued and records the no-op command', ($alreadyResend['state'] ?? '') === 'already_queued' && $auditCount('post_intro.payment_link_resend') === 3 && (string) $notificationRow(202, 'post_intro_invitation')->state === 'queued');
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed' WHERE id=202");
+$alreadyReplay = $postIntroAdmin->resendPaymentLink(202, 'orp-not-003-resend-already');
+check('ORP-NOT-003: no-op resend replay stays stable after a later state change', ($alreadyReplay['state'] ?? '') === 'already_queued' && ($alreadyReplay['replayed'] ?? false) === true && (string) ($alreadyReplay['message'] ?? '') === (string) $alreadyResend['message'] && (string) $notificationRow(202, 'post_intro_invitation')->state === 'failed' && $auditCount('post_intro.payment_link_resend') === 3);
+
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='sending',updated_at='2026-01-01 00:00:00' WHERE id=202");
+$sendingResend = $postIntroAdmin->resendPaymentLink(202, 'orp-not-003-resend-sending');
+check('ORP-NOT-003: sending resend returns already_queued and records the no-op command', ($sendingResend['state'] ?? '') === 'already_queued' && $auditCount('post_intro.payment_link_resend') === 4 && (string) $notificationRow(202, 'post_intro_invitation')->state === 'sending');
+
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='retryable',updated_at='2026-01-01 00:00:00' WHERE id=202");
+$retryableResend = $postIntroAdmin->resendPaymentLink(202, 'orp-not-003-resend-retryable');
+check('ORP-NOT-003: retryable resend requeues and audits', ($retryableResend['state'] ?? '') === 'queued' && $auditCount('post_intro.payment_link_resend') === 5 && (string) $notificationRow(202, 'post_intro_invitation')->state === 'queued');
+
+$missingInvitationRefused = false;
+try { $postIntroAdmin->resendPaymentLink(203, 'orp-not-003-resend-missing'); }
+catch (\InvalidArgumentException $error) { $missingInvitationRefused = str_contains($error->getMessage(), 'No post-intro invitation notification exists'); }
+check('ORP-NOT-003: missing invitation is refused without mutation', $missingInvitationRefused && $auditCount('post_intro.payment_link_resend') === 5);
+
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_post_intro_preparations SET state='expired' WHERE booking_request_id=201");
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',updated_at='2026-01-01 00:00:00' WHERE id=201");
+$eligibilityRefused = false;
+try { $postIntroAdmin->resendPaymentLink(201, 'orp-not-003-resend-expired'); }
+catch (\InvalidArgumentException $error) { $eligibilityRefused = str_contains($error->getMessage(), 'not in an open decision'); }
+check('ORP-NOT-003: expiry eligibility refusal leaves queue unchanged', $eligibilityRefused && $auditCount('post_intro.payment_link_resend') === 5 && (string) $notificationRow(201, 'post_intro_invitation')->state === 'failed');
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_post_intro_preparations SET state='checkout_pending' WHERE booking_request_id=201");
+
+$GLOBALS['wpdb']->failNextQueryContains = 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED';
+$beginFailed = false;
+try { $postIntroAdmin->resendPaymentLink(201, 'orp-not-003-resend-begin-fail'); }
+catch (\RuntimeException $error) { $beginFailed = $error->getMessage() === 'post_intro_transaction_start_failed'; }
+check('ORP-NOT-003: transaction begin failure fails closed without mutation', $beginFailed && $auditCount('post_intro.payment_link_resend') === 5 && (string) $notificationRow(201, 'post_intro_invitation')->state === 'failed' && (string) $notificationRow(201, 'post_intro_invitation')->updated_at === '2026-01-01 00:00:00');
+
+$GLOBALS['wpdb']->failNextQueryContains = 'COMMIT';
+$commitFailed = false;
+try { $postIntroAdmin->resendPaymentLink(201, 'orp-not-003-resend-commit-fail'); }
+catch (\RuntimeException $error) { $commitFailed = $error->getMessage() === 'post_intro_transaction_commit_failed'; }
+check('ORP-NOT-003: commit failure rolls back requeue/audit and does not report queued', $commitFailed && $auditCount('post_intro.payment_link_resend') === 5 && (string) $notificationRow(201, 'post_intro_invitation')->state === 'failed' && (string) $notificationRow(201, 'post_intro_invitation')->updated_at === '2026-01-01 00:00:00');
+
+$GLOBALS['wpdb']->query("CREATE TRIGGER orp_not_003_fail_resend_audit BEFORE INSERT ON wp_dzn_platform_audit_events WHEN NEW.event_type='post_intro.payment_link_resend' BEGIN SELECT RAISE(ABORT,'injected_resend_audit_failure'); END");
+$resendAuditFailed = false;
+try { $postIntroAdmin->resendPaymentLink(201, 'orp-not-003-resend-audit-fail'); }
+catch (\Throwable $error) { $resendAuditFailed = true; }
+$GLOBALS['wpdb']->query("DROP TRIGGER orp_not_003_fail_resend_audit");
+$resendAfterFailure = $notificationRow(201, 'post_intro_invitation');
+check('ORP-NOT-003: audit failure rolls back resend requeue', $resendAuditFailed && is_object($resendAfterFailure) && (string) $resendAfterFailure->state === 'failed' && (string) $resendAfterFailure->updated_at === '2026-01-01 00:00:00' && $auditCount('post_intro.payment_link_resend') === 5);
+$resendRetry = $postIntroAdmin->resendPaymentLink(201, 'orp-not-003-resend-audit-fail');
+check('ORP-NOT-003: retry after rolled-back audit succeeds once', ($resendRetry['state'] ?? '') === 'queued' && $auditCount('post_intro.payment_link_resend') === 6 && (string) $notificationRow(201, 'post_intro_invitation')->state === 'queued');
+
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',updated_at='2026-01-01 00:00:00' WHERE id=202");
+$GLOBALS['wpdb']->failNextInsertTable = 'wp_dzn_platform_audit_events';
+$GLOBALS['wpdb']->failNextInsertMessage = "Duplicate entry 'x' for key 'idempotency_key'";
+$duplicateBranchConflict = false;
+try { $postIntroAdmin->resendPaymentLink(202, 'orp-not-003-resend-duplicate-branch'); }
+catch (\InvalidArgumentException $error) { $duplicateBranchConflict = $error->getMessage() === 'notification_action_idempotency_conflict'; }
+check('ORP-NOT-003: production duplicate-insert branch rolls back requeue without misleading queued state', $duplicateBranchConflict && $auditCount('post_intro.payment_link_resend') === 6 && (string) $notificationRow(202, 'post_intro_invitation')->state === 'failed' && (string) $notificationRow(202, 'post_intro_invitation')->updated_at === '2026-01-01 00:00:00');
+
+$legacyDigest = hash_hmac('sha256', 'post_intro.payment_link_resend:orp-not-003-legacy', wp_salt('dzn_platform_audit'));
+$GLOBALS['wpdb']->insert('wp_dzn_platform_audit_events', array(
+    'aggregate_type' => 'booking_request', 'aggregate_id' => 201, 'event_type' => 'post_intro.payment_link_resend',
+    'actor_type' => 'administrator', 'actor_id' => 1, 'reason_code' => 'staff_delivery_action',
+    'safe_detail' => wp_json_encode(array('notification_id' => 201, 'prior_state' => 'failed')),
+    'idempotency_key' => $legacyDigest, 'occurred_at' => '2026-01-01 00:00:00',
+));
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',updated_at='2026-01-01 00:00:00' WHERE id=201");
+$legacyReplay = $postIntroAdmin->resendPaymentLink(201, 'orp-not-003-legacy');
+check('ORP-NOT-003: legacy audit row without result_state replays neutrally without mutation', ($legacyReplay['state'] ?? '') === 'recorded' && ($legacyReplay['legacy'] ?? false) === true && ($legacyReplay['replayed'] ?? false) === true && (int) ($legacyReplay['notification_id'] ?? 0) === 201 && (string) $notificationRow(201, 'post_intro_invitation')->state === 'failed' && $auditCount('post_intro.payment_link_resend') === 7);
+
+// Reminder: insert + audit atomic, same-key replay stable, state/24h/eligibility guards and audit-failure rollback.
+$reminder = $postIntroAdmin->sendReminder(201, 'orp-not-003-reminder-1');
+$reminderRow = $notificationRow(201, 'post_intro_reminder');
+check('ORP-NOT-003: reminder insert and audit commit together', ($reminder['state'] ?? '') === 'queued' && is_object($reminderRow) && (string) $reminderRow->state === 'queued' && (int) $reminderRow->id === (int) ($reminder['notification_id'] ?? 0) && $auditCount('post_intro.payment_reminder') === 1);
+$reminderUpdatedAt = (string) $reminderRow->updated_at;
+$reminderReplay = $postIntroAdmin->sendReminder(201, 'orp-not-003-reminder-1');
+check('ORP-NOT-003: same-key reminder replay is stable and does not insert/requeue', ($reminderReplay['state'] ?? '') === 'queued' && ($reminderReplay['replayed'] ?? false) === true && (string) ($reminderReplay['message'] ?? '') === (string) $reminder['message'] && (int) ($reminderReplay['notification_id'] ?? 0) === (int) $reminderRow->id && (string) $notificationRow(201, 'post_intro_reminder')->updated_at === $reminderUpdatedAt && $auditCount('post_intro.payment_reminder') === 1);
+
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',updated_at='2026-01-01 00:00:00' WHERE id=" . (int) $reminderRow->id);
+$reminderReplayLater = $postIntroAdmin->sendReminder(201, 'orp-not-003-reminder-1');
+check('ORP-NOT-003: replay after later state change does not requeue', ($reminderReplayLater['state'] ?? '') === 'queued' && ($reminderReplayLater['replayed'] ?? false) === true && (string) $notificationRow(201, 'post_intro_reminder')->state === 'failed' && $auditCount('post_intro.payment_reminder') === 1);
+
+$expectedReminderAudit = 1;
+foreach (array('queued', 'sending', 'retryable') as $existingState) {
+    $GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='" . $existingState . "',updated_at='2026-01-01 00:00:00' WHERE id=" . (int) $reminderRow->id);
+    $alreadyReminder = $postIntroAdmin->sendReminder(201, 'orp-not-003-reminder-' . $existingState);
+    $expectedReminderAudit++;
+    check('ORP-NOT-003: ' . $existingState . ' reminder returns already_queued and records the no-op command', ($alreadyReminder['state'] ?? '') === 'already_queued' && (string) $notificationRow(201, 'post_intro_reminder')->state === $existingState && $auditCount('post_intro.payment_reminder') === $expectedReminderAudit);
+}
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',updated_at='2026-01-01 00:00:00' WHERE id=" . (int) $reminderRow->id);
+$reminderNoopReplay = $postIntroAdmin->sendReminder(201, 'orp-not-003-reminder-retryable');
+check('ORP-NOT-003: no-op reminder replay stays stable after later state change', ($reminderNoopReplay['state'] ?? '') === 'already_queued' && ($reminderNoopReplay['replayed'] ?? false) === true && (string) $notificationRow(201, 'post_intro_reminder')->state === 'failed' && $auditCount('post_intro.payment_reminder') === $expectedReminderAudit);
+
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='cancelled',updated_at='2026-01-01 00:00:00' WHERE id=" . (int) $reminderRow->id);
+$cancelledReminderRefused = false;
+try { $postIntroAdmin->sendReminder(201, 'orp-not-003-reminder-cancelled'); }
+catch (\InvalidArgumentException $error) { $cancelledReminderRefused = str_contains($error->getMessage(), 'does not permit a resend'); }
+check('ORP-NOT-003: cancelled reminder state is refused without audit', $cancelledReminderRefused && $auditCount('post_intro.payment_reminder') === $expectedReminderAudit);
+
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',updated_at='2026-01-01 00:00:00' WHERE id=" . (int) $reminderRow->id);
+$GLOBALS['wpdb']->query("CREATE TRIGGER orp_not_003_fail_existing_reminder_audit BEFORE INSERT ON wp_dzn_platform_audit_events WHEN NEW.event_type='post_intro.payment_reminder' BEGIN SELECT RAISE(ABORT,'injected_existing_reminder_audit_failure'); END");
+$existingReminderAuditFailed = false;
+try { $postIntroAdmin->sendReminder(201, 'orp-not-003-reminder-existing-fail'); }
+catch (\Throwable $error) { $existingReminderAuditFailed = true; }
+$GLOBALS['wpdb']->query("DROP TRIGGER orp_not_003_fail_existing_reminder_audit");
+check('ORP-NOT-003: audit failure rolls back existing reminder requeue', $existingReminderAuditFailed && (string) $notificationRow(201, 'post_intro_reminder')->state === 'failed' && (string) $notificationRow(201, 'post_intro_reminder')->updated_at === '2026-01-01 00:00:00' && $auditCount('post_intro.payment_reminder') === $expectedReminderAudit);
+$existingReminderRetry = $postIntroAdmin->sendReminder(201, 'orp-not-003-reminder-existing-fail');
+$expectedReminderAudit++;
+check('ORP-NOT-003: retry after rolled-back existing reminder requeue succeeds once', ($existingReminderRetry['state'] ?? '') === 'queued' && (string) $notificationRow(201, 'post_intro_reminder')->state === 'queued' && $auditCount('post_intro.payment_reminder') === $expectedReminderAudit);
+
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='handed_off',updated_at='2026-01-01 00:00:00',handed_off_at='2026-01-01 00:00:00' WHERE id=" . (int) $reminderRow->id);
+$reminderHandoff = $postIntroAdmin->sendReminder(201, 'orp-not-003-reminder-handoff');
+$expectedReminderAudit++;
+check('ORP-NOT-003: old handed_off reminder requeues and audits', ($reminderHandoff['state'] ?? '') === 'queued' && (string) $notificationRow(201, 'post_intro_reminder')->state === 'queued' && $auditCount('post_intro.payment_reminder') === $expectedReminderAudit);
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='handed_off',updated_at='" . gmdate('Y-m-d H:i:s') . "' WHERE id=" . (int) $reminderRow->id);
+$recentReminderRefused = false;
+try { $postIntroAdmin->sendReminder(201, 'orp-not-003-reminder-recent'); }
+catch (\InvalidArgumentException $error) { $recentReminderRefused = str_contains($error->getMessage(), 'last 24 hours'); }
+check('ORP-NOT-003: recent reminder policy is refused', $recentReminderRefused && $auditCount('post_intro.payment_reminder') === $expectedReminderAudit);
+
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_post_intro_preparations SET student_action_at='" . gmdate('Y-m-d H:i:s') . "' WHERE booking_request_id=202");
+$decisionReminderRefused = false;
+try { $postIntroAdmin->sendReminder(202, 'orp-not-003-reminder-decision'); }
+catch (\InvalidArgumentException $error) { $decisionReminderRefused = str_contains($error->getMessage(), 'already made a decision'); }
+check('ORP-NOT-003: Student decision refuses reminder without mutation', $decisionReminderRefused && $auditCount('post_intro.payment_reminder') === $expectedReminderAudit && $notificationRow(202, 'post_intro_reminder') === null);
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_post_intro_preparations SET student_action_at=NULL,offer_id=555 WHERE booking_request_id=202");
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_commercial_purchases (offer_id) VALUES (555)");
+$paymentReminderRefused = false;
+try { $postIntroAdmin->sendReminder(202, 'orp-not-003-reminder-payment'); }
+catch (\InvalidArgumentException $error) { $paymentReminderRefused = str_contains($error->getMessage(), 'Verified payment already exists'); }
+check('ORP-NOT-003: verified payment refuses reminder without mutation', $paymentReminderRefused && $auditCount('post_intro.payment_reminder') === $expectedReminderAudit && $notificationRow(202, 'post_intro_reminder') === null);
+$GLOBALS['wpdb']->query("DELETE FROM wp_dzn_commercial_purchases WHERE offer_id=555");
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_post_intro_preparations SET offer_id=NULL,state='expired' WHERE booking_request_id=202");
+$expiredReminderRefused = false;
+try { $postIntroAdmin->sendReminder(202, 'orp-not-003-reminder-expired'); }
+catch (\InvalidArgumentException $error) { $expiredReminderRefused = str_contains($error->getMessage(), 'not in an open decision'); }
+check('ORP-NOT-003: expired preparation refuses reminder without mutation', $expiredReminderRefused && $auditCount('post_intro.payment_reminder') === $expectedReminderAudit && $notificationRow(202, 'post_intro_reminder') === null);
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_post_intro_preparations SET state='checkout_pending' WHERE booking_request_id=202");
+$missingPreparationRefused = false;
+try { $postIntroAdmin->sendReminder(999, 'orp-not-003-reminder-missing-prep'); }
+catch (\InvalidArgumentException $error) { $missingPreparationRefused = str_contains($error->getMessage(), 'No post-intro preparation exists'); }
+check('ORP-NOT-003: missing preparation refuses reminder without mutation', $missingPreparationRefused && $auditCount('post_intro.payment_reminder') === $expectedReminderAudit);
+
+$GLOBALS['wpdb']->query("CREATE TRIGGER orp_not_003_fail_reminder_audit BEFORE INSERT ON wp_dzn_platform_audit_events WHEN NEW.event_type='post_intro.payment_reminder' BEGIN SELECT RAISE(ABORT,'injected_reminder_audit_failure'); END");
+$reminderAuditFailed = false;
+try { $postIntroAdmin->sendReminder(203, 'orp-not-003-reminder-insert-fail'); }
+catch (\Throwable $error) { $reminderAuditFailed = true; }
+$GLOBALS['wpdb']->query("DROP TRIGGER orp_not_003_fail_reminder_audit");
+check('ORP-NOT-003: audit failure rolls back new reminder insert', $reminderAuditFailed && $notificationRow(203, 'post_intro_reminder') === null && $auditCount('post_intro.payment_reminder') === $expectedReminderAudit);
+$reminderInsertRetry = $postIntroAdmin->sendReminder(203, 'orp-not-003-reminder-insert-fail');
+$expectedReminderAudit++;
+check('ORP-NOT-003: retry after rolled-back reminder insert succeeds once', ($reminderInsertRetry['state'] ?? '') === 'queued' && is_object($notificationRow(203, 'post_intro_reminder')) && $auditCount('post_intro.payment_reminder') === $expectedReminderAudit);
+$insertAudit = $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_platform_audit_events WHERE event_type='post_intro.payment_reminder' ORDER BY id DESC LIMIT 1");
+$insertDetail = is_object($insertAudit) ? json_decode((string) $insertAudit->safe_detail, true) : array();
+check('ORP-NOT-003: new reminder audit records prior_state=missing', is_array($insertDetail) && ($insertDetail['prior_state'] ?? '') === 'missing' && ($insertDetail['result_state'] ?? '') === 'queued');
+
+$emptyKeyRefused = false;
+try { $postIntroAdmin->sendReminder(203, '   '); }
+catch (\InvalidArgumentException $error) { $emptyKeyRefused = $error->getMessage() === 'notification_action_idempotency_key_required'; }
+check('ORP-NOT-003: blank idempotency key is refused before mutation', $emptyKeyRefused && $auditCount('post_intro.payment_reminder') === $expectedReminderAudit);
+
+/* ============================== 6. Verdict ============================== */
 
 fwrite(STDOUT, "checks={$GLOBALS['dzn_checks']} failures=" . count($GLOBALS['dzn_failures']) . "\n");
 if ($GLOBALS['dzn_failures'] !== array()) {

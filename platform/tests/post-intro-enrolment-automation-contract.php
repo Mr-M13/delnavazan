@@ -413,7 +413,27 @@ $contains($runtime, array(
     'expired',
     'provider',
     'cross_student',
-), 'the runtime test must cover the required lifecycle and failure scenarios');
+    'post-intro-notification-admin-race-helper.php',
+    '$raceKey',
+    "'resend-same'",
+    "'reminder-same'",
+    "'resend-shared'",
+    "'reminder-shared'",
+    'hold_decision',
+    'hold_payment',
+    'payment_committed',
+    'notification_action_idempotency_conflict',
+), 'the runtime test must cover the required lifecycle, failure and notification-administration concurrency scenarios');
+$runtimeHelper = $read('platform/tests/post-intro-notification-admin-race-helper.php');
+$contains($runtimeHelper, array(
+    'DZN_NOTIF_ADMIN_RACE',
+    'wp-load.php',
+    'PostIntroNotificationAdministrationService',
+    'preparationByBooking($requestId, true)',
+    'student_action_at',
+    'commercial_purchases',
+    'purchase_exists',
+), 'the race helper must load the disposable WordPress runtime and exercise real service/DB locks');
 
 // 14. Owner-executed agreements reuse the same preparation/payment/activation path.
 $finalAcceptance = $read('platform/src/Core/Application/FinalAcceptanceService.php');

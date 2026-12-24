@@ -18,7 +18,16 @@ final class PostIntroRepository {
         $this->p = $wpdb->prefix . 'dzn_';
     }
 
-    public function begin(): void { global $wpdb; $wpdb->query('START TRANSACTION'); }    public function commit(): void { global $wpdb; $wpdb->query('COMMIT'); }
+    public function begin(): void {
+        global $wpdb;
+        if ($wpdb->query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED') === false || $wpdb->query('START TRANSACTION') === false) {
+            throw new \RuntimeException('post_intro_transaction_start_failed');
+        }
+    }
+    public function commit(): void {
+        global $wpdb;
+        if ($wpdb->query('COMMIT') === false) throw new \RuntimeException('post_intro_transaction_commit_failed');
+    }
     public function rollback(): void { global $wpdb; $wpdb->query('ROLLBACK'); }
 
     /**
@@ -67,7 +76,7 @@ final class PostIntroRepository {
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}booking_request_intro_outcomes WHERE booking_request_id=%d" . ($lock ? ' FOR UPDATE' : ''), $bookingRequestId));
     }
 
-    public function confirmationByBooking(int $bookingRequestId): ?object {
+    public function confirmationByBooking(int $bookingRequestId, bool $lock = false): ?object {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare(
             "SELECT c.*, s.adult_self_attested, r.privacy_erased_at,
@@ -78,7 +87,7 @@ final class PostIntroRepository {
              LEFT JOIN {$this->p}booking_request_contact_snapshots s ON s.booking_request_id=r.id AND s.snapshot_sequence=1
              LEFT JOIN {$this->p}courses course ON course.id=COALESCE(r.selected_intro_course_id,0)
              LEFT JOIN {$this->p}teachers t ON t.id=c.teacher_id
-             WHERE c.booking_request_id=%d AND c.state='confirmed' ORDER BY c.id DESC LIMIT 1",
+             WHERE c.booking_request_id=%d AND c.state='confirmed' ORDER BY c.id DESC LIMIT 1" . ($lock ? ' FOR UPDATE' : ''),
             $bookingRequestId
         ));
     }
@@ -176,9 +185,12 @@ final class PostIntroRepository {
         ) ?: array();
     }
 
-    public function purchaseForOffer(int $offerId): ?object {
+    public function purchaseForOffer(int $offerId, bool $lock = false): ?object {
         global $wpdb;
-        return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}commercial_purchases WHERE offer_id=%d ORDER BY id DESC LIMIT 1", $offerId));
+        return $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$this->p}commercial_purchases WHERE offer_id=%d ORDER BY id DESC LIMIT 1" . ($lock ? ' FOR UPDATE' : ''),
+            $offerId
+        ));
     }
 
     public function insertPreparation(array $data): int {
@@ -960,12 +972,12 @@ final class PostIntroRepository {
                 AND NOT EXISTS (SELECT 1 FROM {$this->p}booking_request_intro_outcomes o WHERE o.booking_request_id=r.id)";
     }
 
-    public function notificationForBookingKind(int $bookingRequestId, string $kind): ?object {
+    public function notificationForBookingKind(int $bookingRequestId, string $kind, bool $lock = false): ?object {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare(
             "SELECT n.* FROM {$this->p}booking_request_student_notifications n
              INNER JOIN {$this->p}booking_request_teacher_deliveries d ON d.id=n.delivery_id
-             WHERE d.booking_request_id=%d AND n.notification_kind=%s LIMIT 1",
+             WHERE d.booking_request_id=%d AND n.notification_kind=%s LIMIT 1" . ($lock ? ' FOR UPDATE' : ''),
             $bookingRequestId, $kind
         ));
     }

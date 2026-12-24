@@ -251,6 +251,7 @@ dzn_sqlite("CREATE TABLE wp_dzn_booking_requests (id INTEGER PRIMARY KEY,student
 dzn_sqlite("CREATE TABLE wp_dzn_booking_request_contact_snapshots (booking_request_id integer NOT NULL,snapshot_sequence integer NOT NULL,full_name varchar(191) NULL)");
 dzn_sqlite("CREATE TABLE wp_dzn_instruments (id INTEGER PRIMARY KEY,name_fa varchar(191) NULL,name_en varchar(191) NULL)");
 dzn_sqlite("CREATE TABLE wp_dzn_courses (id INTEGER PRIMARY KEY,instrument_id integer NOT NULL,name_fa varchar(191) NULL,name_en varchar(191) NULL)");
+dzn_sqlite("CREATE TABLE wp_dzn_telnyx_messages (id INTEGER PRIMARY KEY AUTOINCREMENT,notification_id integer NOT NULL,attempt_id integer NOT NULL,channel varchar(16) NULL,correlation_scope varchar(64) NULL,message_reference_digest varchar(64) NULL,provider varchar(16) NULL,state varchar(16) NULL,correlation_kind varchar(32) NULL,provider_template_name varchar(191) NULL,provider_template_language varchar(16) NULL,created_at datetime NULL,updated_at datetime NULL)");
 dzn_sqlite("CREATE TABLE wp_dzn_teachers (id INTEGER PRIMARY KEY AUTOINCREMENT,uid char(26) NOT NULL,reference_code varchar(32) NULL,persian_name varchar(191) NULL,english_name varchar(191) NULL,display_name varchar(191) NULL,email varchar(191) NULL,phone varchar(32) NULL,whatsapp_phone varchar(32) NULL,country_code varchar(8) NULL,city varchar(64) NULL,timezone varchar(64) NULL,timezone_source varchar(32) NULL,locale varchar(16) NULL,calendar_preference varchar(32) NULL,wordpress_user_id integer NULL,status varchar(16) NULL,archived_at datetime NULL,archived_by integer NULL,created_at datetime NULL,updated_at datetime NULL)");
 dzn_sqlite("CREATE TABLE wp_dzn_notification_student_route (student_id INTEGER PRIMARY KEY,channel varchar(16) NULL)");
 dzn_sqlite("CREATE TABLE wp_dzn_notification_student_opted_in (student_id INTEGER PRIMARY KEY,opted_in tinyint NULL)");
@@ -682,6 +683,10 @@ $beforeMismatch = (int) $GLOBALS['wpdb']->get_var("SELECT COALESCE(MAX(id),0) FR
 check('ORP-NOT-002: mismatched delivery/confirmation emits nothing', (int) $GLOBALS['wpdb']->get_var("SELECT COALESCE(MAX(id),0) FROM wp_dzn_notification_rule_events") === $beforeMismatch);
 $emptyRender = NotificationRuleCopyRenderer::render('booking.confirmed.student', 'email', 'fa-IR', array(), array('name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '', 'portal_url' => 'https://academy.test/student-portal/'));
 check('ORP-NOT-002: copy renderer refuses empty required variable', !$emptyRender['ok'] && str_starts_with((string) ($emptyRender['error'] ?? ''), 'required_variable_empty:'));
+$emptyWebsite = NotificationRuleCopyRenderer::render('booking.confirmed.student', 'website', 'fa-IR', array(), array('name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '', 'portal_url' => 'https://academy.test/student-portal/'));
+check('ORP-NOT-002: website copy refuses empty required variable', !$emptyWebsite['ok'] && str_starts_with((string) ($emptyWebsite['error'] ?? ''), 'required_variable_empty:'));
+$emptySms = NotificationRuleCopyRenderer::render('lesson.reminder.student', 'sms', 'fa-IR', array(), array('name' => 'Sara', 'course' => 'Tar', 'teacher' => 'Reza', 'when' => '', 'portal_url' => 'https://academy.test/student-portal/'));
+check('ORP-NOT-002: SMS copy refuses empty required variable', !$emptySms['ok'] && str_starts_with((string) ($emptySms['error'] ?? ''), 'required_variable_empty:'));
 $waAdapter = new \Delnavazan\Platform\Integrations\MetaWhatsAppAdapter(new \Delnavazan\Platform\Core\Application\IntegrationSettingsService());
 check('ORP-NOT-002: WhatsApp adapter constructs with settings authority', $waAdapter instanceof \Delnavazan\Platform\Integrations\MetaWhatsAppAdapter);
 
@@ -713,6 +718,19 @@ $incompleteAttempt = count($incompleteRows) === 1
 check('ORP-NOT-002: incomplete copy refused before email handoff', count($GLOBALS['dzn_wp_mail_calls']) === 0 && is_object($incompleteAttempt) && str_contains((string) $incompleteAttempt->outcome_code, 'required_variable_empty:when'));
 $incompleteRows = deliveriesFor('booking.confirmed.student', $ridIncomplete);
 check('ORP-NOT-002: incomplete copy delivery is not marked dispatched', count($incompleteRows) === 1 && (string) $incompleteRows[0]->state !== 'dispatched');
+
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_booking_request_confirmations (id,delivery_id,booking_request_id,teacher_id,state,starts_at_utc,ends_at_utc,schedule_timezone) VALUES (64,53,101,3,'confirmed','2026-12-22 06:30:00','2026-12-22 07:00:00','Asia/Tehran')");
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_booking_request_teacher_deliveries (id,booking_request_id) VALUES (53,101)");
+$ridWhatsApp = $eng->createRule(ruleInput('booking.confirmed.student', array('name' => 'ORP-NOT-002 whatsapp settings', 'channels' => array('whatsapp'))), 1);
+\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleBootstrap::onBookingConfirmed(53, 64);
+$eng->processPendingEvents(200);
+$waRows = deliveriesFor('booking.confirmed.student', $ridWhatsApp);
+check('ORP-NOT-002: WhatsApp rule delivery created for actual student', count($waRows) === 1 && (int) $waRows[0]->recipient_id === 7);
+if (count($waRows) === 1) $eng->handOffDelivery((int) $waRows[0]->id);
+$waAttempt = count($waRows) === 1
+    ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_attempts WHERE delivery_id = " . (int) $waRows[0]->id . " ORDER BY id DESC LIMIT 1")
+    : null;
+check('ORP-NOT-002: WhatsApp construction reaches configuration refusal without handoff_error', is_object($waAttempt) && str_contains((string) $waAttempt->outcome_code, 'send_refused') && !str_contains((string) $waAttempt->outcome_code, 'handoff_error'));
 
 /* ============================== 4. Verdict ============================== */
 

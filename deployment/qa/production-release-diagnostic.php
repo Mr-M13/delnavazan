@@ -296,6 +296,71 @@ $meetRecordingUpcoming = $wpdb->get_row($wpdb->prepare(
     "SELECT COUNT(*) total,SUM(CASE WHEN recording_state='configured' THEN 1 ELSE 0 END) configured FROM {$p}meet_classrooms WHERE active_slot=1 AND classroom_state IN ('provisioning','ready','rescheduled','failed','blocked') AND starts_at_utc>=%s",
     gmdate('Y-m-d H:i:s', time() - 3600)
 ), ARRAY_A) ?: array();
+$meetRecordingBreakdown = array();
+$meetRecordingBreakdownRows = $wpdb->get_results($wpdb->prepare(
+    "SELECT mc.classroom_state,mc.cohost_state,
+            CASE WHEN mc.cohost_next_attempt_at IS NULL OR mc.cohost_next_attempt_at<=%s THEN 1 ELSE 0 END cohost_due,
+            CASE WHEN mc.lesson_id IS NOT NULL AND mc.lesson_id>0 THEN 'lesson'
+                 WHEN mc.booking_confirmation_id IS NOT NULL AND mc.booking_confirmation_id>0 THEN 'booking'
+                 ELSE 'other' END subject_kind,
+            CASE WHEN EXISTS (SELECT 1 FROM {$p}meet_classroom_references r WHERE r.classroom_id=mc.id AND r.active_slot=1 AND r.state='active') THEN 1 ELSE 0 END reference_active,
+            mc.recording_state,COUNT(*) total
+     FROM {$p}meet_classrooms mc
+     WHERE mc.active_slot=1 AND mc.classroom_state IN ('provisioning','ready','rescheduled','failed','blocked') AND mc.starts_at_utc>=%s
+     GROUP BY mc.classroom_state,mc.cohost_state,cohost_due,subject_kind,reference_active,mc.recording_state
+     ORDER BY total DESC LIMIT 50",
+    gmdate('Y-m-d H:i:s'),
+    gmdate('Y-m-d H:i:s', time() - 3600)
+), ARRAY_A) ?: array();
+foreach ($meetRecordingBreakdownRows as $row) {
+    $state = (string) ($row['recording_state'] ?? '');
+    if (!in_array($state, array('configured', 'disabled', 'reconciliation_failed'), true)) $state = 'other';
+    $meetRecordingBreakdown[] = array(
+        'classroom_state' => (string) ($row['classroom_state'] ?? ''),
+        'cohost_state' => (string) ($row['cohost_state'] ?? ''),
+        'cohost_due' => (int) ($row['cohost_due'] ?? 0) === 1,
+        'subject_kind' => (string) ($row['subject_kind'] ?? 'other'),
+        'reference_active' => (int) ($row['reference_active'] ?? 0) === 1,
+        'recording_state' => $state,
+        'total' => (int) ($row['total'] ?? 0),
+    );
+}
+$meetRecentEvents = array();
+$meetRecentEventRows = $wpdb->get_results($wpdb->prepare(
+    "SELECT operation,result_state,reason_code,COUNT(*) total,MAX(created_at) latest_at
+     FROM {$p}meet_classroom_events WHERE created_at>=%s
+     GROUP BY operation,result_state,reason_code ORDER BY latest_at DESC LIMIT 30",
+    gmdate('Y-m-d H:i:s', time() - 3600)
+), ARRAY_A) ?: array();
+foreach ($meetRecentEventRows as $row) {
+    $meetRecentEvents[] = array(
+        'operation' => (string) ($row['operation'] ?? ''),
+        'result_state' => (string) ($row['result_state'] ?? ''),
+        'reason_code' => ($row['reason_code'] ?? null) === null ? null : (string) $row['reason_code'],
+        'total' => (int) ($row['total'] ?? 0),
+        'latest_at' => $row['latest_at'] ?? null,
+    );
+}
+$meetWorkerHealthRaw = get_option('dzn_worker_health_' . $meetHook, array());
+$meetWorkerHealthIoRaw = get_option('dzn_worker_health_io_' . $meetHook, array());
+$meetWorkerHealth = array(
+    'last_started_at' => is_array($meetWorkerHealthRaw) && (int) ($meetWorkerHealthRaw['last_started_at'] ?? 0) > 0
+        ? gmdate('Y-m-d H:i:s', (int) $meetWorkerHealthRaw['last_started_at']) : null,
+    'last_heartbeat_at' => is_array($meetWorkerHealthRaw) && (int) ($meetWorkerHealthRaw['last_heartbeat_at'] ?? 0) > 0
+        ? gmdate('Y-m-d H:i:s', (int) $meetWorkerHealthRaw['last_heartbeat_at']) : null,
+    'last_success_at' => is_array($meetWorkerHealthRaw) && (int) ($meetWorkerHealthRaw['last_success_at'] ?? 0) > 0
+        ? gmdate('Y-m-d H:i:s', (int) $meetWorkerHealthRaw['last_success_at']) : null,
+    'last_failure_at' => is_array($meetWorkerHealthRaw) && (int) ($meetWorkerHealthRaw['last_failure_at'] ?? 0) > 0
+        ? gmdate('Y-m-d H:i:s', (int) $meetWorkerHealthRaw['last_failure_at']) : null,
+    'last_outcome' => is_array($meetWorkerHealthRaw) ? (string) ($meetWorkerHealthRaw['last_outcome'] ?? '') : '',
+    'last_failure_error_code' => is_array($meetWorkerHealthRaw) ? (string) ($meetWorkerHealthRaw['last_failure_error_code'] ?? '') : '',
+    'consecutive_failures' => is_array($meetWorkerHealthRaw) ? (int) ($meetWorkerHealthRaw['consecutive_failures'] ?? 0) : 0,
+    'active_run_count' => is_array($meetWorkerHealthRaw) && is_array($meetWorkerHealthRaw['active_runs'] ?? null)
+        ? count($meetWorkerHealthRaw['active_runs']) : 0,
+    'timed_out_run_count' => is_array($meetWorkerHealthRaw) && is_array($meetWorkerHealthRaw['timed_out_runs'] ?? null)
+        ? count($meetWorkerHealthRaw['timed_out_runs']) : 0,
+    'internal_failure_code' => is_array($meetWorkerHealthIoRaw) ? (string) ($meetWorkerHealthIoRaw['code'] ?? '') : '',
+);
 $meetGateClass = 'Delnavazan\\Platform\\Core\\Application\\RecordingAuthorisationGate';
 $meetProviderControlVerified = class_exists($meetGateClass)
     && method_exists($meetGateClass, 'providerConsentEnforced')
@@ -309,6 +374,8 @@ $meetRecordingConfiguration = array(
         'total' => (int) ($meetRecordingUpcoming['total'] ?? 0),
         'configured' => (int) ($meetRecordingUpcoming['configured'] ?? 0),
     ),
+    'upcoming_breakdown' => $meetRecordingBreakdown,
+    'recent_events' => $meetRecentEvents,
 );
 
 $bookingRecovery = array('available' => false, 'rows' => array(), 'error' => null);
@@ -415,6 +482,7 @@ $out = array(
             'recurrence' => $meetRecurrences === array() ? null : implode(',', array_keys($meetRecurrences)),
             'next_run_utc' => $meetNextRun === null ? null : gmdate('Y-m-d H:i:s', (int) $meetNextRun),
             'cron_disabled' => defined('DISABLE_WP_CRON') ? (bool) DISABLE_WP_CRON : false,
+            'health' => $meetWorkerHealth,
         ),
         'organizer_oauth' => $meetOrganizer,
         'recording_configuration' => $meetRecordingConfiguration,

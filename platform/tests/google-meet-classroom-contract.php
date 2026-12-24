@@ -84,6 +84,8 @@ $check('booking and test classrooms also use the fail-closed capture eligibility
 $check('capture convergence digest is deterministic and bound to stable eligibility facts', str_contains($service, 'captureEligibilityDigest') && substr_count($service, 'self::captureEligibilityDigest(') >= 2 && str_contains($service, "'eligible'=>!empty(\$eligibility['eligible'])" ) && !preg_match('/function captureEligibilityDigest.*?evaluated_at.*?\}/s', $service));
 $workerSource = $read('platform/src/Integrations/GoogleWorkspace/GoogleWorkspaceWorker.php');
 $check('worker applies the hourly recording guard to both lesson and booking classrooms', str_contains($workerSource, '$recordingGuardCurrent') && str_contains($workerSource, 'recording_consent_at') && substr_count($workerSource, '$recordingGuardCurrent') >= 3);
+$check('worker capture convergence covers more than the first 25 upcoming classrooms', str_contains($workerSource, 'upcoming(100)'));
+$check('capture convergence is not gated on co-host readiness for non-cancelled classrooms', str_contains($service, "\$classroom->classroom_state??''),array('cancelled','retired')") && str_contains($service, "classroom_inactive") && str_contains($service, "'failed','blocked'"));
 $decision = $read('platform/src/Core/Application/RecordingDecisionAuthorityService.php');
 $consentPolicy = $read('platform/src/Core/Application/RecordingConsentPolicy.php');
 $check('Meet eligibility consumes the consent-first gate', str_contains($decision, 'playbackConsent(') && !str_contains($decision, "'lesson_recording_required'"));

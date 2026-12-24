@@ -57,6 +57,8 @@ $need(str_contains($lifecycle, 'public const STATES'), 'missing canonical state 
 $need(str_contains($grant, 'self::TTL_SECONDS=300') || str_contains($grant, 'TTL_SECONDS=300'), 'playback grants must be at most five minutes');
 foreach (['recording_uid','content_version','principal_type','principal_id','jti','nbf','exp','archive_object_key'] as $x) $need(str_contains($grant, $x), 'playback grant missing binding ' . $x);
 $need(str_contains($grant, 'recordPlaybackEvent') && str_contains($grant, 'refuse'), 'playback must append allow/refuse audit');
+$need(str_contains($grant, "resolve('guardian', \$studentId)") && str_contains($grant, "&&\$id===(int)\$row->student_id"), 'playback must resolve guardian explicitly with student binding');
+$need(str_contains($grant, 'if(!$owned)return self::emptyDescriptor();'), 'non-owner descriptors must suppress recording metadata');
 $need(str_contains($playbackPolicy, 'withdrawal_blocking') && str_contains($playbackPolicy, 'archive_available'), 'playback policy must check withdrawal and archive availability');
 
 $need(str_contains($read('src/Core/Application/Recording/RecordingMediaEvidencePolicy.php'), 'source_sha256') || str_contains($read('src/Core/Application/Recording/RecordingMediaEvidencePolicy.php'), 'sha256'), 'media evidence must bind SHA-256');
@@ -106,6 +108,9 @@ $need(!str_contains($read('../services/playback-gateway/src/App.php'), 'wp_uploa
 
 $need(str_contains($read('src/Core/Application/MlDatasetEligibilityService.php'), 'recording_authorised'), 'ML eligibility must remain separate');
 $need(!str_contains($control . $grant . $admin, 'consent_dataset_items'), 'recording/playback must not touch ML dataset storage');
+$need(str_contains($control, '$occurredAt=$this->datetime($occurredAt);') && str_contains($control, 'private function datetime(int|string $value):string'), 'Recording event/non-event DATETIME writes must normalize Unix seconds and reject non-timestamp strings');
+$need(str_contains($control, "'state'=>(string)\$command->state,'version'=>(int)\$command->version"), 'Recording command retry must be fenced by current state and version');
+$need(str_contains($control, "START TRANSACTION") && str_contains($control, "recording_legal_hold_failed"), 'Legal-hold update, event, deletion-command cancellation and reconcile enqueue must share one transaction boundary');
 
 if ($fail) {
     echo "Recording archive contract failed:\n- " . implode("\n- ", $fail) . "\n";

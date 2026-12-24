@@ -25,7 +25,7 @@ final class SupportViewPrincipalResolver extends PortalPrincipalResolver {
         return $this->wordpressUserId;
     }
 
-    public function resolve(string $requiredKind): array {
+    public function resolve(string $requiredKind, ?int $studentId = null): array {
         if ($requiredKind !== 'any' && $requiredKind !== $this->kind) {
             throw new \InvalidArgumentException('portal_principal_kind_not_permitted');
         }

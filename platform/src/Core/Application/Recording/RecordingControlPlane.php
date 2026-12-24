@@ -40,7 +40,7 @@ final class RecordingControlPlane {
         $this->assertKey($idempotencyKey);
         if(!RecordingFeatureFlags::captureEnabledForLesson($lessonId))throw new \RuntimeException('recording_capture_disabled');
         $health=$this->assertReady();
-        global $wpdb;$p=$wpdb->prefix.'dzn_';$now=$this->now();
+        global $wpdb;$p=$wpdb->prefix.'dzn_';$now=$this->now();$nowSql=$this->datetime($now);
         $lesson=$this->canonicalLesson($lessonId,$p);
         $this->assertParticipantAssignment($lesson,$p);
         // Re-runs the canonical consent/policy/guardian evidence. Never trust a prior projection.
@@ -60,7 +60,7 @@ final class RecordingControlPlane {
         $studentUid=(string)$wpdb->get_var($wpdb->prepare("SELECT uid FROM {$p}students WHERE id=%d AND status='active' AND archived_at IS NULL",(int)$lesson->student_id));
         if($teacherUid===''||$studentUid==='')throw new \RuntimeException('recording_participant_snapshot_unavailable');
         $notice=$this->noticeReference($authorisation);
-        $wpdb->query('START TRANSACTION');
+        $this->begin();
         try{
             $inserted=$wpdb->insert($p.'recordings',array(
                 'uid'=>$recordingUid,'lesson_id'=>$lessonId,'schedule_version_id'=>(int)$lesson->schedule_version_id,
@@ -72,12 +72,12 @@ final class RecordingControlPlane {
                 'notice_reference'=>substr($notice,0,191),'provider'=>RecordingAuthorisationGate::PROVIDER_LIVEKIT,
                 'content_version'=>1,'lifecycle_state'=>RecordingLifecycle::RECORDING_REQUESTED,
                 'media_format'=>null,'legal_hold_state'=>'none','disposition_state'=>'none',
-                'authoritative_location'=>'vps','version'=>1,'created_at'=>$now,'updated_at'=>$now,
+                'authoritative_location'=>'vps','version'=>1,'created_at'=>$nowSql,'updated_at'=>$nowSql,
             ));
             if($inserted===false)throw new \RuntimeException('recording_persistence_failed');
             $recordingId=(int)$wpdb->insert_id;
-            $this->appendEvent($recordingId,1,'recording_authorised','',RecordingLifecycle::AUTHORISED,$this->eventKey('authorised|'.$recordingUid.'|'.$evidenceId),array('evidence_id'=>$evidenceId,'evidence_digest'=>$evidenceDigest),$actor,'wordpress',$channel,'authorised',$now);
-            $this->appendEvent($recordingId,1,'request_start',RecordingLifecycle::AUTHORISED,RecordingLifecycle::RECORDING_REQUESTED,$this->eventKey('start|'.$recordingUid.'|'.$idempotencyKey),array('idempotency_key'=>$idempotencyKey),$actor,'wordpress',$channel,'capture_requested',$now);
+            $this->appendEvent($recordingId,1,'recording_authorised','',RecordingLifecycle::AUTHORISED,$this->eventKey('authorised|'.$recordingUid.'|'.$evidenceId),array('evidence_id'=>$evidenceId,'evidence_digest'=>$evidenceDigest),$actor,'wordpress',$channel,$now);
+            $this->appendEvent($recordingId,1,'request_start',RecordingLifecycle::AUTHORISED,RecordingLifecycle::RECORDING_REQUESTED,$this->eventKey('start|'.$recordingUid.'|'.$idempotencyKey),array('idempotency_key'=>$idempotencyKey),$actor,'wordpress',$channel,$now);
             $command=$this->enqueueCommandInternal($recordingId,1,'start',$this->commandKey('start|'.$recordingUid),array(
                 'recording_uid'=>$recordingUid,'content_version'=>1,'lesson_id'=>$lessonId,
                 'lesson_uid'=>(string)$lesson->lesson_uid,'schedule_version_id'=>(int)$lesson->schedule_version_id,
@@ -91,9 +91,9 @@ final class RecordingControlPlane {
                 'capture_mode'=>'room_composite','layout'=>'dzn-two-person','watermark_required'=>true,
                 'health_identity'=>(string)($health['archive_mount_identity']??''),
             ),RecordingLifecycle::RECORDING_REQUESTED,$actor,$now);
-            $wpdb->query('COMMIT');
+            $this->commit();
             return array('recording_id'=>$recordingId,'recording_uid'=>$recordingUid,'state'=>RecordingLifecycle::RECORDING_REQUESTED,'content_version'=>1,'idempotent'=>false,'command_id'=>(int)$command['command_id']);
-        }catch(\Throwable $error){$wpdb->query('ROLLBACK');throw $error;}
+        }catch(\Throwable $error){$this->rollback();throw $error;}
     }
 
     /**
@@ -146,8 +146,7 @@ final class RecordingControlPlane {
         if($type==='egress_started'){
             $egressId=(string)($payload['provider_egress_id']??'');
             if($egressId==='')throw new \RuntimeException('recording_egress_id_missing');
-            $wpdb->update($p.'recordings',array('provider_egress_id'=>substr($egressId,0,191),'updated_at'=>gmdate('Y-m-d H:i:s')),array('id'=>$recordingId));
-            return $this->applyTransition($recordingId,$payload,$type,'egress_started',RecordingLifecycle::RECORDING_REQUESTED,$idempotency,$digest,$source,$payload,$this->actorFrom($payload),'egress_started');
+            return $this->applyTransition($recordingId,$payload,$type,'egress_started',RecordingLifecycle::RECORDING_REQUESTED,$idempotency,$digest,$source,$payload,$this->actorFrom($payload),'egress_started',false,array('provider_egress_id'=>substr($egressId,0,191)));
         }
         if($type==='egress_completed'){
             return $this->applyTransition($recordingId,$payload,$type,'egress_completed',RecordingLifecycle::RECORDING_ACTIVE,$idempotency,$digest,$source,$payload,$this->actorFrom($payload),'egress_completed');
@@ -161,13 +160,12 @@ final class RecordingControlPlane {
                 return $this->applyTransition($recordingId,$payload,'media_verification_failed','quarantine',RecordingLifecycle::RECORDING_FINALISING,$idempotency,$digest,$source,array('reason'=>$verdict['reason']),$this->actorFrom($payload),$verdict['reason']);
             }
             $media=(array)$payload['media'];
-            $wpdb->update($p.'recordings',array(
+            return $this->applyTransition($recordingId,$payload,'media_verified','media_verified',RecordingLifecycle::RECORDING_FINALISING,$idempotency,$digest,$source,$payload,$this->actorFrom($payload),'media_verified',false,array(
                 'media_format'=>'mp4','video_codec'=>'h264','audio_codec'=>'aac',
                 'duration_ms'=>(int)$media['duration_ms'],'width'=>(int)($media['width']??0),
                 'height'=>(int)($media['height']??0),'source_bytes'=>(int)$media['source_bytes'],
-                'source_sha256'=>strtolower((string)$media['sha256']),'updated_at'=>gmdate('Y-m-d H:i:s'),
-            ),array('id'=>$recordingId));
-            return $this->applyTransition($recordingId,$payload,'media_verified','media_verified',RecordingLifecycle::RECORDING_FINALISING,$idempotency,$digest,$source,$payload,$this->actorFrom($payload),'media_verified');
+                'source_sha256'=>strtolower((string)$media['sha256']),
+            ));
         }
         if($type==='transfer_queued'){
             return $this->applyTransition($recordingId,$payload,$type,'transfer_queued',RecordingLifecycle::RECORDING_VERIFIED,$idempotency,$digest,$source,$payload,$this->actorFrom($payload),'transfer_queued');
@@ -193,7 +191,7 @@ final class RecordingControlPlane {
             return $this->applyTransition($recordingId,$payload,$type,'fail',$expected,$idempotency,$digest,$source,$payload,$this->actorFrom($payload),(string)($payload['failure_class']??'egress_failed'));
         }
         if($type==='deletion_failed'){
-            $this->appendEvent($recordingId,(int)$recording->content_version,'deletion_failed',(string)$recording->lifecycle_state,(string)$recording->lifecycle_state,$this->eventKey('deletion-failed|'.$recordingUid.'|'.$idempotency),array('failure_class'=>(string)($payload['failure_class']??'')),0,'recorder',$source,'deletion_retry_pending',$this->now());
+            $this->appendEvent($recordingId,(int)$recording->content_version,'deletion_failed',(string)$recording->lifecycle_state,(string)$recording->lifecycle_state,$this->eventKey('deletion-failed|'.$recordingUid.'|'.$idempotency),array('failure_class'=>(string)($payload['failure_class']??'')),0,$source,'deletion_retry_pending',$this->now());
             return array('accepted'=>true,'applied'=>false,'reason'=>'deletion_retry_pending');
         }
         if($type==='archive_confirmed')return $this->confirmArchive($recording,$payload,$idempotency,$digest,$source);
@@ -202,10 +200,10 @@ final class RecordingControlPlane {
         }
         if($type==='source_deleted')return $this->confirmSourceDeletion($recording,$payload,$idempotency,$digest,$source);
         if($type==='storage_warning'){
-            $this->appendEvent($recordingId,(int)$recording->content_version,'storage_warning',(string)$recording->lifecycle_state,(string)$recording->lifecycle_state,$this->eventKey('storage-warning|'.$recordingUid.'|'.$idempotency),array('warning'=>(string)($payload['warning']??'')),0,'recorder',$source,'storage_warning',$this->now());
+            $this->appendEvent($recordingId,(int)$recording->content_version,'storage_warning',(string)$recording->lifecycle_state,(string)$recording->lifecycle_state,$this->eventKey('storage-warning|'.$recordingUid.'|'.$idempotency),array('warning'=>(string)($payload['warning']??'')),0,$source,'storage_warning',$this->now());
             return array('accepted'=>true,'applied'=>false,'reason'=>'storage_warning_recorded');
         }
-        $this->appendEvent($recordingId,(int)$recording->content_version,'callback_refused',(string)$recording->lifecycle_state,(string)$recording->lifecycle_state,$this->eventKey('refused|'.$recordingUid.'|'.$idempotency),array('event'=>$type),0,'recorder',$source,'callback_event_unsupported',$this->now());
+        $this->appendEvent($recordingId,(int)$recording->content_version,'callback_refused',(string)$recording->lifecycle_state,(string)$recording->lifecycle_state,$this->eventKey('refused|'.$recordingUid.'|'.$idempotency),array('event'=>$type),0,$source,'callback_event_unsupported',$this->now());
         throw new \RuntimeException('recording_callback_event_unsupported');
     }
 
@@ -229,12 +227,13 @@ final class RecordingControlPlane {
     }
 
     public function withdrawRecording(int $recordingId,int $actor,string $reason='withdrawal'):array{
-        global $wpdb;$p=$wpdb->prefix.'dzn_';$now=$this->now();
+        global $wpdb;$p=$wpdb->prefix.'dzn_';$now=$this->now();$nowSql=$this->datetime($now);
         $recording=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}recordings WHERE id=%d LIMIT 1",$recordingId));
         if(!$recording)throw new \RuntimeException('recording_not_found');
         $state=(string)$recording->lifecycle_state;
         $key=$this->eventKey('withdrawal|'.$recordingId.'|'.$reason);
-        $wpdb->update($p.'recordings',array('disposition_state'=>'withdrawal','quarantine_reason_code'=>substr($reason,0,64),'updated_at'=>$now),array('id'=>$recordingId));
+        $dispositionUpdated=$wpdb->update($p.'recordings',array('disposition_state'=>'withdrawal','quarantine_reason_code'=>substr($reason,0,64),'updated_at'=>$nowSql),array('id'=>$recordingId));
+        if($dispositionUpdated===false)throw new \RuntimeException('recording_persistence_failed');
         $commands=array();
         if(in_array($state,array(RecordingLifecycle::RECORDING_REQUESTED,RecordingLifecycle::RECORDING_ACTIVE),true)){
             $commands[]=$this->enqueueCommandInternal($recordingId,(int)$recording->content_version,'stop',$this->commandKey('stop|'.$recordingId.'|'.$reason),array('recording_uid'=>(string)$recording->uid,'content_version'=>(int)$recording->content_version,'reason'=>$reason),$state,$actor,$now);
@@ -247,22 +246,26 @@ final class RecordingControlPlane {
     }
 
     public function setLegalHold(int $recordingId,bool $active,int $actor,string $reason):array{
-        global $wpdb;$p=$wpdb->prefix.'dzn_';$now=$this->now();
+        global $wpdb;$p=$wpdb->prefix.'dzn_';$now=$this->now();$nowSql=$this->datetime($now);
         $recording=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}recordings WHERE id=%d LIMIT 1",$recordingId));
         if(!$recording)throw new \RuntimeException('recording_not_found');
-        if($wpdb->update($p.'recordings',array('legal_hold_state'=>$active?'active':'none','updated_at'=>$now),array('id'=>$recordingId))===false)throw new \RuntimeException('recording_legal_hold_failed');
-        $this->appendEvent($recordingId,(int)$recording->content_version,$active?'legal_hold_applied':'legal_hold_released',(string)$recording->lifecycle_state,(string)$recording->lifecycle_state,$this->eventKey('legal-hold|'.$recordingId.'|'.($active?'1':'0').'|'.$reason),array('reason'=>$reason),$actor,'wordpress','admin',$reason,$now);
-        if($active){
-            $wpdb->query($wpdb->prepare("UPDATE {$p}recording_commands SET state='cancelled',updated_at=%s,version=version+1 WHERE recording_id=%d AND command_type='source_deletion' AND state IN ('pending','leased')",$now,$recordingId));
-        }else{
-            $confirmation=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_archive_confirmations WHERE recording_id=%d AND content_version=%d",$recordingId,(int)$recording->content_version));
-            if($confirmation>0)$this->enqueueCommandInternal($recordingId,(int)$recording->content_version,'source_deletion',$this->commandKey('source-deletion-release|'.$recordingId.'|'.(int)$recording->content_version.'|'.$now),array('recording_uid'=>(string)$recording->uid,'content_version'=>(int)$recording->content_version),RecordingLifecycle::VPS_DELETION_PENDING,$actor,$now);
-        }
-        $this->enqueueCommandInternal($recordingId,(int)$recording->content_version,'reconcile',$this->commandKey('legal-hold|'.$recordingId.'|'.($active?'1':'0')),array(
-            'recording_uid'=>(string)$recording->uid,'content_version'=>(int)$recording->content_version,
-            'legal_hold_state'=>$active?'active':'none',
-        ),null,$actor,$now);
-        return array('recording_id'=>$recordingId,'legal_hold_state'=>$active?'active':'none');
+        $this->begin();
+        try{
+            if($wpdb->update($p.'recordings',array('legal_hold_state'=>$active?'active':'none','updated_at'=>$nowSql),array('id'=>$recordingId))!==1)throw new \RuntimeException('recording_legal_hold_failed');
+            $this->appendEvent($recordingId,(int)$recording->content_version,$active?'legal_hold_applied':'legal_hold_released',(string)$recording->lifecycle_state,(string)$recording->lifecycle_state,$this->eventKey('legal-hold|'.$recordingId.'|'.($active?'1':'0').'|'.$reason),array('reason'=>$reason),$actor,'wordpress',$reason,$now);
+            if($active){
+                if($wpdb->query($wpdb->prepare("UPDATE {$p}recording_commands SET state='cancelled',updated_at=%s,version=version+1 WHERE recording_id=%d AND command_type='source_deletion' AND state IN ('pending','leased')",$nowSql,$recordingId))===false)throw new \RuntimeException('recording_legal_hold_failed');
+            }else{
+                $confirmation=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}recording_archive_confirmations WHERE recording_id=%d AND content_version=%d",$recordingId,(int)$recording->content_version));
+                if($confirmation>0)$this->enqueueCommandInternal($recordingId,(int)$recording->content_version,'source_deletion',$this->commandKey('source-deletion-release|'.$recordingId.'|'.(int)$recording->content_version.'|'.$now),array('recording_uid'=>(string)$recording->uid,'content_version'=>(int)$recording->content_version),RecordingLifecycle::VPS_DELETION_PENDING,$actor,$now);
+            }
+            $this->enqueueCommandInternal($recordingId,(int)$recording->content_version,'reconcile',$this->commandKey('legal-hold|'.$recordingId.'|'.($active?'1':'0')),array(
+                'recording_uid'=>(string)$recording->uid,'content_version'=>(int)$recording->content_version,
+                'legal_hold_state'=>$active?'active':'none',
+            ),null,$actor,$now);
+            $this->commit();
+            return array('recording_id'=>$recordingId,'legal_hold_state'=>$active?'active':'none');
+        }catch(\Throwable $error){$this->rollback();throw $error;}
     }
 
     /** Queue a server-side stop at lesson end. No browser input participates. */
@@ -331,11 +334,12 @@ final class RecordingControlPlane {
     }
 
     public function retryCommand(int $commandId,int $actor):array{
-        global $wpdb;$p=$wpdb->prefix.'dzn_';$now=$this->now();
+        global $wpdb;$p=$wpdb->prefix.'dzn_';$nowSql=$this->datetime($this->now());
         $command=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}recording_commands WHERE id=%d LIMIT 1",$commandId));
         if(!$command)throw new \RuntimeException('recording_command_not_found');
         if(!in_array((string)$command->state,array('failed','expired','dead'),true))throw new \RuntimeException('recording_command_not_retryable');
-        if($wpdb->update($p.'recording_commands',array('state'=>'pending','available_at'=>$now,'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>null,'updated_at'=>$now,'version'=>(int)$command->version+1),array('id'=>$commandId))===false)throw new \RuntimeException('recording_command_retry_failed');
+        $updated=$wpdb->update($p.'recording_commands',array('state'=>'pending','available_at'=>$nowSql,'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>null,'updated_at'=>$nowSql,'version'=>(int)$command->version+1),array('id'=>$commandId,'state'=>(string)$command->state,'version'=>(int)$command->version));
+        if($updated!==1)throw new \RuntimeException('recording_command_retry_failed');
         return array('command_id'=>$commandId,'state'=>'pending');
     }
 
@@ -345,13 +349,14 @@ final class RecordingControlPlane {
      */
     public function claimCommands(int $limit=20):array{
         $limit=max(1,min(100,$limit));global $wpdb;$p=$wpdb->prefix.'dzn_';$now=$this->now();
-        $wpdb->query('START TRANSACTION');
+        $this->begin();
         try{
             $rows=(array)$wpdb->get_results($wpdb->prepare("SELECT * FROM {$p}recording_commands WHERE state='pending' AND available_at<=%s ORDER BY id LIMIT %d FOR UPDATE SKIP LOCKED",gmdate('Y-m-d H:i:s',$now),$limit));
             $out=array();
             foreach($rows as $row){
                 $token=bin2hex(random_bytes(16));
-                $wpdb->update($p.'recording_commands',array('state'=>'leased','lease_token_digest'=>hash('sha256',$token),'lease_expires_at'=>gmdate('Y-m-d H:i:s',$now+180),'attempts'=>(int)$row->attempts+1,'updated_at'=>gmdate('Y-m-d H:i:s',$now),'version'=>(int)$row->version+1),array('id'=>(int)$row->id));
+                $leased=$wpdb->update($p.'recording_commands',array('state'=>'leased','lease_token_digest'=>hash('sha256',$token),'lease_expires_at'=>gmdate('Y-m-d H:i:s',$now+180),'attempts'=>(int)$row->attempts+1,'updated_at'=>gmdate('Y-m-d H:i:s',$now),'version'=>(int)$row->version+1),array('id'=>(int)$row->id,'state'=>'pending','version'=>(int)$row->version));
+                if($leased!==1)throw new \RuntimeException('recording_command_persistence_failed');
                 $payload=json_decode((string)$row->payload_json,true);
                 if(!is_array($payload))throw new \RuntimeException('recording_command_payload_invalid');
                 $envelope=RecordingSignature::sign(array(
@@ -363,21 +368,21 @@ final class RecordingControlPlane {
                 ),RecordingFeatureFlags::serviceSecret(),RecordingFeatureFlags::serviceKeyId(),self::COMMAND_AUDIENCE,$now,300);
                 $out[]=$envelope;
             }
-            $wpdb->query('COMMIT');
+            $this->commit();
             return $out;
-        }catch(\Throwable $error){$wpdb->query('ROLLBACK');throw $error;}
+        }catch(\Throwable $error){$this->rollback();throw $error;}
     }
 
     public function recordPlaybackEvent(int $recordingId,int $contentVersion,string $principalType,int $principalId,string $eventType,string $reason,string $jti,?int $rangeStart=null,?int $rangeEnd=null,?int $bytesSent=null,string $source='wordpress'):void{
-        global $wpdb;$p=$wpdb->prefix.'dzn_';$now=$this->now();
+        global $wpdb;$p=$wpdb->prefix.'dzn_';$now=$this->now();$nowSql=$this->datetime($now);
         $jtiDigest=preg_match('/^[a-f0-9]{64}$/D',$jti)===1?$jti:hash('sha256',$jti);
         if($recordingId<1){
-            $wpdb->insert($p.'recording_playback_access',array('uid'=>Identifier::uid(),'recording_id'=>0,'content_version'=>max(1,$contentVersion),'lesson_id'=>0,'principal_type'=>substr($principalType,0,16),'principal_id'=>max(0,$principalId),'grant_jti_digest'=>$jtiDigest,'event_type'=>substr($eventType,0,16),'reason_code'=>substr($reason,0,64),'source'=>substr($source,0,24),'range_start'=>$rangeStart,'range_end'=>$rangeEnd,'bytes_sent'=>$bytesSent,'occurred_at'=>$now,'created_at'=>$now));
+            $wpdb->insert($p.'recording_playback_access',array('uid'=>Identifier::uid(),'recording_id'=>0,'content_version'=>max(1,$contentVersion),'lesson_id'=>0,'principal_type'=>substr($principalType,0,16),'principal_id'=>max(0,$principalId),'grant_jti_digest'=>$jtiDigest,'event_type'=>substr($eventType,0,16),'reason_code'=>substr($reason,0,64),'source'=>substr($source,0,24),'range_start'=>$rangeStart,'range_end'=>$rangeEnd,'bytes_sent'=>$bytesSent,'occurred_at'=>$nowSql,'created_at'=>$nowSql));
             if($wpdb->last_error!=='')throw new \RuntimeException('recording_playback_audit_failed');
             return;
         }
         $key=hash('sha256','playback|'.$recordingId.'|'.$contentVersion.'|'.$jtiDigest.'|'.$eventType);
-        $wpdb->query($wpdb->prepare("INSERT IGNORE INTO {$p}recording_playback_access (uid,recording_id,content_version,lesson_id,principal_type,principal_id,grant_jti_digest,event_type,reason_code,source,range_start,range_end,bytes_sent,occurred_at,created_at) SELECT %s,r.id,%d,r.lesson_id,%s,%d,%s,%s,%s,%s,%s,%s,%s,%s,%s FROM {$p}recordings r WHERE r.id=%d",Identifier::uid(),$contentVersion,$principalType,$principalId,$jtiDigest,$eventType,substr($reason,0,64),$source,$rangeStart,$rangeEnd,$bytesSent,$now,$now,$recordingId));
+        $wpdb->query($wpdb->prepare("INSERT IGNORE INTO {$p}recording_playback_access (uid,recording_id,content_version,lesson_id,principal_type,principal_id,grant_jti_digest,event_type,reason_code,source,range_start,range_end,bytes_sent,occurred_at,created_at) SELECT %s,r.id,%d,r.lesson_id,%s,%d,%s,%s,%s,%s,%s,%s,%s,%s,%s FROM {$p}recordings r WHERE r.id=%d",Identifier::uid(),$contentVersion,$principalType,$principalId,$jtiDigest,$eventType,substr($reason,0,64),$source,$rangeStart,$rangeEnd,$bytesSent,$nowSql,$nowSql,$recordingId));
         if($wpdb->last_error!=='')throw new \RuntimeException('recording_playback_audit_failed');
     }
 
@@ -413,7 +418,7 @@ final class RecordingControlPlane {
             'confirmation_digest'=>$confirmation?(string)$confirmation->destination_sha256:'',
             'issued_at'=>$this->now(),
         );
-        $this->appendEvent((int)($recording->id??0),$contentVersion,$reason==='authorised'?'deletion_authorised':'deletion_refused',(string)($recording->lifecycle_state??''),(string)($recording->lifecycle_state??''),$this->eventKey('deletion-auth|'.$recordingUid.'|'.$contentVersion.'|'.$reason.'|'.$destinationSha),array('reason'=>$reason),0,'wordpress','deletion_authorisation',$reason,$this->now());
+        $this->appendEvent((int)($recording->id??0),$contentVersion,$reason==='authorised'?'deletion_authorised':'deletion_refused',(string)($recording->lifecycle_state??''),(string)($recording->lifecycle_state??''),$this->eventKey('deletion-auth|'.$recordingUid.'|'.$contentVersion.'|'.$reason.'|'.$destinationSha),array('reason'=>$reason),0,'wordpress',$reason,$this->now());
         return RecordingSignature::sign($payload,RecordingFeatureFlags::serviceSecret(),RecordingFeatureFlags::serviceKeyId(),self::DELETION_RESPONSE_AUDIENCE,$this->now(),120);
     }
 
@@ -452,7 +457,7 @@ final class RecordingControlPlane {
         if($sourceBytes!==$destinationBytes||!hash_equals($sourceSha,$destinationSha))return $this->applyTransition((int)$recording->id,$payload,'archive_mismatch','archive_mismatch',RecordingLifecycle::ARCHIVE_VERIFICATION,$idempotency,$digest,$source,array('reason'=>'destination_mismatch'),0,'destination_mismatch');
         $existing=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}recording_archive_confirmations WHERE recording_id=%d AND content_version=%d LIMIT 1",(int)$recording->id,(int)$recording->content_version));
         if($existing<1){
-            $wpdb->query('START TRANSACTION');
+            $this->begin();
             try{
                 $inserted=$wpdb->insert($p.'recording_archive_confirmations',array(
                     'uid'=>Identifier::uid(),'recording_id'=>(int)$recording->id,'content_version'=>(int)$recording->content_version,
@@ -464,9 +469,9 @@ final class RecordingControlPlane {
                     'confirmation_time'=>(string)$confirmation['confirmation_time'],'received_at'=>gmdate('Y-m-d H:i:s',$now),'created_at'=>gmdate('Y-m-d H:i:s',$now),
                 ));
                 if($inserted===false)throw new \RuntimeException('recording_archive_confirmation_failed');
-                $wpdb->update($p.'recordings',array('archive_object_key'=>substr((string)$confirmation['destination_object_key'],0,512),'archive_node_identity'=>substr((string)$confirmation['archive_node_identity'],0,191),'updated_at'=>gmdate('Y-m-d H:i:s',$now)),array('id'=>(int)$recording->id));
-                $wpdb->query('COMMIT');
-            }catch(\Throwable $error){$wpdb->query('ROLLBACK');throw $error;}
+                if($wpdb->update($p.'recordings',array('archive_object_key'=>substr((string)$confirmation['destination_object_key'],0,512),'archive_node_identity'=>substr((string)$confirmation['archive_node_identity'],0,191),'updated_at'=>gmdate('Y-m-d H:i:s',$now)),array('id'=>(int)$recording->id))===false)throw new \RuntimeException('recording_persistence_failed');
+                $this->commit();
+            }catch(\Throwable $error){$this->rollback();throw $error;}
         }
         $result=$this->applyTransition((int)$recording->id,$payload,'archive_confirmed','archive_confirmed',RecordingLifecycle::ARCHIVE_VERIFICATION,$idempotency,$digest,$source,array('destination_object_key'=>(string)$confirmation['destination_object_key']),0,'archive_confirmed');
         if(($result['applied']??false)===true){
@@ -489,33 +494,32 @@ final class RecordingControlPlane {
         $deletedBytes=(int)($payload['deleted_source_bytes']??0);$deletedSha=strtolower((string)($payload['deleted_source_sha256']??''));
         if($deletedBytes<1||!hash_equals((string)$recording->source_sha256,$deletedSha)||(int)$recording->source_bytes!==$deletedBytes)return $this->applyTransition((int)$recording->id,$payload,'deletion_refused','require_deletion',(string)$recording->lifecycle_state,$idempotency,$digest,$source,array('reason'=>'source_identity_mismatch'),0,'source_identity_mismatch');
         $expected=in_array((string)$recording->lifecycle_state,array(RecordingLifecycle::VPS_DELETION_PENDING,RecordingLifecycle::DELETION_REQUIRED),true)?(string)$recording->lifecycle_state:RecordingLifecycle::VPS_DELETION_PENDING;
-        $result=$this->applyTransition((int)$recording->id,$payload,'source_deleted','source_deleted',$expected,$idempotency,$digest,$source,$payload,0,'source_deleted');
-        if(($payload['archive_deleted']??false)===true&&($result['applied']??false)===true)$wpdb->update($p.'recordings',array('authoritative_location'=>'none'),array('id'=>(int)$recording->id));
-        return $result;
+        $extra=($payload['archive_deleted']??false)===true?array('authoritative_location'=>'none'):array();
+        return $this->applyTransition((int)$recording->id,$payload,'source_deleted','source_deleted',$expected,$idempotency,$digest,$source,$payload,0,'source_deleted',false,$extra);
     }
 
-    private function applyTransition(int $recordingId,array $payload,string $eventType,string $event,string $expectedState,string $idempotency,string $digest,string $source,array $evidence,int $actor,string $reason,bool $force=false):array{
+    private function applyTransition(int $recordingId,array $payload,string $eventType,string $event,string $expectedState,string $idempotency,string $digest,string $source,array $evidence,int $actor,string $reason,bool $force=false,array $extraUpdates=array()):array{
         global $wpdb;$p=$wpdb->prefix.'dzn_';$now=$this->now();
-        $wpdb->query('START TRANSACTION');
+        $this->begin();
         try{
             $recording=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}recordings WHERE id=%d FOR UPDATE",$recordingId));
             if(!$recording)throw new \RuntimeException('recording_not_found');
             $existing=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}recording_events WHERE idempotency_key=%s LIMIT 1",$idempotency));
             if($existing){
                 if(hash_equals((string)$existing->payload_digest,$digest)){
-                    $wpdb->query('COMMIT');
+                    $this->commit();
                     return array('accepted'=>true,'applied'=>false,'idempotent'=>true,'reason'=>'duplicate_replay','state'=>(string)$recording->lifecycle_state);
                 }
                 $conflictKey=$this->eventKey('idempotency-conflict|'.$idempotency.'|'.$digest);
                 $this->appendEvent($recordingId,(int)$recording->content_version,'idempotency_conflict',(string)$recording->lifecycle_state,(string)$recording->lifecycle_state,$conflictKey,array('expected_digest'=>(string)$existing->payload_digest,'received_digest'=>$digest),$actor,$source,'idempotency_payload_conflict',$now);
-                $wpdb->query('COMMIT');
+                $this->commit();
                 throw new \RuntimeException('recording_idempotency_conflict');
             }
             $current=(string)$recording->lifecycle_state;$version=(int)$recording->version;
             // Legal hold blocks deletion, not capture or playback.
             if($event==='source_deleted'&&(string)$recording->legal_hold_state==='active'){
                 $this->appendEvent($recordingId,(int)$recording->content_version,'deletion_refused',$current,$current,$this->eventKey('legal-hold-delete|'.$recordingId.'|'.$idempotency),array('reason'=>'legal_hold'),$actor,$source,'legal_hold_active',$now);
-                $wpdb->query('COMMIT');
+                $this->commit();
                 throw new \RuntimeException('recording_legal_hold_active');
             }
             $result=RecordingLifecycle::apply($current,$expectedState,$version,0,$event);
@@ -527,13 +531,13 @@ final class RecordingControlPlane {
                 $delay=$known&&$expectedOrder>$currentOrder;
                 $this->appendEvent($recordingId,(int)$recording->content_version,$delay?'provider_out_of_order':'transition_refused',$current,$current,$this->eventKey(($delay?'out-of-order|':'refused|').$recordingId.'|'.$idempotency),array('expected_state'=>$expectedState,'event'=>$event,'reason'=>$result['reason']),$actor,$source,$result['reason'],$now);
                 if($delay)$this->enqueueCommandInternal($recordingId,(int)$recording->content_version,'reconcile',$this->commandKey('reconcile-delayed|'.$recordingId.'|'.$idempotency),array('recording_uid'=>(string)$recording->uid,'content_version'=>(int)$recording->content_version),null,0,$now);
-                $wpdb->query('COMMIT');
+                $this->commit();
                 if($delay)return array('accepted'=>true,'applied'=>false,'reason'=>'out_of_order','state'=>$current);
                 throw new \RuntimeException('recording_transition_refused:'.$result['reason']);
             }
             if($result['idempotent']){
                 $this->appendEvent($recordingId,(int)$recording->content_version,$event,$current,$current,$this->eventKey('duplicate|'.$recordingId.'|'.$idempotency),$evidence,$actor,$source,$reason,$now);
-                $wpdb->query('COMMIT');
+                $this->commit();
                 return array('accepted'=>true,'applied'=>false,'idempotent'=>true,'reason'=>'already_applied','state'=>$current);
             }
             $updates=array('lifecycle_state'=>$result['state'],'version'=>$result['version'],'updated_at'=>gmdate('Y-m-d H:i:s',$now));
@@ -547,15 +551,16 @@ final class RecordingControlPlane {
             if($event==='invalidate')$updates['failure_reason_code']='schedule_superseded';
             if($event==='fail'&&$reason!=='')$updates['failure_reason_code']=substr($reason,0,64);
             if($event==='archive_mismatch'){$updates['disposition_state']='quarantined';$updates['quarantine_reason_code']='archive_checksum_mismatch';}
+            if($extraUpdates!==array())$updates=array_merge($updates,$extraUpdates);
             if($wpdb->update($p.'recordings',$updates,array('id'=>$recordingId,'version'=>$version))!==1)throw new \RuntimeException('recording_version_conflict');
             $this->appendEvent($recordingId,(int)$recording->content_version,$eventType,$current,$result['state'],$idempotency,$evidence,$actor,$source,$reason,$now);
-            $wpdb->query('COMMIT');
+            $this->commit();
             return array('accepted'=>true,'applied'=>true,'idempotent'=>false,'reason'=>$reason,'state'=>$result['state'],'version'=>$result['version']);
-        }catch(\Throwable $error){$wpdb->query('ROLLBACK');throw $error;}
+        }catch(\Throwable $error){$this->rollback();throw $error;}
     }
 
     private function appendEvent(int $recordingId,int $contentVersion,string $eventType,string $expectedState,string $resultingState,string $idempotencyKey,array $evidence,int $actor,string $source,string $reason,string $occurredAt):void{
-        global $wpdb;$p=$wpdb->prefix.'dzn_';$now=gmdate('Y-m-d H:i:s',$this->now());
+        global $wpdb;$p=$wpdb->prefix.'dzn_';$now=gmdate('Y-m-d H:i:s',$this->now());$occurredAt=$this->datetime($occurredAt);
         $digest=RecordingSignature::payloadDigest($evidence);
         $inserted=$wpdb->insert($p.'recording_events',array(
             'uid'=>Identifier::uid(),'recording_id'=>$recordingId,'content_version'=>$contentVersion,
@@ -594,7 +599,13 @@ final class RecordingControlPlane {
 
     private function completeCommandByKey(string $key,string $resultCode,int $recordingId):void{
         if($key==='')return;global $wpdb;$p=$wpdb->prefix.'dzn_';
-        $wpdb->update($p.'recording_commands',array('state'=>'completed','result_code'=>substr($resultCode,0,64),'completed_at'=>gmdate('Y-m-d H:i:s',$this->now()),'updated_at'=>gmdate('Y-m-d H:i:s',$this->now())),array('idempotency_key'=>$key));
+        $command=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}recording_commands WHERE idempotency_key=%s LIMIT 1",$key));
+        if(!$command||(int)$command->recording_id!==$recordingId)throw new \RuntimeException('recording_command_not_found');
+        if((string)$command->state==='completed')return;
+        if((string)$command->state!=='leased')throw new \RuntimeException('recording_command_persistence_failed');
+        $now=gmdate('Y-m-d H:i:s',$this->now());
+        $updated=$wpdb->update($p.'recording_commands',array('state'=>'completed','result_code'=>substr($resultCode,0,64),'completed_at'=>$now,'updated_at'=>$now,'version'=>(int)($command->version??1)+1),array('id'=>(int)$command->id,'recording_id'=>$recordingId,'state'=>'leased','version'=>(int)($command->version??1)));
+        if($updated!==1)throw new \RuntimeException('recording_command_persistence_failed');
     }
 
     private function canonicalLesson(int $lessonId,string $p):object{
@@ -642,5 +653,13 @@ final class RecordingControlPlane {
     private function eventKey(string $value):string{return hash('sha256','dzn-recording-event|'.$value);}
     private function commandKey(string $value):string{return hash('sha256','dzn-recording-command|'.$value);}
     private function actorFrom(array $payload):int{return max(0,(int)($payload['actor_id']??0));}
+    private function begin():void{global $wpdb;if($wpdb->query('START TRANSACTION')===false)throw new \RuntimeException('recording_persistence_failed');}
+    private function commit():void{global $wpdb;if($wpdb->query('COMMIT')===false)throw new \RuntimeException('recording_persistence_failed');}
+    private function rollback():void{global $wpdb;$wpdb->query('ROLLBACK');}
+    private function datetime(int|string $value):string{
+        if(is_int($value)||(is_string($value)&&preg_match('/^[0-9]+$/D',$value)===1))return gmdate('Y-m-d H:i:s',(int)$value);
+        if(is_string($value)&&preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$/D',$value)===1)return $value;
+        throw new \InvalidArgumentException('recording_persistence_failed');
+    }
     private function now():int{return $this->now??(function_exists('time')?(int)time():0);}
 }

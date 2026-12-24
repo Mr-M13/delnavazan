@@ -200,11 +200,12 @@ final class Repository {
             if ($state === 'leased') {
                 if ($targetArchive === $currentArchive && $targetResume === $currentResume) return (array) $existing;
                 // Deletion intent is separate from live lease ownership: persist scope or release
-                // intent without changing the lease token, expiry or version.
-                $updated = $this->db->execute(
-                    "UPDATE deletion_jobs SET delete_archive=?,resume_requested=?,updated_at=? WHERE id=? AND version=? AND state='leased' AND lease_token_digest IS NOT NULL",
-                    [$targetArchive, $targetResume, $now, $existing['id'], $existing['version']]
-                );
+                // intent without changing the lease token, expiry or version. Monotonic CASE
+                // expressions prevent two concurrent intent updates from overwriting each other.
+                $intent = $this->db->isSqlite()
+                    ? "UPDATE deletion_jobs SET delete_archive=CASE WHEN ? THEN 1 ELSE delete_archive END,resume_requested=CASE WHEN ? THEN 1 ELSE resume_requested END,updated_at=? WHERE id=? AND version=? AND state='leased' AND lease_token_digest IS NOT NULL"
+                    : "UPDATE deletion_jobs SET delete_archive=CASE WHEN ? THEN TRUE ELSE delete_archive END,resume_requested=CASE WHEN ? THEN TRUE ELSE resume_requested END,updated_at=? WHERE id=? AND version=? AND state='leased' AND lease_token_digest IS NOT NULL";
+                $updated = $this->db->execute($intent, [$deleteArchive, $resume, $now, $existing['id'], $existing['version']]);
                 if ($updated === 1) return (array) $this->db->fetch('SELECT * FROM deletion_jobs WHERE id=?', [$existing['id']]);
                 continue;
             }

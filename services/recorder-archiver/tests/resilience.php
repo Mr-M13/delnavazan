@@ -684,8 +684,10 @@ try {
     $claimed = $repo->deletionClaim(1);
     dzn_assert_true(count($claimed) === 1 && ($repo->deletion($uid, 1)['state'] ?? '') === 'leased', 'source-only deletion must be leased');
     $before = $repo->deletion($uid, 1);
-    $upgraded = $repo->deletionCreate($uid, 1, true);
-    dzn_assert_true(($upgraded['state'] ?? '') === 'leased' && (int) ($upgraded['delete_archive'] ?? 0) === 1, 'archive scope upgrade must persist on a live lease');
+    $resumeFirst = $repo->deletionCreate($uid, 1, false, true);
+    dzn_assert_true((int) ($resumeFirst['resume_requested'] ?? 0) === 1 && (int) ($resumeFirst['delete_archive'] ?? 1) === 0, 'release intent must persist on a live source-only lease');
+    $upgraded = $repo->deletionCreate($uid, 1, true, false);
+    dzn_assert_true(($upgraded['state'] ?? '') === 'leased' && (int) ($upgraded['delete_archive'] ?? 0) === 1 && (int) ($upgraded['resume_requested'] ?? 0) === 1, 'archive scope upgrade must persist monotonically on a live lease without losing release intent');
     dzn_assert_true((string) ($upgraded['lease_token_digest'] ?? '') === (string) ($before['lease_token_digest'] ?? '') && (int) ($upgraded['version'] ?? -1) === (int) ($before['version'] ?? -2), 'scope upgrade must not revoke or rewrite live lease ownership');
     $db->execute("UPDATE deletion_jobs SET lease_expires_at='2000-01-01 00:00:00' WHERE recording_uid=?", [$uid]);
     $worker2 = dzn_worker($config, $repo, $storage, new FakeEgress(3000), new LocalArchiveAdapter($config), $client);

@@ -397,23 +397,37 @@ by hand. Use the admin retry surface only after repairing the owning authority n
 
 ## Production backup retention
 
-`deployment/qa/prune-production-backups.sh` implements the retention policy for
-`$PRODUCTION_BACKUP_DIR`:
+The durable backup history is the encrypted rclone remote. The host keeps only
+the newest **1** complete deploy preflight directory
+(`~/backups/delnavazan-production-cutover`) for immediate rollback of the
+current release. `deployment/qa/prune-production-backups.sh` and the embedded
+`prune_deploy_backups` function in `deployment/production-deploy.sh` implement
+the same single-preflight retention policy:
 
-- keep the four newest full backups;
-- keep the newest successfully deployed backup for each of the current and two
-  previous release SHAs, preserving a known-good rollback chain;
-- keep the newest full backup for each of the last 14 days and each of the last
-  6 ISO weeks;
-- delete only `application-files.tar.gz` from older backups; every
-  `database.sql`, `before.json` and `deployment.json` is retained;
-- keep the two newest Softaculous archives.
+- keep the newest complete preflight directory (non-empty `database.sql` plus
+  `deployment.json` or `before.json`);
+- remove every older complete preflight directory **whole**, including its
+  `database.sql`, `before.json` and `deployment.json` (those records remain in
+  workflow artifacts/logs and the encrypted remote, not in older host
+  directories); incomplete directories are skipped and never removed;
+- keep the two newest Softaculous `*.tar.gz` archives;
+- `production-deploy.sh` runs its embedded keep=1 prune under the host
+  deployment lock before and after deployment and does not run the Softaculous
+  pass; the standalone script uses its optional `.prune.lock` flock and prunes
+  Softaculous.
 
-The script is dry-run by default and requires `--confirm` to delete. On the
-production account it is installed as a daily 03:17 cron job:
+The standalone script is dry-run by default and requires `--confirm` to delete.
+The runbook (`docs/BACKUP-ROLLBACK-RUNBOOK.md`) records the same retention and
+the operator runbook; live host installed-copy/cron/retention evidence remains
+an operator read-only check. The separate `backup-point.sh` tooling uses its
+own `DZN_BACKUP_KEEP=2` for `~/backups/delnavazan-rollback-points` and is not
+part of this preflight-directory policy. On the production account the
+standalone prune is intended as a daily 03:17 cron job once the installed copy
+is updated:
 
 ```cron
 17 3 * * * /bin/bash /home/delnavaz/backups/delnavazan-production-cutover/prune-production-backups.sh --confirm >> /home/delnavaz/backups/delnavazan-production-cutover/prune.log 2>&1
 ```
 
-Database-dump retention remains a separate, later policy decision.
+Database-dump retention beyond the newest preflight and the encrypted remote is
+a separate, later policy decision.

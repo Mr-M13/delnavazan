@@ -293,8 +293,11 @@ ssh "$PRODUCTION_SSH_USER@cp119.hosting-cloud.net" 'bash -s -- --confirm' < depl
 ```
 
 `--confirm` deletes only complete preflight directories (non-empty `database.sql` plus a deploy
-manifest); incomplete directories are never removed. The nightly host cron (`03:17 UTC`,
-`prune-production-backups.sh --confirm`) performs the same pass once the installed copy is updated.
+manifest); incomplete directories are never removed. The deploy script embeds the same keep=1
+whole-directory preflight prune under `.deployment.lock` before and after deployment (without the
+standalone script's Softaculous pass). The nightly host cron (`03:17 UTC`,
+`prune-production-backups.sh --confirm`) performs the same preflight pass once the installed copy is
+updated.
 
 The durable copy is the encrypted rclone remote in §4. A local point that exists only under
 `~/backups` is not an off-site backup.

@@ -144,7 +144,14 @@ need "$runbook" 'drill'
 need "$runbook" 'Non-goals'
 need "$workflow" 'bash deployment/qa/backup-rollback-contract.sh'
 need "$agents" 'deployment/qa/backup-rollback-contract.sh'
-pass 'runbook, PR gate wiring and AGENTS.md agree on the tooling'
+readme="$ROOT/deployment/README.md"
+need "$readme" 'newest **1** complete deploy preflight directory'
+need "$readme" 'remove every older complete preflight directory **whole**'
+need "$readme" 'DZN_BACKUP_KEEP=2'
+forbid "$readme" 'four newest full backups'
+forbid "$readme" 'delete only `application-files.tar.gz`'
+need "$runbook" 'embeds the same keep=1'
+pass 'runbook, README, PR gate wiring and AGENTS.md agree on the tooling'
 
 # --------------------------------------------------------- retention unit ---
 points="$tmp/retention"

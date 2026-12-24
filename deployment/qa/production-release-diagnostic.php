@@ -332,17 +332,22 @@ $meetRecentEventRows = $wpdb->get_results($wpdb->prepare(
      GROUP BY operation,result_state,reason_code ORDER BY latest_at DESC LIMIT 30",
     gmdate('Y-m-d H:i:s', time() - 3600)
 ), ARRAY_A) ?: array();
+$meetEventCode = static function (string $value): string {
+    return preg_match('/^[a-z0-9_]{3,64}$/D', $value) === 1 ? $value : 'other';
+};
 foreach ($meetRecentEventRows as $row) {
+    $reason = $row['reason_code'] ?? null;
     $meetRecentEvents[] = array(
-        'operation' => (string) ($row['operation'] ?? ''),
-        'result_state' => (string) ($row['result_state'] ?? ''),
-        'reason_code' => ($row['reason_code'] ?? null) === null ? null : (string) $row['reason_code'],
+        'operation' => $meetEventCode((string) ($row['operation'] ?? '')),
+        'result_state' => $meetEventCode((string) ($row['result_state'] ?? '')),
+        'reason_code' => $reason === null ? null : $meetEventCode((string) $reason),
         'total' => (int) ($row['total'] ?? 0),
         'latest_at' => $row['latest_at'] ?? null,
     );
 }
-$meetWorkerHealthRaw = get_option('dzn_worker_health_' . $meetHook, array());
-$meetWorkerHealthIoRaw = get_option('dzn_worker_health_io_' . $meetHook, array());
+$meetSafeHook = trim((string) preg_replace('/[^a-z0-9_]+/', '_', strtolower($meetHook)), '_');
+$meetWorkerHealthRaw = get_option(substr('dzn_worker_health_' . $meetSafeHook, 0, 191), array());
+$meetWorkerHealthIoRaw = get_option(substr('dzn_worker_health_io_' . $meetSafeHook . '_' . substr(hash('sha256', $meetHook), 0, 8), 0, 191), array());
 $meetWorkerHealth = array(
     'last_started_at' => is_array($meetWorkerHealthRaw) && (int) ($meetWorkerHealthRaw['last_started_at'] ?? 0) > 0
         ? gmdate('Y-m-d H:i:s', (int) $meetWorkerHealthRaw['last_started_at']) : null,
@@ -352,14 +357,17 @@ $meetWorkerHealth = array(
         ? gmdate('Y-m-d H:i:s', (int) $meetWorkerHealthRaw['last_success_at']) : null,
     'last_failure_at' => is_array($meetWorkerHealthRaw) && (int) ($meetWorkerHealthRaw['last_failure_at'] ?? 0) > 0
         ? gmdate('Y-m-d H:i:s', (int) $meetWorkerHealthRaw['last_failure_at']) : null,
-    'last_outcome' => is_array($meetWorkerHealthRaw) ? (string) ($meetWorkerHealthRaw['last_outcome'] ?? '') : '',
-    'last_failure_error_code' => is_array($meetWorkerHealthRaw) ? (string) ($meetWorkerHealthRaw['last_failure_error_code'] ?? '') : '',
+    'last_outcome' => is_array($meetWorkerHealthRaw) && (string) ($meetWorkerHealthRaw['last_outcome'] ?? '') !== ''
+        ? $meetEventCode((string) $meetWorkerHealthRaw['last_outcome']) : '',
+    'last_failure_error_code' => is_array($meetWorkerHealthRaw) && (string) ($meetWorkerHealthRaw['last_failure_error_code'] ?? '') !== ''
+        ? $meetEventCode((string) $meetWorkerHealthRaw['last_failure_error_code']) : '',
     'consecutive_failures' => is_array($meetWorkerHealthRaw) ? (int) ($meetWorkerHealthRaw['consecutive_failures'] ?? 0) : 0,
     'active_run_count' => is_array($meetWorkerHealthRaw) && is_array($meetWorkerHealthRaw['active_runs'] ?? null)
         ? count($meetWorkerHealthRaw['active_runs']) : 0,
     'timed_out_run_count' => is_array($meetWorkerHealthRaw) && is_array($meetWorkerHealthRaw['timed_out_runs'] ?? null)
         ? count($meetWorkerHealthRaw['timed_out_runs']) : 0,
-    'internal_failure_code' => is_array($meetWorkerHealthIoRaw) ? (string) ($meetWorkerHealthIoRaw['code'] ?? '') : '',
+    'internal_failure_code' => is_array($meetWorkerHealthIoRaw) && (string) ($meetWorkerHealthIoRaw['code'] ?? '') !== ''
+        ? $meetEventCode((string) $meetWorkerHealthIoRaw['code']) : '',
 );
 $meetGateClass = 'Delnavazan\\Platform\\Core\\Application\\RecordingAuthorisationGate';
 $meetProviderControlVerified = class_exists($meetGateClass)

@@ -43,3 +43,35 @@ The Academy Administrator approved this product-policy direction on 2026-12-24:
 4. **Meet capture/withdrawal gap:** the separate registered Meet path described in §2 does not enforce affirmative consent or withdrawal/stop at all; policy approval alone does not make it compliant and it is gate-blocking as a product-policy/privacy implementation gap pending Stage B remediation and provider verification.
 
 No production code, provider setting or production data was changed by this assessment. `ORP-REC-004` and WP-C3 §7.2 remain OPEN; this assessment records the implementation and discrepancies for administrator/gate disposition.
+
+## 5. 2026-12-24 Administrator dispositions, containment verification and capability investigation
+
+### 5.1 Read-only production configuration verification (pre-containment)
+
+Authorised read-only diagnostic run **`51574489657`** (`diagnose-production-release.yml`, source `4c375375d17a7ae15e22cd2d2e375aa515bde1eb`, artifact `production-release-diagnostic-4c375375...`) against deployed production build **`main-3ab36b69fe53`** recorded:
+
+- `meet_operational.flags`: `classroom_enabled=true` (source `default`), `auto_reconcile=true` (source `application_option` `dzn_meet_auto_reconcile`), `calendar_attendees=false` (default).
+- `meet_operational.worker`: hook registered and scheduled once every five minutes (`dzn_five_minutes`), cron not disabled, organizer OAuth configured/connected/identity verified/credential active+valid.
+- The deployed source at that build derived Meet `autoRecordingGeneration`/`autoTranscriptionGeneration` from default-on lesson eligibility/booking default, so upcoming eligible classrooms were configured to auto-record/transcribe. The release diagnostic before PR #1334 did not expose per-space provider artifact state; the new read-only `meet_operational.recording_configuration` aggregate (active classrooms by `recording_state`, upcoming total/configured, `provider_control_verified=false`) is added in PR #1334 for post-deploy verification. Provider-side current/in-progress recording state is not directly observed by this session and requires operator/Google Admin read-only verification.
+
+### 5.2 Google Meet provider capability investigation (official documentation)
+
+Verified against official Google Workspace Meet REST API documentation on 2026-12-24:
+
+- `spaces` resource (`https://developers.google.com/workspace/meet/api/reference/rest/v2/spaces`): methods are `create`, `get`, `patch`, `endActiveConference`; `SpaceConfig.artifactConfig` contains `recordingConfig.autoRecordingGeneration`, `transcriptionConfig.autoTranscriptionGeneration`, `smartNotesConfig`; they configure whether artifacts are generated automatically when a privileged participant joins.
+- Artifacts guide (`https://developers.google.com/workspace/meet/api/guides/artifacts`): artifacts must be configured in Meet before the conference ends; recordings/transcripts/smartNotes expose `get`/`list` (and transcript entries read); transcripts stop automatically when all participants leave. No API method is documented to stop an in-progress recording or transcription independently of `endActiveConference` (which ends the whole conference and would interrupt the lesson).
+- Conclusion: mid-class withdrawal cessation via the available Meet API is **not technically supported/verified**; enabling automated Meet capture while claiming enforcement would be inaccurate. Automated Meet recording/transcription is therefore disabled (fail-closed) until compliant provider controls are verified. No unsupported provider control is claimed.
+
+### 5.3 Containment and guardian hardening implementation status (PR #1334)
+
+PR #1334 (`fix/orp-recording-consent-playback-20261224`, head `a9d03c59` at record time; exact-head CI/independent review/deploy status to be recorded when available) implements:
+
+- Consent-first policy in `RecordingConsentPolicy`/`RecordingAuthorisationGate`, withdrawal propagation/durable worker disposition, and consent-first Student/guardian UI plus separate research opt-in.
+- Meet capture fail-closed (`recording_provider_not_consent_enforced`) with `autoRecordingGeneration=OFF`/`autoTranscriptionGeneration=OFF` on provision, recording sync, access convergence and test sessions; worker converges upcoming lesson and booking classrooms; withdrawal immediately converges a subject's active spaces to `OFF`; classroom access/moderation preserved; runbook and UI copy updated; diagnostic aggregate added.
+- Guardian playback hardening: existing guardian-representative authority explicitly mapped to playback scope; exact student binding; live consent (`playbackConsent`) + disposition/archive checks; immediate denial of new grants on withdrawal/revocation; non-owner/withdrawn descriptor suppression; 120s playback grant, gateway max 120s, ticket default 60s capped at grant expiry; stateless gateway cannot revoke an already-issued ticket before bounded expiry (documented residual, immediate revocation implemented where technically supported at WordPress/withdrawal).
+- At record time this code is **not yet merged/deployed**; production remains `main-3ab36b69fe53`. Post-merge canonical deploy + post-deploy read-only diagnostic/worker convergence verification remain required. Operator/Administrator should verify Google Admin/Meet recording settings and avoid manual recording/transcription until containment deployed.
+
+### 5.4 Residual risks and status
+
+- `ORP-REC-004` and WP-C3 §7.2 remain **OPEN**; guardian policy/hardening source is implemented pending exact-head CI, independent review, deployment and Phase 4 runtime guardian/dual-role/non-owner tests; stateless gateway in-flight ticket residual bounded ≤120s; Meet provider capability remains unverified and automated capture stays disabled.
+- No production code/provider/data mutation or secret read was performed by this session; operator containment actions require the existing authorised administrative process.

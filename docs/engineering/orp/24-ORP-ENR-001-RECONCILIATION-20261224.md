@@ -35,3 +35,10 @@
 - `ORP-ENR-001` remains **OPEN** pending independent gate verification of this evidence; it is no longer an unreconciled paid-activation blocker once the formal gate reviewer verifies the diagnostic evidence.
 - No production database writes, financial adjustments, enrolment changes, provider calls or corrective commands were performed. Any corrective cleanup of provider calendar/Meet projections or failed-job markers is a separate operational matter and would require its own approved procedure.
 - Provider calendar/Meet linkage remains unverified for these lessons and is carried to deferred Phase 3/4/8 verification with owner/actions in `26-FINDINGS-AND-DEFERRED-VERIFICATION-CLASSIFICATION-20261224.md`.
+
+## 4. Administrator acceptance (2026-12-24)
+
+The Academy Administrator accepted the supplied read-only reconciliation evidence as demonstrating that the three investigated failed activation jobs did not result in missing paid academic entitlements. **No financial or enrolment corrective mutation is authorised or required** on this evidence. The provider calendar/Meet projection mismatch is preserved as an **operational defect requiring investigation and remediation**, not treated as closed by this acceptance.
+
+- **ORP-ENR-001 verification status advanced:** read-only reconciliation evidence accepted by the Administrator (2026-12-24); no payment-versus-activation discrepancy and no outstanding entitlement gap; formal independent gate verification/acceptance remains pending before any finding closure. The finding remains **OPEN** for that independent verification and the unresolved provider projection defect; no underlying defect is prematurely closed.
+- No production mutation, provider call, deploy or secret read occurred.

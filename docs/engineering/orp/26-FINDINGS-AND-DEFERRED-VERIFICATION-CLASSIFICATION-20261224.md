@@ -49,6 +49,8 @@
 
 **Count:** 16 findings are classified as current Phase 1 gate blockers requiring Stage B remediation or explicit Administrator disposition; 22 are not Phase 1 blockers on their own (they remain OPEN and are routed to formal gate verification and/or later phases/external verification). This classification does not close, waive or downgrade any finding.
 
+**2026-12-24 Administrator dispositions update (preserve table as the prior gate-classification record):** `ORP-ENR-001` reconciliation evidence accepted by the Academy Administrator with no financial/enrolment mutation authorised and the provider projection mismatch preserved as an operational defect; verification status advanced, finding OPEN pending formal independent verification. Meet capture/withdrawal policy direction approved and urgent containment authorised; guardian playback approved with proportionate hardening required (not accepting live-consent/withdrawal/revocation gaps); implementation recorded in `25-...-ASSESSMENT-20261224.md` and PR #1334 (pending exact-head CI/review/deploy at record time). Legal/privacy decision brief added in `28-LEGAL-PRIVACY-DECISION-BRIEF-20261224.md`; independent Phase 1 gate-requirement reconciliation and additional-observation triage in `27-PHASE1-GATE-RECONCILIATION-AND-OBSERVATIONS-20261224.md` (records the original charter/Plan Stage A vs Stage B conflict and proposed minimum governance correction for Administrator approval; current recorded gate requirements remain in force until approval). All 38 findings remain OPEN/unwaived; Phase 1 IN PROGRESS; Phase 2 not started.
+
 ## 2. WP-C3 §7.2 and WP-D5 observations
 
 ### WP-C3 §7.2

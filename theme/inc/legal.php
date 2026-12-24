@@ -15,6 +15,32 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
+ * Canonical document version for one policy.
+ *
+ * The plugin's LegalPageProvisioner is the single version authority when loaded;
+ * the fallback literals mirror that registry so the theme still renders safely
+ * outside WordPress bootstrap and cannot drift from the provisioned metadata.
+ *
+ * @param string $slug     Canonical policy slug.
+ * @param string $fallback Synchronized fallback version.
+ * @return string
+ */
+function dzn_theme_legal_document_version( $slug, $fallback = '' ) {
+	static $versions = null;
+	if ( null === $versions ) {
+		$versions = array();
+		$class    = '\\Delnavazan\\Platform\\Core\\Application\\LegalPageProvisioner';
+		if ( class_exists( $class ) && method_exists( $class, 'documents' ) ) {
+			foreach ( (array) call_user_func( array( $class, 'documents' ) ) as $key => $document ) {
+				$versions[ (string) $key ] = (string) ( $document['version'] ?? '' );
+			}
+		}
+	}
+	$slug = (string) $slug;
+	return isset( $versions[ $slug ] ) && '' !== $versions[ $slug ] ? $versions[ $slug ] : (string) $fallback;
+}
+
+/**
  * The five canonical policy destinations.
  *
  * `legacy` lists the slugs used by the retired migration so a pending legacy
@@ -29,35 +55,35 @@ function dzn_theme_legal_pages() {
 			'legacy'         => array(),
 			'label'          => __( 'سیاست حفظ حریم خصوصی', 'delnavazan-theme' ),
 			'title'          => __( 'سیاست حفظ حریم خصوصی', 'delnavazan-theme' ),
-			'document_version' => '1.2-draft-2026-12-23',
+			'document_version' => dzn_theme_legal_document_version( 'privacy-policy', '1.2-draft-2026-12-23' ),
 		),
 		'terms-and-conditions' => array(
 			'slug'           => 'terms-and-conditions',
 			'legacy'         => array( 'terms' ),
 			'label'          => __( 'شرایط و ضوابط استفاده', 'delnavazan-theme' ),
 			'title'          => __( 'شرایط و ضوابط استفاده', 'delnavazan-theme' ),
-			'document_version' => '1.0-draft-2026-10-31',
+			'document_version' => dzn_theme_legal_document_version( 'terms-and-conditions', '1.1-2026-11-27' ),
 		),
 		'cancellation-and-refunds' => array(
 			'slug'           => 'cancellation-and-refunds',
 			'legacy'         => array( 'refund_returns' ),
 			'label'          => __( 'سیاست لغو و بازپرداخت', 'delnavazan-theme' ),
 			'title'          => __( 'سیاست لغو و بازپرداخت', 'delnavazan-theme' ),
-			'document_version' => '1.0-draft-2026-10-31',
+			'document_version' => dzn_theme_legal_document_version( 'cancellation-and-refunds', '1.0-draft-2026-10-31' ),
 		),
 		'recording-and-ai-policy' => array(
 			'slug'           => 'recording-and-ai-policy',
 			'legacy'         => array(),
 			'label'          => __( 'سیاست ضبط کلاس‌ها و هوش مصنوعی', 'delnavazan-theme' ),
 			'title'          => __( 'سیاست ضبط کلاس‌ها و استفاده از هوش مصنوعی', 'delnavazan-theme' ),
-			'document_version' => '1.2-draft-2026-12-03',
+			'document_version' => dzn_theme_legal_document_version( 'recording-and-ai-policy', '1.2-2026-12-03' ),
 		),
 		'cookie-policy' => array(
 			'slug'           => 'cookie-policy',
 			'legacy'         => array(),
 			'label'          => __( 'سیاست کوکی‌ها', 'delnavazan-theme' ),
 			'title'          => __( 'سیاست کوکی‌ها', 'delnavazan-theme' ),
-			'document_version' => '1.2-draft-2026-12-23',
+			'document_version' => dzn_theme_legal_document_version( 'cookie-policy', '1.2-draft-2026-12-23' ),
 		),
 	);
 }

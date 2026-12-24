@@ -59,6 +59,22 @@ foreach ( $documents as $slug => $document ) {
     $assert( false !== strpos( $provisioner, $document['title'] ), 'Provisioner title missing: ' . $slug );
 }
 $assert( false !== strpos( $provisioner, "'post_status' => 'draft'" ), 'New policy pages must be created as drafts' );
+
+// ORP-GOV-005: the theme/pending metadata must use the same canonical version authority as the
+// provisioner (with synchronized fallback literals for standalone theme bootstrap).
+if ( ! defined( 'ABSPATH' ) ) { define( 'ABSPATH', __DIR__ ); }
+if ( ! function_exists( '__' ) ) { function __( string $text, string $domain = null ): string { return $text; } }
+if ( ! function_exists( 'add_action' ) ) { function add_action( string $hook, mixed $callback, int $priority = 10, int $args = 1 ): void {} }
+if ( ! function_exists( 'add_filter' ) ) { function add_filter( string $hook, mixed $callback, int $priority = 10, int $args = 1 ): void {} }
+require_once $root . '/theme/inc/legal.php';
+require_once $root . '/platform/src/Core/Application/LegalPageProvisioner.php';
+$themePages = dzn_theme_legal_pages();
+$provisioned = \Delnavazan\Platform\Core\Application\LegalPageProvisioner::documents();
+foreach ( $provisioned as $slug => $document ) {
+    $assert( isset( $themePages[ $slug ] ), 'Theme legal page missing for parity check: ' . $slug );
+    $assert( (string) ( $themePages[ $slug ]['document_version'] ?? '' ) === (string) ( $document['version'] ?? '' ), 'Theme/provisioner legal document version mismatch: ' . $slug );
+}
+$assert( false !== strpos( $theme, 'LegalPageProvisioner' ) && false !== strpos( $theme, 'function dzn_theme_legal_document_version' ), 'Theme legal metadata must derive from the provisioner authority' );
 $assert( false === strpos( $provisioner, "'post_status' => 'publish'" ), 'Provisioner must never create a published policy' );
 $assert( false === strpos( $provisioner, 'wp_publish_post' ), 'Provisioner must not publish a policy' );
 $assert( false !== strpos( $provisioner, 'published_legal_page_requires_manual_update' ), 'Provisioner must not overwrite a published policy' );

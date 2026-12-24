@@ -109,7 +109,7 @@ $assert(!str_contains($cookie, 'پلتفرم مدیریت رضایت کوکی ی
 $provisioner = $read('platform/src/Core/Application/LegalPageProvisioner.php');
 $assert(substr_count($provisioner, "'version' => '1.2-draft-2026-12-23'") >= 2, 'provisioner privacy/cookie versions updated');
 $themeLegal = $read('theme/inc/legal.php');
-$assert(substr_count($themeLegal, "'document_version' => '1.2-draft-2026-12-23'") >= 2, 'theme privacy/cookie versions updated');
+$assert(preg_match_all("/'document_version' => dzn_theme_legal_document_version\\( '(?:privacy-policy|cookie-policy)', '1\\.2-draft-2026-12-23' \\)/", $themeLegal) === 2, 'theme privacy/cookie versions updated through the shared legal version authority');
 
 $docs = $read('docs/integrations/meta-pixel.md');
 $assert(str_contains($docs, 'consent-first and default-deny'), 'docs describe default deny');

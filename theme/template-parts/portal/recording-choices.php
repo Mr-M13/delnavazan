@@ -82,7 +82,7 @@ $format_date = static function ( string $value ): string {
 		<p><a href="<?php echo esc_url( $information_url ); ?>" target="_blank" rel="noopener">اطلاعات ضبط و پژوهش</a></p>
 		<?php return; ?>
 	<?php endif; ?>
-	<?php if ( $recording_active ) : ?>
+	<?php if ( $recording_active && $recording_form ) : ?>
 		<p class="dzn-portal-help" role="status"><strong>رضایت ضبط کلاس فعال است.</strong> ضبط فقط تا زمانی انجام می‌شود که این رضایت فعال بماند<?php echo ! empty( $recording_state['decided_at'] ) ? ' · ' . esc_html( $format_date( (string) $recording_state['decided_at'] ) ) : ''; ?>. پس گرفتن رضایت، ضبط کلاس‌های آینده را متوقف می‌کند و برگزاری کلاس ادامه دارد.</p>
 		<?php if ( $recording_form ) : ?>
 			<form class="dzn-recording-choices__form" method="post" action="<?php echo esc_url( (string) ( $recording_form['action_url'] ?? '' ) ); ?>">

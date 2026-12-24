@@ -385,6 +385,9 @@ jobs:
           php platform/tests/research-name-suggestion-unit.php
           php platform/tests/recording-archive-policy-unit.php
           php platform/tests/recording-archive-contract.php
+          php platform/tests/consent-lifecycle-worker-unit.php
+          php platform/tests/recording-control-plane-unit.php
+          php platform/tests/recording-playback-guard-unit.php
           php platform/tests/seo-legacy-redirects-unit.php
           php platform/tests/seo-virtual-route-canonical-unit.php
           php platform/tests/pwa-shell-unit.php

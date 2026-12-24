@@ -943,7 +943,11 @@ is optional strict parity. Docker is required only for the runtime suites.
   `platform/tests/diagnostic-registry-unit.php`),
   `platform/tests/notification-dispatch-worker-contract.php` (which also executes
   `platform/tests/notification-dispatch-worker-recovery-unit.php`) and the regenerated
-  `platform/docs/NOTIFICATION-TEMPLATE-INVENTORY.{json,md}`.
+  `platform/docs/NOTIFICATION-TEMPLATE-INVENTORY.{json,md}`. The recording/consent pure units
+  `php platform/tests/consent-lifecycle-worker-unit.php`,
+  `php platform/tests/recording-control-plane-unit.php` and
+  `php platform/tests/recording-playback-guard-unit.php` also run directly in the `PHP source
+  contracts` job alongside `platform/tests/recording-archive-contract.php`.
 - **Runtime suites:** `platform/runtime/bin/run-<suite>-runtime.sh`. These already drive Docker
   with the CI images `mariadb:11.4`, `wordpress:php8.3-apache` and `wordpress:cli-php8.3`.
   The booking slot conflict suite also proves that two valid reschedules send Calendar revisions

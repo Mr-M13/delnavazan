@@ -8,7 +8,7 @@ bin="$(cd "$(dirname "$BASH_SOURCE")" && pwd)"
 "$bin/run-fresh-install.sh"
 dzn_wp_env DZN_MIGRATOR_READINESS_RUNTIME=authority -- eval-file "$DZN_PLUGIN_SOURCE/platform/tests/migrator-readiness-runtime.php" --user=1
 
-race_dir="$DZN_WP_DIR/.dzn-migrator-lock-races"
+race_dir="$DZN_RUNTIME_STATE_DIR/migrator-lock-races"
 mkdir -p "$race_dir"
 rm -f "$race_dir"/*
 lock_worker() {

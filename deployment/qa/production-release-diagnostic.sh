@@ -33,4 +33,43 @@ fi
 printf 'MAINTENANCE_MODE=%s\n' "$maintenance"
 state="$(wp --path="$root" --skip-themes eval "eval(base64_decode('$code'));")"
 printf 'RELEASE_DIAGNOSTIC=%s\n' "$state"
+
+# BEGIN_RUNTIME_PROBE
+# Sanitized runtime compatibility probe: read-only process names, CLI version and
+# non-secret crontab counts only; never raw process arguments, cron lines or secrets.
+runtime_php_bin="$(basename "$(command -v php 2>/dev/null || true)" 2>/dev/null || true)"
+[[ "$runtime_php_bin" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || runtime_php_bin="other"
+runtime_php_version="$(php -r 'echo PHP_VERSION;' 2>/dev/null || true)"
+[[ "$runtime_php_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || runtime_php_version="unknown"
+handler_list="$(ps -eo comm= 2>/dev/null | awk '{print $1}' | grep -Eio '(lsphp|php-fpm|php-cgi|php)[0-9.]*' | tr '[:upper:]' '[:lower:]' | sort -u | head -20 || true)"
+handler_json="["
+handler_sep=""
+while IFS= read -r handler_name; do
+  [[ -n "$handler_name" ]] || continue
+  [[ "$handler_name" =~ ^[a-z0-9._-]{1,64}$ ]] || continue
+  handler_json="${handler_json}${handler_sep}\"${handler_name}\""
+  handler_sep=","
+done <<< "$handler_list"
+handler_json="${handler_json}]"
+crontab_command_available=false
+crontab_list_succeeded=false
+cron_noncomment_lines=0
+cron_wp_cli_lines=0
+cron_wp_cron_lines=0
+if command -v crontab >/dev/null 2>&1; then
+  crontab_command_available=true
+  if crontab -l >/dev/null 2>&1; then
+    crontab_list_succeeded=true
+    cron_noncomment="$(crontab -l 2>/dev/null | grep -Ev '^[[:space:]]*($|#)' || true)"
+    cron_noncomment_lines="$(printf '%s\n' "$cron_noncomment" | grep -c . || true)"
+    cron_wp_cli_lines="$(printf '%s\n' "$cron_noncomment" | grep -Eic '(^|[/[:space:]])(wp|wp-cli)([[:space:]]|$)|wp-cli\.phar' || true)"
+    cron_wp_cron_lines="$(printf '%s\n' "$cron_noncomment" | grep -Eic 'wp-cron\.php' || true)"
+  fi
+fi
+[[ "$cron_noncomment_lines" =~ ^[0-9]+$ ]] || cron_noncomment_lines=0
+[[ "$cron_wp_cli_lines" =~ ^[0-9]+$ ]] || cron_wp_cli_lines=0
+[[ "$cron_wp_cron_lines" =~ ^[0-9]+$ ]] || cron_wp_cron_lines=0
+printf 'RUNTIME_PROBE={"cli_php_bin":"%s","cli_php_version":"%s","web_handler_process_names":%s,"crontab_command_available":%s,"crontab_list_succeeded":%s,"cron_noncomment_lines":%s,"cron_wp_cli_lines":%s,"cron_wp_cron_lines":%s}\n' \
+  "$runtime_php_bin" "$runtime_php_version" "$handler_json" "$crontab_command_available" "$crontab_list_succeeded" "$cron_noncomment_lines" "$cron_wp_cli_lines" "$cron_wp_cron_lines"
+# END_RUNTIME_PROBE
 REMOTE

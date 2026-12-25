@@ -390,6 +390,26 @@ namespace {
         }
     }
 
+    $dznRuntimeFixture = rtrim(sys_get_temp_dir(), '/') . '/dzn-runtime-fixture-' . getmypid() . '-' . bin2hex(random_bytes(4));
+    if (!mkdir($dznRuntimeFixture, 0700, true) && !is_dir($dznRuntimeFixture)) {
+        throw new RuntimeException('Could not create runtime fixture directory.');
+    }
+    file_put_contents($dznRuntimeFixture . '/.htaccess', implode("\n", array(
+        '# AddHandler application/x-httpd-php-comment-secret',
+        'AddHandler application/x-httpd-ea-php81 .php',
+        'AddType application/x-httpd-php83 .php',
+        'SetHandler application/x-httpd-php',
+        'AddHandler lsphp81 .php',
+        'AddHandler /home/user/secret-token.php .php',
+        'AddHandler application/x-httpd-php<script> .php',
+        'AddHandler application/x-httpd-php8.1secret .php',
+        'AddHandler application/x-httpd-' . str_repeat('a', 100) . ' .php',
+    )) . "\n");
+    define('ABSPATH', $dznRuntimeFixture . '/');
+    register_shutdown_function(static function () use ($dznRuntimeFixture): void {
+        @unlink($dznRuntimeFixture . '/.htaccess');
+        @rmdir($dznRuntimeFixture);
+    });
     $wpdb = new DznDiagnosticWpdb();
 
     ob_start();
@@ -535,6 +555,20 @@ namespace {
     foreach (array('secret-provider-text', 'secret-recipient', 'secret-digest', 'secret-message-body', 'secret-webhook-body', 'secret-provider-ref', 'contact_envelope', 'recipient_digest', 'provider_event_reference_digest', 'access_token', 'app_secret', 'payload') as $forbidden) {
         $assert(strpos($notificationJson, $forbidden) === false, 'Notification operational diagnostic leaked a sensitive field or raw text: ' . $forbidden);
     }
+    $runtime = $out['runtime_compatibility'] ?? null;
+    $assert(is_array($runtime) && ($runtime['read_only'] ?? false) === true, 'Runtime compatibility section must be present and read-only.');
+    $assert(($runtime['wp_cli_php_version'] ?? '') === PHP_VERSION && ($runtime['wp_cli_sapi'] ?? '') === PHP_SAPI, 'Runtime compatibility CLI identity is wrong.');
+    $assert(array_key_exists('wp_cron_disabled', $runtime) && ($runtime['htaccess_present_and_readable'] ?? false) === true && is_array($runtime['htaccess_php_handler_tokens'] ?? null), 'Runtime compatibility structure is wrong.');
+    $handlerTokens = $runtime['htaccess_php_handler_tokens'];
+    $expectedHandlers = array('application/x-httpd-ea-php81', 'application/x-httpd-php', 'application/x-httpd-php83', 'lsphp81');
+    sort($handlerTokens);
+    sort($expectedHandlers);
+    $assert($handlerTokens === $expectedHandlers, 'Runtime .htaccess PHP handler token extraction is wrong.');
+    $runtimeJson = (string) json_encode($runtime, JSON_UNESCAPED_SLASHES);
+    foreach (array('secret-token', '/home/user', 'comment-secret', 'php<script>', 'httpd-' . str_repeat('a', 20)) as $forbidden) {
+        $assert(strpos($runtimeJson, $forbidden) === false, 'Runtime compatibility diagnostic leaked raw .htaccess content: ' . $forbidden);
+    }
+    $assert(($runtime['web_php_version_status'] ?? '') === 'requires_authorised_host_operator_or_shell_probe_evidence' && ($runtime['worker_runtime_status'] ?? '') === 'requires_authorised_host_operator_or_shell_probe_evidence', 'Runtime compatibility unverified status must remain explicit.');
 
     echo "Production release diagnostic output unit passed\n";
 }

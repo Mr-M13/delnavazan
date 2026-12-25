@@ -768,6 +768,34 @@ $notificationOperational = array(
     'generated_at' => gmdate('Y-m-d H:i:s'),
 );
 
+$diagnosticRoot = defined('ABSPATH') ? (string) ABSPATH : dirname(__DIR__, 2) . '/';
+$diagnosticHtaccess = rtrim($diagnosticRoot, '/') . '/.htaccess';
+$diagnosticHtaccessReadable = is_file($diagnosticHtaccess) && is_readable($diagnosticHtaccess)
+    && (int) @filesize($diagnosticHtaccess) <= 5 * 1024 * 1024;
+$diagnosticHtaccessHandlers = array();
+if ($diagnosticHtaccessReadable) {
+    $htaccessContents = @file_get_contents($diagnosticHtaccess);
+    if (is_string($htaccessContents) && preg_match_all('/^\s*(?:AddHandler|AddType|SetHandler)\s+([^\s#]+)/mi', $htaccessContents, $htaccessMatches)) {
+        foreach ($htaccessMatches[1] as $handlerToken) {
+            $handlerToken = strtolower(trim((string) $handlerToken));
+            if (strlen($handlerToken) > 80) continue;
+            if (preg_match('/^(?:application\/x-httpd-[a-z0-9-]{0,32}php[a-z0-9-]{0,16}|lsphp[0-9]{1,3}(?:\.[0-9]{1,2})?|php[0-9]{1,3}(?:\.[0-9]{1,2})?)$/', $handlerToken, $handlerMatch)) {
+                $diagnosticHtaccessHandlers[$handlerMatch[0]] = true;
+            }
+        }
+    }
+}
+$runtimeCompatibility = array(
+    'read_only' => true,
+    'wp_cli_php_version' => PHP_VERSION,
+    'wp_cli_sapi' => PHP_SAPI,
+    'wp_cron_disabled' => defined('DISABLE_WP_CRON') ? (bool) DISABLE_WP_CRON : false,
+    'htaccess_present_and_readable' => $diagnosticHtaccessReadable,
+    'htaccess_php_handler_tokens' => array_keys($diagnosticHtaccessHandlers),
+    'web_php_version_status' => 'requires_authorised_host_operator_or_shell_probe_evidence',
+    'worker_runtime_status' => 'requires_authorised_host_operator_or_shell_probe_evidence',
+);
+
 $out = array(
     'schema' => (string) get_option('dzn_platform_schema_version'),
     'build' => defined('DZN_PLATFORM_BUILD_ID') ? (string) DZN_PLATFORM_BUILD_ID : null,
@@ -781,6 +809,7 @@ $out = array(
         return wp_is_maintenance_mode() ? 'active' : 'inactive';
     })(),
     'notification_operational' => $notificationOperational,
+    'runtime_compatibility' => $runtimeCompatibility,
     'admin_lesson_screen' => $adminLessonScreen,
     'replacement_actor' => $actorInfo($replacementActorId),
     'reschedule_actor' => $actorInfo($rescheduleActorId),

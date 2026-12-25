@@ -30,7 +30,8 @@ $injectFailure=static function(string $needle,int $occurrence=1) use(&$failFilte
     $failFilter=static function(string $query) use($needle,$occurrence,&$seen):string{
         if(!str_contains($query,$needle))return $query;
         $seen++;
-        return $seen===$occurrence?'THIS IS NOT VALID SQL FOR THE MIGRATOR READINESS FIXTURE':$query;
+        if($occurrence===0||$seen===$occurrence)return 'THIS IS NOT VALID SQL FOR THE MIGRATOR READINESS FIXTURE';
+        return $query;
     };
     add_filter('query',$failFilter,10,1);
 };
@@ -55,7 +56,7 @@ $setMarkers($remaining);
 $wpdb->query("DROP TABLE IF EXISTS {$p}booking_request_waiting_entries");
 update_option($option,'65',false);
 $wpdb->suppress_errors(true);
-$injectFailure('booking_request_waiting_entries');
+$injectFailure('booking_request_waiting_entries',0);
 dzn_mr_rejected(fn()=>Migrator::maybe_upgrade(),'Waiting list migration failed','late waiting-list migration failure');
 $wpdb->suppress_errors(false);
 $clearFailure();

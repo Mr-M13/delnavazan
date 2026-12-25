@@ -110,7 +110,16 @@ final class CanonicalAttendanceIntakeService {
             $replay=$this->ingestReplay($digest,$payload,$case);
             if($replay!==null){
                 $this->repository->commit();
-                if(!empty($replay['converge']))$replay=$this->convergeSettlement((int)$case->id,$replay);
+                if(!empty($replay['converge'])){
+                    if(!$this->canSettleDirectly()){
+                        unset($replay['converge']);
+                        return array_merge($replay,array('state'=>'settlement_pending','settlement'=>null,'settlement_pending'=>true));
+                    }
+                    $replay=$this->convergeSettlement((int)$case->id,$replay);
+                    $replay['settlement_pending']=false;
+                    return $replay;
+                }
+                $replay['settlement_pending']=false;
                 return $replay;
             }
             $evidenceId=null;
@@ -135,7 +144,7 @@ final class CanonicalAttendanceIntakeService {
             $assessment=$this->assessAndDecide($case,$lesson);
             $this->repository->commit();
             $settlement=$this->maybeSettle($case,$assessment);
-            return array('case_id'=>(int)$case->id,'evidence_id'=>$evidenceId,'assessment'=>$assessment,'settlement'=>$settlement,'created'=>$created);
+            return array('case_id'=>(int)$case->id,'evidence_id'=>$evidenceId,'assessment'=>$assessment,'settlement'=>$settlement,'created'=>$created,'settlement_pending'=>$settlement===null&&(string)($assessment['state']??'')==='settlement_pending');
         }catch(\Throwable$e){
             $this->repository->rollback();
             if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replayIngestCommand($winner,$lessonId,$scheduleVersionId,$intent);
@@ -582,9 +591,61 @@ final class CanonicalAttendanceIntakeService {
         );
     }
 
+    /**
+     * Explicit authorized settlement handoff for one durable settlement_pending case.
+     *
+     * The provider actor intentionally cannot complete a Lesson. A caller that holds both downstream
+     * settlement capabilities (the dedicated settlement principal or an administrator) may converge
+     * the already-admitted case without producing new evidence or a second canonical outcome.
+     *
+     * @return array{case_id:int,state:string,converged:bool,already_settled:bool,settlement:?array,decision_id:?int}
+     */
+    public function settlePending(int $caseId):array{
+        if(!$this->canSettleDirectly())throw new \RuntimeException('Unauthorized');
+        $case=$this->repository->caseById($caseId);
+        if(!$case)throw new \InvalidArgumentException('canonical_attendance_case_required');
+        $state=(string)$case->state;
+        if($state==='settled')return array('case_id'=>$caseId,'state'=>'settled','converged'=>false,'already_settled'=>true,'settlement'=>null,'decision_id'=>null);
+        if($state!=='settlement_pending')throw new \InvalidArgumentException('attendance_settlement_not_pending');
+        $settlement=$this->settlement->settleDelivered($caseId,false);
+        $decisionId=$this->recordSettlementResult($caseId,(int)$settlement['outcome_id']);
+        return array('case_id'=>$caseId,'state'=>'settled','converged'=>true,'already_settled'=>false,'settlement'=>$settlement,'decision_id'=>$decisionId);
+    }
+
+    /**
+     * Bounded recovery pass for stale settlement_pending cases on the current applicable schedule.
+     * The caller must already hold the settlement authority (normally the dedicated system actor).
+     *
+     * @return array{examined:int,settled:int,skipped:int,failed:int}
+     */
+    public function reconcilePendingSettlements(int $limit=25):array{
+        if(!$this->canSettleDirectly())throw new \RuntimeException('Unauthorized');
+        $limit=max(1,min(100,$limit));
+        $result=array('examined'=>0,'settled'=>0,'skipped'=>0,'failed'=>0);
+        foreach($this->repository->pendingSettlementCases($limit) as$case){
+            $result['examined']++;
+            try{
+                $one=$this->settlePending((int)$case->id);
+                if(!empty($one['already_settled']))$result['skipped']++;else $result['settled']++;
+            }catch(\Throwable$error){
+                $fresh=$this->repository->caseById((int)$case->id);
+                if($fresh&&(string)$fresh->state==='settled'){$result['skipped']++;continue;}
+                $result['failed']++;
+                if(function_exists('do_action'))do_action('dzn_canonical_attendance_settlement_recovery_failed',(int)$case->id,get_class($error),(string)$error->getMessage());
+            }
+        }
+        return $result;
+    }
+
+    /** Only downstream settlement authorities may write Phase-O truth or complete a Lesson. */
+    private function canSettleDirectly():bool{
+        return current_user_can('dzn_manage_canonical_lesson_delivery')&&current_user_can('dzn_manage_canonical_lessons');
+    }
+
     /** Run settlement outside the Phase-P transaction and durably record the converged result. */
     private function maybeSettle(object $case,array $assessment):?array{
         if(empty($assessment['eligible']))return null;
+        if(!$this->canSettleDirectly())return null;
         $settlement=$this->settlement->settleDelivered((int)$case->id,false);
         $decisionId=$this->recordSettlementResult((int)$case->id,(int)$settlement['outcome_id']);
         return array_merge($settlement,array('decision_id'=>$decisionId));
@@ -593,12 +654,14 @@ final class CanonicalAttendanceIntakeService {
     /**
      * P-5: an exact replay of the original ingest command resumes forward settlement when the durable
      * case state says settlement is still pending, so an interrupted ordinary settlement converges
-     * without manual reassessment and without duplicating canonical authority.
+     * without manual reassessment and without duplicating canonical authority. A caller without
+     * settlement authority leaves the case pending for the explicit authorized handoff.
      */
     private function convergeSettlement(int $caseId,array $result):array{
         $fresh=$this->repository->caseById($caseId);
         if(!$fresh)throw new \InvalidArgumentException('canonical_attendance_case_required');
         if((string)$fresh->state!=='settlement_pending')return array_merge($result,array('state'=>(string)$fresh->state));
+        if(!$this->canSettleDirectly())return array_merge($result,array('settlement'=>null,'state'=>'settlement_pending','settlement_pending'=>true));
         $settlement=$this->settlement->settleDelivered($caseId,false);
         $decisionId=$this->recordSettlementResult($caseId,(int)$settlement['outcome_id']);
         return array_merge($result,array('settlement'=>$settlement,'decision_id'=>$decisionId,'state'=>'settled','converged'=>true));

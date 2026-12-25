@@ -1,10 +1,11 @@
 <?php
 namespace Delnavazan\Platform\Admin\Controller;
 
+use Delnavazan\Platform\Core\Application\CanonicalAttendanceSettlementSystemActor;
 use Delnavazan\Platform\Core\Application\IntegrationControlPlaneReadService;
 use Delnavazan\Platform\Core\Application\IntegrationSettingsService;
 use Delnavazan\Platform\Core\Application\PaymentExecution\{StripeLiveConfigurationService,StripeLiveReadinessService,StripeProviderMode,StripeTestModeReadinessService,StripeTestConfigurationService};
-use Delnavazan\Platform\Core\Infrastructure\Repository\{CommercialPaymentRepository,PaymentProviderRepository};
+use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalAttendanceRepository,CommercialPaymentRepository,PaymentProviderRepository};
 use Delnavazan\Platform\Integrations\Payment\Stripe\StripeEventTranslator;
 use Delnavazan\Platform\Integrations\IntegrationTestRunner;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
@@ -767,14 +768,16 @@ final class IntegrationControlPlaneController {
             $report=(new \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceClassroomReconciler())->report(10);
             $counts=(array)($report['counts']??array());
             $attendanceActorReady=\Delnavazan\Platform\Core\Application\ProviderEvidenceSystemActor::isConfigured();
+            $attendanceSettlementActorReady=CanonicalAttendanceSettlementSystemActor::isConfigured();
             $verifiedMappings=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}dzn_canonical_attendance_participant_mappings WHERE provider_code='google_meet' AND state='verified'");
-            $sessionsAwaitingMapping=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}dzn_meet_participant_sessions WHERE mapping_state IN ('unmapped','ambiguous','verified_intake_deferred','verified_intake_failed')");
-            try{$attendanceCutover=(new \Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceRepository())->latestPolicy();}catch(\Throwable){$attendanceCutover=null;}
+            $sessionsAwaitingMapping=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}dzn_meet_participant_sessions WHERE mapping_state IN ('unmapped','ambiguous','verified_intake_deferred','verified_intake_failed','settlement_pending')");
+            try{$attendanceRepository=new CanonicalAttendanceRepository();$attendanceCutover=$attendanceRepository->latestPolicy();$pendingSettlements=$attendanceRepository->pendingSettlementCount();}catch(\Throwable){$attendanceCutover=null;$pendingSettlements=0;}
             echo '<p class="dzn-settings-meta">Missing future classrooms: lessons '.esc_html((string)(int)($counts['missing_lesson_classrooms']??0)).' · bookings '.esc_html((string)(int)($counts['missing_booking_classrooms']??0)).' · Unconfirmed accepted bookings: '.esc_html((string)(int)($counts['unconfirmed_booking_projections']??0)).' · Failed/blocked: '.esc_html((string)(int)($counts['blocked_or_failed_classrooms']??0)).'</p>';
-            echo '<p class="dzn-settings-meta">Automatic attendance: '.esc_html($attendanceActorReady?'provider actor ready':'provider actor not provisioned').' · Verified Meet mappings: '.esc_html((string)$verifiedMappings).' · Sessions awaiting mapping: '.esc_html((string)$sessionsAwaitingMapping).' · Standard cutover: '.esc_html($attendanceCutover!==null?(string)$attendanceCutover->cutover_utc:'not recorded').'</p>';
-            if(!$attendanceActorReady){
-                echo '<div class="notice notice-warning inline"><p>Automatic attendance is not active. Provision the narrow provider-evidence actor once: <code>wp dzn-meet provision_attendance_actor --user=&lt;administrator_id&gt;</code>. Until then, Teacher confirmation remains the attendance fallback.</p></div>';
-            }elseif($verifiedMappings===0){
+            echo '<p class="dzn-settings-meta">Automatic attendance: '.esc_html($attendanceActorReady?'provider actor ready':'provider actor not provisioned').' · '.esc_html($attendanceSettlementActorReady?'settlement actor ready':'settlement actor not provisioned').' · Pending settlements: '.esc_html((string)$pendingSettlements).' · Verified Meet mappings: '.esc_html((string)$verifiedMappings).' · Sessions awaiting mapping: '.esc_html((string)$sessionsAwaitingMapping).' · Standard cutover: '.esc_html($attendanceCutover!==null?(string)$attendanceCutover->cutover_utc:'not recorded').'</p>';
+            if(!$attendanceActorReady||!$attendanceSettlementActorReady){
+                echo '<div class="notice notice-warning inline"><p>Automatic attendance is not fully active. Provision the narrow attendance actors once: <code>wp dzn-meet provision_attendance_actor --user=&lt;administrator_id&gt;</code>. The provider-evidence actor records participant evidence and the settlement actor completes eligible delivery; neither holds administrator authority. Until both are ready, Teacher confirmation remains the attendance fallback.</p></div>';
+            }
+            if($attendanceActorReady&&$attendanceSettlementActorReady&&$verifiedMappings===0){
                 echo '<div class="notice notice-warning inline"><p>No verified Meet participant mapping exists. Automatic attendance cannot attribute a participant until an administrator maps the signed-in <code>users/{id}</code> account. First read the exact account key for an ended classroom with <code>wp dzn-meet participant_accounts --classroom_id=&lt;id&gt; --user=&lt;administrator_id&gt;</code>, then map it with <code>wp dzn-meet map_account --role=teacher|student --participant_id=&lt;id&gt; --account_key=&lt;users/id&gt; --user=&lt;administrator_id&gt;</code>.</p></div>';
             }
             if($attendanceCutover===null){

@@ -1,6 +1,8 @@
 <?php
 namespace Delnavazan\Platform\Integrations\GoogleWorkspace;
 
+use Delnavazan\Platform\Core\Application\CanonicalAttendanceIntakeService;
+use Delnavazan\Platform\Core\Application\CanonicalAttendanceSettlementSystemActor;
 use Delnavazan\Platform\Core\Application\Diagnostics\WorkerHealthService;
 
 /** Bounded WP-Cron worker for classroom provisioning, booking recovery, recording and attendance. */
@@ -146,6 +148,18 @@ final class GoogleWorkspaceWorker {
                 catch(\Throwable $error){do_action('dzn_meet_reconciliation_failed',(int)$classroom->id,get_class($error));}
                 try{(new MeetAttendanceService($repository))->reconcileClassroom((int)$classroom->id);}
                 catch(\Throwable $error){do_action('dzn_meet_attendance_reconciliation_failed',(int)$classroom->id,get_class($error));}
+            }
+            // 5. Converge durable settlement_pending cases under the dedicated settlement principal.
+            //    The provider-evidence actor intentionally cannot complete a Lesson; an interrupted
+            //    Phase-P assessment must not wait indefinitely for manual reassignment.
+            WorkerHealthService::heartbeat(self::HOOK);
+            if(CanonicalAttendanceSettlementSystemActor::isConfigured()){
+                try{
+                    $recovery=CanonicalAttendanceSettlementSystemActor::run(fn()=>(new CanonicalAttendanceIntakeService())->reconcilePendingSettlements(25));
+                    do_action('dzn_attendance_settlement_reconciliation_completed',$recovery);
+                }catch(\Throwable $error){do_action('dzn_meet_attendance_reconciliation_failed',0,get_class($error));}
+            }else{
+                do_action('dzn_meet_attendance_settlement_skipped','settlement_actor_unconfigured');
             }
             try{(new MeetRecordingRetentionService($repository))->processDue(10);}
             catch(\Throwable $error){do_action('dzn_meet_recording_retention_failed',get_class($error));}

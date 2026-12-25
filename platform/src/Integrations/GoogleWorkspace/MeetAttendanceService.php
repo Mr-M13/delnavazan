@@ -1,7 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Integrations\GoogleWorkspace;
 
-use Delnavazan\Platform\Core\Application\{CanonicalAttendanceIdempotency,CanonicalAttendanceIdentityService,CanonicalAttendanceIntakeService,ProviderEvidenceSystemActor};
+use Delnavazan\Platform\Core\Application\{CanonicalAttendanceIdempotency,CanonicalAttendanceIdentityService,CanonicalAttendanceIntakeService,CanonicalAttendanceSettlementSystemActor,ProviderEvidenceSystemActor};
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceRepository;
 use Delnavazan\Platform\Core\Support\Identifier;
 
@@ -226,7 +226,7 @@ final class MeetAttendanceService {
         $eventKey='meet-session:'.(string)$row->participant_session_name.':'.substr($payloadKey,0,16);
         $key='meet-attendance-'.substr(CanonicalAttendanceIdempotency::key($eventKey),0,40);
         try{
-            ProviderEvidenceSystemActor::run(fn()=> $this->intake->ingestProviderEvidence((int)$classroom->lesson_id,(int)$classroom->schedule_version_id,array(
+            $result=ProviderEvidenceSystemActor::run(fn()=> $this->intake->ingestProviderEvidence((int)$classroom->lesson_id,(int)$classroom->schedule_version_id,array(
                 'provider_code'=>'google_meet','participant_role'=>$role,
                 'provider_account_key'=>$shape['account_key'],
                 'provider_session_key'=>(string)$row->participant_session_name,
@@ -240,10 +240,20 @@ final class MeetAttendanceService {
                 'provenance_reference'=>'google-meet-conference:'.(string)$row->conference_record_id,
                 'evidence_reference'=>'google-meet-session:'.(string)$row->participant_session_name,
             ),$key));
+            if(!empty($result['settlement_pending'])&&!$this->settlePending($classroom,$result)){
+                // Phase P evidence is durably admitted; only the Phase-O/Lesson handoff is waiting for
+                // the narrow settlement principal or a successful retry.
+                $this->repository->updateParticipantSession((int)$row->id,array(
+                    'mapping_state'=>'settlement_pending','mapped_role'=>$verified?$role:null,'mapped_participant_id'=>$participantId,
+                ),array('id'=>(int)$row->id));
+                return 'deferred';
+            }
             $this->repository->updateParticipantSession((int)$row->id,array(
                 'mapping_state'=>$verified?'verified_ingested':'observed_ingested','mapped_role'=>$verified?$role:null,'mapped_participant_id'=>$participantId,
             ),array('id'=>(int)$row->id));
             $this->clearAlert($classroom,'attendance_intake_failed');
+            $this->clearAlert($classroom,'attendance_settlement_failed');
+            $this->clearAlert($classroom,'attendance_settlement_actor_unconfigured');
             return 'ingested';
         }catch(\Throwable $error){
             $this->alert($classroom,'attendance_intake_failed',get_class($error),'lesson '.(string)($classroom->lesson_id??'').' · '.$error->getMessage());
@@ -251,6 +261,35 @@ final class MeetAttendanceService {
                 'mapping_state'=>'intake_failed','mapped_role'=>$verified?$role:null,'mapped_participant_id'=>$participantId,
             ),array('id'=>(int)$row->id));
             return 'deferred';
+        }
+    }
+
+    /**
+     * Explicit authorized handoff of an already-admitted Phase-P case to the narrow settlement
+     * principal. The provider evidence actor never gains delivery or Lesson-completion capabilities.
+     */
+    private function settlePending(object $classroom,array $result):bool{
+        if(!CanonicalAttendanceSettlementSystemActor::isConfigured()){
+            $this->alert($classroom,'attendance_settlement_actor_unconfigured','attendance_settlement_system_actor_missing','Provision the narrow attendance settlement actor (wp dzn-meet provision_attendance_actor) so eligible Meet attendance can settle.');
+            return false;
+        }
+        $this->clearAlert($classroom,'attendance_settlement_actor_unconfigured');
+        $caseId=(int)($result['case_id']??0);
+        if($caseId<1)return false;
+        try{
+            CanonicalAttendanceSettlementSystemActor::run(fn()=> $this->intake->settlePending($caseId));
+            $this->clearAlert($classroom,'attendance_settlement_failed');
+            return true;
+        }catch(\Throwable $error){
+            if($error->getMessage()==='attendance_settlement_not_pending'){
+                $fresh=$this->identities->caseById($caseId);
+                if($fresh&&(string)$fresh->state==='settled'){
+                    $this->clearAlert($classroom,'attendance_settlement_failed');
+                    return true;
+                }
+            }
+            $this->alert($classroom,'attendance_settlement_failed',get_class($error),'lesson '.(string)($classroom->lesson_id??'').' · '.$error->getMessage());
+            return false;
         }
     }
 

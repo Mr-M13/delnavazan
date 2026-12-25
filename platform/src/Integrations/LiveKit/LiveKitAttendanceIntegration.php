@@ -508,6 +508,12 @@ final class LiveKitAttendanceIntegration {
         }catch(\Throwable $error){
             return $this->handleClosedFailure($connectionId,$error,$now);
         }
+        if(!empty($result['settlement_pending'])){
+            // The webhook principal admits evidence only; the scheduled settlement principal
+            // converges the durable pending case on its next reconciliation pass.
+            $this->markClosed($connectionId,'pending_settlement','settlement_actor_required',$now,(int)($result['evidence_id']??0));
+            return array('state'=>'pending_settlement','reason'=>'settlement_actor_required','retry'=>false,'result'=>$result);
+        }
         $this->markClosed($connectionId,'accepted',null,$now,(int)($result['evidence_id']??0));
         return array('state'=>'accepted','retry'=>false,'result'=>$result);
     }

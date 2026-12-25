@@ -55,6 +55,16 @@ final class CanonicalAttendanceRepository {
         // deliberately not an administrator review item; three rejections/exhaustion remain visible.
         return $wpdb->get_results("SELECT c.* FROM {$this->p}canonical_attendance_cases c LEFT JOIN {$this->p}canonical_lesson_schedule_versions v ON v.id=c.schedule_version_id AND v.lesson_id=c.lesson_id WHERE c.state IN ('open','ready_for_review','settlement_pending') AND (v.id IS NULL OR (v.applicable_slot=1 AND v.superseded_at IS NULL)) AND NOT EXISTS (SELECT 1 FROM {$this->p}lesson_reschedule_proposals rp WHERE rp.lesson_id=c.lesson_id AND rp.created_at>=c.created_at AND (rp.state IN ('committing','accepted') OR (rp.state='pending' AND (rp.expires_at IS NULL OR rp.expires_at>UTC_TIMESTAMP())))) ORDER BY c.occurrence_start_utc ASC,c.id ASC LIMIT {$limit}")?:array();
     }
+    /** Current applicable settlement_pending cases, oldest occurrence first, for bounded recovery. */
+    public function pendingSettlementCases(int $limit=25):array{
+        global $wpdb;$limit=max(1,min(100,$limit));
+        return $wpdb->get_results("SELECT c.* FROM {$this->p}canonical_attendance_cases c INNER JOIN {$this->p}canonical_lesson_schedule_versions v ON v.id=c.schedule_version_id AND v.lesson_id=c.lesson_id WHERE c.state='settlement_pending' AND v.applicable_slot=1 AND v.superseded_at IS NULL ORDER BY c.occurrence_start_utc ASC,c.id ASC LIMIT {$limit}")?:array();
+    }
+    /** Count current applicable settlement_pending cases for operator health reporting. */
+    public function pendingSettlementCount():int{
+        global $wpdb;
+        return (int)$wpdb->get_var("SELECT COUNT(*) FROM {$this->p}canonical_attendance_cases c INNER JOIN {$this->p}canonical_lesson_schedule_versions v ON v.id=c.schedule_version_id AND v.lesson_id=c.lesson_id WHERE c.state='settlement_pending' AND v.applicable_slot=1 AND v.superseded_at IS NULL");
+    }
     public function insertCase(array $data):int{return $this->insert('canonical_attendance_cases',$data,'Canonical attendance case persistence failed');}
     public function updateCaseState(int $caseId,int $expectedVersion,string $state,?int $latestDecisionId,string $now,int $actor):void{
         global $wpdb;

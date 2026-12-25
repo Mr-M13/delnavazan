@@ -25,8 +25,13 @@ $removeMarker=static function(string $marker) use($markers,$setMarkers):void{$se
 $hasTable=static function(string $table) use($wpdb,$p):bool{return (string)$wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s',$p.$table))===$p.$table;};
 $verifyCurrent=static function():void{$method=new ReflectionMethod(Migrator::class,'verify_current_schema');$method->setAccessible(true);$method->invoke(null);};
 $failFilter=null;
-$injectFailure=static function(string $needle) use(&$failFilter):void{
-    $failFilter=static function(string $query) use($needle):string{return str_contains($query,$needle)?'THIS IS NOT VALID SQL FOR THE MIGRATOR READINESS FIXTURE':$query;};
+$injectFailure=static function(string $needle,int $occurrence=1) use(&$failFilter):void{
+    $seen=0;
+    $failFilter=static function(string $query) use($needle,$occurrence,&$seen):string{
+        if(!str_contains($query,$needle))return $query;
+        $seen++;
+        return $seen===$occurrence?'THIS IS NOT VALID SQL FOR THE MIGRATOR READINESS FIXTURE':$query;
+    };
     add_filter('query',$failFilter,10,1);
 };
 $clearFailure=static function() use(&$failFilter):void{if($failFilter!==null){remove_filter('query',$failFilter,10);$failFilter=null;}};
@@ -65,17 +70,17 @@ foreach($lateMarkers as $marker)dzn_mr_assert(in_array($marker,$markers(),true),
 dzn_mr_assert($hasTable('booking_request_waiting_entries'),'resumed migration must create the waiting-list table');
 dzn_mr_assert(!get_option($lock,false),'completed resumed migration must release its lock');
 
-// 2. Verifier-before-marker: 096 direct-term activation failure must leave option/marker unset.
+// 2. Verifier-before-marker: 096 direct-term activation verifier failure must leave option/marker unset.
 $removeMarker('096_direct_term_activation');
 $wpdb->query("DROP TABLE IF EXISTS {$p}direct_term_activation_jobs");
 update_option($option,'65',false);
 $wpdb->suppress_errors(true);
-$injectFailure('direct_term_activation_jobs');
-dzn_mr_rejected(fn()=>Migrator::maybe_upgrade(),'Direct term activation migration failed','direct-term activation migration failure');
+$injectFailure('SELECT ENGINE FROM information_schema.TABLES');
+dzn_mr_rejected(fn()=>Migrator::maybe_upgrade(),'Migration verification failed: missing direct_term_activation_jobs','direct-term activation verifier failure');
 $wpdb->suppress_errors(false);
 $clearFailure();
-dzn_mr_assert((string)get_option($option)==='65'&&!in_array('096_direct_term_activation',$markers(),true),'096 failure must not advance option or marker');
-dzn_mr_assert(!get_option($lock,false),'096 failure must release its lock');
+dzn_mr_assert((string)get_option($option)==='65'&&!in_array('096_direct_term_activation',$markers(),true),'096 verifier failure must not advance option or marker');
+dzn_mr_assert(!get_option($lock,false),'096 verifier failure must release its lock');
 Migrator::maybe_upgrade();
 $verifyCurrent();
 dzn_mr_assert((string)get_option($option)===(string)DZN_PLATFORM_SCHEMA_VERSION&&in_array('096_direct_term_activation',$markers(),true)&&$hasTable('direct_term_activation_jobs'),'096 retry must converge and verify');
@@ -84,33 +89,47 @@ dzn_mr_assert((string)get_option($option)===(string)DZN_PLATFORM_SCHEMA_VERSION&
 $removeMarker('093_teacher_principal_role_backfill');
 update_option($option,'65',false);
 $wpdb->suppress_errors(true);
-$injectFailure('SELECT DISTINCT l.wordpress_user_id');
-dzn_mr_rejected(fn()=>Migrator::maybe_upgrade(),'Teacher principal role backfill read failed','teacher principal role backfill failure');
+$injectFailure('SELECT DISTINCT l.wordpress_user_id',2);
+dzn_mr_rejected(fn()=>Migrator::maybe_upgrade(),'Teacher principal role backfill verification read failed','teacher principal role backfill verifier failure');
 $wpdb->suppress_errors(false);
 $clearFailure();
-dzn_mr_assert((string)get_option($option)==='65'&&!in_array('093_teacher_principal_role_backfill',$markers(),true),'093 failure must not advance option or marker');
-dzn_mr_assert(!get_option($lock,false),'093 failure must release its lock');
+dzn_mr_assert((string)get_option($option)==='65'&&!in_array('093_teacher_principal_role_backfill',$markers(),true),'093 verifier failure must not advance option or marker');
+dzn_mr_assert(!get_option($lock,false),'093 verifier failure must release its lock');
 Migrator::maybe_upgrade();
 $verifyCurrent();
 dzn_mr_assert((string)get_option($option)===(string)DZN_PLATFORM_SCHEMA_VERSION&&in_array('093_teacher_principal_role_backfill',$markers(),true),'093 retry must converge and verify');
 
-// 4. Verifier-before-marker: 041 schema-40 projection repair failure must not record 041 or advance.
-$before041=$markers();
+// 4. Verifier-before-marker: 041 schema-40 projection verifier failure must not record 041 or advance.
 update_option($option,'40',false);
 $wpdb->suppress_errors(true);
-$injectFailure('SET t.wordpress_user_id=l.wordpress_user_id');
-dzn_mr_rejected(fn()=>Migrator::maybe_upgrade(),'Teacher principal projection repair failed','041 projection repair failure');
+$injectFailure('SELECT COUNT(*) FROM '.$p.'teacher_principal_links l INNER JOIN');
+dzn_mr_rejected(fn()=>Migrator::maybe_upgrade(),'Migration verification failed: Teacher principal projection','041 projection verifier failure');
 $wpdb->suppress_errors(false);
 $clearFailure();
-dzn_mr_assert((string)get_option($option)==='40','041 failure must not advance the schema option');
-dzn_mr_assert(!in_array('041_teacher_principal_projection_repair',$markers(),true),'041 failure must not record its marker');
-dzn_mr_assert(!get_option($lock,false),'041 failure must release its lock');
+dzn_mr_assert((string)get_option($option)==='40','041 verifier failure must not advance the schema option');
+dzn_mr_assert(!in_array('041_teacher_principal_projection_repair',$markers(),true),'041 verifier failure must not record its marker');
+dzn_mr_assert(!get_option($lock,false),'041 verifier failure must release its lock');
 Migrator::maybe_upgrade();
 $verifyCurrent();
 dzn_mr_assert((string)get_option($option)===(string)DZN_PLATFORM_SCHEMA_VERSION,'041 retry must reach the current schema option');
 dzn_mr_assert(in_array('041_teacher_principal_projection_repair',$markers(),true),'041 retry must record its projection repair marker');
 
-// 5. Fresh-request fast path with option 66 must fail closed on damaged storage, then a missing
+// 5. Verifier-before-marker: 099 waiting-list verifier failure must leave option/marker unset.
+$removeMarker('099_booking_waiting_list');
+$wpdb->query("DROP TABLE IF EXISTS {$p}booking_request_waiting_entries");
+update_option($option,'65',false);
+$wpdb->suppress_errors(true);
+$injectFailure("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='".$p."booking_request_waiting_entries'");
+dzn_mr_rejected(fn()=>Migrator::maybe_upgrade(),'Migration verification failed: missing booking_request_waiting_entries','waiting-list verifier failure');
+$wpdb->suppress_errors(false);
+$clearFailure();
+dzn_mr_assert((string)get_option($option)==='65'&&!in_array('099_booking_waiting_list',$markers(),true),'099 verifier failure must not advance option or marker');
+dzn_mr_assert(!get_option($lock,false),'099 verifier failure must release its lock');
+Migrator::maybe_upgrade();
+$verifyCurrent();
+dzn_mr_assert((string)get_option($option)===(string)DZN_PLATFORM_SCHEMA_VERSION&&$hasTable('booking_request_waiting_entries')&&in_array('099_booking_waiting_list',$markers(),true),'099 verifier retry must converge and verify');
+
+// 6. Fresh-request fast path with option 66 must fail closed on damaged storage, then a missing
 //    marker must let the request repair the storage and record the marker before advancing.
 $wpdb->query("DROP TABLE IF EXISTS {$p}booking_request_waiting_entries");
 $wpdb->suppress_errors(true);
@@ -124,7 +143,7 @@ $verifyCurrent();
 dzn_mr_assert($hasTable('booking_request_waiting_entries')&&in_array('099_booking_waiting_list',$markers(),true),'missing marker must drive repair of damaged storage');
 dzn_mr_assert((string)get_option($option)===(string)DZN_PLATFORM_SCHEMA_VERSION,'repaired schema must remain at current option');
 
-// 6. Concurrent lock contention must wait boundedly and fail closed without deleting the other
+// 7. Concurrent lock contention must wait boundedly and fail closed without deleting the other
 //    runner's lock; a stale lock must be reclaimed and let a fresh request converge.
 $removeMarker('099_booking_waiting_list');
 $wpdb->query("DROP TABLE IF EXISTS {$p}booking_request_waiting_entries");
@@ -154,11 +173,11 @@ $verifyCurrent();
 dzn_mr_assert((string)get_option($option)===(string)DZN_PLATFORM_SCHEMA_VERSION&&$hasTable('booking_request_waiting_entries')&&in_array('099_booking_waiting_list',$markers(),true),'stale lock must be reclaimed and migration converge');
 dzn_mr_assert(!get_option($lock,false),'stale lock must be removed after completion');
 
-// 7. Repeat migration remains idempotent and preserves the complete ledger.
+// 8. Repeat migration remains idempotent and preserves the complete ledger.
 $finalMarkers=$markers();
 Migrator::maybe_upgrade();
 $verifyCurrent();
 dzn_mr_assert($markers()===$finalMarkers,'repeat migration must not alter the completed ledger');
 dzn_mr_assert((string)get_option($option)===(string)DZN_PLATFORM_SCHEMA_VERSION,'repeat migration must retain the current schema option');
 
-echo "migrator_option_after_all_migrations=pass\nlate_failure_retry=pass\nverifier_before_marker=pass cases=3\nfast_path_fail_closed=pass\nlock_contention_fail_closed=pass\nstale_lock_recovery=pass\nMigrator readiness runtime passed\n";
+echo "migrator_option_after_all_migrations=pass\nlate_failure_retry=pass\nverifier_before_marker=pass cases=4\nfast_path_fail_closed=pass\nlock_contention_fail_closed=pass\nstale_lock_recovery=pass\nMigrator readiness runtime passed\n";

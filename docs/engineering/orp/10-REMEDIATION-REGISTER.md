@@ -2,8 +2,8 @@
 
 **Phase:** 6 — Defect remediation and architectural hardening (general Stage B not started; A-13
 scoped Stage B corrections active since 2026-12-24)
-**Baseline:** `origin/main` `b521526869a657ab69c4a11dde50c952cd47112b`, 2026-12-25 (historical
-**Baseline:** `origin/main` `cb4c5e64178af7c821e7630503876447823afcca` (PR #1365 ORP-CLS-001 merge), 2026-12-25 (historical
+**Baseline:** `origin/main` `cb4c5e64178af7c821e7630503876447823afcca` (PR #1365 ORP-CLS-001
+merge), 2026-12-25 (historical baseline `a5f36308`, 2026-12-17)
 **Current production:** `main-cb4c5e64178a` (SHA `cb4c5e64178af7c821e7630503876447823afcca`, PR #1365 ORP-CLS-001 settlement authority handoff),
 clean canonical deploy run `51754397725` SUCCESS (before `main-b521526869a6`, schema 66 unchanged,
 smoke PASS, maintenance not required; read-only diagnostic run `51754820514` confirmed build/schema/inactive maintenance;

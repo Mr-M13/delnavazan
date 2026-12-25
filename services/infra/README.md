@@ -39,6 +39,9 @@ sudo services/infra/mbox-provision.sh
 sudo services/infra/verify-mbox-mount.sh
 # Validate an existing authorized_keys without changing host state:
 sudo services/infra/mbox-provision.sh --validate-authorized-keys /home/delnavazan-archive/.ssh/authorized_keys
+# Root-run directory/log/pubkey/authorized_keys/marker operations use the no-follow helper
+# pi-archive-provision.py; symlinks, dangling symlinks and non-regular targets fail closed before
+# any read or metadata change. The redacted operation log is append-only and operator-rotatable.
 
 # 3. Install secrets with mode 0600 and owned by the service account.
 install -m 0600 services/infra/recorder.env.example /etc/delnavazan/recorder.env

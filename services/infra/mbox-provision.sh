@@ -51,17 +51,32 @@ pi_archive_resolve_config() {
   archive_key_file="${DZN_ARCHIVE_AUTHORIZED_KEYS:-/home/${archive_account}/.ssh/authorized_keys}"
   archive_helper_path="${DZN_ARCHIVE_HELPER_PATH:-/usr/local/lib/delnavazan/pi-archive-shell.py}"
   archive_python="${DZN_ARCHIVE_PYTHON:-$(command -v python3 2>/dev/null || true)}"
+  archive_rsync_binary="${DZN_ARCHIVE_RSYNC_BINARY:-/usr/bin/rsync}"
   archive_log_path="${DZN_ARCHIVE_LOG:-/home/${archive_account}/.dzn-archive-shell.log}"
 }
 
+pi_archive_provision_python() {
+  local python="${archive_python:-${DZN_ARCHIVE_PYTHON:-$(command -v python3 2>/dev/null || true)}}"
+  pi_archive_require_safe_path 'python path' "$python" || return 1
+  [[ -x "$python" ]] || { echo "error: python3 is unavailable: $python" >&2; return 1; }
+  printf '%s' "$python"
+}
+
+pi_archive_run_helper() {
+  local python
+  python="$(pi_archive_provision_python)" || return 1
+  "$python" "${mbox_script_dir}/pi-archive-provision.py" "$@"
+}
+
 pi_archive_forced_command() {
-  local root="$1" marker="$2" helper="$3" python="$4" log="$5"
+  local root="$1" marker="$2" rsync="$3" helper="$4" python="$5" log="$6"
   pi_archive_require_safe_path 'archive root' "$root" || return 1
   pi_archive_require_safe_path 'mount marker' "$marker" || return 1
+  pi_archive_require_safe_path 'rsync binary' "$rsync" || return 1
   pi_archive_require_safe_path 'helper path' "$helper" || return 1
   pi_archive_require_safe_path 'python path' "$python" || return 1
   pi_archive_require_safe_path 'log path' "$log" || return 1
-  printf 'DZN_ARCHIVE_ROOT=%s DZN_ARCHIVE_MARKER=%s DZN_ARCHIVE_LOG=%s %s %s' "$root" "$marker" "$log" "$python" "$helper"
+  printf 'DZN_ARCHIVE_ROOT=%s DZN_ARCHIVE_MARKER=%s DZN_ARCHIVE_RSYNC_BINARY=%s DZN_ARCHIVE_LOG=%s %s %s' "$root" "$marker" "$rsync" "$log" "$python" "$helper"
 }
 
 pi_archive_authorized_key_line() {
@@ -69,77 +84,67 @@ pi_archive_authorized_key_line() {
   printf 'command="%s",restrict %s dzn-archive-managed' "$forced" "$public_key"
 }
 
+pi_archive_ensure_dir() {
+  local path="$1" owner="${2:--}" mode="${3:-0700}"
+  pi_archive_require_safe_path 'directory path' "$path" || return 1
+  pi_archive_run_helper ensure-dir "$path" "$owner" "$mode"
+}
+
+pi_archive_ensure_log_file() {
+  local path="$1" owner="${2:--}"
+  pi_archive_require_safe_path 'log path' "$path" || return 1
+  pi_archive_run_helper ensure-log "$path" "$owner"
+}
+
+pi_archive_read_public_key() {
+  local path="$1"
+  pi_archive_require_safe_path 'public key path' "$path" || return 1
+  pi_archive_run_helper read-pubkey "$path"
+}
+
+pi_archive_write_marker() {
+  local path="$1" owner="${2:--}"
+  pi_archive_require_safe_path 'mount marker path' "$path" || return 1
+  pi_archive_run_helper write-marker "$path" "$owner"
+}
+
 pi_archive_validate_authorized_keys() {
-  local file="$1" forced="$2" managed=0 line remainder key prefix
-  [[ -f "$file" && ! -L "$file" ]] || { echo "error: authorized_keys is not a regular file: $file" >&2; return 1; }
-  [[ -n "$(find "$file" -maxdepth 0 -perm 0600 -print 2>/dev/null || true)" ]] || { echo "error: authorized_keys must have mode 0600: $file" >&2; return 1; }
-  prefix="command=\"$forced\",restrict "
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    [[ -z "$line" ]] && continue
-    case "$line" in
-      *"/usr/bin/rrsync"*) echo 'error: authorized_keys still contains the retired rrsync forced command' >&2; return 1;;
-    esac
-    case "$line" in
-      "$prefix"*" dzn-archive-managed")
-        managed=$((managed + 1))
-        remainder="${line#"$prefix"}"
-        key="${remainder% dzn-archive-managed}"
-        pi_archive_validate_public_key "$key" || return 1
-        ;;
-      *" dzn-archive-managed")
-        echo 'error: authorized_keys managed archive line has a mismatched forced command' >&2
-        return 1
-        ;;
-    esac
-  done < "$file"
-  [[ "$managed" -eq 1 ]] || { echo 'error: authorized_keys must contain exactly one managed archive key' >&2; return 1; }
+  local file="$1" forced="$2" owner="${3:--}"
+  pi_archive_require_safe_path 'authorized_keys path' "$file" || return 1
+  [[ -n "$forced" ]] || { echo 'error: forced command is required' >&2; return 1; }
+  pi_archive_run_helper validate-authorized-keys "$file" "$forced" "$owner"
 }
 
 pi_archive_write_authorized_key() {
-  local key_file="$1" public_key="$2" forced="$3" line tmp
+  local key_file="$1" public_key="$2" forced="$3" owner="${4:--}"
   pi_archive_require_safe_path 'authorized_keys path' "$key_file" || return 1
   pi_archive_validate_public_key "$public_key" || return 1
-  mkdir -p "$(dirname "$key_file")"
-  tmp="$(mktemp "${key_file}.tmp.XXXXXX")" || { echo 'error: cannot create temporary authorized_keys file' >&2; return 1; }
-  chmod 0600 "$tmp"
-  if [[ -f "$key_file" ]]; then
-    while IFS= read -r line || [[ -n "$line" ]]; do
-      case "$line" in
-        *"/usr/bin/rrsync"*|*"dzn-archive-managed"*) continue;;
-      esac
-      printf '%s\n' "$line" >> "$tmp"
-    done < "$key_file"
-  fi
-  printf '%s\n' "$(pi_archive_authorized_key_line "$forced" "$public_key")" >> "$tmp"
-  chmod 0600 "$tmp"
-  if ! pi_archive_validate_authorized_keys "$tmp" "$forced"; then
-    rm -f "$tmp"
-    return 1
-  fi
-  mv "$tmp" "$key_file"
-  chmod 0600 "$key_file"
+  [[ -n "$forced" ]] || { echo 'error: forced command is required' >&2; return 1; }
+  pi_archive_run_helper write-authorized-key "$key_file" "$public_key" "$forced" "$owner"
 }
 
 pi_archive_provision_main() {
-  local account root marker key_file helper_path python_bin log_path mount_source mount_target root_device mbox_device
-  local fs_uuid pub forced helper_source state
+  local account root marker key_file helper_path python_bin log_path rsync_binary
+  local mount_source mount_target root_device mbox_device fs_uuid pub forced helper_source state
   [[ $# -eq 0 ]] || { pi_archive_usage; return 2; }
   [[ $EUID -eq 0 ]] || { echo 'error: run as root on the Pi' >&2; return 1; }
   pi_archive_resolve_config
   account="$archive_account"; root="$archive_root"; marker="$archive_marker"; key_file="$archive_key_file"
-  helper_path="$archive_helper_path"; python_bin="$archive_python"; log_path="$archive_log_path"
+  helper_path="$archive_helper_path"; python_bin="$archive_python"; log_path="$archive_log_path"; rsync_binary="$archive_rsync_binary"
   pi_archive_require_safe_path 'archive root' "$root" || return 1
   pi_archive_require_safe_path 'mount marker' "$marker" || return 1
   pi_archive_require_safe_path 'helper path' "$helper_path" || return 1
   pi_archive_require_safe_path 'authorized_keys path' "$key_file" || return 1
   pi_archive_require_safe_path 'log path' "$log_path" || return 1
   pi_archive_require_safe_path 'python path' "$python_bin" || return 1
+  pi_archive_require_safe_path 'rsync binary' "$rsync_binary" || return 1
   case "$root" in /mnt/mbox/*) ;; *) echo 'error: archive root must be under /mnt/mbox' >&2; return 1;; esac
   case "$marker" in /mnt/mbox/*) ;; *) echo 'error: mount marker must be under /mnt/mbox' >&2; return 1;; esac
   case "$helper_path" in /usr/local/*) ;; *) echo 'error: helper path must be under /usr/local' >&2; return 1;; esac
   case "$log_path" in "/home/${account}/"*) ;; *) echo "error: log path must stay under /home/${account}" >&2; return 1;; esac
   [[ -x "$python_bin" ]] || { echo "error: python3 is unavailable: $python_bin" >&2; return 1; }
-  [[ -d /mnt/mbox ]] || { echo 'error: /mnt/mbox is absent; refusing to create it on the root filesystem' >&2; return 1; }
+  [[ -x "$rsync_binary" ]] || { echo "error: rsync is unavailable: $rsync_binary" >&2; return 1; }
+  [[ -d /mnt/mbox && ! -L /mnt/mbox ]] || { echo 'error: /mnt/mbox is absent or a symlink; refusing to create it on the root filesystem' >&2; return 1; }
   mount_source="$(findmnt -n -o SOURCE -T /mnt/mbox || true)"
   mount_target="$(findmnt -n -o TARGET -T /mnt/mbox || true)"
   root_device="$(stat -c %d / 2>/dev/null || true)"
@@ -150,41 +155,37 @@ pi_archive_provision_main() {
 
   getent group "$account" >/dev/null || groupadd --system "$account"
   id "$account" >/dev/null 2>&1 || useradd --system --gid "$account" --home-dir "/home/${account}" --shell /bin/bash --create-home "$account"
-  install -d -m 0700 -o "$account" -g "$account" "$root"
-  install -d -m 0700 -o "$account" -g "$account" "/home/${account}/.ssh"
-  install -d -m 0700 -o "$account" -g "$account" "$(dirname "$log_path")"
+  pi_archive_ensure_dir "/home/${account}" "$account" 0700
+  pi_archive_ensure_dir "/home/${account}/.ssh" "$account" 0700
+  pi_archive_ensure_dir "$root" "$account" 0700
 
-  findmnt -n -o SOURCE -T /mnt/mbox > "$marker.tmp"
-  printf '\n%s\n' "$(hostname -f 2>/dev/null || hostname)" >> "$marker.tmp"
   fs_uuid="$(findmnt -n -o UUID -T /mnt/mbox || true)"
-  if [[ -n "$fs_uuid" ]]; then printf '%s\n' "$fs_uuid" >> "$marker.tmp"; fi
-  chown "$account:$account" "$marker.tmp" && chmod 0600 "$marker.tmp" && mv "$marker.tmp" "$marker"
+  {
+    printf '%s\n\n%s\n' "$mount_source" "$(hostname -f 2>/dev/null || hostname)"
+    if [[ -n "$fs_uuid" ]]; then printf '%s\n' "$fs_uuid"; fi
+  } | pi_archive_write_marker "$marker" "$account"
 
   helper_source="${mbox_script_dir}/pi-archive-shell.py"
   [[ -f "$helper_source" && ! -L "$helper_source" ]] || { echo "error: helper source is missing: $helper_source" >&2; return 1; }
-  install -d -m 0755 -o root -g root "$(dirname "$helper_path")"
+  pi_archive_ensure_dir "$(dirname "$helper_path")" root 0755
+  [[ ! -L "$helper_path" ]] || { echo "error: refusing symlinked helper destination: $helper_path" >&2; return 1; }
   install -m 0755 -o root -g root "$helper_source" "$helper_path"
   state="$(stat -c '%u:%a' "$helper_path")"
   [[ "$state" == "0:755" ]] || { echo "error: installed helper must be root-owned mode 0755: $helper_path" >&2; return 1; }
 
-  if [[ ! -e "$log_path" ]]; then install -m 0600 -o "$account" -g "$account" /dev/null "$log_path"; else chown "$account:$account" "$log_path"; chmod 0600 "$log_path"; fi
-  [[ -f "$log_path" && ! -L "$log_path" ]] || { echo "error: archive log path is not a regular file: $log_path" >&2; return 1; }
-
-  forced="$(pi_archive_forced_command "$root" "$marker" "$helper_path" "$python_bin" "$log_path")"
+  pi_archive_ensure_log_file "$log_path" "$account"
+  forced="$(pi_archive_forced_command "$root" "$marker" "$rsync_binary" "$helper_path" "$python_bin" "$log_path")"
   pub=""
   if [[ -n "${DZN_ARCHIVE_SSH_PUBLIC_KEY:-}" ]]; then
     pub="$DZN_ARCHIVE_SSH_PUBLIC_KEY"
-  elif [[ -s "${key_file}.pub" ]]; then
-    pub="$(head -n 1 "${key_file}.pub")"
+  elif [[ -e "${key_file}.pub" || -L "${key_file}.pub" ]]; then
+    pub="$(pi_archive_read_public_key "${key_file}.pub")" || return 1
   else
     echo "error: provide the archive public key in ${key_file}.pub or DZN_ARCHIVE_SSH_PUBLIC_KEY" >&2
     return 1
   fi
-  pi_archive_write_authorized_key "$key_file" "$pub" "$forced"
-  chown "$account:$account" "$key_file"
-  chmod 0600 "$key_file"
-  pi_archive_validate_authorized_keys "$key_file" "$forced"
-  [[ "$(stat -c '%U:%a' "$key_file")" == "${account}:600" ]] || { echo "error: authorized_keys ownership/mode is invalid: $key_file" >&2; return 1; }
+  pi_archive_write_authorized_key "$key_file" "$pub" "$forced" "$account"
+  pi_archive_validate_authorized_keys "$key_file" "$forced" "$account"
 
   # Playback sees the same mount read-only through a separate sshfs identity/key managed by infra.
   install -d -m 0700 -o "$account" -g "$account" /var/lib/delnavazan-archive-playback 2>/dev/null || true
@@ -201,7 +202,7 @@ pi_archive_cli() {
       shift
       [[ $# -eq 0 ]] || { pi_archive_usage; return 2; }
       pi_archive_resolve_config
-      pi_archive_forced_command "$archive_root" "$archive_marker" "$archive_helper_path" "$archive_python" "$archive_log_path"
+      pi_archive_forced_command "$archive_root" "$archive_marker" "$archive_rsync_binary" "$archive_helper_path" "$archive_python" "$archive_log_path"
       printf '\n'
       ;;
     --validate-authorized-keys)
@@ -209,7 +210,7 @@ pi_archive_cli() {
       [[ $# -eq 1 ]] || { pi_archive_usage; return 2; }
       key_file="$1"
       pi_archive_resolve_config
-      forced="$(pi_archive_forced_command "$archive_root" "$archive_marker" "$archive_helper_path" "$archive_python" "$archive_log_path")"
+      forced="$(pi_archive_forced_command "$archive_root" "$archive_marker" "$archive_rsync_binary" "$archive_helper_path" "$archive_python" "$archive_log_path")"
       pi_archive_validate_authorized_keys "$key_file" "$forced"
       echo 'authorized_keys validation passed'
       ;;

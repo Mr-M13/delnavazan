@@ -105,6 +105,7 @@ def perform(payload: dict) -> dict:
     if op == "identity":
         return identity()
     if op == "mkdir":
+        identity()
         path = safe(payload["path"])
         os.makedirs(path, mode=0o750, exist_ok=True)
         os.chmod(path, 0o750)
@@ -212,6 +213,12 @@ def main() -> int:
                 or not os.access(RSYNC, os.X_OK)):
             audit("refused")
             print("archive rsync unavailable", file=sys.stderr)
+            return 2
+        try:
+            identity()
+        except ValueError as error:
+            audit("refused")
+            print(str(error), file=sys.stderr)
             return 2
         audit("rsync")
         os.chdir(ROOT)

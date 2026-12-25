@@ -347,6 +347,7 @@ jobs:
             platform/tests/recording-research-architecture-contract.php
             platform/tests/recording-decision-authority-contract.php
             platform/tests/recording-archive-contract.php
+            platform/tests/recorder-router-service-contract.php
             platform/tests/recording-choices-ui-contract.php
             platform/tests/fresh-install-capability-bootstrap.php
             platform/tests/integration-settings-runtime.php

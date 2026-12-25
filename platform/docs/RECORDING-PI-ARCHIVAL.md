@@ -158,8 +158,10 @@ Health covers VPS/Pi storage, mount identity, secure transport, oldest queue age
 Egress CPU/RAM, completion failures, checksum mismatches, deletion failures and playback saturation.
 The recorder and playback gateway expose Prometheus text metrics:
 
-- Recorder (template/health router, loopback `:8091`): `/metrics` with readiness, storage, archive
-  availability, emergency-stop state, oldest queue age and per-state queue depth.
+- Recorder (separate `delnavazan-recorder-router.service`, loopback `:8091`): `/metrics`,
+  `/health`, `/status` and `/egress/template` with readiness, storage, archive availability,
+  emergency-stop state, oldest queue age and per-state queue depth. The unit enforces the loopback
+  bind and runs the repository `bin/router.php`; the worker unit remains `recorder.php work`.
 - Playback gateway (loopback `:8092`): `/metrics` with archive mount state, active sessions and
   allow/refuse/unavailable counters for the last hour.
 

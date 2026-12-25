@@ -1000,7 +1000,18 @@ is optional strict parity. Docker is required only for the runtime suites.
   provision_attendance_actor --user=<administrator_id>` explicitly provisions both the
   provider-evidence actor and the dedicated settlement actor; `wp dzn-meet settle_pending
   [--limit=<n>]` converges durable pending cases under the settlement actor, and `wp dzn-meet
-  status` / Settings → Integrations report both actor states and the pending count. Running
+  status` / Settings → Integrations report both actor states and the pending count. The
+  ORP-DATA-001 migration-readiness regression is covered by
+  `platform/runtime/bin/run-migrator-readiness-runtime.sh`, which provisions a fresh disposable stack
+  and executes `platform/tests/migrator-readiness-runtime.php` inside the same required `Post-intro
+  runtime lifecycle` check (`DZN_RUNTIME_STATE_DIR=/tmp/dzn-migrator-readiness-runtime`,
+  `DZN_COMPOSE_PROJECT=dzn-migrator-readiness-runtime`, `DZN_WP_PORT=18106`): it proves the schema
+  option advances only after every migration and dedicated verifier completes, a late failure leaves
+  the option/markers unset for a fresh request to resume, verifier failure before marker write for
+  041/093/096/099, damaged option-66 fast-path storage fails closed and a missing marker repairs it,
+  lock contention waits boundedly then fails closed without stealing the active lock, and stale locks
+  are reclaimed; `platform/tests/migrator-readiness-contract.php` guards the source ordering and
+  required-check wiring in `PHP source contracts`. Running
   these suites inside the already-required
   `Post-intro runtime lifecycle` check makes it enforceable without changing the `Protect main`
   ruleset. No owner settings action is required, and no administrator bypass is used or needed.

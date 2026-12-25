@@ -668,6 +668,7 @@ jobs:
           php platform/tests/student-operations-journey-contract.php
           php platform/tests/lesson-operator-workflow-contract.php
           php platform/tests/lesson-reschedule-migration-contract.php
+          php platform/tests/migrator-readiness-contract.php
           php platform/tests/lesson-reschedule-service-unit.php
           php platform/tests/lesson-reschedule-calendar-unit.php
           php platform/tests/lesson-reschedule-notification-unit.php
@@ -1124,6 +1125,23 @@ jobs:
           DZN_RUNTIME_STATE_DIR: /tmp/dzn-meet-attendance-settlement-runtime
           DZN_COMPOSE_PROJECT: dzn-meet-attendance-settlement-runtime
           DZN_WP_PORT: 18105
+        run: platform/runtime/bin/destroy.sh YES || true
+      # The ORP-DATA-001 migration-readiness regression rides the same required runtime check.
+      # It provisions a fresh disposable stack and injects late migration/verifier failures,
+      # lock contention and damaged fast-path storage.
+      - name: Run disposable Migrator readiness regression
+        if: needs.risk-classification.outputs.rca == '3'
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-migrator-readiness-runtime
+          DZN_COMPOSE_PROJECT: dzn-migrator-readiness-runtime
+          DZN_WP_PORT: 18106
+        run: platform/runtime/bin/run-migrator-readiness-runtime.sh
+      - name: Dispose Migrator readiness runtime
+        if: always() && needs.risk-classification.outputs.rca == '3'
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-migrator-readiness-runtime
+          DZN_COMPOSE_PROJECT: dzn-migrator-readiness-runtime
+          DZN_WP_PORT: 18106
         run: platform/runtime/bin/destroy.sh YES || true
       - name: Dispose runtime
         if: always() && needs.risk-classification.outputs.rca == '3'

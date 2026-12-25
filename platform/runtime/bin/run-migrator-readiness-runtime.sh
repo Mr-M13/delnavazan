@@ -8,12 +8,12 @@ bin="$(cd "$(dirname "$BASH_SOURCE")" && pwd)"
 "$bin/run-fresh-install.sh"
 dzn_wp_env DZN_MIGRATOR_READINESS_RUNTIME=authority -- eval-file "$DZN_PLUGIN_SOURCE/platform/tests/migrator-readiness-runtime.php" --user=1
 
-race_dir="$DZN_RUNTIME_STATE_DIR/migrator-lock-races"
+race_dir="$DZN_WP_DIR/.dzn-migrator-lock-races"
 mkdir -p "$race_dir"
 rm -f "$race_dir"/*
 lock_worker() {
   dzn_wp_env DZN_MIGRATOR_READINESS_RUNTIME=authority DZN_MIGRATOR_READINESS_LOCK_MODE="$1" \
-    -- eval-file "$DZN_PLUGIN_SOURCE/platform/tests/migrator-readiness-lock-worker.php" --user=1
+    -- --skip-plugins=delnavazan-platform eval-file "$DZN_PLUGIN_SOURCE/platform/tests/migrator-readiness-lock-worker.php" --user=1
 }
 assert_two_process_race() {
   python3 - "$1" "$2" <<'PY'
@@ -41,14 +41,17 @@ for scenario in race stale; do
   fi
   lock_worker "worker-$scenario" > "$race_dir/$scenario-worker-1.out" 2>&1 & p1=$!
   lock_worker "worker-$scenario" > "$race_dir/$scenario-worker-2.out" 2>&1 & p2=$!
-  wait "$p1"
-  wait "$p2"
+  if ! wait "$p1"; then cat "$race_dir/$scenario-worker-1.out" >&2; exit 1; fi
+  if ! wait "$p2"; then cat "$race_dir/$scenario-worker-2.out" >&2; exit 1; fi
   assert_two_process_race "$race_dir/$scenario-worker-1.out" "$race_dir/$scenario-worker-2.out"
   lock_worker verify-race
 done
 
 lock_worker prepare-stale > "$race_dir/unremovable-prepare.out"
-lock_worker worker-unremovable > "$race_dir/unremovable-worker.out" 2>&1
+if ! lock_worker worker-unremovable > "$race_dir/unremovable-worker.out" 2>&1; then
+  cat "$race_dir/unremovable-worker.out" >&2
+  exit 1
+fi
 python3 - "$race_dir/unremovable-worker.out" <<'PY'
 import json, sys
 text = open(sys.argv[1], encoding='utf-8', errors='replace').read()

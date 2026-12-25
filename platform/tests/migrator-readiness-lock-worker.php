@@ -6,6 +6,11 @@
  * separate WP-CLI process with its own database connection. Synthetic local data only.
  */
 if(getenv('DZN_MIGRATOR_READINESS_RUNTIME')!=='authority'||!defined('WP_CLI')||!WP_CLI||!in_array(wp_get_environment_type(),array('local','development'),true)){fwrite(STDERR,"Migrator lock worker refused.\n");exit(1);}
+// The runner invokes this fixture with --skip-plugins=delnavazan-platform so WordPress does not
+// auto-run maybe_upgrade() before the query filter and two-process barrier are installed. Load the
+// plugin bootstrap after that point to provide its schema constant and autoloader; plugins_loaded
+// has already fired, so its registration hook does not execute an uncontrolled migration.
+require_once dirname(__DIR__).'/delnavazan-platform.php';
 use Delnavazan\Platform\Core\Infrastructure\Migration\Migrator;
 
 global $wpdb;$p=$wpdb->prefix.'dzn_';

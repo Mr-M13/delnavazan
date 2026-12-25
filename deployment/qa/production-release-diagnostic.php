@@ -618,9 +618,22 @@ foreach ($notificationProviderEventRows as $row) {
         'newest_utc' => $row['newest'] ?? null,
     );
 }
+$notificationProviderReplayRow = $wpdb->get_row(
+    "SELECT COALESCE(SUM(replay_count),0) total_replays,COALESCE(SUM(CASE WHEN replay_count>0 THEN 1 ELSE 0 END),0) replayed_events FROM {$p}telnyx_events",
+    ARRAY_A
+) ?: array();
+$notificationProviderReplayCounters = array(
+    'total_replays' => (int) ($notificationProviderReplayRow['total_replays'] ?? 0),
+    'replayed_events' => (int) ($notificationProviderReplayRow['replayed_events'] ?? 0),
+);
+$notificationHookConstant = static function (string $class, string $fallback): string {
+    return class_exists($class) && defined($class . '::HOOK') ? (string) constant($class . '::HOOK') : $fallback;
+};
+$notificationDispatchClass = 'Delnavazan\\Platform\\Integrations\\Notifications\\NotificationWorkerBootstrap';
+$notificationRuleWorkerClass = 'Delnavazan\\Platform\\Integrations\\Notifications\\Rules\\NotificationRuleDispatchWorker';
 $notificationWorkerDefinitions = array(
-    'dispatch' => array('hook' => 'dzn_notification_dispatch', 'class' => 'Delnavazan\\Platform\\Integrations\\Notifications\\NotificationWorkerBootstrap'),
-    'rule_dispatch' => array('hook' => 'dzn_notification_rule_dispatch', 'class' => 'Delnavazan\\Platform\\Integrations\\Notifications\\Rules\\NotificationRuleDispatchWorker'),
+    'dispatch' => array('hook' => $notificationHookConstant($notificationDispatchClass, 'dzn_notification_dispatch'), 'class' => $notificationDispatchClass),
+    'rule_dispatch' => array('hook' => $notificationHookConstant($notificationRuleWorkerClass, 'dzn_notification_rule_dispatch'), 'class' => $notificationRuleWorkerClass),
 );
 $notificationWorkerHealth = array();
 foreach ($notificationWorkerDefinitions as $key => $definition) {
@@ -674,6 +687,18 @@ foreach ($notificationWorkerDefinitions as $key => $definition) {
         'timed_out_run_count' => is_array($health['timed_out_runs'] ?? null) ? count($health['timed_out_runs']) : 0,
         'internal_failure_code' => (string) ($io['code'] ?? '') !== '' ? $safeDiagnosticCode((string) $io['code']) : '',
     );
+    $nextRunTs = $notificationNextRun[$key] ?? null;
+    $overdue = $nextRunTs !== null && (int) $nextRunTs < time() - 300;
+    $scheduled = (bool) $notificationWorkerHealth[$key]['scheduled'];
+    $outcome = (string) $notificationWorkerHealth[$key]['health']['last_outcome'];
+    $consecutive = (int) $notificationWorkerHealth[$key]['health']['consecutive_failures'];
+    $internalCode = (string) $notificationWorkerHealth[$key]['health']['internal_failure_code'];
+    $notificationWorkerHealth[$key]['overdue'] = $overdue;
+    $notificationWorkerHealth[$key]['schedule_status'] = !$scheduled ? 'unscheduled' : ($overdue ? 'overdue' : 'scheduled');
+    $notificationWorkerHealth[$key]['health_attention'] = $overdue
+        || in_array($outcome, array('failed', 'skipped', 'interrupted', 'stalled', 'unknown'), true)
+        || $consecutive > 0
+        || $internalCode !== '';
 }
 $notificationProviderReadiness = array(
     'status' => 'unavailable',
@@ -686,17 +711,15 @@ try {
     $notificationSettingsClass = 'Delnavazan\\Platform\\Core\\Application\\IntegrationSettingsService';
     $notificationMetaClass = 'Delnavazan\\Platform\\Integrations\\Notifications\\MetaWhatsAppConfiguration';
     $notificationRuntimeClass = 'Delnavazan\\Platform\\Integrations\\Notifications\\NotificationRuntimeFactory';
-    if (class_exists($notificationSettingsClass)) {
+    if (class_exists($notificationSettingsClass) && class_exists($notificationMetaClass) && class_exists($notificationRuntimeClass)) {
         $notificationSettings = new $notificationSettingsClass();
+        $notificationMeta = new $notificationMetaClass($notificationSettings);
         $notificationProviderReadiness['sms_ir_verified'] = (bool) $notificationSettings->verified('sms_ir');
-        if (class_exists($notificationMetaClass)) {
-            $notificationMeta = new $notificationMetaClass($notificationSettings);
-            $notificationProviderReadiness['whatsapp_send_ready'] = (bool) $notificationMeta->sendReady();
-            $notificationProviderReadiness['whatsapp_webhook_ready'] = (bool) $notificationMeta->webhookReady();
-        }
+        $notificationProviderReadiness['whatsapp_send_ready'] = (bool) $notificationMeta->sendReady();
+        $notificationProviderReadiness['whatsapp_webhook_ready'] = (bool) $notificationMeta->webhookReady();
+        $notificationProviderReadiness['notification_runtime_configured'] = (bool) $notificationRuntimeClass::configured();
+        $notificationProviderReadiness['status'] = 'read';
     }
-    if (class_exists($notificationRuntimeClass)) $notificationProviderReadiness['notification_runtime_configured'] = (bool) $notificationRuntimeClass::configured();
-    $notificationProviderReadiness['status'] = 'read';
 } catch (\Throwable) {
     $notificationProviderReadiness['status'] = 'unavailable';
 }
@@ -723,12 +746,22 @@ $notificationOperational = array(
     ),
     'canonical_queue' => array(
         'notification_states' => $group('notifications', 'state'),
+        'notification_pending_older_15m' => $count('notifications', "state IN ('pending','scheduled','queued') AND COALESCE(scheduled_for,created_at) < UTC_TIMESTAMP() - INTERVAL 15 MINUTE"),
+        'notification_pending_older_60m' => $count('notifications', "state IN ('pending','scheduled','queued') AND COALESCE(scheduled_for,created_at) < UTC_TIMESTAMP() - INTERVAL 60 MINUTE"),
         'outbox_by_status' => $notificationOutboxByStatus,
+        'outbox_pending_older_15m' => $count('platform_outbox', "notification_id IS NOT NULL AND status='pending' AND available_at < UTC_TIMESTAMP() - INTERVAL 15 MINUTE"),
+        'outbox_pending_older_60m' => $count('platform_outbox', "notification_id IS NOT NULL AND status='pending' AND available_at < UTC_TIMESTAMP() - INTERVAL 60 MINUTE"),
         'attempt_outcomes' => $notificationAttemptOutcomes,
+        'attempts_leased_older_15m' => $count('notification_attempts', "state='leased' AND leased_at < UTC_TIMESTAMP() - INTERVAL 15 MINUTE"),
         'attempt_expired_leases' => $count('notification_attempts', "state='leased' AND lease_expires_at<=UTC_TIMESTAMP() AND finished_at IS NULL"),
         'deliveries' => $notificationDeliveryStates,
+        'deliveries_unapplied' => $count('notification_deliveries', "applied=0"),
+        'deliveries_observed_24h' => $count('notification_deliveries', "occurred_at>=UTC_TIMESTAMP() - INTERVAL 24 HOUR"),
+        'suppression_states' => $group('notification_suppressions', 'state'),
+        'suppressed_notifications' => $count('notifications', "state='suppressed'"),
         'provider_message_states' => $notificationProviderMessageStates,
         'provider_webhook_outcomes' => $notificationProviderEventOutcomes,
+        'provider_webhook_replays' => $notificationProviderReplayCounters,
     ),
     'worker_health' => $notificationWorkerHealth,
     'provider_readiness' => $notificationProviderReadiness,

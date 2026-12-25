@@ -151,9 +151,40 @@ namespace {
         public string $last_error = '';
         public function prepare(string $sql, mixed ...$args): string { return $sql; }
         public function get_var(string $sql): mixed {
+            if (str_contains($sql, 'notification_rule_events')) {
+                if (str_contains($sql, 'INTERVAL 60 MINUTE')) return 5;
+                if (str_contains($sql, 'INTERVAL 15 MINUTE')) return 4;
+            }
+            if (str_contains($sql, 'notification_rule_deliveries')) {
+                if (str_contains($sql, 'state IN (\'suppressed\',\'cancelled\')')) return 7;
+                if (str_contains($sql, 'next_attempt_at > UTC_TIMESTAMP()')) return 6;
+                if (str_contains($sql, 'next_attempt_at<=UTC_TIMESTAMP()')) return 2;
+                if (str_contains($sql, 'INTERVAL 15 MINUTE')) return 1;
+                if (str_contains($sql, 'scheduled_for<=UTC_TIMESTAMP()')) return 3;
+            }
+            if (str_contains($sql, 'platform_outbox') && str_contains($sql, 'notification_id IS NOT NULL') && str_contains($sql, 'status=\'pending\'')) {
+                return str_contains($sql, 'INTERVAL 60 MINUTE') ? 2 : 1;
+            }
+            if (str_contains($sql, 'notification_attempts')) {
+                if (str_contains($sql, 'leased_at < UTC_TIMESTAMP()')) return 1;
+                if (str_contains($sql, 'lease_expires_at<=UTC_TIMESTAMP()')) return 2;
+            }
+            if (str_contains($sql, 'notification_deliveries')) {
+                if (str_contains($sql, 'applied=0')) return 4;
+                if (str_contains($sql, 'occurred_at>=UTC_TIMESTAMP()')) return 6;
+            }
+            if (str_contains($sql, 'notifications WHERE')) {
+                if (str_contains($sql, "state='suppressed'")) return 4;
+                if (str_contains($sql, 'state IN (\'pending\',\'scheduled\',\'queued\')')) {
+                    return str_contains($sql, 'INTERVAL 60 MINUTE') ? 3 : 2;
+                }
+            }
             return str_contains($sql, 'COUNT(*)') ? 0 : null;
         }
         public function get_row(string $sql, mixed $mode = null): ?array {
+            if (str_contains($sql, 'telnyx_events') && str_contains($sql, 'SUM(replay_count)')) {
+                return array('total_replays' => 3, 'replayed_events' => 2);
+            }
             if (str_contains($sql, 'meet_workspace_connections')) {
                 return array(
                     'id' => 4,
@@ -259,6 +290,9 @@ namespace {
             }
             if (str_contains($sql, 'notifications GROUP BY state') && !str_contains($sql, 'notification_rule_')) {
                 return array(array('label' => 'pending', 'total' => 5), array('label' => 'delivered', 'total' => 7));
+            }
+            if (str_contains($sql, 'notification_suppressions') && str_contains($sql, 'GROUP BY state')) {
+                return array(array('label' => 'active', 'total' => 2), array('label' => 'released', 'total' => 1));
             }
             if (str_contains($sql, 'meet_classroom_events') && str_contains($sql, 'GROUP BY operation')) {
                 return array(
@@ -463,11 +497,19 @@ namespace {
     $ruleAttempts = $rule['rule_attempt_outcomes'][0] ?? array();
     $assert(($ruleAttempts['channel'] ?? '') === 'email' && ($ruleAttempts['state'] ?? '') === 'succeeded' && ($ruleAttempts['outcome_code'] ?? '') === 'sent' && ($ruleAttempts['total'] ?? 0) === 5, 'Rule attempt aggregate is wrong.');
     $assert(!array_key_exists('payload', $ruleAttempts) && !array_key_exists('contact_envelope', $ruleAttempts), 'Rule attempt aggregate must whitelist safe fields.');
+    $assert(($rule['rule_version_states']['active'] ?? 0) === 2 && ($rule['rule_version_states']['superseded'] ?? 0) === 1, 'Rule version state counts are wrong.');
+    $assert(($rule['rule_events_pending_older_15m'] ?? 0) === 4 && ($rule['rule_events_pending_older_60m'] ?? 0) === 5, 'Rule event age buckets are wrong.');
+    $assert(($rule['rule_deliveries_due'] ?? 0) === 3 && ($rule['rule_deliveries_overdue_15m'] ?? 0) === 1 && ($rule['rule_deliveries_retry_due'] ?? 0) === 2 && ($rule['rule_deliveries_retry_next_hour'] ?? 0) === 6 && ($rule['rule_suppressed_deliveries'] ?? 0) === 7, 'Rule delivery buckets and suppression counts are wrong.');
     $logCodes = array_column($rule['rule_log_codes_24h'] ?? array(), 'total', 'code');
     $assert(($logCodes['rate_limited'] ?? 0) === 2 && ($logCodes['other'] ?? 0) === 1, 'Rule log codes must be normalized to safe codes.');
     $canonical = $notification['canonical_queue'] ?? array();
     $assert(($canonical['notification_states']['pending'] ?? 0) === 5 && ($canonical['notification_states']['delivered'] ?? 0) === 7, 'Canonical notification state counts are wrong.');
-    $assert(($canonical['outbox_by_status']['pending'] ?? 0) === 6, 'Notification outbox status counts are wrong.');
+    $assert(($canonical['notification_pending_older_15m'] ?? 0) === 2 && ($canonical['notification_pending_older_60m'] ?? 0) === 3 && ($canonical['suppressed_notifications'] ?? 0) === 4, 'Canonical notification age/suppression counts are wrong.');
+    $assert(($canonical['outbox_by_status']['pending'] ?? 0) === 6 && ($canonical['outbox_pending_older_15m'] ?? 0) === 1 && ($canonical['outbox_pending_older_60m'] ?? 0) === 2, 'Notification outbox status/age counts are wrong.');
+    $assert(($canonical['attempts_leased_older_15m'] ?? 0) === 1 && ($canonical['attempt_expired_leases'] ?? 0) === 2, 'Canonical attempt lease counts are wrong.');
+    $assert(($canonical['deliveries_unapplied'] ?? 0) === 4 && ($canonical['deliveries_observed_24h'] ?? 0) === 6, 'Canonical delivery age/applicability counts are wrong.');
+    $assert(($canonical['suppression_states']['active'] ?? 0) === 2 && ($canonical['suppression_states']['released'] ?? 0) === 1, 'Canonical suppression state counts are wrong.');
+    $assert(($canonical['provider_webhook_replays']['total_replays'] ?? 0) === 3 && ($canonical['provider_webhook_replays']['replayed_events'] ?? 0) === 2, 'Provider webhook replay counters are wrong.');
     $attemptOutcome = $canonical['attempt_outcomes'][0] ?? array();
     $assert(($attemptOutcome['state'] ?? '') === 'leased' && ($attemptOutcome['outcome_code'] ?? '') === 'timeout' && ($attemptOutcome['failure_class'] ?? '') === 'network' && ($attemptOutcome['total'] ?? 0) === 1, 'Canonical attempt aggregate is wrong.');
     $assert(!array_key_exists('secret', $attemptOutcome) && !array_key_exists('contact_digest', $attemptOutcome), 'Canonical attempt aggregate must whitelist safe fields.');
@@ -483,8 +525,10 @@ namespace {
     $dispatch = $workers['dispatch'] ?? array();
     $assert(($dispatch['class_loaded'] ?? false) === true && ($dispatch['hook_registered'] ?? false) === true && ($dispatch['scheduled'] ?? false) === true && ($dispatch['occurrences'] ?? 0) === 1 && ($dispatch['recurrence'] ?? '') === 'dzn_two_minutes', 'Notification dispatch worker health scheduling is wrong.');
     $assert(($dispatch['health']['last_outcome'] ?? '') === 'success' && ($dispatch['health']['last_success_at'] ?? '') === gmdate('Y-m-d H:i:s', 1790000120), 'Notification dispatch worker health values are wrong.');
+    $assert(($dispatch['schedule_status'] ?? '') === 'scheduled' && ($dispatch['overdue'] ?? true) === false && ($dispatch['health_attention'] ?? false) === true, 'Notification dispatch scheduling/attention flags are wrong.');
     $ruleWorker = $workers['rule_dispatch'] ?? array();
     $assert(($ruleWorker['scheduled'] ?? false) === true && ($ruleWorker['health']['last_outcome'] ?? '') === 'failed' && ($ruleWorker['health']['last_failure_error_code'] ?? '') === 'provider_error' && ($ruleWorker['health']['consecutive_failures'] ?? 0) === 2 && ($ruleWorker['health']['active_run_count'] ?? 0) === 1 && ($ruleWorker['health']['timed_out_run_count'] ?? 0) === 1, 'Notification rule dispatch worker health values are wrong.');
+    $assert(($ruleWorker['schedule_status'] ?? '') === 'scheduled' && ($ruleWorker['overdue'] ?? true) === false && ($ruleWorker['health_attention'] ?? false) === true, 'Notification rule dispatch scheduling/attention flags are wrong.');
     $readiness = $notification['provider_readiness'] ?? array();
     $assert(($readiness['status'] ?? '') === 'read' && ($readiness['whatsapp_send_ready'] ?? null) === true && ($readiness['whatsapp_webhook_ready'] ?? null) === false && ($readiness['sms_ir_verified'] ?? null) === true && ($readiness['notification_runtime_configured'] ?? null) === true, 'Notification provider readiness booleans are wrong.');
     $notificationJson = (string) json_encode($notification, JSON_UNESCAPED_SLASHES);

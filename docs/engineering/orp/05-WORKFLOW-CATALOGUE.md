@@ -79,7 +79,7 @@ be inspected and state transitions confirmed against implementation.
 | ID | Workflow | Actors / trigger | Authority / evidence | Key states & outcomes | Status |
 |---|---|---|---|---|---|
 | WF-PAY-01 | Standard intro/direct checkout | Student; checkout session | Stripe integration; pricing authority; offer binding | Checkout completed or expired; payment linked to offer/authority | DRAFT |
-| WF-PAY-02 | Stripe webhook processing | Stripe → platform endpoint | Signature verification, replay protection/idempotency, payment state transitions | Authoritative payment record once; settlement/activation events | DRAFT |
+| WF-PAY-02 | Stripe webhook processing | Stripe → platform endpoint | Signature verification, replay protection/idempotency, payment state transitions | Authoritative payment record once; settlement/activation events; out-of-order refund/chargeback gap `ORP-FIN-002` | DRAFT — audit finding |
 | WF-PAY-03 | Instalment collection/schedule | Student/System; due date | Instalment deadline policy; collection mode manual/automatic as configured | Instalments due/paid/overdue per arrangement; totals reconcile | DRAFT |
 | WF-PAY-04 | Manual payment recording/correction | Admin | Finance exception/manual payment service with audit and authority | Corrected financial record only through approved service; exception state | DRAFT |
 | WF-PAY-05 | Discounts/promotions | Admin/Student | Promotion preview/apply authority; direct_term promotion refused | Applied promotion reflected in agreed amount; audit | DRAFT |
@@ -89,9 +89,9 @@ be inspected and state transitions confirmed against implementation.
 
 | ID | Workflow | Actors / trigger | Authority / evidence | Key states & outcomes | Status |
 |---|---|---|---|---|---|
-| WF-REF-01 | Refund request/decision | Admin/Student per policy | Refund authority, refundable captured amount limit, operator note/audit | Approved/refused refund recorded; no over-refund | DRAFT |
-| WF-REF-02 | Provider refund execution | System/Admin | Stripe refund call + state tracking; concurrency safe | Refund succeeded/pending/failed visible; retries idempotent; financial reconciliation | DRAFT |
-| WF-REF-03 | Unreconciled/duplicate payment exception | System/Admin | Exception service (`intro_payment_unreconciled` internal); admin action | Exception detected, visible, resolved via approved authority | DRAFT |
+| WF-REF-01 | Refund request/decision | Admin/Student per policy | Refund authority, refundable captured amount limit, operator note/audit | Approved/refused refund recorded; no over-refund; chargeback balance gap `ORP-FIN-003` | DRAFT — audit finding |
+| WF-REF-02 | Provider refund execution | System/Admin | Stripe refund call + state tracking; concurrency safe | Refund succeeded/pending/failed visible; retries idempotent; financial reconciliation; out-of-order intake gap `ORP-FIN-002` | DRAFT — audit finding |
+| WF-REF-03 | Unreconciled/duplicate payment exception | System/Admin | Exception service (`intro_payment_unreconciled` internal); admin action | Exception detected, visible, resolved via approved authority; unmapped/refused out-of-order refund chargeback gaps `ORP-FIN-002` | DRAFT — audit finding |
 | WF-REF-04 | Delayed payment after closure | Provider/Admin | Policy TBD (BR-020, Q-1) | Financial exception detected; owner decision; no silent reactivation/duplicate | DRAFT — policy pending |
 
 ## 8. Renewals (WF-REN)

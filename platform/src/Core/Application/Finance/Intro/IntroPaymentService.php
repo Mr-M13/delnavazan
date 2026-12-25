@@ -188,9 +188,13 @@ final class IntroPaymentService {
         if (preg_match('/^re_[A-Za-z0-9]+$/D', $refundReference) !== 1) $refundReference = '';
         if (!$this->isIntroReference($reference)) throw new \InvalidArgumentException('intro_payment_obligation_required');
         if ($provider !== self::PROVIDER_KEY || preg_match('/^evt_[A-Za-z0-9]+$/D', $eventReference) !== 1) throw new \InvalidArgumentException('intro_payment_provider_event_required');
-        if (!in_array($kind, array('payment_succeeded', 'payment_failed', 'refund_recorded'), true)) throw new \InvalidArgumentException('intro_payment_event_not_supported');
+        $lifecycleKinds = array('refund_pending', 'refund_failed', 'chargeback_pending', 'chargeback_recorded', 'chargeback_reversed');
+        if (!in_array($kind, array_merge(array('payment_succeeded', 'payment_failed', 'refund_recorded'), $lifecycleKinds), true)) throw new \InvalidArgumentException('intro_payment_event_not_supported');
         $digest = $this->referenceDigest($reference);
         // One refund object is one money fact: its own identity outranks the delivery event identity.
+        // Lifecycle observations (pending/failed refund, pending/reversed/accepted dispute) keep
+        // their event identity so each authoritative status transition remains one durable row.
+        $lifecycle = in_array($kind, $lifecycleKinds, true);
         $eventDigest = PaymentExecutionIdempotency::eventReference($kind === 'refund_recorded' && $refundReference !== '' ? $refundReference : $eventReference);
         $now = gmdate('Y-m-d H:i:s');
         $actor = max(0, (int) get_current_user_id());
@@ -206,12 +210,28 @@ final class IntroPaymentService {
                 $retryDispatch = ($kind === 'payment_succeeded' && (string) $existing->result_state === 'accepted' && (string) $obligation->state === self::STATE_PAID) ? (int) $obligation->confirmation_id : null;
                 $this->repository->commit();
                 if ($retryDispatch !== null) $this->confirmPaidBooking($retryDispatch);
+                if ($lifecycle && (string) $existing->result_state === 'observed') $this->recordLifecycleProviderEvent($obligation, $kind);
                 // A webhook retry re-records the fingerprinted operational exception so a
                 // transient exception-write failure cannot hide the captured payment.
                 if ((string) $existing->result_state === 'rejected') {
                     $this->recordRejectedProviderEvent($obligation, $kind, (string) $existing->reason_code, $existing->amount_minor === null ? null : (int) $existing->amount_minor, $existing->currency === null ? null : (string) $existing->currency);
                 }
-                return array('accepted' => (string) $existing->result_state === 'accepted', 'reason' => $existing->reason_code === null ? null : (string) $existing->reason_code, 'obligation_id' => (int) $obligation->id, 'idempotent' => true);
+                return array('accepted' => in_array((string) $existing->result_state, array('accepted', 'observed'), true), 'reason' => $existing->reason_code === null ? null : (string) $existing->reason_code, 'obligation_id' => (int) $obligation->id, 'idempotent' => true);
+            }
+            if ($lifecycle) {
+                // A verified refund/dispute lifecycle observation is durably recorded without
+                // changing money state or booking state: only a succeeded refund or accepted
+                // chargeback evidence may drive a financial consequence, and those remain explicit.
+                $this->repository->insertEvent(array(
+                    'uid' => Identifier::uid(), 'intro_obligation_id' => (int) $obligation->id,
+                    'provider_key' => $provider, 'provider_mode' => $providerMode, 'provider_event_reference_digest' => $eventDigest,
+                    'event_kind' => $kind, 'amount_minor' => $amount, 'currency' => $currency,
+                    'provider_occurred_at' => $occurredAt, 'result_state' => 'observed', 'reason_code' => $kind,
+                    'recorded_at' => $now, 'created_at' => $now,
+                ));
+                $this->repository->commit();
+                $this->recordLifecycleProviderEvent($obligation, $kind);
+                return array('accepted' => true, 'reason' => null, 'obligation_id' => (int) $obligation->id, 'idempotent' => false);
             }
             $reason = null;
             // A captured event must carry a usable amount and currency before it can be compared
@@ -819,6 +839,38 @@ final class IntroPaymentService {
                 'summary' => 'Intro payment captured while the booking was already closed',
                 'safe_detail' => $detail,
                 'error_code' => 'intro_payment_state_conflict',
+                'retry_available' => false,
+            ));
+        } catch (\Throwable $error) {
+            if (function_exists('do_action')) do_action('dzn_intro_payment_unreconciled_exception_failed', (int) $obligation->id, get_class($error));
+        }
+    }
+
+    /**
+     * A verified refund/dispute lifecycle observation was recorded. Failed refunds, pending or
+     * reversed disputes and accepted chargebacks on an intro payment do not mutate booking/payment
+     * state here; they stay visible as an operator finance exception for reconciliation.
+     */
+    private function recordLifecycleProviderEvent(object $obligation, string $kind): void {
+        if (!in_array($kind, array('refund_failed', 'chargeback_pending', 'chargeback_recorded', 'chargeback_reversed'), true)) return;
+        $requestId = (int) $obligation->booking_request_id;
+        $reason = $kind === 'chargeback_recorded' ? 'intro_payment_chargeback_recorded' : 'intro_payment_' . $kind;
+        $detail = 'kind=' . $kind . ';reason=' . $reason . ';amount_minor=' . (int) $obligation->amount_minor . ';currency=' . (string) $obligation->currency;
+        if ($this->operatorException !== null) {
+            ($this->operatorException)($requestId, $reason, $detail, (int) $obligation->id);
+            return;
+        }
+        if (!class_exists(ExceptionService::class)) return;
+        try {
+            (new ExceptionService())->recordTrusted(array(
+                'exception_type' => 'intro_payment_unreconciled',
+                'severity' => $kind === 'chargeback_recorded' ? 'error' : 'warning',
+                'entity_type' => 'booking_request',
+                'entity_id' => $requestId,
+                'fingerprint_key' => $kind . ':' . $reason,
+                'summary' => 'Intro payment lifecycle fact requires finance review: ' . $kind,
+                'safe_detail' => $detail,
+                'error_code' => $reason,
                 'retry_available' => false,
             ));
         } catch (\Throwable $error) {

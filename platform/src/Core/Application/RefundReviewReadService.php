@@ -72,7 +72,8 @@ final class RefundReviewReadService {
             &&(string)$purchase->currency===(string)$row->currency
             &&(string)$obligation->currency===(string)$row->currency
             &&(string)$evidence->evidence_kind===(string)$row->kind
-            &&(string)$evidence->processing_state==='accepted'
+            &&((string)$evidence->processing_state==='accepted'
+                ||((string)$row->kind==='chargeback'&&(string)$evidence->processing_state==='reversed'))
             &&(int)$evidence->obligation_id===(int)$row->obligation_id
             &&($evidence->purchase_id===null||(int)$evidence->purchase_id===(int)$row->purchase_id)
             &&$evidence->amount_minor!==null&&(int)$evidence->amount_minor===(int)$row->amount_minor

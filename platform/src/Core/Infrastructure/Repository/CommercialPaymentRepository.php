@@ -43,6 +43,33 @@ final class CommercialPaymentRepository {
             $obligationId
         ));
     }
+    /**
+     * Accepted chargebacks already counted against one obligation.
+     *
+     * A reversed or pending dispute is not accepted and is excluded; only an authoritative accepted
+     * chargeback reduces the remaining refundable captured amount.
+     */
+    public function acceptedChargebackTotalForObligation(int $obligationId): int {
+        global $wpdb;
+        return (int)$wpdb->get_var($wpdb->prepare(
+            "SELECT COALESCE(SUM(amount_minor),0) FROM {$this->p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='chargeback' AND processing_state='accepted'",
+            $obligationId
+        ));
+    }
+    /** Verified refund/chargeback evidence retained against an obligation while settlement was absent. */
+    public function deferredFinancialEvidenceForObligation(int $obligationId): array {
+        global $wpdb;
+        return $wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$this->p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind IN ('refund','chargeback') AND processing_state='deferred' ORDER BY id ASC",
+            $obligationId
+        ))?:array();
+    }
+    /** Verified but unmapped refund/chargeback evidence retained for deterministic re-evaluation. */
+    public function unmatchedFinancialEvidence(int $limit = 500): array {
+        global $wpdb;
+        $limit=max(1,min(2000,$limit));
+        return $wpdb->get_results("SELECT * FROM {$this->p}commercial_payment_evidence WHERE evidence_kind IN ('refund','chargeback') AND processing_state='unmatched' AND offer_id IS NULL ORDER BY id ASC LIMIT {$limit}")?:array();
+    }
 
     public function factForEvidence(int $evidenceId,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}commercial_payment_facts WHERE evidence_id=%d".($lock?' FOR UPDATE':''),$evidenceId);}
     public function factsForPurchase(int $purchaseId):array{

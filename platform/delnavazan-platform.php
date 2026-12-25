@@ -175,6 +175,7 @@ add_action( 'plugins_loaded', static function () {
 	Delnavazan\Platform\Integrations\GoogleWorkspace\MeetRecorderController::register();
 	Delnavazan\Platform\Integrations\GoogleCalendarProjectionWorker::register();
 	Delnavazan\Platform\Integrations\PostIntroSettlementHook::register();
+	Delnavazan\Platform\Integrations\DeferredFinancialReconciliationHook::register();
 	Delnavazan\Platform\Integrations\PostIntroActivationWorker::register();
 	Delnavazan\Platform\Integrations\DirectTermSettlementHook::register();
 	Delnavazan\Platform\Integrations\DirectTermActivationWorker::register();

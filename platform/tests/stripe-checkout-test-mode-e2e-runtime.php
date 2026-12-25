@@ -17,11 +17,13 @@ if (getenv('DZN_STRIPE_CHECKOUT_E2E_TEST') !== 'authority' || !defined('WP_CLI')
 require __DIR__ . '/phase-2a2r1-fixture.php';
 
 use Delnavazan\Platform\Core\Application\Checkout\{CheckoutRequest, StudentCheckoutReturnReadService, StudentCommercialCheckoutReadService};
-use Delnavazan\Platform\Core\Application\PaymentExecution\{PaymentEventIntakeService, PaymentExecutionIdempotency, PaymentExecutionRule, PaymentExecutionSupport, PaymentProviderAccountService, PaymentProviderRegistry, PaymentSecretVault, StripeTestConfigurationService, StripeTestModeReadinessService};
+use Delnavazan\Platform\Core\Application\PaymentExecution\{PaymentEventIntakeService, PaymentExecutionIdempotency, PaymentExecutionRule, PaymentExecutionSupport, PaymentProviderAccountService, PaymentProviderObjectService, PaymentProviderRegistry, PaymentSecretVault, StripeTestConfigurationService, StripeTestModeReadinessService};
 use Delnavazan\Platform\Core\Application\Finance\Intro\{IntroCheckoutInitiationService,IntroPaymentService};
 use Delnavazan\Platform\Core\Infrastructure\Migration\Migrator;
 use Delnavazan\Platform\Core\Support\Identifier;
 use Delnavazan\Platform\Integrations\Payment\Stripe\{StripeCheckoutAdapter, StripeVaultCheckoutCredentialSource, StripeWebhookRateLimit};
+use Delnavazan\Platform\Core\Application\Finance\ManualRefundService;
+use Delnavazan\Platform\Integrations\DeferredFinancialReconciliationHook;
 use Delnavazan\Platform\Core\Application\PaymentExecution\PaymentEventRetentionService;
 
 function dzn_checkout_e2e_assert(bool $condition, string $message): void {
@@ -365,11 +367,329 @@ $disputeBody = (string) wp_json_encode(array(
     )),
 ));
 $chargebackBefore = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE evidence_kind='chargeback'");
+$disputeCasesBefore = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE kind='chargeback'");
 $dispute = $intake->receive('stripe', $selector, $disputeBody, $headersFor($disputeBody));
-dzn_checkout_e2e_assert(($dispute['verification_state'] ?? null) === 'verified' && (int) ($dispute['status'] ?? 0) === 200, 'A verified dispute must be accepted');
-dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE evidence_kind='chargeback'") === $chargebackBefore + 1, 'A verified dispute must record one chargeback evidence row');
+dzn_checkout_e2e_assert(($dispute['verification_state'] ?? null) === 'verified' && (int) ($dispute['status'] ?? 0) === 200, 'A verified pending dispute must be accepted as a durable lifecycle fact');
+$disputeEventId = (int) $wpdb->get_var("SELECT id FROM {$p}payment_provider_events ORDER BY id DESC LIMIT 1");
+$pendingDisputeDecision = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d ORDER BY decision_sequence DESC LIMIT 1", $disputeEventId));
+dzn_checkout_e2e_assert($pendingDisputeDecision !== null && (string) $pendingDisputeDecision->decision_state === 'observed' && (string) $pendingDisputeDecision->reason_code === 'chargeback_pending', 'A pending dispute must be recorded as an observed pending lifecycle decision');
+dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE evidence_kind='chargeback'") === $chargebackBefore, 'A pending dispute must not create accepted chargeback evidence');
+dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE kind='chargeback'") === $disputeCasesBefore, 'A pending dispute must not open an accepted-chargeback review case');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='chargeback_pending' AND state='open' AND obligation_id=%d", $obligationId)) === 1, 'A pending dispute must leave one visible open exception');
+
+$disputeLost = array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => $refundCreated + 8, 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $disputeReference, 'object' => 'dispute', 'amount' => $refundAmount,
+        'currency' => strtolower((string) $offer['currency']), 'status' => 'lost',
+        'created' => $refundCreated, 'charge' => $chargeReference, 'payment_intent' => $paymentIntentReference,
+    )),
+);
+$disputeLostBody = (string) wp_json_encode($disputeLost);
+$disputeLostResult = $intake->receive('stripe', $selector, $disputeLostBody, $headersFor($disputeLostBody));
+dzn_checkout_e2e_assert(($disputeLostResult['verification_state'] ?? null) === 'verified' && (int) ($disputeLostResult['status'] ?? 0) === 200, 'A lost dispute must be accepted as authoritative chargeback evidence');
+dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE evidence_kind='chargeback'") === $chargebackBefore + 1, 'A lost dispute must record one accepted chargeback evidence row');
 $disputeCase = $wpdb->get_row("SELECT * FROM {$p}refund_review_cases WHERE kind='chargeback' ORDER BY id DESC LIMIT 1");
-dzn_checkout_e2e_assert($disputeCase !== null && (string) $disputeCase->state === 'review_required' && (int) $disputeCase->amount_minor === $refundAmount, 'A verified dispute must open and route one chargeback review case');
+dzn_checkout_e2e_assert($disputeCase !== null && (string) $disputeCase->state === 'review_required' && (int) $disputeCase->amount_minor === $refundAmount, 'A lost dispute must open and route one chargeback review case');
+$chargebackEvidenceRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='chargeback' ORDER BY id DESC LIMIT 1", $obligationId));
+dzn_checkout_e2e_assert($chargebackEvidenceRow !== null && (string) $chargebackEvidenceRow->processing_state === 'accepted', 'The accepted chargeback must consume refundable exposure');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='chargeback_pending' AND state='resolved' AND obligation_id=%d", $obligationId)) >= 1, 'Accepting the chargeback must resolve the pending-dispute exception');
+$disputeWon = array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => $refundCreated + 9, 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $disputeReference, 'object' => 'dispute', 'amount' => $refundAmount,
+        'currency' => strtolower((string) $offer['currency']), 'status' => 'won',
+        'created' => $refundCreated, 'charge' => $chargeReference, 'payment_intent' => $paymentIntentReference,
+    )),
+);
+$disputeWonBody = (string) wp_json_encode($disputeWon);
+$disputeWonResult = $intake->receive('stripe', $selector, $disputeWonBody, $headersFor($disputeWonBody));
+dzn_checkout_e2e_assert(($disputeWonResult['verification_state'] ?? null) === 'verified' && (int) ($disputeWonResult['status'] ?? 0) === 200, 'A won dispute reversal must be acknowledged');
+$reversedChargeback = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $chargebackEvidenceRow->id));
+dzn_checkout_e2e_assert($reversedChargeback !== null && (string) $reversedChargeback->processing_state === 'reversed' && (string) $reversedChargeback->reason_code === 'chargeback_reversed', 'A won dispute must reverse the accepted chargeback without deleting its history');
+$reversedBalance = (new ManualRefundService())->refundBalance($obligationId);
+dzn_checkout_e2e_assert((int) $reversedBalance['chargeback_minor'] === 0 && (int) $reversedBalance['refunded_minor'] === $refundAmount && (int) $reversedBalance['remaining_minor'] === (int) $obligation['amount_minor'] - $refundAmount, 'A reversed dispute must stop consuming the remaining refundable amount while completed refunds still count');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='chargeback_reversed' AND obligation_id=%d", $obligationId)) === 1, 'A reversed dispute must leave one visible reversal exception');
+
+/* -------------------------------------------------------------------------------------------------
+ * ORP-FIN-002 / ORP-FIN-003: retained out-of-order refund/chargeback evidence, deferred
+ * re-evaluation, failed/pending refunds, currency validation, accepted-chargeback set-off and
+ * duplicate-consequence prevention.
+ * ------------------------------------------------------------------------------------------------- */
+wp_set_current_user(1);
+$latestDecisionForEvent = static function (int $eventId) use ($wpdb, $p): ?object {
+    return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d AND reason_code<>'conflicting_provider_event' ORDER BY decision_sequence DESC,id DESC LIMIT 1", $eventId));
+};
+$scenarioSequence = 1;
+$newFinancialOffer = static function (string $label) use (&$scenarioSequence, $fixture, $productId): array {
+    $scenarioSequence++;
+    $source = $fixture['sources'][1] ?? $fixture['sources'][0];
+    $scenario = dzn_r1_fix_scenario($source, 'fin002-' . $label, $scenarioSequence + 1);
+    dzn_r1_fix_activate_enrolment((int) $scenario['enrolment_id'], 'fin002-' . $label);
+    dzn_r1_fix_pattern($scenario, 'fin002-' . $label);
+    $offer = dzn_r1_fix_offer($scenario, $productId, 'full', 'fin002-' . $label);
+    return array('scenario' => $scenario, 'offer' => $offer, 'obligation' => dzn_r1_fix_obligation($offer, 1));
+};
+$linkObject = static function (int $obligationId, string $kind, string $reference, string $label) use ($accountId): void {
+    wp_set_current_user(1);
+    (new PaymentProviderObjectService())->link(array(
+        'provider_account_id' => $accountId, 'object_kind' => $kind, 'canonical_kind' => 'obligation', 'canonical_id' => $obligationId,
+        'object_reference' => $reference, 'evidence_channel' => 'staff_record',
+        'evidence_reference' => 'fin002-link-' . $label . '-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
+    ), 'fin002-link-' . $label . '-' . bin2hex(random_bytes(6)));
+};
+
+// A. Refund before settlement, with exact object mapping: deferred, re-evaluated after settlement,
+//    one review case and no duplicate consequence on replay/reordered delivery.
+$finA = $newFinancialOffer('pre-settlement-refund');
+$offerA = $finA['offer'];
+$obligationAId = (int) $finA['obligation']['obligation_id'];
+$chargeA = 'ch_' . bin2hex(random_bytes(12));
+$linkObject($obligationAId, 'charge', $chargeA, 'pre-refund');
+$refundA = 're_' . bin2hex(random_bytes(12));
+$refundAObject = array(
+    'id' => $refundA, 'object' => 'refund', 'amount' => 5000, 'currency' => strtolower((string) $offerA['currency']),
+    'status' => 'succeeded', 'created' => time() - 10, 'charge' => $chargeA,
+);
+$refundABody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 5, 'livemode' => false,
+    'data' => array('object' => $refundAObject),
+));
+$refundAResult = $intake->receive('stripe', $selector, $refundABody, $headersFor($refundABody));
+dzn_checkout_e2e_assert(($refundAResult['verification_state'] ?? null) === 'verified' && (int) ($refundAResult['status'] ?? 0) === 200, 'A verified refund before settlement must be acknowledged, not discarded');
+$eventAId = (int) $wpdb->get_var("SELECT id FROM {$p}payment_provider_events ORDER BY id DESC LIMIT 1");
+$deferredRefundA = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund' ORDER BY id DESC LIMIT 1", $obligationAId));
+dzn_checkout_e2e_assert($deferredRefundA !== null && (string) $deferredRefundA->processing_state === 'deferred' && (string) $deferredRefundA->reason_code === 'awaiting_settlement' && (int) $deferredRefundA->amount_minor === 5000, 'A refund before settlement must be retained as deferred evidence');
+$deferredDecisionA = $latestDecisionForEvent($eventAId);
+dzn_checkout_e2e_assert($deferredDecisionA !== null && (string) $deferredDecisionA->decision_state === 'translated' && (string) $deferredDecisionA->reason_code === 'evidence_deferred' && (string) $deferredDecisionA->r2_consequence_state === 'pending' && (int) $deferredDecisionA->commercial_evidence_id === (int) $deferredRefundA->id, 'A refund before settlement must leave an owed deferred decision linked to its evidence');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d", (int) $deferredRefundA->id)) === 0, 'A deferred refund must not open a review case before settlement');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='refund_evidence_received' AND state='open' AND evidence_id=%d", (int) $deferredRefundA->id)) === 1, 'A deferred refund must remain visible in the commercial exception queue');
+$evidenceCountA = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund'", $obligationAId));
+$intake->receive('stripe', $selector, $refundABody, $headersFor($refundABody));
+$reorderedA = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.updated', 'created' => time() - 3, 'livemode' => false,
+    'data' => array('object' => $refundAObject),
+));
+$intake->receive('stripe', $selector, $reorderedA, $headersFor($reorderedA));
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund'", $obligationAId)) === $evidenceCountA, 'Duplicate and reordered refund deliveries before settlement must not duplicate evidence');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d", (int) $deferredRefundA->id)) === 0, 'Duplicate/reordered deferred refund events must not open a premature review case');
+dzn_r1_fix_settle($offerA, 1, 'fin002-pre-refund-settle');
+$acceptedRefundA = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $deferredRefundA->id));
+dzn_checkout_e2e_assert($acceptedRefundA !== null && (string) $acceptedRefundA->processing_state === 'accepted' && $acceptedRefundA->reason_code === null, 'Settlement must deterministically re-evaluate the deferred refund into accepted evidence');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d AND kind='refund' AND state='review_required'", (int) $deferredRefundA->id)) === 1, 'The reconciled refund must open exactly one routed review case');
+$reconciledDecisionA = $latestDecisionForEvent($eventAId);
+dzn_checkout_e2e_assert($reconciledDecisionA !== null && (string) $reconciledDecisionA->decision_state === 'translated' && (string) $reconciledDecisionA->reason_code === 'evidence_reconciled' && (string) $reconciledDecisionA->r2_consequence_state === 'applied', 'The deferred event decision must converge to an applied reconciled decision');
+$balanceA = (new ManualRefundService())->refundBalance($obligationAId);
+dzn_checkout_e2e_assert((int) $balanceA['settled_minor'] === 25000 && (int) $balanceA['refunded_minor'] === 5000 && (int) $balanceA['remaining_minor'] === 20000, 'The reconciled refund must consume exactly its partial amount from the refundable balance');
+$intake->receive('stripe', $selector, $refundABody, $headersFor($refundABody));
+(new PaymentEventIntakeService())->reconcileDeferredFinancialEvidence($obligationAId);
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund'", $obligationAId)) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d", (int) $deferredRefundA->id)) === 1, 'Replaying or re-reconciling accepted refund evidence must never duplicate evidence or review consequences');
+
+// Currency mismatch and over-refund facts are preserved as rejected evidence, never converted or counted.
+$mismatchRefund = 're_' . bin2hex(random_bytes(12));
+$mismatchBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 2, 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $mismatchRefund, 'object' => 'refund', 'amount' => 1000, 'currency' => 'usd', 'status' => 'succeeded',
+        'created' => time() - 4, 'charge' => $chargeA,
+    )),
+));
+$intake->receive('stripe', $selector, $mismatchBody, $headersFor($mismatchBody));
+$mismatchRow = $wpdb->get_row("SELECT * FROM {$p}commercial_payment_evidence WHERE evidence_kind='refund' AND obligation_id=" . $obligationAId . " ORDER BY id DESC LIMIT 1");
+dzn_checkout_e2e_assert($mismatchRow !== null && (string) $mismatchRow->processing_state === 'rejected' && (string) $mismatchRow->reason_code === 'currency_mismatch' && (string) $mismatchRow->currency === 'usd', 'A refund in another currency must be preserved as rejected evidence without conversion');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='currency_mismatch' AND evidence_id=%d", (int) $mismatchRow->id)) === 1, 'A currency-mismatched refund must be escalated as a visible exception');
+$balanceA = (new ManualRefundService())->refundBalance($obligationAId);
+dzn_checkout_e2e_assert((int) $balanceA['remaining_minor'] === 20000 && (int) $balanceA['refunded_minor'] === 5000, 'A rejected currency-mismatched refund must not change the refundable balance');
+$exactRemainingRefund = 're_' . bin2hex(random_bytes(12));
+$exactBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 1, 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $exactRemainingRefund, 'object' => 'refund', 'amount' => 20000, 'currency' => strtolower((string) $offerA['currency']),
+        'status' => 'succeeded', 'created' => time() - 3, 'charge' => $chargeA,
+    )),
+));
+$intake->receive('stripe', $selector, $exactBody, $headersFor($exactBody));
+$overRefund = 're_' . bin2hex(random_bytes(12));
+$overBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time(), 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $overRefund, 'object' => 'refund', 'amount' => 100, 'currency' => strtolower((string) $offerA['currency']),
+        'status' => 'succeeded', 'created' => time() - 2, 'charge' => $chargeA,
+    )),
+));
+$intake->receive('stripe', $selector, $overBody, $headersFor($overBody));
+$overRow = $wpdb->get_row("SELECT * FROM {$p}commercial_payment_evidence WHERE evidence_kind='refund' AND obligation_id=" . $obligationAId . " ORDER BY id DESC LIMIT 1");
+dzn_checkout_e2e_assert($overRow !== null && (string) $overRow->processing_state === 'rejected' && (string) $overRow->reason_code === 'refund_exceeds_settlement', 'A refund after the accepted exposure is exhausted must be rejected as evidence');
+$balanceA = (new ManualRefundService())->refundBalance($obligationAId);
+dzn_checkout_e2e_assert((int) $balanceA['refunded_minor'] === 25000 && (int) $balanceA['remaining_minor'] === 0 && (int) $balanceA['over_refund_minor'] === 0, 'A rejected over-refund must not be subtracted twice or floor away accepted exposure');
+$manualRefusal = '';
+try {
+    (new ManualRefundService())->record(array(
+        'offer_uid' => (string) $offerA['offer_uid'], 'obligation_sequence' => 1, 'amount' => '1.00',
+        'evidence_reference' => 'FIN002-MANUAL-AFTER-EXPOSURE', 'refunded_on' => gmdate('Y-m-d'),
+    ), dzn_checkout_e2e_key('fin002-manual-exhausted'));
+} catch (\InvalidArgumentException $error) {
+    $manualRefusal = $error->getMessage();
+}
+dzn_checkout_e2e_assert($manualRefusal === 'manual_refund_already_complete', 'A fully consumed obligation (refunds plus chargebacks) must refuse another manual refund');
+
+// B. Chargeback before settlement: deferred -> accepted after settlement -> reversed by authoritative state.
+$finB = $newFinancialOffer('pre-settlement-chargeback');
+$offerB = $finB['offer'];
+$obligationBId = (int) $finB['obligation']['obligation_id'];
+$chargeB = 'ch_' . bin2hex(random_bytes(12));
+$linkObject($obligationBId, 'charge', $chargeB, 'pre-chargeback');
+$disputeB = 'dp_' . bin2hex(random_bytes(12));
+$disputeBObject = array(
+    'id' => $disputeB, 'object' => 'dispute', 'amount' => 6000, 'currency' => strtolower((string) $offerB['currency']),
+    'status' => 'needs_response', 'created' => time() - 10, 'charge' => $chargeB,
+);
+$disputeBPendingBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.created', 'created' => time() - 9, 'livemode' => false,
+    'data' => array('object' => $disputeBObject),
+));
+$intake->receive('stripe', $selector, $disputeBPendingBody, $headersFor($disputeBPendingBody));
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='chargeback_pending' AND state='open' AND obligation_id=%d", $obligationBId)) === 1, 'A pre-settlement pending dispute must be visible without counting money');
+$disputeBLostObject = array_merge($disputeBObject, array('status' => 'lost'));
+$disputeBLostBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => time() - 8, 'livemode' => false,
+    'data' => array('object' => $disputeBLostObject),
+));
+$intake->receive('stripe', $selector, $disputeBLostBody, $headersFor($disputeBLostBody));
+$eventBId = (int) $wpdb->get_var("SELECT id FROM {$p}payment_provider_events ORDER BY id DESC LIMIT 1");
+$deferredChargebackB = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='chargeback' ORDER BY id DESC LIMIT 1", $obligationBId));
+dzn_checkout_e2e_assert($deferredChargebackB !== null && (string) $deferredChargebackB->processing_state === 'deferred' && (string) $deferredChargebackB->reason_code === 'awaiting_settlement' && (int) $deferredChargebackB->amount_minor === 6000, 'An accepted chargeback before settlement must be retained as deferred evidence');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='chargeback_pending' AND state='resolved' AND obligation_id=%d", $obligationBId)) === 1, 'A lost dispute must resolve the pending-dispute exception even before settlement');
+$decisionB = $latestDecisionForEvent($eventBId);
+dzn_checkout_e2e_assert($decisionB !== null && (string) $decisionB->reason_code === 'evidence_deferred' && (string) $decisionB->r2_consequence_state === 'pending', 'A pre-settlement chargeback must leave an owed deferred decision');
+dzn_r1_fix_settle($offerB, 1, 'fin002-pre-chargeback-settle');
+$acceptedChargebackB = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $deferredChargebackB->id));
+dzn_checkout_e2e_assert($acceptedChargebackB !== null && (string) $acceptedChargebackB->processing_state === 'accepted', 'Settlement must re-evaluate the deferred chargeback into accepted evidence');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d AND kind='chargeback' AND state='review_required'", (int) $deferredChargebackB->id)) === 1, 'The reconciled chargeback must open exactly one routed review case');
+$balanceB = (new ManualRefundService())->refundBalance($obligationBId);
+dzn_checkout_e2e_assert((int) $balanceB['chargeback_minor'] === 6000 && (int) $balanceB['remaining_minor'] === 19000, 'An accepted chargeback must count toward the remaining refundable amount');
+$manualRefusalB = '';
+try {
+    (new ManualRefundService())->record(array(
+        'offer_uid' => (string) $offerB['offer_uid'], 'obligation_sequence' => 1, 'amount' => '200.00',
+        'evidence_reference' => 'FIN002-MANUAL-AFTER-CHARGEBACK', 'refunded_on' => gmdate('Y-m-d'),
+    ), dzn_checkout_e2e_key('fin002-manual-after-chargeback'));
+} catch (\InvalidArgumentException $error) {
+    $manualRefusalB = $error->getMessage();
+}
+dzn_checkout_e2e_assert($manualRefusalB === 'manual_refund_exceeds_remaining', 'A manual refund above the remaining balance after an accepted chargeback must fail closed');
+$disputeBWonBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => time() - 7, 'livemode' => false,
+    'data' => array('object' => array_merge($disputeBObject, array('status' => 'won'))),
+));
+$intake->receive('stripe', $selector, $disputeBWonBody, $headersFor($disputeBWonBody));
+$reversedB = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $deferredChargebackB->id));
+dzn_checkout_e2e_assert($reversedB !== null && (string) $reversedB->processing_state === 'reversed' && (string) $reversedB->reason_code === 'chargeback_reversed', 'A won dispute must reverse the accepted chargeback evidence');
+$balanceB = (new ManualRefundService())->refundBalance($obligationBId);
+dzn_checkout_e2e_assert((int) $balanceB['chargeback_minor'] === 0 && (int) $balanceB['remaining_minor'] === 25000, 'A reversed dispute must restore the remaining refundable amount');
+// A reversal that arrives before any accepted chargeback blocks a later out-of-order loss.
+$disputeB2 = 'dp_' . bin2hex(random_bytes(12));
+$disputeB2Base = array('id' => $disputeB2, 'object' => 'dispute', 'amount' => 3000, 'currency' => strtolower((string) $offerB['currency']), 'created' => time() - 6, 'charge' => $chargeB);
+$wonFirstBody = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => time() - 5, 'livemode' => false, 'data' => array('object' => array_merge($disputeB2Base, array('status' => 'won')))));
+$intake->receive('stripe', $selector, $wonFirstBody, $headersFor($wonFirstBody));
+$lostSecondBody = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => time() - 4, 'livemode' => false, 'data' => array('object' => array_merge($disputeB2Base, array('status' => 'lost')))));
+$intake->receive('stripe', $selector, $lostSecondBody, $headersFor($lostSecondBody));
+$blockedChargeback = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='chargeback' ORDER BY id DESC LIMIT 1", $obligationBId));
+dzn_checkout_e2e_assert($blockedChargeback !== null && (string) $blockedChargeback->processing_state === 'rejected' && (string) $blockedChargeback->reason_code === 'chargeback_reversed', 'An out-of-order accepted chargeback after a reversal marker must be preserved as rejected evidence');
+$balanceB = (new ManualRefundService())->refundBalance($obligationBId);
+dzn_checkout_e2e_assert((int) $balanceB['remaining_minor'] === 25000, 'A blocked out-of-order chargeback must not consume the refundable balance');
+
+// Pending/failed refund states are durable and visible; a later succeeded update creates the money fact once.
+$refundLifecycleB = 're_' . bin2hex(random_bytes(12));
+$refundLifecycleObject = array('id' => $refundLifecycleB, 'object' => 'refund', 'amount' => 1000, 'currency' => strtolower((string) $offerB['currency']), 'status' => 'pending', 'created' => time() - 12, 'charge' => $chargeB);
+$pendingBodyB = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 11, 'livemode' => false, 'data' => array('object' => $refundLifecycleObject)));
+$intake->receive('stripe', $selector, $pendingBodyB, $headersFor($pendingBodyB));
+$pendingEventB = (int) $wpdb->get_var("SELECT id FROM {$p}payment_provider_events ORDER BY id DESC LIMIT 1");
+$pendingDecisionB = $latestDecisionForEvent($pendingEventB);
+dzn_checkout_e2e_assert($pendingDecisionB !== null && (string) $pendingDecisionB->decision_state === 'observed' && (string) $pendingDecisionB->reason_code === 'refund_pending', 'A pending refund must be a durable observed lifecycle fact');
+$failedBodyB = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.updated', 'created' => time() - 10, 'livemode' => false, 'data' => array('object' => array_merge($refundLifecycleObject, array('status' => 'failed')))));
+$intake->receive('stripe', $selector, $failedBodyB, $headersFor($failedBodyB));
+$failedEventB = (int) $wpdb->get_var("SELECT id FROM {$p}payment_provider_events ORDER BY id DESC LIMIT 1");
+$failedDecisionB = $latestDecisionForEvent($failedEventB);
+dzn_checkout_e2e_assert($failedDecisionB !== null && (string) $failedDecisionB->decision_state === 'observed' && (string) $failedDecisionB->reason_code === 'refund_failed', 'A failed refund must be a durable observed lifecycle fact');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='refund_failed' AND state='open' AND obligation_id=%d", $obligationBId)) === 1, 'A failed refund must be visible as an open exception');
+$balanceB = (new ManualRefundService())->refundBalance($obligationBId);
+dzn_checkout_e2e_assert((int) $balanceB['refunded_minor'] === 0, 'Pending and failed refunds must not reduce the refundable balance');
+$succeededLifecycleBody = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.updated', 'created' => time() - 9, 'livemode' => false, 'data' => array('object' => array_merge($refundLifecycleObject, array('status' => 'succeeded')))));
+$intake->receive('stripe', $selector, $succeededLifecycleBody, $headersFor($succeededLifecycleBody));
+$lifecycleEvidenceB = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund' ORDER BY id DESC LIMIT 1", $obligationBId));
+dzn_checkout_e2e_assert($lifecycleEvidenceB !== null && (string) $lifecycleEvidenceB->processing_state === 'accepted' && (int) $lifecycleEvidenceB->amount_minor === 1000, 'A succeeded refund update must record the money fact once');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='refund_failed' AND state='resolved' AND obligation_id=%d", $obligationBId)) === 1, 'A later succeeded refund must resolve the superseded failed-refund exception');
+$balanceB = (new ManualRefundService())->refundBalance($obligationBId);
+dzn_checkout_e2e_assert((int) $balanceB['refunded_minor'] === 1000 && (int) $balanceB['remaining_minor'] === 24000, 'Only the succeeded refund must count toward the remaining refundable amount');
+
+// C. Delayed payment mapping: an unmapped verified refund is retained, never attached to an unrelated
+//    settled obligation, then reconciled deterministically when its object mapping and settlement exist.
+$finC = $newFinancialOffer('delayed-mapping');
+$offerC = $finC['offer'];
+$obligationCId = (int) $finC['obligation']['obligation_id'];
+$finD = $newFinancialOffer('unrelated-settled');
+$offerD = $finD['offer'];
+$obligationDId = (int) $finD['obligation']['obligation_id'];
+$chargeC = 'ch_' . bin2hex(random_bytes(12));
+$intentC = 'pi_' . bin2hex(random_bytes(12));
+$refundC = 're_' . bin2hex(random_bytes(12));
+$refundCObject = array(
+    'id' => $refundC, 'object' => 'refund', 'amount' => 7000, 'currency' => strtolower((string) $offerC['currency']),
+    'status' => 'succeeded', 'created' => time() - 20, 'charge' => $chargeC, 'payment_intent' => $intentC,
+);
+$refundCBody = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 19, 'livemode' => false, 'data' => array('object' => $refundCObject)));
+$intake->receive('stripe', $selector, $refundCBody, $headersFor($refundCBody));
+$eventCId = (int) $wpdb->get_var("SELECT id FROM {$p}payment_provider_events ORDER BY id DESC LIMIT 1");
+$unmatchedC = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE provider_key='stripe' AND evidence_kind='refund' AND offer_id IS NULL ORDER BY id DESC LIMIT 1"));
+dzn_checkout_e2e_assert($unmatchedC !== null && (string) $unmatchedC->processing_state === 'unmatched' && (string) $unmatchedC->reason_code === 'unmatched_payment_evidence', 'An unmapped verified refund must be retained as unmatched financial evidence');
+$unmatchedExceptionC = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_exceptions WHERE evidence_id=%d AND reason_code='unmatched_payment_evidence' ORDER BY id DESC LIMIT 1", (int) $unmatchedC->id));
+$unmatchedDetail = $unmatchedExceptionC ? json_decode((string) $unmatchedExceptionC->safe_detail, true) : null;
+dzn_checkout_e2e_assert(is_array($unmatchedDetail) && !empty($unmatchedDetail['deferred_financial_evidence']) && in_array(PaymentExecutionIdempotency::reference($chargeC), (array) ($unmatchedDetail['related_object_digests'] ?? array()), true), 'Unmatched financial evidence must retain digest-only related provider object references');
+$decisionC = $latestDecisionForEvent($eventCId);
+dzn_checkout_e2e_assert($decisionC !== null && (string) $decisionC->reason_code === 'evidence_deferred' && (string) $decisionC->r2_consequence_state === 'pending', 'An unmapped refund event must remain visibly deferred');
+dzn_r1_fix_settle($offerD, 1, 'fin002-unrelated-settle');
+$stillUnmatchedC = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $unmatchedC->id));
+dzn_checkout_e2e_assert($stillUnmatchedC !== null && (string) $stillUnmatchedC->processing_state === 'unmatched' && $stillUnmatchedC->obligation_id === null, 'A settlement of an unrelated obligation must never attach unmatched refund evidence');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d", (int) $unmatchedC->id)) === 0, 'Permanent mapping failure must remain an open unmatched exception without a false review case');
+$linkObject($obligationCId, 'intent', $intentC, 'delayed-intent');
+wp_set_current_user(1);
+dzn_r1_fix_settle($offerC, 1, 'fin002-delayed-settle');
+$reconciledC = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $unmatchedC->id));
+dzn_checkout_e2e_assert($reconciledC !== null && (string) $reconciledC->processing_state === 'accepted' && (int) $reconciledC->obligation_id === $obligationCId && (int) $reconciledC->offer_id === (int) $offerC['offer_id'], 'Delayed payment mapping plus settlement must deterministically attribute and accept the retained refund');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d AND kind='refund'", (int) $unmatchedC->id)) === 1, 'The reconciled delayed-mapping refund must open one routed review case');
+$resolvedUnmatchedC = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_exceptions WHERE id=%d", (int) $unmatchedExceptionC->id));
+dzn_checkout_e2e_assert($resolvedUnmatchedC !== null && (string) $resolvedUnmatchedC->state === 'resolved', 'The original unmatched exception must be resolved only after exact attribution');
+$reconciledDecisionC = $latestDecisionForEvent($eventCId);
+dzn_checkout_e2e_assert($reconciledDecisionC !== null && (string) $reconciledDecisionC->reason_code === 'evidence_reconciled' && (int) $reconciledDecisionC->obligation_id === $obligationCId, 'The unmapped refund event decision must converge after delayed reconciliation');
+dzn_checkout_e2e_assert((new ManualRefundService())->refundBalance($obligationCId)['remaining_minor'] === 18000, 'The delayed-mapping refund must consume its exact amount from the settled obligation');
+dzn_checkout_e2e_assert((new ManualRefundService())->refundBalance($obligationDId)['remaining_minor'] === 25000, 'The unrelated settled obligation must remain untouched');
+
+// E. Worker interruption/retry: if settlement reconciliation does not run, redelivery completes the
+//    deferred evidence and consequence exactly once.
+$finE = $newFinancialOffer('worker-retry');
+$offerE = $finE['offer'];
+$obligationEId = (int) $finE['obligation']['obligation_id'];
+$chargeE = 'ch_' . bin2hex(random_bytes(12));
+$linkObject($obligationEId, 'charge', $chargeE, 'worker-retry');
+$refundE = 're_' . bin2hex(random_bytes(12));
+$refundEObject = array('id' => $refundE, 'object' => 'refund', 'amount' => 4000, 'currency' => strtolower((string) $offerE['currency']), 'status' => 'succeeded', 'created' => time() - 18, 'charge' => $chargeE);
+$refundEBody = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 17, 'livemode' => false, 'data' => array('object' => $refundEObject)));
+$intake->receive('stripe', $selector, $refundEBody, $headersFor($refundEBody));
+$deferredE = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund' ORDER BY id DESC LIMIT 1", $obligationEId));
+dzn_checkout_e2e_assert($deferredE !== null && (string) $deferredE->processing_state === 'deferred', 'The retry scenario requires deferred refund evidence');
+remove_action(DeferredFinancialReconciliationHook::HOOK, array(DeferredFinancialReconciliationHook::class, 'handle'), 10);
+dzn_r1_fix_settle($offerE, 1, 'fin002-worker-retry-settle');
+add_action(DeferredFinancialReconciliationHook::HOOK, array(DeferredFinancialReconciliationHook::class, 'handle'), 10, 1);
+$interruptedE = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $deferredE->id));
+dzn_checkout_e2e_assert($interruptedE !== null && (string) $interruptedE->processing_state === 'deferred', 'A skipped reconciliation hook must leave the retained evidence visible as deferred after settlement');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d", (int) $deferredE->id)) === 0, 'An interrupted reconciliation must not fabricate a review case');
+$intake->receive('stripe', $selector, $refundEBody, $headersFor($refundEBody));
+$recoveredE = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $deferredE->id));
+dzn_checkout_e2e_assert($recoveredE !== null && (string) $recoveredE->processing_state === 'accepted', 'Re-delivering the retained refund event after settlement must recover the interrupted reconciliation');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d", (int) $deferredE->id)) === 1, 'Retry recovery must open the review case exactly once');
+$balanceE = (new ManualRefundService())->refundBalance($obligationEId);
+dzn_checkout_e2e_assert((int) $balanceE['refunded_minor'] === 4000 && (int) $balanceE['remaining_minor'] === 21000, 'Retry recovery must count the refund exactly once');
 
 // An identical duplicate verified webhook must converge on the existing event and settlement.
 $eventsBeforeReplay = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_events");

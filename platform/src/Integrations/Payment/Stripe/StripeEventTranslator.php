@@ -80,10 +80,11 @@ final class StripeEventTranslator implements ProviderEventTranslator {
         if($rawType==='checkout.session.completed'&&(string)($object['status']??'')!=='complete')return array();
         $metadata=isset($object['metadata'])&&is_array($object['metadata'])?$object['metadata']:array();
         $eventType=$this->checkoutSessionEventType($rawType,$object);
-        // A refund that has not succeeded is not money returned. It is kept as a controlled,
-        // refused fact until `refund.updated` reports success, so a pending or failed refund can
-        // never reduce the refundable balance or open a review case.
-        if($this->isRefund($rawType)&&!$this->refundSucceeded($rawType,$object))$eventType='unrecognised_provider_event';
+        // Refund and dispute lifecycle states are provider-authoritative facts. Pending and failed
+        // refunds and pending or reversed disputes are recorded as durable non-money events; only a
+        // succeeded refund or a lost (accepted) dispute can create financial evidence.
+        if($this->isRefund($rawType))$eventType=$this->refundLifecycleEventType($rawType,$object);
+        if($this->isDispute($rawType))$eventType=$this->disputeLifecycleEventType($object);
         return array(new ProviderEventEnvelope(
             $context->providerKey(),$eventReference,$eventType,$rawType,
             PaymentExecutionIdempotency::payloadDigest($rawBody),$this->occurredAt($decoded,$rawType,$object),
@@ -173,17 +174,36 @@ final class StripeEventTranslator implements ProviderEventTranslator {
     private function isRefund(string $rawType):bool{
         return $rawType==='charge.refunded'||str_starts_with($rawType,'refund.');
     }
-    private function refundSucceeded(string $rawType,array $object):bool{
+    private function isDispute(string $rawType):bool{
+        return str_starts_with($rawType,'charge.dispute.');
+    }
+    /** Authoritative refund lifecycle: only a succeeded refund is money returned. */
+    private function refundLifecycleEventType(string $rawType,array $object):string{
         if($rawType==='charge.refunded'){
             // Without a refund object there is no `re_...` identity to dedupe against refund.created;
             // recording the charge's cumulative amount here would double count that refund later.
             $refund=$this->refundObject($object);
-            if($refund===null)return false;
+            if($refund===null)return 'unrecognised_provider_event';
         }else{
             $refund=$object;
         }
-        $status=$refund['status']??null;
-        return !is_string($status)||$status===''||$status==='succeeded';
+        $status=is_string($refund['status']??null)?strtolower(trim((string)$refund['status'])):'';
+        return match($status){
+            '','succeeded'=>'refund_recorded',
+            'pending','requires_action','processing'=>'refund_pending',
+            'failed','canceled','cancelled'=>'refund_failed',
+            default=>'unrecognised_provider_event',
+        };
+    }
+    /** Authoritative dispute lifecycle: only `lost` is an accepted chargeback; `won` reverses it. */
+    private function disputeLifecycleEventType(array $object):string{
+        $status=is_string($object['status']??null)?strtolower(trim((string)$object['status'])):'';
+        return match($status){
+            'lost'=>'chargeback_recorded',
+            'won','warning_closed'=>'chargeback_reversed',
+            'needs_response','under_review','warning_needs_response','warning_under_review'=>'chargeback_pending',
+            default=>'unrecognised_provider_event',
+        };
     }
     /**
      * The PaymentIntent and Charge a verified event also names. They are candidates for an

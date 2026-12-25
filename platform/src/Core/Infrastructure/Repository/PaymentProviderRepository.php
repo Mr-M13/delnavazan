@@ -82,6 +82,28 @@ final class PaymentProviderRepository {
         global $wpdb;
         return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}payment_provider_objects WHERE canonical_kind=%s AND canonical_id=%d ORDER BY id ASC",$canonicalKind,$canonicalId))?:array();
     }
+    public function activeObjectsForCanonical(string $canonicalKind,int $canonicalId):array{
+        global $wpdb;
+        return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}payment_provider_objects WHERE canonical_kind=%s AND canonical_id=%d AND state='linked' AND active_slot=1 ORDER BY id ASC",$canonicalKind,$canonicalId))?:array();
+    }
+    /** Every active mapping across accounts for the given provider-object digest set. */
+    public function activeObjectsByReferenceDigests(array $digests):array{
+        global $wpdb;
+        $digests=array_values(array_unique(array_filter($digests,static fn($value):bool=>is_string($value)&&preg_match('/^[0-9a-f]{64}$/D',$value)===1)));
+        if($digests===array())return array();
+        $placeholders=implode(',',array_fill(0,count($digests),'%s'));
+        return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}payment_provider_objects WHERE object_reference_digest IN ({$placeholders}) AND state='linked' AND active_slot=1 ORDER BY id ASC",...$digests))?:array();
+    }
+    /** Provider events whose deferred financial decision still owes reconciliation for one evidence row. */
+    public function pendingDecisionEventIdsForEvidence(int $evidenceId):array{
+        global $wpdb;
+        return array_map('intval',(array)$wpdb->get_col($wpdb->prepare("SELECT DISTINCT provider_event_id FROM {$this->p}payment_provider_event_decisions WHERE commercial_evidence_id=%d AND decision_state='translated' AND reason_code='evidence_deferred' AND r2_consequence_state='pending' ORDER BY provider_event_id ASC",$evidenceId)));
+    }
+    /** Retained financial evidence rows that still own a pending deferred decision. */
+    public function pendingFinancialEvidenceIds():array{
+        global $wpdb;
+        return array_map('intval',(array)$wpdb->get_col("SELECT DISTINCT commercial_evidence_id FROM {$this->p}payment_provider_event_decisions WHERE commercial_evidence_id IS NOT NULL AND reason_code='evidence_deferred' AND r2_consequence_state='pending' ORDER BY commercial_evidence_id ASC"));
+    }
     public function allObjects():array{
         global $wpdb;
         return $wpdb->get_results("SELECT * FROM {$this->p}payment_provider_objects ORDER BY id ASC")?:array();

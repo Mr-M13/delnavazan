@@ -91,19 +91,20 @@ $contains($refundPolicy, array(
     "OVER_REFUND_REASON = 'refund_exceeds_settlement'", "'countable_minor'", "'over_refund_minor'", "'remaining_minor'",
 ), 'The refund rule must name the over-refund and return an explicit, non-floored balance');
 $contains($commercialPayment, array(
-    'RefundEvidencePolicy::assess', 'acceptedRefundTotalForObligation', 'RefundEvidencePolicy::OVER_REFUND_REASON',
+    'RefundEvidencePolicy::assess', 'acceptedRefundTotalForObligation', 'acceptedChargebackTotalForObligation', 'RefundEvidencePolicy::OVER_REFUND_REASON',
     "'processing_state'=>'rejected'",
-), 'Provider refund ingestion must cap a refund at the settled amount and preserve an over-refund as rejected evidence');
+), 'Provider refund ingestion must cap a refund at the settled amount, count accepted chargebacks and preserve an over-refund as rejected evidence');
 $contains($commercialPaymentRepository, array(
-    'acceptedRefundTotalForObligation', "evidence_kind='refund'", "processing_state='accepted'",
-), 'The accepted refund total must count only accepted refund evidence');
+    'acceptedRefundTotalForObligation', 'acceptedChargebackTotalForObligation', "evidence_kind='refund'", "evidence_kind='chargeback'", "processing_state='accepted'",
+), 'Accepted refund and chargeback totals must count only their accepted evidence');
 $contains($commercialRule, array("'refund_exceeds_settlement'"), 'An over-refund must use the controlled commercial exception vocabulary');
 $contains($refund, array(
     'refundBalance(', 'over_refund_minor', 'recordOverRefundException', "'manual_refund_over_refund_detected'",
     'RefundEvidencePolicy::OVER_REFUND_REASON',
 ), 'A manual refund must refuse an over-refund explicitly and route it to a commercial exception');
-$assert(str_contains($refund, "'over_refund_minor' => max(0, \$refunded - \$settled)"), 'The over-refund balance must count accepted evidence only, never a concurrent reservation');
+$assert(str_contains($refund, "'over_refund_minor' => max(0, \$consumed - \$settled)"), 'The over-refund balance must count accepted refunds and chargebacks only, never a concurrent reservation');
 $assert(str_contains($refund, "'remaining_minor' => max(0, \$available)"), 'The remaining balance must still subtract outstanding reservations');
+$contains($refund, array('chargebackMinor(', 'consumedMinor('), 'The refundable balance must include accepted chargebacks in consumed exposure');
 $contains($refundAssessment, array(
     'refundBalance(', 'over_refund_minor', "'over_refund_detected'",
 ), 'The Stripe refund assessment must report an over-refund instead of a silent zero balance');
@@ -222,13 +223,27 @@ foreach (array($createdFact, $updatedFact) as $duplicate) $uniqueRefunds[$duplic
 $assert(count($uniqueRefunds) === 1, 'Duplicate charge.refunded/refund.created/refund.updated deliveries must count as one refund');
 $assert($chargeEvent->amountMinor() === 4000, 'A duplicate refund delivery must not add a second refund amount');
 
-$pending = array_merge($succeeded, array('status' => 'processing'));
+$pending = array_merge($succeeded, array('status' => 'pending'));
 $pendingEvent = $translate($refundBody('refund.created', 'evt_refund_pending', $pending));
-$assert($pendingEvent->eventType() === 'unrecognised_provider_event', 'A refund that has not succeeded is not money returned');
+$assert($pendingEvent->eventType() === 'refund_pending', 'A pending refund must be recorded as a durable non-money lifecycle fact');
 $assert($pendingEvent->evidenceReference() === 're_test_cap', 'A pending refund keeps its own identity until the status update');
+$failed = array_merge($succeeded, array('status' => 'failed'));
+$failedEvent = $translate($refundBody('refund.updated', 'evt_refund_failed', $failed));
+$assert($failedEvent->eventType() === 'refund_failed', 'A failed refund must be recorded as a durable failed lifecycle fact');
+$assert($failedEvent->amountMinor() === 4000 && $failedEvent->currency() === 'AUD', 'A failed refund keeps its provider amount and currency');
 $succeededUpdate = $translate($refundBody('refund.updated', 'evt_refund_succeeded', array_merge($pending, array('status' => 'succeeded'))));
 $assert($succeededUpdate->eventType() === 'refund_recorded', 'refund.updated must record the money once it succeeds');
 $assert($refundFact($succeededUpdate)['fact'] === $chargeFact['fact'], 'A status-only refund.updated must not change the refund amount identity');
+
+$disputeBase = array('id' => 'dp_test_cap', 'object' => 'dispute', 'amount' => 4000, 'currency' => 'aud', 'created' => 1700000000, 'charge' => 'ch_test_refund_cap');
+$disputeBodyFor = static fn(string $eventId, array $dispute): string => (string) json_encode(array('id' => $eventId, 'type' => 'charge.dispute.updated', 'livemode' => false, 'data' => array('object' => $dispute)), JSON_UNESCAPED_SLASHES);
+$pendingDispute = $translate($disputeBodyFor('evt_dispute_pending', array_merge($disputeBase, array('status' => 'needs_response'))));
+$assert($pendingDispute->eventType() === 'chargeback_pending', 'A pending dispute must not be counted as an accepted chargeback');
+$acceptedDispute = $translate($disputeBodyFor('evt_dispute_lost', array_merge($disputeBase, array('status' => 'lost'))));
+$assert($acceptedDispute->eventType() === 'chargeback_recorded', 'A lost dispute is an accepted chargeback');
+$assert($acceptedDispute->evidenceReference() === 'dp_test_cap' && $acceptedDispute->amountMinor() === 4000, 'A dispute keeps its provider identity and amount');
+$reversedDispute = $translate($disputeBodyFor('evt_dispute_won', array_merge($disputeBase, array('status' => 'won'))));
+$assert($reversedDispute->eventType() === 'chargeback_reversed', 'A won dispute is a reversed dispute, not an accepted chargeback');
 
 $exactRefund = $policyClass::assess(10000, 0, 10000);
 $assert($exactRefund['accepted'] === true && $exactRefund['countable_minor'] === 10000 && $exactRefund['remaining_minor'] === 0, 'An exact refund must pass and exhaust the balance');
@@ -241,5 +256,15 @@ $afterExhaustion = $policyClass::assess(10000, (int) $exactRefund['countable_min
 $assert($afterExhaustion['accepted'] === false && $afterExhaustion['refunded_minor'] === 10000, 'A second refund after exhaustion must not be subtracted twice');
 $legacyOver = $policyClass::assess(10000, 12000, 0);
 $assert($legacyOver['over_refund_minor'] === 2000 && $legacyOver['remaining_minor'] === 0, 'An existing over-refund must be reported, never floored away');
+$chargebackAccepted = $policyClass::assess(10000, 0, 3000, 0, 'AUD', 'AUD', 'chargeback');
+$assert($chargebackAccepted['accepted'] === true && $chargebackAccepted['chargeback_minor'] === 3000 && $chargebackAccepted['remaining_minor'] === 7000, 'An accepted chargeback must consume the refundable balance');
+$setOff = $policyClass::assess(10000, 4000, 2000, 3000, 'AUD', 'AUD', 'refund');
+$assert($setOff['accepted'] === true && $setOff['consumed_minor'] === 9000 && $setOff['remaining_minor'] === 1000, 'Completed refunds and accepted chargebacks must both count toward remaining refundable amount');
+$postChargebackRefund = $policyClass::assess(10000, 0, 3000, 8000, 'AUD', 'AUD', 'refund');
+$assert($postChargebackRefund['accepted'] === false && $postChargebackRefund['reason_code'] === 'refund_exceeds_settlement' && $postChargebackRefund['countable_minor'] === 0 && $postChargebackRefund['remaining_minor'] === 2000, 'A refund after an accepted chargeback must not over-refund the captured amount');
+$overChargeback = $policyClass::assess(10000, 0, 0, 12000, 'AUD', 'AUD', 'chargeback');
+$assert($overChargeback['accepted'] === false && $overChargeback['reason_code'] === 'chargeback_exceeds_settlement', 'An over-exposure chargeback must carry its own controlled reason');
+$currencyMismatch = $policyClass::assess(10000, 0, 1000, 0, 'AUD', 'USD', 'refund');
+$assert($currencyMismatch['accepted'] === false && $currencyMismatch['reason_code'] === 'currency_mismatch' && $currencyMismatch['countable_minor'] === 0 && $currencyMismatch['remaining_minor'] === 10000, 'A mismatched refund currency must be refused without conversion or balance change');
 
 echo "finance-refund-batch-contract: OK\n";

@@ -135,29 +135,38 @@ final class ManualRefundService {
      * over-refund counts accepted evidence only; a concurrent outstanding reservation is a balance
      * constraint, not evidence that money was already returned.
      *
-     * @return array{settled_minor:int,refunded_minor:int,reserved_minor:int,remaining_minor:int,over_refund_minor:int}
+     * Completed refunds and accepted chargebacks both consume the refundable balance. Pending,
+     * failed, deferred, rejected and reversed refund/dispute facts are excluded because they are
+     * not accepted money-out evidence. A concurrent reservation is a balance constraint, not money
+     * already returned.
+     *
+     * @return array{settled_minor:int,refunded_minor:int,chargeback_minor:int,consumed_minor:int,reserved_minor:int,remaining_minor:int,over_refund_minor:int}
      */
     public function refundBalance(int $obligationId): array {
         $settlement = $this->payments->settlementForObligation($obligationId);
         $settled = $settlement ? max(0, (int) $settlement->amount_minor) : 0;
         $refunded = $this->refundedMinor($obligationId);
+        $chargebacks = $this->chargebackMinor($obligationId);
+        $consumed = $refunded + $chargebacks;
         $reserved = $this->reservations->sumReserved($obligationId);
-        $available = $settled - $refunded - $reserved;
+        $available = $settled - $consumed - $reserved;
         return array(
             'settled_minor' => $settled,
             'refunded_minor' => $refunded,
+            'chargeback_minor' => $chargebacks,
+            'consumed_minor' => $consumed,
             'reserved_minor' => $reserved,
             'remaining_minor' => max(0, $available),
-            'over_refund_minor' => max(0, $refunded - $settled),
+            'over_refund_minor' => max(0, $consumed - $settled),
         );
     }
 
-    /** Refundable balance including accepted refunds and outstanding reservations. */
+    /** Refundable balance including accepted refunds, accepted chargebacks and outstanding reservations. */
     public function remainingMinor(int $obligationId): int {
         return $this->refundBalance($obligationId)['remaining_minor'];
     }
 
-    /** Accepted refund evidence beyond the settled amount, never floored away. */
+    /** Accepted refund and chargeback exposure beyond the settled amount, never floored away. */
     public function overRefundMinor(int $obligationId): int {
         return $this->refundBalance($obligationId)['over_refund_minor'];
     }
@@ -189,6 +198,21 @@ final class ManualRefundService {
             "SELECT COALESCE(SUM(amount_minor),0) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund' AND processing_state='accepted'",
             $obligationId
         ));
+    }
+
+    /** Sum of accepted chargeback evidence for one obligation. */
+    public function chargebackMinor(int $obligationId): int {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        return (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT COALESCE(SUM(amount_minor),0) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='chargeback' AND processing_state='accepted'",
+            $obligationId
+        ));
+    }
+
+    /** Completed refunds plus accepted chargebacks: the consumed refundable exposure. */
+    public function consumedMinor(int $obligationId): int {
+        return $this->refundedMinor($obligationId) + $this->chargebackMinor($obligationId);
     }
 
     /** @return list<object> */
@@ -330,7 +354,7 @@ final class ManualRefundService {
             // CommercialPaymentService or RefundReviewService (both commit their own transactions).
             $this->authority->lockAccountRoot((int) $purchase->beneficiary_student_id, $actor);
             $settledMinor = (int) $settlement->amount_minor;
-            $remaining = max(0, $settledMinor - $this->refundedMinor((int) $obligation->id) - $this->reservations->sumReserved((int) $obligation->id));
+            $remaining = max(0, $settledMinor - $this->consumedMinor((int) $obligation->id) - $this->reservations->sumReserved((int) $obligation->id));
             $amount = $this->requestedAmount($input, $currency, $remaining);
             if ($amount < 1) throw new \InvalidArgumentException('manual_refund_amount_required');
             if ($amount > $remaining) throw new \InvalidArgumentException('manual_refund_exceeds_remaining');

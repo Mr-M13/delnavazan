@@ -111,7 +111,7 @@ foreach(array(
     "OUTCOME_STATES=array('accepted_by_provider','declined','requires_action','unavailable','invalid_request','not_attempted')",
     "RETRYABLE_OUTCOMES=array('unavailable','not_attempted')",
     "COMMAND_CONFLICT_REASON='duplicate_command_key_materially_different_payload'",
-    "EVENT_TYPES=array(", "DECISION_STATES=array('translated','ignored','refused','conflicted')",
+    "EVENT_TYPES=array(", "DECISION_STATES=array('translated','observed','ignored','refused','conflicted')",
     "SECRET_CLASSES=array('webhook_signing_secret','api_key')","CIPHER='sodium_secretbox_v1'",
     "PROVISIONABLE_PROVIDERS=array()","SECRET_AUDIT_TYPES=array('stored','rotated','retired','revoked','write_refused','decrypt_failed','validated')",
     "VERIFICATION_STATES=array('verified','refused')","R2_CONSEQUENCE_STATES=array('not_applicable','pending','applied','refused')",
@@ -230,12 +230,16 @@ if(!str_contains($verifier,'hash_equals'))throw new RuntimeException('The signat
 if(str_contains($verifier,'foreach')&&str_contains($verifier,'activeSecret(')&&substr_count($verifier,'activeSecret(')>1)throw new RuntimeException('Exactly one secret may ever be tried');
 if(!str_contains($verifier,'SIGNATURE_TOLERANCE_SECONDS')||!str_contains($verifier,'TIMESTAMP_TOLERANCE_CLAMP_SECONDS'))throw new RuntimeException('The signature tolerance must be bounded and clamped');
 if(!str_contains($verifier,"'webhook_secret_unconfigured'"))throw new RuntimeException('A missing signing secret must fail closed');
-foreach(array('payment_succeeded','payment_failed','payment_requires_action','refund_recorded','chargeback_recorded','mandate_recorded','provider_recurring_semantics_unresolved','unrecognised_provider_event') as $type)
+foreach(array('payment_succeeded','payment_failed','payment_requires_action','refund_recorded','refund_pending','refund_failed','chargeback_recorded','chargeback_pending','chargeback_reversed','mandate_recorded','provider_recurring_semantics_unresolved','unrecognised_provider_event') as $type)
     if(!str_contains($translator,$type))throw new RuntimeException('The translation mapping is incomplete: '.$type);
+foreach(array('refund_pending','refund_failed','chargeback_pending','chargeback_reversed','evidence_deferred','evidence_reconciled','evidence_rejected') as $reason)
+    if(!str_contains($rule,$reason))throw new RuntimeException('The out-of-order financial lifecycle vocabulary is incomplete: '.$reason);
 if(!str_contains($translator,'charge.dispute.created')||!str_contains($translator,'charge.dispute.updated')||!str_contains($translator,'charge.dispute.closed'))throw new RuntimeException('Stripe dispute events must translate into the controlled chargeback fact');
 if(!str_contains($translator,'evidenceReference')||!str_contains($translator,'relatedObjectReferences'))throw new RuntimeException('A refund/dispute evidence reference and its related PaymentIntent/Charge must survive translation');
 if(!str_contains($objectService,'linkVerifiedEvent')||!str_contains($intake,'linkVerifiedObjects'))throw new RuntimeException('A verified event must be the production writer of PaymentIntent/Charge mappings');
-if(!str_contains($intake,'$envelope->evidenceReference()')||!str_contains($intake,"'chargeback_recorded'=>'chargeback'"))throw new RuntimeException('Refund identity and chargeback evidence must reach R1');
+if(!str_contains($intake,'$envelope->evidenceReference()')||!str_contains($intake,"'chargeback_recorded','chargeback_pending','chargeback_reversed'=>'chargeback'"))throw new RuntimeException('Refund identity and chargeback evidence must reach R1');
+foreach(array('reconcileDeferredFinancialEvidence','evidence_deferred','financial_evidence_deferred','related_object_digests') as $needle)
+    if(!str_contains($intake,$needle))throw new RuntimeException('Retained out-of-order financial evidence reconciliation is incomplete: '.$needle);
 if(!str_contains($refundReview,'bool $system=false')||!str_contains($refundReview,'PaymentExecutionWorkerContext')||!str_contains($recurringRule,"'chargeback'"))throw new RuntimeException('A provider chargeback must produce a system-routed review case');
 if(!str_contains($commercialRule,"'chargeback'")||!str_contains($commercialRule,'chargeback_evidence_received'))throw new RuntimeException('Chargeback evidence and its exception must be controlled R1 vocabulary');
 if(!str_contains($translator,"'provider_evidence'")&&!str_contains($intake,"'provider_evidence'"))throw new RuntimeException('Evidence must be submitted on the provider_evidence channel');

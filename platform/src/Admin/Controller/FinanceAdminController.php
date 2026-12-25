@@ -1373,8 +1373,9 @@ final class FinanceAdminController {
             foreach ($settlements as $row) {
                 $settledMinor = (int) $row->amount_minor;
                 $refundedMinor = (int) ($row->refunded_minor ?? 0);
+                $chargebackMinor = (int) ($row->chargeback_minor ?? 0);
                 $reservedMinor = (int) ($row->reserved_minor ?? 0);
-                $remaining = (int) ($row->remaining_minor ?? max(0, $settledMinor - $refundedMinor - $reservedMinor));
+                $remaining = (int) ($row->remaining_minor ?? max(0, $settledMinor - $refundedMinor - $chargebackMinor - $reservedMinor));
                 $action = $remaining > 0 ? 'Available' : 'Fully refunded';
                 if ($canManage && $remaining > 0) {
                     $action = '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-manual-pay">'
@@ -1393,7 +1394,7 @@ final class FinanceAdminController {
                     . '<td>' . esc_html((string) ($row->term_reference ?: '—')) . '</td>'
                     . '<td>' . esc_html((string) ($row->enrolment_reference ?: '—')) . '</td>'
                     . '<td>' . esc_html(PricingMoney::format($settledMinor, (string) $row->currency)) . '</td>'
-                    . '<td>' . esc_html(PricingMoney::format($refundedMinor, (string) $row->currency)) . '</td>'
+                    . '<td>' . esc_html(PricingMoney::format($refundedMinor, (string) $row->currency)) . ($chargebackMinor > 0 ? '<br><small>Chargeback ' . esc_html(PricingMoney::format($chargebackMinor, (string) $row->currency)) . '</small>' : '') . '</td>'
                     . '<td><strong>' . esc_html(PricingMoney::format($remaining, (string) $row->currency)) . '</strong></td>'
                     . '<td>' . $action . '</td></tr>';
             }

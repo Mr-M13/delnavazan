@@ -1,0 +1,188 @@
+# DZN-ORP-001 — 2026-12-26 Financial Policy Direction, Q-Mapping and ORP-FIN-002/003 Remediation Record
+
+**Status:** records the Academy Administrator's 2026-12-26 financial policy direction and the
+controlled technical remediation implemented for `ORP-FIN-002` and `ORP-FIN-003` on branch
+`fix/orp-fin-002-003-financial-remediation-20261226` (baseline `origin/main` `799d78d1`). This record
+does **not** close, waive or downgrade any finding. All findings remain **OPEN/unwaived** pending
+exact-head CI, independent review (GPT-6.2 Sol if access is restored, otherwise the authorised
+temporary DeepSeek independent-session reviewer), merge, canonical deployment (if required) and
+formal/cross-model verification. Freeze remains ACTIVE; no production mutation, secret read,
+direct production shell or branch-protection bypass was performed.
+
+## 1. Administrator direction (2026-12-26)
+
+1. **General financial event integrity:** every verified financial provider event must be durably
+   recorded and traceable; no verified payment, refund or chargeback may be discarded solely for
+   arriving out of sequence. Processing is idempotent, ambiguous outcomes remain visible for
+   reconciliation/administrator resolution, no duplicate reimbursement is allowed, and the audit
+   trail must be complete.
+2. **Payments after booking closure:** record the payment accurately, never reactivate the booking or
+   create an unintended enrolment, and create a visible financial exception requiring resolution.
+   Refund, credit or alternative enrolment requires an authorised decision consistent with policy;
+   no automatic refunds or credits.
+3. **`ORP-FIN-002` remediation approved as priority:** retain verified refund/chargeback evidence
+   before mapping/settlement, deterministically re-evaluate when the relationship is available,
+   retain a visible unresolved exception when automatic reconciliation is unsafe or unsuccessful,
+   extend the existing event/reconciliation architecture (no duplicate subsystem), with tests for
+   refund before settlement, chargeback before settlement, delayed payment mapping, duplicate and
+   reordered events, concurrent settlement/refund, worker interruption/retry, permanent mapping
+   failure, audit evidence preservation and duplicate-consequence prevention.
+4. **`ORP-FIN-003` direction approved:** accepted chargebacks and completed refunds both count toward
+   the remaining refundable amount; prevent duplicate reimbursement; distinguish pending disputes,
+   accepted chargebacks, reversed disputes, partial refunds and failed refunds by authoritative
+   state; validate refund currency against the settled obligation with no silent conversion or
+   assumed exchange rate; escalate inconsistent or ambiguous records; verify calculations against
+   the existing ledger and Stripe lifecycle before implementation.
+5. **Parallel operational verification requested:** prepare/execute authorised operator provisioning
+   for both Meet attendance actors (`ORP-CLS-001`) and subsequent verification; authorised read-only
+   production `093` drift diagnostic (`ORP-DATA-001`); host/Raspberry Pi/service inventory evidence
+   (`ORP-INFRA-002/003`); establish a production-representative isolated test environment and prepare
+   an authorised isolated backup-restoration rehearsal. No production mutation is authorised for
+   this session.
+6. **Independent review:** check whether GPT-6.2 reviewer access has returned; if available restore
+   it as primary reviewer and begin risk-based consolidated cross-model review prioritising
+   financial integrity, security, recording consent, transactional notification administration and
+   deployment recovery, reusing existing evidence. If unavailable, the documented temporary DeepSeek
+   independent-session substitution remains in force and is never presented as GPT-6.2 approval.
+
+## 2. Q-1 / Q-2 / Q-7 / Q-8 mapping (against exact recorded questions)
+
+The exact questions remain in `04-BUSINESS-RULES.md` §8. The direction above answers them only to
+the extent stated; residual items below are **escalated, not assumed approved**.
+
+| Question (exact wording retained in `04-BUSINESS-RULES.md`) | Disposition under 2026-12-26 direction | Residual ambiguity / escalation |
+|---|---|---|
+| **Q-1** — "Exact policy for a payment that arrives after booking/intro closure (auto-refund, credit, manual review, waiver) in each scenario." | **Policy direction received, not the full per-scenario matrix.** Payments after closure must be recorded accurately, never reactivate the booking or create entitlement, and produce a visible financial exception. Refund/credit/alternative enrolment requires an authorised decision consistent with policy; automatic refund/credit is prohibited. This aligns with deployed `ORP-FIN-001` containment (`payment_after_booking_closure` / `booking_closed_after_payment` exceptions). | Exact authorised role/workflow for each disposition (refund vs credit vs waiver vs alternative enrolment), customer-communication expectations, approval/SLA and treatment per closure scenario (cancel/no-show/expiry/rebook) remain unconfirmed; no automatic disposition is implemented. |
+| **Q-2** — "Refund rules for partial payments, instalments, discounts and fees; rounding/currency rules per region." | **Partially answered.** Completed/partial refunds count once; pending and failed refunds are distinguished and excluded until succeeded; refund currency must exactly equal the settled obligation currency; mismatched currency is rejected and preserved with a visible exception (no conversion/assumed rate); inconsistent/over-exposure records are escalated. Partial refunds are accepted up to remaining exposure and accumulate once per provider refund reference. | Fee treatment (Stripe fees/refunds of fees), multi-currency/regional rounding rules, interaction with instalments/discounts/future credit allocation, and whether any post-closure alternative enrolment credit is allowed remain open; technical implementation does not convert currency or auto-credit. |
+| **Q-7** — "Whether accepted chargebacks reduce the refundable captured balance or are handled as a separate manual finance decision (and how chargeback + refund totals reconcile)." | **Answered for technical balance set-off.** Accepted chargebacks and completed refunds both reduce remaining refundable exposure; pending disputes are not counted; reversed disputes restore the balance via evidence state `reversed`; rejected/failed/deferred facts never count; manual refunds, refund assessment and operator remaining-balance reads use the combined exposure; over-exposure facts are preserved/rejected with a visible exception. | Finance/accounting treatment of disputes/reversals beyond the captured obligation ledger (fee treatment, customer-account credits, any policy-specific manual disposition) remains an operational/finance decision; no automatic money movement or customer credit is implemented. |
+| **Q-8** — "Whether verified pre-settlement refund/chargeback evidence is re-evaluated/applied automatically after later settlement or held as an open finance exception for manual resolution (without choosing Q-1/Q-2)." | **Answered for exact, safe automatic re-evaluation.** Verified refund/chargeback facts are retained as `deferred` evidence before settlement or `unmatched` evidence before mapping; when the exact relationship and settlement are available they are deterministically re-evaluated into accepted/rejected evidence and exactly one routed review case (no automatic refund/credit money movement). When attribution/mapping/settlement is ambiguous, absent, inconsistent or automatic reconciliation fails, the fact remains preserved with a visible unresolved exception and pending/refused decision state for retry/operator review. | Operator UI/procedure for permanently ambiguous/unmapped facts, manual repair path for unmatched financial evidence if mapping never resolves, and review SLA remain operational decisions; current implementation never guesses an attribution. Intro-obligation pre-payment refund remains a recorded rejected/exception fact rather than auto-applied (residual noted for reviewer/Administrator direction). |
+
+## 3. ORP-FIN-002 implementation (existing event/reconciliation architecture)
+
+No schema migration was added; existing payment-event, commercial-evidence, exception, command and
+refund-review tables are extended through controlled vocabulary and deterministic lifecycle
+reconciliation.
+
+- **Provider lifecycle translation (`StripeEventTranslator`)**: refund statuses map to
+  `refund_recorded` (succeeded/legacy), `refund_pending` (pending/requires_action/processing) or
+  `refund_failed` (failed/canceled); dispute statuses map to `chargeback_pending`
+  (needs_response/under_review/warning states), `chargeback_recorded` (`lost`, accepted) or
+  `chargeback_reversed` (`won`/`warning_closed`). Per-refund `re_…` and per-dispute `dp_…`
+  evidence identity is preserved.
+- **Durable lifecycle decisions**: `PaymentExecutionRule` adds the new event types, decision state
+  `observed` (non-prunable), reasons `evidence_deferred`, `evidence_reconciled`, `evidence_rejected`
+  and lifecycle reasons, and R2 reasons `financial_evidence_deferred` / `financial_evidence_rejected`.
+  Pending/failed refunds, pending disputes and reversed disputes produce durable `observed` decisions
+  (and visible exceptions for failed refunds/pending disputes/reversed disputes) without money
+  consequence. Retention continues to prune only `refused`/`ignored` unlinked plumbing.
+- **Retain before mapping/settlement**: verified refund/chargeback events whose object mapping is
+  absent are submitted unattributed to R1 with digest-only related provider-object digests stored in
+  the existing unmatched exception `safe_detail`; they are preserved as `unmatched` evidence with a
+  visible exception and an owed `evidence_deferred` pending decision. If the canonical obligation is
+  known but settlement is absent, R1 preserves `deferred` evidence (`reason_code=awaiting_settlement`)
+  with a visible exception and the same pending decision. Neither state is counted in the refundable
+  balance or opens a premature review case.
+- **Deterministic re-evaluation**: a post-commit settlement seam
+  (`dzn_phase_2a2r1_after_settlement_commit`, `DeferredFinancialReconciliationHook`) invokes
+  `PaymentEventIntakeService::reconcileDeferredFinancialEvidence($obligationId)`. It reconciles
+  obligation-linked deferred evidence and unmatched evidence whose digest-only related objects now
+  resolve to exactly that obligation (never ambiguous/wrong obligation; active mappings only), under
+  the Student commercial account-root lock and deterministic idempotent reconciliation commands.
+  Redelivery/drain of the retained refund/chargeback event also re-enters the same R1 reconciliation
+  path, so an interrupted hook/worker recovers without duplicate evidence or review cases. Pending
+  deferred decisions are completed under the existing per-event decision claim (`evidence_reconciled`
+  or `evidence_rejected`). The same matched related-object logic rejects a settlement of an unrelated
+  obligation from absorbing unmatched evidence.
+- **Visible unresolved outcomes**: over-refund, over-chargeback, currency mismatch, missing
+  amount/currency, reversal-before-acceptance and mixed/unmapped facts remain preserved evidence rows
+  with controlled exception reasons (`refund_exceeds_settlement`, `chargeback_exceeds_settlement`,
+  `currency_mismatch`, `financial_evidence_amount_required`, `chargeback_reversed`,
+  `unmatched_payment_evidence`, `refund_failed`, `chargeback_pending`, `chargeback_reversed`,
+  `financial_reconciliation_pending`). Rejected evidence keeps its provider reference/amount/currency
+  facts; no raw payload, raw provider reference or credential is stored.
+- **Chargeback lifecycle state**: accepted chargeback evidence is `accepted`; an authoritative
+  reversal transitions the same evidence row to `reversed` with reason `chargeback_reversed`
+  (provider facts/history preserved; original review case remains auditable; the reversal exception
+  and decision record the event). A reversal arriving before acceptance records the reversal marker
+  exception so a later out-of-order acceptance is preserved as rejected `chargeback_reversed`, never
+  re-consuming the balance. Dispute fact mismatch leaves a visible conflict exception without
+  releasing exposure.
+- **Audit/tests**: commercial evidence/reconciliation commands, exception rows, review cases and
+  append-only event/decision rows preserve the trail. Added/updated proof:
+  `finance-refund-batch-contract.php` (lifecycle translation, policy chargeback/currency/over-
+  exposure pure cases), `stripe-live-mode-unit.php` (status mapping), `phase-2a2t-contract.php`
+  (controlled vocabulary/reconciliation seam), `stripe-checkout-test-mode-e2e-runtime.php` (signed
+  webhook scenarios: refund/chargeback before settlement, duplicate/reordered, delayed mapping,
+  unrelated permanent failure, reversal, pending/failed refund lifecycle, interruption/retry,
+  currency mismatch, over-exposure, manual-refund refusal and duplicate-consequence prevention),
+  and `run-finance-refund-concurrency.sh` with
+  `finance-financial-reconciliation-concurrency-*.php` (two-process settlement-vs-refund and
+  refund-vs-chargeback over-exposure races).
+
+## 4. ORP-FIN-003 implementation
+
+- `RefundEvidencePolicy::assess()` now accounts for accepted chargebacks plus incoming exposure,
+  validates exact currency equality without conversion, distinguishes `refund_exceeds_settlement`
+  vs `chargeback_exceeds_settlement` and exposes `accepted_chargeback_minor`, `chargeback_minor`,
+  `consumed_minor`, `remaining_minor`, `over_refund_minor` (backward-compatible three-argument form
+  retained).
+- `CommercialPaymentRepository` adds accepted chargeback total; `CommercialPaymentService` uses both
+  accepted refund and accepted chargeback totals for refunds and chargebacks, rejects currency
+  mismatches and missing amounts before acceptance, preserves evidence/exceptions, and uses the same
+  policy on deferred reconciliation. Pending/failed/deferred/reversed/rejected facts never count.
+- `ManualRefundService::refundBalance()` consumes completed refunds plus accepted chargebacks and
+  reservations (`chargebackMinor`, `consumedMinor`, remaining and non-floored over-exposure);
+  reservation creation uses the same combined exposure, so a manual refund cannot duplicate an
+  accepted chargeback. `FinanceAdminReadService` remaining-balance reads and the refund workspace
+  show chargeback exposure consistently; `StripeRefundAssessmentService` inherits the same balance.
+- `RefundReviewReadService` accepts a `reversed` chargeback evidence state for its existing review
+  case while preserving integrity checks; review cases never auto-resolve/resolve an academic
+  consequence.
+- Tests: `finance-refund-batch-contract.php` (chargeback set-off, exact remaining, over-refund
+  refusal after chargeback, over-chargeback reason, currency mismatch without conversion, balance
+  formula contract), runtime E2E scenarios above (manual refund blocked above remaining after
+  chargeback; reversed dispute restores balance; partial/pending/failed refund behavior; currency),
+  plus concurrency race (refund vs chargeback over-exposure leaves one accepted).
+
+## 5. Residual risks and escalation (not waived)
+
+- All findings remain OPEN/unwaived until exact-head CI and independent review (and formal/cross-model
+  verification) complete.
+- Q-1/Q-2/Q-7/Q-8 residual policy points in §2 require Administrator confirmation; this implementation
+  does not choose auto-refund/credit/waiver or fee/rounding/accounting policy.
+- Pre-payment refunds on the separate introductory-payment obligation path remain recorded
+  rejected/visible-exception facts (not auto-re-evaluated after a later intro payment success);
+  commercial payment obligations are auto-reconciled. If direction requires the same automatic
+  re-evaluation for intro obligations, that is a separate follow-up.
+- Permanent ambiguous/unmapped financial evidence remains visible with an open exception; an
+  operator-guided manual repair workflow for financial unmatched evidence (beyond existing success
+  evidence repair) is not yet provided.
+- Local verification is native PHP 8.3 only; MariaDB/WordPress runtime/concurrency suites run in CI
+  and are authoritative. No production redeploy is implied by this record.
+
+## 6. Outstanding operational verification requests (operator/administrator; not executed here)
+
+All items below are **prepared requests only**; no session direct production access, secret read,
+database write or workflow dispatch was performed.
+
+1. **ORP-CLS-001 actor provisioning/verification (operator):** using the approved administrator
+   procedure, provision both Meet attendance actors with
+   `wp dzn-meet provision_attendance_actor --user=<administrator_id>`, then record sanitized
+   read-only `wp dzn-meet status` / Settings → Integrations actor state and pending count (provider
+   evidence actor and canonical settlement actor active, settlement pending count). No secret values
+   and no booking/attendance mutation beyond the authorised provisioning command.
+2. **ORP-DATA-001 read-only 093 drift diagnostic (operator/read-only):** capture sanitized read-only
+   schema option (`dzn_platform_schema_version`), completed-migration markers (including
+   `093_teacher_principal_role_backfill`), required migration/verifier presence and any 093-related
+   projection/verifier drift, without running migrations or bootstrap writes; use the approved
+   read-only release/operator path only. Record schema 66 and 093 marker/drift facts in a follow-up
+   evidence note.
+3. **ORP-INFRA-002/003 host/Pi/service inventory (operator/WP-M1):** collect the sanitized
+   WP-M1 §3.2 checklist: recorder-router service installation/enablement/listening state,
+   `delnavazan-playback`/`delnavazan-recorder`/Pi unit states, forced-command/root/marker/mount
+   summary (no keys/authorized_keys contents), PostgreSQL/worker/service inventory, and live loopback
+   router endpoint evidence; no restarts/edits.
+4. **Production-representative isolated environment and restore rehearsal:** requires separate
+   Administrator approval/resourcing for an isolated environment with synthetic/anonymised data,
+   isolation gate, outbound disabled/provider doubles, and an operator-only restore rehearsal with
+   measured RPO/RTO and destruction of copies; not executed by this session.

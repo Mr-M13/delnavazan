@@ -4,7 +4,7 @@ namespace Delnavazan\Platform\Core\Application\PaymentExecution;
 use Delnavazan\Platform\Core\Application\{CollectionIntentService,CommercialExceptionService,CommercialIdempotency,CommercialPaymentService,RefundReviewService,RenewalCycleService};
 use Delnavazan\Platform\Core\Application\Finance\Intro\IntroPaymentService;
 use Delnavazan\Platform\Core\Application\PaymentProvenance;
-use Delnavazan\Platform\Core\Infrastructure\Repository\{CheckoutSessionRepository,PaymentExecutionRepository,PaymentProviderRepository,PaymentSecretRepository};
+use Delnavazan\Platform\Core\Infrastructure\Repository\{CheckoutSessionRepository,CommercialCapacityRepository,CommercialPaymentRepository,PaymentExecutionRepository,PaymentProviderRepository,PaymentSecretRepository};
 use Delnavazan\Platform\Core\Support\Identifier;
 
 /**
@@ -730,6 +730,8 @@ final class PaymentEventIntakeService {
      *
      * Attribution is exact or refused, amounts are compared and never adopted, and the R1/R2
      * consequences run inside the bounded worker principal of §9.7 — never under a caller's identity.
+     * Verified refund/chargeback lifecycle facts are always recorded; a refund/chargeback that arrives
+     * before mapping or settlement is retained for deterministic reconciliation rather than discarded.
      */
     private function decide(object $event,ProviderEventEnvelope $envelope):array{
         $eventType=(string)$event->event_type;
@@ -747,13 +749,53 @@ final class PaymentEventIntakeService {
             try{return $this->worker->run(fn():array=>$this->translateIntro($event,$envelope,(string)$introReference,$introMode));}
             catch(\RuntimeException $e){if($e->getMessage()==='payment_worker_principal_required')return $this->refusal('payment_worker_principal_required');throw $e;}
         }
+        // Refund/chargeback lifecycle facts without a money consequence are durable observed
+        // decisions: pending/failed refunds, pending disputes and reversed disputes are never pruned
+        // and never reduce or consume the settled balance on their own.
+        $lifecycle=in_array($eventType,array('refund_pending','refund_failed','chargeback_pending','chargeback_reversed'),true);
+        if($lifecycle){
+            if($envelope->providerAccountReference()!==null&&!hash_equals($this->accountDigest((int)$event->payment_provider_account_id),PaymentExecutionIdempotency::reference((string)$envelope->providerAccountReference())))return $this->refusal('unmapped_provider_account');
+            if(PaymentExecutionSupport::workerPrincipalId()<1)return $this->refusal('payment_worker_principal_required');
+            try{
+                return $this->worker->run(function()use($event,$envelope,$eventType):array{
+                    $obligationReference=$envelope->obligationReference();
+                    $obligationId=$obligationReference===null?null:$this->obligationFor((string)$obligationReference);
+                    $resolved=$obligationId;
+                    if($eventType==='chargeback_reversed'){
+                        $evidenceReference=$envelope->evidenceReference()??(string)$envelope->eventReference();
+                        $reversal=$this->payments->applyChargebackReversal(
+                            (string)$envelope->providerKey(),$evidenceReference,(int)($envelope->amountMinor()??0),
+                            (string)($envelope->currency()??''),$envelope->providerOccurredAt(),$resolved,
+                            'dzn_phase_2a2t_chargeback_reversal:'.(int)$event->id
+                        );
+                        if(($reversal['obligation_id']??null)!==null)$resolved=(int)$reversal['obligation_id'];
+                        return $this->observedDecision($event,$eventType,$resolved,$reversal);
+                    }
+                    if($obligationReference===null||$obligationId!==null){
+                        $attribution=$this->attributionFor($event,$envelope,$resolved);
+                        if($attribution['refusal']===null&&$attribution['obligation_id']!==null)$resolved=$attribution['obligation_id'];
+                    }
+                    $this->recordLifecycleException($event,$envelope,$eventType,$resolved);
+                    return $this->observedDecision($event,$eventType,$resolved,null);
+                });
+            }catch(\RuntimeException $e){
+                if($e->getMessage()==='payment_worker_principal_required')return $this->refusal('payment_worker_principal_required');
+                throw $e;
+            }
+        }
+        $isFinancial=in_array($eventType,array('refund_recorded','chargeback_recorded'),true);
         // §9.6: the provider occurrence instant is authority, never the receive order.
         $obligationId=$envelope->obligationReference()===null?null:$this->obligationFor((string)$envelope->obligationReference());
-        if($envelope->obligationReference()!==null&&$obligationId===null)return $this->refusal('ambiguous_obligation_attribution');
+        if($envelope->obligationReference()!==null&&$obligationId===null&&!$isFinancial)return $this->refusal('ambiguous_obligation_attribution');
         if($envelope->providerAccountReference()!==null&&!hash_equals($this->accountDigest((int)$event->payment_provider_account_id),PaymentExecutionIdempotency::reference((string)$envelope->providerAccountReference())))return $this->refusal('unmapped_provider_account');
         if(PaymentExecutionSupport::workerPrincipalId()<1)return $this->refusal('payment_worker_principal_required');
         try{
-            return $this->worker->run(function()use($event,$envelope,$obligationId):array{
+            return $this->worker->run(function()use($event,$envelope,$obligationId,$isFinancial):array{
+                // A refund/chargeback whose metadata names an obligation that does not exist yet is
+                // preserved unattributed (never guessed and never discarded) and reconciled later.
+                if($isFinancial&&$envelope->obligationReference()!==null&&$obligationId===null){
+                    return $this->translate($event,$envelope,null,true);
+                }
                 // A Checkout Session is authoritative before any mapping is written: the exact local
                 // session, its mode and its obligation must agree, so a metadata mismatch can never
                 // create a mapping to the wrong obligation.
@@ -775,7 +817,13 @@ final class PaymentEventIntakeService {
                 // names; R1 still validates every amount, currency and obligation fact.
                 $this->linkVerifiedObjects($event,$envelope,$obligationId);
                 $attribution=$this->attributionFor($event,$envelope,$obligationId);
-                if($attribution['refusal']!==null)return $this->refusal($attribution['refusal']);
+                if($attribution['refusal']!==null){
+                    // A verified refund/chargeback that cannot be attributed yet is retained as
+                    // unmatched financial evidence with its related object digests and a visible
+                    // exception; later mapping/settlement re-evaluates it deterministically.
+                    if($isFinancial)return $this->translate($event,$envelope,null,true,$attribution['refusal']==='unmapped_provider_object');
+                    return $this->refusal($attribution['refusal']);
+                }
                 $resolved=$attribution['obligation_id'];
                 // §9.6: the provider occurrence instant is authority, never the receive order. The
                 // stale check runs after attribution because a refund or dispute may adopt its
@@ -796,13 +844,72 @@ final class PaymentEventIntakeService {
         }
     }
 
+    /** The durable, non-money observed decision for a verified refund/chargeback lifecycle fact. */
+    private function observedDecision(object $event,string $eventType,?int $obligationId,?array $reversal):array{
+        $offerId=null;$purchaseId=null;$evidenceId=$reversal['evidence_id']??null;
+        if($reversal!==null){
+            $offerId=$reversal['offer_id']??null;$purchaseId=$reversal['purchase_id']??null;
+            if(($reversal['obligation_id']??null)!==null)$obligationId=(int)$reversal['obligation_id'];
+        }
+        if($obligationId!==null){
+            $context=$this->execution->obligationContext($obligationId);
+            if($context){
+                if($offerId===null)$offerId=(int)$context->offer_id;
+                if($purchaseId===null&&$context->purchase_id!==null)$purchaseId=(int)$context->purchase_id;
+            }
+        }
+        return array(
+            'decision_state'=>'observed','reason_code'=>$eventType,
+            'evidence_kind'=>str_starts_with($eventType,'refund')?'refund':'chargeback',
+            'offer_id'=>$offerId,'obligation_id'=>$obligationId,'purchase_id'=>$purchaseId,
+            'commercial_evidence_id'=>$evidenceId,'collection_intent_id'=>null,'renewal_cycle_id'=>null,
+            'renewal_cycle_state'=>null,'collection_intent_state'=>null,'r2_consequence_state'=>'not_applicable',
+            'r2_reason_code'=>null,'execution_command_id'=>null,'recorded_by'=>$this->recordedBy(),
+        );
+    }
+
+    /** Record the operator-visible exception for a failed refund or pending dispute lifecycle fact. */
+    private function recordLifecycleException(object $event,ProviderEventEnvelope $envelope,string $eventType,?int $obligationId):void{
+        if(!in_array($eventType,array('refund_failed','chargeback_pending'),true))return;
+        $providerKey=(string)$envelope->providerKey();
+        $reference=$envelope->evidenceReference()??(string)$envelope->eventReference();
+        $digest=CommercialIdempotency::providerReference($providerKey,(string)$reference);
+        $offerId=null;$purchaseId=null;$teacherId=null;$studentId=null;
+        if($obligationId!==null){
+            $context=$this->execution->obligationContext($obligationId);
+            if($context){$offerId=(int)$context->offer_id;$purchaseId=$context->purchase_id!==null?(int)$context->purchase_id:null;$teacherId=(int)$context->teacher_id;$studentId=(int)$context->student_id;}
+        }
+        $this->exceptions->recordAfterFailure(array(
+            'reason_code'=>$eventType,'severity'=>'warning',
+            'summary'=>$eventType==='refund_failed'
+                ?'A provider refund failed; no money was returned and the fact is preserved for reconciliation'
+                :'A provider dispute is pending; no chargeback is counted unless the dispute is lost',
+            'student_id'=>$studentId,'teacher_id'=>$teacherId,'offer_id'=>$offerId,'purchase_id'=>$purchaseId,
+            'obligation_id'=>$obligationId,'fingerprint_value'=>$providerKey.':'.$digest,
+        ));
+    }
+
+    /** Digest-only identities of the provider objects a verified event names (for later attribution). */
+    private function relatedObjectDigests(ProviderEventEnvelope $envelope):array{
+        $references=array();
+        if($envelope->providerObjectReference()!==null)$references[]=(string)$envelope->providerObjectReference();
+        foreach($envelope->relatedObjectReferences() as $reference)$references[]=(string)$reference;
+        $digests=array();
+        foreach(array_unique($references) as $reference){
+            if(trim($reference)==='')continue;
+            $digests[PaymentExecutionIdempotency::reference($reference)]=true;
+        }
+        return array_keys($digests);
+    }
+
     /** Submit the normalised facts to R1 and run the bounded R2 consequence under the worker context. */
-    private function translate(object $event,ProviderEventEnvelope $envelope,?int $obligationId):array{
+    private function translate(object $event,ProviderEventEnvelope $envelope,?int $obligationId,bool $submitUnattributed=false,bool $includeRelatedDigests=true):array{
         $providerMode=$this->providerModeForEvent($event);
         if($providerMode===null)return $this->refusal('unmapped_provider_account');
         $evidenceKind=$this->evidenceKind((string)$envelope->eventType());
         $occurredAt=$envelope->providerOccurredAt()??(string)$event->received_at;
-        $canonicalObligationReference=$this->canonicalObligationReference($obligationId);
+        $canonicalObligationReference=$submitUnattributed?null:$this->canonicalObligationReference($obligationId);
+        $financial=in_array((string)$envelope->eventType(),array('refund_recorded','chargeback_recorded'),true);
         $input=array(
             'provider_key'=>(string)$envelope->providerKey(),
             // Refund/dispute evidence is keyed by its own `re_…`/`dp_…` identity so the
@@ -812,12 +919,13 @@ final class PaymentEventIntakeService {
             'evidence_kind'=>$evidenceKind,
             'amount_minor'=>$envelope->amountMinor(),'currency'=>$envelope->currency(),
             'provider_occurred_at'=>$occurredAt,
-            'obligation_reference'=>$canonicalObligationReference??$envelope->obligationReference(),
+            'obligation_reference'=>$submitUnattributed?null:($canonicalObligationReference??$envelope->obligationReference()),
             'provider_account_reference'=>$envelope->providerAccountReference(),
             'provider_mode'=>$providerMode,
             'evidence_channel'=>'provider_evidence','evidence_at'=>$occurredAt,
             'evidence_reference'=>'dzn_phase_2a2t_event:'.(string)$event->uid,
         );
+        if($financial&&$includeRelatedDigests)$input['related_object_digests']=$this->relatedObjectDigests($envelope);
         $feeContext=$this->feeContext($event,$envelope);
         if($feeContext!==array())$input=array_merge($input,$feeContext);
         $key='dzn_phase_2a2t_evidence:'.(string)$event->uid.':'.$evidenceKind;
@@ -835,6 +943,17 @@ final class PaymentEventIntakeService {
         $purchaseId=isset($result['purchase_id'])&&$result['purchase_id']!==null?(int)$result['purchase_id']:null;
         $recordedObligation=$obligationId??(isset($result['obligation_id'])&&$result['obligation_id']!==null?(int)$result['obligation_id']:null);
         $offerId=isset($result['offer_id'])?(int)$result['offer_id']:null;
+        if($financial&&in_array($processing,array('deferred','unmatched'),true)){
+            // Retain the verified fact for deterministic reconciliation; the event owes completion
+            // (r2 pending) until the retained evidence is accepted or finally rejected.
+            return array(
+                'decision_state'=>'translated','reason_code'=>'evidence_deferred','evidence_kind'=>$evidenceKind,
+                'offer_id'=>$offerId,'obligation_id'=>$recordedObligation,'purchase_id'=>$purchaseId,
+                'commercial_evidence_id'=>$evidenceId,'collection_intent_id'=>null,'renewal_cycle_id'=>null,
+                'renewal_cycle_state'=>null,'collection_intent_state'=>null,'r2_consequence_state'=>'pending',
+                'r2_reason_code'=>'financial_evidence_deferred','execution_command_id'=>null,'recorded_by'=>$this->recordedBy(),
+            );
+        }
         if($processing!=='accepted')return $this->refusedSubmission($evidenceKind,$recordedObligation,$offerId,$purchaseId,$evidenceId);
         $this->recoverKnownPaymentFee('commercial',$result,$feeContext,$envelope,$providerMode);
         $consequence=$this->consequence((string)$envelope->eventType(),$recordedObligation,$purchaseId,$evidenceId,$occurredAt);
@@ -1014,6 +1133,158 @@ final class PaymentEventIntakeService {
                 (new CollectionIntentService())->recordFailure((int)$state['collection_intent_id'],$input,$reference);
             }
         });
+    }
+
+    /**
+     * Deterministically reconcile retained out-of-order financial evidence for one settled obligation.
+     *
+     * Runs after a settlement commits (via the post-commit seam) and is safe to call repeatedly:
+     *  - deferred evidence already named the obligation and only awaited settlement;
+     *  - unmatched evidence is attributed only when its digest-only related provider objects now
+     *    resolve to exactly this obligation (never guessed, never ambiguous);
+     *  - pending deferred event decisions are completed under the existing per-event claim machinery;
+     *  - an accepted refund/chargeback receives exactly one idempotent routed review case.
+     * Any unsafe/permanent outcome leaves visible exception/evidence state and the decision pending
+     * for recovery rather than dropping the fact.
+     *
+     * @return array<int,array<string,mixed>>
+     */
+    public function reconcileDeferredFinancialEvidence(int $obligationId):array{
+        if($obligationId<1)return array();
+        $payments=new CommercialPaymentRepository();
+        $candidates=array();
+        // Already-finalised retained evidence can still own a pending deferred decision (for example
+        // after an interruption between evidence acceptance and consequence/decision completion).
+        foreach($this->repository->pendingFinancialEvidenceIds() as $pendingId){
+            $pendingEvidence=$payments->evidence((int)$pendingId);
+            if(!$pendingEvidence||$pendingEvidence->obligation_id===null||(int)$pendingEvidence->obligation_id!==$obligationId)continue;
+            if(in_array((string)$pendingEvidence->processing_state,array('accepted','rejected','reversed'),true))$candidates[(int)$pendingId]='finalize';
+        }
+        foreach($payments->deferredFinancialEvidenceForObligation($obligationId) as $evidence)$candidates[(int)$evidence->id]='reconcile';
+        $capacity=new CommercialCapacityRepository();
+        foreach($payments->unmatchedFinancialEvidence() as $evidence){
+            $exception=$capacity->latestExceptionForEvidenceReason((int)$evidence->id,'unmatched_payment_evidence');
+            if(!$exception||!is_string($exception->safe_detail)||trim($exception->safe_detail)==='')continue;
+            $detail=json_decode($exception->safe_detail,true);
+            if(!is_array($detail)||empty($detail['deferred_financial_evidence'])||empty($detail['related_object_digests'])||!is_array($detail['related_object_digests']))continue;
+            $objects=$this->repository->activeObjectsByReferenceDigests($detail['related_object_digests']);
+            if($objects===array())continue;
+            $obligations=array();$ambiguous=false;
+            foreach($objects as $mapping){
+                try{PaymentExecutionIntegrity::mapping($mapping);}catch(\Throwable){$ambiguous=true;break;}
+                $kind=(string)$mapping->canonical_kind;
+                if($kind==='obligation'){$obligations[(int)$mapping->canonical_id]=true;}
+                elseif($kind==='collection_intent'){
+                    $mapped=$this->repository->obligationForCollectionIntent((int)$mapping->canonical_id);
+                    if($mapped===null){$ambiguous=true;break;}
+                    $obligations[$mapped]=true;
+                }else{$ambiguous=true;break;}
+            }
+            if(!$ambiguous&&count($obligations)===1&&isset($obligations[$obligationId]))$candidates[(int)$evidence->id]='reconcile';
+        }
+        $results=array();
+        foreach(array_keys($candidates) as $evidenceId){
+            $evidence=$payments->evidence((int)$evidenceId);
+            if(!$evidence||!in_array((string)$evidence->evidence_kind,array('refund','chargeback'),true))continue;
+            try{
+                $state=(string)$evidence->processing_state;
+                $mode=$candidates[$evidenceId]??'finalize';
+                if($mode==='reconcile'&&in_array($state,array('deferred','unmatched'),true)){
+                    $outcome=$this->payments->reconcileFinancialEvidence((int)$evidenceId,$obligationId,'dzn_phase_2a2t_reconcile_financial:'.(int)$evidenceId.':'.$obligationId);
+                    $evidence=$payments->evidence((int)$evidenceId)??$evidence;
+                }
+                $state=(string)$evidence->processing_state;
+                if($state==='accepted'){
+                    $this->ensureFinancialReview((string)$evidence->evidence_kind,$obligationId,(int)($evidence->purchase_id??0),(int)$evidenceId,(string)($evidence->provider_occurred_at??PaymentExecutionSupport::now()));
+                }
+                if(in_array($state,array('accepted','rejected','reversed'),true)){
+                    $this->completeDeferredFinancialDecisions((int)$evidenceId,$obligationId);
+                }
+                $results[(int)$evidenceId]=array('evidence_id'=>(int)$evidenceId,'processing_state'=>$state,'reason_code'=>$evidence->reason_code);
+            }catch(\Throwable $error){
+                $this->recordReconciliationPendingException($obligationId,(int)$evidenceId,$evidence,$error);
+                $results[(int)$evidenceId]=array('evidence_id'=>(int)$evidenceId,'processing_state'=>(string)$evidence->processing_state,'error'=>true);
+            }
+        }
+        return $results;
+    }
+
+    /** Durable count of non-money financial lifecycle decisions for diagnostics. */
+    public function financialLifecycleStates():array{
+        PaymentExecutionSupport::requireCapability(self::VIEW_CAPABILITY);
+        $counts=array('refund_pending'=>0,'refund_failed'=>0,'chargeback_pending'=>0,'chargeback_reversed'=>0,'evidence_deferred'=>0);
+        foreach($this->repository->allDecisions() as $decision){
+            $reason=(string)$decision->reason_code;
+            if(isset($counts[$reason]))$counts[$reason]++;
+        }
+        return $counts;
+    }
+
+    /** Ensure one idempotent routed refund/chargeback review case exists for accepted evidence. */
+    private function ensureFinancialReview(string $kind,int $obligationId,int $purchaseId,int $evidenceId,string $occurredAt):void{
+        if(!in_array($kind,array('refund','chargeback'),true)||$purchaseId<1||$obligationId<1||$evidenceId<1)return;
+        $reference='dzn_phase_2a2t_refund_review:'.$obligationId.':'.$evidenceId.':'.$kind;
+        $input=array('purchase_id'=>$purchaseId,'obligation_id'=>$obligationId,'evidence_id'=>$evidenceId,'kind'=>$kind,
+            'evidence_channel'=>'provider_evidence','evidence_reference'=>$reference,'evidence_at'=>$occurredAt===''?PaymentExecutionSupport::now():$occurredAt);
+        $service=new RefundReviewService();
+        if(PaymentExecutionWorkerContext::active()){
+            $service->recordRefundEvidence($input,$reference,true);
+            return;
+        }
+        $service->recordRefundEvidence($input,$reference,false);
+    }
+
+    /** Complete the pending deferred decision(s) once the retained evidence reached a final state. */
+    private function completeDeferredFinancialDecisions(int $evidenceId,int $obligationId):void{
+        $eventIds=$this->repository->pendingDecisionEventIdsForEvidence($evidenceId);
+        if($eventIds===array())return;
+        $payments=new CommercialPaymentRepository();
+        $evidence=$payments->evidence($evidenceId);
+        if(!$evidence)return;
+        foreach($eventIds as $eventId){
+            $event=$this->repository->event((int)$eventId);
+            if(!$event)continue;
+            $decision=$this->reconciledDecisionForEvidence($evidence,$obligationId);
+            $this->completeDecision($event,static fn():array=>$decision,'reconciled');
+        }
+    }
+
+    private function reconciledDecisionForEvidence(object $evidence,int $obligationId):array{
+        $evidenceId=(int)$evidence->id;
+        $kind=(string)$evidence->evidence_kind;
+        $state=(string)$evidence->processing_state;
+        $obligation=$evidence->obligation_id===null?($obligationId>0?$obligationId:null):(int)$evidence->obligation_id;
+        $context=$obligation!==null?$this->execution->obligationContext($obligation):null;
+        $offerId=$evidence->offer_id!==null?(int)$evidence->offer_id:($context?(int)$context->offer_id:null);
+        $purchaseId=$evidence->purchase_id!==null?(int)$evidence->purchase_id:($context&&$context->purchase_id!==null?(int)$context->purchase_id:null);
+        $base=array('evidence_kind'=>$kind,'offer_id'=>$offerId,'obligation_id'=>$obligation,'purchase_id'=>$purchaseId,
+            'commercial_evidence_id'=>$evidenceId,'collection_intent_id'=>null,'renewal_cycle_id'=>null,
+            'renewal_cycle_state'=>null,'collection_intent_state'=>null,'execution_command_id'=>null,'recorded_by'=>null);
+        if($state==='accepted'){
+            $intent=$obligation!==null?$this->execution->intentForObligation($obligation):null;
+            if($intent)$base=array_merge($base,$this->intentState($intent));
+            return array_merge($base,array('decision_state'=>'translated','reason_code'=>'evidence_reconciled',
+                'r2_consequence_state'=>'applied','r2_reason_code'=>null));
+        }
+        return array_merge($base,array('decision_state'=>'refused','reason_code'=>'evidence_rejected',
+            'r2_consequence_state'=>'refused','r2_reason_code'=>'financial_evidence_rejected'));
+    }
+
+    private function recordReconciliationPendingException(int $obligationId,int $evidenceId,object $evidence,\Throwable $error):void{
+        try{
+            $context=$this->execution->obligationContext($obligationId);
+            $this->exceptions->recordAfterFailure(array(
+                'reason_code'=>'financial_reconciliation_pending','severity'=>'error',
+                'summary'=>'Retained refund/chargeback evidence could not be reconciled automatically; it remains visible for retry/review',
+                'student_id'=>$context?(int)$context->student_id:null,'teacher_id'=>$context?(int)$context->teacher_id:null,
+                'offer_id'=>$context?(int)$context->offer_id:null,
+                'purchase_id'=>$context&&$context->purchase_id!==null?(int)$context->purchase_id:null,
+                'obligation_id'=>$obligationId>=1?$obligationId:null,'evidence_id'=>$evidenceId,
+                'fingerprint_value'=>'reconcile:'.$obligationId.':'.$evidenceId,
+            ));
+        }catch(\Throwable){
+            if(function_exists('do_action'))do_action('dzn_financial_reconciliation_failed',$obligationId,$evidenceId,get_class($error));
+        }
     }
 
     private function refusal(string $reason,string $state='refused'):array{
@@ -1223,7 +1494,9 @@ final class PaymentEventIntakeService {
     private function evidenceKind(string $eventType):string{
         return match($eventType){
             'payment_succeeded'=>'success','payment_failed'=>'failure','payment_requires_action'=>'attempt',
-            'refund_recorded'=>'refund','chargeback_recorded'=>'chargeback','mandate_recorded'=>'mandate',default=>'attempt',
+            'refund_recorded','refund_pending','refund_failed'=>'refund',
+            'chargeback_recorded','chargeback_pending','chargeback_reversed'=>'chargeback',
+            'mandate_recorded'=>'mandate',default=>'attempt',
         };
     }
     private function recordedBy():?int{

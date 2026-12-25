@@ -49,12 +49,15 @@ install -m 0600 services/infra/playback.env.example /etc/delnavazan/playback.env
 # Replace every REPLACE_* value. Use different secrets for service callbacks, archive confirmation
 # and playback grants.
 
-# 4. Apply the service schema and start the workers.
+# 4. Apply the service schema and start the worker, loopback router and playback services.
 /usr/bin/php /opt/delnavazan-recorder/bin/recorder.php migrate
-systemctl enable --now delnavazan-recorder.service delnavazan-playback.service
+systemctl enable --now delnavazan-recorder.service delnavazan-recorder-router.service delnavazan-playback.service
 
-# 5. Bind only to the Tailscale address. Never add a Caddy/WordPress alias for either media root.
+# 5. Bind only to loopback/Tailscale as documented. Never add a Caddy/WordPress alias for either media root.
 ss -lntp | grep -E '8091|8092'
+
+# 6. Read-only host service inventory evidence (operator/WP-M1; do not open writable shells):
+systemctl show -p LoadState,UnitFileState,ActiveState,SubState,Restart delnavazan-recorder.service delnavazan-recorder-router.service delnavazan-playback.service
 ```
 
 ## Pi mount identity
@@ -129,7 +132,8 @@ The recorder health callback carries storage free bytes/percent, archive mount i
 secure transport state, oldest queue age, Egress CPU/RAM, per-state queue depth and the emergency-stop
 state. Prometheus text metrics are served at:
 
-- recorder template/health router: `http://127.0.0.1:8091/metrics`
+- recorder template/health router (`delnavazan-recorder-router.service`, fixed unit loopback
+  `127.0.0.1:8091`): `http://127.0.0.1:8091/metrics`
 - playback gateway: `http://127.0.0.1:8092/metrics`
 
 The WordPress emergency stop is durable, refuses new capture and queues stops for active recordings.

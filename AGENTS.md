@@ -960,7 +960,11 @@ is optional strict parity. Docker is required only for the runtime suites.
   `php platform/tests/consent-lifecycle-worker-unit.php`,
   `php platform/tests/recording-control-plane-unit.php` and
   `php platform/tests/recording-playback-guard-unit.php` also run directly in the `PHP source
-  contracts` job alongside `platform/tests/recording-archive-contract.php`.
+  contracts` job alongside `platform/tests/recording-archive-contract.php` and
+  `platform/tests/recorder-router-service-contract.php` (the latter guards the separate
+  loopback-bound `delnavazan-recorder-router.service`, `/metrics`/`/health`/`/status`/
+  `/egress/template` endpoints, recorder environment alignment and the read-only host service
+  inventory checklist).
 - **Runtime suites:** `platform/runtime/bin/run-<suite>-runtime.sh`. These already drive Docker
   with the CI images `mariadb:11.4`, `wordpress:php8.3-apache` and `wordpress:cli-php8.3`.
   The booking slot conflict suite also proves that two valid reschedules send Calendar revisions

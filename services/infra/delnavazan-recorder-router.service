@@ -1,0 +1,25 @@
+[Unit]
+Description=Delnavazan recorder/template HTTP router (loopback-bound)
+After=network-online.target postgresql.service
+Wants=network-online.target
+RequiresMountsFor=/srv/delnavazan-recordings /mnt/mbox
+
+[Service]
+Type=simple
+User=delnavazan-recorder
+Group=delnavazan-recorder
+EnvironmentFile=/etc/delnavazan/recorder.env
+# Fixed loopback listener; the EnvironmentFile cannot widen the bind.
+ExecStart=/usr/bin/php -S 127.0.0.1:8091 /opt/delnavazan-recorder/bin/router.php
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/delnavazan-recordings /var/lib/delnavazan-recorder
+UMask=0077
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

@@ -1327,7 +1327,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   `bash deployment/qa/production-workflow-safety-contract.sh` in the PR gate's production-tooling
   step. No production dispatch or secret read is authorised for sessions.
 - **Service tests:** `tools/ci/check.sh services` (runs `services/tests/run-all.sh` on PHP 8.3
-  with `pdo_sqlite`, `sqlite3`, `curl`, `mbstring`).
+  with `pdo_sqlite`, `sqlite3`, `curl`, `mbstring`). The Pi archive provisioning/forced-command
+  fixture `services/tests/pi-archive-provisioning.php` runs in that suite: it exercises the
+  repository-generated forced command, authorized_keys write/validation and retired-rrsync
+  rejection, every `dzn-archive-op` operation under a temporary root, rooted rsync delegation and
+  the mode-0600 redacted helper operation log; `platform/tests/recording-archive-contract.php`
+  guards the provisioning/helper/root/log source contracts in `PHP source contracts`.
 
 Rules:
 

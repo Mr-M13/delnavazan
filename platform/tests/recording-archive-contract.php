@@ -156,6 +156,18 @@ $need(str_contains($recorderRepository, "operation_phase='' AND EXISTS") && str_
 
 $piHelper = $read('../services/infra/pi-archive-shell.py');
 $need(str_contains($piHelper, 'identity()') && str_contains($piHelper, 'archive_file_missing'), 'Pi archive probe/verify/delete operations must verify the mount marker and identity');
+$provision = $read('../services/infra/mbox-provision.sh');
+$need(str_contains($provision, 'pi-archive-shell.py') && str_contains($provision, 'install -m 0755 -o root -g root'), 'Pi provisioning must install the repository helper as root-owned executable');
+$need(str_contains($provision, 'pi_archive_forced_command') && str_contains($provision, 'DZN_ARCHIVE_ROOT=%s DZN_ARCHIVE_MARKER=%s DZN_ARCHIVE_LOG=%s'), 'Pi provisioning must generate a forced command binding root, marker and private log');
+$need(!str_contains($provision, 'command="/usr/bin/rrsync'), 'Pi provisioning must not install the retired rrsync forced command');
+$need(str_contains($provision, '--render-forced-command') && str_contains($provision, '--validate-authorized-keys'), 'Pi provisioning must offer forced-command rendering and authorized_keys validation modes');
+$need(str_contains($provision, 'DZN_ARCHIVE_SSH_PUBLIC_KEY') && str_contains($provision, "stat -c '%U:%a' \"\$key_file\""), 'Pi provisioning must install and validate the managed authorized_keys entry');
+$need(str_contains($provision, 'DZN_ARCHIVE_ROOT:-/mnt/mbox/DelnavazanRecordings'), 'Pi provisioning default root must align with the recorder and helper');
+$need(str_contains($piHelper, 'os.environ.get("DZN_ARCHIVE_ROOT", "/mnt/mbox/DelnavazanRecordings")') && str_contains($piHelper, 'os.environ.get("DZN_ARCHIVE_MARKER", "/mnt/mbox/.delnavazan-mount")'), 'Pi helper default root and marker must align with provisioning and recorder defaults');
+$need(!str_contains($piHelper, '/tmp/dzn-archive-shell.log') && !str_contains($piHelper, 'CMD='), 'Pi helper must not write raw SSH commands to /tmp');
+$need(str_contains($piHelper, 'def audit') && str_contains($piHelper, 'os.fchmod(fd, 0o600)') && str_contains($piHelper, 'AUDIT_KINDS'), 'Pi helper log must be mode-0600 redacted operation labels');
+$need(str_contains($piHelper, 'DZN_ARCHIVE_RSYNC_BINARY') && str_contains($piHelper, 'os.chdir(ROOT)'), 'Pi helper rsync delegation must be rooted and explicit');
+$need(str_contains($read('../services/tests/run-all.sh'), 'pi-archive-provisioning.php'), 'Pi provisioning forced-command fixture must run in service tests');
 
 if ($fail) {
     echo "Recording archive contract failed:\n- " . implode("\n- ", $fail) . "\n";

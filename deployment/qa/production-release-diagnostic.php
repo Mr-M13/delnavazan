@@ -510,6 +510,231 @@ try {
     $bookingRecovery['error'] = preg_match('/^[a-z0-9_]{3,64}$/D', $message) === 1 ? $message : 'booking_recovery_read_failed';
 }
 
+$safeDiagnosticCode = static function (string $value): string {
+    $value = strtolower(trim($value));
+    return preg_match('/^[a-z0-9_]{1,64}$/D', $value) === 1 ? $value : 'other';
+};
+$safeDiagnosticCodeOrNone = static function (string $value) use ($safeDiagnosticCode): string {
+    $value = trim($value);
+    return $value === '' ? 'none' : $safeDiagnosticCode($value);
+};
+$notificationCutoverOption = get_option('dzn_notification_rule_cutover', null);
+$notificationCutoverMap = array();
+if (is_array($notificationCutoverOption)) {
+    foreach ($notificationCutoverOption as $eventKey => $enabled) {
+        $key = (string) $eventKey;
+        if (preg_match('/^[a-z0-9_.]{1,191}$/D', $key) === 1) $notificationCutoverMap[$key] = (bool) $enabled;
+    }
+    ksort($notificationCutoverMap);
+}
+$notificationCutoverEnabled = array_keys(array_filter($notificationCutoverMap));
+$notificationRuleDefinitionStates = $group('notification_rule_definitions', 'state');
+$notificationRuleVersionStates = $group('notification_rule_versions', 'state');
+$notificationRuleEventStates = $group('notification_rule_events', 'state');
+$notificationRuleDeliveryStates = $group('notification_rule_deliveries', 'state');
+$notificationRuleAttemptRows = $wpdb->get_results(
+    "SELECT channel,state,COALESCE(outcome_code,'') outcome_code,COUNT(*) total FROM {$p}notification_rule_attempts GROUP BY channel,state,outcome_code ORDER BY total DESC LIMIT 50",
+    ARRAY_A
+) ?: array();
+$notificationRuleAttemptOutcomes = array();
+foreach ($notificationRuleAttemptRows as $row) {
+    $notificationRuleAttemptOutcomes[] = array(
+        'channel' => $safeDiagnosticCode((string) ($row['channel'] ?? '')),
+        'state' => $safeDiagnosticCode((string) ($row['state'] ?? '')),
+        'outcome_code' => $safeDiagnosticCodeOrNone((string) ($row['outcome_code'] ?? '')),
+        'total' => (int) ($row['total'] ?? 0),
+    );
+}
+$notificationRuleLogRows = $wpdb->get_results($wpdb->prepare(
+    "SELECT level,code,COUNT(*) total FROM {$p}notification_rule_logs WHERE created_at>=%s GROUP BY level,code ORDER BY total DESC LIMIT 30",
+    gmdate('Y-m-d H:i:s', time() - 86400)
+), ARRAY_A) ?: array();
+$notificationRuleLogCodes = array();
+foreach ($notificationRuleLogRows as $row) {
+    $notificationRuleLogCodes[] = array(
+        'level' => $safeDiagnosticCode((string) ($row['level'] ?? '')),
+        'code' => $safeDiagnosticCodeOrNone((string) ($row['code'] ?? '')),
+        'total' => (int) ($row['total'] ?? 0),
+    );
+}
+$notificationOutboxRows = $wpdb->get_results(
+    "SELECT status,COUNT(*) total FROM {$p}platform_outbox WHERE notification_id IS NOT NULL GROUP BY status ORDER BY status",
+    ARRAY_A
+) ?: array();
+$notificationOutboxByStatus = array();
+foreach ($notificationOutboxRows as $row) $notificationOutboxByStatus[$safeDiagnosticCode((string) ($row['status'] ?? ''))] = (int) ($row['total'] ?? 0);
+$notificationAttemptRows = $wpdb->get_results(
+    "SELECT state,COALESCE(outcome_code,'') outcome_code,COALESCE(failure_class,'') failure_class,COUNT(*) total FROM {$p}notification_attempts GROUP BY state,outcome_code,failure_class ORDER BY total DESC LIMIT 50",
+    ARRAY_A
+) ?: array();
+$notificationAttemptOutcomes = array();
+foreach ($notificationAttemptRows as $row) {
+    $notificationAttemptOutcomes[] = array(
+        'state' => $safeDiagnosticCode((string) ($row['state'] ?? '')),
+        'outcome_code' => $safeDiagnosticCodeOrNone((string) ($row['outcome_code'] ?? '')),
+        'failure_class' => $safeDiagnosticCodeOrNone((string) ($row['failure_class'] ?? '')),
+        'total' => (int) ($row['total'] ?? 0),
+    );
+}
+$notificationDeliveryRows = $wpdb->get_results(
+    "SELECT delivery_state,applied,COUNT(*) total FROM {$p}notification_deliveries GROUP BY delivery_state,applied ORDER BY delivery_state,applied",
+    ARRAY_A
+) ?: array();
+$notificationDeliveryStates = array();
+foreach ($notificationDeliveryRows as $row) {
+    $notificationDeliveryStates[] = array(
+        'delivery_state' => $safeDiagnosticCode((string) ($row['delivery_state'] ?? '')),
+        'applied' => (int) ($row['applied'] ?? 0) === 1,
+        'total' => (int) ($row['total'] ?? 0),
+    );
+}
+$notificationProviderMessageRows = $wpdb->get_results(
+    "SELECT provider,channel,state,COUNT(*) total,MIN(created_at) oldest,MAX(updated_at) newest FROM {$p}telnyx_messages GROUP BY provider,channel,state ORDER BY provider,channel,state LIMIT 50",
+    ARRAY_A
+) ?: array();
+$notificationProviderMessageStates = array();
+foreach ($notificationProviderMessageRows as $row) {
+    $notificationProviderMessageStates[] = array(
+        'provider' => $safeDiagnosticCode((string) ($row['provider'] ?? '')),
+        'channel' => $safeDiagnosticCode((string) ($row['channel'] ?? '')),
+        'state' => $safeDiagnosticCode((string) ($row['state'] ?? '')),
+        'total' => (int) ($row['total'] ?? 0),
+        'oldest_utc' => $row['oldest'] ?? null,
+        'newest_utc' => $row['newest'] ?? null,
+    );
+}
+$notificationProviderEventRows = $wpdb->get_results(
+    "SELECT provider,event_type,delivery_state,COALESCE(outcome_code,'') outcome_code,COUNT(*) total,MAX(occurred_at) newest FROM {$p}telnyx_events GROUP BY provider,event_type,delivery_state,outcome_code ORDER BY total DESC LIMIT 50",
+    ARRAY_A
+) ?: array();
+$notificationProviderEventOutcomes = array();
+foreach ($notificationProviderEventRows as $row) {
+    $notificationProviderEventOutcomes[] = array(
+        'provider' => $safeDiagnosticCode((string) ($row['provider'] ?? '')),
+        'event_type' => $safeDiagnosticCode((string) ($row['event_type'] ?? '')),
+        'delivery_state' => $safeDiagnosticCode((string) ($row['delivery_state'] ?? '')),
+        'outcome_code' => $safeDiagnosticCodeOrNone((string) ($row['outcome_code'] ?? '')),
+        'total' => (int) ($row['total'] ?? 0),
+        'newest_utc' => $row['newest'] ?? null,
+    );
+}
+$notificationWorkerDefinitions = array(
+    'dispatch' => array('hook' => 'dzn_notification_dispatch', 'class' => 'Delnavazan\\Platform\\Integrations\\Notifications\\NotificationWorkerBootstrap'),
+    'rule_dispatch' => array('hook' => 'dzn_notification_rule_dispatch', 'class' => 'Delnavazan\\Platform\\Integrations\\Notifications\\Rules\\NotificationRuleDispatchWorker'),
+);
+$notificationWorkerHealth = array();
+foreach ($notificationWorkerDefinitions as $key => $definition) {
+    $notificationWorkerHealth[$key] = array(
+        'hook' => $definition['hook'],
+        'class_loaded' => class_exists($definition['class']),
+        'hook_registered' => function_exists('has_action') && has_action($definition['hook']) !== false,
+        'scheduled' => false,
+        'occurrences' => 0,
+        'recurrence' => null,
+        'next_run_utc' => null,
+        'health' => array(),
+    );
+}
+$notificationNextRun = array();
+$notificationRecurrences = array();
+foreach ((array) $cron as $timestamp => $events) {
+    foreach ((array) $events as $hook => $unused) {
+        $hook = (string) $hook;
+        foreach ($notificationWorkerDefinitions as $key => $definition) {
+            if ($hook !== $definition['hook']) continue;
+            $notificationWorkerHealth[$key]['scheduled'] = true;
+            $notificationWorkerHealth[$key]['occurrences'] += is_array($unused) ? count($unused) : 1;
+            $ts = (int) $timestamp;
+            if (!isset($notificationNextRun[$key]) || $ts < $notificationNextRun[$key]) $notificationNextRun[$key] = $ts;
+            foreach ((array) $unused as $event) {
+                $schedule = is_array($event) ? (string) ($event['schedule'] ?? '') : '';
+                if ($schedule !== '') $notificationRecurrences[$key][$schedule] = true;
+            }
+        }
+    }
+}
+foreach ($notificationWorkerDefinitions as $key => $definition) {
+    if (isset($notificationNextRun[$key])) $notificationWorkerHealth[$key]['next_run_utc'] = gmdate('Y-m-d H:i:s', (int) $notificationNextRun[$key]);
+    if (!empty($notificationRecurrences[$key])) $notificationWorkerHealth[$key]['recurrence'] = implode(',', array_keys($notificationRecurrences[$key]));
+    $hook = $definition['hook'];
+    $safeHook = trim((string) preg_replace('/[^a-z0-9_]+/', '_', strtolower($hook)), '_');
+    $raw = get_option(substr('dzn_worker_health_' . $safeHook, 0, 191), array());
+    $ioRaw = get_option(substr('dzn_worker_health_io_' . $safeHook . '_' . substr(hash('sha256', $hook), 0, 8), 0, 191), array());
+    $health = is_array($raw) ? $raw : array();
+    $io = is_array($ioRaw) ? $ioRaw : array();
+    $notificationWorkerHealth[$key]['health'] = array(
+        'last_started_at' => (int) ($health['last_started_at'] ?? 0) > 0 ? gmdate('Y-m-d H:i:s', (int) $health['last_started_at']) : null,
+        'last_heartbeat_at' => (int) ($health['last_heartbeat_at'] ?? 0) > 0 ? gmdate('Y-m-d H:i:s', (int) $health['last_heartbeat_at']) : null,
+        'last_success_at' => (int) ($health['last_success_at'] ?? 0) > 0 ? gmdate('Y-m-d H:i:s', (int) $health['last_success_at']) : null,
+        'last_failure_at' => (int) ($health['last_failure_at'] ?? 0) > 0 ? gmdate('Y-m-d H:i:s', (int) $health['last_failure_at']) : null,
+        'last_outcome' => (string) ($health['last_outcome'] ?? '') !== '' ? $safeDiagnosticCode((string) $health['last_outcome']) : '',
+        'last_failure_error_code' => (string) ($health['last_failure_error_code'] ?? '') !== '' ? $safeDiagnosticCode((string) $health['last_failure_error_code']) : '',
+        'consecutive_failures' => (int) ($health['consecutive_failures'] ?? 0),
+        'active_run_count' => is_array($health['active_runs'] ?? null) ? count($health['active_runs']) : 0,
+        'timed_out_run_count' => is_array($health['timed_out_runs'] ?? null) ? count($health['timed_out_runs']) : 0,
+        'internal_failure_code' => (string) ($io['code'] ?? '') !== '' ? $safeDiagnosticCode((string) $io['code']) : '',
+    );
+}
+$notificationProviderReadiness = array(
+    'status' => 'unavailable',
+    'whatsapp_send_ready' => null,
+    'whatsapp_webhook_ready' => null,
+    'sms_ir_verified' => null,
+    'notification_runtime_configured' => null,
+);
+try {
+    $notificationSettingsClass = 'Delnavazan\\Platform\\Core\\Application\\IntegrationSettingsService';
+    $notificationMetaClass = 'Delnavazan\\Platform\\Integrations\\Notifications\\MetaWhatsAppConfiguration';
+    $notificationRuntimeClass = 'Delnavazan\\Platform\\Integrations\\Notifications\\NotificationRuntimeFactory';
+    if (class_exists($notificationSettingsClass)) {
+        $notificationSettings = new $notificationSettingsClass();
+        $notificationProviderReadiness['sms_ir_verified'] = (bool) $notificationSettings->verified('sms_ir');
+        if (class_exists($notificationMetaClass)) {
+            $notificationMeta = new $notificationMetaClass($notificationSettings);
+            $notificationProviderReadiness['whatsapp_send_ready'] = (bool) $notificationMeta->sendReady();
+            $notificationProviderReadiness['whatsapp_webhook_ready'] = (bool) $notificationMeta->webhookReady();
+        }
+    }
+    if (class_exists($notificationRuntimeClass)) $notificationProviderReadiness['notification_runtime_configured'] = (bool) $notificationRuntimeClass::configured();
+    $notificationProviderReadiness['status'] = 'read';
+} catch (\Throwable) {
+    $notificationProviderReadiness['status'] = 'unavailable';
+}
+$notificationOperational = array(
+    'read_only' => true,
+    'rule_engine' => array(
+        'cutover_option_present' => $notificationCutoverOption !== null,
+        'cutover_map' => $notificationCutoverMap,
+        'cutover_enabled_count' => count($notificationCutoverEnabled),
+        'cutover_enabled_events' => $notificationCutoverEnabled,
+        'rule_definition_states' => $notificationRuleDefinitionStates,
+        'rule_version_states' => $notificationRuleVersionStates,
+        'rule_event_states' => $notificationRuleEventStates,
+        'rule_events_pending_older_15m' => $count('notification_rule_events', "state='pending' AND observed_at < UTC_TIMESTAMP() - INTERVAL 15 MINUTE"),
+        'rule_events_pending_older_60m' => $count('notification_rule_events', "state='pending' AND observed_at < UTC_TIMESTAMP() - INTERVAL 60 MINUTE"),
+        'rule_delivery_states' => $notificationRuleDeliveryStates,
+        'rule_deliveries_due' => $count('notification_rule_deliveries', "state IN ('scheduled','queued') AND scheduled_for<=UTC_TIMESTAMP()"),
+        'rule_deliveries_overdue_15m' => $count('notification_rule_deliveries', "state IN ('scheduled','queued') AND scheduled_for < UTC_TIMESTAMP() - INTERVAL 15 MINUTE"),
+        'rule_deliveries_retry_due' => $count('notification_rule_deliveries', "state IN ('scheduled','queued','retry') AND next_attempt_at IS NOT NULL AND next_attempt_at<=UTC_TIMESTAMP()"),
+        'rule_deliveries_retry_next_hour' => $count('notification_rule_deliveries', "state IN ('scheduled','queued','retry') AND next_attempt_at IS NOT NULL AND next_attempt_at > UTC_TIMESTAMP() AND next_attempt_at <= UTC_TIMESTAMP() + INTERVAL 1 HOUR"),
+        'rule_suppressed_deliveries' => $count('notification_rule_deliveries', "state IN ('suppressed','cancelled')"),
+        'rule_attempt_outcomes' => $notificationRuleAttemptOutcomes,
+        'rule_log_codes_24h' => $notificationRuleLogCodes,
+    ),
+    'canonical_queue' => array(
+        'notification_states' => $group('notifications', 'state'),
+        'outbox_by_status' => $notificationOutboxByStatus,
+        'attempt_outcomes' => $notificationAttemptOutcomes,
+        'attempt_expired_leases' => $count('notification_attempts', "state='leased' AND lease_expires_at<=UTC_TIMESTAMP() AND finished_at IS NULL"),
+        'deliveries' => $notificationDeliveryStates,
+        'provider_message_states' => $notificationProviderMessageStates,
+        'provider_webhook_outcomes' => $notificationProviderEventOutcomes,
+    ),
+    'worker_health' => $notificationWorkerHealth,
+    'provider_readiness' => $notificationProviderReadiness,
+    'generated_at' => gmdate('Y-m-d H:i:s'),
+);
+
 $out = array(
     'schema' => (string) get_option('dzn_platform_schema_version'),
     'build' => defined('DZN_PLATFORM_BUILD_ID') ? (string) DZN_PLATFORM_BUILD_ID : null,
@@ -522,6 +747,7 @@ $out = array(
         if (!function_exists('wp_is_maintenance_mode')) return 'unknown';
         return wp_is_maintenance_mode() ? 'active' : 'inactive';
     })(),
+    'notification_operational' => $notificationOperational,
     'admin_lesson_screen' => $adminLessonScreen,
     'replacement_actor' => $actorInfo($replacementActorId),
     'reschedule_actor' => $actorInfo($rescheduleActorId),

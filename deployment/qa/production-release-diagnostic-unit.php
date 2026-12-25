@@ -31,6 +31,29 @@ namespace Delnavazan\Platform\Core\Application {
             );
         }
     }
+    final class IntegrationSettingsService {
+        public function verified(string $provider): bool { return $provider === 'sms_ir'; }
+    }
+}
+
+namespace Delnavazan\Platform\Integrations\Notifications {
+    final class MetaWhatsAppConfiguration {
+        public function __construct(private object $settings) {}
+        public function sendReady(): bool { return true; }
+        public function webhookReady(): bool { return false; }
+    }
+    final class NotificationRuntimeFactory {
+        public static function configured(): bool { return true; }
+    }
+    final class NotificationWorkerBootstrap {
+        public const HOOK = 'dzn_notification_dispatch';
+    }
+}
+
+namespace Delnavazan\Platform\Integrations\Notifications\Rules {
+    final class NotificationRuleDispatchWorker {
+        public const HOOK = 'dzn_notification_rule_dispatch';
+    }
 }
 
 namespace {
@@ -59,6 +82,37 @@ namespace {
             'at' => 1790000000,
             'code' => 'worker_health_write_failed',
         ),
+        'dzn_notification_rule_cutover' => array(
+            'booking.confirmed.student' => true,
+            'lesson.reminder.student' => false,
+            'not a valid event key!' => true,
+        ),
+        'dzn_worker_health_dzn_notification_dispatch' => array(
+            'last_started_at' => 1790000100,
+            'last_heartbeat_at' => 1790000110,
+            'last_success_at' => 1790000120,
+            'last_failure_at' => 0,
+            'last_outcome' => 'success',
+            'last_failure_error_code' => '',
+            'consecutive_failures' => 0,
+            'active_runs' => array(),
+            'timed_out_runs' => array(),
+        ),
+        'dzn_worker_health_io_dzn_notification_dispatch_' . substr(hash('sha256', 'dzn_notification_dispatch'), 0, 8) => array(
+            'at' => 1790000100,
+            'code' => 'worker_health_write_failed',
+        ),
+        'dzn_worker_health_dzn_notification_rule_dispatch' => array(
+            'last_started_at' => 1790000200,
+            'last_heartbeat_at' => 1790000210,
+            'last_success_at' => 0,
+            'last_failure_at' => 1790000220,
+            'last_outcome' => 'failed',
+            'last_failure_error_code' => 'provider_error',
+            'consecutive_failures' => 2,
+            'active_runs' => array(array('started_at' => 1790000200)),
+            'timed_out_runs' => array(array('started_at' => 1790000100)),
+        ),
     );
     $GLOBALS['dzn_diag_cron'] = array(
         time() + 300 => array(
@@ -67,6 +121,12 @@ namespace {
             ),
             'dzn_post_intro_activation_dispatch' => array(
                 time() + 600 => array('schedule' => 'dzn_five_minutes', 'args' => array()),
+            ),
+            'dzn_notification_dispatch' => array(
+                time() + 300 => array('schedule' => 'dzn_two_minutes', 'args' => array()),
+            ),
+            'dzn_notification_rule_dispatch' => array(
+                time() + 120 => array('schedule' => 'dzn_two_minutes', 'args' => array()),
             ),
         ),
     );
@@ -82,7 +142,7 @@ namespace {
     function user_can(int|object $user, string $capability): bool { return false; }
     function get_current_user_id(): int { return 0; }
     function has_action(string $hook): int|false {
-        return $hook === 'dzn_google_meet_classroom_worker' ? 10 : false;
+        return in_array($hook, array('dzn_google_meet_classroom_worker', 'dzn_notification_dispatch', 'dzn_notification_rule_dispatch'), true) ? 10 : false;
     }
     function _get_cron_array(): array { return $GLOBALS['dzn_diag_cron']; }
 
@@ -130,6 +190,76 @@ namespace {
             return null;
         }
         public function get_results(string $sql, mixed $mode = null): array {
+            if (str_contains($sql, 'notification_rule_definitions') && str_contains($sql, 'GROUP BY state')) {
+                return array(
+                    array('label' => 'active', 'total' => 2),
+                    array('label' => 'draft', 'total' => 1),
+                );
+            }
+            if (str_contains($sql, 'notification_rule_versions') && str_contains($sql, 'GROUP BY state')) {
+                return array(
+                    array('label' => 'active', 'total' => 2),
+                    array('label' => 'superseded', 'total' => 1),
+                );
+            }
+            if (str_contains($sql, 'notification_rule_events') && str_contains($sql, 'GROUP BY state')) {
+                return array(
+                    array('label' => 'pending', 'total' => 3),
+                    array('label' => 'processed', 'total' => 4),
+                );
+            }
+            if (str_contains($sql, 'notification_rule_deliveries') && str_contains($sql, 'GROUP BY state')) {
+                return array(
+                    array('label' => 'scheduled', 'total' => 4),
+                    array('label' => 'delivered', 'total' => 2),
+                );
+            }
+            if (str_contains($sql, 'notification_rule_attempts') && str_contains($sql, 'GROUP BY channel,state,outcome_code')) {
+                return array(
+                    array(
+                        'channel' => 'email', 'state' => 'succeeded', 'outcome_code' => 'sent', 'total' => 5,
+                        'payload' => 'secret-provider-text', 'contact_envelope' => 'secret-recipient',
+                    ),
+                );
+            }
+            if (str_contains($sql, 'notification_rule_logs') && str_contains($sql, 'GROUP BY level,code')) {
+                return array(
+                    array('level' => 'info', 'code' => 'rate_limited', 'total' => 2, 'detail' => 'secret-provider-text'),
+                    array('level' => 'warning', 'code' => 'raw secret-provider-text', 'total' => 1, 'detail' => 'secret-recipient'),
+                );
+            }
+            if (str_contains($sql, 'platform_outbox') && str_contains($sql, 'notification_id IS NOT NULL')) {
+                return array(array('status' => 'pending', 'total' => 6), array('status' => 'processed', 'total' => 1));
+            }
+            if (str_contains($sql, 'notification_attempts') && str_contains($sql, 'GROUP BY state,outcome_code,failure_class')) {
+                return array(array(
+                    'state' => 'leased', 'outcome_code' => 'timeout', 'failure_class' => 'network', 'total' => 1,
+                    'secret' => 'secret-provider-text', 'contact_digest' => 'secret-digest',
+                ));
+            }
+            if (str_contains($sql, 'notification_deliveries') && str_contains($sql, 'GROUP BY delivery_state,applied')) {
+                return array(
+                    array('delivery_state' => 'delivered', 'applied' => 1, 'total' => 8),
+                    array('delivery_state' => 'failed', 'applied' => 0, 'total' => 2),
+                );
+            }
+            if (str_contains($sql, 'telnyx_messages') && str_contains($sql, 'GROUP BY provider,channel,state')) {
+                return array(array(
+                    'provider' => 'meta', 'channel' => 'whatsapp', 'state' => 'sent', 'total' => 9,
+                    'oldest' => '2026-11-05 00:00:00', 'newest' => '2026-11-05 01:00:00',
+                    'payload' => 'secret-message-body', 'contact_envelope' => 'secret-recipient',
+                ));
+            }
+            if (str_contains($sql, 'telnyx_events') && str_contains($sql, 'GROUP BY provider,event_type,delivery_state,outcome_code')) {
+                return array(array(
+                    'provider' => 'meta', 'event_type' => 'statuses', 'delivery_state' => 'delivered',
+                    'outcome_code' => 'ok', 'total' => 4, 'newest' => '2026-11-05 01:00:00',
+                    'payload' => 'secret-webhook-body', 'provider_event_reference_digest' => 'secret-provider-ref',
+                ));
+            }
+            if (str_contains($sql, 'notifications GROUP BY state') && !str_contains($sql, 'notification_rule_')) {
+                return array(array('label' => 'pending', 'total' => 5), array('label' => 'delivered', 'total' => 7));
+            }
             if (str_contains($sql, 'meet_classroom_events') && str_contains($sql, 'GROUP BY operation')) {
                 return array(
                     array(
@@ -319,6 +449,47 @@ namespace {
     $meetJson = json_encode($meet, JSON_UNESCAPED_SLASHES);
     foreach (array('@', 'ciphertext', 'access_token', 'refresh_token', 'client_secret', 'client_id', 'organizer_email', 'teacher_email', 'student_email', 'teacher_email_digest', 'student_email_digest', 'event_digest', 'meet_uri_digest', 'conference_digest', 'space_name', 'calendar_id', 'provider_payload', 'meeting_code', 'secret-provider-text', 'ciphertext', 'nonce', 'key_version') as $forbidden) {
         $assert(strpos($meetJson, $forbidden) === false, 'Meet diagnostic leaked a sensitive field or raw address: ' . $forbidden);
+    }
+
+    $notification = $out['notification_operational'] ?? null;
+    $assert(is_array($notification) && ($notification['read_only'] ?? false) === true, 'Notification operational section must be present and read-only.');
+    $rule = $notification['rule_engine'] ?? array();
+    $assert(($rule['cutover_option_present'] ?? false) === true, 'Rule cutover option presence is wrong.');
+    $assert(($rule['cutover_map'] ?? array()) === array('booking.confirmed.student' => true, 'lesson.reminder.student' => false), 'Rule cutover map must keep only valid event keys and booleans.');
+    $assert(($rule['cutover_enabled_count'] ?? 0) === 1 && ($rule['cutover_enabled_events'] ?? array()) === array('booking.confirmed.student'), 'Rule cutover enabled events are wrong.');
+    $assert(($rule['rule_definition_states']['active'] ?? 0) === 2, 'Rule definition state counts are wrong.');
+    $assert(($rule['rule_event_states']['pending'] ?? 0) === 3, 'Rule event state counts are wrong.');
+    $assert(($rule['rule_delivery_states']['scheduled'] ?? 0) === 4, 'Rule delivery state counts are wrong.');
+    $ruleAttempts = $rule['rule_attempt_outcomes'][0] ?? array();
+    $assert(($ruleAttempts['channel'] ?? '') === 'email' && ($ruleAttempts['state'] ?? '') === 'succeeded' && ($ruleAttempts['outcome_code'] ?? '') === 'sent' && ($ruleAttempts['total'] ?? 0) === 5, 'Rule attempt aggregate is wrong.');
+    $assert(!array_key_exists('payload', $ruleAttempts) && !array_key_exists('contact_envelope', $ruleAttempts), 'Rule attempt aggregate must whitelist safe fields.');
+    $logCodes = array_column($rule['rule_log_codes_24h'] ?? array(), 'total', 'code');
+    $assert(($logCodes['rate_limited'] ?? 0) === 2 && ($logCodes['other'] ?? 0) === 1, 'Rule log codes must be normalized to safe codes.');
+    $canonical = $notification['canonical_queue'] ?? array();
+    $assert(($canonical['notification_states']['pending'] ?? 0) === 5 && ($canonical['notification_states']['delivered'] ?? 0) === 7, 'Canonical notification state counts are wrong.');
+    $assert(($canonical['outbox_by_status']['pending'] ?? 0) === 6, 'Notification outbox status counts are wrong.');
+    $attemptOutcome = $canonical['attempt_outcomes'][0] ?? array();
+    $assert(($attemptOutcome['state'] ?? '') === 'leased' && ($attemptOutcome['outcome_code'] ?? '') === 'timeout' && ($attemptOutcome['failure_class'] ?? '') === 'network' && ($attemptOutcome['total'] ?? 0) === 1, 'Canonical attempt aggregate is wrong.');
+    $assert(!array_key_exists('secret', $attemptOutcome) && !array_key_exists('contact_digest', $attemptOutcome), 'Canonical attempt aggregate must whitelist safe fields.');
+    $delivery = $canonical['deliveries'][0] ?? array();
+    $assert(($delivery['delivery_state'] ?? '') === 'delivered' && ($delivery['applied'] ?? null) === true && ($delivery['total'] ?? 0) === 8, 'Canonical delivery aggregate is wrong.');
+    $providerMessage = $canonical['provider_message_states'][0] ?? array();
+    $assert(($providerMessage['provider'] ?? '') === 'meta' && ($providerMessage['channel'] ?? '') === 'whatsapp' && ($providerMessage['state'] ?? '') === 'sent' && ($providerMessage['total'] ?? 0) === 9, 'Provider message aggregate is wrong.');
+    $assert(!array_key_exists('payload', $providerMessage) && !array_key_exists('contact_envelope', $providerMessage), 'Provider message aggregate must whitelist safe fields.');
+    $webhook = $canonical['provider_webhook_outcomes'][0] ?? array();
+    $assert(($webhook['provider'] ?? '') === 'meta' && ($webhook['event_type'] ?? '') === 'statuses' && ($webhook['outcome_code'] ?? '') === 'ok' && ($webhook['total'] ?? 0) === 4, 'Provider webhook aggregate is wrong.');
+    $assert(!array_key_exists('payload', $webhook) && !array_key_exists('provider_event_reference_digest', $webhook), 'Provider webhook aggregate must whitelist safe fields.');
+    $workers = $notification['worker_health'] ?? array();
+    $dispatch = $workers['dispatch'] ?? array();
+    $assert(($dispatch['class_loaded'] ?? false) === true && ($dispatch['hook_registered'] ?? false) === true && ($dispatch['scheduled'] ?? false) === true && ($dispatch['occurrences'] ?? 0) === 1 && ($dispatch['recurrence'] ?? '') === 'dzn_two_minutes', 'Notification dispatch worker health scheduling is wrong.');
+    $assert(($dispatch['health']['last_outcome'] ?? '') === 'success' && ($dispatch['health']['last_success_at'] ?? '') === gmdate('Y-m-d H:i:s', 1790000120), 'Notification dispatch worker health values are wrong.');
+    $ruleWorker = $workers['rule_dispatch'] ?? array();
+    $assert(($ruleWorker['scheduled'] ?? false) === true && ($ruleWorker['health']['last_outcome'] ?? '') === 'failed' && ($ruleWorker['health']['last_failure_error_code'] ?? '') === 'provider_error' && ($ruleWorker['health']['consecutive_failures'] ?? 0) === 2 && ($ruleWorker['health']['active_run_count'] ?? 0) === 1 && ($ruleWorker['health']['timed_out_run_count'] ?? 0) === 1, 'Notification rule dispatch worker health values are wrong.');
+    $readiness = $notification['provider_readiness'] ?? array();
+    $assert(($readiness['status'] ?? '') === 'read' && ($readiness['whatsapp_send_ready'] ?? null) === true && ($readiness['whatsapp_webhook_ready'] ?? null) === false && ($readiness['sms_ir_verified'] ?? null) === true && ($readiness['notification_runtime_configured'] ?? null) === true, 'Notification provider readiness booleans are wrong.');
+    $notificationJson = (string) json_encode($notification, JSON_UNESCAPED_SLASHES);
+    foreach (array('secret-provider-text', 'secret-recipient', 'secret-digest', 'secret-message-body', 'secret-webhook-body', 'secret-provider-ref', 'contact_envelope', 'recipient_digest', 'provider_event_reference_digest', 'access_token', 'app_secret', 'payload') as $forbidden) {
+        $assert(strpos($notificationJson, $forbidden) === false, 'Notification operational diagnostic leaked a sensitive field or raw text: ' . $forbidden);
     }
 
     echo "Production release diagnostic output unit passed\n";

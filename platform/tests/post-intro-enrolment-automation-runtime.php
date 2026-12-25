@@ -2660,7 +2660,7 @@ dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}pos
     'a losing administrative completion must never write a preparation');
 
 // A Student no-show closure must remain honest across preparation retry and cancellation replay.
-$yBooking = $booking('y-no-show-reclass', 150, '07:17:00');
+$yBooking = $booking('y-no-show-reclass', 150, '22:35:00');
 wp_set_current_user($teacherUser);
 $preparations->recordTeacherOutcome($yBooking['confirmation'], $teacherId, 'delivered', 'Synthetic no-show reclassification delivery');
 $yPrep = $awaitPreparation(static fn () => $repository->preparationByBooking((int) $yBooking['request']));

@@ -26,8 +26,7 @@ final class PostIntroSettlementHook {
         // A settlement for a closed continuation is a late-capture exception, never a silent
         // activation. Keep the verified money evidence and raise one finance-visible exception;
         // do not queue an activation job or rewrite the preparation to payment_received.
-        if ($offer !== null && (string) ($offer->source_kind ?? '') === 'continuation_case'
-            && self::continuationClosed($repository, $offer)) {
+        if ($offer !== null && self::continuationClosed($repository, $offer)) {
             (new CommercialExceptionService())->recordWithinTransaction(array(
                 'reason_code' => 'payment_after_booking_closure',
                 'severity' => 'error',
@@ -119,8 +118,10 @@ final class PostIntroSettlementHook {
 
     /** A continuation is closed by its terminal decision, never by normal post-handoff release. */
     private static function continuationClosed(PostIntroRepository $repository, object $offer): bool {
+        $sourceKind = (string) ($offer->source_kind ?? '');
+        if ($sourceKind === 'direct_term') return false;
         $caseId = (int) ($offer->continuation_case_id ?? 0);
-        if ($caseId < 1) return true;
+        if ($caseId < 1) return $sourceKind === 'continuation_case';
         return \Delnavazan\Platform\Core\Application\PostIntroContinuationClosure::isClosed($repository->continuationCase($caseId));
     }
 }

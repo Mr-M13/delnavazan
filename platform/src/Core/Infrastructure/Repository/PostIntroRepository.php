@@ -79,7 +79,7 @@ final class PostIntroRepository {
     public function confirmationByBooking(int $bookingRequestId, bool $lock = false): ?object {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare(
-            "SELECT c.*, s.adult_self_attested, r.privacy_erased_at,
+            "SELECT c.*, r.student_id, s.adult_self_attested, r.privacy_erased_at,
                     COALESCE(NULLIF(course.name_fa,''),course.name_en) course_name,
                     COALESCE(NULLIF(t.display_name,''),NULLIF(t.english_name,''),t.persian_name) teacher_name
              FROM {$this->p}booking_request_confirmations c

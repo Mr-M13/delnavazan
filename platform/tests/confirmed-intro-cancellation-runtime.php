@@ -88,16 +88,6 @@ $lateCapture=$introPayments->recordProviderEvent(array('reference'=>(string)$pen
 $assert($lateCapture['accepted']===false&&$lateCapture['reason']==='intro_payment_state_conflict','A late capture after cancellation must be rejected by the state gate');
 $assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}intro_payment_obligations WHERE id=%d",(int)$pendingObligation['obligation_id']))==='cancelled','The late capture must not rewrite the cancelled obligation as paid');
 $assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}operational_exceptions WHERE exception_type='intro_payment_unreconciled' AND entity_type='booking_request' AND entity_id=%d AND status='open'",$request2))===1,'The late capture after cancellation must leave an operator-visible finance exception');
-// Reclassifying the closure as a Student no-show must update the closed obligation's reason,
-// and a later cancellation replay must not downgrade it back to a generic cancellation.
-$noShowResult=(new IntroStudentNoShowService())->close($request2,$suffix.'-noshow-reclass','Synthetic reclassification: the Student did not attend the introduction',$confirmation2);
-$assert(($noShowResult['state']??'')==='student_no_show','No-show reclassification of the closed booking failed');
-$assert((string)$wpdb->get_var($wpdb->prepare("SELECT failure_reason_code FROM {$p}intro_payment_obligations WHERE id=%d",(int)$pendingObligation['obligation_id']))==='intro_booking_no_show','No-show reclassification must update the closed obligation closure reason');
-$assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}intro_payment_obligations WHERE id=%d",(int)$pendingObligation['obligation_id']))==='cancelled','No-show reclassification must keep the obligation terminal');
-$assert((string)$wpdb->get_var($wpdb->prepare("SELECT reason_code FROM {$p}booking_request_cancellations WHERE confirmation_id=%d",$confirmation2))==='student_no_show','No-show reclassification must update the closure evidence reason');
-$cancelReplay=$service->cancel($request2,'admin','operational_change',$suffix.'-cancel-command-101',$confirmation2,0);
-$assert(($cancelReplay['state']??'')==='cancelled','Cancellation replay after no-show reclassification failed');
-$assert((string)$wpdb->get_var($wpdb->prepare("SELECT failure_reason_code FROM {$p}intro_payment_obligations WHERE id=%d",(int)$pendingObligation['obligation_id']))==='intro_booking_no_show','Cancellation replay must preserve the recorded no-show closure reason');
 $assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}canonical_continuation_reservations WHERE id=%d",$reservation))==='released','The Phase-Q hold was not released by the cancellation');
 $assert((int)$wpdb->get_var($wpdb->prepare("SELECT reservation_version FROM {$p}canonical_continuation_reservations WHERE id=%d",$reservation))===2,'The released reservation did not bump its version');
 $assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_continuation_decisions WHERE continuation_case_id=%d",$continuationCase))===2,'The release did not record exactly one decision');
@@ -109,4 +99,16 @@ $assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_req
 $assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}coordination_cases WHERE id=%d",$case2))==='closed','The ended-intro coordination case did not close');
 $caseAfter=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_continuation_cases WHERE id=%d",$continuationCase));
 $assert((string)$caseAfter->current_decision==='not_continuing'&&(int)$caseAfter->latest_decision_id===(int)$releasedDecision->id,'The continuation case decision pointer did not converge');
+// Reclassifying the closure as a Student no-show must update the closed obligation's reason,
+// and a later cancellation replay must not downgrade it back to a generic cancellation.
+$noShowResult=(new IntroStudentNoShowService())->close($request2,$suffix.'-noshow-reclass','Synthetic reclassification: the Student did not attend the introduction',$confirmation2);
+$assert(($noShowResult['state']??'')==='student_no_show','No-show reclassification of the closed booking failed');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT failure_reason_code FROM {$p}intro_payment_obligations WHERE id=%d",(int)$pendingObligation['obligation_id']))==='intro_booking_no_show','No-show reclassification must update the closed obligation closure reason');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}intro_payment_obligations WHERE id=%d",(int)$pendingObligation['obligation_id']))==='cancelled','No-show reclassification must keep the obligation terminal');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT reason_code FROM {$p}booking_request_cancellations WHERE confirmation_id=%d",$confirmation2))==='student_no_show','No-show reclassification must update the closure evidence reason');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}coordination_cases WHERE id=%d",$case2))==='student_no_show'&&(string)$wpdb->get_var($wpdb->prepare("SELECT state_reason_code FROM {$p}coordination_cases WHERE id=%d",$case2))==='student_no_show','No-show reclassification must record the Student no-show coordination state');
+$cancelReplay=$service->cancel($request2,'admin','operational_change',$suffix.'-cancel-command-101',$confirmation2,0);
+$assert(($cancelReplay['state']??'')==='cancelled','Cancellation replay after no-show reclassification failed');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT failure_reason_code FROM {$p}intro_payment_obligations WHERE id=%d",(int)$pendingObligation['obligation_id']))==='intro_booking_no_show','Cancellation replay must preserve the recorded no-show closure reason');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}coordination_cases WHERE id=%d",$case2))==='student_no_show'&&(string)$wpdb->get_var($wpdb->prepare("SELECT state_reason_code FROM {$p}coordination_cases WHERE id=%d",$case2))==='student_no_show','Cancellation replay must not downgrade the recorded no-show coordination state');
 echo wp_json_encode(array('cancellation'=>'idempotent','evidence'=>'immutable','notice'=>'queued_once','coordination'=>'closed','provider_failure'=>'retry','provider_recovery'=>'retracted','hold_release'=>'released')) . "\n";

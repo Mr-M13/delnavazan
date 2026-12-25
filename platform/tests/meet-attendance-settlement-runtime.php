@@ -183,7 +183,7 @@ $sessionsByParticipant=array(
 $transport=static function(string $method,string $uri,array $headers,?string $body) use($participantsByRecord,$sessionsByParticipant):array{
     $path=(string)parse_url($uri,PHP_URL_PATH);
     if(str_ends_with($path,'/participants')){
-        $record=substr($path,strlen('/v2/'));
+        $record=substr($path,strlen('/v2/'),-strlen('/participants'));
         if(isset($participantsByRecord[$record]))return array('status'=>200,'body'=>array('participants'=>$participantsByRecord[$record]),'raw'=>'{}');
     }
     if(str_ends_with($path,'/participantSessions')){
@@ -197,7 +197,7 @@ $meetService=new MeetAttendanceService($workspace,$api);
 wp_set_current_user(0);
 $meetResult=$meetService->reconcileClassroom($meetClassroom);
 wp_set_current_user(1);
-dzn_mas_assert(($meetResult['reconciled']??false)===true,'Meet reconciliation must reconcile the classroom');
+dzn_mas_assert(($meetResult['reconciled']??false)===true,'Meet reconciliation must reconcile the classroom: '.wp_json_encode($meetResult));
 dzn_mas_assert((int)($meetResult['canonical_ingested']??0)===2&&(int)($meetResult['deferred']??0)===0,'both participant sessions must be ingested and settled');
 $meetCase=$caseFor((int)$meetOccurrence['lesson_id'],(int)$meetOccurrence['version_id']);
 dzn_mas_assert($meetCase!==null&&(string)$meetCase->state==='settled','standard Meet attendance must reach a settled case');

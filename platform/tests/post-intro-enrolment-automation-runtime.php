@@ -2718,6 +2718,7 @@ $uOfferId = (int) $uPrep->offer_id;
 $uOffer = $repository->offer($uOfferId);
 $uObligations = $repository->obligationsForOffer($uOfferId);
 dzn_pia_assert($uOffer !== null && (string) $uOffer->state === 'issued' && count($uObligations) === 1, 'U paid closure offer fixture');
+wp_set_current_user($actor);
 $uSettled = $payments->ingest(array(
     'provider_key' => 'synthetic_provider', 'provider_mode' => 'live',
     'provider_reference' => 'post-intro-u-paid-' . $suffix, 'evidence_kind' => 'success',

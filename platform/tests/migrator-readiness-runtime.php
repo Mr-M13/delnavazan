@@ -76,7 +76,7 @@ $removeMarker('096_direct_term_activation');
 $wpdb->query("DROP TABLE IF EXISTS {$p}direct_term_activation_jobs");
 update_option($option,'65',false);
 $wpdb->suppress_errors(true);
-$injectFailure('SELECT ENGINE FROM information_schema.TABLES');
+$injectFailure("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='".$p."direct_term_activation_jobs'");
 dzn_mr_rejected(fn()=>Migrator::maybe_upgrade(),'Migration verification failed: missing direct_term_activation_jobs','direct-term activation verifier failure');
 $wpdb->suppress_errors(false);
 $clearFailure();

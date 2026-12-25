@@ -55,6 +55,7 @@ namespace {
         public function insertCommand(array $data): int { $this->commands[$data['command_key_digest']] = (object) $data; return count($this->commands); }
         public function eventFor(string $providerKey, string $eventReferenceDigest): ?object { foreach ($this->events as $row) if ((string) $row->provider_key === $providerKey && hash_equals((string) $row->provider_event_reference_digest, $eventReferenceDigest)) return $row; return null; }
         public function insertEvent(array $data): int { $id = $this->nextId++; $data['id'] = $id; $this->events[$id] = (object) $data; return $id; }
+        public function eventsFor(int $obligationId): array { $rows = array(); foreach ($this->events as $row) if ((int) ($row->intro_obligation_id ?? 0) === $obligationId) $rows[] = $row; return $rows; }
         public function activeSession(int $obligationId, bool $lock = false): ?object { return null; }
         public function closeSession(int $id, string $state, string $reason, string $at): void {}
         public function confirmation(int $id, bool $lock = false): ?object { return null; }
@@ -138,6 +139,31 @@ namespace {
     $full = $service->recordProviderEvent(array('reference' => $refundReference, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRefund2D', 'refund_reference' => 're_IntroRefund2D', 'event_kind' => 'refund_recorded', 'amount_minor' => 1500, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
     $assert($full['accepted'] === true && (string) $repository->obligations[$second['obligation_id']]->state === 'refunded', 'Refunds that cover the captured amount must close the obligation as refunded.');
     $assert((int) $repository->obligations[$second['obligation_id']]->refunded_amount_minor === 4000 && $repository->obligations[$second['obligation_id']]->refunded_at !== null, 'A fully refunded obligation must record its full amount and the refund instant.');
+
+    // ---------------------------------------------------------------- out-of-order refund and chargeback exposure
+    $third = $service->ensureObligation(array('booking_request_id' => 1013, 'confirmation_id' => 1024, 'student_id' => 33, 'teacher_id' => 44, 'course_id' => 55, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 3000), 'intro-unit-deferred-refund');
+    $thirdRef = (string) $repository->obligations[$third['obligation_id']]->reference_code;
+    $earlyRefund = $service->recordProviderEvent(array('reference' => $thirdRef, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroEarlyRefund1', 'refund_reference' => 're_IntroEarlyRefund1', 'event_kind' => 'refund_recorded', 'amount_minor' => 1000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
+    $assert($earlyRefund['accepted'] === true && $earlyRefund['reason'] === 'refund_awaiting_settlement', 'A verified refund before payment must be retained as deferred evidence');
+    $assert((string) $repository->obligations[$third['obligation_id']]->state === 'pending' && (int) ($repository->obligations[$third['obligation_id']]->refunded_amount_minor ?? 0) === 0, 'A deferred refund must not move an unpaid obligation');
+    $thirdPaid = $service->recordProviderEvent(array('reference' => $thirdRef, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroPaid3', 'event_kind' => 'payment_succeeded', 'amount_minor' => 3000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
+    $assert($thirdPaid['accepted'] === true && (string) $repository->obligations[$third['obligation_id']]->state === 'paid', 'Payment success must settle the obligation before applying the retained refund');
+    $assert((int) $repository->obligations[$third['obligation_id']]->refunded_amount_minor === 1000, 'The retained refund must be re-evaluated exactly once after settlement');
+    $deferredEvents = 0; $reconciledEvents = 0;
+    foreach ($repository->eventsFor($third['obligation_id']) as $event) {
+        if ((string) $event->result_state === 'deferred') $deferredEvents++;
+        if ((string) $event->result_state === 'accepted' && (string) $event->reason_code === 'reconciled_after_settlement') $reconciledEvents++;
+    }
+    $assert($deferredEvents === 1 && $reconciledEvents === 1, 'The deferred refund must stay traceable and converge once after payment');
+    $fourth = $service->ensureObligation(array('booking_request_id' => 1014, 'confirmation_id' => 1025, 'student_id' => 33, 'teacher_id' => 44, 'course_id' => 55, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 4000), 'intro-unit-chargeback-cap');
+    $fourthRef = (string) $repository->obligations[$fourth['obligation_id']]->reference_code;
+    $assert($service->recordProviderEvent(array('reference' => $fourthRef, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroPaid4', 'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'))['accepted'] === true, 'The fourth intro obligation must settle first');
+    $cb = $service->recordProviderEvent(array('reference' => $fourthRef, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroChargeback4', 'refund_reference' => 'dp_IntroChargeback4', 'event_kind' => 'chargeback_recorded', 'amount_minor' => 3000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
+    $assert($cb['accepted'] === true, 'An accepted intro chargeback must be recorded as an authoritative exposure fact');
+    $overIntroRefund = $service->recordProviderEvent(array('reference' => $fourthRef, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRefund4Over', 'refund_reference' => 're_IntroRefund4Over', 'event_kind' => 'refund_recorded', 'amount_minor' => 1500, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
+    $assert($overIntroRefund['accepted'] === false && $overIntroRefund['reason'] === 'intro_payment_refund_exceeds_amount', 'A refund above the remaining intro exposure after an accepted chargeback must be refused');
+    $okIntroRefund = $service->recordProviderEvent(array('reference' => $fourthRef, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroRefund4Ok', 'refund_reference' => 're_IntroRefund4Ok', 'event_kind' => 'refund_recorded', 'amount_minor' => 1000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live'));
+    $assert($okIntroRefund['accepted'] === true && (int) $repository->obligations[$fourth['obligation_id']]->refunded_amount_minor === 1000, 'A refund within the remaining intro exposure after chargeback must still be accepted');
 
     // ---------------------------------------------------------------- lost-webhook recovery
     require_once dirname(__DIR__) . '/src/Core/Infrastructure/Repository/ProviderIntegrationRepository.php';

@@ -293,7 +293,8 @@ if(!str_contains($intake,'private function decisionForEvent('))throw new Runtime
 if(!str_contains($intake,"if(!\$alwaysAppends&&!\$this->decisionIsOwed(\$last))return \$this->convergedDecision(\$eventId,\$last);"))throw new RuntimeException('[C9-1] an event that owes no decision must converge before any claim');
 if(!str_contains($intake,"if(\$claim===null)return \$this->convergeOnOwner(\$eventId);"))throw new RuntimeException('[C9-1] a worker that cannot own the claim must not do any work');
 if(!str_contains($intake,"return \$this->completeDecision(\$event,fn():array=>\$this->decide(\$event,\$envelope),'first_decision');"))throw new RuntimeException('[C9-1] a newly recorded event must take its first decision through the claim');
-if(!str_contains($intake,"return \$this->completeDecision(\$existing,fn():array=>\$this->decide(\$existing,\$envelope),'duplicate');"))throw new RuntimeException('[C9-1] a duplicate must converge or complete an owed decision through the claim');
+if(!str_contains($intake,"return \$this->completeDecision(\$effective,fn():array=>\$this->decide(\$effective,\$envelope),'duplicate');"))throw new RuntimeException('[C9-1] a duplicate must converge or complete an owed decision through the claim');
+if(!str_contains($intake,'legacyDisputeTypeEquivalent'))throw new RuntimeException('[C9-1] legacy dispute event redelivery must preserve immutable fact identity while using the current lifecycle vocabulary');
 if(str_contains($intake,'function appendDecision('))throw new RuntimeException('[C9-1] no decision may be appended outside the claim fence');
 if(strpos($intake,'settleDecisionClaim')>strpos($intake,'maxDecisionSequence'))throw new RuntimeException('[C9-1] the claim fence must precede the decision-sequence allocation');
 if(strpos($intake,'acquireDecisionClaim')>strpos($intake,"\$decision=\$decide();"))throw new RuntimeException('[C9-1] the claim must be acquired before any decision work runs');

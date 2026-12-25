@@ -2,7 +2,7 @@
 
 **Status:** records the Academy Administrator's 2026-12-26 financial policy direction and the
 controlled technical remediation implemented for `ORP-FIN-002` and `ORP-FIN-003` on branch
-`fix/orp-fin-002-003-financial-remediation-20261226` (baseline `origin/main` `799d78d1`). This record
+`fix/orp-fin-002-003-financial-reconciliation-20261226` (baseline `origin/main` `799d78d1`). This record
 does **not** close, waive or downgrade any finding. All findings remain **OPEN/unwaived** pending
 exact-head CI, independent review (GPT-6.2 Sol if access is restored, otherwise the authorised
 temporary DeepSeek independent-session reviewer), merge, canonical deployment (if required) and
@@ -186,3 +186,59 @@ database write or workflow dispatch was performed.
    Administrator approval/resourcing for an isolated environment with synthetic/anonymised data,
    isolation gate, outbound disabled/provider doubles, and an operator-only restore rehearsal with
    measured RPO/RTO and destruction of copies; not executed by this session.
+
+## 7. Independent review cycle 2 corrections (primary GPT-6.2 reviewer)
+
+The primary `reviewer` subagent returned a substantive `CHANGES_REQUIRED` verdict on
+`a0ed0f6910216388f9352409e9919c64e07dd00f` (child `ses_d5078288effe2B7JFJa76tuDS5`; cycle 1 was
+`BLOCKED` only for missing reviewer configuration hashes in the preflight, supplied in cycle 2).
+Corrections applied before the next exact-head review:
+
+1. **Attribution safety:** unmatched financial evidence now records the verified
+   `provider_account_id`, digest-only metadata obligation constraint and transition time in the
+   existing exception `safe_detail` (deferred refund/chargeback facts also retain the obligation
+   id/digest, account and transition metadata); recovery/acceptance scopes active mapping lookup to
+   that exact verified provider account, re-validates account provider/mode (and digest when
+   present), metadata constraints and mapping attribution inside the locked write transaction
+   (`CommercialPaymentService::verifyRetainedAttribution`), requires deferred rows to keep their
+   recorded obligation, and never attaches foreign-account or conflicting metadata facts (visible
+   unmatched/conflict exception remains).
+2. **Over-exposure:** verified refund/chargeback money beyond the settled amount is preserved in full
+   as accepted evidence with its controlled over-exposure reason (`refund_exceeds_settlement` /
+   `chargeback_exceeds_settlement`), counted in consumed exposure, leaving remaining refundable
+   amount `0`, non-zero over-exposure and a visible exception; manual refunds/assessment and the
+   Finance refund workspace refuse further reimbursement. The concurrency and signed-webhook tests
+   assert this.
+3. **Dispute ordering/serialization:** all chargeback/refund acceptance and reversal operations take
+   a named provider-reference lifecycle lock before any transaction/account-root lock; reversal runs
+   inside the fenced `decisionWorkUnit`; command replay validates payload/domain/operation; reversal
+   markers retain account, amount, currency and provider event transition time and validate later
+   contradictory/out-of-order events; accepted chargebacks carry a controlled authoritative marker;
+   the reversal ordering test now uses earlier lost vs later won provider timestamps.
+4. **Durable recovery:** provider-object mapping link (`link`/`linkVerifiedEvent`) fires the
+   post-commit mapping hook that reconciles the mapped obligation; settlement/evidence replay also
+   triggers reconciliation; the existing Finance maintenance hook runs a worker-principal recovery
+   sweep over deferred, pending-decision and mapped-unmatched evidence (all pages, not only the
+   oldest 500). The interruption test now recovers through the maintenance sweep without webhook
+   redelivery; delayed mapping after settlement is reconciled when the mapping arrives.
+5. **Verified-fact retention and intro scope:** financial intake catches invalid/unsupported
+   amount/currency before evidence insertion and records a non-prunable `observed`
+   `financial_evidence_unresolvable` decision plus visible exception with safe provider facts (no
+   discard/pruning); intro pre-payment refunds are retained as deferred and reconciled once on later
+   verified payment; accepted intro chargebacks/reversals count toward the intro refundable cap;
+   legacy accepted chargeback rows without the authoritative marker are exposed as unresolved
+   blocking exposure (including the Finance refund workspace/assessment and a proactive maintenance
+   exception), block manual refunds pending finance review regardless of arithmetic remainder, and
+   are never silently trusted; translator no longer treats an absent refund status as success
+   (durable `refund_pending`); exact redelivery of pre-lifecycle dispute and non-succeeded refund
+   events preserves immutable fact identity via legacy normalized-type equivalence.
+6. **Governance/tests:** `AGENTS.md` §2 records the Finance runtime reconciliation concurrency races
+   (same commit; controls changed recorded in the PR); runtime currency assertion corrected to
+   canonical `USD`; new signed-webhook assertions cover foreign-account exclusion, delayed mapping
+   after settlement, maintenance recovery, over-exposure manual-refund refusal, legacy chargeback
+   rows, out-of-order reversal timestamps and unresolvable/incomplete financial events preserved as
+   non-prunable observed decisions plus visible exceptions; `intro-payment-unit.php` covers deferred
+   intro refunds and chargeback cap.
+
+All findings remain OPEN/unwaived pending exact-head CI, independent review, merge/deploy and formal
+verification.

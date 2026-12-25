@@ -91,7 +91,8 @@ final class StripeEventTranslator implements ProviderEventTranslator {
             $this->amount($object,$rawType),$this->currency($object),$this->reference($metadata,'obligation_reference'),
             $this->reference($metadata,'provider_account_reference'),
             isset($object['id'])&&is_string($object['id'])?$object['id']:null,$this->methodFamily($object),
-            $this->evidenceReference($rawType,$object),$this->relatedObjectReferences($object)
+            $this->evidenceReference($rawType,$object),$this->relatedObjectReferences($object),
+            $this->eventCreatedAt($decoded)
         ));
     }
 
@@ -189,8 +190,8 @@ final class StripeEventTranslator implements ProviderEventTranslator {
         }
         $status=is_string($refund['status']??null)?strtolower(trim((string)$refund['status'])):'';
         return match($status){
-            '','succeeded'=>'refund_recorded',
-            'pending','requires_action','processing'=>'refund_pending',
+            'succeeded'=>'refund_recorded',
+            '','pending','requires_action','processing'=>'refund_pending',
             'failed','canceled','cancelled'=>'refund_failed',
             default=>'unrecognised_provider_event',
         };
@@ -234,6 +235,10 @@ final class StripeEventTranslator implements ProviderEventTranslator {
             }
         }
         return array_values(array_unique($references));
+    }
+    private function eventCreatedAt(array $decoded):?string{
+        if(isset($decoded['created'])&&is_numeric($decoded['created']))return gmdate('Y-m-d H:i:s',(int)$decoded['created']);
+        return null;
     }
     private function unixTime($value):?string{
         return is_numeric($value)?gmdate('Y-m-d H:i:s',(int)$value):null;

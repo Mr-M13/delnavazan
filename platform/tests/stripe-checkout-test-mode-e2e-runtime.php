@@ -496,7 +496,7 @@ $mismatchBody = (string) wp_json_encode(array(
 ));
 $intake->receive('stripe', $selector, $mismatchBody, $headersFor($mismatchBody));
 $mismatchRow = $wpdb->get_row("SELECT * FROM {$p}commercial_payment_evidence WHERE evidence_kind='refund' AND obligation_id=" . $obligationAId . " ORDER BY id DESC LIMIT 1");
-dzn_checkout_e2e_assert($mismatchRow !== null && (string) $mismatchRow->processing_state === 'rejected' && (string) $mismatchRow->reason_code === 'currency_mismatch' && (string) $mismatchRow->currency === 'usd', 'A refund in another currency must be preserved as rejected evidence without conversion');
+dzn_checkout_e2e_assert($mismatchRow !== null && (string) $mismatchRow->processing_state === 'rejected' && (string) $mismatchRow->reason_code === 'currency_mismatch' && (string) $mismatchRow->currency === 'USD', 'A refund in another currency must be preserved as rejected evidence without conversion');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='currency_mismatch' AND evidence_id=%d", (int) $mismatchRow->id)) === 1, 'A currency-mismatched refund must be escalated as a visible exception');
 $balanceA = (new ManualRefundService())->refundBalance($obligationAId);
 dzn_checkout_e2e_assert((int) $balanceA['remaining_minor'] === 20000 && (int) $balanceA['refunded_minor'] === 5000, 'A rejected currency-mismatched refund must not change the refundable balance');
@@ -519,9 +519,9 @@ $overBody = (string) wp_json_encode(array(
 ));
 $intake->receive('stripe', $selector, $overBody, $headersFor($overBody));
 $overRow = $wpdb->get_row("SELECT * FROM {$p}commercial_payment_evidence WHERE evidence_kind='refund' AND obligation_id=" . $obligationAId . " ORDER BY id DESC LIMIT 1");
-dzn_checkout_e2e_assert($overRow !== null && (string) $overRow->processing_state === 'rejected' && (string) $overRow->reason_code === 'refund_exceeds_settlement', 'A refund after the accepted exposure is exhausted must be rejected as evidence');
+dzn_checkout_e2e_assert($overRow !== null && (string) $overRow->processing_state === 'accepted' && (string) $overRow->reason_code === 'refund_exceeds_settlement', 'A verified refund beyond the captured exposure must be preserved in full with an over-exposure reason rather than authorizing further reimbursement');
 $balanceA = (new ManualRefundService())->refundBalance($obligationAId);
-dzn_checkout_e2e_assert((int) $balanceA['refunded_minor'] === 25000 && (int) $balanceA['remaining_minor'] === 0 && (int) $balanceA['over_refund_minor'] === 0, 'A rejected over-refund must not be subtracted twice or floor away accepted exposure');
+dzn_checkout_e2e_assert((int) $balanceA['refunded_minor'] === 25100 && (int) $balanceA['remaining_minor'] === 0 && (int) $balanceA['over_refund_minor'] === 100, 'Verified over-exposure must be visible and block any positive refundable remainder');
 $manualRefusal = '';
 try {
     (new ManualRefundService())->record(array(
@@ -531,7 +531,7 @@ try {
 } catch (\InvalidArgumentException $error) {
     $manualRefusal = $error->getMessage();
 }
-dzn_checkout_e2e_assert($manualRefusal === 'manual_refund_already_complete', 'A fully consumed obligation (refunds plus chargebacks) must refuse another manual refund');
+dzn_checkout_e2e_assert($manualRefusal === 'manual_refund_over_refund_detected', 'A fully consumed/over-exposed obligation must refuse another manual refund and surface the over-exposure exception');
 
 // B. Chargeback before settlement: deferred -> accepted after settlement -> reversed by authoritative state.
 $finB = $newFinancialOffer('pre-settlement-chargeback');
@@ -590,7 +590,9 @@ dzn_checkout_e2e_assert((int) $balanceB['chargeback_minor'] === 0 && (int) $bala
 // A reversal that arrives before any accepted chargeback blocks a later out-of-order loss.
 $disputeB2 = 'dp_' . bin2hex(random_bytes(12));
 $disputeB2Base = array('id' => $disputeB2, 'object' => 'dispute', 'amount' => 3000, 'currency' => strtolower((string) $offerB['currency']), 'created' => time() - 6, 'charge' => $chargeB);
-$wonFirstBody = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => time() - 5, 'livemode' => false, 'data' => array('object' => array_merge($disputeB2Base, array('status' => 'won')))));
+// The won reversal is the later provider event (created -3) delivered first; the earlier lost
+// event (created -4) arrives later out of order and must not override the authoritative reversal.
+$wonFirstBody = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => time() - 3, 'livemode' => false, 'data' => array('object' => array_merge($disputeB2Base, array('status' => 'won')))));
 $intake->receive('stripe', $selector, $wonFirstBody, $headersFor($wonFirstBody));
 $lostSecondBody = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => time() - 4, 'livemode' => false, 'data' => array('object' => array_merge($disputeB2Base, array('status' => 'lost')))));
 $intake->receive('stripe', $selector, $lostSecondBody, $headersFor($lostSecondBody));
@@ -652,9 +654,11 @@ dzn_r1_fix_settle($offerD, 1, 'fin002-unrelated-settle');
 $stillUnmatchedC = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $unmatchedC->id));
 dzn_checkout_e2e_assert($stillUnmatchedC !== null && (string) $stillUnmatchedC->processing_state === 'unmatched' && $stillUnmatchedC->obligation_id === null, 'A settlement of an unrelated obligation must never attach unmatched refund evidence');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d", (int) $unmatchedC->id)) === 0, 'Permanent mapping failure must remain an open unmatched exception without a false review case');
-$linkObject($obligationCId, 'intent', $intentC, 'delayed-intent');
 wp_set_current_user(1);
 dzn_r1_fix_settle($offerC, 1, 'fin002-delayed-settle');
+$afterSettleC = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $unmatchedC->id));
+dzn_checkout_e2e_assert($afterSettleC !== null && (string) $afterSettleC->processing_state === 'unmatched', 'A settlement without the delayed mapping must leave unmatched evidence preserved, not guessed');
+$linkObject($obligationCId, 'intent', $intentC, 'delayed-intent');
 $reconciledC = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $unmatchedC->id));
 dzn_checkout_e2e_assert($reconciledC !== null && (string) $reconciledC->processing_state === 'accepted' && (int) $reconciledC->obligation_id === $obligationCId && (int) $reconciledC->offer_id === (int) $offerC['offer_id'], 'Delayed payment mapping plus settlement must deterministically attribute and accept the retained refund');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d AND kind='refund'", (int) $unmatchedC->id)) === 1, 'The reconciled delayed-mapping refund must open one routed review case');
@@ -684,12 +688,111 @@ add_action(DeferredFinancialReconciliationHook::HOOK, array(DeferredFinancialRec
 $interruptedE = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $deferredE->id));
 dzn_checkout_e2e_assert($interruptedE !== null && (string) $interruptedE->processing_state === 'deferred', 'A skipped reconciliation hook must leave the retained evidence visible as deferred after settlement');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d", (int) $deferredE->id)) === 0, 'An interrupted reconciliation must not fabricate a review case');
-$intake->receive('stripe', $selector, $refundEBody, $headersFor($refundEBody));
+DeferredFinancialReconciliationHook::runMaintenance();
 $recoveredE = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $deferredE->id));
-dzn_checkout_e2e_assert($recoveredE !== null && (string) $recoveredE->processing_state === 'accepted', 'Re-delivering the retained refund event after settlement must recover the interrupted reconciliation');
+dzn_checkout_e2e_assert($recoveredE !== null && (string) $recoveredE->processing_state === 'accepted', 'The Finance maintenance sweep must recover the interrupted reconciliation without requiring webhook redelivery');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d", (int) $deferredE->id)) === 1, 'Retry recovery must open the review case exactly once');
 $balanceE = (new ManualRefundService())->refundBalance($obligationEId);
 dzn_checkout_e2e_assert((int) $balanceE['refunded_minor'] === 4000 && (int) $balanceE['remaining_minor'] === 21000, 'Retry recovery must count the refund exactly once');
+
+// F. Foreign-account mapping cannot attribute evidence from the verified account; delayed linkage
+//    after settlement is recovered by the mapping hook/maintenance path.
+$finF = $newFinancialOffer('foreign-account');
+$offerF = $finF['offer'];
+$obligationFId = (int) $finF['obligation']['obligation_id'];
+wp_set_current_user(1);
+$foreignAccount = (new PaymentProviderAccountService())->register(array(
+    'provider_key' => 'stripe', 'mode' => 'test', 'reference_code' => 'foreign-' . bin2hex(random_bytes(4)),
+    'account_reference' => 'acct-foreign-' . bin2hex(random_bytes(5)), 'execution_state' => 'disabled', 'credential_state' => 'configured',
+    'evidence_channel' => 'staff_record', 'evidence_reference' => 'fin002-foreign-account-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_checkout_e2e_key('fin002-foreign-account'));
+$foreignAccountId = (int) $foreignAccount['provider_account_id'];
+$intentF = 'pi_' . bin2hex(random_bytes(12));
+$chargeF = 'ch_' . bin2hex(random_bytes(12));
+wp_set_current_user(1);
+(new PaymentProviderObjectService())->link(array(
+    'provider_account_id' => $foreignAccountId, 'object_kind' => 'intent', 'canonical_kind' => 'obligation', 'canonical_id' => $obligationFId,
+    'object_reference' => $intentF, 'evidence_channel' => 'staff_record',
+    'evidence_reference' => 'fin002-foreign-link-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_checkout_e2e_key('fin002-foreign-link'));
+dzn_r1_fix_settle($offerF, 1, 'fin002-foreign-settle');
+$refundF = 're_' . bin2hex(random_bytes(12));
+$refundFBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time(), 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $refundF, 'object' => 'refund', 'amount' => 2500, 'currency' => strtolower((string) $offerF['currency']),
+        'status' => 'succeeded', 'created' => time() - 2, 'charge' => $chargeF, 'payment_intent' => $intentF,
+    )),
+));
+$intake->receive('stripe', $selector, $refundFBody, $headersFor($refundFBody));
+$unmatchedF = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE obligation_reference_digest IS NULL AND provider_key='stripe' AND evidence_kind='refund' AND processing_state='unmatched' ORDER BY id DESC LIMIT 1"));
+dzn_checkout_e2e_assert($unmatchedF !== null, 'A refund supported only by a foreign-account mapping must remain unmatched evidence');
+$unmatchedExceptionF = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_exceptions WHERE evidence_id=%d AND reason_code='unmatched_payment_evidence' ORDER BY id DESC LIMIT 1", (int) $unmatchedF->id));
+$unmatchedDetailF = $unmatchedExceptionF ? json_decode((string) $unmatchedExceptionF->safe_detail, true) : null;
+dzn_checkout_e2e_assert(is_array($unmatchedDetailF) && (int) ($unmatchedDetailF['provider_account_id'] ?? 0) === $accountId, 'Unmatched financial evidence must bind its recovery to the verified provider account');
+DeferredFinancialReconciliationHook::runMaintenance();
+$stillUnmatchedF = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $unmatchedF->id));
+dzn_checkout_e2e_assert($stillUnmatchedF !== null && (string) $stillUnmatchedF->processing_state === 'unmatched' && $stillUnmatchedF->obligation_id === null, 'A foreign-account mapping must never debit the target obligation even during recovery');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund' AND processing_state='accepted'", $obligationFId)) === 0, 'No accepted refund may exist for a foreign-account-only mapping');
+
+// G. Legacy accepted chargeback rows without the authoritative lifecycle marker remain visible as
+//    unresolved exposure and block manual refunds rather than being silently trusted or ignored.
+$legacyPurchaseId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial_purchases WHERE offer_id=%d", (int) $offerF['offer_id']));
+$legacyObligation = $wpdb->get_row($wpdb->prepare("SELECT obligation_reference_digest FROM {$p}commercial_offer_obligations WHERE id=%d", $obligationFId));
+$wpdb->insert($p . 'commercial_payment_evidence', array(
+    'uid' => Identifier::uid(), 'reference_code' => null, 'provider_key' => 'stripe', 'provider_account_digest' => null, 'provider_mode' => 'test',
+    'evidence_reference_digest' => hash('sha256', 'legacy-chargeback-' . bin2hex(random_bytes(8))),
+    'evidence_fact_digest' => hash('sha256', 'legacy-chargeback-fact-' . bin2hex(random_bytes(8))),
+    'evidence_kind' => 'chargeback', 'amount_minor' => 25000, 'currency' => (string) $offerF['currency'],
+    'obligation_reference_digest' => (string) $legacyObligation->obligation_reference_digest,
+    'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'ingested_at' => gmdate('Y-m-d H:i:s'),
+    'processing_state' => 'accepted', 'reason_code' => null, 'offer_id' => (int) $offerF['offer_id'],
+    'purchase_id' => $legacyPurchaseId, 'obligation_id' => $obligationFId, 'created_at' => gmdate('Y-m-d H:i:s'), 'created_by' => 1,
+));
+$legacyBalanceF = (new ManualRefundService())->refundBalance($obligationFId);
+dzn_checkout_e2e_assert((int) $legacyBalanceF['unresolved_chargeback_minor'] === 25000 && (int) $legacyBalanceF['remaining_minor'] === 0, 'A legacy accepted chargeback row must be surfaced as unresolved blocking exposure');
+$legacyRefusal = '';
+try {
+    (new ManualRefundService())->record(array(
+        'offer_uid' => (string) $offerF['offer_uid'], 'obligation_sequence' => 1, 'amount' => '1.00',
+        'evidence_reference' => 'FIN002-MANUAL-LEGACY-CHARGEBACK', 'refunded_on' => gmdate('Y-m-d'),
+    ), dzn_checkout_e2e_key('fin002-manual-legacy-chargeback'));
+} catch (\InvalidArgumentException $error) {
+    $legacyRefusal = $error->getMessage();
+}
+dzn_checkout_e2e_assert($legacyRefusal === 'manual_refund_unresolved_chargeback_review_required', 'A legacy accepted chargeback without lifecycle proof must block manual refunds for finance review');
+
+// H. A verified financial event whose amount/currency cannot enter exact evidence is retained as
+//    a non-prunable observed decision plus visible exception, never discarded or pruned.
+$unresolvableRefund = 're_' . bin2hex(random_bytes(12));
+$unresolvableBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time(), 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $unresolvableRefund, 'object' => 'refund', 'amount' => 1000, 'currency' => 'zzz',
+        'status' => 'succeeded', 'created' => time() - 2, 'charge' => $chargeA,
+    )),
+));
+$unresolvableResult = $intake->receive('stripe', $selector, $unresolvableBody, $headersFor($unresolvableBody));
+dzn_checkout_e2e_assert(($unresolvableResult['verification_state'] ?? null) === 'verified' && (int) ($unresolvableResult['status'] ?? 0) === 200, 'A verified financial event with an unsupported currency must be acknowledged and retained');
+$unresolvableEventId = (int) $wpdb->get_var("SELECT id FROM {$p}payment_provider_events ORDER BY id DESC LIMIT 1");
+$unresolvableDecision = $latestDecisionForEvent($unresolvableEventId);
+dzn_checkout_e2e_assert($unresolvableDecision !== null && (string) $unresolvableDecision->decision_state === 'observed' && (string) $unresolvableDecision->reason_code === 'financial_evidence_unresolvable', 'An unresolvable financial fact must be a durable observed decision rather than a prunable refusal');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE provider_key='stripe' AND evidence_reference_digest=%s", PaymentExecutionIdempotency::reference($unresolvableRefund))) === 0, 'An unsupported-currency fact must not create invalid R1 evidence');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='financial_evidence_unresolvable' AND state='open' AND obligation_id=%d", $obligationAId)) === 1, 'An unresolvable financial fact must remain visible to finance');
+$incompleteRefund = 're_' . bin2hex(random_bytes(12));
+$incompleteBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time(), 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $incompleteRefund, 'object' => 'refund', 'amount' => 1000, 'status' => 'succeeded',
+        'created' => time() - 2, 'charge' => $chargeA,
+    )),
+));
+$incompleteResult = $intake->receive('stripe', $selector, $incompleteBody, $headersFor($incompleteBody));
+dzn_checkout_e2e_assert(($incompleteResult['verification_state'] ?? null) === 'verified', 'A financial event missing its currency pair must be acknowledged and retained');
+$incompleteEventId = (int) $wpdb->get_var("SELECT id FROM {$p}payment_provider_events ORDER BY id DESC LIMIT 1");
+$incompleteDecision = $latestDecisionForEvent($incompleteEventId);
+dzn_checkout_e2e_assert($incompleteDecision !== null && (string) $incompleteDecision->decision_state === 'observed' && (string) $incompleteDecision->reason_code === 'financial_evidence_unresolvable', 'An incomplete amount/currency pair must remain a durable observed unresolvable fact');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='financial_evidence_unresolvable' AND state='open' AND obligation_id=%d", $obligationAId)) >= 1, 'An incomplete amount/currency pair must remain visible to finance');
 
 // An identical duplicate verified webhook must converge on the existing event and settlement.
 $eventsBeforeReplay = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_events");

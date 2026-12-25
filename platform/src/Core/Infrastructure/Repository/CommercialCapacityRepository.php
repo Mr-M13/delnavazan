@@ -151,7 +151,19 @@ final class CommercialCapacityRepository {
     }
     public function exception(int $exceptionId,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}commercial_exceptions WHERE id=%d".($lock?' FOR UPDATE':''),$exceptionId);}
     public function openExceptionForEvidence(int $evidenceId):?object{return $this->one("SELECT * FROM {$this->p}commercial_exceptions WHERE evidence_id=%d AND state='open' ORDER BY id DESC LIMIT 1 FOR UPDATE",$evidenceId);}
-    public function latestExceptionForEvidenceReason(int $evidenceId,string $reason):?object{return $this->one("SELECT * FROM {$this->p}commercial_exceptions WHERE evidence_id=%d AND reason_code=%s ORDER BY id DESC LIMIT 1",$evidenceId,$reason);}
+    public function latestExceptionForEvidenceReason(int $evidenceId,string $reason,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}commercial_exceptions WHERE evidence_id=%d AND reason_code=%s ORDER BY id DESC LIMIT 1".($lock?' FOR UPDATE':''),$evidenceId,$reason);}
+    /** Serialize dispute/financial lifecycle transitions by a keyed advisory lock; release in finally. */
+    public function acquireNamedLock(string $key,int $timeout=5):string{
+        global $wpdb;
+        $name='dzn_financial_lock_'.substr(hash('sha256',$key),0,40);
+        $acquired=$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s,%d)',$name,max(1,$timeout)));
+        if((string)$acquired!=='1')throw new \RuntimeException('financial_lifecycle_lock_unavailable');
+        return $name;
+    }
+    public function releaseNamedLock(string $name):void{
+        global $wpdb;
+        if($name!=='')$wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$name));
+    }
     public function exceptionByFingerprint(string $fingerprint):?object{return $this->one("SELECT * FROM {$this->p}commercial_exceptions WHERE fingerprint=%s ORDER BY id DESC LIMIT 1",$fingerprint);}
     public function exceptions(string $state='open'):array{
         global $wpdb;

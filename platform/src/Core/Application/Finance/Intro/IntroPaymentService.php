@@ -199,6 +199,7 @@ final class IntroPaymentService {
         $now = gmdate('Y-m-d H:i:s');
         $actor = max(0, (int) get_current_user_id());
         $dispatch = null;
+        $deferredRefundRejections = array();
         $this->repository->begin();
         try {
             $obligation = $this->repository->obligationByReference($digest, true);
@@ -210,23 +211,25 @@ final class IntroPaymentService {
                 $retryDispatch = ($kind === 'payment_succeeded' && (string) $existing->result_state === 'accepted' && (string) $obligation->state === self::STATE_PAID) ? (int) $obligation->confirmation_id : null;
                 $this->repository->commit();
                 if ($retryDispatch !== null) $this->confirmPaidBooking($retryDispatch);
-                if ($lifecycle && (string) $existing->result_state === 'observed') $this->recordLifecycleProviderEvent($obligation, $kind);
+                if ($lifecycle && in_array((string) $existing->result_state, array('observed', 'accepted'), true)) $this->recordLifecycleProviderEvent($obligation, $kind);
+                if ((string) $existing->result_state === 'deferred') $this->recordDeferredRefundException($obligation, $existing);
                 // A webhook retry re-records the fingerprinted operational exception so a
                 // transient exception-write failure cannot hide the captured payment.
                 if ((string) $existing->result_state === 'rejected') {
                     $this->recordRejectedProviderEvent($obligation, $kind, (string) $existing->reason_code, $existing->amount_minor === null ? null : (int) $existing->amount_minor, $existing->currency === null ? null : (string) $existing->currency);
                 }
-                return array('accepted' => in_array((string) $existing->result_state, array('accepted', 'observed'), true), 'reason' => $existing->reason_code === null ? null : (string) $existing->reason_code, 'obligation_id' => (int) $obligation->id, 'idempotent' => true);
+                return array('accepted' => in_array((string) $existing->result_state, array('accepted', 'observed', 'deferred'), true), 'reason' => $existing->reason_code === null ? null : (string) $existing->reason_code, 'obligation_id' => (int) $obligation->id, 'idempotent' => true);
             }
             if ($lifecycle) {
                 // A verified refund/dispute lifecycle observation is durably recorded without
                 // changing money state or booking state: only a succeeded refund or accepted
                 // chargeback evidence may drive a financial consequence, and those remain explicit.
+                $acceptedLifecycle = in_array($kind, array('chargeback_recorded', 'chargeback_reversed'), true);
                 $this->repository->insertEvent(array(
                     'uid' => Identifier::uid(), 'intro_obligation_id' => (int) $obligation->id,
                     'provider_key' => $provider, 'provider_mode' => $providerMode, 'provider_event_reference_digest' => $eventDigest,
                     'event_kind' => $kind, 'amount_minor' => $amount, 'currency' => $currency,
-                    'provider_occurred_at' => $occurredAt, 'result_state' => 'observed', 'reason_code' => $kind,
+                    'provider_occurred_at' => $occurredAt, 'result_state' => $acceptedLifecycle ? 'accepted' : 'observed', 'reason_code' => $kind,
                     'recorded_at' => $now, 'created_at' => $now,
                 ));
                 $this->repository->commit();
@@ -234,6 +237,7 @@ final class IntroPaymentService {
                 return array('accepted' => true, 'reason' => null, 'obligation_id' => (int) $obligation->id, 'idempotent' => false);
             }
             $reason = null;
+            $deferRefund = false;
             // A captured event must carry a usable amount and currency before it can be compared
             // with the obligation. A failed event carries no money, so only its state is checked.
             if ($kind === 'payment_succeeded' || $kind === 'refund_recorded') {
@@ -241,8 +245,8 @@ final class IntroPaymentService {
                     $reason = 'intro_payment_amount_required';
                 } elseif ($kind === 'payment_succeeded' && (int) $obligation->amount_minor !== $amount) {
                     $reason = 'intro_payment_amount_mismatch';
-                } elseif ($kind === 'refund_recorded' && $amount > (int) $obligation->amount_minor - (int) ($obligation->refunded_amount_minor ?? 0)) {
-                    // The cumulative refunded amount can never exceed the captured amount.
+                } elseif ($kind === 'refund_recorded' && $amount > (int) $obligation->amount_minor - (int) ($obligation->refunded_amount_minor ?? 0) - $this->introChargebackExposure((int) $obligation->id)) {
+                    // The cumulative refunded amount plus accepted chargeback exposure can never exceed the captured amount.
                     $reason = 'intro_payment_refund_exceeds_amount';
                 } elseif (strtoupper((string) $obligation->currency) !== $currency) {
                     $reason = 'intro_payment_currency_mismatch';
@@ -256,11 +260,19 @@ final class IntroPaymentService {
                 // rejected, so no booking moves. The operational exception recorded
                 // below is the finance-visible authority for reconciliation.
             } elseif ($reason === null && $kind === 'refund_recorded' && !in_array((string) $obligation->state, array(self::STATE_PAID, self::STATE_REFUNDED), true)) {
-                $reason = 'intro_payment_state_conflict';
+                if (in_array((string) $obligation->state, array(self::STATE_PENDING, self::STATE_FAILED), true)) {
+                    // Verified refund arrived before the intro payment was captured: retain it for
+                    // deterministic reconciliation when a later verified settlement succeeds.
+                    $reason = 'refund_awaiting_settlement';
+                    $deferRefund = true;
+                } else {
+                    $reason = 'intro_payment_state_conflict';
+                }
             } elseif ($reason === null && $kind === 'payment_failed' && in_array((string) $obligation->state, array(self::STATE_PAID, self::STATE_REFUNDED, self::STATE_CANCELLED, self::STATE_EXPIRED), true)) {
                 $reason = 'intro_payment_state_conflict';
             }
-            $resultState = $reason === null ? 'accepted' : 'rejected';
+            $deferRefund = $deferRefund ?? false;
+            $resultState = $deferRefund ? 'deferred' : ($reason === null ? 'accepted' : 'rejected');
             $this->repository->insertEvent(array(
                 'uid' => Identifier::uid(), 'intro_obligation_id' => (int) $obligation->id,
                 'provider_key' => $provider, 'provider_mode' => $providerMode, 'provider_event_reference_digest' => $eventDigest,
@@ -303,6 +315,10 @@ final class IntroPaymentService {
                     }
                     $this->repository->updateObligation((int) $obligation->id, (int) $obligation->version, $changes);
                 }
+                if ($kind === 'payment_succeeded') {
+                    $fresh = $this->repository->obligation((int) $obligation->id, true);
+                    if ($fresh) $deferredRefundRejections = $this->reconcileDeferredIntroRefunds($fresh, $actor, $now);
+                }
             }
             if ($resultState === 'accepted' && $kind === 'payment_succeeded' && $currency === 'AUD' && $amount !== null && $amount > 0 && PaymentProvenance::isLiveRevenue($providerMode)) {
                 $feeState = (string) ($event['fee_state'] ?? (array_key_exists('fee_minor', $event) && $event['fee_minor'] !== null ? 'known' : ($provider === self::PROVIDER_KEY ? 'pending' : 'known')));
@@ -323,10 +339,12 @@ final class IntroPaymentService {
             throw $error;
         }
         if ($dispatch !== null) $this->confirmPaidBooking($dispatch);
+        if ($resultState === 'deferred') $this->recordDeferredRefundException($obligation, (object) array('intro_obligation_id' => (int) $obligation->id, 'amount_minor' => $amount, 'currency' => $currency));
+        foreach ($deferredRefundRejections as $rejection) $this->recordRejectedProviderEvent($rejection['obligation'], 'refund_recorded', (string) $rejection['reason'], $rejection['amount'], $rejection['currency']);
         // Every rejected event is preserved as an operational exception: an accepted-looking
         // webhook that moved nothing must never be invisible to finance.
         if ($resultState === 'rejected') $this->recordRejectedProviderEvent($obligation, $kind, (string) $reason, $amount, $currency);
-        return array('accepted' => $resultState === 'accepted', 'reason' => $reason, 'obligation_id' => (int) $obligation->id, 'idempotent' => false);
+        return array('accepted' => in_array($resultState, array('accepted', 'deferred'), true), 'reason' => $reason, 'obligation_id' => (int) $obligation->id, 'idempotent' => false);
     }
 
     /**
@@ -638,6 +656,77 @@ final class IntroPaymentService {
             'paid' => false,
             'session_closed' => $sessionClosed,
         );
+    }
+
+    /** Net accepted intro chargeback exposure for one obligation (recorded minus reversed). */
+    private function introChargebackExposure(int $obligationId): int {
+        $recorded = 0; $reversed = 0;
+        foreach ($this->repository->eventsFor($obligationId) as $e) {
+            if ((string) $e->result_state !== 'accepted') continue;
+            if ((string) $e->event_kind === 'chargeback_recorded') $recorded += (int) $e->amount_minor;
+            elseif ((string) $e->event_kind === 'chargeback_reversed') $reversed += (int) $e->amount_minor;
+        }
+        return max(0, $recorded - $reversed);
+    }
+
+    /** Re-evaluate retained pre-settlement intro refund events after a verified payment succeeds. */
+    private function reconcileDeferredIntroRefunds(object $obligation, int $actor, string $now): array {
+        $rejections = array();
+        foreach ($this->repository->eventsFor((int) $obligation->id) as $event) {
+            if ((string) $event->event_kind !== 'refund_recorded' || (string) $event->result_state !== 'deferred') continue;
+            $digest = PaymentExecutionIdempotency::eventReference('intro_refund_reconcile:' . (string) $event->uid);
+            if ($this->repository->eventFor((string) $event->provider_key, $digest)) continue;
+            $amount = $event->amount_minor === null ? null : (int) $event->amount_minor;
+            $currency = $event->currency === null ? null : strtoupper((string) $event->currency);
+            $reason = null;
+            $current = $this->repository->obligation((int) $obligation->id, true) ?? $obligation;
+            if ($amount === null || $amount < 1 || $currency === null) $reason = 'intro_payment_amount_required';
+            elseif (strtoupper((string) $current->currency) !== $currency) $reason = 'intro_payment_currency_mismatch';
+            elseif ($amount > (int) $current->amount_minor - (int) ($current->refunded_amount_minor ?? 0) - $this->introChargebackExposure((int) $current->id)) $reason = 'intro_payment_refund_exceeds_amount';
+            $state = $reason === null ? 'accepted' : 'rejected';
+            $this->repository->insertEvent(array(
+                'uid' => Identifier::uid(), 'intro_obligation_id' => (int) $current->id,
+                'provider_key' => (string) $event->provider_key, 'provider_mode' => (string) $event->provider_mode,
+                'provider_event_reference_digest' => $digest, 'event_kind' => 'refund_recorded',
+                'amount_minor' => $amount, 'currency' => $currency, 'provider_occurred_at' => $event->provider_occurred_at,
+                'result_state' => $state, 'reason_code' => $reason ?? 'reconciled_after_settlement',
+                'recorded_at' => $now, 'created_at' => $now,
+            ));
+            if ($reason === null) {
+                $refundedAmount = (int) ($current->refunded_amount_minor ?? 0) + (int) $amount;
+                $changes = array('refunded_amount_minor' => $refundedAmount, 'updated_at' => $now, 'updated_by' => $actor);
+                if ($refundedAmount >= (int) $current->amount_minor) {
+                    $changes['state'] = self::STATE_REFUNDED;
+                    $changes['refunded_at'] = $now;
+                }
+                $this->repository->updateObligation((int) $current->id, (int) $current->version, $changes);
+            } else {
+                $rejections[] = array('obligation' => $current, 'reason' => $reason, 'amount' => $amount, 'currency' => $currency);
+            }
+        }
+        return $rejections;
+    }
+
+    private function recordDeferredRefundException(object $obligation, ?object $event = null): void {
+        $requestId = (int) $obligation->booking_request_id;
+        $reason = 'intro_payment_refund_awaiting_settlement';
+        $detail = 'kind=refund_recorded;reason=' . $reason . ';amount_minor=' . (int) ($event->amount_minor ?? 0) . ';currency=' . (string) ($event->currency ?? '');
+        if ($this->operatorException !== null) {
+            ($this->operatorException)($requestId, $reason, $detail, (int) $obligation->id);
+            return;
+        }
+        if (!class_exists(ExceptionService::class)) return;
+        try {
+            (new ExceptionService())->recordTrusted(array(
+                'exception_type' => 'intro_payment_unreconciled', 'severity' => 'warning',
+                'entity_type' => 'booking_request', 'entity_id' => $requestId,
+                'fingerprint_key' => 'refund_recorded:' . $reason,
+                'summary' => 'Intro refund retained before payment settlement; it will be re-evaluated when the payment succeeds',
+                'safe_detail' => $detail, 'error_code' => $reason, 'retry_available' => false,
+            ));
+        } catch (\Throwable $error) {
+            if (function_exists('do_action')) do_action('dzn_intro_payment_unreconciled_exception_failed', (int) $obligation->id, get_class($error));
+        }
     }
 
     /**

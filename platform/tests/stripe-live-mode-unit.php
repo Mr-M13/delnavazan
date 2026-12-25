@@ -333,6 +333,7 @@ foreach($expectedTypes as $rawType=>$expectation){
         'amount'=>100,'currency'=>'aud');
     if(str_starts_with($rawType,'checkout.session.'))$object=array_merge($object,array('mode'=>'payment','status'=>'complete','payment_status'=>$rawType==='checkout.session.async_payment_failed'?'unpaid':'paid','amount_total'=>100));
     if($rawType==='charge.refunded')$object['refunds']=array('data'=>array(array('id'=>'re_'.str_repeat('R',16),'amount'=>100,'currency'=>'aud','status'=>'succeeded','created'=>time())));
+    elseif(str_starts_with($rawType,'refund.'))$object['status']='succeeded';
     if($disputeStatus!==null)$object['status']=$disputeStatus;
     $raw=json_encode(array('id'=>'evt_'.hash('sha256',$rawType),'type'=>$rawType,'livemode'=>true,'created'=>time(),'data'=>array('object'=>$object)));
     $translated=$translator->translate($raw,array(),$context,gmdate('Y-m-d H:i:s'));

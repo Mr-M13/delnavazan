@@ -38,10 +38,13 @@ dzn_recon_race_assert((int)$balance['refunded_minor'] === (int)$fixture['refund_
 $exposureObligation = (int)$fixture['exposure_obligation_id'];
 $exposureRows = $wpdb->get_results($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind IN ('refund','chargeback') ORDER BY id", $exposureObligation)) ?: array();
 $accepted = array_values(array_filter($exposureRows, static fn($row): bool => (string)$row->processing_state === 'accepted'));
-$rejected = array_values(array_filter($exposureRows, static fn($row): bool => (string)$row->processing_state === 'rejected'));
-dzn_recon_race_assert(count($exposureRows) === 2 && count($accepted) === 1 && count($rejected) === 1, 'Concurrent refund and chargeback over-exposure must leave one accepted and one rejected evidence row');
-dzn_recon_race_assert((int)$accepted[0]->amount_minor === (int)$fixture['exposure_amount_minor'], 'The accepted exposure fact must carry its exact amount');
-dzn_recon_race_assert(in_array((string)$rejected[0]->reason_code, array('refund_exceeds_settlement', 'chargeback_exceeds_settlement'), true), 'The losing exposure fact must carry its controlled over-exposure reason');
+$overRows = array_values(array_filter($exposureRows, static fn($row): bool => (string)$row->processing_state === 'accepted' && in_array((string)$row->reason_code, array('refund_exceeds_settlement','chargeback_exceeds_settlement'), true)));
+dzn_recon_race_assert(count($exposureRows) === 2 && count($accepted) === 2 && count($overRows) === 1, 'Concurrent verified over-exposure must retain both provider facts, with one flagged as over-exposure rather than authorizing a positive remainder');
+dzn_recon_race_assert((int)$overRows[0]->amount_minor === (int)$fixture['exposure_amount_minor'], 'The over-exposure fact must carry its exact amount');
 $exposureBalance = (new ManualRefundService())->refundBalance($exposureObligation);
-dzn_recon_race_assert((int)$exposureBalance['consumed_minor'] === (int)$fixture['exposure_amount_minor'] && (int)$exposureBalance['remaining_minor'] === (int)$fixture['settled_amount_minor'] - (int)$fixture['exposure_amount_minor'] && (int)$exposureBalance['over_refund_minor'] === 0, 'Concurrent refund/chargeback must never consume more than the settled amount');
+dzn_recon_race_assert((int)$exposureBalance['consumed_minor'] === 2 * (int)$fixture['exposure_amount_minor'] && (int)$exposureBalance['remaining_minor'] === 0 && (int)$exposureBalance['over_refund_minor'] === 2 * (int)$fixture['exposure_amount_minor'] - (int)$fixture['settled_amount_minor'], 'Concurrent refund/chargeback over-exposure must be fully visible and leave zero available balance');
+$manualRefusal = '';
+try { (new ManualRefundService())->record(array('offer_uid' => (string)$fixture['exposure_offer_uid'], 'obligation_sequence' => 1, 'amount' => '1.00', 'evidence_reference' => 'RECON-RACE-MANUAL', 'refunded_on' => gmdate('Y-m-d')), 'recon-race-manual-' . bin2hex(random_bytes(4))); }
+catch (\Throwable $error) { $manualRefusal = $error->getMessage(); }
+dzn_recon_race_assert($manualRefusal === 'manual_refund_over_refund_detected', 'Over-exposure must block further manual refunds, got: ' . $manualRefusal);
 echo "Financial reconciliation concurrency: PASS\n";

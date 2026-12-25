@@ -112,6 +112,12 @@ final class ManualRefundService {
         }
 
         $balance = $this->refundBalance((int) $obligation->id);
+        // A legacy accepted chargeback without an authoritative lifecycle marker is ambiguous
+        // regardless of the arithmetic remainder: block manual refunds until finance resolves it.
+        if ($balance['unresolved_chargeback_minor'] > 0) {
+            $this->recordUnresolvedChargebackException($offer, $obligation, $purchase, $balance);
+            throw new \InvalidArgumentException('manual_refund_unresolved_chargeback_review_required');
+        }
         if ($balance['remaining_minor'] < 1) {
             if ($balance['over_refund_minor'] > 0) {
                 // Accepted refund evidence already exceeds the settlement. This cannot arise from a
@@ -140,20 +146,22 @@ final class ManualRefundService {
      * not accepted money-out evidence. A concurrent reservation is a balance constraint, not money
      * already returned.
      *
-     * @return array{settled_minor:int,refunded_minor:int,chargeback_minor:int,consumed_minor:int,reserved_minor:int,remaining_minor:int,over_refund_minor:int}
+     * @return array{settled_minor:int,refunded_minor:int,chargeback_minor:int,unresolved_chargeback_minor:int,consumed_minor:int,reserved_minor:int,remaining_minor:int,over_refund_minor:int}
      */
     public function refundBalance(int $obligationId): array {
         $settlement = $this->payments->settlementForObligation($obligationId);
         $settled = $settlement ? max(0, (int) $settlement->amount_minor) : 0;
         $refunded = $this->refundedMinor($obligationId);
         $chargebacks = $this->chargebackMinor($obligationId);
-        $consumed = $refunded + $chargebacks;
+        $unresolvedLegacy = $this->legacyChargebackMinor($obligationId);
+        $consumed = $refunded + $chargebacks + $unresolvedLegacy;
         $reserved = $this->reservations->sumReserved($obligationId);
         $available = $settled - $consumed - $reserved;
         return array(
             'settled_minor' => $settled,
             'refunded_minor' => $refunded,
             'chargeback_minor' => $chargebacks,
+            'unresolved_chargeback_minor' => $unresolvedLegacy,
             'consumed_minor' => $consumed,
             'reserved_minor' => $reserved,
             'remaining_minor' => max(0, $available),
@@ -200,19 +208,46 @@ final class ManualRefundService {
         ));
     }
 
+    private function recordUnresolvedChargebackException(object $offer, object $obligation, object $purchase, array $balance): void {
+        try {
+            $this->exceptions->recordAfterFailure(array(
+                'reason_code' => 'legacy_chargeback_state_unresolved',
+                'severity' => 'error',
+                'summary' => 'A legacy accepted chargeback row has no authoritative lifecycle marker; manual refunds are blocked until finance reviews its state',
+                'student_id' => (int) $offer->beneficiary_student_id,
+                'teacher_id' => (int) $offer->teacher_id,
+                'offer_id' => (int) $offer->id,
+                'purchase_id' => (int) $purchase->id,
+                'obligation_id' => (int) $obligation->id,
+                'fingerprint_value' => 'manual_refund:legacy_chargeback:obligation:' . (int) $obligation->id,
+            ));
+        } catch (\Throwable) {
+        }
+    }
+
     /** Sum of accepted chargeback evidence for one obligation. */
     public function chargebackMinor(int $obligationId): int {
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
         return (int) $wpdb->get_var($wpdb->prepare(
-            "SELECT COALESCE(SUM(amount_minor),0) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='chargeback' AND processing_state='accepted'",
+            "SELECT COALESCE(SUM(amount_minor),0) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='chargeback' AND processing_state='accepted' AND reason_code IN ('".RefundEvidencePolicy::CHARGEBACK_ACCEPTED_REASON."','".RefundEvidencePolicy::OVER_CHARGEBACK_REASON."')",
             $obligationId
         ));
     }
 
-    /** Completed refunds plus accepted chargebacks: the consumed refundable exposure. */
+    /** Legacy accepted chargeback rows without authoritative lifecycle marker (blocked for review). */
+    public function legacyChargebackMinor(int $obligationId): int {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        return (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT COALESCE(SUM(amount_minor),0) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='chargeback' AND processing_state='accepted' AND (reason_code IS NULL OR reason_code='')",
+            $obligationId
+        ));
+    }
+
+    /** Completed refunds plus accepted/legacy chargebacks: the consumed refundable exposure. */
     public function consumedMinor(int $obligationId): int {
-        return $this->refundedMinor($obligationId) + $this->chargebackMinor($obligationId);
+        return $this->refundedMinor($obligationId) + $this->chargebackMinor($obligationId) + $this->legacyChargebackMinor($obligationId);
     }
 
     /** @return list<object> */
@@ -353,6 +388,9 @@ final class ManualRefundService {
             // balance read and reservation insert makes two concurrent refunds atomic, without wrapping
             // CommercialPaymentService or RefundReviewService (both commit their own transactions).
             $this->authority->lockAccountRoot((int) $purchase->beneficiary_student_id, $actor);
+            if ($this->legacyChargebackMinor((int) $obligation->id) > 0) {
+                throw new \InvalidArgumentException('manual_refund_unresolved_chargeback_review_required');
+            }
             $settledMinor = (int) $settlement->amount_minor;
             $remaining = max(0, $settledMinor - $this->consumedMinor((int) $obligation->id) - $this->reservations->sumReserved((int) $obligation->id));
             $amount = $this->requestedAmount($input, $currency, $remaining);
@@ -384,6 +422,9 @@ final class ManualRefundService {
             return $reservation;
         } catch (\Throwable $error) {
             $this->reservations->rollback();
+            if ($error instanceof \InvalidArgumentException && $error->getMessage() === 'manual_refund_unresolved_chargeback_review_required') {
+                $this->recordUnresolvedChargebackException($offer, $obligation, $purchase, $this->refundBalance((int) $obligation->id));
+            }
             $existing = $this->reservations->byRequestKey($requestKeyDigest)
                 ?: $this->reservations->byEvidenceKey($evidenceKeyDigest);
             if ($existing) {

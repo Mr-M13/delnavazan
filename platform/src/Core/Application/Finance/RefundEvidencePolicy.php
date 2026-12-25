@@ -20,6 +20,11 @@ final class RefundEvidencePolicy {
     public const OVER_REFUND_REASON = 'refund_exceeds_settlement';
     public const OVER_CHARGEBACK_REASON = 'chargeback_exceeds_settlement';
     public const CURRENCY_MISMATCH_REASON = 'currency_mismatch';
+    /** Controlled marker on a newly authoritative accepted chargeback (legacy rows lack it). */
+    public const CHARGEBACK_ACCEPTED_REASON = 'chargeback_authoritative_lost';
+    public static function authoritativeChargebackReason(?string $reason): bool {
+        return in_array((string)$reason, array(self::CHARGEBACK_ACCEPTED_REASON, self::OVER_CHARGEBACK_REASON), true);
+    }
 
     /**
      * Assess one incoming refund or chargeback against the settled obligation.

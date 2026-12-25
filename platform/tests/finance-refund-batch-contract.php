@@ -106,8 +106,8 @@ $assert(str_contains($refund, "'over_refund_minor' => max(0, \$consumed - \$sett
 $assert(str_contains($refund, "'remaining_minor' => max(0, \$available)"), 'The remaining balance must still subtract outstanding reservations');
 $contains($refund, array('chargebackMinor(', 'consumedMinor('), 'The refundable balance must include accepted chargebacks in consumed exposure');
 $contains($refundAssessment, array(
-    'refundBalance(', 'over_refund_minor', "'over_refund_detected'",
-), 'The Stripe refund assessment must report an over-refund instead of a silent zero balance');
+    'refundBalance(', 'over_refund_minor', "'over_refund_detected'", 'unresolved_chargeback_minor', "'unresolved_chargeback_review_required'",
+), 'The Stripe refund assessment must report an over-refund/unresolved legacy chargeback instead of a silent zero balance');
 $contains($finance, array("'manual_refund_over_refund_detected'"), 'The operator must read an explicit over-refund sentence');
 $contains($refundReview, array('REFUND_REVIEW_REQUIRED', "'review_required'", 'route_for_review'), 'The provider refund path must keep publishing the review-required intent A1 introduced');
 $contains($finance, array('releaseReasonChoices', 'ManualRefundService::RELEASE_REASON_CODES', 'manual_refund_evidence_already_accepted'), 'The release form must offer the controlled reasons and explain the accepted-evidence refusal');

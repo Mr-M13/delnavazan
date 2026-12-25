@@ -37,6 +37,7 @@ final class StripeRefundAssessmentService {
             'mode' => 'unknown',
             'remaining_minor' => 0,
             'over_refund_minor' => 0,
+            'unresolved_chargeback_minor' => 0,
             'remaining_currency' => '',
             'verified_payment_intent' => false,
             'verified_charge' => false,
@@ -68,6 +69,7 @@ final class StripeRefundAssessmentService {
         $balance = (new ManualRefundService())->refundBalance($obligationId);
         $out['remaining_minor'] = (int)$balance['remaining_minor'];
         $out['over_refund_minor'] = (int)$balance['over_refund_minor'];
+        $out['unresolved_chargeback_minor'] = (int)($balance['unresolved_chargeback_minor'] ?? 0);
         $out['remaining_currency'] = (string)$settlement->currency;
         if ((string)$settlement->provider_key !== 'stripe') {
             $out['reasons'][] = 'not_a_stripe_settlement';
@@ -80,6 +82,11 @@ final class StripeRefundAssessmentService {
         if ((int)$out['over_refund_minor'] > 0) {
             // Accepted refunds already exceed the settlement: this is a conflict, not a zero balance.
             $out['reasons'][] = 'over_refund_detected';
+            return $out;
+        }
+        if ((int)$out['unresolved_chargeback_minor'] > 0) {
+            // A legacy accepted chargeback row has no authoritative lifecycle marker: fail closed.
+            $out['reasons'][] = 'unresolved_chargeback_review_required';
             return $out;
         }
         if ($out['remaining_minor'] < 1) {

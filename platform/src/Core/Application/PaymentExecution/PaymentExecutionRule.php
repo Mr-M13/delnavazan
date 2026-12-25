@@ -76,7 +76,7 @@ final class PaymentExecutionRule {
         'obligation_not_yet_accepted','stale_provider_event','duplicate_provider_event',
         'unmapped_provider_account','unmapped_provider_object','ambiguous_obligation_attribution',
         'provider_recurring_semantics_unresolved','unrecognised_provider_event',
-        'refund_pending','refund_failed','chargeback_pending','chargeback_reversed',
+        'refund_pending','refund_failed','chargeback_pending','chargeback_reversed','financial_evidence_unresolvable',
         'conflicting_provider_event','payment_worker_principal_required','provider_event_not_authoritative',
     );
     public const SECRET_CLASSES=array('webhook_signing_secret','api_key');

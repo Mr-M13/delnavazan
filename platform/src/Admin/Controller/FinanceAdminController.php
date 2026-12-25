@@ -1374,10 +1374,11 @@ final class FinanceAdminController {
                 $settledMinor = (int) $row->amount_minor;
                 $refundedMinor = (int) ($row->refunded_minor ?? 0);
                 $chargebackMinor = (int) ($row->chargeback_minor ?? 0);
+                $unresolvedChargebackMinor = (int) ($row->unresolved_chargeback_minor ?? 0);
                 $reservedMinor = (int) ($row->reserved_minor ?? 0);
                 $remaining = (int) ($row->remaining_minor ?? max(0, $settledMinor - $refundedMinor - $chargebackMinor - $reservedMinor));
-                $action = $remaining > 0 ? 'Available' : 'Fully refunded';
-                if ($canManage && $remaining > 0) {
+                $action = $unresolvedChargebackMinor > 0 ? 'Unresolved chargeback — review required' : ($remaining > 0 ? 'Available' : 'Fully refunded');
+                if ($canManage && $remaining > 0 && $unresolvedChargebackMinor === 0) {
                     $action = '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-manual-pay">'
                         . '<input type="hidden" name="action" value="dzn_finance_refund"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
                         . '<input type="hidden" name="offer_uid" value="' . esc_attr((string) $row->offer_uid) . '"><input type="hidden" name="obligation_sequence" value="' . esc_attr((string) (int) $row->obligation_sequence) . '">'
@@ -1394,7 +1395,7 @@ final class FinanceAdminController {
                     . '<td>' . esc_html((string) ($row->term_reference ?: '—')) . '</td>'
                     . '<td>' . esc_html((string) ($row->enrolment_reference ?: '—')) . '</td>'
                     . '<td>' . esc_html(PricingMoney::format($settledMinor, (string) $row->currency)) . '</td>'
-                    . '<td>' . esc_html(PricingMoney::format($refundedMinor, (string) $row->currency)) . ($chargebackMinor > 0 ? '<br><small>Chargeback ' . esc_html(PricingMoney::format($chargebackMinor, (string) $row->currency)) . '</small>' : '') . '</td>'
+                    . '<td>' . esc_html(PricingMoney::format($refundedMinor, (string) $row->currency)) . ($chargebackMinor > 0 ? '<br><small>Chargeback ' . esc_html(PricingMoney::format($chargebackMinor, (string) $row->currency)) . ($unresolvedChargebackMinor > 0 ? ' (legacy unresolved)' : '') . '</small>' : '') . '</td>'
                     . '<td><strong>' . esc_html(PricingMoney::format($remaining, (string) $row->currency)) . '</strong></td>'
                     . '<td>' . $action . '</td></tr>';
             }
@@ -2935,6 +2936,10 @@ final class FinanceAdminController {
                     'manual_refund_before_settlement' => 'The refund date is earlier than the settlement date.',
                     'manual_refund_already_complete' => 'This obligation has already been fully refunded.',
                     'manual_refund_over_refund_detected' => 'Accepted refund evidence for this obligation already exceeds the settled amount. Nothing was reserved; review the refund exception in Finance before recording another refund.',
+                    'manual_refund_unresolved_chargeback_review_required' => 'A legacy accepted chargeback row has no authoritative lifecycle marker. No refund was reserved; review the chargeback evidence and its visible exception before recording another refund.',
+                    'financial_reconciliation_required' => 'A retained financial fact needs both a recorded obligation and an idempotency key before reconciliation can run.',
+                    'commercial_evidence_not_reconcilable' => 'Only a retained refund or chargeback evidence row can be reconciled; this evidence row is a different financial fact.',
+                    'chargeback_reversal_required' => 'A chargeback reversal needs a provider reference and command key; nothing was changed.',
                     'manual_refund_amount_required' => 'Enter a refund amount greater than zero.',
                     'manual_refund_exceeds_remaining' => 'The refund amount is more than the remaining settled balance.',
                     'manual_refund_evidence_reference_required' => 'Enter the refund/bank evidence reference.',

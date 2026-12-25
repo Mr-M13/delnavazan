@@ -1,12 +1,19 @@
 # DZN-ORP-001 — Remediation Register
 
-**Phase:** 6 — Defect remediation and architectural hardening (not started; awaiting approved Stage A
-findings)
-**Baseline:** `origin/main` `a5f36308`, 2026-12-17
+**Phase:** 6 — Defect remediation and architectural hardening (general Stage B not started; A-13
+scoped Stage B corrections active since 2026-12-24)
+**Baseline:** `origin/main` `21660cea110f0a801aebec3ca53ba2ec407e0e7e`, 2026-12-25 (historical
+baseline `a5f36308`, 2026-12-17)
+**Current production:** `main-21660cea110f`, deploy run `51660893841` (2026-12-24T20:25:42Z),
+read-only release diagnostic `51704160261` (2026-12-25T01:46:37Z)
 
-This register is the authoritative record of approved remediation work. No remediation is
-authorised until consolidated Stage A findings are approved by the Academy Administrator (except
-emergency containment through the existing authorised incident process, recorded in §5).
+This register is the authoritative record of approved remediation work. General Stage B
+remediation is not authorised until consolidated Stage A findings are approved by the Academy
+Administrator (except emergency containment through the existing authorised incident process,
+recorded in §5). Administrator decision A-13 (2026-12-24) authorised scoped freeze exceptions for
+named gate-blocking defects on separate branches/PRs; those scoped corrections are recorded in §4
+and in [`21-STAGE-B-CORRECTIVE-IMPLEMENTATION-EVIDENCE.md`](21-STAGE-B-CORRECTIVE-IMPLEMENTATION-EVIDENCE.md)
+§5. Merge/deploy does not close a finding; all 38 ORP findings remain **OPEN/unwaived**.
 
 ## 1. Rules
 
@@ -68,11 +75,26 @@ independent verification; it is not closed by merge exception.
 
 ## 4. Active remediation items
 
-*None. Stage A has not concluded and Stage B remediation is not authorised.*
+General Stage B remediation has not started. The following A-13 scoped corrections are implemented,
+merged and deployed; their assurance status is `IMPLEMENTED_CHECKS_GREEN` (not `CLOSED` and not
+`REVIEWER_VERIFIED` for formal gate closure) and the linked findings remain **OPEN**. Temporary
+DeepSeek V4.1 Flash 1214 max independent-session reviews are source reviews only, not GPT-6.2
+approval; exact verdict/advisory records are in the PR bodies, `21` §5.2 and (for ORP-NOT)
+[`29-ORP-NOTIFICATION-CORRECTIVE-VERIFICATION-20261225.md`](29-ORP-NOTIFICATION-CORRECTIVE-VERIFICATION-20261225.md).
 
 | ID | Finding(s) | Title | Priority | Status | Owner | PR / SHA | Notes |
 |---|---|---|---|---|---|---|---|
-| — | — | — | — | — | — | — | — |
+| ORP-REM-001 | `ORP-CLS-002` | Classroom briefing unresolved-attendance constant | P1 | IMPLEMENTED_CHECKS_GREEN | Execution Lead | #1342 merge `1bd7bbaa`, head `706c6e41` | Temporary DeepSeek flash max review APPROVED exact head; deploy run `51617591156` (`main-1bd7bbaaaf2c`), schema 66/smoke passed; finding OPEN pending formal verification |
+| ORP-REM-002 | `ORP-GOV-001`, `ORP-GOV-002` | Configuration Centre REST handlers/dry-run freshness | P2 | IMPLEMENTED_CHECKS_GREEN | Execution Lead | #1343 merge `3f8aa4c5`, head `bb972c16` | Temporary DeepSeek flash max review APPROVED exact head after P3 correction; deploy run `51619285593` (`main-3f8aa4c56ae3`); findings OPEN |
+| ORP-REM-003 | WP-C3 §7.2 observation — admin notice publication bypasses draft validator | Central notice draft validation on publication | P2 control gap | IMPLEMENTED_CHECKS_GREEN | Execution Lead | #1345 merge `ea323cf3`, head `c8672903` | Temporary DeepSeek flash max review APPROVED exact head after P3 correction; deploy run `51623741334`; observation remains tracked/not waived |
+| ORP-REM-004 | `ORP-GOV-003` | Pricing preview submitted-region scope | P3 | IMPLEMENTED_CHECKS_GREEN | Execution Lead | #1346 merge `42b8f152`, head `656fbaac` | Temporary DeepSeek flash max review APPROVED exact head; deploy run `51626977662`; finding OPEN |
+| ORP-REM-005 | `ORP-GOV-005` | Legal version metadata parity | P3 | IMPLEMENTED_CHECKS_GREEN | Execution Lead | #1347 merge `4c2c65f5`, head `7a8188fb` | Temporary DeepSeek flash max review APPROVED exact head; deploy run `51631139133`; finding OPEN |
+| ORP-REM-006 | `ORP-INFRA-006` | Deploy lock ownership token | P3 | IMPLEMENTED_CHECKS_GREEN | Execution Lead | #1349 merge `576f075b`, head `72674c32` | Temporary DeepSeek flash max review APPROVED exact head after P3 correction; deploy run `51635479709`; finding OPEN |
+| ORP-REM-007 | `ORP-SEC-001` | Support View guard exemption scope | P1 | IMPLEMENTED_CHECKS_GREEN | Execution Lead | #1350 merge `4dcd9810`, head `c5caaf19` | Temporary DeepSeek flash max review APPROVED exact head; deploy run `51638851882`; finding OPEN |
+| ORP-REM-008 | `ORP-SEC-002` | Support View containment/session evidence | P1 | IMPLEMENTED_CHECKS_GREEN | Execution Lead | #1351 merge `0b09016f`, head `e9ffd18a` | Temporary DeepSeek flash max review APPROVED exact head after two cycles; deploy run `51646009139`; finding OPEN |
+| ORP-REM-009 | `ORP-NOT-002` | Booking-confirmed rule bridge authoritative ids/facts | P1 | IMPLEMENTED_CHECKS_GREEN | Execution Lead | #1352 merge `91be9863`, head `78add3e5` | Temporary DeepSeek flash max review APPROVED exact head; deploy run `51649902944`; isolated/CI verified; live queue/provider verification pending; finding OPEN (`29`) |
+| ORP-REM-010 | `ORP-NOT-001` | Rule-engine cutover dotted keys/coverage/preconditions | P1 | IMPLEMENTED_CHECKS_GREEN | Execution Lead | #1353 merge `119cb63d`, head `fbae4fa9` | Temporary DeepSeek flash max review APPROVED exact head; deploy run `51653872784`; cutover remains off/default; live verification pending; finding OPEN (`29`) |
+| ORP-REM-011 | `ORP-NOT-003` | Atomic idempotent post-intro resend/reminder | P2 | IMPLEMENTED_CHECKS_GREEN | Execution Lead | #1355 merge `21660cea`, head `1ce69a49` | Temporary DeepSeek flash max review APPROVED exact head after two corrected cycles; deploy run `51660893841`; S1–S8 MariaDB races passed in CI; live runtime concurrency pending; finding OPEN (`29`) |
 
 ## 5. Emergency containment log
 
@@ -82,7 +104,8 @@ and create the corresponding finding/incident evidence.
 
 | Date | Incident/finding | Containment action | Authorisation | Workflow run / audit event | Outcome |
 |---|---|---|---|---|---|
-| — | — | — | — | — | — |
+| 2026-12-23 | `ORP-SEC-005`/`ORP-GOV-006` Meta Pixel pre-consent tracking and policy contradiction | Affirmative-consent default-deny Pixel loader/controls (#1317), compact consent presentation hotfix (#1319) | Academy Administrator A-12 | Deploy runs `51317356463`/`51323721010`; live browser verification recorded in `PROGRAMME-STATUS.md` §6/§9 | Consent-first Pixel deployed; published policy/legal review and operator disable/CAPI evidence remain open; findings OPEN |
+| 2026-12-24 | Meet capture/withdrawal gap (WP-C3 §7.2) | Consent-first fail-closed Meet capture disablement and convergence (#1334/#1335/#1339) | Academy Administrator dispositions 2026-12-24 | Deploy runs `51584437392`/`51591349208`/`51608141765`; diagnostics `51609878090` and `51704160261` | Upcoming window 61 total / 0 configured / 61 disabled; `provider_control_verified=false`, automated capture remains disabled; provider capability/open observations preserved |
 
 ## 6. Deferred backlog
 

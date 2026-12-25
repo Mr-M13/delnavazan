@@ -1213,10 +1213,19 @@ if ($stage === 'same_cancel_verify') {
     dzn_rebook_assert(dzn_rebook_count('booking_request_student_notifications', "delivery_id=%d AND notification_kind='cancelled'", $deliveryId) === 0, 'The retired Student cancellation notice must not be queued');
     dzn_rebook_assert(dzn_rebook_count('booking_request_student_notifications', "delivery_id=%d AND notification_kind='cancelled_teacher'", $deliveryId) === 1, 'The cancellation must queue exactly one Teacher cancellation notice');
     dzn_rebook_assert(dzn_rebook_count('booking_request_provider_retraction_jobs', 'confirmation_id=%d', $confirmationId) <= 1, 'The same original must not accumulate duplicate retraction jobs');
-    $obligation = (array) $GLOBALS['wpdb']->get_row($GLOBALS['wpdb']->prepare("SELECT state,version FROM {$p}intro_payment_obligations WHERE id=%d", (int) $payload['obligation_id']));
-    $session = (array) $GLOBALS['wpdb']->get_row($GLOBALS['wpdb']->prepare("SELECT state,active_slot,close_reason FROM {$p}intro_checkout_sessions WHERE id=%d", (int) $payload['session_id']));
-    dzn_rebook_assert($obligation === (array) ($payload['before']['obligation'] ?? array()), 'The losing rebook must not mutate the original payment obligation');
-    dzn_rebook_assert($session === (array) ($payload['before']['session'] ?? array()), 'The losing rebook must not close or mutate the original Checkout session');
+    $beforeObligation = (array) ($payload['before']['obligation'] ?? array());
+    $beforeSession = (array) ($payload['before']['session'] ?? array());
+    $obligation = $GLOBALS['wpdb']->get_row($GLOBALS['wpdb']->prepare("SELECT state,version,failure_reason_code FROM {$p}intro_payment_obligations WHERE id=%d", (int) $payload['obligation_id']));
+    $session = $GLOBALS['wpdb']->get_row($GLOBALS['wpdb']->prepare("SELECT state,active_slot,close_reason FROM {$p}intro_checkout_sessions WHERE id=%d", (int) $payload['session_id']));
+    dzn_rebook_assert($obligation !== null && (string) $obligation->state === 'cancelled'
+        && (string) $obligation->failure_reason_code === 'intro_booking_cancelled'
+        && (int) $obligation->version === (int) ($beforeObligation['version'] ?? 0) + 1,
+        'The committed cancellation must close the pending introductory payment obligation exactly once with its stable closure reason');
+    dzn_rebook_assert($session !== null && (string) $session->state === 'expired'
+        && $session->active_slot === null && (string) $session->close_reason === 'intro_booking_cancelled',
+        'The committed cancellation must close the active Checkout attempt exactly once; the losing rebook must not mutate it further');
+    dzn_rebook_assert(dzn_rebook_count('booking_request_confirmations', 'booking_request_id=%d', $requestId) === 1,
+        'The losing rebook must not create a replacement confirmation for the same original');
     echo "REBOOK_SAME_CANCEL_PASS\n";
     exit(0);
 }

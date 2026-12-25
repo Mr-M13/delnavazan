@@ -428,6 +428,14 @@ namespace {
     $replayedClosure = $closurePayments->closeForBookingClosureWithinTransaction(41, 'intro_booking_cancelled', '2026-12-25 10:00:01');
     $assert($replayedClosure['state'] === 'cancelled' && $replayedClosure['session_closed'] === false && count($closureRepository->closedSessions) === 1,
         'A repeated closure must be idempotent and must not close another session.');
+    $reclassifiedClosure = $closurePayments->closeForBookingClosureWithinTransaction(41, 'intro_booking_no_show', '2026-12-25 10:00:02');
+    $assert($reclassifiedClosure['state'] === 'cancelled'
+        && (string) $closureRepository->obligations[$closureCreated['obligation_id']]->state === 'cancelled'
+        && (string) $closureRepository->obligations[$closureCreated['obligation_id']]->failure_reason_code === 'intro_booking_no_show',
+        'No-show reclassification must update the closed obligation reason.');
+    $closurePayments->closeForBookingClosureWithinTransaction(41, 'intro_booking_cancelled', '2026-12-25 10:00:03');
+    $assert((string) $closureRepository->obligations[$closureCreated['obligation_id']]->failure_reason_code === 'intro_booking_no_show',
+        'A later cancellation replay must not downgrade the recorded no-show closure reason.');
     $late = $closurePayments->recordProviderEvent(array(
         'reference' => (string) $closureCreated['reference'], 'provider_key' => 'stripe',
         'event_reference' => 'evt_IntroAfterBookingClosure1', 'event_kind' => 'payment_succeeded',

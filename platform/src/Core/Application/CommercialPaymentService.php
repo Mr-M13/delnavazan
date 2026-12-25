@@ -177,8 +177,8 @@ final class CommercialPaymentService {
     public function settleZeroValueOffer(object $offer,string $key,int $actor,string $now):array{
         $offerId=(int)$offer->id;
         if($offerId<1||(int)$offer->amount_due_minor!==0)throw new \InvalidArgumentException('commercial_zero_value_offer_required');
-        if((string)$offer->state!=='issued')throw new \InvalidArgumentException('commercial_zero_value_offer_not_payable');
         if($this->continuationClosed($offer))throw new \InvalidArgumentException('payment_after_booking_closure');
+        if((string)$offer->state!=='issued')throw new \InvalidArgumentException('commercial_zero_value_offer_not_payable');
         $obligations=$this->repository->obligationsForOffer($offerId,true);
         if(!$obligations)throw new \InvalidArgumentException('commercial_obligation_required');
         $benefitsConsumed=$offer->promotion_id!==null&&$this->repository->redemptionForOffer($offerId)!==null;
@@ -352,6 +352,8 @@ final class CommercialPaymentService {
             ));
             if($this->continuationClosed($offer)){
                 $purchase=$this->repository->purchaseByOffer((int)$offer->id,true);
+                $capacityRepository=new \Delnavazan\Platform\Core\Infrastructure\Repository\CommercialCapacityRepository();
+                $unmatchedException=$capacityRepository->openExceptionForEvidence((int)$evidence->id);
                 $this->payments->updateEvidenceAttribution((int)$evidence->id,array(
                     'evidence_fact_digest'=>$factDigest,'obligation_reference_digest'=>$obligationDigest,
                     'provider_mode'=>$settlementMode,
@@ -365,6 +367,9 @@ final class CommercialPaymentService {
                     'obligation_id'=>(int)$obligation->id,'evidence_id'=>(int)$evidence->id,'teacher_id'=>(int)$offer->teacher_id,
                     'fingerprint_value'=>$providerKey.':'.$providerDigest,
                 ));
+                if($unmatchedException){
+                    $capacityRepository->resolveException((int)$unmatchedException->id,'open','resolved',$now,$actor,'Provider evidence rejected because the continuation was already closed');
+                }
                 $this->repository->insertCommand(array(
                     'uid'=>Identifier::uid(),'command_domain'=>CommercialRule::DOMAIN,'operation'=>'ingest_payment_evidence',
                     'command_key_digest'=>$digest,'command_payload_digest'=>$payload,'student_id'=>(int)$offer->beneficiary_student_id,
@@ -739,6 +744,7 @@ final class CommercialPaymentService {
             'obligation_id'=>$evidence->obligation_id===null?null:(int)$evidence->obligation_id,
             'purchase_id'=>$purchaseId,'entitlement_id'=>$entitlementId,
             'effective_sessions'=>$evidence->offer_id===null?0:$this->funding()->effectiveSessions((int)$evidence->offer_id),
+            'rejected'=>(string)$evidence->processing_state==='rejected','repaired'=>false,
             'created'=>false,'idempotent'=>true,
         );
     }

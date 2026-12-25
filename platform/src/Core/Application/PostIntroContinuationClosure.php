@@ -19,9 +19,12 @@ final class PostIntroContinuationClosure {
     }
 
     public static function forOffer(object $offer, ?CanonicalContinuationRepository $continuations = null): bool {
-        if ((string) ($offer->source_kind ?? '') !== 'continuation_case') return false;
+        $sourceKind = (string) ($offer->source_kind ?? '');
         $caseId = (int) ($offer->continuation_case_id ?? 0);
-        if ($caseId < 1) return true;
+        if ($sourceKind === 'direct_term') return false;
+        if ($sourceKind === 'continuation_case' && $caseId < 1) return true;
+        // Legacy rows with no source_kind but a continuation_case_id are still continuation money.
+        if ($caseId < 1) return false;
         $continuations ??= new CanonicalContinuationRepository();
         return self::isClosed($continuations->caseById($caseId));
     }

@@ -581,6 +581,19 @@ final class IntroPaymentService {
             $sessionClosed = true;
         }
         if (in_array($state, array(self::STATE_CANCELLED, self::STATE_EXPIRED), true)) {
+            $previousReason = (string) ($obligation->failure_reason_code ?? '');
+            // A closure reclassification (cancellation -> Student no-show) must update the closed
+            // obligation's reason. Any other terminal replay preserves the recorded reason, so a
+            // no-show record is never downgraded back to a generic cancellation.
+            if ($state === self::STATE_CANCELLED && $reason === 'intro_booking_no_show'
+                && $previousReason !== $reason) {
+                $actor = function_exists('get_current_user_id') ? max(0, (int) get_current_user_id()) : 0;
+                $this->repository->updateObligation((int) $obligation->id, (int) $obligation->version, array(
+                    'failure_reason_code' => $reason,
+                    'updated_at' => $now,
+                    'updated_by' => $actor,
+                ));
+            }
             return array(
                 'obligation_id' => (int) $obligation->id,
                 'state' => $state,

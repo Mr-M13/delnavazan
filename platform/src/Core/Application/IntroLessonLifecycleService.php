@@ -145,7 +145,7 @@ final class IntroLessonLifecycleService {
                 if (!$noShow) {
                     // Reconcile legacy cancelled bookings whose monetary state was left open; a
                     // normal already-closed replay is an idempotent no-op.
-                    $this->closeCancelledBookingMoneyState($requestId, false, $actorType, $idempotencyKey, gmdate('Y-m-d H:i:s'));
+                    $this->closeCancelledBookingMoneyState($requestId, false, $actorType, $actorId, $idempotencyKey, gmdate('Y-m-d H:i:s'));
                     if (!$withinTransaction) $repository->commit();
                     return array('confirmation_id' => (int) $confirmation->id, 'state' => 'cancelled', 'message' => 'This introductory lesson was already cancelled. No duplicate cancellation, notice or retraction job was created.', 'provider_sync' => 'not_required');
                 }
@@ -182,7 +182,7 @@ final class IntroLessonLifecycleService {
                     'student_notice' => 'not_queued_no_show',
                     'note' => $note,
                 ), 'intro-no-show-reclassify:' . $idempotencyKey, $now);
-                $this->closeCancelledBookingMoneyState($requestId, true, $actorType, $idempotencyKey, $now);
+                $this->closeCancelledBookingMoneyState($requestId, true, $actorType, $actorId, $idempotencyKey, $now);
                 if (!$withinTransaction) $repository->commit();
                 return array('confirmation_id' => (int) $confirmation->id, 'state' => self::NO_SHOW_REASON, 'message' => 'The recorded closure was reclassified as a Student no-show. No automatic notice was sent; follow up with the Student directly.', 'provider_sync' => 'not_required');
             }
@@ -298,7 +298,7 @@ final class IntroLessonLifecycleService {
             // release that hold, otherwise the Teacher's weekly slot stays blocked by an active
             // reservation. The release is a no-op for every booking that never produced a hold.
             $this->releaseContinuationHoldForCancelledBooking($requestId, $actorType, $actorId, $idempotencyKey);
-            $this->closeCancelledBookingMoneyState($requestId, $noShow, $actorType, $idempotencyKey, $now);
+            $this->closeCancelledBookingMoneyState($requestId, $noShow, $actorType, $actorId, $idempotencyKey, $now);
             if (!$withinTransaction) $repository->commit();
             $providerSync = $needsProviderRetraction ? 'queued' : 'not_required';
             if ($noShow) {
@@ -367,7 +367,7 @@ final class IntroLessonLifecycleService {
      * payment cannot reactivate the closed continuation. Both closes are idempotent and roll back
      * with the booking closure on failure.
      */
-    private function closeCancelledBookingMoneyState(int $requestId, bool $noShow, string $actorType, string $idempotencyKey, string $now): void {
+    private function closeCancelledBookingMoneyState(int $requestId, bool $noShow, string $actorType, int $actorId, string $idempotencyKey, string $now): void {
         $reason = $noShow ? PostIntroCancellationService::REASON_NO_SHOW : PostIntroCancellationService::REASON_CANCELLED;
         (new IntroPaymentService())->closeForBookingClosureWithinTransaction($requestId, $reason, $now);
         global $wpdb;
@@ -379,7 +379,7 @@ final class IntroLessonLifecycleService {
         (new PostIntroCancellationService())->closeForCancelledBookingWithinTransaction(
             $introLessonId,
             $actorType,
-            max(1, (int) $actorId),
+            max(1, $actorId),
             $idempotencyKey,
             $now,
             $noShow,

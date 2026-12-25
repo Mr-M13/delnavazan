@@ -887,6 +887,7 @@ final class PostIntroContinuationService {
         if ($message === 'promotion_already_applied') return 'post_intro_promotion_already_applied';
         if ($message === 'promotion_rate_limited') return 'post_intro_promotion_rate_limited';
         if (in_array($message, array(
+            'post_intro_promotion_offer_closed',
             'promotion_offer_already_paid', 'promotion_offer_already_started',
             'promotion_offer_expired', 'promotion_offer_superseded', 'promotion_offer_unavailable',
         ), true)) {

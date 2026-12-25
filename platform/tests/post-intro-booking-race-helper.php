@@ -5,7 +5,8 @@
  * The parent runtime starts it with DZN_BOOKING_RACE=authority, DZN_WP_ROOT pointing at the
  * disposable WordPress install and one action:
  *   - activate: run one queued PostIntroActivationWorker job;
- *   - continue: run the Student portal PostIntroContinuationService::continue command.
+ *   - continue: run the Student portal PostIntroContinuationService::continue command;
+ *   - admin_completion: record one administrative completion outcome.
  * It opens its own database connection through wp-load.php so it races the parent cancellation on
  * the shared connection-scoped booking lock.
  */
@@ -46,6 +47,12 @@ try {
         if ($uid === '' || $quote === '') throw new RuntimeException('post_intro_invitation_not_found');
         $result = (new \Delnavazan\Platform\Core\Application\PostIntroContinuationService())
             ->continue($uid, true, 'full', $quote, false, null);
+        echo json_encode(array('ok' => true, 'result' => $result));
+    } elseif ($action === 'admin_completion') {
+        $requestId = (int) getenv('DZN_BOOKING_RACE_REQUEST');
+        if ($requestId < 1) throw new RuntimeException('intro_booking_not_found');
+        $result = (new \Delnavazan\Platform\Core\Application\PostIntroPreparationService())
+            ->recordAdministrativeCompletion($requestId, $actor, 'Race administrative completion');
         echo json_encode(array('ok' => true, 'result' => $result));
     } else {
         throw new RuntimeException('booking_race_action_invalid');

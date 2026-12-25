@@ -112,9 +112,15 @@ final class PostIntroCancellationService {
 
         $preparationClosed = false;
         $preparationState = $preparation ? (string) $preparation->state : '';
-        $preserveNoShowException = $preparation && $noShow
-            && $preparationState === 'exception'
-            && (string) ($preparation->exception_code ?? '') === 'intro_student_no_show';
+        $existingExceptionCode = $preparation ? (string) ($preparation->exception_code ?? '') : '';
+        // No-show is a real closure reason and never gets overwritten by a later cancellation
+        // replay. The legacy outcome exception `intro_student_no_show` is also preserved for the
+        // supported no-show reversal path.
+        $preserveNoShowException = $preparation && (
+            ($noShow && $preparationState === 'exception' && $existingExceptionCode === 'intro_student_no_show')
+            || ($noShow && $preparationState === 'expired' && $existingExceptionCode === self::REASON_NO_SHOW && (int) ($preparation->offer_id ?? 0) === 0)
+            || (!$noShow && in_array($existingExceptionCode, array(self::REASON_NO_SHOW, 'intro_student_no_show'), true))
+        );
         if ($preparation && !$preserveNoShowException
             && in_array($preparationState, array('preparing', 'prepared', 'checkout_pending', 'expired', 'exception'), true)) {
             $updated = $this->postIntro->updatePreparation((int) $preparation->id, array(

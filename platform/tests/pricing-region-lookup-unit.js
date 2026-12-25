@@ -40,7 +40,7 @@
     };
   };
 
-  const run = (stored) => {
+  const run = (stored, options = {}) => {
     let saved = stored;
     let fetchCalls = 0;
     const select = makeElement();
@@ -57,18 +57,24 @@
     };
     const ledger = { querySelector(selector) { return elements[selector] || null; } };
     const document = {
-      querySelector(selector) { return selector === '[data-dzn-pricing]' ? ledger : null; },
+      querySelector(selector) {
+        if (options.missingLedger) return null;
+        return selector === '[data-dzn-pricing]' ? ledger : null;
+      },
       createElement() { return makeElement(); },
     };
     const window = {
-      dznThemePricing: {
+      dznThemePricing: options.missingConfig ? undefined : {
         storageKey: 'dzn-pricing-region',
         defaultRegion: 'US',
         regions,
       },
       localStorage: {
-        getItem() { return saved; },
-        setItem(key, value) { if (key === 'dzn-pricing-region') saved = value; },
+        getItem() { if (options.throwStorage) throw new Error('storage access blocked'); return saved; },
+        setItem(key, value) {
+          if (options.throwStorage) throw new Error('storage access blocked');
+          if (key === 'dzn-pricing-region') saved = value;
+        },
       },
       fetch() { fetchCalls += 1; throw new Error('external network request attempted'); },
     };
@@ -98,6 +104,34 @@
   const invalid = run('ZZ');
   assert(invalid.fetchCalls() === 0, 'Invalid stored region must make zero fetch requests');
   assert(invalid.select.value === 'US', 'Invalid stored region must fall back to the configured default');
+
+  const missingConfig = run(null, { missingConfig: true });
+  assert(missingConfig.fetchCalls() === 0, 'Missing config must make zero fetch requests');
+  assert(missingConfig.amount.textContent === '', 'Missing config must not attempt a price render');
+
+  const missingLedger = run(null, { missingLedger: true });
+  assert(missingLedger.fetchCalls() === 0, 'Missing ledger must make zero fetch requests');
+  assert(missingLedger.amount.textContent === '', 'Missing ledger must not attempt a price render');
+
+  const blockedStorage = run('AU', { throwStorage: true });
+  assert(blockedStorage.fetchCalls() === 0, 'Blocked storage must make zero fetch requests');
+  assert(blockedStorage.select.value === 'US', 'Blocked storage must fall back to the configured default');
+  assert(blockedStorage.amount.textContent === '۵۵٬۰۰۰ دلار', 'Blocked storage must still render the default price');
+
+  const blockedManual = run(null, { throwStorage: true });
+  blockedManual.select.value = 'AU';
+  blockedManual.select.dispatch('change');
+  assert(blockedManual.fetchCalls() === 0, 'Blocked storage manual selection must make zero fetch requests');
+  assert(blockedManual.amount.textContent === '۲۵۰ دلار استرالیا', 'Blocked storage manual selection must still update the price');
+
+  const placeholder = run(null);
+  placeholder.select.value = '';
+  placeholder.select.dispatch('change');
+  assert(placeholder.fetchCalls() === 0, 'Placeholder selection must make zero fetch requests');
+  assert(placeholder.saved() === null, 'Placeholder selection must not persist a region');
+  assert(placeholder.amount.textContent === '—', 'Placeholder selection must render neutral amount');
+  assert(placeholder.instalment.textContent === '—', 'Placeholder selection must render neutral instalment');
+  assert(placeholder.region.textContent !== '', 'Placeholder selection must render neutral region guidance');
 
   console.log('Pricing region lookup privacy unit passed');
 })();

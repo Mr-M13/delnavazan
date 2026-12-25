@@ -2,7 +2,7 @@
 namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Core\Application\Finance\RefundEvidencePolicy;
-use Delnavazan\Platform\Core\Infrastructure\Repository\{CommercialAuthorityRepository,CommercialPaymentRepository};
+use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalContinuationRepository,CommercialAuthorityRepository,CommercialPaymentRepository};
 use Delnavazan\Platform\Core\Support\Identifier;
 
 /**
@@ -20,11 +20,13 @@ final class CommercialPaymentService {
     public function __construct(
         private ?CommercialAuthorityRepository $repository=null,
         private ?CommercialPaymentRepository $payments=null,
-        private ?CommercialExceptionService $exceptions=null
+        private ?CommercialExceptionService $exceptions=null,
+        private ?CanonicalContinuationRepository $continuations=null
     ){
         $this->repository??=new CommercialAuthorityRepository();
         $this->payments??=new CommercialPaymentRepository();
         $this->exceptions??=new CommercialExceptionService();
+        $this->continuations??=new CanonicalContinuationRepository();
     }
 
     /** Ingest one provider evidence fact. Duplicate evidence converges; it never settles twice. */
@@ -101,6 +103,13 @@ final class CommercialPaymentService {
             // purchase, entitlement or funding truth is created.
             CommercialLineageValidator::assertForOffer($offer,true,$this->repository);
             if($kind!=='success')return $this->recordNonSettlement($offer,$obligation,$kind,$providerKey,$providerDigest,$factDigest,$amount,$currency,$occurredAt,$accountDigest,$evidence,$digest,$payload,$actor,$now,$providerMode);
+            // A continuation closed by booking cancellation, decline or another terminal decision
+            // can never accept a delayed payment silently. The verified evidence is preserved and
+            // routed to a commercial exception; no settlement, purchase or entitlement is created.
+            if($this->continuationClosed($offer)){
+                $this->repository->commit();
+                return $this->reject($offer,$obligation,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,$obligationDigest,$accountDigest,$evidence,$actor,$now,'payment_after_booking_closure',$providerMode);
+            }
 
             // Exact, provider-neutral acceptance checks. Nothing here can be influenced by a client.
             if(!in_array((string)$offer->state,array('issued','accepted'),true)){
@@ -578,10 +587,12 @@ final class CommercialPaymentService {
             'purchase_id'=>$purchase?(int)$purchase->id:null,'obligation_id'=>(int)$obligation->id,'created_at'=>$now,'created_by'=>$actor,
         ));
         $this->exceptions->recordWithinTransaction(array(
-            'reason_code'=>$reason,'severity'=>in_array($reason,array('amount_mismatch','currency_mismatch','conflicting_payment_evidence','late_payment_after_offer_window',RefundEvidencePolicy::OVER_REFUND_REASON),true)?'error':'warning',
+            'reason_code'=>$reason,'severity'=>in_array($reason,array('amount_mismatch','currency_mismatch','conflicting_payment_evidence','late_payment_after_offer_window','payment_after_booking_closure',RefundEvidencePolicy::OVER_REFUND_REASON),true)?'error':'warning',
             'summary'=>$reason===RefundEvidencePolicy::OVER_REFUND_REASON
                 ?'A provider refund would exceed the settled amount; it is preserved as evidence and excluded from the refundable total'
-                :'Verified provider evidence could not be accepted for this obligation',
+                :($reason==='payment_after_booking_closure'
+                    ?'A verified payment arrived after its continuation was closed; it is preserved as evidence for finance review and never reactivates the booking'
+                    :'Verified provider evidence could not be accepted for this obligation'),
             'student_id'=>(int)$offer->beneficiary_student_id,'offer_id'=>(int)$offer->id,
             'obligation_id'=>(int)$obligation->id,'evidence_id'=>$evidenceId,'teacher_id'=>(int)$offer->teacher_id,
             'fingerprint_value'=>$providerKey.':'.$providerDigest,
@@ -676,6 +687,21 @@ final class CommercialPaymentService {
                 'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor,
             ));
         }
+    }
+    /**
+     * A continuation offer is closed for payment once its case is not continuing or its hold was
+     * released. A lapsed active hold remains recoverable by an operator re-open, so only the
+     * terminal decision or released state closes the payment path.
+     */
+    private function continuationClosed(object $offer):bool{
+        if((string)($offer->source_kind??'')!=='continuation_case')return false;
+        $caseId=(int)($offer->continuation_case_id??0);
+        if($caseId<1)return true;
+        $case=$this->continuations->caseById($caseId);
+        if(!$case)return true;
+        if((string)$case->current_decision!==CanonicalContinuationRule::DECISION_CONTINUE)return true;
+        $reservation=$this->continuations->reservationForCase($caseId);
+        return $reservation!==null&&(string)$reservation->state==='released';
     }
     private function funding():CommercialTermFundingService{return new CommercialTermFundingService($this->repository,$this->payments);}
     private function evidenceOutcome(object $evidence):array{

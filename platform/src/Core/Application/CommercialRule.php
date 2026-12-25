@@ -65,7 +65,8 @@ final class CommercialRule {
         'invalid_or_expired_offer','conflicting_payment_evidence','missing_instalment_predecessor',
         'capacity_handoff_failed','duplicate_entitlement_binding','funding_term_mismatch',
         'late_payment_after_offer_window','capacity_conflict_during_transition','refund_evidence_received',
-        'chargeback_evidence_received','refund_exceeds_settlement',
+        'chargeback_evidence_received','refund_exceeds_settlement','payment_after_booking_closure',
+        'booking_closed_after_payment',
     );
 
     /** Informational reconciliation signal; never a payment failure. */

@@ -1010,6 +1010,10 @@ final class AcademyIntroCommandService {
                 // the target/original Teacher roots are the contested resources for rebook versus
                 // cancellation, so no command can hold a row while waiting behind the other root.
                 $roots = new CanonicalLessonScheduleRepository();
+                // The commercial serialization root precedes the scheduling chain: the atomic
+                // cancellation and unpaid-plan closure inside this transaction expire commercial
+                // offers, and commercial commands hold this root before Teacher roots.
+                (new \Delnavazan\Platform\Core\Infrastructure\Repository\CommercialAuthorityRepository())->lockAccountRoot($studentId, $actor);
                 do_action('dzn_academy_rebook_root_waiting', $requestId, $studentId);
                 $roots->ensureAndLockStudentRoot($studentId, $now, $actor);
                 do_action('dzn_academy_rebook_teacher_lock_waiting', $requestId, implode(',', $rootTeacherIds));

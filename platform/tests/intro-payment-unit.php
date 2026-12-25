@@ -385,5 +385,81 @@ namespace {
     $manualRows = array_values(array_filter($repository->events, static fn($row) => (string) $row->provider_key === 'manual'));
     $assert(count($manualRows) === 1 && (string) $manualRows[0]->provider_mode === 'manual', 'Manual intro evidence must record its explicit provenance.');
 
+    // ------------------------------------------------- booking closure cancels unpaid payment
+    final class IntroBookingClosureFakeRepository extends IntroPaymentFakeRepository {
+        public ?object $activeSessionRow = null;
+        public array $closedSessions = array();
+        public function activeSession(int $obligationId, bool $lock = false): ?object {
+            return $this->activeSessionRow && (int) $this->activeSessionRow->intro_obligation_id === $obligationId ? $this->activeSessionRow : null;
+        }
+        public function closeSession(int $id, string $state, string $reason, string $at): void {
+            $this->closedSessions[] = array($id, $state, $reason, $at);
+            if ($this->activeSessionRow && (int) $this->activeSessionRow->id === $id) $this->activeSessionRow = null;
+        }
+    }
+    $closureRepository = new IntroBookingClosureFakeRepository();
+    $closureOperatorRecords = array();
+    $closurePayments = new \Delnavazan\Platform\Core\Application\Finance\Intro\IntroPaymentService(
+        $closureRepository,
+        null,
+        null,
+        static function (int $requestId, string $reason, string $detail, int $obligationId) use (&$closureOperatorRecords): void {
+            $closureOperatorRecords[] = array('request_id' => $requestId, 'reason' => $reason, 'obligation_id' => $obligationId);
+        }
+    );
+    $closureCreated = $closurePayments->ensureObligation(array(
+        'booking_request_id' => 41, 'confirmation_id' => 51, 'student_id' => 61,
+        'teacher_id' => 71, 'course_id' => 81, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 4000,
+    ), 'intro-unit-closure');
+    $closureRepository->activeSessionRow = (object) array(
+        'id' => 711, 'intro_obligation_id' => (int) $closureCreated['obligation_id'],
+        'state' => 'open', 'active_slot' => 1,
+    );
+    $closed = $closurePayments->closeForBookingClosureWithinTransaction(41, 'intro_booking_cancelled', '2026-12-25 10:00:00');
+    $assert($closed['state'] === 'cancelled' && $closed['previous_state'] === 'pending' && $closed['paid'] === false && $closed['session_closed'] === true,
+        'Cancelling a booking must cancel its pending intro obligation and close its active Checkout attempt.');
+    $assert((string) $closureRepository->obligations[$closureCreated['obligation_id']]->state === 'cancelled'
+        && (string) $closureRepository->obligations[$closureCreated['obligation_id']]->failure_reason_code === 'intro_booking_cancelled',
+        'The cancelled obligation must carry the stable closure reason.');
+    $assert($closureRepository->closedSessions === array(array(711, 'expired', 'intro_booking_cancelled', '2026-12-25 10:00:00')),
+        'The local intro Checkout attempt must close with the supported expired terminal state.');
+    $closureAudits = array_values(array_filter($closureRepository->auditRows, static fn($row) => (string) ($row['event_type'] ?? '') === 'intro_payment_cancelled'));
+    $assert(count($closureAudits) === 1, 'Cancelling the unpaid obligation must append one cancellation audit event.');
+    $replayedClosure = $closurePayments->closeForBookingClosureWithinTransaction(41, 'intro_booking_cancelled', '2026-12-25 10:00:01');
+    $assert($replayedClosure['state'] === 'cancelled' && $replayedClosure['session_closed'] === false && count($closureRepository->closedSessions) === 1,
+        'A repeated closure must be idempotent and must not close another session.');
+    $late = $closurePayments->recordProviderEvent(array(
+        'reference' => (string) $closureCreated['reference'], 'provider_key' => 'stripe',
+        'event_reference' => 'evt_IntroAfterBookingClosure1', 'event_kind' => 'payment_succeeded',
+        'amount_minor' => 4000, 'currency' => 'AUD', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live',
+    ));
+    $assert($late['accepted'] === false && $late['reason'] === 'intro_payment_state_conflict',
+        'A late verified payment after the booking closure must be rejected by the existing state gate.');
+    $assert((string) $closureRepository->obligations[$closureCreated['obligation_id']]->state === 'cancelled',
+        'The late captured payment must not rewrite the cancelled obligation as paid.');
+    $assert(count($closureOperatorRecords) === 1 && $closureOperatorRecords[0]['reason'] === 'intro_payment_state_conflict'
+        && $closureOperatorRecords[0]['request_id'] === 41 && $closureOperatorRecords[0]['obligation_id'] === $closureCreated['obligation_id'],
+        'The late captured payment must leave the internal finance exception identifying the cancelled obligation.');
+    $manualRefused = false;
+    try {
+        $closurePayments->recordManualSettlement((string) $closureRepository->obligations[$closureCreated['obligation_id']]->uid,
+            array('evidence_reference' => 'manual-after-closure', 'provider_occurred_at' => gmdate('Y-m-d H:i:s')), 'intro-unit-closure-manual');
+    } catch (InvalidArgumentException $error) {
+        $manualRefused = $error->getMessage() === 'intro_payment_state_conflict';
+    }
+    $assert($manualRefused, 'Manual settlement must refuse a cancelled intro obligation.');
+    $paidRow = (object) array(
+        'id' => 9001, 'uid' => '01ARZ3NDEKTSV4RRFFQ69G5FZZ', 'reference_code' => 'DZN-INTRO-01ARZ3NDEKTSV4RRFFQ69G5FZZ',
+        'reference_digest' => $closurePayments->referenceDigest('DZN-INTRO-01ARZ3NDEKTSV4RRFFQ69G5FZZ'),
+        'booking_request_id' => 42, 'confirmation_id' => 52, 'student_id' => 62, 'teacher_id' => 72, 'course_id' => 82,
+        'amount_minor' => 4000, 'currency' => 'AUD', 'state' => 'paid', 'paid_at' => '2026-12-25 09:00:00',
+        'refunded_at' => null, 'refunded_amount_minor' => 0, 'version' => 1,
+    );
+    $closureRepository->obligations[9001] = $paidRow;
+    $paidClosure = $closurePayments->closeForBookingClosureWithinTransaction(42, 'intro_booking_cancelled', '2026-12-25 10:00:00');
+    $assert($paidClosure['state'] === 'paid' && $paidClosure['paid'] === true && $paidClosure['session_closed'] === false,
+        'A captured payment is financial history and must never be rewritten by a booking closure.');
+    $assert((string) $closureRepository->obligations[9001]->state === 'paid', 'The paid obligation must remain paid.');
+
     echo "intro-payment-unit: OK\n";
 }

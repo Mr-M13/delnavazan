@@ -913,11 +913,11 @@ final class CommercialOfferService {
         return $total>0&&(int)$status['settled']>=$total?'promotion_offer_already_paid':'promotion_offer_already_started';
     }
 
-    private function closeCheckoutSessions(array $obligations,string $now):int{
+    private function closeCheckoutSessions(array $obligations,string $now,string $reason='offer_superseded'):int{
         $closed=0;
         foreach($obligations as $obligation){
             $session=$this->checkoutSessions->activeForObligation((int)$obligation->id,true);
-            if($session){$this->checkoutSessions->close((int)$session->id,'failed','offer_superseded',$now);$closed++;}
+            if($session){$this->checkoutSessions->close((int)$session->id,'failed',$reason,$now);$closed++;}
         }
         return $closed;
     }
@@ -930,8 +930,8 @@ final class CommercialOfferService {
      * so an operator re-open can clear the Student's stale "continue" action without a provider
      * call. Returns the number of attempts closed.
      */
-    public function closeActiveCheckoutSessions(int $offerId,string $now):int{
-        return $this->closeCheckoutSessions($this->repository->obligationsForOffer($offerId,true),$now);
+    public function closeActiveCheckoutSessions(int $offerId,string $now,string $reason='offer_superseded'):int{
+        return $this->closeCheckoutSessions($this->repository->obligationsForOffer($offerId,true),$now,$reason);
     }
 
     /**

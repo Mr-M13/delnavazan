@@ -558,6 +558,11 @@ final class PostIntroRepository {
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}canonical_continuation_cases WHERE intro_lesson_id=%d LIMIT 1", $introLessonId));
     }
 
+    public function continuationCase(int $caseId, bool $lock = false): ?object {
+        global $wpdb;
+        return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}canonical_continuation_cases WHERE id=%d" . ($lock ? ' FOR UPDATE' : ''), $caseId));
+    }
+
     public function reservationForCase(int $caseId): ?object {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}canonical_continuation_reservations WHERE continuation_case_id=%d LIMIT 1", $caseId));

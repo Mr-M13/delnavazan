@@ -1,7 +1,8 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
-use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalLessonScheduleRepository,ConfirmedIntroBookingCancellationRepository,LessonRescheduleRepository};
+use Delnavazan\Platform\Core\Application\Finance\Intro\IntroPaymentService;
+use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalLessonScheduleRepository,CommercialAuthorityRepository,ConfirmedIntroBookingCancellationRepository,LessonRescheduleRepository};
 use Delnavazan\Platform\Core\Support\PersianCalendar;
 use Delnavazan\Platform\Integrations\BookingCalendarProjectionService;
 use Delnavazan\Platform\Portals\PortalPrincipalResolver;
@@ -112,6 +113,10 @@ final class IntroLessonLifecycleService {
             $rootTeacherId = (int) ($previewConfirmation->teacher_id ?? 0);
             $rootActor = max(0, (int) get_current_user_id());
             $rootNow = gmdate('Y-m-d H:i:s');
+            // The commercial serialization root must be taken before the scheduling roots: the
+            // closure writes commercial offers/obligations, and commercial commands take this root
+            // before any Enrolment-chain or Teacher-root lock. Taking it first keeps that order.
+            if ($rootStudentId > 0) (new CommercialAuthorityRepository())->lockAccountRoot($rootStudentId, $rootActor);
             $schedules = new CanonicalLessonScheduleRepository();
             if ($rootStudentId > 0) $schedules->ensureAndLockStudentRoot($rootStudentId, $rootNow, $rootActor);
             if ($rootTeacherId > 0) $schedules->ensureAndLockTeacherRoot($rootTeacherId, $rootNow, $rootActor);
@@ -282,6 +287,7 @@ final class IntroLessonLifecycleService {
             // release that hold, otherwise the Teacher's weekly slot stays blocked by an active
             // reservation. The release is a no-op for every booking that never produced a hold.
             $this->releaseContinuationHoldForCancelledBooking($requestId, $actorType, $actorId, $idempotencyKey);
+            $this->closeCancelledBookingMoneyState($requestId, $noShow, $actorType, $idempotencyKey, $now);
             if (!$withinTransaction) $repository->commit();
             $providerSync = $needsProviderRetraction ? 'queued' : 'not_required';
             if ($noShow) {
@@ -337,6 +343,35 @@ final class IntroLessonLifecycleService {
         ));
         if ($introLessonId < 1) return;
         (new CanonicalContinuationService())->releaseHoldForCancelledBookingWithinTransaction($introLessonId, $actorType, $actorId, 'intro-cancel-release-hold:' . $idempotencyKey);
+    }
+
+    /**
+     * Close the monetary state the booking closure ends, inside the cancellation transaction.
+     *
+     * A still-pending introductory payment obligation is cancelled and its local Checkout attempt
+     * is closed even for an introduction with no Lesson yet. Where the introduction produced a
+     * continuation case, any unpaid commercial offer and hosted Checkout are retired so a delayed
+     * payment cannot reactivate the closed continuation. Both closes are idempotent and roll back
+     * with the booking closure on failure.
+     */
+    private function closeCancelledBookingMoneyState(int $requestId, bool $noShow, string $actorType, string $idempotencyKey, string $now): void {
+        $reason = $noShow ? PostIntroCancellationService::REASON_NO_SHOW : PostIntroCancellationService::REASON_CANCELLED;
+        (new IntroPaymentService())->closeForBookingClosureWithinTransaction($requestId, $reason, $now);
+        global $wpdb;
+        $introLessonId = (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT id FROM {$this->p}lessons WHERE booking_request_id=%d AND lesson_type='introductory' AND archived_at IS NULL ORDER BY id DESC LIMIT 1",
+            $requestId
+        ));
+        if ($introLessonId < 1) return;
+        (new PostIntroCancellationService())->closeForCancelledBookingWithinTransaction(
+            $introLessonId,
+            $actorType,
+            max(1, (int) $actorId),
+            $idempotencyKey,
+            $now,
+            $noShow,
+            $requestId
+        );
     }
 
     /**

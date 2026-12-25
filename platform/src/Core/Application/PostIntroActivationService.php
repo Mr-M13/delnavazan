@@ -33,15 +33,27 @@ final class PostIntroActivationService {
         if (!$entitlement) throw new \RuntimeException('commercial_entitlement_required');
         $effectiveSessions = (new CommercialTermFundingService())->effectiveSessions((int) $purchase->offer_id);
         if ($effectiveSessions < 1) throw new \RuntimeException('commercial_funding_not_effective');
+        // Refuse before any Enrolment, Term, Assignment or Lesson mutation when the continuation
+        // itself is closed or its hold is not the active capacity the funding depends on. A
+        // previously partial activation must not leave the Student active without a Term.
+        $caseId = (int) ($preparation->continuation_case_id ?? 0);
+        if ($caseId < 1) throw new \RuntimeException('continuation_case_required');
+        $case = $this->repository->continuationCase($caseId);
+        if (!$case || (string) $case->current_decision !== CanonicalContinuationRule::DECISION_CONTINUE) {
+            throw new \RuntimeException('continuation_closed');
+        }
+        $reservation = $this->repository->reservationForCase($caseId);
+        if (!$reservation) throw new \RuntimeException('continuation_reservation_required');
+        $reservationState = (string) $reservation->state;
         // A `conflicted` hold keeps its anchor but holds no capacity: payment may complete, but
         // the weekly classes materialise only once the slot is resolved. Deferring here keeps the
         // preparation in `payment_received` (and the job retryable) instead of failing it.
-        if ((int) $preparation->reservation_id > 0) {
-            $reservation = $this->repository->reservationForCase((int) $preparation->continuation_case_id);
-            if ($reservation && (string) $reservation->state === 'conflicted') {
-                throw new \RuntimeException('post_intro_slot_unresolved');
-            }
-        }
+        if ($reservationState === 'conflicted') throw new \RuntimeException('post_intro_slot_unresolved');
+        if ($reservationState === 'released') throw new \RuntimeException('continuation_closed');
+        if ($reservationState !== 'active') throw new \RuntimeException('continuation_reservation_expired');
+        $authorizedAt = $this->repository->paymentOccurredAt((int) $purchase->id);
+        if ($authorizedAt === null) throw new \RuntimeException('commercial_payment_time_required');
+        if ($authorizedAt > (string) $reservation->expires_at) throw new \RuntimeException('continuation_reservation_expired');
 
         return PostIntroSystemActor::run(function () use ($job, $preparation, $purchase, $entitlement, $effectiveSessions): array {
             $repository = $this->repository;

@@ -227,6 +227,12 @@ $contains($activation, array(
     "'post-intro-calendar-' . \$uid",
 ), 'activation must be replay-safe and canonical');
 $assert(str_contains($activation, "if ((string) \$mapping->projection_state !== 'pending') return;"), 'a verified projection must not be dispatched twice');
+$assert(str_contains($activation, "'continuation_closed'") && str_contains($activation, "'continuation_reservation_expired'") && str_contains($activation, 'paymentOccurredAt('), 'activation must refuse a closed or lapsed continuation before mutating the Enrolment graph');
+$cancellation = $read('platform/src/Core/Application/PostIntroCancellationService.php');
+$commercialPayment = $read('platform/src/Core/Application/CommercialPaymentService.php');
+$commercialRule = $read('platform/src/Core/Application/CommercialRule.php');
+$assert(str_contains($cancellation, 'closeForCancelledBookingWithinTransaction(') && str_contains($cancellation, 'expireWithinTransaction(') && str_contains($cancellation, 'closeActiveCheckoutSessions(') && str_contains($cancellation, "'booking_closed_after_payment'"), 'booking cancellation must retire unpaid offers/checkout and route accepted payments to finance');
+$assert(str_contains($commercialPayment, "'payment_after_booking_closure'") && str_contains($commercialRule, "'payment_after_booking_closure'") && str_contains($commercialRule, "'booking_closed_after_payment'") && str_contains($hook, "'payment_after_booking_closure'"), 'late continuation payments must be rejected as finance-visible exceptions');
 $assert(str_contains($activation, 'stableEvidenceAt') && str_contains($activation, "evidence_at' => \$evidenceAt"), 'activation retries must reuse a stable evidence timestamp');
 $assert(str_contains($activation, 'accepted_at') && str_contains($repository, 'commercial_purchases'), 'activation must use the immutable purchase acceptance instant');
 $assert(str_contains($worker, 'attempt_count=attempt_count+1') || str_contains($repository, 'attempt_count=attempt_count+1'), 'a reclaimed lease must count as an attempt');

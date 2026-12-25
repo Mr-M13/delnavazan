@@ -1,7 +1,8 @@
 <?php
 /** Disposable DB proof for confirmed-intro cancellation, idempotency and retraction recovery. */
 if(getenv('DZN_CONFIRMED_CANCELLATION_RUNTIME')!=='authority'||!defined('WP_CLI')||!WP_CLI||!in_array(wp_get_environment_type(),array('local','development'),true)){fwrite(STDERR,"Confirmed cancellation runtime refused.\n");exit(1);}
-use Delnavazan\Platform\Core\Application\{IntegrationSecretService,IntroLessonLifecycleService,ProviderReferenceVault,CanonicalContinuationRule};
+use Delnavazan\Platform\Core\Application\{IntegrationSecretService,IntroLessonLifecycleService,IntroStudentNoShowService,ProviderReferenceVault,CanonicalContinuationRule};
+use Delnavazan\Platform\Core\Application\Finance\Intro\IntroPaymentService;
 use Delnavazan\Platform\Core\Support\Identifier;
 use Delnavazan\Platform\Integrations\BookingCancellationRetractionWorker;
 
@@ -21,7 +22,7 @@ $secrets=new IntegrationSecretService();$sealed=$secrets->seal(14,'google_calend
 $vault=new ProviderReferenceVault();$refs=$vault->seal('booking_calendar',$confirmation,array('provider_object_reference'=>'abcdef0123456789abcdef0123456789'));$wpdb->insert($p.'provider_projection_secrets',array_merge(array('uid'=>Identifier::uid(),'mapping_kind'=>'booking_calendar','mapping_id'=>$confirmation,'state'=>'active','active_slot'=>1,'created_at'=>$now,'created_by'=>1),$refs));$secret=(int)$wpdb->insert_id;
 $wpdb->insert($p.'coordination_cases',array('uid'=>Identifier::uid(),'reference_code'=>'CCS-CANCEL-'.strtoupper($suffix),'booking_request_id'=>$request,'state'=>'open','state_reason_code'=>'manual_review','version'=>1,'created_at'=>$now,'updated_at'=>$now,'created_by'=>1,'updated_by'=>1));$case=(int)$wpdb->insert_id;
 
-$user=new WP_User(1);$user->add_cap('dzn_manage_booking_request_coordination');wp_set_current_user(1);
+$user=new WP_User(1);$user->add_cap('dzn_manage_booking_request_coordination');$user->add_cap('dzn_manage_post_intro_automation');wp_set_current_user(1);
 $service=new IntroLessonLifecycleService();
 $first=$service->cancel($request,'admin','duplicate_request',$suffix.'-cancel-command-000',$confirmation,1);
 $second=$service->cancel($request,'admin','duplicate_request',$suffix.'-cancel-command-000',$confirmation,1);
@@ -72,8 +73,21 @@ $wpdb->insert($p.'canonical_continuation_cases',array('uid'=>Identifier::uid(),'
 $wpdb->insert($p.'canonical_continuation_decisions',array('uid'=>Identifier::uid(),'continuation_case_id'=>$continuationCase,'decision_sequence'=>1,'decision'=>'continue_with_teacher','source'=>'student','actor_basis'=>'adult_principal','actor_user_id'=>1,'principal_link_id'=>null,'guardian_grant_id'=>null,'feedback_reason'=>null,'evidence_channel'=>'authenticated_platform','evidence_reference_digest'=>str_repeat('a',64),'evidence_at'=>$now,'occurred_at'=>$now,'recorded_at'=>$now,'created_at'=>$now,'created_by'=>1));$holdingDecision=(int)$wpdb->insert_id;
 $wpdb->update($p.'canonical_continuation_cases',array('decision_at'=>$now,'latest_decision_id'=>$holdingDecision,'case_version'=>2),array('id'=>$continuationCase));
 $wpdb->insert($p.'canonical_continuation_reservations',array('uid'=>Identifier::uid(),'continuation_case_id'=>$continuationCase,'decision_id'=>$holdingDecision,'slot_authority_id'=>$slotAuthority,'teacher_id'=>$teacher,'student_id'=>$student,'course_id'=>$standardCourse,'source_intro_lesson_id'=>$introLesson,'source_intro_schedule_version_id'=>$introVersion,'starts_at_utc'=>$slot['starts_at_utc'],'ends_at_utc'=>$slot['ends_at_utc'],'occupied_ends_at_utc'=>$slot['occupied_ends_at_utc'],'duration_minutes'=>$slot['duration_minutes'],'buffer_minutes'=>$slot['buffer_minutes'],'schedule_timezone'=>$slot['schedule_timezone'],'local_wall_date'=>$slot['local_wall_date'],'local_wall_time'=>$slot['local_wall_time'],'reserved_at'=>$now,'expires_at'=>CanonicalContinuationRule::expiresAt($pastEnd),'state'=>'active','rule_version'=>CanonicalContinuationRule::RULE_VERSION,'reservation_version'=>1,'created_at'=>$now,'created_by'=>1,'updated_at'=>$now,'updated_by'=>1));$reservation=(int)$wpdb->insert_id;
+// A pending introductory payment obligation and its open Checkout attempt must close with the
+// booking; a later verified capture is rejected with a finance exception instead of settling.
+$introPayments=new IntroPaymentService();
+$pendingObligation=$introPayments->ensureObligation(array('booking_request_id'=>$request2,'confirmation_id'=>$confirmation2,'student_id'=>$student,'teacher_id'=>$teacher,'course_id'=>$standardCourse,'region_code'=>'AU','currency'=>'AUD','amount_minor'=>4000),$suffix.'-cancel-obligation');
+$wpdb->insert($p.'intro_checkout_sessions',array('uid'=>Identifier::uid(),'intro_obligation_id'=>(int)$pendingObligation['obligation_id'],'student_id'=>$student,'amount_minor'=>4000,'currency'=>'AUD','state'=>'open','active_slot'=>1,'request_key_digest'=>hash('sha256','cancel-closure-'.$suffix),'provider_key'=>'stripe','provider_mode'=>'test','provider_reference_digest'=>null,'created_at'=>$now,'created_by'=>1,'expires_at'=>gmdate('Y-m-d H:i:s',time()+3600),'closed_at'=>null,'close_reason'=>null));
+$pendingSession=(int)$wpdb->insert_id;
 $holdResult=$service->cancel($request2,'admin','operational_change',$suffix.'-cancel-command-100',$confirmation2,1);
 $assert(($holdResult['state']??'')==='cancelled','Ended-intro cancellation failed');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}intro_payment_obligations WHERE id=%d",(int)$pendingObligation['obligation_id']))==='cancelled','Cancellation did not close the pending introductory payment obligation');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT failure_reason_code FROM {$p}intro_payment_obligations WHERE id=%d",(int)$pendingObligation['obligation_id']))==='intro_booking_cancelled','Cancellation did not record the stable obligation closure reason');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}intro_checkout_sessions WHERE id=%d",$pendingSession))==='expired'&&$wpdb->get_var($wpdb->prepare("SELECT active_slot FROM {$p}intro_checkout_sessions WHERE id=%d",$pendingSession))===null,'Cancellation did not close the active introductory Checkout attempt');
+$lateCapture=$introPayments->recordProviderEvent(array('reference'=>(string)$pendingObligation['reference'],'provider_key'=>'stripe','event_reference'=>'evt_IntroCancelLate'.$suffix,'event_kind'=>'payment_succeeded','amount_minor'=>4000,'currency'=>'AUD','provider_occurred_at'=>gmdate('Y-m-d H:i:s'),'provider_mode'=>'live'));
+$assert($lateCapture['accepted']===false&&$lateCapture['reason']==='intro_payment_state_conflict','A late capture after cancellation must be rejected by the state gate');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}intro_payment_obligations WHERE id=%d",(int)$pendingObligation['obligation_id']))==='cancelled','The late capture must not rewrite the cancelled obligation as paid');
+$assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}operational_exceptions WHERE exception_type='intro_payment_unreconciled' AND entity_type='booking_request' AND entity_id=%d AND status='open'",$request2))===1,'The late capture after cancellation must leave an operator-visible finance exception');
 $assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}canonical_continuation_reservations WHERE id=%d",$reservation))==='released','The Phase-Q hold was not released by the cancellation');
 $assert((int)$wpdb->get_var($wpdb->prepare("SELECT reservation_version FROM {$p}canonical_continuation_reservations WHERE id=%d",$reservation))===2,'The released reservation did not bump its version');
 $assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_continuation_decisions WHERE continuation_case_id=%d",$continuationCase))===2,'The release did not record exactly one decision');
@@ -85,4 +99,16 @@ $assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_req
 $assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}coordination_cases WHERE id=%d",$case2))==='closed','The ended-intro coordination case did not close');
 $caseAfter=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_continuation_cases WHERE id=%d",$continuationCase));
 $assert((string)$caseAfter->current_decision==='not_continuing'&&(int)$caseAfter->latest_decision_id===(int)$releasedDecision->id,'The continuation case decision pointer did not converge');
-echo wp_json_encode(array('cancellation'=>'idempotent','evidence'=>'immutable','notice'=>'queued_once','coordination'=>'closed','provider_failure'=>'retry','provider_recovery'=>'retracted','hold_release'=>'released')) . "\n";
+// Reclassifying the closure as a Student no-show must update the closed obligation's reason,
+// and a later cancellation replay must not downgrade it back to a generic cancellation.
+$noShowResult=(new IntroStudentNoShowService())->close($request2,$suffix.'-noshow-reclass','Synthetic reclassification: the Student did not attend the introduction',$confirmation2);
+$assert(($noShowResult['state']??'')==='student_no_show','No-show reclassification of the closed booking failed');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT failure_reason_code FROM {$p}intro_payment_obligations WHERE id=%d",(int)$pendingObligation['obligation_id']))==='intro_booking_no_show','No-show reclassification must update the closed obligation closure reason');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}intro_payment_obligations WHERE id=%d",(int)$pendingObligation['obligation_id']))==='cancelled','No-show reclassification must keep the obligation terminal');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT reason_code FROM {$p}booking_request_cancellations WHERE confirmation_id=%d",$confirmation2))==='student_no_show','No-show reclassification must update the closure evidence reason');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}coordination_cases WHERE id=%d",$case2))==='student_no_show'&&(string)$wpdb->get_var($wpdb->prepare("SELECT state_reason_code FROM {$p}coordination_cases WHERE id=%d",$case2))==='student_no_show','No-show reclassification must record the Student no-show coordination state');
+$cancelReplay=$service->cancel($request2,'admin','operational_change',$suffix.'-cancel-command-101',$confirmation2,0);
+$assert(($cancelReplay['state']??'')==='cancelled','Cancellation replay after no-show reclassification failed');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT failure_reason_code FROM {$p}intro_payment_obligations WHERE id=%d",(int)$pendingObligation['obligation_id']))==='intro_booking_no_show','Cancellation replay must preserve the recorded no-show closure reason');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}coordination_cases WHERE id=%d",$case2))==='student_no_show'&&(string)$wpdb->get_var($wpdb->prepare("SELECT state_reason_code FROM {$p}coordination_cases WHERE id=%d",$case2))==='student_no_show','Cancellation replay must not downgrade the recorded no-show coordination state');
+echo wp_json_encode(array('cancellation'=>'idempotent','evidence'=>'immutable','notice'=>'queued_once','coordination'=>'closed_then_reclassified_student_no_show','provider_failure'=>'retry','provider_recovery'=>'retracted','hold_release'=>'released')) . "\n";

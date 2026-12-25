@@ -532,6 +532,95 @@ final class IntroPaymentService {
     }
 
     /**
+     * Close an unpaid intro obligation when its confirmed booking is cancelled or closed as a no-show.
+     *
+     * The caller owns the surrounding transaction and already holds the booking aggregate and the
+     * Student/Teacher scheduling roots. The obligation row is locked here so a concurrent payment
+     * event either settles before this closure (paid history is left untouched) or observes the
+     * cancelled obligation and is refused with an operational exception. The local Checkout attempt
+     * is closed in the same transaction; the provider page may still exist, so a later verified
+     * success is intentionally rejected by the existing state gate rather than silently settling.
+     *
+     * @return array{obligation_id:int,state:string,previous_state:string,paid:bool,session_closed:bool}
+     */
+    public function closeForBookingClosureWithinTransaction(int $bookingRequestId, string $reason, string $now): array {
+        if ($bookingRequestId < 1) {
+            return array('obligation_id' => 0, 'state' => 'none', 'previous_state' => 'none', 'paid' => false, 'session_closed' => false);
+        }
+        $reason = trim($reason) !== '' ? trim($reason) : 'intro_booking_cancelled';
+        $now = trim($now) !== '' ? trim($now) : gmdate('Y-m-d H:i:s');
+        $obligation = $this->repository->obligationByBookingRequest($bookingRequestId, true);
+        if ($this->repository->lastReadFailed()) throw new \RuntimeException('intro_payment_conflict');
+        if (!$obligation) {
+            return array('obligation_id' => 0, 'state' => 'none', 'previous_state' => 'none', 'paid' => false, 'session_closed' => false);
+        }
+        $state = (string) $obligation->state;
+        // A captured or refunded obligation is financial history and is never rewritten by a
+        // booking closure. A cancellation after payment remains an operator/finance decision.
+        if (in_array($state, array(self::STATE_PAID, self::STATE_REFUNDED), true)
+            || ($obligation->paid_at ?? null) !== null
+            || ($obligation->refunded_at ?? null) !== null) {
+            if ($state !== self::STATE_REFUNDED && ($obligation->refunded_at ?? null) === null) {
+                $this->recordCapturedOnClosedBooking($obligation, 'booking_closed_after_payment');
+            }
+            return array(
+                'obligation_id' => (int) $obligation->id,
+                'state' => $state,
+                'previous_state' => $state,
+                'paid' => true,
+                'session_closed' => false,
+            );
+        }
+        $sessionClosed = false;
+        $session = $this->repository->activeSession((int) $obligation->id, true);
+        if ($this->repository->lastReadFailed()) throw new \RuntimeException('intro_payment_conflict');
+        if ($session) {
+            // `expired` is the supported unpaid terminal transition; the closed booking can never
+            // complete this attempt, and any late provider capture is rejected by the state gate.
+            $this->repository->closeSession((int) $session->id, 'expired', $reason, $now);
+            $sessionClosed = true;
+        }
+        if (in_array($state, array(self::STATE_CANCELLED, self::STATE_EXPIRED), true)) {
+            $previousReason = (string) ($obligation->failure_reason_code ?? '');
+            // A closure reclassification (cancellation -> Student no-show) must update the closed
+            // obligation's reason. Any other terminal replay preserves the recorded reason, so a
+            // no-show record is never downgraded back to a generic cancellation.
+            if ($state === self::STATE_CANCELLED && $reason === 'intro_booking_no_show'
+                && $previousReason !== $reason) {
+                $actor = function_exists('get_current_user_id') ? max(0, (int) get_current_user_id()) : 0;
+                $this->repository->updateObligation((int) $obligation->id, (int) $obligation->version, array(
+                    'failure_reason_code' => $reason,
+                    'updated_at' => $now,
+                    'updated_by' => $actor,
+                ));
+            }
+            return array(
+                'obligation_id' => (int) $obligation->id,
+                'state' => $state,
+                'previous_state' => $state,
+                'paid' => false,
+                'session_closed' => $sessionClosed,
+            );
+        }
+        $actor = function_exists('get_current_user_id') ? max(0, (int) get_current_user_id()) : 0;
+        $this->repository->updateObligation((int) $obligation->id, (int) $obligation->version, array(
+            'state' => self::STATE_CANCELLED,
+            'failed_at' => $now,
+            'failure_reason_code' => $reason,
+            'updated_at' => $now,
+            'updated_by' => $actor,
+        ));
+        $this->audit('intro_payment_cancelled', $reason, $bookingRequestId, (int) $obligation->confirmation_id, (string) $obligation->uid, $now);
+        return array(
+            'obligation_id' => (int) $obligation->id,
+            'state' => self::STATE_CANCELLED,
+            'previous_state' => $state,
+            'paid' => false,
+            'session_closed' => $sessionClosed,
+        );
+    }
+
+    /**
      * Expire one pending intro obligation whose payment deadline has passed.
      *
      * Locks the Student/Teacher scheduling roots in the documented order first,
@@ -597,7 +686,18 @@ final class IntroPaymentService {
                 return;
             }
             if (!in_array((string) $confirmation->state, array('awaiting_payment', 'pending_projection', 'awaiting_conference', 'retryable'), true)) {
+                // A concurrent cancellation may have closed the confirmation after payment
+                // evidence settled. The money stays recorded, never silently discarded; finance
+                // receives the same closure-conflict exception the state gate raises for a late
+                // event, then no booking transition or projection occurs.
+                $closedObligation = (string) $confirmation->state === 'cancelled'
+                    ? $this->repository->obligationByBookingRequest((int) $confirmation->booking_request_id)
+                    : null;
                 $this->repository->commit();
+                if ($closedObligation && (string) $closedObligation->state === self::STATE_PAID
+                    && ($closedObligation->refunded_at ?? null) === null) {
+                    $this->recordCapturedOnClosedBooking($closedObligation, 'booking_closed_before_confirmation');
+                }
                 return;
             }
             if ((string) $confirmation->state === 'awaiting_payment') {
@@ -692,6 +792,37 @@ final class IntroPaymentService {
         } catch (\Throwable $error) {
             // A concurrent worker may have written the same idempotent audit row.
             if (!$this->repository->auditByDigest($digest)) throw $error;
+        }
+    }
+
+    /**
+     * A captured intro payment whose booking is already closed has no service to fund. Record the
+     * same operator-visible finance exception used for a refused late provider event; the money
+     * remains recorded as history and the disposition stays an operator/finance decision.
+     */
+    private function recordCapturedOnClosedBooking(object $obligation, string $closure): void {
+        $requestId = (int) $obligation->booking_request_id;
+        $detail = 'kind=payment_succeeded;reason=intro_payment_state_conflict;closure=' . $closure
+            . ';amount_minor=' . (int) $obligation->amount_minor . ';currency=' . (string) $obligation->currency;
+        if ($this->operatorException !== null) {
+            ($this->operatorException)($requestId, 'intro_payment_state_conflict', $detail, (int) $obligation->id);
+            return;
+        }
+        if (!class_exists(ExceptionService::class)) return;
+        try {
+            (new ExceptionService())->recordTrusted(array(
+                'exception_type' => 'intro_payment_unreconciled',
+                'severity' => 'error',
+                'entity_type' => 'booking_request',
+                'entity_id' => $requestId,
+                'fingerprint_key' => 'payment_succeeded:intro_payment_state_conflict',
+                'summary' => 'Intro payment captured while the booking was already closed',
+                'safe_detail' => $detail,
+                'error_code' => 'intro_payment_state_conflict',
+                'retry_available' => false,
+            ));
+        } catch (\Throwable $error) {
+            if (function_exists('do_action')) do_action('dzn_intro_payment_unreconciled_exception_failed', (int) $obligation->id, get_class($error));
         }
     }
 

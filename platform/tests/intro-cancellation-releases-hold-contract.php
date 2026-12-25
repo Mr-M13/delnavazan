@@ -12,9 +12,49 @@ $expect = static function(bool $ok, string $message): void { if (!$ok) throw new
 // together or roll back together.
 $expect(str_contains($lifecycle, 'private function releaseContinuationHoldForCancelledBooking('), 'The cancellation closure must own a release-hold helper');
 $releaseAt = strpos($lifecycle, '$this->releaseContinuationHoldForCancelledBooking($requestId, $actorType, $actorId, $idempotencyKey);');
-$commitAt = $releaseAt === false ? false : strpos($lifecycle, 'if (!$withinTransaction) $repository->commit();', $releaseAt);
+$moneyAt = strpos($lifecycle, '$this->closeCancelledBookingMoneyState($requestId, $noShow, $actorType, $actorId, $idempotencyKey, $now);');
+$commitAt = $moneyAt === false ? false : strpos($lifecycle, 'if (!$withinTransaction) $repository->commit();', $moneyAt);
 $auditAt = strpos($lifecycle, "'intro-cancel:') . \$idempotencyKey, \$now);");
-$expect($releaseAt !== false && $commitAt !== false && $auditAt !== false && $auditAt < $releaseAt && $releaseAt < $commitAt, 'The hold release must run after the audit event and before the cancellation commit');
+$expect($releaseAt !== false && $moneyAt !== false && $commitAt !== false && $auditAt !== false && $auditAt < $releaseAt && $releaseAt < $moneyAt && $moneyAt < $commitAt, 'The hold release and money-state closure must run after the audit event and before the cancellation commit');
+$accountRootAt = strpos($lifecycle, '(new CommercialAuthorityRepository())->lockAccountRoot($rootStudentId, $rootActor);');
+$studentRootAt = strpos($lifecycle, '$schedules->ensureAndLockStudentRoot($rootStudentId, $rootNow, $rootActor);');
+$expect($accountRootAt !== false && $studentRootAt !== false && $accountRootAt < $studentRootAt, 'Cancellation must take the commercial account root before the scheduling chain');
+$expect(str_contains($lifecycle, '(new IntroPaymentService())->closeForBookingClosureWithinTransaction($requestId, $reason, $now);') && str_contains($lifecycle, '(new PostIntroCancellationService())->closeForCancelledBookingWithinTransaction('), 'Cancellation must close the pending intro payment obligation and the continuation commercial state inside the transaction');
+$moneyStart = strpos($lifecycle, 'private function closeCancelledBookingMoneyState(');
+$moneyEnd = strpos($lifecycle, 'public function', $moneyStart + 10);
+$moneyBody = ($moneyStart !== false && $moneyEnd !== false) ? substr($lifecycle, $moneyStart, $moneyEnd - $moneyStart) : '';
+$expect($moneyBody !== '' && str_contains($moneyBody, 'closeForBookingClosureWithinTransaction(') && str_contains($moneyBody, 'closeForCancelledBookingWithinTransaction('), 'The closure must close both payment surfaces for the booking');
+$expect(!str_contains($moneyBody, '->commit(') && !str_contains($moneyBody, '->rollback('), 'The money closure must stay inside the caller-owned cancellation transaction');
+$payment = $read('src/Core/Application/Finance/Intro/IntroPaymentService.php');
+$postIntroCancellation = $read('src/Core/Application/PostIntroCancellationService.php');
+$activation = $read('src/Core/Application/PostIntroActivationService.php');
+$settlementHook = $read('src/Integrations/PostIntroSettlementHook.php');
+$commercialPayment = $read('src/Core/Application/CommercialPaymentService.php');
+$expect(str_contains($payment, 'public function closeForBookingClosureWithinTransaction(') && str_contains($payment, 'STATE_CANCELLED') && str_contains($payment, "closeSession((int) \$session->id, 'expired'") && str_contains($payment, "intro_payment_cancelled"), 'The intro payment authority must close disputed unpaid obligations and Checkout attempts inside the booking closure');
+$expect(str_contains($postIntroCancellation, 'public function closeForCancelledBookingWithinTransaction(') && str_contains($postIntroCancellation, 'expireWithinTransaction(') && str_contains($postIntroCancellation, 'closeActiveCheckoutSessions(') && str_contains($postIntroCancellation, "=== 'issued'") && str_contains($postIntroCancellation, "=== 'accepted'"), 'The post-intro cancellation seam must expire issued offers, close Checkout attempts and preserve accepted purchases');
+$expect(str_contains($postIntroCancellation, "'booking_closed_after_payment'") && str_contains($postIntroCancellation, "'preparing', 'prepared', 'checkout_pending', 'expired', 'exception'") && str_contains($postIntroCancellation, "'intro_student_no_show'") && str_contains($postIntroCancellation, 'cancelQueuedInvitation('), 'The closure must include preparing/prepared continuations, suppress queued invitations, preserve no-show reversal compatibility and route payments to finance');
+$expect(str_contains($commercialPayment, "'payment_after_booking_closure'") && str_contains($settlementHook, "'payment_after_booking_closure'") && str_contains($activation, "throw new \\RuntimeException('continuation_closed')"), 'Late payments on a closed continuation must be refused and activation must fail closed');
+$closureRule = $read('src/Core/Application/PostIntroContinuationClosure.php');
+$bookingLock = $read('src/Core/Application/PostIntroBookingLock.php');
+$continuationService = $read('src/Core/Application/PostIntroContinuationService.php');
+$preparationService = $read('src/Core/Application/PostIntroPreparationService.php');
+$capacityService = $read('src/Core/Application/CommercialCapacityService.php');
+$fundingService = $read('src/Core/Application/CommercialTermFundingService.php');
+$expect(str_contains($closureRule, 'DECISION_CONTINUE') && !str_contains($closureRule, "state==='released'") && str_contains($commercialPayment, 'PostIntroContinuationClosure::forOffer(') && str_contains($settlementHook, 'PostIntroContinuationClosure::isClosed(') && str_contains($activation, 'PostIntroContinuationClosure::isClosed('), 'Continuation closure must be decided by the terminal decision, never by the normal post-handoff released reservation state');
+$expect(str_contains($bookingLock, 'GET_LOCK') && str_contains($bookingLock, 'RELEASE_LOCK') && str_contains($activation, 'PostIntroBookingLock::acquire(') && str_contains($activation, 'PostIntroBookingLock::release(') && str_contains($activation, 'claimForEntitlement('), 'Activation must serialize on the Student booking lock and permit post-handoff retry only with an active successor claim');
+$expect(str_contains($continuationService, 'PostIntroBookingLock::acquire(') && str_contains($preparationService, 'PostIntroBookingLock::acquire(') && str_contains($continuationService, "state === 'expired'") && str_contains($preparationService, "state !== 'confirmed'"), 'Continuation and preparation mutations must serialize with cancellation and revalidate terminal state');
+$expect(str_contains($capacityService, 'PostIntroContinuationClosure::forOffer(') && str_contains($fundingService, 'PostIntroContinuationClosure::forOffer(') && str_contains($settlementHook, "if (\$sourceKind === 'direct_term') return false;") && str_contains($commercialPayment, 'if($this->continuationClosed($offer))throw new \\InvalidArgumentException(\'payment_after_booking_closure\');'), 'Downstream capacity, Term funding and every settlement path must re-assert closure through the shared predicate, including legacy continuation offers');
+$expect(str_contains($continuation, 'lockIntroStudent('), 'Continuation decision/decline commands must serialize on the same Student booking lock');
+$expect(str_contains($preparationService, 'private function bookingClosureReason(') && str_contains($preparationService, 'PostIntroCancellationService::REASON_NO_SHOW') && str_contains($payment, "\$reason === 'intro_booking_no_show'") && str_contains($postIntroCancellation, '!$noShow && in_array($existingExceptionCode'), 'Preparation and payment closure must preserve no-show reasons and update them on reclassification');
+$expect(str_contains($preparationService, 'public function recordAdministrativeCompletion(') && str_contains($preparationService, 'PostIntroBookingLock::acquire($lockStudentId)') && str_contains($preparationService, 'public function correctOutcome('), 'Administrative completion and outcome correction must serialize on the Student booking lock');
+$zeroGuardAt = strpos($commercialPayment, 'if($this->continuationClosed($offer))throw new \\InvalidArgumentException(\'payment_after_booking_closure\');');
+$zeroStateAt = strpos($commercialPayment, "if((string)\$offer->state!=='issued')throw new \\InvalidArgumentException('commercial_zero_value_offer_not_payable');");
+$expect($zeroGuardAt !== false && $zeroStateAt !== false && $zeroGuardAt < $zeroStateAt, 'Zero-value settlement must report closure before the generic expired-offer state');
+$expect(str_contains($commercialPayment, 'openExceptionForEvidence') && str_contains($commercialPayment, 'Provider evidence rejected because the continuation was already closed') && str_contains($commercialPayment, "'repaired'=>false"), 'A rejected unmatched-evidence repair must resolve the original unmatched exception and replay deterministically');
+$expect(str_contains($continuationService, "'post_intro_promotion_offer_closed'") && str_contains($closureRule, "sourceKind === 'direct_term'"), 'Closed promotion offers must map to the controlled closed status and legacy continuation offers must fail closed');
+$activationGuardAt = strpos($activation, "throw new \\RuntimeException('continuation_closed')");
+$activationMutationAt = strpos($activation, 'CanonicalEnrolmentLifecycleService');
+$expect($activationGuardAt !== false && $activationMutationAt !== false && $activationGuardAt < $activationMutationAt, 'Activation must refuse a closed continuation before any Enrolment or Term mutation');
 
 // The lookup is the same introduced-lesson query the Academy rebook uses: the unarchived
 // introductory lesson this booking produced, latest first, and nothing else.

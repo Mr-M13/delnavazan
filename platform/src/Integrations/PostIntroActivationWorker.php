@@ -240,6 +240,7 @@ final class PostIntroActivationWorker {
             'commercial_entitlement_required',
             'teacher_notification_failed',
             'post_intro_slot_unresolved',
+            'post_intro_booking_locked',
         ), true);
     }
 

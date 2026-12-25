@@ -79,7 +79,7 @@ final class PostIntroRepository {
     public function confirmationByBooking(int $bookingRequestId, bool $lock = false): ?object {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare(
-            "SELECT c.*, s.adult_self_attested, r.privacy_erased_at,
+            "SELECT c.*, r.student_id, s.adult_self_attested, r.privacy_erased_at,
                     COALESCE(NULLIF(course.name_fa,''),course.name_en) course_name,
                     COALESCE(NULLIF(t.display_name,''),NULLIF(t.english_name,''),t.persian_name) teacher_name
              FROM {$this->p}booking_request_confirmations c
@@ -558,6 +558,11 @@ final class PostIntroRepository {
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}canonical_continuation_cases WHERE intro_lesson_id=%d LIMIT 1", $introLessonId));
     }
 
+    public function continuationCase(int $caseId, bool $lock = false): ?object {
+        global $wpdb;
+        return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}canonical_continuation_cases WHERE id=%d" . ($lock ? ' FOR UPDATE' : ''), $caseId));
+    }
+
     public function reservationForCase(int $caseId): ?object {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}canonical_continuation_reservations WHERE continuation_case_id=%d LIMIT 1", $caseId));
@@ -992,6 +997,23 @@ final class PostIntroRepository {
         ));
         if ($changed === false) throw new \RuntimeException('Post-intro notification requeue failed');
         if ($changed !== 1) throw new \InvalidArgumentException('Notification is not retryable');
+    }
+
+    /**
+     * Stop one queued/retryable post-intro invitation from being delivered after booking closure.
+     * The row remains as history; only an unsent attempt is closed.
+     */
+    public function cancelQueuedInvitation(int $bookingRequestId, string $reason, string $now): int {
+        global $wpdb;
+        $changed = $wpdb->query($wpdb->prepare(
+            "UPDATE {$this->p}booking_request_student_notifications n
+             INNER JOIN {$this->p}booking_request_confirmations c ON c.delivery_id=n.delivery_id
+             SET n.state='failed',n.last_error_code=%s,n.next_attempt_at=NULL,n.updated_at=%s
+             WHERE c.booking_request_id=%d AND n.notification_kind='post_intro_invitation' AND n.state IN ('queued','retryable')",
+            $reason, $now, $bookingRequestId
+        ));
+        if ($changed === false) throw new \RuntimeException('post_intro_preparation_persistence_failed');
+        return (int) $changed;
     }
 
     public function insertNotificationIfMissing(int $deliveryId, int $confirmationId, string $kind, string $now): void {

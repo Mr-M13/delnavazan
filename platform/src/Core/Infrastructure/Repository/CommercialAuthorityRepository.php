@@ -156,9 +156,14 @@ final class CommercialAuthorityRepository {
         global $wpdb;
         return (int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$this->p}commercial_obligation_settlements settlement INNER JOIN {$this->p}commercial_offer_obligations obligation ON obligation.id=settlement.obligation_id WHERE obligation.offer_id=%d",$offerId));
     }
-    public function offersForContinuation(int $caseId):array{
+    public function offersForContinuation(int $caseId,bool $lock=false):array{
         global $wpdb;
-        return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}commercial_offers WHERE continuation_case_id=%d ORDER BY id",$caseId))?:array();
+        return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}commercial_offers WHERE continuation_case_id=%d ORDER BY id".($lock?' FOR UPDATE':''),$caseId))?:array();
+    }
+    /** Fail closed when a commercial read statement failed; an empty result is not absence. */
+    public function lastReadFailed():bool{
+        global $wpdb;
+        return (string)($wpdb->last_error??'')!=='';
     }
     /** Direct (no-intro) offers anchor on the existing canonical Term instead of a continuation case. */
     public function offersForTerm(int $termId,bool $lock=false):array{

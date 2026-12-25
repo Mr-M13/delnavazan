@@ -1,7 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Integrations;
 
-use Delnavazan\Platform\Core\Application\CommercialTermFundingService;
+use Delnavazan\Platform\Core\Application\{CommercialExceptionService,CommercialTermFundingService};
 use Delnavazan\Platform\Core\Infrastructure\Repository\PostIntroRepository;
 use Delnavazan\Platform\Core\Support\Identifier;
 
@@ -22,6 +22,24 @@ final class PostIntroSettlementHook {
         if (!$purchase) throw new \RuntimeException('commercial_purchase_required');
         $preparation = $repository->preparationByOffer((int) $purchase->offer_id);
         if (!$preparation) return;
+        $offer = $repository->offer((int) $purchase->offer_id);
+        // A settlement for a closed continuation is a late-capture exception, never a silent
+        // activation. Keep the verified money evidence and raise one finance-visible exception;
+        // do not queue an activation job or rewrite the preparation to payment_received.
+        if ($offer !== null && self::continuationClosed($repository, $offer)) {
+            (new CommercialExceptionService())->recordWithinTransaction(array(
+                'reason_code' => 'payment_after_booking_closure',
+                'severity' => 'error',
+                'summary' => 'A verified payment arrived for a continuation that was already closed; activation was blocked and finance review is required',
+                'safe_detail' => 'offer_id=' . (int) $offer->id . ';purchase_id=' . (int) $purchase->id,
+                'student_id' => (int) $offer->beneficiary_student_id,
+                'teacher_id' => (int) $offer->teacher_id,
+                'offer_id' => (int) $offer->id,
+                'purchase_id' => (int) $purchase->id,
+                'fingerprint_value' => 'purchase:' . (int) $purchase->id,
+            ));
+            return;
+        }
 
         $now = gmdate('Y-m-d H:i:s');
         // The academic target is derived from the settled obligations, not from the current
@@ -96,5 +114,14 @@ final class PostIntroSettlementHook {
                 'updated_at' => $now,
             ));
         }
+    }
+
+    /** A continuation is closed by its terminal decision, never by normal post-handoff release. */
+    private static function continuationClosed(PostIntroRepository $repository, object $offer): bool {
+        $sourceKind = (string) ($offer->source_kind ?? '');
+        if ($sourceKind === 'direct_term') return false;
+        $caseId = (int) ($offer->continuation_case_id ?? 0);
+        if ($caseId < 1) return $sourceKind === 'continuation_case';
+        return \Delnavazan\Platform\Core\Application\PostIntroContinuationClosure::isClosed($repository->continuationCase($caseId));
     }
 }

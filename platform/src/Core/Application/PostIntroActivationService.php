@@ -24,211 +24,258 @@ final class PostIntroActivationService {
         $job = $this->repository->job($jobId);
         if (!$job) throw new \InvalidArgumentException('post_intro_job_not_found');
         if ((string) $job->state === 'completed') return array('state' => 'completed', 'term_id' => 0, 'assignment_id' => 0, 'lessons' => 0, 'effective_sessions' => 0, 'new_lessons' => 0);
-        $preparation = $this->repository->preparation((int) $job->preparation_id);
-        if (!$preparation) throw new \RuntimeException('post_intro_preparation_missing');
-        $purchase = $this->repository->purchase((int) $job->purchase_id);
-        if (!$purchase) throw new \RuntimeException('commercial_purchase_required');
-        if ((int) $purchase->offer_id !== (int) $preparation->offer_id) throw new \RuntimeException('post_intro_purchase_mismatch');
-        $entitlement = $this->repository->entitlementForPurchase((int) $purchase->id);
-        if (!$entitlement) throw new \RuntimeException('commercial_entitlement_required');
-        $effectiveSessions = (new CommercialTermFundingService())->effectiveSessions((int) $purchase->offer_id);
-        if ($effectiveSessions < 1) throw new \RuntimeException('commercial_funding_not_effective');
-        // A `conflicted` hold keeps its anchor but holds no capacity: payment may complete, but
-        // the weekly classes materialise only once the slot is resolved. Deferring here keeps the
-        // preparation in `payment_received` (and the job retryable) instead of failing it.
-        if ((int) $preparation->reservation_id > 0) {
-            $reservation = $this->repository->reservationForCase((int) $preparation->continuation_case_id);
-            if ($reservation && (string) $reservation->state === 'conflicted') {
-                throw new \RuntimeException('post_intro_slot_unresolved');
+        $preparationHint = $this->repository->preparation((int) $job->preparation_id);
+        if (!$preparationHint) throw new \RuntimeException('post_intro_preparation_missing');
+        $lockStudentId = (int) ($preparationHint->student_id ?? 0);
+        if ($lockStudentId < 1) throw new \RuntimeException('student_identity_unresolved');
+        // Serialize the guard and the canonical mutation window with booking cancellation, the
+        // Student continuation action and preparation completion for this Student. Provider
+        // projections run after the lock is released because they cannot alter academic truth.
+        PostIntroBookingLock::acquire($lockStudentId);
+        $core = null;
+        try {
+            $job = $this->repository->job($jobId);
+            if (!$job) throw new \InvalidArgumentException('post_intro_job_not_found');
+            if ((string) $job->state === 'completed') return array('state' => 'completed', 'term_id' => 0, 'assignment_id' => 0, 'lessons' => 0, 'effective_sessions' => 0, 'new_lessons' => 0);
+            $preparation = $this->repository->preparation((int) $job->preparation_id);
+            if (!$preparation) throw new \RuntimeException('post_intro_preparation_missing');
+            // Refuse a closed continuation before any mismatch/state check so a cancellation that
+            // expired and detached the preparation reports the honest closure reason.
+            $caseId = (int) ($preparation->continuation_case_id ?? 0);
+            if ($caseId < 1) throw new \RuntimeException('continuation_case_required');
+            $case = $this->repository->continuationCase($caseId);
+            if (PostIntroContinuationClosure::isClosed($case)) throw new \RuntimeException('continuation_closed');
+            $purchase = $this->repository->purchase((int) $job->purchase_id);
+            if (!$purchase) throw new \RuntimeException('commercial_purchase_required');
+            if ((int) $purchase->offer_id !== (int) $preparation->offer_id) throw new \RuntimeException('post_intro_purchase_mismatch');
+            $entitlement = $this->repository->entitlementForPurchase((int) $purchase->id);
+            if (!$entitlement) throw new \RuntimeException('commercial_entitlement_required');
+            $effectiveSessions = (new CommercialTermFundingService())->effectiveSessions((int) $purchase->offer_id);
+            if ($effectiveSessions < 1) throw new \RuntimeException('commercial_funding_not_effective');
+
+            // Refuse before any Enrolment, Term, Assignment or Lesson mutation when the hold is
+            // not the capacity the funding depends on. A release is the normal post-handoff state
+            // of a continuing case; it may converge only when the successor protected claim is
+            // already durable. A previously partial activation must not leave the Student active
+            // without a Term.
+            $reservation = $this->repository->reservationForCase($caseId);
+            if (!$reservation) throw new \RuntimeException('continuation_reservation_required');
+            $reservationState = (string) $reservation->state;
+            // A `conflicted` hold keeps its anchor but holds no capacity: payment may complete, but
+            // the weekly classes materialise only once the slot is resolved. Deferring here keeps
+            // the preparation in `payment_received` (and the job retryable) instead of failing it.
+            if ($reservationState === 'conflicted') throw new \RuntimeException('post_intro_slot_unresolved');
+            $postHandoff = false;
+            if ($reservationState === 'released') {
+                $claim = (new \Delnavazan\Platform\Core\Infrastructure\Repository\CommercialCapacityRepository())->claimForEntitlement((int) $entitlement->id);
+                if (!$claim || (string) $claim->state !== 'active') throw new \RuntimeException('continuation_closed');
+                $postHandoff = true;
+            } elseif ($reservationState !== 'active') {
+                throw new \RuntimeException('continuation_reservation_expired');
             }
-        }
+            if (!$postHandoff) {
+                $authorizedAt = $this->repository->paymentOccurredAt((int) $purchase->id);
+                if ($authorizedAt === null) throw new \RuntimeException('commercial_payment_time_required');
+                if ($authorizedAt > (string) $reservation->expires_at) throw new \RuntimeException('continuation_reservation_expired');
+            }
 
-        return PostIntroSystemActor::run(function () use ($job, $preparation, $purchase, $entitlement, $effectiveSessions): array {
-            $repository = $this->repository;
-            $now = gmdate('Y-m-d H:i:s');
-            $uid = (string) $preparation->uid;
-            // The purchase's immutable acceptance instant is the first verified settlement for
-            // this commitment. It never moves when a later (or out-of-sequence) instalment
-            // settles, so every convergence run reconstructs the same canonical command payload.
-            $evidenceAt = $this->stableEvidenceAt($job, (string) ($purchase->accepted_at ?? ''));
-            $evidence = array(
-                'evidence_channel' => 'authenticated_platform',
-                'evidence_reference' => 'post-intro:' . $uid,
-                'evidence_at' => $evidenceAt,
-            );
-
-            $enrolment = $repository->enrolment((int) $preparation->enrolment_id);
-            if (!$enrolment) throw new \RuntimeException('canonical_enrolment_required');
-            // Refuse before the enrolment or Term is mutated when the committed records do not
-            // name the Course the continuation was prepared for.
-            $continuationOffer = $repository->offer((int) $preparation->offer_id);
-            PostIntroCourseContinuity::assertAligned((int) $preparation->standard_course_id, array(
-                'enrolment' => (int) $enrolment->course_id,
-                'offer' => $continuationOffer ? (int) $continuationOffer->course_id : 0,
-            ));
-            if ((string) $enrolment->lifecycle_state === 'authorised') {
-                (new CanonicalEnrolmentLifecycleService())->activate(
-                    (int) $enrolment->id,
-                    'authorised',
-                    $evidence,
-                    'post-intro-enrolment-activate-' . $uid
+            $core = PostIntroSystemActor::run(function () use ($job, $preparation, $purchase, $entitlement, $effectiveSessions): array {
+                $repository = $this->repository;
+                $now = gmdate('Y-m-d H:i:s');
+                $uid = (string) $preparation->uid;
+                // The purchase's immutable acceptance instant is the first verified settlement for
+                // this commitment. It never moves when a later (or out-of-sequence) instalment
+                // settles, so every convergence run reconstructs the same canonical command payload.
+                $evidenceAt = $this->stableEvidenceAt($job, (string) ($purchase->accepted_at ?? ''));
+                $evidence = array(
+                    'evidence_channel' => 'authenticated_platform',
+                    'evidence_reference' => 'post-intro:' . $uid,
+                    'evidence_at' => $evidenceAt,
                 );
-            } elseif ((string) $enrolment->lifecycle_state !== 'current') {
-                throw new \RuntimeException('enrolment_not_activatable');
-            }
 
-            (new CommercialCapacityService())->handoffFromEntitlement(
-                (int) $entitlement->id,
-                $evidence,
-                'post-intro-handoff-' . $uid
-            );
-
-            // A Term may already have been created by an authorised operator action while the
-            // payment was unverified. Identify that exact applicable Term and fund it rather than
-            // creating a second Term. If it is already funded by this purchase, reuse it.
-            $termInspection = (new TermApplicabilityAssessment())->inspectForAuthority((int) $enrolment->id);
-            $existingTerm = null;
-            $expectedLatestTermId = null;
-            $expectedLatestState = null;
-            if ((string) ($termInspection['classification'] ?? '') === TermApplicabilityAssessment::CANONICAL_APPLICABLE) {
-                foreach ((array) ($termInspection['terms'] ?? array()) as $candidate) {
-                    if ((int) ($candidate->applicable_slot ?? 0) === 1) {
-                        $existingTerm = $candidate;
-                        break;
-                    }
-                }
-                if (!$existingTerm) throw new \RuntimeException('canonical_term_integrity_conflict');
-            } elseif ((string) ($termInspection['classification'] ?? '') === TermApplicabilityAssessment::DATA_INTEGRITY_CONFLICT) {
-                throw new \RuntimeException('canonical_term_integrity_conflict');
-            } elseif ((string) ($termInspection['classification'] ?? '') === TermApplicabilityAssessment::CANONICAL_TERMINAL_HISTORY) {
-                $terms = (array) ($termInspection['terms'] ?? array());
-                $latest = $terms ? end($terms) : null;
-                if (!$latest || !in_array((string) $latest->lifecycle_state, array('closed', 'cancelled'), true)) {
-                    throw new \RuntimeException('canonical_term_integrity_conflict');
-                }
-                $expectedLatestTermId = (int) $latest->id;
-                $expectedLatestState = (string) $latest->lifecycle_state;
-            }
-
-            if ($existingTerm !== null) {
-                $funding = (new CommercialTermFundingService())->fundingPlanForTerm((int) $existingTerm->id);
-                if ($funding !== null) {
-                    if ((int) ($funding['purchase_id'] ?? 0) !== (int) $purchase->id || (int) ($funding['entitlement_id'] ?? 0) !== (int) $entitlement->id) {
-                        throw new \RuntimeException('term_funding_conflict');
-                    }
-                    $bound = $funding;
-                } else {
-                    $bound = (new CommercialTermFundingService())->bindEntitlementToExistingTerm(
-                        (int) $entitlement->id,
-                        (int) $existingTerm->id,
+                $enrolment = $repository->enrolment((int) $preparation->enrolment_id);
+                if (!$enrolment) throw new \RuntimeException('canonical_enrolment_required');
+                // Refuse before the enrolment or Term is mutated when the committed records do not
+                // name the Course the continuation was prepared for.
+                $continuationOffer = $repository->offer((int) $preparation->offer_id);
+                PostIntroCourseContinuity::assertAligned((int) $preparation->standard_course_id, array(
+                    'enrolment' => (int) $enrolment->course_id,
+                    'offer' => $continuationOffer ? (int) $continuationOffer->course_id : 0,
+                ));
+                if ((string) $enrolment->lifecycle_state === 'authorised') {
+                    (new CanonicalEnrolmentLifecycleService())->activate(
+                        (int) $enrolment->id,
+                        'authorised',
                         $evidence,
+                        'post-intro-enrolment-activate-' . $uid
+                    );
+                } elseif ((string) $enrolment->lifecycle_state !== 'current') {
+                    throw new \RuntimeException('enrolment_not_activatable');
+                }
+
+                (new CommercialCapacityService())->handoffFromEntitlement(
+                    (int) $entitlement->id,
+                    $evidence,
+                    'post-intro-handoff-' . $uid
+                );
+
+                // A Term may already have been created by an authorised operator action while the
+                // payment was unverified. Identify that exact applicable Term and fund it rather than
+                // creating a second Term. If it is already funded by this purchase, reuse it.
+                $termInspection = (new TermApplicabilityAssessment())->inspectForAuthority((int) $enrolment->id);
+                $existingTerm = null;
+                $expectedLatestTermId = null;
+                $expectedLatestState = null;
+                if ((string) ($termInspection['classification'] ?? '') === TermApplicabilityAssessment::CANONICAL_APPLICABLE) {
+                    foreach ((array) ($termInspection['terms'] ?? array()) as $candidate) {
+                        if ((int) ($candidate->applicable_slot ?? 0) === 1) {
+                            $existingTerm = $candidate;
+                            break;
+                        }
+                    }
+                    if (!$existingTerm) throw new \RuntimeException('canonical_term_integrity_conflict');
+                } elseif ((string) ($termInspection['classification'] ?? '') === TermApplicabilityAssessment::DATA_INTEGRITY_CONFLICT) {
+                    throw new \RuntimeException('canonical_term_integrity_conflict');
+                } elseif ((string) ($termInspection['classification'] ?? '') === TermApplicabilityAssessment::CANONICAL_TERMINAL_HISTORY) {
+                    $terms = (array) ($termInspection['terms'] ?? array());
+                    $latest = $terms ? end($terms) : null;
+                    if (!$latest || !in_array((string) $latest->lifecycle_state, array('closed', 'cancelled'), true)) {
+                        throw new \RuntimeException('canonical_term_integrity_conflict');
+                    }
+                    $expectedLatestTermId = (int) $latest->id;
+                    $expectedLatestState = (string) $latest->lifecycle_state;
+                }
+
+                if ($existingTerm !== null) {
+                    $funding = (new CommercialTermFundingService())->fundingPlanForTerm((int) $existingTerm->id);
+                    if ($funding !== null) {
+                        if ((int) ($funding['purchase_id'] ?? 0) !== (int) $purchase->id || (int) ($funding['entitlement_id'] ?? 0) !== (int) $entitlement->id) {
+                            throw new \RuntimeException('term_funding_conflict');
+                        }
+                        $bound = $funding;
+                    } else {
+                        $bound = (new CommercialTermFundingService())->bindEntitlementToExistingTerm(
+                            (int) $entitlement->id,
+                            (int) $existingTerm->id,
+                            $evidence,
+                            'post-intro-term-bind-' . $uid
+                        );
+                    }
+                } else {
+                    $bindInput = $evidence;
+                    if ($expectedLatestTermId !== null) {
+                        $bindInput['expected_latest_term_id'] = $expectedLatestTermId;
+                        $bindInput['expected_latest_state'] = $expectedLatestState;
+                    }
+                    $bound = (new CommercialTermFundingService())->bindEntitlementToTerm(
+                        (int) $entitlement->id,
+                        $bindInput,
                         'post-intro-term-bind-' . $uid
                     );
                 }
-            } else {
-                $bindInput = $evidence;
-                if ($expectedLatestTermId !== null) {
-                    $bindInput['expected_latest_term_id'] = $expectedLatestTermId;
-                    $bindInput['expected_latest_state'] = $expectedLatestState;
+                $termId = (int) $bound['term_id'];
+                $term = $repository->term($termId);
+                if (!$term) throw new \RuntimeException('canonical_term_required');
+                if ((string) $term->lifecycle_state === 'authorised') {
+                    (new CanonicalTermAuthorityService())->activate($termId, 'authorised', $evidence, 'post-intro-term-activate-' . $uid);
+                } elseif ((string) $term->lifecycle_state !== 'current') {
+                    throw new \RuntimeException('term_not_activatable');
                 }
-                $bound = (new CommercialTermFundingService())->bindEntitlementToTerm(
-                    (int) $entitlement->id,
-                    $bindInput,
-                    'post-intro-term-bind-' . $uid
-                );
-            }
-            $termId = (int) $bound['term_id'];
-            $term = $repository->term($termId);
-            if (!$term) throw new \RuntimeException('canonical_term_required');
-            if ((string) $term->lifecycle_state === 'authorised') {
-                (new CanonicalTermAuthorityService())->activate($termId, 'authorised', $evidence, 'post-intro-term-activate-' . $uid);
-            } elseif ((string) $term->lifecycle_state !== 'current') {
-                throw new \RuntimeException('term_not_activatable');
-            }
 
-            $assignment = $repository->assignmentForEnrolment((int) $enrolment->id);
-            if (!$assignment) {
-                $assigned = (new TeacherAssignmentService())->assignInitial((int) $enrolment->id, 'post-intro-assignment-' . $uid);
-                $assignmentId = (int) $assigned['assignment_id'];
-            } elseif ((string) $assignment->state === 'assigned') {
-                $assignmentId = (int) $assignment->id;
-            } else {
-                throw new \RuntimeException('teacher_assignment_unavailable');
-            }
+                $assignment = $repository->assignmentForEnrolment((int) $enrolment->id);
+                if (!$assignment) {
+                    $assigned = (new TeacherAssignmentService())->assignInitial((int) $enrolment->id, 'post-intro-assignment-' . $uid);
+                    $assignmentId = (int) $assigned['assignment_id'];
+                } elseif ((string) $assignment->state === 'assigned') {
+                    $assignmentId = (int) $assignment->id;
+                } else {
+                    throw new \RuntimeException('teacher_assignment_unavailable');
+                }
 
-            $pattern = $repository->patternForSlotAuthority((int) $preparation->slot_authority_id);
-            if (!$pattern) {
-                $any = $repository->activePatternForAnyTeacher((int) $preparation->student_id, (int) $preparation->standard_course_id);
-                if ($any) throw new \RuntimeException('commercial_pattern_teacher_conflict');
-                throw new \RuntimeException('commercial_pattern_required');
-            }
-            if ((int) $pattern->student_id !== (int) $preparation->student_id
-                || (int) $pattern->course_id !== (int) $preparation->standard_course_id
-                || (int) $pattern->source_slot_authority_id !== (int) $preparation->slot_authority_id) {
-                throw new \RuntimeException('commercial_pattern_conflict');
-            }
-            if ((int) $pattern->teacher_id !== (int) $preparation->teacher_id) throw new \RuntimeException('commercial_pattern_teacher_conflict');
-            $count = min(52, $effectiveSessions);
-            $intervals = (new CommercialPatternService())->intervalsFor($pattern, $count, $evidenceAt);
+                $pattern = $repository->patternForSlotAuthority((int) $preparation->slot_authority_id);
+                if (!$pattern) {
+                    $any = $repository->activePatternForAnyTeacher((int) $preparation->student_id, (int) $preparation->standard_course_id);
+                    if ($any) throw new \RuntimeException('commercial_pattern_teacher_conflict');
+                    throw new \RuntimeException('commercial_pattern_required');
+                }
+                if ((int) $pattern->student_id !== (int) $preparation->student_id
+                    || (int) $pattern->course_id !== (int) $preparation->standard_course_id
+                    || (int) $pattern->source_slot_authority_id !== (int) $preparation->slot_authority_id) {
+                    throw new \RuntimeException('commercial_pattern_conflict');
+                }
+                if ((int) $pattern->teacher_id !== (int) $preparation->teacher_id) throw new \RuntimeException('commercial_pattern_teacher_conflict');
+                $count = min(52, $effectiveSessions);
+                $intervals = (new CommercialPatternService())->intervalsFor($pattern, $count, $evidenceAt);
 
-            $lessonIds = array();
-            $projections = array();
-            $newLessons = 0;
-            foreach ($intervals as $index => $interval) {
-                $sequence = $index + 1;
-                $lesson = (new CanonicalLessonAuthorityService())->createStandard(
-                    $termId,
-                    $assignmentId,
-                    $evidence,
-                    'post-intro-lesson-' . $uid . '-' . $sequence,
+                $lessonIds = array();
+                $projections = array();
+                $newLessons = 0;
+                foreach ($intervals as $index => $interval) {
+                    $sequence = $index + 1;
+                    $lesson = (new CanonicalLessonAuthorityService())->createStandard(
+                        $termId,
+                        $assignmentId,
+                        $evidence,
+                        'post-intro-lesson-' . $uid . '-' . $sequence,
                     $sequence
                 );
-                $lessonId = (int) $lesson['lesson_id'];
-                if (!empty($lesson['created'])) $newLessons++;
-                $lessonIds[] = $lessonId;
-                $scheduled = (new CanonicalLessonScheduleService())->schedule(
-                    $lessonId,
-                    $assignmentId,
-                    array(
-                        'schedule_timezone' => (string) $interval['schedule_timezone'],
-                        'local_wall_date' => (string) $interval['local_wall_date'],
-                        'local_wall_time' => (string) $interval['local_wall_time'],
-                        'reason_code' => 'confirmed_booking_recurrence',
-                        'evidence_channel' => 'authenticated_platform',
-                        'evidence_reference' => 'post-intro:' . $uid,
-                        'evidence_at' => $evidenceAt,
-                    ),
-                    'post-intro-schedule-' . $uid . '-' . $sequence
+                    $lessonId = (int) $lesson['lesson_id'];
+                    if (!empty($lesson['created'])) $newLessons++;
+                    $lessonIds[] = $lessonId;
+                    $scheduled = (new CanonicalLessonScheduleService())->schedule(
+                        $lessonId,
+                        $assignmentId,
+                        array(
+                            'schedule_timezone' => (string) $interval['schedule_timezone'],
+                            'local_wall_date' => (string) $interval['local_wall_date'],
+                            'local_wall_time' => (string) $interval['local_wall_time'],
+                            'reason_code' => 'confirmed_booking_recurrence',
+                            'evidence_channel' => 'authenticated_platform',
+                            'evidence_reference' => 'post-intro:' . $uid,
+                            'evidence_at' => $evidenceAt,
+                        ),
+                        'post-intro-schedule-' . $uid . '-' . $sequence
+                    );
+                    $projections[] = array('lesson_id' => $lessonId, 'schedule_version_id' => (int) $scheduled['schedule_version_id'], 'sequence' => $sequence);
+                }
+
+                if ((string) $preparation->state !== 'activated') {
+                    $repository->updatePreparation((int) $preparation->id, array(
+                        'state' => 'activated',
+                        'exception_code' => null,
+                        'exception_detail' => null,
+                        'updated_at' => $now,
+                    ));
+                }
+                $this->queueTermPaymentNotice($repository, $preparation, $now);
+
+                return array(
+                    'result' => array('state' => 'activated', 'term_id' => $termId, 'assignment_id' => $assignmentId, 'lessons' => count($lessonIds), 'effective_sessions' => $effectiveSessions, 'new_lessons' => $newLessons),
+                    'projections' => $projections,
+                    'uid' => $uid,
+                    'evidenceAt' => $evidenceAt,
                 );
-                $projections[] = array('lesson_id' => $lessonId, 'schedule_version_id' => (int) $scheduled['schedule_version_id'], 'sequence' => $sequence);
-            }
+            });
+        } finally {
+            PostIntroBookingLock::release($lockStudentId);
+        }
 
-            if ((string) $preparation->state !== 'activated') {
-                $repository->updatePreparation((int) $preparation->id, array(
-                    'state' => 'activated',
-                    'exception_code' => null,
-                    'exception_detail' => null,
-                    'updated_at' => $now,
-                ));
-            }
-            $this->queueTermPaymentNotice($repository, $preparation, $now);
-
-            // Provider projection is a projection only. All canonical Lessons and schedules are
-            // already durable before this loop, so a missing Google connection or transient Google
-            // failure is retryable without hiding or duplicating academic truth. The deterministic
-            // projection reference makes a later convergence run replay, not duplicate, an event.
-            foreach ($projections as $projection) {
+        // Provider projection is a projection only. All canonical Lessons and schedules are
+        // already durable before this loop, so a missing Google connection or transient Google
+        // failure is retryable without hiding or duplicating academic truth. The deterministic
+        // projection reference makes a later convergence run replay, not duplicate, an event.
+        PostIntroSystemActor::run(function () use ($core): void {
+            foreach ((array) ($core['projections'] ?? array()) as $projection) {
                 $this->projectCalendar(
                     (int) $projection['lesson_id'],
                     (int) $projection['schedule_version_id'],
-                    $uid,
+                    (string) $core['uid'],
                     (int) $projection['sequence'],
-                    $evidenceAt
+                    (string) $core['evidenceAt']
                 );
             }
-
-            return array('state' => 'activated', 'term_id' => $termId, 'assignment_id' => $assignmentId, 'lessons' => count($lessonIds), 'effective_sessions' => $effectiveSessions, 'new_lessons' => $newLessons);
         });
+        return $core['result'];
     }
 
     /**

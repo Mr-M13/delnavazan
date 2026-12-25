@@ -30,21 +30,25 @@ final class PostIntroContinuationService {
         global $wpdb;
         $preparation = $repository->preparationByUid($preparationUid);
         if (!$preparation) throw new \InvalidArgumentException('post_intro_invitation_not_found');
-        if ($preparation->exception_code === 'continuation_reservation_expired' || $preparation->state === 'expired') {
-            throw new \InvalidArgumentException('post_intro_invitation_expired');
-        }
-
         $principal = (new PortalPrincipalResolver())->resolve('student');
         $studentId = (int) $principal['id'];
         if ((int) $preparation->student_id !== $studentId) throw new \RuntimeException('Unauthorized');
         $studentUserId = (int) get_current_user_id();
         if ($studentUserId < 1) throw new \RuntimeException('Unauthorized');
-
-        if ($preparation->state === 'activated') return array('state' => 'activated', 'redirect_url' => null, 'message' => 'already_activated');
-        if ($preparation->state === 'payment_received') return array('state' => 'payment_received', 'redirect_url' => null, 'message' => 'payment_received');
-        $confirmation = $repository->confirmationByBooking((int) $preparation->booking_request_id);
-        if (!$confirmation) throw new \InvalidArgumentException('post_intro_invitation_not_found');
-        if ($confirmation->privacy_erased_at !== null) throw new \InvalidArgumentException('post_intro_invitation_not_found');
+        // Serialize the Student action with booking cancellation, preparation completion and
+        // activation for this Student, then re-read every closure-sensitive fact under the lock.
+        PostIntroBookingLock::acquire($studentId);
+        try {
+            $preparation = $repository->preparationByUid($preparationUid);
+            if (!$preparation || (int) $preparation->student_id !== $studentId) throw new \InvalidArgumentException('post_intro_invitation_not_found');
+            if ($preparation->exception_code === 'continuation_reservation_expired' || $preparation->state === 'expired') {
+                throw new \InvalidArgumentException('post_intro_invitation_expired');
+            }
+            if ($preparation->state === 'activated') return array('state' => 'activated', 'redirect_url' => null, 'message' => 'already_activated');
+            if ($preparation->state === 'payment_received') return array('state' => 'payment_received', 'redirect_url' => null, 'message' => 'payment_received');
+            $confirmation = $repository->confirmationByBooking((int) $preparation->booking_request_id);
+            if (!$confirmation) throw new \InvalidArgumentException('post_intro_invitation_not_found');
+            if ($confirmation->privacy_erased_at !== null) throw new \InvalidArgumentException('post_intro_invitation_not_found');
 
         $anyPattern = $repository->activePatternForAnyTeacher($studentId, (int) $preparation->standard_course_id);
         if ($anyPattern && (int) $anyPattern->teacher_id !== (int) $preparation->teacher_id) {
@@ -526,6 +530,9 @@ final class PostIntroContinuationService {
             ));
             throw $error;
         }
+        } finally {
+            PostIntroBookingLock::release($studentId);
+        }
     }
 
     /**
@@ -557,14 +564,18 @@ final class PostIntroContinuationService {
         $repository = $this->repository;
         $preparation = $repository->preparationByUid($preparationUid);
         if (!$preparation) throw new \InvalidArgumentException('post_intro_invitation_not_found');
+        $studentId = (int) ($preparation->student_id ?? 0);
+        if ($studentId < 1) throw new \InvalidArgumentException('student_identity_unresolved');
+        PostIntroBookingLock::acquire($studentId);
+        try {
+        $preparation = $repository->preparationByUid($preparationUid);
+        if (!$preparation || (int) $preparation->student_id !== $studentId) throw new \InvalidArgumentException('post_intro_invitation_not_found');
         if ($preparation->exception_code === 'continuation_reservation_expired' || $preparation->state === 'expired') throw new \InvalidArgumentException('post_intro_invitation_expired');
         if ($preparation->state === 'activated') return array('state' => 'activated', 'message' => 'already_activated');
         if ($preparation->state === 'payment_received') return array('state' => 'payment_received', 'message' => 'payment_received');
         if (!in_array((string) $preparation->state, array('prepared', 'checkout_pending'), true)) throw new \InvalidArgumentException('post_intro_invitation_not_ready');
         $confirmation = $repository->confirmationByBooking((int) $preparation->booking_request_id);
         if (!$confirmation || $confirmation->privacy_erased_at !== null) throw new \InvalidArgumentException('post_intro_invitation_not_found');
-        $studentId = (int) $preparation->student_id;
-        if ($studentId < 1) throw new \InvalidArgumentException('student_identity_unresolved');
         $anyPattern = $repository->activePatternForAnyTeacher($studentId, (int) $preparation->standard_course_id);
         if ($anyPattern && (int) $anyPattern->teacher_id !== (int) $preparation->teacher_id) throw new \RuntimeException('commercial_pattern_teacher_conflict');
 
@@ -839,6 +850,9 @@ final class PostIntroContinuationService {
             'offer_uid' => (string) $offer->uid,
             'enrolment_id' => (int) $preparation->enrolment_id,
         );
+        } finally {
+            PostIntroBookingLock::release($studentId);
+        }
     }
 
     private function concurrentReplay(\Throwable $error): bool {
@@ -873,6 +887,7 @@ final class PostIntroContinuationService {
         if ($message === 'promotion_already_applied') return 'post_intro_promotion_already_applied';
         if ($message === 'promotion_rate_limited') return 'post_intro_promotion_rate_limited';
         if (in_array($message, array(
+            'post_intro_promotion_offer_closed',
             'promotion_offer_already_paid', 'promotion_offer_already_started',
             'promotion_offer_expired', 'promotion_offer_superseded', 'promotion_offer_unavailable',
         ), true)) {
@@ -981,6 +996,13 @@ final class PostIntroContinuationService {
     }
 
     private function save(int $id, array $changes): object {
+        $current = $this->repository->preparation($id);
+        if (!$current) throw new \RuntimeException('post_intro_preparation_missing');
+        // A terminal preparation closed by booking cancellation can never be moved back to a
+        // live plan/checkout state by a delayed continuation action.
+        if ((string) $current->state === 'expired' && (string) ($changes['state'] ?? '') !== 'expired') {
+            throw new \InvalidArgumentException('post_intro_invitation_expired');
+        }
         $changes['updated_at'] = gmdate('Y-m-d H:i:s');
         $this->repository->updatePreparation($id, $changes);
         $row = $this->repository->preparation($id);

@@ -2377,4 +2377,419 @@ dzn_pia_assert($paymentExit === 0 && is_array($paymentResult) && ($paymentResult
 dzn_pia_assert($paymentError instanceof \InvalidArgumentException && str_contains($paymentError->getMessage(), 'Verified payment already exists'), 'the blocked reminder must observe the committed verified purchase and refuse, got ' . ($paymentError !== null ? get_class($paymentError) . ': ' . $paymentError->getMessage() : 'none'));
 dzn_pia_assert(count($raceRows($requestQ, 'post_intro_reminder')) === 0 && $raceAuditCount(array($requestQ), 'post_intro.payment_reminder') === 0, 'verified-payment refusal must leave no reminder row or audit outcome');
 
+/* -------------------------------------------------------------------------------------------------
+ * T. Booking closure closes unpaid continuation money and blocks reactivation.
+ *    T1: an issued/unpaid offer and open hosted Checkout are retired atomically by cancellation;
+ *        a delayed provider success is refused as a finance exception and settles nothing.
+ *    T2: an accepted payment survives as history, is routed to a finance exception and can never
+ *        activate the Enrolment/Term after cancellation.
+ * ------------------------------------------------------------------------------------------------- */
+$tBooking = $booking('t-closure', 74, '18:47:00');
+wp_set_current_user($teacherUser);
+$preparations->recordTeacherOutcome($tBooking['confirmation'], $teacherId, 'delivered', 'Synthetic closure delivery');
+$tPrep = $awaitPreparation(static fn () => $repository->preparationByBooking((int) $tBooking['request']));
+dzn_pia_assert($tPrep !== null && (string) $tPrep->state === 'prepared', 'T closure preparation');
+wp_set_current_user((int) $tBooking['principal']);
+$tAction = $continuePrepared((string) $tPrep->uid, (int) $tBooking['principal']);
+dzn_pia_assert(in_array($tAction['state'], array('checkout_pending', 'payment_received'), true), 'T closure continuation must issue an offer');
+$tPrep = $repository->preparationByBooking((int) $tBooking['request']);
+$tCaseId = (int) $tPrep->continuation_case_id;
+$tOfferId = (int) $tPrep->offer_id;
+$tOffer = $repository->offer($tOfferId);
+dzn_pia_assert($tCaseId > 0 && $tOffer !== null && (string) $tOffer->state === 'issued', 'T closure must own an issued unpaid offer');
+$tObligations = $repository->obligationsForOffer($tOfferId);
+dzn_pia_assert(count($tObligations) === 1, 'T closure full offer must have one obligation');
+$tSession = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}checkout_sessions WHERE obligation_id=%d AND active_slot=1", (int) $tObligations[0]->id));
+if (!$tSession) {
+    dzn_pia_assert($wpdb->insert($p . 'checkout_sessions', array(
+        'uid' => \Delnavazan\Platform\Core\Support\Identifier::uid(), 'student_id' => (int) $tPrep->student_id,
+        'offer_id' => $tOfferId, 'obligation_id' => (int) $tObligations[0]->id,
+        'amount_minor' => (int) $tObligations[0]->amount_minor, 'currency' => (string) $tObligations[0]->currency,
+        'state' => 'open', 'active_slot' => 1, 'request_key_digest' => hash('sha256', 'post-intro-t-checkout-' . wp_generate_uuid4()),
+        'provider_key' => 'stripe', 'provider_mode' => 'test', 'provider_reference_digest' => null,
+        'created_at' => gmdate('Y-m-d H:i:s'), 'created_by' => $actor,
+        'expires_at' => gmdate('Y-m-d H:i:s', time() + 3600), 'closed_at' => null, 'close_reason' => null,
+    )) === 1, 'T closure open Checkout fixture is required');
+    $tSession = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}checkout_sessions WHERE obligation_id=%d AND active_slot=1", (int) $tObligations[0]->id));
+}
+dzn_pia_assert($tSession !== null && (string) $tSession->state === 'open', 'T closure must start with an open Checkout attempt');
+$tConfirmation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}booking_request_confirmations WHERE uid=%s", $tBooking['confirmation']));
+dzn_pia_assert($tConfirmation !== null, 'T closure confirmation required');
+wp_set_current_user($actor);
+$tCancelled = (new \Delnavazan\Platform\Core\Application\IntroLessonLifecycleService())->cancel(
+    (int) $tBooking['request'], 'admin', 'operational_change', 'post-intro-t-cancel-' . $suffix,
+    (int) $tConfirmation->id, (int) $tConfirmation->version
+);
+dzn_pia_assert(($tCancelled['state'] ?? '') === 'cancelled', 'T closure cancellation failed');
+$tCase = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_continuation_cases WHERE id=%d", $tCaseId));
+$tReservation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_continuation_reservations WHERE continuation_case_id=%d", $tCaseId));
+dzn_pia_assert($tCase !== null && (string) $tCase->current_decision === 'not_continuing', 'T cancellation must close the continuation case');
+dzn_pia_assert($tReservation !== null && (string) $tReservation->state === 'released', 'T cancellation must release the continuation hold');
+$tOffer = $repository->offer($tOfferId);
+$tPrep = $repository->preparationByBooking((int) $tBooking['request']);
+dzn_pia_assert($tOffer !== null && (string) $tOffer->state === 'expired', 'T cancellation must expire the unpaid commercial offer');
+dzn_pia_assert($tPrep !== null && (string) $tPrep->state === 'expired' && (string) $tPrep->exception_code === 'intro_booking_cancelled' && (int) ($tPrep->offer_id ?? 0) === 0,
+    'T cancellation must close and detach the unpaid continuation preparation');
+$tSession = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}checkout_sessions WHERE id=%d", (int) $tSession->id));
+dzn_pia_assert($tSession !== null && (string) $tSession->state === 'failed' && $tSession->active_slot === null && (string) $tSession->close_reason === 'intro_booking_cancelled',
+    'T cancellation must close the open hosted Checkout attempt');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_commands WHERE offer_id=%d AND operation='expire_offer'", $tOfferId)) === 1,
+    'T cancellation must record one authoritative offer-expiry command');
+$tLate = $payments->ingest(array(
+    'provider_key' => 'synthetic_provider', 'provider_mode' => 'live',
+    'provider_reference' => 'post-intro-t-late-' . $suffix, 'evidence_kind' => 'success',
+    'amount_minor' => (string) $tObligations[0]->amount_minor, 'currency' => (string) $tObligations[0]->currency,
+    'obligation_reference' => (string) $tOffer->uid . ':1', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'),
+    'evidence_channel' => 'provider_evidence', 'evidence_reference' => 'post-intro-t-late-evidence-' . $suffix, 'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_pia_key('t-late'));
+dzn_pia_assert(($tLate['processing_state'] ?? '') === 'rejected' && (string) ($tLate['reason_code'] ?? '') === 'payment_after_booking_closure',
+    'a delayed payment on a cancelled continuation must be rejected with the closure reason');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_obligation_settlements s INNER JOIN {$p}commercial_offer_obligations o ON o.id=s.obligation_id WHERE o.offer_id=%d", $tOfferId)) === 0,
+    'the refused late payment must never settle');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_purchases WHERE offer_id=%d", $tOfferId)) === 0,
+    'the refused late payment must never create a purchase');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='payment_after_booking_closure' AND offer_id=%d AND state='open'", $tOfferId)) === 1,
+    'the refused late payment must leave one finance-visible exception');
+// The unmatched-evidence repair path must reject the same closed continuation and preserve the
+// unmatched evidence as a finance-visible rejection instead of settling it.
+$tOccurredAt = gmdate('Y-m-d H:i:s');
+$tUnmatchedRef = 'cs_unmatched_closure_' . $suffix;
+$tUnmatchedProviderDigest = \Delnavazan\Platform\Core\Application\CommercialIdempotency::providerReference('stripe', $tUnmatchedRef);
+$tUnmatchedAccountDigest = \Delnavazan\Platform\Core\Application\CommercialIdempotency::evidence('acct-' . $suffix);
+$tUnmatchedFactDigest = \Delnavazan\Platform\Core\Application\CommercialIdempotency::providerFact(array(
+    'provider_key' => 'stripe', 'provider_reference_digest' => $tUnmatchedProviderDigest, 'evidence_kind' => 'success',
+    'amount_minor' => (int) $tObligations[0]->amount_minor, 'currency' => (string) $tObligations[0]->currency,
+    'obligation_reference_digest' => null, 'provider_occurred_at' => $tOccurredAt,
+    'provider_account_digest' => $tUnmatchedAccountDigest, 'offer_id' => null, 'obligation_id' => null,
+));
+dzn_pia_assert($wpdb->insert($p . 'commercial_payment_evidence', array(
+    'uid' => \Delnavazan\Platform\Core\Support\Identifier::uid(), 'reference_code' => null, 'provider_key' => 'stripe',
+    'provider_account_digest' => $tUnmatchedAccountDigest, 'provider_mode' => 'live',
+    'evidence_reference_digest' => $tUnmatchedProviderDigest, 'evidence_fact_digest' => $tUnmatchedFactDigest,
+    'evidence_kind' => 'success', 'amount_minor' => (int) $tObligations[0]->amount_minor,
+    'currency' => (string) $tObligations[0]->currency, 'obligation_reference_digest' => null,
+    'provider_occurred_at' => $tOccurredAt, 'ingested_at' => $tOccurredAt,
+    'processing_state' => 'unmatched', 'reason_code' => 'unmatched_payment_evidence',
+    'offer_id' => null, 'purchase_id' => null, 'obligation_id' => null,
+    'created_at' => $tOccurredAt, 'created_by' => $actor,
+)) === 1, 'T closure unmatched evidence fixture is required');
+$tUnmatchedEvidenceId = (int) $wpdb->insert_id;
+$tUnmatchedExceptionId = (new \Delnavazan\Platform\Core\Application\CommercialExceptionService())->recordWithinTransaction(array(
+    'reason_code' => 'unmatched_payment_evidence', 'severity' => 'warning',
+    'summary' => 'Provider evidence could not be attributed to a Platform obligation',
+    'evidence_id' => $tUnmatchedEvidenceId, 'fingerprint_value' => 'stripe:' . $tUnmatchedProviderDigest,
+));
+$tRepairKey = dzn_pia_key('t-repair');
+$tRepair = $payments->repairUnmatchedEvidence(
+    $tUnmatchedRef, (string) $tOffer->uid . ':1', 'acct-' . $suffix, $tOccurredAt,
+    (int) $tObligations[0]->amount_minor, (string) $tObligations[0]->currency,
+    $tRepairKey, 'live'
+);
+dzn_pia_assert(($tRepair['processing_state'] ?? '') === 'rejected' && (string) ($tRepair['reason_code'] ?? '') === 'payment_after_booking_closure'
+    && !empty($tRepair['rejected']) && empty($tRepair['repaired']), 'unmatched-evidence repair must reject a closed continuation with the closure reason');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE evidence_reference_digest=%s AND processing_state='rejected' AND reason_code='payment_after_booking_closure'", $tUnmatchedProviderDigest)) === 1,
+    'the unmatched evidence must be preserved as rejected after closure');
+dzn_pia_assert((string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}commercial_exceptions WHERE id=%d", $tUnmatchedExceptionId)) === 'resolved',
+    'the refused repair must resolve the original unmatched-evidence exception');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='payment_after_booking_closure' AND offer_id=%d AND state='open'", $tOfferId)) === 2,
+    'the refused repair must preserve its own finance-visible closure exception');
+$tRepairReplay = $payments->repairUnmatchedEvidence(
+    $tUnmatchedRef, (string) $tOffer->uid . ':1', 'acct-' . $suffix, $tOccurredAt,
+    (int) $tObligations[0]->amount_minor, (string) $tObligations[0]->currency,
+    $tRepairKey, 'live'
+);
+dzn_pia_assert(($tRepairReplay['processing_state'] ?? '') === 'rejected'
+    && (string) ($tRepairReplay['reason_code'] ?? '') === 'payment_after_booking_closure'
+    && !empty($tRepairReplay['rejected']) && empty($tRepairReplay['repaired']),
+    'replaying the rejected repair must preserve the same deterministic rejected shape');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='payment_after_booking_closure' AND offer_id=%d AND state='open'", $tOfferId)) === 2,
+    'replaying the rejected repair must not add a duplicate closure exception');
+// Zero-value promotion settlement must refuse the closed continuation too.
+$tOriginalDue = (int) $wpdb->get_var($wpdb->prepare("SELECT amount_due_minor FROM {$p}commercial_offers WHERE id=%d", $tOfferId));
+$wpdb->update($p . 'commercial_offers', array('amount_due_minor' => 0), array('id' => $tOfferId));
+$tZeroOffer = $repository->offer($tOfferId);
+$tZeroRefused = false;
+try {
+    $payments->settleZeroValueOffer($tZeroOffer, dzn_pia_key('t-zero'), $actor, gmdate('Y-m-d H:i:s'));
+} catch (Throwable $zeroError) {
+    $tZeroRefused = $zeroError->getMessage() === 'payment_after_booking_closure';
+}
+dzn_pia_assert($tZeroRefused, 'zero-value settlement must refuse a closed continuation');
+$wpdb->update($p . 'commercial_offers', array('amount_due_minor' => $tOriginalDue), array('id' => $tOfferId));
+wp_set_current_user((int) $tBooking['principal']);
+$tCard = (new \Delnavazan\Platform\Portals\PostIntroStudentReadService())->forStudent((int) $tBooking['student']);
+// The portal's confirmation projection intentionally lists confirmed bookings only; a cancelled
+// introduction therefore has no live continuation card and is never actionable.
+dzn_pia_assert(count($tCard) === 0, 'the cancelled continuation must not appear as an actionable Student portal card');
+
+// A delivered introduction prepared for continuation but not yet acted on (no case/offer) must
+// also stop offering a payment action when its booking is cancelled.
+$vBooking = $booking('v-closure-prepared', 110, '20:57:00');
+wp_set_current_user($teacherUser);
+$preparations->recordTeacherOutcome($vBooking['confirmation'], $teacherId, 'delivered', 'Synthetic prepared closure delivery');
+$vPrep = $awaitPreparation(static fn () => $repository->preparationByBooking((int) $vBooking['request']));
+dzn_pia_assert($vPrep !== null && (string) $vPrep->state === 'prepared' && (int) ($vPrep->continuation_case_id ?? 0) === 0, 'V prepared closure fixture');
+// Exercise the in-flight preparing state too: cancellation must close it, never leave it live.
+dzn_pia_assert($wpdb->update($p . 'post_intro_preparations', array('state' => 'preparing'), array('id' => (int) $vPrep->id)) === 1, 'V preparing closure fixture');
+$vConfirmation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}booking_request_confirmations WHERE uid=%s", $vBooking['confirmation']));
+dzn_pia_assert($vConfirmation !== null, 'V prepared closure confirmation required');
+wp_set_current_user($actor);
+$vCancelled = (new \Delnavazan\Platform\Core\Application\IntroLessonLifecycleService())->cancel(
+    (int) $vBooking['request'], 'admin', 'operational_change', 'post-intro-v-cancel-' . $suffix,
+    (int) $vConfirmation->id, (int) $vConfirmation->version
+);
+dzn_pia_assert(($vCancelled['state'] ?? '') === 'cancelled', 'V prepared cancellation failed');
+$vPrep = $repository->preparationByBooking((int) $vBooking['request']);
+dzn_pia_assert($vPrep !== null && (string) $vPrep->state === 'expired' && (string) $vPrep->exception_code === 'intro_booking_cancelled',
+    'cancellation must close a prepared continuation that had not opened a case yet');
+wp_set_current_user((int) $vBooking['principal']);
+$vCard = (new \Delnavazan\Platform\Portals\PostIntroStudentReadService())->forStudent((int) $vBooking['student']);
+dzn_pia_assert(count($vCard) === 0,
+    'a cancelled prepared continuation must not appear as an actionable Student portal card');
+
+// Two-connection race: a Student continuation starts while cancellation holds the booking lock
+// and must serialize behind it, then refuse the expired/closed preparation without creating a
+// continuation case, offer or active reservation.
+$wBooking = $booking('w-closure-race', 122, '21:11:00');
+wp_set_current_user($teacherUser);
+$preparations->recordTeacherOutcome($wBooking['confirmation'], $teacherId, 'delivered', 'Synthetic continuation race delivery');
+$wPrep = $awaitPreparation(static fn () => $repository->preparationByBooking((int) $wBooking['request']));
+dzn_pia_assert($wPrep !== null && (string) $wPrep->state === 'prepared', 'W continuation race preparation');
+$wConfirmation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}booking_request_confirmations WHERE uid=%s", $wBooking['confirmation']));
+dzn_pia_assert($wConfirmation !== null, 'W continuation race confirmation required');
+$wQuote = (new \Delnavazan\Platform\Core\Application\PostIntroPlanQuoteService())->forPreparation($wPrep, (int) $wBooking['student']);
+$wRaceDir = rtrim(sys_get_temp_dir(), '/') . '/dzn-post-intro-continue-race-' . bin2hex(random_bytes(6));
+if (!mkdir($wRaceDir, 0700, true) && !is_dir($wRaceDir)) throw new RuntimeException('W race directory unavailable');
+$wRaceGo = $wRaceDir . '/go';
+$wRaceStarted = $wRaceDir . '/started';
+$wRaceHook = static function (int $requestId, int $teacherId) use ($wRaceGo, $wRaceStarted): void {
+    file_put_contents($wRaceGo, 'go');
+    $deadline = microtime(true) + 15.0;
+    while (!is_file($wRaceStarted) && microtime(true) < $deadline) usleep(10000);
+    if (!is_file($wRaceStarted)) throw new RuntimeException('continuation race child never started');
+    usleep(300000);
+};
+add_action('dzn_intro_cancellation_teacher_root_held', $wRaceHook, 10, 2);
+$wRaceEnv = getenv();
+if (!is_array($wRaceEnv)) $wRaceEnv = array();
+$wRaceEnv = array_merge($wRaceEnv, array(
+    'DZN_BOOKING_RACE' => 'authority',
+    'DZN_WP_ROOT' => ABSPATH,
+    'DZN_BOOKING_RACE_ACTION' => 'continue',
+    'DZN_BOOKING_RACE_PREPARATION' => (string) $wPrep->uid,
+    'DZN_BOOKING_RACE_QUOTE' => (string) $wQuote['quote_token'],
+    'DZN_BOOKING_RACE_ACTOR' => (string) $wBooking['principal'],
+    'DZN_BOOKING_RACE_WAIT' => $wRaceGo,
+    'DZN_BOOKING_RACE_STARTED' => $wRaceStarted,
+));
+$wRaceChild = proc_open(array(PHP_BINARY, __DIR__ . '/post-intro-booking-race-helper.php'), array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $wRacePipes, null, $wRaceEnv);
+dzn_pia_assert(is_resource($wRaceChild), 'W continuation race child must start');
+wp_set_current_user($actor);
+$wCancelled = (new \Delnavazan\Platform\Core\Application\IntroLessonLifecycleService())->cancel(
+    (int) $wBooking['request'], 'admin', 'operational_change', 'post-intro-w-race-cancel-' . $suffix,
+    (int) $wConfirmation->id, (int) $wConfirmation->version
+);
+$wRaceStdout = (string) stream_get_contents($wRacePipes[1]);
+$wRaceStderr = (string) stream_get_contents($wRacePipes[2]);
+fclose($wRacePipes[1]);
+fclose($wRacePipes[2]);
+$wRaceExit = proc_close($wRaceChild);
+remove_action('dzn_intro_cancellation_teacher_root_held', $wRaceHook, 10);
+$wRaceResult = json_decode($wRaceStdout, true);
+dzn_pia_assert(($wCancelled['state'] ?? '') === 'cancelled', 'W continuation race cancellation failed');
+dzn_pia_assert($wRaceExit === 0 && is_array($wRaceResult) && empty($wRaceResult['ok']) && (string) ($wRaceResult['error'] ?? '') === 'post_intro_invitation_expired',
+    'the raced Student continuation must observe the closed preparation: ' . $wRaceStdout . ' ' . $wRaceStderr);
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_continuation_cases WHERE intro_lesson_id=%d", (int) $wPrep->intro_lesson_id)) === 0,
+    'the raced continuation must never create a continuation case');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_offers WHERE intro_lesson_id=%d", (int) $wPrep->intro_lesson_id)) === 0,
+    'the raced continuation must never issue an offer');
+$wPrep = $repository->preparationByBooking((int) $wBooking['request']);
+dzn_pia_assert($wPrep !== null && (string) $wPrep->state === 'expired' && (string) $wPrep->exception_code === 'intro_booking_cancelled',
+    'the raced continuation must leave the cancelled preparation terminal');
+
+// Two-connection race: administrative completion starts while cancellation holds the booking
+// lock and must serialize behind it, then refuse the cancelled confirmation before any outcome
+// or preparation row is written.
+$xBooking = $booking('x-admin-completion-race', 146, '22:47:00');
+$xConfirmation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}booking_request_confirmations WHERE uid=%s", $xBooking['confirmation']));
+dzn_pia_assert($xConfirmation !== null, 'X administrative completion race confirmation required');
+$xRaceDir = rtrim(sys_get_temp_dir(), '/') . '/dzn-post-intro-admin-race-' . bin2hex(random_bytes(6));
+if (!mkdir($xRaceDir, 0700, true) && !is_dir($xRaceDir)) throw new RuntimeException('X race directory unavailable');
+$xRaceGo = $xRaceDir . '/go';
+$xRaceStarted = $xRaceDir . '/started';
+$xRaceHook = static function (int $requestId, int $teacherId) use ($xRaceGo, $xRaceStarted): void {
+    file_put_contents($xRaceGo, 'go');
+    $deadline = microtime(true) + 15.0;
+    while (!is_file($xRaceStarted) && microtime(true) < $deadline) usleep(10000);
+    if (!is_file($xRaceStarted)) throw new RuntimeException('administrative race child never started');
+    usleep(600000);
+};
+add_action('dzn_intro_cancellation_teacher_root_held', $xRaceHook, 10, 2);
+$xRaceEnv = getenv();
+if (!is_array($xRaceEnv)) $xRaceEnv = array();
+$xRaceEnv = array_merge($xRaceEnv, array(
+    'DZN_BOOKING_RACE' => 'authority',
+    'DZN_WP_ROOT' => ABSPATH,
+    'DZN_BOOKING_RACE_ACTION' => 'admin_completion',
+    'DZN_BOOKING_RACE_REQUEST' => (string) (int) $xBooking['request'],
+    'DZN_BOOKING_RACE_ACTOR' => (string) $actor,
+    'DZN_BOOKING_RACE_WAIT' => $xRaceGo,
+    'DZN_BOOKING_RACE_STARTED' => $xRaceStarted,
+));
+$xRaceChild = proc_open(array(PHP_BINARY, __DIR__ . '/post-intro-booking-race-helper.php'), array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $xRacePipes, null, $xRaceEnv);
+dzn_pia_assert(is_resource($xRaceChild), 'X administrative completion race child must start');
+wp_set_current_user($actor);
+$xCancelled = (new \Delnavazan\Platform\Core\Application\IntroLessonLifecycleService())->cancel(
+    (int) $xBooking['request'], 'admin', 'operational_change', 'post-intro-x-race-cancel-' . $suffix,
+    (int) $xConfirmation->id, (int) $xConfirmation->version
+);
+$xRaceStdout = (string) stream_get_contents($xRacePipes[1]);
+$xRaceStderr = (string) stream_get_contents($xRacePipes[2]);
+fclose($xRacePipes[1]);
+fclose($xRacePipes[2]);
+$xRaceExit = proc_close($xRaceChild);
+remove_action('dzn_intro_cancellation_teacher_root_held', $xRaceHook, 10);
+$xRaceResult = json_decode($xRaceStdout, true);
+dzn_pia_assert(($xCancelled['state'] ?? '') === 'cancelled', 'X administrative completion race cancellation failed');
+dzn_pia_assert($xRaceExit === 0 && is_array($xRaceResult) && empty($xRaceResult['ok'])
+    && in_array((string) ($xRaceResult['error'] ?? ''), array('intro_booking_not_confirmed', 'intro_booking_not_found'), true),
+    'the raced administrative completion must observe the cancelled confirmation: ' . $xRaceStdout . ' ' . $xRaceStderr);
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d", (int) $xBooking['request'])) === 0,
+    'a losing administrative completion must never write a delivered outcome');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}post_intro_preparations WHERE booking_request_id=%d", (int) $xBooking['request'])) === 0,
+    'a losing administrative completion must never write a preparation');
+
+// A Student no-show closure must remain honest across preparation retry and cancellation replay.
+$yBooking = $booking('y-no-show-reclass', 150, '22:35:00');
+wp_set_current_user($teacherUser);
+$preparations->recordTeacherOutcome($yBooking['confirmation'], $teacherId, 'delivered', 'Synthetic no-show reclassification delivery');
+$yPrep = $awaitPreparation(static fn () => $repository->preparationByBooking((int) $yBooking['request']));
+dzn_pia_assert($yPrep !== null && (string) $yPrep->state === 'prepared', 'Y no-show reclassification preparation');
+$yOutcome = $repository->outcomeByBooking((int) $yBooking['request']);
+$yConfirmation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}booking_request_confirmations WHERE uid=%s", $yBooking['confirmation']));
+dzn_pia_assert($yOutcome !== null && $yConfirmation !== null, 'Y no-show reclassification fixtures required');
+wp_set_current_user($actor);
+$yCancelled = (new \Delnavazan\Platform\Core\Application\IntroLessonLifecycleService())->cancel(
+    (int) $yBooking['request'], 'admin', 'operational_change', 'post-intro-y-cancel-' . $suffix,
+    (int) $yConfirmation->id, (int) $yConfirmation->version
+);
+dzn_pia_assert(($yCancelled['state'] ?? '') === 'cancelled', 'Y initial cancellation failed');
+$yPrep = $repository->preparationByBooking((int) $yBooking['request']);
+dzn_pia_assert($yPrep !== null && (string) $yPrep->state === 'expired' && (string) $yPrep->exception_code === 'intro_booking_cancelled',
+    'Y cancellation must close the prepared continuation with the cancellation reason');
+$yNoShow = (new \Delnavazan\Platform\Core\Application\IntroStudentNoShowService())->close(
+    (int) $yBooking['request'], 'post-intro-y-noshow-' . $suffix,
+    'Synthetic reclassification to Student no-show', (int) $yConfirmation->id
+);
+dzn_pia_assert(($yNoShow['state'] ?? '') === 'student_no_show', 'Y no-show reclassification failed');
+$yPrep = $repository->preparationByBooking((int) $yBooking['request']);
+dzn_pia_assert($yPrep !== null && (string) $yPrep->state === 'expired' && (string) $yPrep->exception_code === 'intro_booking_no_show',
+    'Y no-show reclassification must update the preparation closure reason');
+$preparations->prepare((int) $yOutcome->id);
+$yPrep = $repository->preparationByBooking((int) $yBooking['request']);
+dzn_pia_assert($yPrep !== null && (string) $yPrep->state === 'expired' && (string) $yPrep->exception_code === 'intro_booking_no_show',
+    'Y preparation retry must preserve the recorded no-show closure reason');
+$yReplay = (new \Delnavazan\Platform\Core\Application\IntroLessonLifecycleService())->cancel(
+    (int) $yBooking['request'], 'admin', 'operational_change', 'post-intro-y-cancel-replay-' . $suffix,
+    (int) $yConfirmation->id, 0
+);
+dzn_pia_assert(($yReplay['state'] ?? '') === 'cancelled', 'Y cancellation replay failed');
+$yPrep = $repository->preparationByBooking((int) $yBooking['request']);
+dzn_pia_assert($yPrep !== null && (string) $yPrep->state === 'expired' && (string) $yPrep->exception_code === 'intro_booking_no_show',
+    'Y cancellation replay must not downgrade the recorded no-show closure reason');
+
+// The continuation route must map a promoted-offer closure to its controlled Student-facing status.
+$promotionFailureStatus = new ReflectionMethod(\Delnavazan\Platform\Core\Application\PostIntroContinuationService::class, 'promotionFailureStatus');
+$promotionFailureStatus->setAccessible(true);
+dzn_pia_assert($promotionFailureStatus->invoke(null, new \InvalidArgumentException('post_intro_promotion_offer_closed')) === 'post_intro_promotion_offer_closed',
+    'a closed continuation promotion offer must retain its controlled Student-facing status');
+
+$uBooking = $booking('u-closure-paid', 98, '19:53:00');
+wp_set_current_user($teacherUser);
+$preparations->recordTeacherOutcome($uBooking['confirmation'], $teacherId, 'delivered', 'Synthetic paid closure delivery');
+$uPrep = $awaitPreparation(static fn () => $repository->preparationByBooking((int) $uBooking['request']));
+dzn_pia_assert($uPrep !== null && (string) $uPrep->state === 'prepared', 'U paid closure preparation');
+wp_set_current_user((int) $uBooking['principal']);
+$uAction = $continuePrepared((string) $uPrep->uid, (int) $uBooking['principal']);
+dzn_pia_assert(in_array($uAction['state'], array('checkout_pending', 'payment_received'), true), 'U paid closure continuation must issue an offer');
+$uPrep = $repository->preparationByBooking((int) $uBooking['request']);
+$uCaseId = (int) $uPrep->continuation_case_id;
+$uOfferId = (int) $uPrep->offer_id;
+$uOffer = $repository->offer($uOfferId);
+$uObligations = $repository->obligationsForOffer($uOfferId);
+dzn_pia_assert($uOffer !== null && (string) $uOffer->state === 'issued' && count($uObligations) === 1, 'U paid closure offer fixture');
+wp_set_current_user($actor);
+$uSettled = $payments->ingest(array(
+    'provider_key' => 'synthetic_provider', 'provider_mode' => 'live',
+    'provider_reference' => 'post-intro-u-paid-' . $suffix, 'evidence_kind' => 'success',
+    'amount_minor' => (string) $uObligations[0]->amount_minor, 'currency' => (string) $uObligations[0]->currency,
+    'obligation_reference' => (string) $uOffer->uid . ':1', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'),
+    'evidence_channel' => 'provider_evidence', 'evidence_reference' => 'post-intro-u-paid-evidence-' . $suffix, 'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_pia_key('u-paid'));
+dzn_pia_assert(($uSettled['processing_state'] ?? '') === 'accepted' && (int) ($uSettled['purchase_id'] ?? 0) > 0, 'U paid closure settlement fixture');
+$uPurchaseId = (int) $uSettled['purchase_id'];
+$uPrep = $repository->preparationByBooking((int) $uBooking['request']);
+dzn_pia_assert($uPrep !== null && (string) $uPrep->state === 'payment_received', 'U settlement must queue activation');
+$uEnrolmentId = (int) $uPrep->enrolment_id;
+dzn_pia_assert($uEnrolmentId > 0, 'U paid preparation must own its canonical Enrolment');
+$uJob = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}post_intro_activation_jobs WHERE purchase_id=%d", $uPurchaseId));
+dzn_pia_assert($uJob !== null && (string) $uJob->state === 'queued', 'U settlement must create a queued activation job');
+$uConfirmation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}booking_request_confirmations WHERE uid=%s", $uBooking['confirmation']));
+dzn_pia_assert($uConfirmation !== null, 'U paid closure confirmation required');
+// Two-connection race: activation starts while cancellation holds the booking lock and must
+// serialize behind it, then refuse the closed continuation before any Enrolment mutation.
+$uRaceDir = rtrim(sys_get_temp_dir(), '/') . '/dzn-post-intro-activation-race-' . bin2hex(random_bytes(6));
+if (!mkdir($uRaceDir, 0700, true) && !is_dir($uRaceDir)) throw new RuntimeException('U race directory unavailable');
+$uRaceGo = $uRaceDir . '/go';
+$uRaceStarted = $uRaceDir . '/started';
+$uRaceHook = static function (int $requestId, int $teacherId) use ($uRaceGo, $uRaceStarted): void {
+    file_put_contents($uRaceGo, 'go');
+    $deadline = microtime(true) + 15.0;
+    while (!is_file($uRaceStarted) && microtime(true) < $deadline) usleep(10000);
+    if (!is_file($uRaceStarted)) throw new RuntimeException('activation race child never started');
+    usleep(300000);
+};
+add_action('dzn_intro_cancellation_teacher_root_held', $uRaceHook, 10, 2);
+$uRaceEnv = getenv();
+if (!is_array($uRaceEnv)) $uRaceEnv = array();
+$uRaceEnv = array_merge($uRaceEnv, array(
+    'DZN_BOOKING_RACE' => 'authority',
+    'DZN_WP_ROOT' => ABSPATH,
+    'DZN_BOOKING_RACE_ACTION' => 'activate',
+    'DZN_BOOKING_RACE_JOB' => (string) (int) $uJob->id,
+    'DZN_BOOKING_RACE_ACTOR' => (string) $actor,
+    'DZN_BOOKING_RACE_WAIT' => $uRaceGo,
+    'DZN_BOOKING_RACE_STARTED' => $uRaceStarted,
+));
+$uRaceChild = proc_open(array(PHP_BINARY, __DIR__ . '/post-intro-booking-race-helper.php'), array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $uRacePipes, null, $uRaceEnv);
+dzn_pia_assert(is_resource($uRaceChild), 'U activation race child must start');
+wp_set_current_user($actor);
+$uCancelled = (new \Delnavazan\Platform\Core\Application\IntroLessonLifecycleService())->cancel(
+    (int) $uBooking['request'], 'admin', 'operational_change', 'post-intro-u-cancel-' . $suffix,
+    (int) $uConfirmation->id, (int) $uConfirmation->version
+);
+$uRaceStdout = (string) stream_get_contents($uRacePipes[1]);
+$uRaceStderr = (string) stream_get_contents($uRacePipes[2]);
+fclose($uRacePipes[1]);
+fclose($uRacePipes[2]);
+$uRaceExit = proc_close($uRaceChild);
+remove_action('dzn_intro_cancellation_teacher_root_held', $uRaceHook, 10);
+$uRaceResult = json_decode($uRaceStdout, true);
+dzn_pia_assert(($uCancelled['state'] ?? '') === 'cancelled', 'U paid cancellation failed');
+$uOffer = $repository->offer($uOfferId);
+dzn_pia_assert($uOffer !== null && (string) $uOffer->state === 'accepted', 'U cancellation must never rewrite an accepted payment as an unpaid expiry');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='booking_closed_after_payment' AND offer_id=%d AND state='open'", $uOfferId)) === 1,
+    'U cancellation after payment must leave one finance-visible exception');
+dzn_pia_assert($uRaceExit === 0 && is_array($uRaceResult) && !empty($uRaceResult['ok']), 'the activation race child must complete: ' . $uRaceStdout . ' ' . $uRaceStderr);
+$uActivation = (array) ($uRaceResult['result'] ?? array());
+dzn_pia_assert(($uActivation['state'] ?? '') === 'failed' && (string) ($uActivation['last_error_code'] ?? '') === 'continuation_closed',
+    'the raced activation after cancellation must fail with continuation_closed, got ' . wp_json_encode($uActivation));
+dzn_pia_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}enrolments WHERE id=%d", $uEnrolmentId)) !== 'current',
+    'a closed continuation must never activate the Enrolment');
+dzn_pia_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}terms WHERE enrolment_id=%d", $uEnrolmentId)) === 0,
+    'a closed continuation must never create a Term');
+$uPrep = $repository->preparationByBooking((int) $uBooking['request']);
+dzn_pia_assert($uPrep !== null && (string) $uPrep->state === 'exception' && (string) $uPrep->exception_code === 'continuation_closed',
+    'the failed activation must leave an honest continuation_closed exception');
+
 echo "Post-intro enrolment automation runtime passed\n";

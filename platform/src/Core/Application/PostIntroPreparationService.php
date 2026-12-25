@@ -80,40 +80,54 @@ final class PostIntroPreparationService {
         if ($confirmation->privacy_erased_at !== null) throw new \InvalidArgumentException('intro_booking_unavailable');
         if ((int) ($confirmation->student_id ?? 0) < 1) throw new \InvalidArgumentException('student_identity_unresolved');
 
-        $existing = $this->repository->outcomeByBooking($requestId);
-        if ($existing) {
-            if ((string) $existing->source !== 'administrator_completion') throw new \InvalidArgumentException('intro_outcome_already_recorded');
-            $prepared = $this->prepare((int) $existing->id);
-            return array('outcome_id' => (int) $existing->id, 'created' => false, 'state' => (string) $prepared['state']);
-        }
-
-        $now = gmdate('Y-m-d H:i:s');
-        $noteText = 'Administrative completion: ' . $note;
-        if (mb_strlen($noteText) > 500) $noteText = mb_substr($noteText, 0, 500);
-        $created = true;
+        $lockStudentId = (int) $confirmation->student_id;
+        PostIntroBookingLock::acquire($lockStudentId);
         try {
-            $id = $this->repository->insertOutcome(array(
-                'uid' => Identifier::uid(),
-                'booking_request_id' => $requestId,
-                'confirmation_id' => (int) $confirmation->id,
-                'teacher_id' => (int) $confirmation->teacher_id,
-                'student_id' => (int) $confirmation->student_id,
-                'outcome' => self::OUTCOME_DELIVERED,
-                'note' => $noteText,
-                'occurred_at' => $now,
-                'source' => 'administrator_completion',
-                'recorded_by' => $administratorUserId,
-                'recorded_at' => $now,
-                'created_at' => $now,
-            ));
-        } catch (\Throwable $error) {
-            $winner = $this->repository->outcomeByBooking($requestId);
-            if (!$winner || (string) $winner->source !== 'administrator_completion') throw $error;
-            $id = (int) $winner->id;
-            $created = false;
+            // Re-read under the booking lock: a cancellation that won the lock first must refuse
+            // this completion before any outcome or preparation row exists.
+            $fresh = $this->repository->confirmationById((int) $confirmation->id);
+            if ($fresh) $confirmation = $fresh;
+            if ($confirmation->privacy_erased_at !== null) throw new \InvalidArgumentException('intro_booking_unavailable');
+            if ((string) $confirmation->state !== 'confirmed') throw new \InvalidArgumentException('intro_booking_not_confirmed');
+            if ((int) ($confirmation->student_id ?? 0) < 1) throw new \InvalidArgumentException('student_identity_unresolved');
+
+            $existing = $this->repository->outcomeByBooking($requestId);
+            if ($existing) {
+                if ((string) $existing->source !== 'administrator_completion') throw new \InvalidArgumentException('intro_outcome_already_recorded');
+                $prepared = $this->prepare((int) $existing->id);
+                return array('outcome_id' => (int) $existing->id, 'created' => false, 'state' => (string) $prepared['state']);
+            }
+
+            $now = gmdate('Y-m-d H:i:s');
+            $noteText = 'Administrative completion: ' . $note;
+            if (mb_strlen($noteText) > 500) $noteText = mb_substr($noteText, 0, 500);
+            $created = true;
+            try {
+                $id = $this->repository->insertOutcome(array(
+                    'uid' => Identifier::uid(),
+                    'booking_request_id' => $requestId,
+                    'confirmation_id' => (int) $confirmation->id,
+                    'teacher_id' => (int) $confirmation->teacher_id,
+                    'student_id' => (int) $confirmation->student_id,
+                    'outcome' => self::OUTCOME_DELIVERED,
+                    'note' => $noteText,
+                    'occurred_at' => $now,
+                    'source' => 'administrator_completion',
+                    'recorded_by' => $administratorUserId,
+                    'recorded_at' => $now,
+                    'created_at' => $now,
+                ));
+            } catch (\Throwable $error) {
+                $winner = $this->repository->outcomeByBooking($requestId);
+                if (!$winner || (string) $winner->source !== 'administrator_completion') throw $error;
+                $id = (int) $winner->id;
+                $created = false;
+            }
+            $prepared = $this->prepare($id);
+            return array('outcome_id' => (int) $id, 'created' => $created, 'state' => (string) $prepared['state']);
+        } finally {
+            PostIntroBookingLock::release($lockStudentId);
         }
-        $prepared = $this->prepare($id);
-        return array('outcome_id' => (int) $id, 'created' => $created, 'state' => (string) $prepared['state']);
     }
 
     /**
@@ -136,6 +150,14 @@ final class PostIntroPreparationService {
         $outcome = sanitize_key($outcome);
         if (!in_array($outcome, array(self::OUTCOME_STUDENT_NO_SHOW, self::OUTCOME_TEACHER_CANCELLED, self::OUTCOME_STUDENT_CANCELLED), true)) throw new \InvalidArgumentException('intro_correction_outcome_invalid');
 
+        $previewOutcome = $this->repository->outcomeByBooking($requestId);
+        $lockStudentId = (int) ($previewOutcome->student_id ?? 0);
+        if ($lockStudentId < 1 && $previewOutcome) {
+            $hint = $this->repository->confirmationById((int) $previewOutcome->confirmation_id);
+            $lockStudentId = (int) ($hint->student_id ?? 0);
+        }
+        if ($lockStudentId > 0) PostIntroBookingLock::acquire($lockStudentId);
+        try {
         global $wpdb;
         $now = gmdate('Y-m-d H:i:s');
         $previousOutcome = '';
@@ -206,6 +228,9 @@ final class PostIntroPreparationService {
 
         $prepared = $this->prepare((int) $existing->id);
         return array('outcome_id' => (int) $existing->id, 'previous_outcome' => $previousOutcome, 'outcome' => $outcome, 'lesson_id' => $lessonId, 'state' => (string) $prepared['state']);
+        } finally {
+            if ($lockStudentId > 0) PostIntroBookingLock::release($lockStudentId);
+        }
     }
 
     /**
@@ -323,44 +348,57 @@ final class PostIntroPreparationService {
         if ($source === 'teacher_portal' && !ManualAttendanceWindowRule::open((string) $confirmation->ends_at_utc)) throw new \InvalidArgumentException('manual_attendance_window_expired');
         if ((int) ($confirmation->student_id ?? 0) < 1) throw new \InvalidArgumentException('student_identity_unresolved');
 
-        $existing = $this->repository->outcomeByBooking((int) $confirmation->booking_request_id);
-        if ($existing) {
-            if ((string) $existing->outcome !== $outcome) throw new \InvalidArgumentException('intro_outcome_already_recorded');
-            // The outcome may have committed while preparation failed before its checkpoint was
-            // saved. Replaying the Teacher command must resume preparation for the durable
-            // outcome instead of returning success with no invitation path.
-            $prepared = $this->prepare((int) $existing->id);
-            return array('outcome_id' => (int) $existing->id, 'created' => false, 'state' => (string) $prepared['state']);
-        }
-
-        $now = gmdate('Y-m-d H:i:s');
+        $lockStudentId = (int) $confirmation->student_id;
+        PostIntroBookingLock::acquire($lockStudentId);
         try {
-            $id = $this->repository->insertOutcome(array(
-                'uid' => Identifier::uid(),
-                'booking_request_id' => (int) $confirmation->booking_request_id,
-                'confirmation_id' => (int) $confirmation->id,
-                'teacher_id' => (int) $confirmation->teacher_id,
-                'student_id' => (int) $confirmation->student_id,
-                'outcome' => $outcome,
-                'note' => $note === '' ? null : mb_substr($note, 0, 500),
-                'occurred_at' => (string) $confirmation->ends_at_utc,
-                'source' => $source,
-                'recorded_by' => $recordedBy,
-                'recorded_at' => $now,
-                'created_at' => $now,
-            ));
-        } catch (\Throwable $error) {
-            $winner = $this->repository->outcomeByBooking((int) $confirmation->booking_request_id);
-            if ($winner) {
-                if ((string) $winner->outcome !== $outcome) throw new \InvalidArgumentException('intro_outcome_already_recorded');
-                $prepared = $this->prepare((int) $winner->id);
-                return array('outcome_id' => (int) $winner->id, 'created' => false, 'state' => (string) $prepared['state']);
-            }
-            throw $error;
-        }
+            // Re-read the booking under the booking lock: a cancellation that won the lock first
+            // must refuse outcome/preparation creation instead of leaving a live invitation.
+            $freshConfirmation = $this->repository->confirmationById((int) $confirmation->id);
+            if ($freshConfirmation) $confirmation = $freshConfirmation;
+            if ($confirmation->privacy_erased_at !== null) throw new \InvalidArgumentException('intro_booking_unavailable');
+            if ((string) $confirmation->state !== 'confirmed') throw new \InvalidArgumentException('intro_booking_not_confirmed');
 
-        $this->prepare($id);
-        return array('outcome_id' => $id, 'created' => true);
+            $existing = $this->repository->outcomeByBooking((int) $confirmation->booking_request_id);
+            if ($existing) {
+                if ((string) $existing->outcome !== $outcome) throw new \InvalidArgumentException('intro_outcome_already_recorded');
+                // The outcome may have committed while preparation failed before its checkpoint was
+                // saved. Replaying the Teacher command must resume preparation for the durable
+                // outcome instead of returning success with no invitation path.
+                $prepared = $this->prepare((int) $existing->id);
+                return array('outcome_id' => (int) $existing->id, 'created' => false, 'state' => (string) $prepared['state']);
+            }
+
+            $now = gmdate('Y-m-d H:i:s');
+            try {
+                $id = $this->repository->insertOutcome(array(
+                    'uid' => Identifier::uid(),
+                    'booking_request_id' => (int) $confirmation->booking_request_id,
+                    'confirmation_id' => (int) $confirmation->id,
+                    'teacher_id' => (int) $confirmation->teacher_id,
+                    'student_id' => (int) $confirmation->student_id,
+                    'outcome' => $outcome,
+                    'note' => $note === '' ? null : mb_substr($note, 0, 500),
+                    'occurred_at' => (string) $confirmation->ends_at_utc,
+                    'source' => $source,
+                    'recorded_by' => $recordedBy,
+                    'recorded_at' => $now,
+                    'created_at' => $now,
+                ));
+            } catch (\Throwable $error) {
+                $winner = $this->repository->outcomeByBooking((int) $confirmation->booking_request_id);
+                if ($winner) {
+                    if ((string) $winner->outcome !== $outcome) throw new \InvalidArgumentException('intro_outcome_already_recorded');
+                    $prepared = $this->prepare((int) $winner->id);
+                    return array('outcome_id' => (int) $winner->id, 'created' => false, 'state' => (string) $prepared['state']);
+                }
+                throw $error;
+            }
+
+            $this->prepare($id);
+            return array('outcome_id' => $id, 'created' => true);
+        } finally {
+            PostIntroBookingLock::release($lockStudentId);
+        }
     }
 
     /**
@@ -370,71 +408,160 @@ final class PostIntroPreparationService {
      */
     public function prepare(int $outcomeId): array {
         $outcome = $this->outcome($outcomeId);
-        $confirmation = $this->repository->confirmationById((int) $outcome->confirmation_id);
-        if (!$confirmation) throw new \RuntimeException('intro_booking_missing');
-        $preparation = $this->preparationFor($outcome, $confirmation);
-        if ($preparation === null) throw new \RuntimeException('post_intro_preparation_unavailable');
-
-        if (in_array((string) $preparation->state, array('prepared', 'checkout_pending', 'payment_received', 'activated', 'expired'), true)) {
-            return array('preparation_id' => (int) $preparation->id, 'state' => (string) $preparation->state, 'created' => false);
+        $lockStudentId = (int) ($outcome->student_id ?? 0);
+        if ($lockStudentId < 1) {
+            $hint = $this->repository->confirmationById((int) $outcome->confirmation_id);
+            $lockStudentId = (int) ($hint->student_id ?? 0);
         }
-
-        if ((string) $outcome->outcome !== self::OUTCOME_DELIVERED) {
-            $code = (string) $outcome->outcome === self::OUTCOME_STUDENT_NO_SHOW ? 'intro_student_no_show' : 'intro_cancelled';
-            $this->repository->updatePreparation((int) $preparation->id, array(
-                'state' => 'exception',
-                'exception_code' => $code,
-                'exception_detail' => 'The introductory lesson was not delivered; automatic continuation was not started.',
-                'last_attempt_at' => gmdate('Y-m-d H:i:s'),
-                'updated_at' => gmdate('Y-m-d H:i:s'),
-            ));
-            return array('preparation_id' => (int) $preparation->id, 'state' => 'exception', 'created' => false);
-        }
-
-        global $wpdb;
-        $lockName = 'dzn_post_intro_prepare_' . (int) $preparation->id;
-        $locked = $wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 0)', $lockName));
-        if ($locked === null || $locked === false) throw new \RuntimeException('post_intro_preparation_lock_unavailable');
-        if ((string) $locked !== '1') {
-            // Another attempt owns this preparation. Return its durable state; never poison it.
-            $current = $this->repository->preparation((int) $preparation->id);
-            return array('preparation_id' => (int) $preparation->id, 'state' => $current ? (string) $current->state : 'preparing', 'created' => false);
-        }
-
+        if ($lockStudentId > 0) PostIntroBookingLock::acquire($lockStudentId);
         try {
-            $this->repository->updatePreparation((int) $preparation->id, array(
-                'state' => 'preparing',
-                'exception_code' => null,
-                'exception_detail' => null,
-                'last_attempt_at' => gmdate('Y-m-d H:i:s'),
-                'updated_at' => gmdate('Y-m-d H:i:s'),
-            ));
-
-            try {
-                $administrativeCompletion = (string) $outcome->source === 'administrator_completion';
-                $preparation = PostIntroSystemActor::run(fn() => $this->advance($preparation, $confirmation, $administrativeCompletion));
-                return array('preparation_id' => (int) $preparation->id, 'state' => (string) $preparation->state, 'created' => false);
-            } catch (\Throwable $error) {
-                $code = $this->controlledCode($error);
-                do_action('dzn_post_intro_preparation_failed', (int) $preparation->id, get_class($error));
-                // A concurrent replay may have completed while this attempt failed. Never overwrite
-                // a durable prepared/paid/activated state with a spurious exception.
-                $current = $this->repository->preparation((int) $preparation->id);
-                if ($current && in_array((string) $current->state, array('prepared', 'checkout_pending', 'payment_received', 'activated', 'expired'), true)) {
-                    return array('preparation_id' => (int) $current->id, 'state' => (string) $current->state, 'created' => false);
+            $confirmation = $this->repository->confirmationById((int) $outcome->confirmation_id);
+            if (!$confirmation) throw new \RuntimeException('intro_booking_missing');
+            // Serialize with booking cancellation and revalidate the confirmation under lock before
+            // creating or completing any preparation artefact or invitation.
+            if ((string) $confirmation->state !== 'confirmed') {
+                $existing = $this->repository->preparationByBooking((int) $outcome->booking_request_id);
+                if (!$existing) throw new \InvalidArgumentException('intro_booking_not_confirmed');
+                $existingState = (string) $existing->state;
+                $existingCode = (string) ($existing->exception_code ?? '');
+                $closureReason = $this->bookingClosureReason((int) $outcome->booking_request_id, $existing);
+                $preserveTerminal = in_array($existingState, array('expired', 'exception'), true)
+                    && ($existingCode === $closureReason
+                        || $existingCode === PostIntroCancellationService::REASON_NO_SHOW
+                        || ($existingCode === 'intro_student_no_show' && $closureReason === PostIntroCancellationService::REASON_NO_SHOW));
+                if (!$preserveTerminal && in_array($existingState, array('preparing', 'prepared', 'checkout_pending', 'expired', 'exception'), true)) {
+                    $this->repository->updatePreparation((int) $existing->id, array(
+                        'state' => 'expired',
+                        'exception_code' => $closureReason,
+                        'exception_detail' => $closureReason === PostIntroCancellationService::REASON_NO_SHOW
+                            ? 'The introductory booking was recorded as a Student no-show before the continuation could be prepared.'
+                            : 'The introductory booking was closed before the continuation could be prepared.',
+                        'offer_id' => null,
+                        'offer_uid' => null,
+                        'last_attempt_at' => gmdate('Y-m-d H:i:s'),
+                        'updated_at' => gmdate('Y-m-d H:i:s'),
+                    ));
                 }
+                $this->repository->cancelQueuedInvitation((int) $outcome->booking_request_id, $closureReason, gmdate('Y-m-d H:i:s'));
+                $current = $this->repository->preparation((int) $existing->id);
+                return array('preparation_id' => (int) $existing->id, 'state' => $current ? (string) $current->state : $existingState, 'created' => false);
+            }
+            $preparation = $this->preparationFor($outcome, $confirmation);
+            if ($preparation === null) throw new \RuntimeException('post_intro_preparation_unavailable');
+
+            if (in_array((string) $preparation->state, array('prepared', 'checkout_pending', 'payment_received', 'activated', 'expired'), true)) {
+                return array('preparation_id' => (int) $preparation->id, 'state' => (string) $preparation->state, 'created' => false);
+            }
+
+            if ((string) $outcome->outcome !== self::OUTCOME_DELIVERED) {
+                $code = (string) $outcome->outcome === self::OUTCOME_STUDENT_NO_SHOW ? 'intro_student_no_show' : 'intro_cancelled';
                 $this->repository->updatePreparation((int) $preparation->id, array(
                     'state' => 'exception',
                     'exception_code' => $code,
-                    'exception_detail' => $this->safeDetail($error),
+                    'exception_detail' => 'The introductory lesson was not delivered; automatic continuation was not started.',
                     'last_attempt_at' => gmdate('Y-m-d H:i:s'),
                     'updated_at' => gmdate('Y-m-d H:i:s'),
                 ));
                 return array('preparation_id' => (int) $preparation->id, 'state' => 'exception', 'created' => false);
             }
+
+            global $wpdb;
+            $lockName = 'dzn_post_intro_prepare_' . (int) $preparation->id;
+            $locked = $wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 0)', $lockName));
+            if ($locked === null || $locked === false) throw new \RuntimeException('post_intro_preparation_lock_unavailable');
+            if ((string) $locked !== '1') {
+                // Another attempt owns this preparation. Return its durable state; never poison it.
+                $current = $this->repository->preparation((int) $preparation->id);
+                return array('preparation_id' => (int) $preparation->id, 'state' => $current ? (string) $current->state : 'preparing', 'created' => false);
+            }
+
+            try {
+                $this->repository->updatePreparation((int) $preparation->id, array(
+                    'state' => 'preparing',
+                    'exception_code' => null,
+                    'exception_detail' => null,
+                    'last_attempt_at' => gmdate('Y-m-d H:i:s'),
+                    'updated_at' => gmdate('Y-m-d H:i:s'),
+                ));
+
+                try {
+                    // Re-read the confirmation under the preparation lock as the final guard before
+                    // advance() creates slot, proposal, invitation or other durable artefacts.
+                    $confirmation = $this->repository->confirmationById((int) $outcome->confirmation_id);
+                    if (!$confirmation || (string) $confirmation->state !== 'confirmed') {
+                        $currentPreparation = $this->repository->preparation((int) $preparation->id);
+                        $closureReason = $this->bookingClosureReason((int) $outcome->booking_request_id, $currentPreparation);
+                        $currentState = $currentPreparation ? (string) $currentPreparation->state : '';
+                        $currentCode = $currentPreparation ? (string) ($currentPreparation->exception_code ?? '') : '';
+                        if ($currentState !== 'expired' || $currentCode !== $closureReason || (int) ($currentPreparation->offer_id ?? 0) !== 0) {
+                            $this->repository->updatePreparation((int) $preparation->id, array(
+                                'state' => 'expired',
+                                'exception_code' => $closureReason,
+                                'exception_detail' => $closureReason === PostIntroCancellationService::REASON_NO_SHOW
+                                    ? 'The introductory booking was recorded as a Student no-show while the continuation was preparing.'
+                                    : 'The introductory booking was closed while the continuation was preparing.',
+                                'offer_id' => null,
+                                'offer_uid' => null,
+                                'last_attempt_at' => gmdate('Y-m-d H:i:s'),
+                                'updated_at' => gmdate('Y-m-d H:i:s'),
+                            ));
+                        }
+                        $this->repository->cancelQueuedInvitation((int) $outcome->booking_request_id, $closureReason, gmdate('Y-m-d H:i:s'));
+                        return array('preparation_id' => (int) $preparation->id, 'state' => 'expired', 'created' => false);
+                    }
+                    $administrativeCompletion = (string) $outcome->source === 'administrator_completion';
+                    $preparation = PostIntroSystemActor::run(fn() => $this->advance($preparation, $confirmation, $administrativeCompletion));
+                    return array('preparation_id' => (int) $preparation->id, 'state' => (string) $preparation->state, 'created' => false);
+                } catch (\Throwable $error) {
+                    $code = $this->controlledCode($error);
+                    do_action('dzn_post_intro_preparation_failed', (int) $preparation->id, get_class($error));
+                    // A concurrent replay may have completed while this attempt failed. Never overwrite
+                    // a durable prepared/paid/activated state with a spurious exception.
+                    $current = $this->repository->preparation((int) $preparation->id);
+                    if ($current && in_array((string) $current->state, array('prepared', 'checkout_pending', 'payment_received', 'activated', 'expired'), true)) {
+                        return array('preparation_id' => (int) $current->id, 'state' => (string) $current->state, 'created' => false);
+                    }
+                    $this->repository->updatePreparation((int) $preparation->id, array(
+                        'state' => 'exception',
+                        'exception_code' => $code,
+                        'exception_detail' => $this->safeDetail($error),
+                        'last_attempt_at' => gmdate('Y-m-d H:i:s'),
+                        'updated_at' => gmdate('Y-m-d H:i:s'),
+                    ));
+                    return array('preparation_id' => (int) $preparation->id, 'state' => 'exception', 'created' => false);
+                }
+            } finally {
+                $wpdb->query($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lockName));
+            }
         } finally {
-            $wpdb->query($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lockName));
+            if ($lockStudentId > 0) PostIntroBookingLock::release($lockStudentId);
         }
+    }
+
+    /**
+     * Resolve the recorded booking closure reason without downgrading a Student no-show.
+     */
+    private function bookingClosureReason(int $bookingRequestId, ?object $preparation = null): string {
+        $existingCode = $preparation ? (string) ($preparation->exception_code ?? '') : '';
+        if ($existingCode === PostIntroCancellationService::REASON_NO_SHOW || $existingCode === 'intro_student_no_show') {
+            return PostIntroCancellationService::REASON_NO_SHOW;
+        }
+        global $wpdb;
+        $table = $wpdb->prefix . 'dzn_booking_request_cancellations';
+        $recorded = (string) $wpdb->get_var($wpdb->prepare(
+            "SELECT reason_code FROM {$table} WHERE booking_request_id=%d ORDER BY id DESC LIMIT 1",
+            $bookingRequestId
+        ));
+        if ($recorded === IntroLessonLifecycleService::NO_SHOW_REASON) {
+            return PostIntroCancellationService::REASON_NO_SHOW;
+        }
+        if ($recorded !== '') {
+            return PostIntroCancellationService::REASON_CANCELLED;
+        }
+        if ($existingCode === PostIntroCancellationService::REASON_CANCELLED) {
+            return PostIntroCancellationService::REASON_CANCELLED;
+        }
+        return PostIntroCancellationService::REASON_CANCELLED;
     }
 
     /** Retry only the preparation workflow; the recorded outcome is never replaced. */

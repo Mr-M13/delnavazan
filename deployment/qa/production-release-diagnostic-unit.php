@@ -535,6 +535,11 @@ namespace {
     foreach (array('secret-provider-text', 'secret-recipient', 'secret-digest', 'secret-message-body', 'secret-webhook-body', 'secret-provider-ref', 'contact_envelope', 'recipient_digest', 'provider_event_reference_digest', 'access_token', 'app_secret', 'payload') as $forbidden) {
         $assert(strpos($notificationJson, $forbidden) === false, 'Notification operational diagnostic leaked a sensitive field or raw text: ' . $forbidden);
     }
+    $runtime = $out['runtime_compatibility'] ?? null;
+    $assert(is_array($runtime) && ($runtime['read_only'] ?? false) === true, 'Runtime compatibility section must be present and read-only.');
+    $assert(($runtime['wp_cli_php_version'] ?? '') === PHP_VERSION && ($runtime['wp_cli_sapi'] ?? '') === PHP_SAPI, 'Runtime compatibility CLI identity is wrong.');
+    $assert(array_key_exists('wp_cron_disabled', $runtime) && array_key_exists('htaccess_present_and_readable', $runtime) && is_array($runtime['htaccess_php_handler_tokens'] ?? null), 'Runtime compatibility structure is wrong.');
+    $assert(($runtime['web_php_version_status'] ?? '') === 'requires_authorised_host_operator_or_shell_probe_evidence' && ($runtime['worker_runtime_status'] ?? '') === 'requires_authorised_host_operator_or_shell_probe_evidence', 'Runtime compatibility unverified status must remain explicit.');
 
     echo "Production release diagnostic output unit passed\n";
 }

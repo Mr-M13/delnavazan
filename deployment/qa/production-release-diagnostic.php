@@ -770,16 +770,17 @@ $notificationOperational = array(
 
 $diagnosticRoot = defined('ABSPATH') ? (string) ABSPATH : dirname(__DIR__, 2) . '/';
 $diagnosticHtaccess = rtrim($diagnosticRoot, '/') . '/.htaccess';
-$diagnosticHtaccessReadable = is_file($diagnosticHtaccess) && is_readable($diagnosticHtaccess);
+$diagnosticHtaccessReadable = is_file($diagnosticHtaccess) && is_readable($diagnosticHtaccess)
+    && (int) @filesize($diagnosticHtaccess) <= 5 * 1024 * 1024;
 $diagnosticHtaccessHandlers = array();
 if ($diagnosticHtaccessReadable) {
     $htaccessContents = @file_get_contents($diagnosticHtaccess);
     if (is_string($htaccessContents) && preg_match_all('/^\s*(?:AddHandler|AddType|SetHandler)\s+([^\s#]+)/mi', $htaccessContents, $htaccessMatches)) {
         foreach ($htaccessMatches[1] as $handlerToken) {
             $handlerToken = strtolower(trim((string) $handlerToken));
-            if (preg_match('/application\/x-httpd-[a-z0-9-]*php[a-z0-9-]*|(?:lsphp|php)(?:[0-9]{1,3}(?:\.[0-9]+)?)?/', $handlerToken, $handlerMatch)) {
-                $safeHandler = (string) preg_replace('/[^a-z0-9_.\/-]/', '', $handlerMatch[0]);
-                if ($safeHandler !== '') $diagnosticHtaccessHandlers[$safeHandler] = true;
+            if (strlen($handlerToken) > 80) continue;
+            if (preg_match('/^(?:application\/x-httpd-[a-z0-9-]{0,32}php[a-z0-9-]{0,16}|lsphp[0-9]{1,3}(?:\.[0-9]{1,2})?|php[0-9]{1,3}(?:\.[0-9]{1,2})?)$/', $handlerToken, $handlerMatch)) {
+                $diagnosticHtaccessHandlers[$handlerMatch[0]] = true;
             }
         }
     }

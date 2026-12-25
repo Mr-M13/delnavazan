@@ -99,6 +99,10 @@ $teacher = static function ( string $label, array $courses, array $availability 
 	) );
 	if ( is_wp_error( $user ) ) { throw new RuntimeException( 'Runtime Teacher user failed' ); }
 	$userId = (int) $user;
+	// An active, linked Teacher principal carries the read-only dzn_teacher role, as the
+	// canonical principal-linking service grants it. The migration verifier requires it.
+	$principal = get_user_by( 'id', $userId );
+	if ( $principal instanceof WP_User && get_role( 'dzn_teacher' ) ) { $principal->add_role( 'dzn_teacher' ); }
 	$wpdb->insert( $p . 'teachers', array(
 		'uid' => Identifier::uid(), 'reference_code' => 'DZN-T-' . strtoupper( substr( md5( $label . $suffix ), 0, 12 ) ) . '-' . strtoupper( $suffix ),
 		'status' => 'active', 'display_name' => 'Runtime Teacher ' . $label, 'english_name' => 'Runtime Teacher ' . $label,

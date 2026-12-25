@@ -5,7 +5,6 @@ use Delnavazan\Platform\Core\Application\NotificationTransportPort;
 use Delnavazan\Platform\Core\Infrastructure\Repository\NotificationProviderRepository;
 use Delnavazan\Platform\Integrations\GoogleOAuthController;
 use Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceOAuthService;
-use Delnavazan\Platform\Integrations\Notifications\NotificationRuntimeFactory;
 use Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary;
 use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppConfiguration;
 use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority;
@@ -28,7 +27,6 @@ final class IntegrationControlPlaneReadService {
             if($valid)$configuredChannels[$channel]=true;
         }
         $copy=apply_filters('dzn_notification_copy_definitions',array());
-        $notificationRuntime=NotificationRuntimeFactory::configured();
         $settings=new IntegrationSettingsService();
         $meta=new MetaWhatsAppConfiguration($settings);
         $authority=new MetaWhatsAppTemplateAuthority($settings);
@@ -66,26 +64,15 @@ final class IntegrationControlPlaneReadService {
         foreach((array)$rows as $row){$state=(string)$row->status;if(array_key_exists($state,$invitationDelivery))$invitationDelivery[$state]=(int)$row->total;}
 
         $googleProjectionStates=$this->countStates($wpdb->prefix.'dzn_provider_calendar_event_mappings','projection_state');
-        $notificationStates=$this->countStates($wpdb->prefix.'dzn_notifications','state');
-        $deliveryStates=$this->countStates($wpdb->prefix.'dzn_notification_deliveries','delivery_state');
+        // Notification queue/state diagnostics are owned by the canonical
+        // NotificationDiagnosticsReadService projection; this control-plane
+        // report must not duplicate or query those notification aggregates.
         return array(
             'email'=>array(
                 'invitation_transport'=>function_exists('wp_mail')&&$invitationTransportConfigured?'configured_unverified':'not_configured',
                 'invitation_delivery_verified'=>false,
                 'notification_binding'=>isset($configuredChannels['email'])?'configured':'not_configured',
                 'invitation_outbox'=>$invitationDelivery,
-            ),
-            'notifications'=>array(
-                'runtime'=>$notificationRuntime?'configured':'not_configured',
-                'states'=>$notificationStates,
-                'delivery_states'=>$deliveryStates,
-                'copy_definitions'=>is_array($copy)&&$copy!==array()?'configured':'not_configured',
-                'channels'=>array(
-                    'email'=>isset($configuredChannels['email'])?'configured':'not_configured',
-                    'whatsapp'=>isset($configuredChannels['whatsapp'])?'configured':'not_configured',
-                    'sms'=>isset($configuredChannels['sms'])?'configured':'not_configured',
-                    'sms_ir'=>(new IntegrationSettingsService())->ready('sms_ir')?'configured':'not_configured',
-                ),
             ),
             'google_calendar'=>array(
                 'capability'=>'Delnavazan-owned Google Workspace classroom (organizer creates the Meet space)',

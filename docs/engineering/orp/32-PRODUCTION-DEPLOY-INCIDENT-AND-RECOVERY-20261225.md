@@ -1,6 +1,6 @@
 # DZN-ORP-001 — Production deployment incident and recovery (2026-12-25)
 
-**Status:** incident record and remediation evidence for the failed canonical deploy of `main-cdf44f70dfa2` (PR #1359, A-15.3 / `ORP-SEC-004`). Production availability was restored through the approved maintenance-only recovery workflow; the live site was verified by full read-only smoke and browser checks on the new build. The canonical deploy run remains **failed** and requires a clean release retry; all 38 findings remain **OPEN/unwaived** and `ORP-SEC-004` remains **OPEN**.
+**Status:** incident record and remediation evidence for the failed canonical deploy of `main-cdf44f70dfa2` (PR #1359, A-15.3 / `ORP-SEC-004`). Production availability was restored through the approved maintenance-only recovery workflow; the live site was verified by full read-only smoke and browser checks on the new build. **Clean release remediation succeeded:** after rollback fix PR #1361 merged `09a63ae12184938c33d317d4de83a80c4f7a542b`, canonical deploy run `51734061388` succeeded for `main-09a63ae12184` (schema 66 unchanged, smoke PASS, maintenance not required, issue #1360 closed). The original run `51731193524` remains historical **failed** incident evidence; all 38 findings remain **OPEN/unwaived** and `ORP-SEC-004` remains **OPEN** pending formal/independent closure.
 
 ## 1. Release identity and failure timeline
 
@@ -39,12 +39,22 @@ The smoke failure was **not** a PHP fatal, parse error or WordPress maintenance 
   - Manual selection `AU`: displays `A$۲۵۰.۰۰` and `A$۱۲۵.۰۰`; persisted in `localStorage` as `AU` and survives reload; zero `ipwho.is` requests.
   - Placeholder selection: shows neutral amount/instalment (`—`) and neutral Persian guidance; existing stored preference is not overwritten; reload restores stored `AU`.
   - Clearing local preference and reloading returns to the configured `US` default; zero `ipwho.is` requests throughout.
-- **Current serving state:** production files are the `main-cdf44f70dfa2` build (schema 66 unchanged, database not restored, maintenance inactive), verified by the checks above. The canonical deploy run `51731193524` remains **failed**; issue #1360 remains open pending a clean canonical release run.
+- **Serving state at recovery time:** production files were the `main-cdf44f70dfa2` build (schema 66 unchanged, database not restored, maintenance inactive), verified by the checks above. The original canonical deploy run `51731193524` remains **failed**.
 
-## 4. Follow-up required
+## 4. Follow-up required (completed 2026-12-25)
 
-1. Review and merge the rollback extraction fix PR; run canonical `deploy-production.yml` for the resulting exact current-main SHA (after any further changes) and confirm a clean deploy run, primary/confirmation smoke pass, release record and maintenance inactive. If the runner 403 recurs, collect operator/host WAF/edge evidence before any control change.
-2. Keep `ORP-SEC-004` **OPEN** until the clean release run/independent closure requirements are recorded; do not treat temporary substitution review as GPT-6.2 approval.
-3. Update issue #1360 with the final clean release outcome; never restore a database blindly across schema-changing migrations (none occurred here; schema 66 and migrations identical).
+1. **Completed:** rollback extraction fix PR #1361 (temporary DeepSeek independent-session review APPROVED exact `7e7557eba576433371baece37be52c7cd6261708`; required CI 27/27; merged `09a63ae12184938c33d317d4de83a80c4f7a542b`); canonical `deploy-production.yml` run `51734061388` succeeded for exact `main` SHA `09a63ae12184938c33d317d4de83a80c4f7a542b` (primary smoke `RESULT: PASS`, `status=deployed`, schema 66 unchanged, `db_compatibility=unchanged`, maintenance `not_required`/inactive, release/deployment artifacts preserved). The runner-specific 403 did not recur; if it recurs in future, collect operator/host WAF/edge evidence before any control change.
+2. **Open prerequisite remains:** `ORP-SEC-004` stays **OPEN** pending formal/independent closure; temporary substitution review is not GPT-6.2 approval.
+3. **Completed:** issue #1360 updated with the clean release outcome and closed 2026-12-25T05:47:51Z (clean run `51734061388`, build `main-09a63ae12184`, smoke PASS). No database restore or migration was performed; schema 66 and migrations identical.
 
-**All 38 findings remain OPEN/unwaived; production serves `main-cdf44f70dfa2` after maintenance-only recovery; no database restore or production data write was performed.**
+## 5. Clean release retry outcome (2026-12-25)
+
+- Rollback fix PR #1361 merged `09a63ae12184938c33d317d4de83a80c4f7a542b` at 2026-12-25T05:38:40Z after exact-head CI 27/27 SUCCESS and temporary DeepSeek independent-session review APPROVED exact `7e7557eb` (not GPT-6.2 approval).
+- Post-merge main PR runtime gate `51733360479` completed SUCCESS for exact `09a63ae12184938c33d317d4de83a80c4f7a542b` (number 4197, push event).
+- Canonical deploy run `51734061388` (dispatched 2026-12-25T05:44:21Z from `main` for exact `09a63ae12184938c33d317d4de83a80c4f7a542b`) completed **SUCCESS**:
+  - deployment record `status=deployed`, before build `main-cdf44f70dfa2`, after build `main-09a63ae12184`, schema 66 unchanged, migrations identical, `db_compatibility=unchanged`, plugin active, stylesheet `delnavazan-theme`; deployment artifact `production-deployment-09a63ae12184938c33d317d4de83a80c4f7a542b` (ID `17828471937`), release artifact `production-release-09a63ae12184938c33d317d4de83a80c4f7a542b` (ID `17828751821`);
+  - `production-verification.json`: `{"status":"passed","primary_smoke":"success","confirmation_smoke":"skipped","maintenance_mode":"not_required"}`; primary smoke `RESULT: PASS`; confirmation/rollback failure steps were skipped because smoke passed; maintenance remained inactive;
+  - live homepage HTTP 200, no `ipwho.is`/`detectUrl` markers, served `pricing-region.js?ver=1798177120`; issue #1360 closed.
+- **Incident/risk note:** incident #1360 was resolved by clean release; runner-specific 403 cause remains unconfirmed historical evidence (not reproduced on retry). Clean deploy writes no production data beyond the release; no database restore/migration.
+
+**All 38 findings remain OPEN/unwaived; production serves `main-09a63ae12184` after clean canonical deploy run `51734061388`; `ORP-SEC-004` remains OPEN pending formal/independent closure; no database restore or production data write was performed.**

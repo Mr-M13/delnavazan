@@ -48,6 +48,18 @@ dzn_mr_assert(in_array('093_teacher_principal_role_backfill',$baselineMarkers,tr
 dzn_mr_assert(in_array('099_booking_waiting_list',$baselineMarkers,true),'fresh install must record migration 099 waiting list');
 dzn_mr_assert(!get_option($lock,false),'no migration lock may remain after a completed run');
 
+// 0. Lock ownership helpers: compare-and-delete preserves another token, and an ownership-checked
+//    refresh updates the lease timestamp without changing the token.
+update_option($lock,array('token'=>'foreign-token','at'=>time()-30),false);
+$releaseLock=new ReflectionMethod(Migrator::class,'release_migration_lock');$releaseLock->setAccessible(true);$releaseLock->invoke(null,'own-token');
+$held=get_option($lock,array());
+dzn_mr_assert(is_array($held)&&($held['token']??'')==='foreign-token','compare-and-delete must preserve a lock owned by another token');
+$refreshLock=new ReflectionMethod(Migrator::class,'refresh_migration_lock');$refreshLock->setAccessible(true);$refreshLock->invoke(null,'foreign-token');
+$held=get_option($lock,array());
+dzn_mr_assert(is_array($held)&&($held['token']??'')==='foreign-token'&&(int)($held['at']??0)>=time()-1,'lock lease refresh must preserve the token and update its timestamp');
+delete_option($lock);
+dzn_mr_assert(!get_option($lock,false),'lock helper fixture cleanup must remove the lock option');
+
 // 1. A late failure during 099_booking_waiting_list must not advance the schema option, and a
 //    fresh request must resume from the recorded ledger without rerunning earlier migrations.
 $lateMarkers=array('099_booking_waiting_list','099_post_intro_recovery_diagnostics','100_portal_notification_buttons','101_configuration_centre','102_meet_recording_retention','103_notification_rule_engine');
@@ -181,4 +193,4 @@ $verifyCurrent();
 dzn_mr_assert($markers()===$finalMarkers,'repeat migration must not alter the completed ledger');
 dzn_mr_assert((string)get_option($option)===(string)DZN_PLATFORM_SCHEMA_VERSION,'repeat migration must retain the current schema option');
 
-echo "migrator_option_after_all_migrations=pass\nlate_failure_retry=pass\nverifier_before_marker=pass cases=4\nfast_path_fail_closed=pass\nlock_contention_fail_closed=pass\nstale_lock_recovery=pass\nMigrator readiness runtime passed\n";
+echo "migrator_option_after_all_migrations=pass\nlate_failure_retry=pass\nverifier_before_marker=pass cases=4\nfast_path_fail_closed=pass\nlock_ownership_helpers=pass\nlock_contention_fail_closed=pass\nstale_lock_recovery=pass\nMigrator readiness runtime passed\n";

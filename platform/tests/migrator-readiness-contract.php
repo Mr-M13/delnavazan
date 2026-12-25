@@ -1,5 +1,5 @@
 <?php
-/** Source guards for ORP-DATA-001 migration completion ordering, lock behavior and required wiring. */
+/** Source guards for ORP-DATA-001 migration completion ordering, atomic locking and required wiring. */
 $root=dirname(__DIR__);
 $migrator=(string)file_get_contents($root.'/src/Core/Infrastructure/Migration/Migrator.php');
 $assert=static function(bool $ok,string $message):void{if(!$ok)throw new RuntimeException($message);};
@@ -13,8 +13,25 @@ foreach(array('verify_notification_rule_engine','verify_booking_allocation_schem
     $at=strpos($migrator,$call,$after103);
     $assert($at!==false&&$at<$advanceAt,'final verification must run before the schema option advances: '.$verifier);
 }
+// Atomic lock helpers: conditional insert, value-matched delete/release, bounded wait and lease refresh.
 $assert(!str_contains($migrator,"if ( ! add_option( self::LOCK, array( 'token' => \$token, 'at' => time() ), '', 'no' ) ) { return; }"),'migration lock failure must never return silently');
-$assert(str_contains($migrator,'LOCK_WAIT_SECONDS = 5')&&str_contains($migrator,'Migration lock unavailable; schema upgrade did not complete'),'migration lock contention must fail closed after a bounded wait');
+$assert(!str_contains($migrator,'delete_option( self::LOCK )')&&!str_contains($migrator,'delete_option(self::LOCK)'),'migration lock must never be deleted by option name alone');
+$assert(!str_contains($migrator,'add_option( self::LOCK'),'migration lock acquisition must use the atomic conditional insert helper');
+$assert(str_contains($migrator,'LOCK_WAIT_SECONDS = 5')&&str_contains($migrator,'LOCK_TTL_SECONDS = 900'),'migration lock must declare bounded wait and lease TTL constants');
+$assert(str_contains($migrator,'Migration lock unavailable; schema upgrade did not complete'),'migration lock contention must fail closed after a bounded wait');
+foreach(array('invalidate_migration_lock_cache','migration_lock_value','read_migration_lock_raw','try_acquire_migration_lock','delete_migration_lock_if_raw','acquire_migration_lock','refresh_migration_lock','release_migration_lock')as$helper){
+    $assert(str_contains($migrator,'private static function '.$helper.'('),'migration lock helper missing: '.$helper);
+}
+$assert(str_contains($migrator,'INSERT IGNORE INTO {$wpdb->options}')&&str_contains($migrator,'option_name = %s AND option_value = %s'),'lock acquisition and compare-and-delete must use database single-winner/value-matched SQL');
+$assert(str_contains($migrator,'UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s'),'lock lease refresh must be ownership/value matched');
+$assert(substr_count($migrator,'self::refresh_migration_lock($token);')>=60,'migration progress must refresh the lease for each migration step and final verification');
+$assert(str_contains($migrator,'self::acquire_migration_lock( $token );')&&str_contains($migrator,'} finally { self::release_migration_lock( $token ); }'),'maybe_upgrade must acquire and finally compare-and-release the lock');
+$acquire=$migrator;
+$startAcquire=strpos($acquire,'private static function acquire_migration_lock(');
+$endAcquire=strpos($acquire,'private static function refresh_migration_lock(',$startAcquire);
+$acquireBody=substr($acquire,$startAcquire,$endAcquire-$startAcquire);
+$assert(substr_count($acquireBody,'continue;')===0,'lock wait loop must not continue around the deadline or backoff');
+$assert(str_contains($acquireBody,'$deadline')&&str_contains($acquireBody,'usleep('),'lock wait loop must always enforce its deadline and back off');
 $assert(str_contains($migrator,"\$required[] = '093_teacher_principal_role_backfill';"),'migration 093 must be in the current-schema required ledger');
 $verifyStart=strpos($migrator,'private static function verify_current_schema(): void {');
 $verifyEnd=strpos($migrator,'private static function verify_portal_notification_buttons(): void {',$verifyStart);
@@ -23,8 +40,11 @@ foreach(array('verify_booking_allocation_schema();','verify_confirmed_intro_canc
     $assert(str_contains($verify,$verifier),'current-schema verification must invoke every dedicated verifier: '.$verifier);
 }
 $runner=$root.'/runtime/bin/run-migrator-readiness-runtime.sh';
-$assert(is_file($runner)&&str_contains((string)file_get_contents($runner),'migrator-readiness-runtime.php'),'the migration readiness runtime needs its disposable runner');
+$runnerSource=(string)file_get_contents($runner);
+$assert(is_file($runner)&&str_contains($runnerSource,'migrator-readiness-runtime.php'),'the migration readiness runtime needs its disposable runner');
+$assert(str_contains($runnerSource,'migrator-readiness-lock-worker.php')&&str_contains($runnerSource,'unremovable'),'the migration readiness runtime must execute the two-process lock race and bounded stale-lock failure proof');
 $assert(is_file($root.'/tests/migrator-readiness-runtime.php'),'the migration readiness runtime fixture is missing');
+$assert(is_file($root.'/tests/migrator-readiness-lock-worker.php'),'the migration lock race worker fixture is missing');
 $gate=(string)file_get_contents($root.'/../.github/workflows/pr-runtime-gate.yml');
 $postIntro=substr($gate,strpos($gate,'  post-intro-runtime:'),strpos($gate,'  direct-term-runtime:')-strpos($gate,'  post-intro-runtime:'));
 $assert(str_contains($postIntro,'run-migrator-readiness-runtime.sh'),'the migration readiness runtime must ride the required Post-intro runtime lifecycle job');

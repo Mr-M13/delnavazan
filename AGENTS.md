@@ -1009,9 +1009,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   option advances only after every migration and dedicated verifier completes, a late failure leaves
   the option/markers unset for a fresh request to resume, verifier failure before marker write for
   041/093/096/099, damaged option-66 fast-path storage fails closed and a missing marker repairs it,
-  lock contention waits boundedly then fails closed without stealing the active lock, and stale locks
-  are reclaimed; `platform/tests/migrator-readiness-contract.php` guards the source ordering and
-  required-check wiring in `PHP source contracts`. Running
+  the migration lock uses an atomic conditional insert with value-matched compare-and-delete, waits
+  boundedly then fails closed without stealing a fresh/active lock, refreshes its ownership-checked
+  lease, and reclaims stale locks; `platform/tests/migrator-readiness-lock-worker.php` runs
+  two-process single-winner acquisition and stale-reclaim races plus bounded failure for an
+  unremovable stale lock; `platform/tests/migrator-readiness-contract.php` guards the source
+  ordering, atomic lock helpers and required-check wiring in `PHP source contracts`. Running
   these suites inside the already-required
   `Post-intro runtime lifecycle` check makes it enforceable without changing the `Protect main`
   ruleset. No owner settings action is required, and no administrator bypass is used or needed.

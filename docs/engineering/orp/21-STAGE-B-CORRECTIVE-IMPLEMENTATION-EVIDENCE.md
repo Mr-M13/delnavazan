@@ -1,6 +1,6 @@
 # DZN-ORP-001 — Stage B corrective implementation evidence (2026-12-24)
 
-**Status:** implementation evidence for Administrator decision A-13 ("Authorize scoped Stage B fixes", 2026-12-24). This record does **not** close, waive or defer any ORP finding and is **not** a Phase 1 gate pass, reviewer approval for fallback merges, or authorisation to start Phase 2. All 38 ORP findings remain **OPEN**; Phase 1 remains **IN PROGRESS**; feature-development freeze remains ACTIVE with scoped Meta and Stage B corrections; production remains `main-3ab36b69fe53` with no production deploy/write/dispatch performed by these corrections.
+**Status:** implementation evidence for Administrator decision A-13 ("Authorize scoped Stage B fixes", 2026-12-24). This record does **not** close, waive or defer any ORP finding and is **not** a Phase 1 gate pass, reviewer approval for fallback merges, or authorisation to start Phase 2. All 38 ORP findings remain **OPEN**; Phase 1 remains **IN PROGRESS**; feature-development freeze remains ACTIVE with scoped Meta and Stage B corrections. This record's original baseline was production `main-3ab36b69fe53` with no production deploy/write/dispatch performed by the #1320–#1328 corrections; subsequent Stage B releases #1334–#1355 are recorded in §5 and `PROGRAMME-STATUS.md`, and production now serves `main-21660cea110f`.
 
 ## 1. Merged scoped corrective PRs
 
@@ -36,4 +36,36 @@ The merged corrections are implemented and exact-head CI verified, but the follo
 
 ## 4. Gate statement
 
-Phase 0 remains PASSED; Phase 1 remains **IN PROGRESS**; 1/12 gates and 0/26 certification criteria; freeze ACTIVE with scoped Meta and Stage B exceptions; Phase 2 is **not started**. Production continues to serve `main-3ab36b69fe53`; no production deploy, write, secret read, database export or correction dispatch was performed by the Stage B implementation work. A final independent Phase 1 gate review remains required after the above escalations and verification are resolved.
+Phase 0 remains PASSED; Phase 1 remains **IN PROGRESS**; 1/12 gates and 0/26 certification criteria; freeze ACTIVE with scoped Meta and Stage B exceptions; Phase 2 is **not started**. At the time of the #1320–#1328 Stage B implementation work, production served `main-3ab36b69fe53`; no production deploy, write, secret read, database export or correction dispatch was performed by that work. Production was subsequently updated by the separately authorised releases in §5. A final independent Phase 1 gate review remains required after the above escalations and verification are resolved.
+
+## 5. Subsequent corrective releases (2026-12-24/25)
+
+### 5.1 Recording containment, diagnostics and reviewer governance (#1334–#1340)
+
+| PR | Merge commit | Scope | Independent review disposition (temporary; not GPT-6.2 approval) | Production deploy |
+|---|---|---|---|---|
+| #1334 | `81108f14` | Consent-first recording containment, Meet forced-off convergence, guardian playback hardening | Temporary DeepSeek v4-pro APPROVED exact `48ff25fa` | Run `51584437392` SUCCESS 2026-12-24T12:27:34Z, build `main-81108f142988`, schema 66, smoke passed |
+| #1335 | `2c54cb5a` | Meet readiness/limit convergence remediation | Temporary DeepSeek v4-pro APPROVED exact `8af2aa6e` | Run `51591349208` SUCCESS 2026-12-24T13:09:57Z, build `main-2c54cb5af04b`, schema 66, smoke passed |
+| #1336 | `284f3bd3` | Read-only release diagnostic recording observability | Temporary DeepSeek v4-pro APPROVED exact `aacd29ac` | n/a (diagnostic source only; later deploy includes) |
+| #1337 | `3a28cf49` | Read-only release diagnostic reference probe | Temporary DeepSeek v4-pro APPROVED exact `52706059` | n/a (diagnostic source only; later deploy includes) |
+| #1338 | `c0289620` | Read-only release diagnostic worker probe | Reviewer unavailable; §1.6 fallback **no usable verdict; not approval** | n/a (diagnostic source only; later deploy includes) |
+| #1339 | `b39bcf2d` | Meet active-only selection and space-only-reference convergence | Temporary DeepSeek V4.1 Flash 1214 max (`deepseek/deepseek-flash#max`) APPROVED exact `9aa5f4f1` | Run `51608141765` SUCCESS 2026-12-24T14:51:04Z, build `main-b39bcf2dacb4`, schema 66, smoke passed; diagnostic `51609878090` converged upcoming 0 configured / 61 disabled |
+| #1340 | `7ff083cc` | Governance configuration: temporary reviewer model set to `deepseek/deepseek-flash#max` | Temporary DeepSeek flash max APPROVED exact `a63329d3` | Docs/governance only; not deployed (later release includes) |
+
+### 5.2 Scoped Stage B corrective releases (#1342–#1355, all under A-13)
+
+| PR | Finding / target | Exact reviewed head | Merge commit | Temporary DeepSeek flash max review | Canonical deploy run (build, schema 66, smoke passed) |
+|---|---|---|---|---|---|
+| #1342 | `ORP-CLS-002` classroom briefing unresolved-attendance constant | `706c6e41` | `1bd7bbaa` | APPROVED exact head | `51617591156` (`main-1bd7bbaaaf2c`) |
+| #1343 | `ORP-GOV-001`/`002` Configuration Centre REST handlers | `bb972c16` | `3f8aa4c5` | APPROVED exact head after corrected P3 cycle | `51619285593` (`main-3f8aa4c56ae3`) |
+| #1345 | Recording notice publication central draft validator | `c8672903` | `ea323cf3` | APPROVED exact head after corrected P3 cycle | `51623741334` (`main-ea323cf391c6`) |
+| #1346 | `ORP-GOV-003` pricing preview submitted-region scope | `656fbaac` | `42b8f152` | APPROVED exact head | `51626977662` (`main-42b8f152aa3d`) |
+| #1347 | `ORP-GOV-005` legal version parity | `7a8188fb` | `4c2c65f5` | APPROVED exact head | `51631139133` (`main-4c2c65f503ee`) |
+| #1349 | `ORP-INFRA-006` deploy lock ownership token | `72674c32` | `576f075b` | APPROVED exact head after corrected P3 cycle | `51635479709` (`main-576f075b6451`) |
+| #1350 | `ORP-SEC-001` Support View guard exemption scope | `c5caaf19` | `4dcd9810` | APPROVED exact head | `51638851882` (`main-4dcd9810ce8e`) |
+| #1351 | `ORP-SEC-002` Support View containment/session evidence | `e9ffd18a` | `0b09016f` | APPROVED exact head after two corrected cycles | `51646009139` (`main-0b09016f0eca`) |
+| #1352 | `ORP-NOT-002` booking-confirmed bridge facts/recipient | `78add3e5` | `91be9863` | APPROVED exact head (`ses_d569aec3affeFYTTzTQ1Fl4hwf`), advisories in `29` | `51649902944` (`main-91be9863f5ef`) |
+| #1353 | `ORP-NOT-001` dotted cutover keys and coverage preconditions | `fbae4fa9` | `119cb63d` | APPROVED exact head (`ses_d5684f6f5ffeXh2zefEe28yqlt`), advisories in `29` | `51653872784` (`main-119cb63d7196`; initial `51653362390` pre-commit SSH timeout) |
+| #1355 | `ORP-NOT-003` atomic idempotent post-intro resend/reminder | `1ce69a49` | `21660cea` | APPROVED exact head after two corrected cycles (`ses_d566ba12bffeOzxYg9KxVTRuaa`), advisories in `29` | `51660893841` (`main-21660cea110f`; initial `51660385730` pre-commit SSH timeout) |
+
+All #1342–#1355 PRs used exact-head required CI green, strict base and normal merge; temporary DeepSeek verdicts are independent source reviews only and not GPT-6.2 approval. `ORP-NOT-001/002/003` consolidated verification (implementation, review, deployment, operational layers, isolated/CI tests and read-only production diagnostic run `51704160261`) is in [`29-ORP-NOTIFICATION-CORRECTIVE-VERIFICATION-20261225.md`](29-ORP-NOTIFICATION-CORRECTIVE-VERIFICATION-20261225.md). All 38 findings remain **OPEN/unwaived**; production serves `main-21660cea110f`; A-14/A-15 remain pending; Phase 1 IN PROGRESS and Phase 2 not started.

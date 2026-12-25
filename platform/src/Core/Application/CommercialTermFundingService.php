@@ -156,6 +156,12 @@ final class CommercialTermFundingService {
             $capacityRepository=new \Delnavazan\Platform\Core\Infrastructure\Repository\CommercialCapacityRepository();
             CommercialCommitmentValidator::assertClaimAggregateBelongsToCommitment($claim,$capacityRepository->intervals((int)$claim->id,true),$commitment['entitlement'],$commitment['purchase'],$commitment['offer'],array('active'));
             $offer=$commitment['offer'];
+            // Re-assert the continuation is still continuing under the commercial account root
+            // before any Term or funding-plan row is created for a post-intro offer.
+            if((string)($offer->source_kind??'')==='continuation_case'){
+                $case=(new \Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalContinuationRepository())->caseById((int)$offer->continuation_case_id);
+                if(PostIntroContinuationClosure::isClosed($case))throw new \InvalidArgumentException('continuation_closed');
+            }
             // Course identity continuity across the accepted offer, its claim and the Term's Enrolment.
             if(!CommercialValidator::courseConsistent(array((int)$offer->course_id,(int)$claim->course_id)))throw new \InvalidArgumentException('commercial_course_continuity_conflict');
             $enrolmentHint=$this->repository->canonicalEnrolmentFor($studentId,$courseId,false);
@@ -241,6 +247,10 @@ final class CommercialTermFundingService {
             $capacityRepository=new \Delnavazan\Platform\Core\Infrastructure\Repository\CommercialCapacityRepository();
             CommercialCommitmentValidator::assertClaimAggregateBelongsToCommitment($claim,$capacityRepository->intervals((int)$claim->id,true),$commitment['entitlement'],$commitment['purchase'],$commitment['offer'],array('active'));
             $offer=$commitment['offer'];
+            if((string)($offer->source_kind??'')==='continuation_case'){
+                $case=(new \Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalContinuationRepository())->caseById((int)$offer->continuation_case_id);
+                if(PostIntroContinuationClosure::isClosed($case))throw new \InvalidArgumentException('continuation_closed');
+            }
             if(!CommercialValidator::courseConsistent(array((int)$offer->course_id,(int)$claim->course_id)))throw new \InvalidArgumentException('commercial_course_continuity_conflict');
             $enrolmentHint=$this->repository->canonicalEnrolmentFor($studentId,$courseId,false);
             if(!$enrolmentHint)throw new \InvalidArgumentException('canonical_enrolment_required');

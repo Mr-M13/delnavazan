@@ -54,6 +54,8 @@ final class CanonicalContinuationService {
         $this->requireCapability(self::CAPABILITY_ADMIN);
         $actor=$this->actor();
         $evidence=$this->evidence($input);
+        $lockStudentId=$this->lockIntroStudent($introLessonId);
+        try{
         $digest=CanonicalContinuationIdempotency::key($key);
         $this->repository->begin();
         try{
@@ -90,6 +92,7 @@ final class CanonicalContinuationService {
             if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replay($winner,$payload,'administrator_continuation');
             throw $e;
         }
+        }finally{if($lockStudentId>0)PostIntroBookingLock::release($lockStudentId);}
     }
 
     /** Administrator-attested decision that the Student is not continuing. */
@@ -109,6 +112,8 @@ final class CanonicalContinuationService {
         $this->requireCapability(self::CAPABILITY_ADMIN);
         $actor=$this->actor();
         $evidence=$this->evidence($input);
+        $lockStudentId=$this->lockIntroStudent($introLessonId);
+        try{
         $digest=CanonicalContinuationIdempotency::key($key);
         if(!$withinTransaction)$this->repository->begin();
         try{
@@ -164,6 +169,7 @@ final class CanonicalContinuationService {
             }
             throw $e;
         }
+        }finally{if($lockStudentId>0)PostIntroBookingLock::release($lockStudentId);}
     }
 
     /**
@@ -200,11 +206,11 @@ final class CanonicalContinuationService {
             // lapsed or is conflicted: an already-closed case is a no-op, while a still-continuing
             // case records the terminal not-continuing decision and releases any remaining hold.
             if(!$reservation||(string)$reservation->state!=='active'){
-                if(!$reservation||(string)$case->current_decision===CanonicalContinuationRule::DECISION_NOT_CONTINUING){
-                    return array('released'=>false,'case_id'=>(int)$case->id,'reservation_id'=>$reservation?(int)$reservation->id:null,'decision_id'=>null,'already_closed'=>(string)$case->current_decision===CanonicalContinuationRule::DECISION_NOT_CONTINUING,'aggregate_conflict'=>false,'reason'=>'no_active_reservation');
+                if((string)$case->current_decision===CanonicalContinuationRule::DECISION_NOT_CONTINUING){
+                    return array('released'=>false,'case_id'=>(int)$case->id,'reservation_id'=>$reservation?(int)$reservation->id:null,'decision_id'=>null,'already_closed'=>true,'aggregate_conflict'=>false,'reason'=>'no_active_reservation');
                 }
             }
-            $released=$reservation!==null&&(string)$reservation->state!=='released';
+            $released=$reservation!==null;
             $facts=array('domain'=>'canonical_continuation_v1','operation'=>'booking_cancellation_release',
                 'intro_lesson_id'=>(int)$case->intro_lesson_id,'intro_schedule_version_id'=>(int)$case->intro_schedule_version_id,
                 'student_id'=>(int)$case->student_id,'teacher_id'=>(int)$case->teacher_id,
@@ -263,6 +269,8 @@ final class CanonicalContinuationService {
         if(!hash_equals((string)$command->command_payload_digest,$payload))throw new \RuntimeException('Idempotency conflict');
         if((string)$command->command_domain!=='canonical_continuation_v1'||(string)$command->operation!=='booking_cancellation_release')throw new \RuntimeException('Contaminated continuation command');
         $released=(string)$command->result_state==='recorded'&&$command->result_reservation_id!==null;
+        // A recorded command with a reservation id means the reservation was already released or
+        // was released by this command; a null reservation id cannot report a release.
         return array(
             'released'=>$released,
             'case_id'=>$command->continuation_case_id===null?null:(int)$command->continuation_case_id,
@@ -279,6 +287,8 @@ final class CanonicalContinuationService {
         $this->requireCapability(self::CAPABILITY_TEACHER);
         $actor=$this->actor();
         $evidence=$this->evidence($input);
+        $lockStudentId=$this->lockIntroStudent($introLessonId);
+        try{
         $digest=CanonicalContinuationIdempotency::key($key);
         $this->repository->begin();
         try{
@@ -316,6 +326,7 @@ final class CanonicalContinuationService {
             if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replay($winner,$payload,'teacher_match_exception');
             throw $e;
         }
+        }finally{if($lockStudentId>0)PostIntroBookingLock::release($lockStudentId);}
     }
 
     /**
@@ -449,6 +460,8 @@ final class CanonicalContinuationService {
         $actor=$this->actor();
         $evidence=$this->evidence($input);
         $feedback=$this->feedbackReason($decision,$input);
+        $lockStudentId=$this->lockIntroStudent($introLessonId);
+        try{
         $digest=CanonicalContinuationIdempotency::key($key);
         $this->repository->begin();
         try{
@@ -500,6 +513,7 @@ final class CanonicalContinuationService {
             if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replay($winner,$payload,'student_continuation_decision');
             throw $e;
         }
+        }finally{if($lockStudentId>0)PostIntroBookingLock::release($lockStudentId);}
     }
 
     /**
@@ -534,6 +548,15 @@ final class CanonicalContinuationService {
 
     private function existingCase(int $introLessonId,bool $lock):?object{
         return $this->repository->caseForIntro($introLessonId,$lock)?:null;
+    }
+
+    /** Acquire the Student booking lock before a decision/closure transaction touches rows. */
+    private function lockIntroStudent(int $introLessonId):int{
+        if($introLessonId<1)return 0;
+        $lesson=$this->repository->introductoryLesson($introLessonId,false);
+        $studentId=(int)($lesson->student_id??0);
+        if($studentId>0)PostIntroBookingLock::acquire($studentId);
+        return $studentId;
     }
 
     private function openCase(object $context,string $decision,string $now,int $actor,int $ongoingCourseId):object{

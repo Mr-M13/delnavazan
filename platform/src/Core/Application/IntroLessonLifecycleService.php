@@ -95,6 +95,7 @@ final class IntroLessonLifecycleService {
         $keyDigest = hash_hmac('sha256', 'intro-cancel-command:' . $idempotencyKey, wp_salt('dzn_intro_cancellation'));
         $evidenceDigest = hash_hmac('sha256', 'intro-cancel-evidence:' . $idempotencyKey, wp_salt('dzn_intro_cancellation'));
         $payloadDigest = hash_hmac('sha256', 'intro-cancel-payload:' . $requestId . '|' . $reason . '|' . $expectedId . '|' . $expectedVersion, wp_salt('dzn_intro_cancellation'));
+        $bookingLockStudentId = 0;
         if (!$withinTransaction) $repository->begin();
         try {
             if ($winner = $repository->command($keyDigest)) {
@@ -113,6 +114,12 @@ final class IntroLessonLifecycleService {
             $rootTeacherId = (int) ($previewConfirmation->teacher_id ?? 0);
             $rootActor = max(0, (int) get_current_user_id());
             $rootNow = gmdate('Y-m-d H:i:s');
+            // Serialize the closure with continuation/preparation/activation work for this Student
+            // before any row lock is taken; activation holds the same connection-scoped lock.
+            if ($rootStudentId > 0) {
+                PostIntroBookingLock::acquire($rootStudentId);
+                $bookingLockStudentId = $rootStudentId;
+            }
             // The commercial serialization root must be taken before the scheduling roots: the
             // closure writes commercial offers/obligations, and commercial commands take this root
             // before any Enrolment-chain or Teacher-root lock. Taking it first keeps that order.
@@ -136,6 +143,9 @@ final class IntroLessonLifecycleService {
             if ((string) $confirmation->state === 'cancelled') {
                 $existing = $repository->cancellationForConfirmation((int) $confirmation->id, true);
                 if (!$noShow) {
+                    // Reconcile legacy cancelled bookings whose monetary state was left open; a
+                    // normal already-closed replay is an idempotent no-op.
+                    $this->closeCancelledBookingMoneyState($requestId, false, $actorType, $idempotencyKey, gmdate('Y-m-d H:i:s'));
                     if (!$withinTransaction) $repository->commit();
                     return array('confirmation_id' => (int) $confirmation->id, 'state' => 'cancelled', 'message' => 'This introductory lesson was already cancelled. No duplicate cancellation, notice or retraction job was created.', 'provider_sync' => 'not_required');
                 }
@@ -172,6 +182,7 @@ final class IntroLessonLifecycleService {
                     'student_notice' => 'not_queued_no_show',
                     'note' => $note,
                 ), 'intro-no-show-reclassify:' . $idempotencyKey, $now);
+                $this->closeCancelledBookingMoneyState($requestId, true, $actorType, $idempotencyKey, $now);
                 if (!$withinTransaction) $repository->commit();
                 return array('confirmation_id' => (int) $confirmation->id, 'state' => self::NO_SHOW_REASON, 'message' => 'The recorded closure was reclassified as a Student no-show. No automatic notice was sent; follow up with the Student directly.', 'provider_sync' => 'not_required');
             }
@@ -315,6 +326,8 @@ final class IntroLessonLifecycleService {
                 if ($winner = $repository->command($keyDigest)) return $this->replayCancellation($winner, $payloadDigest, $mode);
             }
             throw $contention ?? $exception;
+        } finally {
+            if ($bookingLockStudentId > 0) PostIntroBookingLock::release($bookingLockStudentId);
         }
     }
 

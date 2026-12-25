@@ -76,6 +76,11 @@ final class CommercialCapacityService {
             // entitlement → purchase → offer → canonical upstream lineage.
             $commitment=CommercialCommitmentValidator::assertForEntitlement($entitlement,CommercialCommitmentValidator::STATES_PRE_CAPACITY,true,$this->authority,$this->continuations);
             if((int)$entitlement->beneficiary_student_id!==$studentId)throw new \RuntimeException('Commercial capacity context changed');
+            $committedOffer=$commitment['offer'];
+            if((string)($committedOffer->source_kind??'')==='continuation_case'){
+                $committedCase=$this->continuations->caseById((int)$committedOffer->continuation_case_id);
+                if(PostIntroContinuationClosure::isClosed($committedCase))throw new \InvalidArgumentException('continuation_closed');
+            }
             $existing=$this->capacity->claimForEntitlement($entitlementId,true);
             $now=CommercialSupport::now();
             // Including the idempotent existing-claim path: the claim must belong to this exact
@@ -210,6 +215,11 @@ final class CommercialCapacityService {
             if(!$entitlement||!CommercialValidator::entitlementValid($entitlement))throw new \InvalidArgumentException('commercial_entitlement_integrity_conflict');
             $commitment=CommercialCommitmentValidator::assertForEntitlement($entitlement,CommercialCommitmentValidator::STATES_PRE_CAPACITY,true,$this->authority,$this->continuations);
             if((int)$entitlement->beneficiary_student_id!==$studentId)throw new \RuntimeException('Commercial capacity context changed');
+            $committedOffer=$commitment['offer'];
+            if((string)($committedOffer->source_kind??'')==='continuation_case'){
+                $committedCase=$this->continuations->caseById((int)$committedOffer->continuation_case_id);
+                if(PostIntroContinuationClosure::isClosed($committedCase))throw new \InvalidArgumentException('continuation_closed');
+            }
             $existing=$this->capacity->claimForEntitlement($entitlementId,true);
             $now=CommercialSupport::now();
             if($existing)CommercialCommitmentValidator::assertClaimAggregateBelongsToCommitment($existing,$this->capacity->intervals((int)$existing->id,true),$commitment['entitlement'],$commitment['purchase'],$commitment['offer'],array('active'));

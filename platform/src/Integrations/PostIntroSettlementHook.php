@@ -1,7 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Integrations;
 
-use Delnavazan\Platform\Core\Application\{CanonicalContinuationRule,CommercialExceptionService,CommercialTermFundingService};
+use Delnavazan\Platform\Core\Application\{CommercialExceptionService,CommercialTermFundingService};
 use Delnavazan\Platform\Core\Infrastructure\Repository\PostIntroRepository;
 use Delnavazan\Platform\Core\Support\Identifier;
 
@@ -117,14 +117,10 @@ final class PostIntroSettlementHook {
         }
     }
 
-    /** A continuation whose case is not continuing or whose hold was released is terminal. */
+    /** A continuation is closed by its terminal decision, never by normal post-handoff release. */
     private static function continuationClosed(PostIntroRepository $repository, object $offer): bool {
         $caseId = (int) ($offer->continuation_case_id ?? 0);
         if ($caseId < 1) return true;
-        $case = $repository->continuationCase($caseId);
-        if (!$case) return true;
-        if ((string) $case->current_decision !== CanonicalContinuationRule::DECISION_CONTINUE) return true;
-        $reservation = $repository->reservationForCase($caseId);
-        return $reservation !== null && (string) $reservation->state === 'released';
+        return \Delnavazan\Platform\Core\Application\PostIntroContinuationClosure::isClosed($repository->continuationCase($caseId));
     }
 }

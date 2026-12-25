@@ -404,7 +404,7 @@ namespace {
         null,
         null,
         static function (int $requestId, string $reason, string $detail, int $obligationId) use (&$closureOperatorRecords): void {
-            $closureOperatorRecords[] = array('request_id' => $requestId, 'reason' => $reason, 'obligation_id' => $obligationId);
+            $closureOperatorRecords[] = array('request_id' => $requestId, 'reason' => $reason, 'detail' => $detail, 'obligation_id' => $obligationId);
         }
     );
     $closureCreated = $closurePayments->ensureObligation(array(
@@ -460,6 +460,9 @@ namespace {
     $assert($paidClosure['state'] === 'paid' && $paidClosure['paid'] === true && $paidClosure['session_closed'] === false,
         'A captured payment is financial history and must never be rewritten by a booking closure.');
     $assert((string) $closureRepository->obligations[9001]->state === 'paid', 'The paid obligation must remain paid.');
+    $assert(end($closureOperatorRecords)['reason'] === 'intro_payment_state_conflict'
+        && str_contains((string) end($closureOperatorRecords)['detail'], 'closure=booking_closed_after_payment'),
+        'Closing a booking with a captured payment must record the operator-visible closure conflict.');
 
     echo "intro-payment-unit: OK\n";
 }

@@ -178,6 +178,7 @@ final class CommercialPaymentService {
         $offerId=(int)$offer->id;
         if($offerId<1||(int)$offer->amount_due_minor!==0)throw new \InvalidArgumentException('commercial_zero_value_offer_required');
         if((string)$offer->state!=='issued')throw new \InvalidArgumentException('commercial_zero_value_offer_not_payable');
+        if($this->continuationClosed($offer))throw new \InvalidArgumentException('payment_after_booking_closure');
         $obligations=$this->repository->obligationsForOffer($offerId,true);
         if(!$obligations)throw new \InvalidArgumentException('commercial_obligation_required');
         $benefitsConsumed=$offer->promotion_id!==null&&$this->repository->redemptionForOffer($offerId)!==null;
@@ -229,6 +230,9 @@ final class CommercialPaymentService {
      * @return array<string,mixed>
      */
     private function settleAcceptedEvidence(object $offer,object $obligation,int $evidenceId,?object $purchase,int $amount,string $currency,string $occurredAt,string $digest,string $payload,int $actor,string $now,string $providerMode,bool $consumeBenefits=true,?int $fee=null,?string $feeState=null):array{
+        // Central defence-in-depth: every settlement entry path (provider ingestion, unmatched
+        // repair, zero-value promotion) must refuse a closed continuation before money truth.
+        if($this->continuationClosed($offer))throw new \InvalidArgumentException('payment_after_booking_closure');
         $feeState=$feeState??($providerMode===PaymentProvenance::LIVE?'pending':'known');
         $studentId=(int)$offer->beneficiary_student_id;
         // Accepted purchase convergence is the ONLY boundary at which the accepted offer's
@@ -340,16 +344,43 @@ final class CommercialPaymentService {
             $obligation=$this->repository->obligation((int)$obligation->id,true);
             if(!$offer||!$obligation)throw new \InvalidArgumentException('commercial_obligation_required');
             CommercialLineageValidator::assertForOffer($offer,true,$this->repository);
-            if(!in_array((string)$offer->state,array('issued','accepted'),true))throw new \InvalidArgumentException('invalid_or_expired_offer');
-            if((string)$offer->state==='issued'&&$offer->expires_at!==null&&$occurredAt>(string)$offer->expires_at)throw new \InvalidArgumentException('late_payment_after_offer_window');
-            if((int)$obligation->amount_minor!==$amount||(string)$obligation->currency!==$currency)throw new \InvalidArgumentException('commercial_evidence_conflict');
-            if($this->payments->settlementForObligation((int)$obligation->id,true))throw new \InvalidArgumentException('conflicting_payment_evidence');
             $factDigest=CommercialIdempotency::providerFact(array(
                 'provider_key'=>$providerKey,'provider_reference_digest'=>$providerDigest,'evidence_kind'=>$kind,
                 'amount_minor'=>$amount,'currency'=>$currency,'obligation_reference_digest'=>$obligationDigest,
                 'provider_occurred_at'=>$occurredAt,'provider_account_digest'=>$accountDigest,
                 'offer_id'=>(int)$offer->id,'obligation_id'=>(int)$obligation->id,
             ));
+            if($this->continuationClosed($offer)){
+                $purchase=$this->repository->purchaseByOffer((int)$offer->id,true);
+                $this->payments->updateEvidenceAttribution((int)$evidence->id,array(
+                    'evidence_fact_digest'=>$factDigest,'obligation_reference_digest'=>$obligationDigest,
+                    'provider_mode'=>$settlementMode,
+                    'processing_state'=>'rejected','reason_code'=>'payment_after_booking_closure','ingested_at'=>$now,
+                    'offer_id'=>(int)$offer->id,'obligation_id'=>(int)$obligation->id,
+                ));
+                $this->exceptions->recordWithinTransaction(array(
+                    'reason_code'=>'payment_after_booking_closure','severity'=>'error',
+                    'summary'=>'A verified payment arrived after its continuation was closed; it is preserved as evidence for finance review and never reactivates the booking',
+                    'student_id'=>(int)$offer->beneficiary_student_id,'offer_id'=>(int)$offer->id,
+                    'obligation_id'=>(int)$obligation->id,'evidence_id'=>(int)$evidence->id,'teacher_id'=>(int)$offer->teacher_id,
+                    'fingerprint_value'=>$providerKey.':'.$providerDigest,
+                ));
+                $this->repository->insertCommand(array(
+                    'uid'=>Identifier::uid(),'command_domain'=>CommercialRule::DOMAIN,'operation'=>'ingest_payment_evidence',
+                    'command_key_digest'=>$digest,'command_payload_digest'=>$payload,'student_id'=>(int)$offer->beneficiary_student_id,
+                    'teacher_id'=>(int)$offer->teacher_id,'offer_id'=>(int)$offer->id,'obligation_id'=>(int)$obligation->id,
+                    'purchase_id'=>$purchase?(int)$purchase->id:null,'result_state'=>'rejected','result_id'=>(int)$evidence->id,
+                    'created_at'=>$now,'created_by'=>$actor,
+                ));
+                $this->repository->commit();
+                $outcome=$this->evidenceOutcome($this->payments->evidence((int)$evidence->id));
+                $outcome['rejected']=true;$outcome['repaired']=false;
+                return $outcome;
+            }
+            if(!in_array((string)$offer->state,array('issued','accepted'),true))throw new \InvalidArgumentException('invalid_or_expired_offer');
+            if((string)$offer->state==='issued'&&$offer->expires_at!==null&&$occurredAt>(string)$offer->expires_at)throw new \InvalidArgumentException('late_payment_after_offer_window');
+            if((int)$obligation->amount_minor!==$amount||(string)$obligation->currency!==$currency)throw new \InvalidArgumentException('commercial_evidence_conflict');
+            if($this->payments->settlementForObligation((int)$obligation->id,true))throw new \InvalidArgumentException('conflicting_payment_evidence');
             $this->payments->updateEvidenceAttribution((int)$evidence->id,array(
                 'evidence_fact_digest'=>$factDigest,'obligation_reference_digest'=>$obligationDigest,
                 'provider_mode'=>$settlementMode,
@@ -689,19 +720,12 @@ final class CommercialPaymentService {
         }
     }
     /**
-     * A continuation offer is closed for payment once its case is not continuing or its hold was
-     * released. A lapsed active hold remains recoverable by an operator re-open, so only the
-     * terminal decision or released state closes the payment path.
+     * A continuation offer is closed for payment once its case is not continuing. A released
+     * reservation alone is the normal post-handoff state of a continuing case and must not close
+     * later instalments or idempotent activation retries.
      */
     private function continuationClosed(object $offer):bool{
-        if((string)($offer->source_kind??'')!=='continuation_case')return false;
-        $caseId=(int)($offer->continuation_case_id??0);
-        if($caseId<1)return true;
-        $case=$this->continuations->caseById($caseId);
-        if(!$case)return true;
-        if((string)$case->current_decision!==CanonicalContinuationRule::DECISION_CONTINUE)return true;
-        $reservation=$this->continuations->reservationForCase($caseId);
-        return $reservation!==null&&(string)$reservation->state==='released';
+        return PostIntroContinuationClosure::forOffer($offer,$this->continuations);
     }
     private function funding():CommercialTermFundingService{return new CommercialTermFundingService($this->repository,$this->payments);}
     private function evidenceOutcome(object $evidence):array{

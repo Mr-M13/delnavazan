@@ -948,6 +948,7 @@ final class AcademyIntroCommandService {
         $lockName = 'dzn_academy_rebook_' . $requestId;
         $locked = $wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s,%d)', $lockName, 5));
         if ((string) $locked !== '1') throw new \RuntimeException('intro_rebook_in_progress');
+        $bookingLockStudentId = 0;
 
         try {
             // A retry of the same replacement replays its committed audit evidence before any new
@@ -1000,6 +1001,11 @@ final class AcademyIntroCommandService {
             )));
             sort($rootTeacherIds, SORT_NUMERIC);
 
+            // Announce the wait before taking the shared booking lock (the cancellation race
+            // observes this marker), then serialize with cancellation before any row lock.
+            do_action('dzn_academy_rebook_root_waiting', $requestId, $studentId);
+            PostIntroBookingLock::acquire($studentId);
+            $bookingLockStudentId = $studentId;
             if ($wpdb->query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED') === false
                 || $wpdb->query('START TRANSACTION') === false) {
                 throw new \RuntimeException('intro_rebook_transaction_start_failed');
@@ -1014,7 +1020,6 @@ final class AcademyIntroCommandService {
                 // cancellation and unpaid-plan closure inside this transaction expire commercial
                 // offers, and commercial commands hold this root before Teacher roots.
                 (new \Delnavazan\Platform\Core\Infrastructure\Repository\CommercialAuthorityRepository())->lockAccountRoot($studentId, $actor);
-                do_action('dzn_academy_rebook_root_waiting', $requestId, $studentId);
                 $roots->ensureAndLockStudentRoot($studentId, $now, $actor);
                 do_action('dzn_academy_rebook_teacher_lock_waiting', $requestId, implode(',', $rootTeacherIds));
                 foreach ($rootTeacherIds as $rootTeacherId) $roots->ensureAndLockTeacherRoot($rootTeacherId, $now, $actor);
@@ -1211,6 +1216,7 @@ final class AcademyIntroCommandService {
                     . 'the new introduction follows the normal confirmation and notice path.' . $projectionNote,
             );
         } finally {
+            if ($bookingLockStudentId > 0) PostIntroBookingLock::release($bookingLockStudentId);
             $wpdb->query($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lockName));
         }
     }

@@ -999,6 +999,23 @@ final class PostIntroRepository {
         if ($changed !== 1) throw new \InvalidArgumentException('Notification is not retryable');
     }
 
+    /**
+     * Stop one queued/retryable post-intro invitation from being delivered after booking closure.
+     * The row remains as history; only an unsent attempt is closed.
+     */
+    public function cancelQueuedInvitation(int $bookingRequestId, string $reason, string $now): int {
+        global $wpdb;
+        $changed = $wpdb->query($wpdb->prepare(
+            "UPDATE {$this->p}booking_request_student_notifications n
+             INNER JOIN {$this->p}booking_request_confirmations c ON c.delivery_id=n.delivery_id
+             SET n.state='failed',n.last_error_code=%s,n.next_attempt_at=NULL,n.updated_at=%s
+             WHERE c.booking_request_id=%d AND n.notification_kind='post_intro_invitation' AND n.state IN ('queued','retryable')",
+            $reason, $now, $bookingRequestId
+        ));
+        if ($changed === false) throw new \RuntimeException('post_intro_preparation_persistence_failed');
+        return (int) $changed;
+    }
+
     public function insertNotificationIfMissing(int $deliveryId, int $confirmationId, string $kind, string $now): void {
         global $wpdb;
         $table = $this->p . 'booking_request_student_notifications';

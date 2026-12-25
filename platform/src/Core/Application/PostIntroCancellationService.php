@@ -116,7 +116,7 @@ final class PostIntroCancellationService {
             && $preparationState === 'exception'
             && (string) ($preparation->exception_code ?? '') === 'intro_student_no_show';
         if ($preparation && !$preserveNoShowException
-            && in_array($preparationState, array('prepared', 'checkout_pending', 'expired', 'exception'), true)) {
+            && in_array($preparationState, array('preparing', 'prepared', 'checkout_pending', 'expired', 'exception'), true)) {
             $updated = $this->postIntro->updatePreparation((int) $preparation->id, array(
                 'state' => 'expired',
                 'exception_code' => $reason,
@@ -127,8 +127,17 @@ final class PostIntroCancellationService {
                 'offer_uid' => null,
                 'updated_at' => $now,
             ));
-            if (!$updated) throw new \RuntimeException('post_intro_preparation_persistence_failed');
+            if (!$updated) throw new \RuntimeException('post_intro_preparation_update_failed');
+            $verified = $this->postIntro->preparation((int) $preparation->id);
+            if (!$verified || (string) $verified->state !== 'expired'
+                || (string) ($verified->exception_code ?? '') !== $reason
+                || (int) ($verified->offer_id ?? 0) !== 0) {
+                throw new \RuntimeException('post_intro_preparation_update_failed');
+            }
             $preparationClosed = true;
+        }
+        if ($bookingRequestId > 0) {
+            $this->postIntro->cancelQueuedInvitation($bookingRequestId, $reason, $now);
         }
 
         // Money already accepted before the closure is not silently discarded or expired. Record
@@ -137,7 +146,7 @@ final class PostIntroCancellationService {
             && $preparationState !== 'activated') {
             $offerId = $acceptedOffers !== array() ? (int) $acceptedOffers[0] : (int) end($expiredOffers);
             $purchaseId = $purchases !== array() ? (int) $purchases[0] : null;
-            PostIntroSystemActor::run(function (int $actorId) use ($case, $reason, $actorType, $offerId, $purchaseId, $bookingRequestId): int {
+            $recordException = function () use ($case, $reason, $actorType, $offerId, $purchaseId, $bookingRequestId): int {
                 return $this->exceptions->recordWithinTransaction(array(
                     'reason_code' => 'booking_closed_after_payment',
                     'severity' => 'error',
@@ -149,7 +158,12 @@ final class PostIntroCancellationService {
                     'purchase_id' => $purchaseId,
                     'fingerprint_value' => 'continuation_case:' . (int) $case->id . ':' . $reason . ':' . $bookingRequestId,
                 ));
-            });
+            };
+            if ((int) get_current_user_id() > 0) {
+                $recordException();
+            } else {
+                PostIntroSystemActor::run(fn(int $actorId): int => $recordException());
+            }
         }
 
         return array(

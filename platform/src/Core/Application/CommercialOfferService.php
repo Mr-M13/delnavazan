@@ -403,6 +403,9 @@ final class CommercialOfferService {
             if((string)$offer->source_kind==='direct_term'){
                 throw new \InvalidArgumentException('promotion_unavailable_for_direct_term');
             }
+            if(PostIntroContinuationClosure::forOffer($offer,$this->continuations)){
+                throw new \InvalidArgumentException('post_intro_promotion_offer_closed');
+            }
             $promotion=$this->repository->promotion((int)$promotionHint->id,true);
             if(!$promotion)throw new \InvalidArgumentException('promotion_not_found');
 
@@ -543,6 +546,17 @@ final class CommercialOfferService {
             return $this->promotionResult($newOffer,false);
         }catch(\Throwable$e){
             $this->repository->rollback();
+            if(trim($e->getMessage())==='payment_after_booking_closure'){
+                try{
+                    (new CommercialExceptionService())->recordAfterFailure(array(
+                        'reason_code'=>'payment_after_booking_closure','severity'=>'error',
+                        'summary'=>'A zero-value promotion settlement was refused because its continuation was closed',
+                        'safe_detail'=>'obligation_id='.(int)$obligationId.';student_id='.(int)$studentId,
+                        'student_id'=>(int)$studentId,'offer_id'=>(int)($obligationHint->offer_id??0)?:null,
+                        'fingerprint_value'=>'zero_promotion:'.$obligationId,
+                    ));
+                }catch(\Throwable){}
+            }
             if($payload!==''&&$this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest))){
                 return $this->replayPromotion($winner,$payload);
             }

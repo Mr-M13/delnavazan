@@ -23,12 +23,13 @@ $authority = $read('src/Core/Infrastructure/Repository/PrincipalInvitationReposi
 // The backfill must not force a schema bump; the additive schema stays published.
 $assert(str_contains($plugin, "DZN_PLATFORM_SCHEMA_VERSION', '66'"), 'The current additive schema must remain published');
 
-// 093 is registered in BOTH the fast path (completed-migrations gate) and the
-// slow path (install block + completion marker), exactly once each.
-$assert(substr_count($migration, "'093_teacher_principal_role_backfill'") === 3, '093 must be registered in the fast path and the slow path exactly once each');
+// 093 is registered in the fast path (completed-migrations gate), the slow path
+// (install block + completion marker) and the current-schema required ledger.
+$assert(substr_count($migration, "'093_teacher_principal_role_backfill'") === 4, '093 must be registered in the fast path, slow path and required ledger exactly once each');
 $assert(str_contains($migration, "in_array( '093_teacher_principal_role_backfill', \$completed, true )"), '093 must gate the maybe_upgrade fast path');
 $assert(str_contains($migration, "if(!in_array('093_teacher_principal_role_backfill',\$done,true))"), '093 must have a slow-path install block');
 $assert(str_contains($migration, "\$done[]='093_teacher_principal_role_backfill'"), '093 must be marked complete in the slow path');
+$assert(str_contains($migration, "\$required[] = '093_teacher_principal_role_backfill';"), '093 must be required by current-schema verification');
 
 // The backfill install and its fail-closed verification both exist.
 $contains($migration, array('install_teacher_principal_role_backfill', 'verify_teacher_principal_role_backfill'), '093 install and verify methods must exist');

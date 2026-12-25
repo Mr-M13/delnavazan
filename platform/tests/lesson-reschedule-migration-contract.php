@@ -15,7 +15,7 @@ $assert(substr_count($migration, '054_lesson_reschedule_authority') >= 3, 'Migra
 $register = strpos($migration, "if(!in_array('054_lesson_reschedule_authority',\$done,true))");
 $install = strpos($migration, 'self::install_lesson_reschedule_authority()');
 $verify = strpos($migration, 'self::verify_lesson_reschedule_authority_schema()');
-$advance = strpos($migration, 'update_option(self::OPTION,DZN_PLATFORM_SCHEMA_VERSION,false)');
+$advance = strpos($migration, 'update_option( self::OPTION, DZN_PLATFORM_SCHEMA_VERSION, false );');
 $assert($register !== false && $install !== false && $verify !== false && $advance !== false, 'Migration registration/install/verify/advance is incomplete');
 $assert($register < $install && $install < $verify && $verify < $advance, 'Migration must install and verify before advancing the schema option');
 

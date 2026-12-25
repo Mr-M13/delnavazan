@@ -14,8 +14,30 @@ import stat
 import sys
 import time
 
-ROOT = os.environ.get("DZN_ARCHIVE_ROOT", "/mnt/mbox/DelnavazanRecordings/archive")
+ROOT = os.environ.get("DZN_ARCHIVE_ROOT", "/mnt/mbox/DelnavazanRecordings")
 MARKER = os.environ.get("DZN_ARCHIVE_MARKER", "/mnt/mbox/.delnavazan-mount")
+RSYNC = os.environ.get("DZN_ARCHIVE_RSYNC_BINARY", "/usr/bin/rsync")
+LOG = os.environ.get("DZN_ARCHIVE_LOG", "")
+OPERATIONS = frozenset({"identity", "mkdir", "probe", "commit", "verify", "delete_v2"})
+AUDIT_KINDS = OPERATIONS | {"rsync", "refused", "invalid"}
+
+
+def audit(kind: str) -> None:
+    """Append a mode-0600 operation label only; never log commands, payloads or paths."""
+    if not LOG or kind not in AUDIT_KINDS:
+        return
+    try:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        fd = os.open(LOG, flags, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            os.write(fd, f"{int(time.time())} {kind}\n".encode("utf-8"))
+        finally:
+            os.close(fd)
+    except Exception:
+        pass
 
 
 def safe(relative: str) -> str:
@@ -83,6 +105,7 @@ def perform(payload: dict) -> dict:
     if op == "identity":
         return identity()
     if op == "mkdir":
+        identity()
         path = safe(payload["path"])
         os.makedirs(path, mode=0o750, exist_ok=True)
         os.chmod(path, 0o750)
@@ -170,32 +193,51 @@ def perform(payload: dict) -> dict:
 
 def main() -> int:
     command = os.environ.get("SSH_ORIGINAL_COMMAND", "")
-    try:
-        with open("/tmp/dzn-archive-shell.log", "a", encoding="utf-8") as log:
-            log.write("CMD=" + command + "\n")
-    except Exception:
-        pass
     if command.startswith("rsync "):
         try:
             args = shlex.split(command)
         except ValueError:
+            audit("refused")
             print("archive rsync command invalid", file=sys.stderr)
             return 2
         if not args or args[0] != "rsync" or "--server" not in args or "--sender" in args:
+            audit("refused")
             print("archive rsync mode refused", file=sys.stderr)
             return 2
         for argument in args[1:]:
             if argument.startswith("/") or ".." in argument or "\x00" in argument:
+                audit("refused")
                 print("archive rsync path refused", file=sys.stderr)
                 return 2
+        if (not os.path.isabs(RSYNC) or not os.path.isfile(RSYNC)
+                or not os.access(RSYNC, os.X_OK)):
+            audit("refused")
+            print("archive rsync unavailable", file=sys.stderr)
+            return 2
+        try:
+            identity()
+        except ValueError as error:
+            audit("refused")
+            print(str(error), file=sys.stderr)
+            return 2
+        audit("rsync")
         os.chdir(ROOT)
-        os.execv("/usr/bin/rsync", args)
+        try:
+            os.execv(RSYNC, args)
+        except OSError:
+            print("archive rsync unavailable", file=sys.stderr)
+            return 2
     if not command.startswith("dzn-archive-op "):
+        audit("refused")
         print("archive operation refused", file=sys.stderr)
         return 2
     try:
         encoded = command.split(" ", 1)[1].strip()
         payload = json.loads(base64.urlsafe_b64decode(encoded + '=' * (-len(encoded) % 4)).decode("utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("archive_operation_invalid")
+        op = payload.get("op")
+        audit(op if isinstance(op, str) and op in OPERATIONS else "invalid")
         result = perform(payload)
         print(json.dumps(result, separators=(",", ":")))
         return 0

@@ -18,6 +18,8 @@ Four boundaries:
   <lesson_uid>/<recording_uid>/<content_version>/<sha256>.mp4
   ...manifest.json                      immutable metadata manifest (written by archive tooling)
 /mnt/mbox/.delnavazan-mount            0600  mount identity marker
+/usr/local/lib/delnavazan/pi-archive-shell.py 0755  root-owned forced-command helper
+/home/delnavazan-archive/.dzn-archive-shell.log 0600  operation labels only (no commands/payloads)
 /etc/delnavazan/*.env                  0600  secrets, never web-readable
 ```
 
@@ -29,8 +31,17 @@ parent-directory fsync. New jobs are refused below the configured absolute/perce
 ```bash
 # 1. Install PostgreSQL (production requirement) or explicitly justify SQLite WAL.
 # 2. Create the restricted archive account and verify the Pi mount.
+#    Provide the archive public key at /home/delnavazan-archive/.ssh/authorized_keys.pub
+#    or via DZN_ARCHIVE_SSH_PUBLIC_KEY. The script installs pi-archive-shell.py, writes the
+#    forced-command authorized_keys entry (removing any retired rrsync line), and creates the
+#    mode-0600 redacted operation log.
 sudo services/infra/mbox-provision.sh
 sudo services/infra/verify-mbox-mount.sh
+# Validate an existing authorized_keys without changing host state:
+sudo services/infra/mbox-provision.sh --validate-authorized-keys /home/delnavazan-archive/.ssh/authorized_keys
+# Root-run directory/log/pubkey/authorized_keys/marker operations use the no-follow helper
+# pi-archive-provision.py; symlinks, dangling symlinks and non-regular targets fail closed before
+# any read or metadata change. The redacted operation log is append-only and operator-rotatable.
 
 # 3. Install secrets with mode 0600 and owned by the service account.
 install -m 0600 services/infra/recorder.env.example /etc/delnavazan/recorder.env
@@ -56,7 +67,8 @@ Pi root filesystem and never restore a deleted VPS copy.
 
 1. Verified `ready` asset.
 2. Mount identity + Tailscale connectivity.
-3. rsync over restricted SSH to a recording-specific `.part` file.
+3. rsync over restricted SSH through the installed `pi-archive-shell.py` forced command to a
+   recording-specific `.part` file.
 4. Resume safely with `--append-verify`.
 5. Destination size + SHA-256.
 6. `sync` file and parent directory.

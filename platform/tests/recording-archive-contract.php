@@ -156,6 +156,24 @@ $need(str_contains($recorderRepository, "operation_phase='' AND EXISTS") && str_
 
 $piHelper = $read('../services/infra/pi-archive-shell.py');
 $need(str_contains($piHelper, 'identity()') && str_contains($piHelper, 'archive_file_missing'), 'Pi archive probe/verify/delete operations must verify the mount marker and identity');
+$provision = $read('../services/infra/mbox-provision.sh');
+$need(str_contains($provision, 'pi-archive-shell.py') && str_contains($provision, 'install -m 0755 -o root -g root'), 'Pi provisioning must install the repository helper as root-owned executable');
+$need(str_contains($provision, 'pi_archive_forced_command') && str_contains($provision, 'DZN_ARCHIVE_ROOT=%s DZN_ARCHIVE_MARKER=%s DZN_ARCHIVE_RSYNC_BINARY=%s DZN_ARCHIVE_LOG=%s'), 'Pi provisioning must generate a forced command binding root, marker, rsync binary and private log');
+$need(str_contains($provision, 'pi-archive-provision.py') && str_contains($provision, 'pi_archive_run_helper ensure-dir') && str_contains($provision, 'pi_archive_run_helper ensure-log'), 'Pi provisioning must use no-follow helper primitives for directories and logs');
+$need(!str_contains($provision, 'command="/usr/bin/rrsync'), 'Pi provisioning must not install the retired rrsync forced command');
+$need(str_contains($provision, '--render-forced-command') && str_contains($provision, '--validate-authorized-keys'), 'Pi provisioning must offer forced-command rendering and authorized_keys validation modes');
+$need(str_contains($provision, 'DZN_ARCHIVE_SSH_PUBLIC_KEY') && str_contains($provision, 'pi_archive_run_helper validate-authorized-keys'), 'Pi provisioning must install and validate the managed authorized_keys entry');
+$need(!str_contains($provision, 'chown "$account:$account" "$log_path"') && !str_contains($provision, 'mkdir -p "$(dirname "$key_file")"') && !str_contains($provision, 'head -n 1 "${key_file}.pub"'), 'Pi provisioning must not apply root metadata or read account-writable paths through symlink-following shell operations');
+$need(str_contains($provision, 'DZN_ARCHIVE_ROOT:-/mnt/mbox/DelnavazanRecordings'), 'Pi provisioning default root must align with the recorder and helper');
+$provisionHelper = $read('../services/infra/pi-archive-provision.py');
+$need(str_contains($provisionHelper, 'O_NOFOLLOW') && str_contains($provisionHelper, 'dir_fd=') && str_contains($provisionHelper, 'os.fchown') && str_contains($provisionHelper, 'os.fchmod') && str_contains($provisionHelper, 'os.replace'), 'Pi provisioning filesystem helper must use no-follow descriptor-relative operations and atomic replacement');
+$need(str_contains($provisionHelper, 'refusing symlinked or non-directory path component') && str_contains($provisionHelper, 'refusing symlink or non-regular authorized_keys') && str_contains($provisionHelper, 'refusing symlink or non-regular log path'), 'Pi provisioning helper must fail closed on symlink/non-regular paths');
+$need(str_contains($piHelper, 'os.environ.get("DZN_ARCHIVE_ROOT", "/mnt/mbox/DelnavazanRecordings")') && str_contains($piHelper, 'os.environ.get("DZN_ARCHIVE_MARKER", "/mnt/mbox/.delnavazan-mount")'), 'Pi helper default root and marker must align with provisioning and recorder defaults');
+$need(!str_contains($piHelper, '/tmp/dzn-archive-shell.log') && !str_contains($piHelper, 'CMD='), 'Pi helper must not write raw SSH commands to /tmp');
+$need(str_contains($piHelper, 'def audit') && str_contains($piHelper, 'os.fchmod(fd, 0o600)') && str_contains($piHelper, 'AUDIT_KINDS'), 'Pi helper log must be mode-0600 redacted operation labels');
+$need(str_contains($piHelper, 'DZN_ARCHIVE_RSYNC_BINARY') && str_contains($piHelper, 'os.chdir(ROOT)') && str_contains($piHelper, 'identity()'), 'Pi helper rsync/mkdir paths must be mounted-root verified and explicit');
+$provisionTests = $read('../services/tests/pi-archive-provisioning.php');
+$need(str_contains($read('../services/tests/run-all.sh'), 'pi-archive-provisioning.php') && str_contains($provisionTests, 'linked-log') && str_contains($provisionTests, 'dangling-log') && str_contains($provisionTests, 'linked-keys') && str_contains($provisionTests, 'sentinel-pub') && str_contains($provisionTests, 'wrong-mode') && str_contains($provisionTests, 'duplicate') && str_contains($provisionTests, 'missing'), 'Pi provisioning fixture must cover symlink/dangling log, symlinked key/pub, wrong-mode, duplicate/missing managed-line rejection and fixture execution');
 
 if ($fail) {
     echo "Recording archive contract failed:\n- " . implode("\n- ", $fail) . "\n";

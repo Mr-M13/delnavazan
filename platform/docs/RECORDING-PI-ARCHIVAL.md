@@ -116,7 +116,10 @@ a free-byte/percentage gate.
   `services/infra/tailscale-acl.example.hujson`. The current staging path uses a Pi-initiated
   reverse SSH tunnel to OVH loopback with restricted forced commands and read-only SSHFS; Tailscale
   remains the preferred production transport once an OVH auth key is available.
-- Restricted `delnavazan-archive` account and `/mnt/mbox/DelnavazanRecordings`; mount identity is
+- Restricted `delnavazan-archive` account, root-owned `pi-archive-shell.py` forced command and
+  `/mnt/mbox/DelnavazanRecordings`; provisioning writes/validates the forced-command
+  `authorized_keys` entry and a mode-0600 redacted operation log (no raw command/payload logging).
+  Mount identity is
   verified before every write. No root-filesystem fallback.
 - Restricted rsync over SSH to a recording-specific temporary filename, `--append-verify` resume,
   remote size/SHA-256 verification, file and directory sync, atomic rename.

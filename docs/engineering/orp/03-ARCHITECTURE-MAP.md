@@ -1,19 +1,19 @@
 # DZN-ORP-001 — Architecture Map
 
-**Phase:** 1 IN PROGRESS from 2026-12-17 — Complete architecture and system inventory (initial
-baseline understanding recorded; full verified map/dependency ownership pending)
+**Phase:** 1 source scope complete under approved A-14 (2026-12-25) — complete architecture and
+system inventory evidence reconciled; runtime/external/host verification remains open/deferred
 **Baseline:** original `origin/main` `a5f36308`; live baseline diagnostics from main `b5bd4484`,
 2026-12-17
 
-This map records the architecture that repository documentation and code structure support today.
-It is explicitly **not yet a fully verified dependency map**: Phase 1 must replace
-"documented/partial" edges with evidence from call graphs, registrations and runtime config. Where a
-conceptual claim has not been re-verified under ORP it is labelled `PARTIAL`.
+This map records the architecture and dependency/ownership evidence reconciled for Phase 1 source
+scope under approved A-14. Edges explicitly labelled `PARTIAL`/`UNVERIFIED` and runtime/provider/
+host parity remain for later verification phases as recorded in `WP-M1`/`WP-M2`; they are not
+claimed verified here.
 
 Related authoritative documents (not duplicated here):
 - [`17-PHASE1-COVERAGE-REGISTER.md`](17-PHASE1-COVERAGE-REGISTER.md) — authoritative Phase 1 coverage assessment, work packages, parallel coordinator/worker model, checkpoints and forecast.
 - [`docs/engineering/orp/work-packages/`](work-packages/) — consolidated Phase 1 package evidence and checkpoint records (WP-A1, WP-B1, WP-C1, WP-D1 and subsequent packages), with proposed findings/shared-doc deltas for coordinator triage.
-- [`02a-ENTRY-POINT-REGISTER.md`](02a-ENTRY-POINT-REGISTER.md) — Phase 1 working extraction of REST/admin-post/WP-CLI/webhook/worker entry points (in progress).
+- [`02a-ENTRY-POINT-REGISTER.md`](02a-ENTRY-POINT-REGISTER.md) — Phase 1 source-scope entry-point register (REST/admin-post/WP-CLI/webhook/worker) reconciled under A-14; runtime/external verification remains open.
 - [`03a-OWNERSHIP-AND-LEGACY-EVIDENCE.md`](03a-OWNERSHIP-AND-LEGACY-EVIDENCE.md) — Phase 1 working source-verified ownership classes and legacy/duplicate usage evidence (in progress).
 - [`03b-DEPENDENCY-EVIDENCE-DIRECT-TERM.md`](03b-DEPENDENCY-EVIDENCE-DIRECT-TERM.md) — Phase 1 working source-verified dependency evidence for the direct-Term payment settlement → activation job → leased worker → capacity/funding/recurring chain (in progress).
 - [`03c-DEPENDENCY-EVIDENCE-NOTIFICATION-CUTOVER.md`](03c-DEPENDENCY-EVIDENCE-NOTIFICATION-CUTOVER.md) — Phase 1 working source-verified dependency evidence for notification rule-engine cutover/outbox/publisher/guard paths and findings ORP-NOT-001/002.

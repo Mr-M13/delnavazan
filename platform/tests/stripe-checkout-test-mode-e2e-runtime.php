@@ -712,6 +712,8 @@ $foreignAccount = (new PaymentProviderAccountService())->register(array(
     'evidence_channel' => 'staff_record', 'evidence_reference' => 'fin002-foreign-account-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
 ), dzn_checkout_e2e_key('fin002-foreign-account'));
 $foreignAccountId = (int) $foreignAccount['provider_account_id'];
+$foreignSuspended = (new PaymentProviderAccountService())->suspend($foreignAccountId, dzn_checkout_e2e_evidence('fin002-foreign-account-suspend'), dzn_checkout_e2e_key('fin002-foreign-account-suspend'));
+dzn_checkout_e2e_assert((string)($foreignSuspended['state'] ?? '') === 'suspended', 'The foreign-account fixture must be suspended and never remain a second active Stripe test account');
 $intentF = 'pi_' . bin2hex(random_bytes(12));
 $chargeF = 'ch_' . bin2hex(random_bytes(12));
 wp_set_current_user(1);

@@ -237,8 +237,10 @@ Corrections applied before the next exact-head review:
    canonical `USD`; new signed-webhook assertions cover foreign-account exclusion, delayed mapping
    after settlement, maintenance recovery, over-exposure manual-refund refusal, legacy chargeback
    rows, out-of-order reversal timestamps and unresolvable/incomplete financial events preserved as
-   non-prunable observed decisions plus visible exceptions; `intro-payment-unit.php` covers deferred
-   intro refunds and chargeback cap.
+   non-prunable observed decisions plus visible exceptions; each E2E scenario uses a distinct
+   synthetic source/course product and the reconciliation concurrency fixture takes fresh sources
+   after the manual-refund concurrency fixture; `intro-payment-unit.php` covers deferred intro
+   refunds and chargeback cap.
 
 All findings remain OPEN/unwaived pending exact-head CI, independent review, merge/deploy and formal
 verification.

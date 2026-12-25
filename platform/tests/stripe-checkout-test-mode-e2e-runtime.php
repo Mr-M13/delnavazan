@@ -420,14 +420,19 @@ wp_set_current_user(1);
 $latestDecisionForEvent = static function (int $eventId) use ($wpdb, $p): ?object {
     return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d AND reason_code<>'conflicting_provider_event' ORDER BY decision_sequence DESC,id DESC LIMIT 1", $eventId));
 };
-$scenarioSequence = 1;
-$newFinancialOffer = static function (string $label) use (&$scenarioSequence, $fixture, $productId): array {
+$scenarioSequence = 0;
+$scenarioSourceOffset = 1;
+$newFinancialOffer = static function (string $label) use (&$scenarioSequence, &$scenarioSourceOffset, $fixture): array {
     $scenarioSequence++;
-    $source = $fixture['sources'][1] ?? $fixture['sources'][0];
+    $sources = array_values($fixture['sources']);
+    $sourceIndex = $scenarioSourceOffset % max(1, count($sources));
+    $scenarioSourceOffset++;
+    $source = $sources[$sourceIndex] ?? $sources[0];
     $scenario = dzn_r1_fix_scenario($source, 'fin002-' . $label, $scenarioSequence + 1);
     dzn_r1_fix_activate_enrolment((int) $scenario['enrolment_id'], 'fin002-' . $label);
     dzn_r1_fix_pattern($scenario, 'fin002-' . $label);
-    $offer = dzn_r1_fix_offer($scenario, $productId, 'full', 'fin002-' . $label);
+    $scenarioProductId = dzn_r1_fix_product((int) $scenario['course_id'], 'AU', 25000, 'fin002-' . $label);
+    $offer = dzn_r1_fix_offer($scenario, $scenarioProductId, 'full', 'fin002-' . $label);
     return array('scenario' => $scenario, 'offer' => $offer, 'obligation' => dzn_r1_fix_obligation($offer, 1));
 };
 $linkObject = static function (int $obligationId, string $kind, string $reference, string $label) use ($accountId): void {

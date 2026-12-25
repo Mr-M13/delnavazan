@@ -86,7 +86,9 @@ final class MeetMigrationCommand {
             if(in_array($error->getMessage(),array('attendance_settlement_system_actor_unconfigured','attendance_settlement_system_actor_invalid','Unauthorized'),true))\WP_CLI::error($error->getMessage());
             throw $error;
         }
-        \WP_CLI::success('Settlement recovery examined '.(int)$result['examined'].' · settled '.(int)$result['settled'].' · skipped '.(int)$result['skipped'].' · failed '.(int)$result['failed'].'.');
+        $summary='Settlement recovery examined '.(int)$result['examined'].' · settled '.(int)$result['settled'].' · skipped '.(int)$result['skipped'].' · failed '.(int)$result['failed'].'.';
+        if((int)$result['failed']>0)\WP_CLI::error($summary);
+        \WP_CLI::success($summary);
     }
 
     /**

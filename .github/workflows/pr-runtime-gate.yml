@@ -1108,6 +1108,23 @@ jobs:
           DZN_COMPOSE_PROJECT: dzn-academy-dashboard-phase6-runtime
           DZN_WP_PORT: 18104
         run: platform/runtime/bin/destroy.sh YES || true
+      # The ORP-CLS-001 Meet attendance settlement regression rides the same required runtime
+      # check. It provisions a fresh disposable stack and proves provider ingestion -> narrow
+      # settlement actor handoff, same-actor pending replay, authorized recovery and actor tamper checks.
+      - name: Run disposable Meet attendance settlement regression
+        if: needs.risk-classification.outputs.rca == '3'
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-meet-attendance-settlement-runtime
+          DZN_COMPOSE_PROJECT: dzn-meet-attendance-settlement-runtime
+          DZN_WP_PORT: 18105
+        run: platform/runtime/bin/run-meet-attendance-settlement-runtime.sh
+      - name: Dispose Meet attendance settlement runtime
+        if: always() && needs.risk-classification.outputs.rca == '3'
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-meet-attendance-settlement-runtime
+          DZN_COMPOSE_PROJECT: dzn-meet-attendance-settlement-runtime
+          DZN_WP_PORT: 18105
+        run: platform/runtime/bin/destroy.sh YES || true
       - name: Dispose runtime
         if: always() && needs.risk-classification.outputs.rca == '3'
         env:

@@ -147,7 +147,13 @@ final class CanonicalAttendanceIntakeService {
             return array('case_id'=>(int)$case->id,'evidence_id'=>$evidenceId,'assessment'=>$assessment,'settlement'=>$settlement,'created'=>$created,'settlement_pending'=>$settlement===null&&(string)($assessment['state']??'')==='settlement_pending');
         }catch(\Throwable$e){
             $this->repository->rollback();
-            if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replayIngestCommand($winner,$lessonId,$scheduleVersionId,$intent);
+            if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest))){
+                $replay=$this->replayIngestCommand($winner,$lessonId,$scheduleVersionId,$intent);
+                $replayCaseId=(int)($replay['case_id']??0);
+                $freshCase=$replayCaseId>0?$this->repository->caseById($replayCaseId):null;
+                $replay['settlement_pending']=$freshCase!==null&&(string)$freshCase->state==='settlement_pending';
+                return $replay;
+            }
             throw $e;
         }
     }

@@ -42,6 +42,23 @@ $settlementUser=get_user_by('id',$settlementActorId);
 dzn_mas_assert($settlementUser instanceof WP_User&&in_array(CanonicalAttendanceSettlementSystemActor::ROLE,(array)$settlementUser->roles,true),'the settlement actor must hold the dedicated role');
 dzn_mas_assert(get_user_meta($settlementActorId,CanonicalAttendanceSettlementSystemActor::USER_MARKER,true)==='1','the settlement actor must carry the plugin marker');
 dzn_mas_assert(CanonicalAttendanceSettlementSystemActor::provision()===$settlementActorId,'settlement actor provisioning must be idempotent');
+$refreshSettlementUser=static function() use($settlementActorId):void{if(function_exists('clean_user_cache'))clean_user_cache($settlementActorId);};
+update_user_meta($settlementActorId,CanonicalAttendanceSettlementSystemActor::USER_MARKER,'0');$refreshSettlementUser();
+dzn_mas_assert(!CanonicalAttendanceSettlementSystemActor::isConfigured(),'missing settlement actor marker must fail closed');
+dzn_mas_rejected(fn()=>CanonicalAttendanceSettlementSystemActor::run(fn()=>true),'attendance_settlement_system_actor_invalid','settlement run without the marker');
+dzn_mas_assert(CanonicalAttendanceSettlementSystemActor::provision()===$settlementActorId&&CanonicalAttendanceSettlementSystemActor::isConfigured(),'provisioning must repair a missing marker');
+$tamperedUser=get_user_by('id',$settlementActorId);$tamperedUser->add_cap('edit_posts');$refreshSettlementUser();
+dzn_mas_assert(!CanonicalAttendanceSettlementSystemActor::isConfigured(),'an extra direct settlement grant must fail closed');
+dzn_mas_rejected(fn()=>CanonicalAttendanceSettlementSystemActor::run(fn()=>true),'attendance_settlement_system_actor_invalid','settlement run with an extra direct grant');
+dzn_mas_assert(CanonicalAttendanceSettlementSystemActor::provision()===$settlementActorId&&CanonicalAttendanceSettlementSystemActor::isConfigured(),'provisioning must remove an extra direct grant');
+$tamperedUser=get_user_by('id',$settlementActorId);$tamperedUser->add_role('subscriber');$refreshSettlementUser();
+dzn_mas_assert(!CanonicalAttendanceSettlementSystemActor::isConfigured(),'an extra settlement actor role must fail closed');
+dzn_mas_rejected(fn()=>CanonicalAttendanceSettlementSystemActor::run(fn()=>true),'attendance_settlement_system_actor_invalid','settlement run with an extra role');
+dzn_mas_assert(CanonicalAttendanceSettlementSystemActor::provision()===$settlementActorId&&CanonicalAttendanceSettlementSystemActor::isConfigured(),'provisioning must restore the single dedicated role');
+$tamperedRole=get_role(CanonicalAttendanceSettlementSystemActor::ROLE);$tamperedRole->add_cap('edit_posts');$refreshSettlementUser();
+dzn_mas_assert(!CanonicalAttendanceSettlementSystemActor::isConfigured(),'a widened settlement role must fail closed');
+dzn_mas_rejected(fn()=>CanonicalAttendanceSettlementSystemActor::run(fn()=>true),'attendance_settlement_system_actor_invalid','settlement run with a widened role');
+dzn_mas_assert(CanonicalAttendanceSettlementSystemActor::provision()===$settlementActorId&&CanonicalAttendanceSettlementSystemActor::isConfigured()&&!get_role(CanonicalAttendanceSettlementSystemActor::ROLE)->has_cap('edit_posts'),'provisioning must repair a widened role');
 
 $allocate=static function() use($wpdb,$p):int{
     $id=(int)$wpdb->get_var("SELECT e.id FROM {$p}enrolments e WHERE e.lifecycle_state='authorised' AND NOT EXISTS(SELECT 1 FROM {$p}terms t WHERE t.enrolment_id=e.id AND t.record_model='canonical_enrolment_term_v1') ORDER BY e.id LIMIT 1");

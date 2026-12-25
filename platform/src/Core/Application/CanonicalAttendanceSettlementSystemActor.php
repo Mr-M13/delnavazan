@@ -85,7 +85,14 @@ final class CanonicalAttendanceSettlementSystemActor {
         if($userId<1)throw new \RuntimeException('attendance_settlement_system_actor_unconfigured');
         $user=get_user_by('id',$userId);
         if(!$user instanceof \WP_User||(int)($user->user_status??0)!==0)throw new \RuntimeException('attendance_settlement_system_actor_invalid');
+        if(get_user_meta($userId,self::USER_MARKER,true)!=='1')throw new \RuntimeException('attendance_settlement_system_actor_invalid');
+        $roles=array_values(array_unique(array_map('strval',(array)($user->roles??array()))));
+        if($roles!==array(self::ROLE))throw new \RuntimeException('attendance_settlement_system_actor_invalid');
+        foreach((array)($user->caps??array()) as$capability=>$granted)if($granted&&(string)$capability!==self::ROLE)throw new \RuntimeException('attendance_settlement_system_actor_invalid');
         foreach(self::CAPABILITIES as$capability)if(!user_can($user,$capability))throw new \RuntimeException('attendance_settlement_system_actor_invalid');
+        // No capability outside the dedicated settlement allowlist may remain on the effective
+        // identity, including widened roles or direct grants. Fail closed before any work runs.
+        foreach((array)($user->allcaps??array()) as$capability=>$granted)if($granted&&!in_array((string)$capability,self::CAPABILITIES,true)&&!in_array((string)$capability,array(self::ROLE),true))throw new \RuntimeException('attendance_settlement_system_actor_invalid');
         // No general administration, provider control plane or attendance adjudication.
         foreach(self::FORBIDDEN_CAPABILITIES as$capability)if(user_can($user,$capability))throw new \RuntimeException('attendance_settlement_system_actor_invalid');
         return $userId;

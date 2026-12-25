@@ -983,7 +983,24 @@ is optional strict parity. Docker is required only for the runtime suites.
   `platform/runtime/bin/run-academy-dashboard-phase6-runtime.sh` to execute the complete Phase 6
   synthetic Academy journey (empty state, create/allocate, outcome/preparation, enrolment start,
   verified settlement/activation, snapshot conversion, idempotent staff attendance, renewal
-  establish/open/guarantee/payment/collect, permission denial and Inspect/redaction). Running
+  establish/open/guarantee/payment/collect, permission denial and Inspect/redaction). The
+  ORP-CLS-001 standard Meet attendance settlement regression is covered by
+  `platform/runtime/bin/run-meet-attendance-settlement-runtime.sh`, which provisions a fresh
+  disposable stack and executes `platform/tests/meet-attendance-settlement-runtime.php` inside the
+  same required `Post-intro runtime lifecycle` check
+  (`DZN_RUNTIME_STATE_DIR=/tmp/dzn-meet-attendance-settlement-runtime`,
+  `DZN_COMPOSE_PROJECT=dzn-meet-attendance-settlement-runtime`, `DZN_WP_PORT=18105`): it proves
+  provider-actor Meet ingestion hands eligible cases to the provisioned narrow
+  `CanonicalAttendanceSettlementSystemActor` for delivered outcome and Lesson completion, same-actor
+  provider replay remains `settlement_pending` without duplicates, the provider actor cannot settle
+  or run recovery, pending cases remain visible in review while excluded from escalation and
+  presumed completion, administrator reassessment and the settlement-actor reconciler converge
+  idempotently, and the settlement actor fails closed on missing marker, wrong role, direct grant
+  or allcaps tampering while `provision()` repairs it. Operator provisioning `wp dzn-meet
+  provision_attendance_actor --user=<administrator_id>` explicitly provisions both the
+  provider-evidence actor and the dedicated settlement actor; `wp dzn-meet settle_pending
+  [--limit=<n>]` converges durable pending cases under the settlement actor, and `wp dzn-meet
+  status` / Settings → Integrations report both actor states and the pending count. Running
   these suites inside the already-required
   `Post-intro runtime lifecycle` check makes it enforceable without changing the `Protect main`
   ruleset. No owner settings action is required, and no administrator bypass is used or needed.

@@ -103,7 +103,11 @@ $settlementCaps=substr($settlementActor,strpos($settlementActor,'CAPABILITIES=ar
 if(str_contains($settlementCaps,'dzn_manage_canonical_attendance_review'))throw new RuntimeException('The settlement actor must remain excluded from attendance adjudication');
 if(!str_contains($repo,'pendingSettlementCases')||!str_contains($repo,'pendingSettlementCount'))throw new RuntimeException('The repository must expose bounded pending settlement recovery reads');
 if(!is_file($root.'/tests/meet-attendance-settlement-runtime.php'))throw new RuntimeException('Missing Meet attendance settlement runtime regression');
-if(!str_contains(file_get_contents($root.'/runtime/bin/run-attendance-runtime.sh'),'meet-attendance-settlement-runtime.php'))throw new RuntimeException('The Meet attendance settlement runtime regression must run in the attendance runtime suite');
+$meetSettlementRunner=$root.'/runtime/bin/run-meet-attendance-settlement-runtime.sh';
+if(!is_file($meetSettlementRunner)||!str_contains(file_get_contents($meetSettlementRunner),'meet-attendance-settlement-runtime.php'))throw new RuntimeException('The Meet attendance settlement runtime regression needs its own disposable runner');
+$runtimeGate=file_get_contents($root.'/../.github/workflows/pr-runtime-gate.yml');
+$postIntroSection=substr($runtimeGate,strpos($runtimeGate,'  post-intro-runtime:'),strpos($runtimeGate,'  direct-term-runtime:')-strpos($runtimeGate,'  post-intro-runtime:'));
+if(!str_contains($postIntroSection,'run-meet-attendance-settlement-runtime.sh'))throw new RuntimeException('The Meet attendance settlement regression must ride the required Post-intro runtime lifecycle job');
 
 // P-7: prospective cutover authority.
 if(!str_contains($intake,'cutover_instant_not_prospective'))throw new RuntimeException('A cutover instant must be prospective at activation');

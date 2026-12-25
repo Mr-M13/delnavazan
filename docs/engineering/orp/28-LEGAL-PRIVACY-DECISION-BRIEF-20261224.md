@@ -63,6 +63,8 @@ Bilingual public copy gives conflicting retention durations (ten vs 25 years); t
 
 ### Available options
 
+**Historical note (superseded 2026-12-25 by approved A-15.2):** the options and recommendation in this Decision 2 section predate the Administrator's A-15.2 direction. A-15.2 approved a **tiered retention policy direction rather than universal 25-year retention** and stated that existing 10-year/25-year wording is not assumed legally appropriate. Refer to [`30-TIERED-RETENTION-POLICY-REQUIREMENTS-20261225.md`](30-TIERED-RETENTION-POLICY-REQUIREMENTS-20261225.md) for the current seven-category requirements; final periods and public policy publication remain subject to legal/privacy review. The options/recommendation below are retained only as historical context.
+
 1. **Adopt one documented retention period across all languages/policies; recommended: commission legal review of 25-year retention for lesson recordings/metadata/backups, with a defined deletion/backup procedure and consent-first wording, unless the owner directs a shorter period.** If legal advice recommends a shorter period (e.g., 10 years), adopt that single period everywhere and adjust archive/retention configuration.
 2. **Adopt ten-year retention** (aligning Persian copy) and update English copy, privacy/recording drafts and retention procedures accordingly.
 3. **Tiered retention** (e.g., shorter raw/working copies, longer archived copies; shorter for withdrawn/declined or ceased relationships subject to legal obligations) with explicit per-category periods.
@@ -70,7 +72,7 @@ Bilingual public copy gives conflicting retention durations (ten vs 25 years); t
 
 ### Recommended option
 
-**Option 1 (single approved period, with legal review; default working assumption 25 years only if legal adviser confirms it and operationally supports backup deletion/legal hold)**. Also update the recording legal policy to the approved consent-first model, including: affirmative consent, withdrawal before/during class, provider limitations for Meet (automated capture disabled until compliant), optional separate research/AI use, authorised guardian access, access/security, retention/deletion and legal-hold/backup limitations. Adopt a single copy/policy source of truth so Persian and English cannot diverge again.
+**Historical pre-A-15.2 recommendation (superseded by approved A-15.2 tiered direction, see `30`):** **Option 1 (single approved period, with legal review; default working assumption 25 years only if legal adviser confirms it and operationally supports backup deletion/legal hold)**. Also update the recording legal policy to the approved consent-first model, including: affirmative consent, withdrawal before/during class, provider limitations for Meet (automated capture disabled until compliant), optional separate research/AI use, authorised guardian access, access/security, retention/deletion and legal-hold/backup limitations. Adopt a single copy/policy source of truth so Persian and English cannot diverge again.
 
 ### Privacy, operational and legal implications
 

@@ -25,14 +25,14 @@
 
 ### 1.3 Conflict and minimum transparent correction
 
-**Conflict:** requiring full remediation or final disposition of every confirmed/potential product finding before Phase 1 PASSED turns Stage A Phase 1 into a Stage B remediation gate, contrary to the original approved Charter §2 and Plan Phases 1/5/6. It also leaves Phase 5’s consolidated-findings Administrator approval gate with no distinct role and makes Phase 6’s P0/P1 remediation gate redundant. **Minimum correction proposed for Administrator approval (not yet applied):**
+**Conflict:** requiring full remediation or final disposition of every confirmed/potential product finding before Phase 1 PASSED turns Stage A Phase 1 into a Stage B remediation gate, contrary to the original approved Charter §2 and Plan Phases 1/5/6. It also leaves Phase 5’s consolidated-findings Administrator approval gate with no distinct role and makes Phase 6’s P0/P1 remediation gate redundant. **Minimum correction — APPROVED 2026-12-25 as A-14 Option 1 and applied in the 2026-12-25 consolidated governance update (`18` §4.2, `WP-M2` §10, `26` §1A, `PROGRAMME-STATUS`):**
 
 1. Phase 1 gate evidence remains the complete verified architecture/inventory/dependency/authority coverage (20/20 source components, 12/12 package deliverables) plus independent reviewer verification of the exact candidate; no missing component/entry point/dependency/authority.
 2. Every finding and observation must be recorded (severity, status, owner, containment, target phase, verification) and remain OPEN unless independently verified closed; no finding is waived or downgraded.
 3. **Immediate containment** for active P0 or unacceptable privacy/security/financial/data-integrity risk must be implemented through an authorised path or explicitly escalated to the Administrator/operator with exact action; this is an ongoing obligation independent of gate phase and is not silently deferred.
 4. **No unresolved material package-review accuracy finding** may remain in the gate submission; documentation/evidence must accurately describe the reviewed source and residual risks.
 5. **General Stage B remediation is not a Phase 1 precondition.** The consolidated Stage A findings baseline remains subject to the Phase 5 Administrator approval gate before general Stage B work; Phase 6 gate requires verified fixes/regression protection for P0/P1; Phase 10 certification requires 0/26 criteria met including DT-01/DT-02. Emergency containment may precede those gates through the authorised incident process.
-6. `18` §4.1, `WP-M2` §1/§6/§8.2, `26` classification legend and `PROGRAMME-STATUS` A-12/A-13 interpretation would be amended in one governance documentation PR if the Administrator approves; until then the recorded gate requirements remain in force, Phase 1 stays IN PROGRESS and formal gate review cannot pass on a non-approval verdict.
+6. `18` §4.1, `WP-M2` §1/§6/§8.2, `26` classification legend and `PROGRAMME-STATUS` A-12/A-13 interpretation are amended by the approved A-14 correction in the 2026-12-25 consolidated governance update (`18` §4.2, `WP-M2` §10, `26` §1A, `PROGRAMME-STATUS` §7); formal independent gate review of the exact candidate remains required and Phase 1 stays IN PROGRESS until valid approval.
 
 **Important limit:** this correction cannot waive, close or downgrade any finding, cannot authorise a production write/deploy outside an approved workflow, and does not pass the gate. A fresh formal independent review of the exact resulting candidate remains required.
 
@@ -91,10 +91,10 @@ No new urgent external/security/financial/data-integrity emergency was identifie
 - **Meta Pixel/legal:** #1317/#1319 deployed; publication/legal review and policy decisions remain open.
 - **Notification/Support View/etc.:** existing containment safeguards remain in force.
 
-### 5.2 Remaining genuine Phase 1 blockers
+### 5.2 Remaining genuine Phase 1 blockers (historical pre-A-14 assessment; superseded by approved A-14 Option 1 and `18` §4.2 / `WP-M2` §10)
 
-- **Under current unamended gate wording:** the 16 items in §2 plus the Meet implementation gap, guardian policy/hardening evidence, legal/policy decisions, additional observations and formal gate approval remain recorded as blockers; Phase 1 stays IN PROGRESS.
-- **Under the original approved charter structure:** no finding among the 16 prevents architecture/inventory completion; genuine remaining gate prerequisites are (1) Administrator approval of the minimum governance correction in §1.3, (2) independent reviewer verification/approval of the exact Phase 1 architecture/inventory candidate, and (3) ongoing immediate containment/legal obligations (not waived). All findings remain OPEN in the findings register and tracked to Stage B/Phase 6/10 regardless.
+- **Historical pre-A-14 unamended wording:** the 16 items in §2 plus the Meet implementation gap, guardian policy/hardening evidence, legal/policy decisions, additional observations and formal gate approval were recorded as blockers; this wording is superseded by the approved A-14 Option 1 criteria.
+- **Under the original approved charter structure and approved A-14 Option 1:** no finding among the 16 prevents architecture/inventory completion; the remaining Phase 1 gate prerequisite is independent reviewer verification/approval of the exact Phase 1 architecture/inventory candidate under the approved A-14 criteria (governance correction approved 2026-12-25), plus ongoing immediate containment/legal obligations (not waived). All findings remain OPEN in the findings register and tracked to Stage B/Phase 6/10 regardless.
 
 ### 5.3 Required Administrator decisions (with recommendations)
 
@@ -109,7 +109,7 @@ No new urgent external/security/financial/data-integrity emergency was identifie
 ### 5.4 Exact next actions and owners
 
 - Execution Lead: PR #1334/#1335/#1339 completed exact-head CI + temporary review/merge/deploy; final read-only diagnostic `51609878090` confirms upcoming configured 0 / 61 disabled and 56 recording_disabled events; keep automated Meet capture disabled until provider capability is verified and complete operator provider-side read-only verification; carry residuals (25 active configured past-window rows outside upcoming window, no backoff on permanent PATCH failures, digest short-circuit does not detect external provider re-enable) into Phase 3/4 verification and GPT-6.2 consolidated review.
-- Coordinator: after Administrator approves governance correction, update `18`/`WP-M2`/`26`/`PROGRAMME-STATUS` in a docs PR, remove stale gate-blocker framing while preserving all OPEN findings/residual risks; submit exact candidate for formal independent gate review; only then mark Phase 1 PASSED and start Phase 2.
+- Coordinator: A-14 approved 2026-12-25; governance correction implemented in the 2026-12-25 consolidated PR #1358 (`18` §4.2, `WP-M2` §10, `26` §1A, `PROGRAMME-STATUS`), preserving all OPEN findings/residual risks; submit exact candidate for formal independent gate review; only after valid `APPROVED` gate verdict mark Phase 1 PASSED and start Phase 2 automatically.
 - Administrator/legal/operator: decisions in §5.3, legal publication, provider/Meta/host read-only evidence, risk acceptances where policy permits; P0/P1 cannot be risk-accepted.
 - Stage B owners: schedule remaining 16 findings, Meet provider-capability path, guardian/live-consent residuals and observations in Phases 3/4/6/7/8/9; no finding closed without verified fix/test/independent review.
 

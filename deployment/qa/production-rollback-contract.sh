@@ -39,6 +39,7 @@ need "$deploy" 'delnavazan-release-$2.tar.gz'
 need "$deploy" 'release-manifest.json'
 need "$deploy" 'local keep=1'
 need "$deploy" 'prune_deploy_backups'
+need "$deploy" 'tar -C "$root/wp-content" -czf "$backup/application-files.tar.gz" plugins/delnavazan-platform themes/delnavazan-theme'
 # Existing safety invariants remain: atomic moves, maintenance, rollback trap,
 # preflight DB export, and identity verification before commit.
 for text in 'backup/database.sql' 'Migrator::maybe_upgrade()' 'deployment_committed=1' 'main-${2:0:12}' 'trap on_exit EXIT' 'restore_files'; do
@@ -56,6 +57,11 @@ need "$rollback" 'maintenance-mode activate'
 need "$rollback" 'maintenance-mode deactivate'
 need "$rollback" 'cache flush'
 need "$rollback" 'application-files.tar.gz'
+need "$rollback" 'install -d -m 700 "$stage/wp-content"'
+need "$rollback" 'tar -C "$stage/wp-content" -xzf "$backup/application-files.tar.gz" plugins/delnavazan-platform themes/delnavazan-theme'
+forbid "$rollback" 'tar -C "$stage" -xzf "$backup/application-files.tar.gz"'
+need "$rollback" 'staged_plugin="$stage/wp-content/plugins/delnavazan-platform"'
+need "$rollback" 'staged_theme="$stage/wp-content/themes/delnavazan-theme"'
 need "$rollback" 'auto_rolled_back'
 need "$rollback" 'database_restore":"not_performed_database_unchanged"'
 for forbidden in 'db import' 'wp db' 'Migrator' 'migrate' 'database.sql'; do
@@ -144,6 +150,30 @@ rollback_release_fn="$(awk '/^release_lock\(\)\{/{f=1} f{print} f&&/^}/{exit}' "
   rm -f "$lock_owner"; rmdir "$lock"
 ) || fail 'lock ownership release behavior check failed'
 rm -rf "$lock_test_dir"; trap - EXIT
+
+# Offline extraction regression: the preflight archive is rooted at wp-content
+# (plugins/... and themes/...), and rollback must stage it under wp-content so
+# the copied build/style paths exist before any live swap. This reproduces the
+# 2026-12-25 failure where extracting into $stage made every rollback refuse.
+extract_test_dir="$(mktemp -d)"
+trap 'rm -rf "$extract_test_dir"' EXIT
+mkdir -p "$extract_test_dir/src/wp-content/plugins/delnavazan-platform" \
+  "$extract_test_dir/src/wp-content/themes/delnavazan-theme" \
+  "$extract_test_dir/backup" "$extract_test_dir/stage/wp-content"
+printf '%s\n' "<?php define( 'DZN_PLATFORM_BUILD_ID', 'main-aaaaaaaaaaaa' );" \
+  > "$extract_test_dir/src/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
+printf '%s\n' '/* Theme */' > "$extract_test_dir/src/wp-content/themes/delnavazan-theme/style.css"
+tar -C "$extract_test_dir/src/wp-content" -czf "$extract_test_dir/backup/application-files.tar.gz" \
+  plugins/delnavazan-platform themes/delnavazan-theme
+tar -C "$extract_test_dir/stage/wp-content" -xzf "$extract_test_dir/backup/application-files.tar.gz" \
+  plugins/delnavazan-platform themes/delnavazan-theme
+[[ -f "$extract_test_dir/stage/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" ]] \
+  || fail 'rollback extraction regression: staged plugin entrypoint missing under wp-content'
+[[ -f "$extract_test_dir/stage/wp-content/themes/delnavazan-theme/style.css" ]] \
+  || fail 'rollback extraction regression: staged theme style missing under wp-content'
+[[ ! -e "$extract_test_dir/stage/plugins" && ! -e "$extract_test_dir/stage/themes" ]] \
+  || fail 'rollback extraction regression: archive must not extract outside wp-content'
+rm -rf "$extract_test_dir"; trap - EXIT
 
 # Workflow wires the guarded rollback only after a confirmed smoke failure and
 # preserves readable deployment/rollback records; failure creates a notification.

@@ -92,7 +92,12 @@ cleanup(){
 trap cleanup EXIT
 
 install -d -m 700 "$stage"
-tar -C "$stage" -xzf "$backup/application-files.tar.gz" plugins/delnavazan-platform themes/delnavazan-theme
+install -d -m 700 "$stage/wp-content"
+# The preflight backup archive stores paths relative to wp-content
+# (plugins/delnavazan-platform and themes/delnavazan-theme), so stage it under
+# wp-content; extracting directly into $stage made the path check below fail
+# after every deployment failure and blocked automatic rollback.
+tar -C "$stage/wp-content" -xzf "$backup/application-files.tar.gz" plugins/delnavazan-platform themes/delnavazan-theme
 staged_plugin="$stage/wp-content/plugins/delnavazan-platform"
 staged_theme="$stage/wp-content/themes/delnavazan-theme"
 [[ -f "$staged_plugin/delnavazan-platform.php" && -f "$staged_theme/style.css" ]] || { echo 'FAIL backup archive is missing previous application files' >&2; exit 1; }

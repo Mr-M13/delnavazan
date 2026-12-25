@@ -1,7 +1,6 @@
 # DZN-ORP-001 — Platform Inventory
 
-**Phase:** 1 IN PROGRESS from 2026-12-17 (Phase 0 passed/verified; initial repo inventory, live
-baseline and candidate entry-point scan recorded; exhaustive enumeration and verification underway)
+**Phase:** 1 PASSED under A-14 Option 1 (temporary independent gate APPROVED exact `bfc8e32f`, PR #1358 merged `6367adac`; not GPT-6.2 approval); Phase 2 IN PROGRESS from 2026-12-25. Source-scope architecture/subsystem inventory, entry points, dependencies and authority boundaries are reconciled; earlier working labels below are historical snapshots; runtime/external/host verification remains deferred.
 **Baseline:** original `origin/main` `a5f36308`; live baseline diagnostics from main `b5bd4484`,
 2026-12-17
 **Verification legend:** `VERIFIED_REPO` = confirmed in repository at baseline; `PARTIAL` =

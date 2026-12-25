@@ -706,6 +706,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   reference as `eventID`, with one-shot duplicate prevention; `booking.js` invokes it only after the authoritative
   successful public booking response. Privacy/cookie drafts require owner/legal review before
   manual publication; no server-side Conversions API implementation is permitted by this surface.
+  The public pricing-region privacy surface is covered by
+  `php platform/tests/pricing-region-privacy-contract.php` and
+  `node platform/tests/pricing-region-lookup-unit.js` in the `PHP source contracts` job: the
+  pricing authority, theme fallback and browser script expose no `detectUrl`/`ipwho.is`/`fetch`/
+  `XMLHttpRequest`/geolocation external region lookup, and stored/manual/default region selection
+  renders the authoritative regional price with zero network requests.
   The read-only People directory (Students/Teachers/Leads + owner contact import) is covered by
   `php platform/tests/people-directory-status-rules-unit.php`,
   `php platform/tests/people-directory-import-unit.php` and

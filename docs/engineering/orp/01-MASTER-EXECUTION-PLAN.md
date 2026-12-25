@@ -1,6 +1,6 @@
 # DZN-ORP-001 — Master Execution Plan
 
-**Status:** Stage A in progress — Phase 0 gate PASSED and independently verified 2026-12-17; Phase 1 in progress; freeze ACTIVE
+**Status:** Stage A in progress — Phase 0 gate PASSED/verified 2026-12-17; Phase 1 PASSED under A-14 Option 1 (temporary independent gate approval exact `bfc8e32f`, PR #1358 merged `6367adac`; not GPT-6.2 approval); Phase 2 IN PROGRESS from 2026-12-25; freeze ACTIVE
 **Tracking:** [`PROGRAMME-STATUS.md`](PROGRAMME-STATUS.md) is authoritative for phase, gate and
 deliverable state.
 **Companion documents:** `00-PROGRAMME-CHARTER.md`, `14-ACCEPTANCE-CRITERIA.md`.
@@ -109,10 +109,7 @@ authority and verification status; independent reviewer verifies completeness an
 **Deliverables:** `02-PLATFORM-INVENTORY.md`, `03-ARCHITECTURE-MAP.md`, `02a-ENTRY-POINT-REGISTER.md`
 (working annex), `17-PHASE1-COVERAGE-REGISTER.md` (authoritative coverage/work-package/parallel
 methodology register) plus further evidence annexes/package documents if needed.
-**Current status:** **Phase 1 source scope complete under approved A-14 (2026-12-25); formal
-independent Phase 1 gate review pending** after verified Phase 0 pass. Inventory/entry-point/
-dependency/authority evidence is recorded in `02`, `03`, `17` and work packages; runtime/external
-verification remains deferred under A-10/A-11. `PROGRAMME-STATUS.md` is authoritative for current state.
+**Current status:** **Phase 1 PASSED under approved A-14 Option 1** — temporary independent gate review APPROVED exact `bfc8e32ff0e7552e2525a25785984ec67a35839f` (not GPT-6.2 approval), PR #1358 merged `6367adac8b688cf9c83fdff9f092cb8720a5fe84`; **Phase 2 started automatically 2026-12-25** (draft catalogues `04`–`06` audit underway; Phase 2 gate pending). Inventory/entry-point/dependency/authority evidence is recorded in `02`, `03`, `17` and work packages; runtime/external verification remains deferred under A-10/A-11; all 38 findings remain OPEN. `PROGRAMME-STATUS.md` is authoritative for current state.
 
 ### Phase 2 — Business rules, workflows and invariants
 

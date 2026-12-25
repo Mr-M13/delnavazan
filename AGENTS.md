@@ -950,7 +950,10 @@ is optional strict parity. Docker is required only for the runtime suites.
   `platform/tests/booking-coordination-notification-unit.php`),
   `platform/tests/notification-template-readiness-contract.php`,
   `platform/tests/notification-management-contract.php` (which also executes
-  `platform/tests/diagnostic-registry-unit.php`),
+  `platform/tests/diagnostic-registry-unit.php`), `platform/tests/notification-diagnostics-contract.php`
+  (live `NotificationDiagnosticsReadService`/`DiagnosticRegistry`/`DiagnosticsController` path,
+  aggregate-only boundary, failure-honesty execution and no duplicate notification projection in
+  `IntegrationControlPlaneReadService`),
   `platform/tests/notification-dispatch-worker-contract.php` (which also executes
   `platform/tests/notification-dispatch-worker-recovery-unit.php`) and the regenerated
   `platform/docs/NOTIFICATION-TEMPLATE-INVENTORY.{json,md}`. The recording/consent pure units

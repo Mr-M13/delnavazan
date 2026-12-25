@@ -1,7 +1,6 @@
 <?php
 namespace Delnavazan\Platform\Admin\Controller;
 
-use Delnavazan\Platform\Core\Application\IntegrationControlPlaneReadService;
 use Delnavazan\Platform\Core\Application\IntegrationSettingsService;
 use Delnavazan\Platform\Core\Application\NotificationDeliveryStatusReadService;
 use Delnavazan\Platform\Core\Application\NotificationDiagnosticsReadService;

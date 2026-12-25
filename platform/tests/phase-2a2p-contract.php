@@ -92,6 +92,23 @@ if(!str_contains($intake,'cross_context')||!str_contains($intake,'cross_lesson')
 if(!str_contains($intake,'convergeSettlement')||!str_contains($intake,'settlement_pending'))throw new RuntimeException('Exact ingest replay must resume a pending settlement');
 if(!str_contains($intake,'recordSettlementResult'))throw new RuntimeException('Settlement must record its converged result exactly once');
 
+// ORP-CLS-001: settlement is handed off to the narrow settlement authority, never granted to the
+// provider-evidence actor, and pending cases have an explicit idempotent recovery path.
+$providerActor=file_get_contents($root.'/src/Core/Application/ProviderEvidenceSystemActor.php');
+$settlementActor=file_get_contents($root.'/src/Core/Application/CanonicalAttendanceSettlementSystemActor.php');
+if(str_contains($providerActor,'dzn_manage_canonical_lesson_delivery')||str_contains($providerActor,'dzn_manage_canonical_lessons'))throw new RuntimeException('The provider-evidence actor must never hold settlement capabilities');
+if(!str_contains($settlementActor,'public static function provision')||!str_contains($settlementActor,"ROLE='dzn_attendance_settlement'"))throw new RuntimeException('The settlement actor must be explicitly provisionable with a dedicated role');
+foreach(array('canSettleDirectly','settlePending','reconcilePendingSettlements')as$n)if(!str_contains($intake,$n))throw new RuntimeException('Missing authorized settlement handoff contract: '.$n);
+$settlementCaps=substr($settlementActor,strpos($settlementActor,'CAPABILITIES=array('),strpos($settlementActor,'FORBIDDEN_CAPABILITIES')-strpos($settlementActor,'CAPABILITIES=array('));
+if(str_contains($settlementCaps,'dzn_manage_canonical_attendance_review'))throw new RuntimeException('The settlement actor must remain excluded from attendance adjudication');
+if(!str_contains($repo,'pendingSettlementCases')||!str_contains($repo,'pendingSettlementCount'))throw new RuntimeException('The repository must expose bounded pending settlement recovery reads');
+if(!is_file($root.'/tests/meet-attendance-settlement-runtime.php'))throw new RuntimeException('Missing Meet attendance settlement runtime regression');
+$meetSettlementRunner=$root.'/runtime/bin/run-meet-attendance-settlement-runtime.sh';
+if(!is_file($meetSettlementRunner)||!str_contains(file_get_contents($meetSettlementRunner),'meet-attendance-settlement-runtime.php'))throw new RuntimeException('The Meet attendance settlement runtime regression needs its own disposable runner');
+$runtimeGate=file_get_contents($root.'/../.github/workflows/pr-runtime-gate.yml');
+$postIntroSection=substr($runtimeGate,strpos($runtimeGate,'  post-intro-runtime:'),strpos($runtimeGate,'  direct-term-runtime:')-strpos($runtimeGate,'  post-intro-runtime:'));
+if(!str_contains($postIntroSection,'run-meet-attendance-settlement-runtime.sh'))throw new RuntimeException('The Meet attendance settlement regression must ride the required Post-intro runtime lifecycle job');
+
 // P-7: prospective cutover authority.
 if(!str_contains($intake,'cutover_instant_not_prospective'))throw new RuntimeException('A cutover instant must be prospective at activation');
 if(!str_contains($repo,'applicablePolicy')||!str_contains($repo,'cutover_utc<='))throw new RuntimeException('Cutover applicability must be deterministic from the occurrence instant');

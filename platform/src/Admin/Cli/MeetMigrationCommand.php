@@ -2,7 +2,8 @@
 namespace Delnavazan\Platform\Admin\Cli;
 
 use Delnavazan\Platform\Integrations\GoogleWorkspace\{GoogleWorkspaceApiClient,GoogleWorkspaceClassroomRule,GoogleWorkspaceClassroomService,GoogleWorkspaceOAuthService,GoogleWorkspaceRepository,MeetAttendanceService,MeetRecordingService};
-use Delnavazan\Platform\Core\Application\{CanonicalAttendanceIntakeService,CanonicalAttendanceRule,ProviderEvidenceSystemActor};
+use Delnavazan\Platform\Core\Application\{CanonicalAttendanceIntakeService,CanonicalAttendanceRule,CanonicalAttendanceSettlementSystemActor,ProviderEvidenceSystemActor};
+use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceRepository;
 
 /** Operator commands for the Google Meet migration. No command deletes historical data. */
 final class MeetMigrationCommand {
@@ -38,6 +39,8 @@ final class MeetMigrationCommand {
         \WP_CLI::log('Worker scheduled: '.(wp_next_scheduled(\Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceWorker::HOOK)?'yes':'no'));
         \WP_CLI::log('Booking projection worker scheduled: '.(wp_next_scheduled(\Delnavazan\Platform\Integrations\BookingCalendarProjectionWorker::HOOK)?'yes':'no'));
         \WP_CLI::log('Provider evidence actor: '.(ProviderEvidenceSystemActor::isConfigured()?'ready':'unconfigured'));
+        \WP_CLI::log('Settlement actor: '.(CanonicalAttendanceSettlementSystemActor::isConfigured()?'ready':'unconfigured'));
+        try{\WP_CLI::log('Pending settlements: '.(new CanonicalAttendanceRepository())->pendingSettlementCount());}catch(\Throwable){}
     }
 
     /** @param array<string,mixed> $health */
@@ -50,16 +53,42 @@ final class MeetMigrationCommand {
         };
     }
 
-    /** Provision the narrow actor used only to ingest verified Meet evidence. */
+    /** Provision the narrow actors used to ingest verified Meet evidence and settle admitted cases. */
     public function provision_attendance_actor(array $args,array $assoc):void{
         self::requireOperator();
         try{
-            $id=ProviderEvidenceSystemActor::provision();
+            $providerId=ProviderEvidenceSystemActor::provision();
+            $settlementId=CanonicalAttendanceSettlementSystemActor::provision();
         }catch(\Throwable $error){
-            if($error->getMessage()==='provider_evidence_system_actor_unauthorized')\WP_CLI::error('A real administrator is required. Re-run with --user=<administrator_id>.');
+            $message=$error->getMessage();
+            if(in_array($message,array('provider_evidence_system_actor_unauthorized','attendance_settlement_system_actor_unauthorized'),true))\WP_CLI::error('A real administrator is required. Re-run with --user=<administrator_id>.');
+            if($message==='attendance_settlement_system_actor_conflict')\WP_CLI::error('The settlement actor login is already owned by another account; resolve the account conflict before provisioning.');
+            if(in_array($message,array('attendance_settlement_system_actor_role_unavailable','attendance_settlement_system_actor_user_unavailable'),true))\WP_CLI::error('The settlement actor could not be provisioned; check WordPress role and user creation, then retry.');
             throw $error;
         }
-        \WP_CLI::success('Provider evidence actor ready: '.$id.'.');
+        \WP_CLI::success('Provider evidence actor ready: '.$providerId.'. Settlement actor ready: '.$settlementId.'.');
+    }
+
+    /**
+     * Converge durable settlement_pending attendance cases under the narrow settlement actor.
+     *
+     * ## OPTIONS
+     * [--limit=<n>]
+     * : Maximum number of pending cases to examine. Default 25.
+     */
+    public function settle_pending(array $args,array $assoc):void{
+        self::requireOperator();
+        if(!CanonicalAttendanceSettlementSystemActor::isConfigured())\WP_CLI::error('Settlement actor is not provisioned. Run wp dzn-meet provision_attendance_actor --user=<administrator_id>.');
+        $limit=isset($assoc['limit'])?max(1,min(100,(int)$assoc['limit'])):25;
+        try{
+            $result=CanonicalAttendanceSettlementSystemActor::run(fn()=>(new CanonicalAttendanceIntakeService())->reconcilePendingSettlements($limit));
+        }catch(\Throwable $error){
+            if(in_array($error->getMessage(),array('attendance_settlement_system_actor_unconfigured','attendance_settlement_system_actor_invalid','Unauthorized'),true))\WP_CLI::error($error->getMessage());
+            throw $error;
+        }
+        $summary='Settlement recovery examined '.(int)$result['examined'].' · settled '.(int)$result['settled'].' · skipped '.(int)$result['skipped'].' · failed '.(int)$result['failed'].'.';
+        if((int)$result['failed']>0)\WP_CLI::error($summary);
+        \WP_CLI::success($summary);
     }
 
     /**

@@ -13,7 +13,6 @@
   const intro = ledger.querySelector('[data-dzn-pricing-intro]');
   const storageKey = String(config.storageKey || 'dzn-pricing-region');
   const fallbackRegion = String(config.defaultRegion || 'US');
-  let manuallySelected = false;
 
   const storage = {
     get() { try { return window.localStorage.getItem(storageKey); } catch { return null; } },
@@ -50,12 +49,8 @@
   };
 
   const stored = storage.get();
-  if (stored && config.regions[stored]) {
-    manuallySelected = true;
-    showRegion(stored);
-  } else {
-    showDefault();
-  }
+  if (stored && config.regions[stored]) showRegion(stored);
+  else showDefault();
 
   if (select) {
     const selected = String(select.value || '');
@@ -72,33 +67,8 @@
 
   if (select) select.addEventListener('change', () => {
     const code = select.value;
-    manuallySelected = Boolean(code);
     if (!code || !config.regions[code]) { showNeutral(); return; }
     storage.set(code);
     showRegion(code);
   });
-
-  if (manuallySelected) return;
-  if (!config.detectUrl || typeof window.fetch !== 'function') {
-    showDefault();
-    return;
-  }
-
-  window.fetch(config.detectUrl, {
-    cache: 'no-store',
-    credentials: 'omit',
-    headers: { Accept: 'application/json' },
-  })
-    .then((response) => (response.ok ? response.json() : Promise.reject(new Error('Location lookup unavailable'))))
-    .then((payload) => {
-      if (manuallySelected) return;
-      const country = String(payload && payload.country_code ? payload.country_code : '').toUpperCase();
-      // A country without a supported regional price is presented in the USD default.
-      const code = (config.countryToRegion && config.countryToRegion[country]) || fallbackRegion;
-      if (code && config.regions[code]) showRegion(code);
-      else showNeutral();
-    })
-    .catch(() => {
-      if (!manuallySelected) showDefault();
-    });
 })();

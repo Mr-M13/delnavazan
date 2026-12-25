@@ -77,7 +77,7 @@ add_action( 'wp_enqueue_scripts', 'dzn_theme_enqueue_editorial_assets' );
 /**
  * Load editorial presentation scripts only where the editorial front page needs
  * them. Authenticated portal routes must not receive the carousel, its cloning
- * work, or the regional-pricing lookup.
+ * work, or the public pricing-region preference script.
  */
 function dzn_theme_enqueue_public_presentation_assets() {
 	if ( ! is_front_page() ) {

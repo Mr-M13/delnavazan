@@ -104,7 +104,6 @@ final class RegionalPricingService {
         }
         return array(
             'storageKey' => 'dzn-pricing-region',
-            'detectUrl' => 'https://ipwho.is/',
             'regions' => $regions,
             'countryToRegion' => RegionalPricingRule::COUNTRY_TO_REGION,
             'defaultRegion' => RegionalPricingRule::DEFAULT_REGION,

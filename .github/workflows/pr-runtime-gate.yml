@@ -702,6 +702,7 @@ jobs:
           php platform/tests/post-payment-fulfilment-contract.php
           php platform/tests/presentation-contract-inventory-contract.php
           php platform/tests/public-acquisition-contract.php
+          php platform/tests/pricing-region-privacy-contract.php
           php platform/tests/portal-truth-contract.php
           php platform/tests/responsive-shell-contract.php
           php platform/tests/student-home-account-contract.php
@@ -752,6 +753,10 @@ jobs:
       - name: Run Meta Pixel consent UI unit
         if: needs.risk-classification.outputs.rca == '3'
         run: node platform/tests/meta-pixel-consent-unit.js
+
+      - name: Run pricing region lookup privacy unit
+        if: needs.risk-classification.outputs.rca == '3'
+        run: node platform/tests/pricing-region-lookup-unit.js
 
       - name: Run DelKook tuner audio proof unit and contract checks
         if: needs.risk-classification.outputs.rca == '3'

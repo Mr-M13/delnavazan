@@ -214,21 +214,19 @@ final class AcademyQuickActionService {
         $payment = (new DirectTermContinuationService())->sendPaymentLink(
             (int) ($result['term_id'] ?? 0),
             (int) get_current_user_id(),
-            array('plan_kind' => $planKind, 'note' => $note)
+            array('plan_kind' => $planKind, 'note' => $note, 'request_key' => 'create-direct-renewal:' . $idempotencyKey)
         );
         $result['payment_link'] = $payment;
         $result['offer_id'] = (int) ($payment['offer_id'] ?? 0);
         $result['offer_uid'] = (string) ($payment['offer_uid'] ?? '');
         $result['plan_kind'] = (string) ($payment['plan_kind'] ?? $planKind);
-        $result['payment_link_delivered'] = !empty($payment['delivery']['recorded']);
+        $result['payment_link_delivery'] = (array) ($payment['delivery'] ?? array());
         $result['message'] = 'Enrolment created: #' . (int) ($result['enrolment_id'] ?? 0)
             . ', Term #' . (int) ($result['term_id'] ?? 0)
             . ' with ' . (int) ($result['session_count'] ?? 0)
             . ' scheduled sessions. '
             . ($result['plan_kind'] === 'two_instalments' ? 'The two-instalment payment link was issued' : 'The payment link was issued')
-            . ($result['payment_link_delivered']
-                ? ' and delivered to the Student.'
-                : ', but the notification could not be recorded; send it again from the Term record.');
+            . '. ' . DirectTermPaymentLinkDeliveryService::operatorSummary($result['payment_link_delivery']);
         return $result;
     }
 

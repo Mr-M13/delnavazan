@@ -705,12 +705,14 @@ final class EnrolmentWorkspaceController {
                 $directNote = sanitize_textarea_field((string) ($post['note'] ?? ''));
                 if (trim($directNote) === '') throw new \InvalidArgumentException('Record what was agreed before sending the payment link.');
                 $directPlan = sanitize_key((string) ($post['plan_kind'] ?? 'full'));
-                $directResult = (new DirectTermContinuationService())->sendPaymentLink($directTermId, (int) get_current_user_id(), array('plan_kind' => $directPlan, 'note' => $directNote));
-                $directDelivered = ! empty($directResult['delivery']['recorded']);
+                $directResult = (new DirectTermContinuationService())->sendPaymentLink($directTermId, (int) get_current_user_id(), array(
+                    'plan_kind' => $directPlan,
+                    'note' => $directNote,
+                    'request_key' => 'direct-payment-link:' . $idempotency,
+                ));
                 $directPlanLabel = $directPlan === 'two_instalments' ? 'two instalments' : 'full payment';
-                return $directDelivered
-                    ? 'Payment step opened (' . (string) $directResult['state'] . ') with ' . $directPlanLabel . '. The offer is issued and the payment link was delivered to the Student.'
-                    : 'Payment step opened (' . (string) $directResult['state'] . ') with ' . $directPlanLabel . ', but the payment-link notification could not be recorded. Sending again re-attempts delivery.';
+                return 'Payment step opened (' . (string) $directResult['state'] . ') with ' . $directPlanLabel . '. The offer is issued. '
+                    . \Delnavazan\Platform\Core\Application\DirectTermPaymentLinkDeliveryService::operatorSummary((array) ($directResult['delivery'] ?? array()));
             case 'create_direct_renewal':
                 self::requireCap('dzn_create_direct_enrolments');
                 self::requireCap('dzn_manage_canonical_terms');
@@ -743,14 +745,12 @@ final class EnrolmentWorkspaceController {
                 $renewalPayment = (new DirectTermContinuationService())->sendPaymentLink(
                     (int) $renewalResult['term_id'],
                     (int) get_current_user_id(),
-                    array('plan_kind' => $renewalPlan, 'note' => $renewalNote)
+                    array('plan_kind' => $renewalPlan, 'note' => $renewalNote, 'request_key' => 'create-direct-renewal:' . $idempotency)
                 );
-                $renewalDelivered = !empty($renewalPayment['delivery']['recorded']);
                 $renewalPlanLabel = $renewalPlan === 'two_instalments' ? 'The two-instalment payment link' : 'The payment link';
                 return 'Enrolment created: #' . (int) $renewalResult['enrolment_id'] . ', Term #' . (int) $renewalResult['term_id'] . ' with ' . (int) $renewalResult['session_count'] . ' scheduled sessions. '
-                    . ($renewalDelivered
-                        ? $renewalPlanLabel . ' was issued and delivered to the Student.'
-                        : $renewalPlanLabel . ' was issued, but the notification could not be recorded; send it again from the Term record.');
+                    . $renewalPlanLabel . ' was issued. '
+                    . \Delnavazan\Platform\Core\Application\DirectTermPaymentLinkDeliveryService::operatorSummary((array) ($renewalPayment['delivery'] ?? array()));
             default:
                 throw new \InvalidArgumentException('Unsupported operation');
         }

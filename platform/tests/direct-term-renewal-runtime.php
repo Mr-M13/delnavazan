@@ -16,7 +16,7 @@ if (getenv('DZN_DIRECT_TERM_RUNTIME_TEST') !== 'authority' || !defined('WP_CLI')
     exit(1);
 }
 
-use Delnavazan\Platform\Core\Application\{CanonicalLessonAuthorityService,CanonicalLessonScheduleService,CanonicalTermAuthorityService,CommercialCapacityService,CommercialPaymentService,DirectEnrolmentService,DirectTermContinuationService,DirectTermProvisioningService,DirectTermSystemActor};
+use Delnavazan\Platform\Core\Application\{CanonicalLessonAuthorityService,CanonicalLessonScheduleService,CanonicalTermAuthorityService,CommercialCapacityService,CommercialPaymentService,CommercialPolicyService,DirectEnrolmentService,DirectTermContinuationService,DirectTermPaymentLinkDeliveryService,DirectTermProvisioningService,DirectTermSystemActor,InstalmentDeadlinePolicy,PortalNotificationRecorder};
 use Delnavazan\Platform\Core\Application\Checkout\{CheckoutRequest,CheckoutSessionPort,StudentCheckoutInitiationService};
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalLessonScheduleRepository,CheckoutSessionRepository,CommercialAuthorityRepository,DirectTermActivationRepository,RecurringEnrolmentRepository};
 use Delnavazan\Platform\Core\Support\Identifier;
@@ -59,7 +59,11 @@ function dzn_dt_key(string $label): string { return 'dzn-direct-term-' . $label 
 function dzn_dt_evidence(string $reference): array { return array('evidence_channel' => 'staff_record', 'evidence_reference' => $reference, 'evidence_at' => gmdate('Y-m-d H:i:s')); }
 
 wp_set_current_user($actor);
-add_filter('pre_wp_mail', static fn() => true);
+$capturedMail = array();
+add_filter('pre_wp_mail', static function ($null, $atts) use (&$capturedMail) {
+    $capturedMail[] = array('to' => (string) ($atts['to'] ?? ''), 'subject' => (string) ($atts['subject'] ?? ''), 'message' => (string) ($atts['message'] ?? ''));
+    return true;
+}, 10, 2);
 
 $authority = new CommercialAuthorityRepository();
 $schedules = new CanonicalLessonScheduleRepository();
@@ -87,15 +91,56 @@ $enrolment = $authority->enrolment($firstEnrolmentId, false);
 dzn_dt_assert($enrolment !== null && !empty($enrolment->direct_source), 'the Enrolment must carry the direct_source marker');
 dzn_dt_assert(count($schedules->applicableVersionsForTerm($firstTermId)) === 12, '12 applicable schedule versions required');
 
-// C. Send payment link, then repeat it: the second send must converge on the same offer.
-$sent = (new DirectTermContinuationService())->sendPaymentLink($firstTermId, $actor, array('plan_kind' => 'full', 'note' => 'runtime first send'));
+// C. Send payment link, then repeat it: the second send must converge on the same offer,
+// append a new audit event/note, refresh the same portal row, and exact-request retry must replay.
+$policySet = (new CommercialPolicyService())->set('INSTALMENT_DUE_DATE_POLICY', array(
+    'policy_value' => '1', 'value_type' => 'weeks', 'reason_code' => 'owner_approved_b2b',
+    'evidence_channel' => 'staff_record', 'evidence_reference' => 'runtime-instalment-policy', 'evidence_at' => $now,
+), dzn_dt_key('instalment-policy'));
+$instalmentPolicyVersion = (int) $policySet['policy_version'];
+$lesson7Start = null;
+foreach ($schedules->applicableVersionsForTerm($firstTermId) as $scheduleVersion) {
+    if ((int) $scheduleVersion->canonical_sequence === 7) {
+        $lesson7Start = (string) $scheduleVersion->starts_at_utc;
+        break;
+    }
+}
+dzn_dt_assert($lesson7Start !== null, 'the first Term must have an applicable Lesson 7');
+$firstDeadline = (new InstalmentDeadlinePolicy())->forTerm($firstTermId, $now);
+dzn_dt_assert(!empty($firstDeadline['configured']) && $firstDeadline['lesson_starts_at'] === $lesson7Start, 'first-Term deadline must resolve its own Lesson 7');
+dzn_dt_assert(strtotime((string) $firstDeadline['due_at'] . ' UTC') === strtotime($lesson7Start . ' UTC') - 604800 && (int) $firstDeadline['policy_version'] === $instalmentPolicyVersion, 'first-Term deadline must be exactly 168h before Lesson 7 with the active policy version');
+
+$firstSendKey = dzn_dt_key('first-send');
+$sent = (new DirectTermContinuationService())->sendPaymentLink($firstTermId, $actor, array('plan_kind' => 'full', 'note' => 'runtime first send', 'request_key' => $firstSendKey));
 dzn_dt_assert(!empty($sent['offer_uid']) && (int) $sent['offer_id'] > 0, 'send must issue an offer');
-dzn_dt_assert(!empty($sent['delivery']['recorded']), 'the payment-link notification must be recorded');
+dzn_dt_assert(!empty($sent['delivery']['recorded']) && ($sent['delivery']['portal']['state'] ?? '') === 'generated', 'the payment-link portal notice must be generated');
+dzn_dt_assert(($sent['delivery']['email']['state'] ?? '') === 'dispatched' && !empty($sent['delivery']['generated']['email']) && !empty($sent['delivery']['dispatched']['email']), 'the approved email channel must be rendered and handed off');
+dzn_dt_assert(($sent['delivery']['confirmed']['email'] ?? true) === false && ($sent['delivery']['queued']['email'] ?? true) === false, 'WordPress mail handoff must not be reported as queued or confirmed delivery');
 $offerId = (int) $sent['offer_id'];
 $offerUid = (string) $sent['offer_uid'];
-$repeat = (new DirectTermContinuationService())->sendPaymentLink($firstTermId, $actor, array('plan_kind' => 'full', 'note' => 'runtime repeat send'));
+$firstTermRow = $authority->term($firstTermId, false);
+$firstPortalRows = $wpdb->get_results($wpdb->prepare("SELECT id,title,body,expires_at FROM {$p}portal_notifications WHERE event_key='direct_term.payment_link.student' AND audience='student' AND recipient_id=%d AND source_kind='direct_term_offer' AND source_id=%d", $studentId, $offerId));
+dzn_dt_assert(count($firstPortalRows) === 1 && str_contains((string) $firstPortalRows[0]->body, (string) $firstTermRow->reference_code), 'one offer-scoped portal notice must exist with the Term reference');
+$firstPortalId = (int) $firstPortalRows[0]->id;
+dzn_dt_assert(count($capturedMail) === 1 && str_contains((string) $capturedMail[0]['message'], (string) $firstTermRow->reference_code), 'one approved email handoff must carry the Term reference');
+
+$repeatKey = dzn_dt_key('repeat-send');
+$repeat = (new DirectTermContinuationService())->sendPaymentLink($firstTermId, $actor, array('plan_kind' => 'full', 'note' => 'runtime repeat send', 'request_key' => $repeatKey));
 dzn_dt_assert((int) $repeat['offer_id'] === $offerId, 'a repeat send must reuse the existing offer');
 dzn_dt_assert(count($authority->offersForTerm($firstTermId)) === 1, 'one live offer per Term');
+$repeatPortalRows = $wpdb->get_results($wpdb->prepare("SELECT id,body,expires_at FROM {$p}portal_notifications WHERE event_key='direct_term.payment_link.student' AND audience='student' AND recipient_id=%d AND source_kind='direct_term_offer' AND source_id=%d", $studentId, $offerId));
+dzn_dt_assert(count($repeatPortalRows) === 1 && (int) $repeatPortalRows[0]->id === $firstPortalId, 'repeat send must refresh the same portal row, not duplicate it');
+$sentAuditRows = $wpdb->get_results("SELECT safe_detail FROM {$p}platform_audit_events WHERE event_type='direct_term.payment_link_sent' ORDER BY id ASC");
+dzn_dt_assert(count($sentAuditRows) === 2, 'each meaningful send request must append its own audit event');
+$sentNotes = array_map(static fn($row) => (string) (json_decode((string) $row->safe_detail, true)['note'] ?? ''), $sentAuditRows);
+dzn_dt_assert(in_array('runtime first send', $sentNotes, true) && in_array('runtime repeat send', $sentNotes, true), 'both send notes must be retained in audit history');
+dzn_dt_assert(count($capturedMail) === 2, 'the new request action must hand off its email');
+$repeatDelivery = $repeat['delivery'];
+$auditCountBeforeReplay = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}platform_audit_events");
+$mailCountBeforeReplay = count($capturedMail);
+$repeatReplay = (new DirectTermContinuationService())->sendPaymentLink($firstTermId, $actor, array('plan_kind' => 'full', 'note' => 'runtime repeat send', 'request_key' => $repeatKey));
+dzn_dt_assert($repeatReplay['delivery'] === $repeatDelivery, 'an exact request retry must replay the recorded delivery state');
+dzn_dt_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}platform_audit_events") === $auditCountBeforeReplay && count($capturedMail) === $mailCountBeforeReplay, 'an exact request retry must not append audit rows or re-send email');
 
 // D. Legacy duplicate guard: an active legacy Enrolment for the same triple must be refused.
 $wpdb->insert($p . 'enrolments', array('student_id' => $studentId, 'course_id' => $courseId, 'teacher_id' => $teacherId, 'record_model' => 'legacy_phase1', 'status' => 'active', 'created_at' => $now, 'created_by' => $actor));
@@ -208,6 +253,14 @@ $entitlementId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commerc
 dzn_dt_assert($entitlementId > 0, 'settlement must issue an entitlement');
 $jobId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}direct_term_activation_jobs WHERE entitlement_id=%d", $entitlementId));
 dzn_dt_assert($jobId > 0, 'the settlement hook must enqueue an activation job');
+// An accepted offer must not emit another payment link during the settled-but-unfunded window.
+$acceptedAuditBefore = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}platform_audit_events");
+$acceptedMailBefore = count($capturedMail);
+$caught = null;
+try { (new DirectTermContinuationService())->sendPaymentLink($firstTermId, $actor, array('plan_kind' => 'full', 'note' => 'runtime accepted resend', 'request_key' => dzn_dt_key('accepted-resend'))); }
+catch (\InvalidArgumentException $error) { $caught = $error; }
+dzn_dt_assert($caught !== null && $caught->getMessage() === 'direct_term_payment_already_accepted', 'resending an accepted direct-Term payment link must be refused');
+dzn_dt_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}platform_audit_events") === $acceptedAuditBefore && count($capturedMail) === $acceptedMailBefore, 'an accepted-offer resend refusal must not add audit rows or send email');
 // Settled-before-worker window: settlement marks the offer accepted but the funding plan and claim do
 // not exist until the worker runs; a release in that window must still be refused so a charged
 // student cannot lose a lesson before funding is secured.
@@ -285,9 +338,60 @@ for ($i = 1; $i < count($secondSorted); $i++) {
     $gap = strtotime((string) $secondSorted[$i]->starts_at_utc) - strtotime((string) $secondSorted[$i - 1]->starts_at_utc);
     dzn_dt_assert($gap === 604800, 'the successor lessons must keep the weekly cadence (7 days between consecutive sessions)');
 }
-$sent2 = (new DirectTermContinuationService())->sendPaymentLink($secondTermId, $actor, array('plan_kind' => 'full', 'note' => 'runtime successor send'));
+$secondLesson7Start = null;
+foreach ($secondSorted as $scheduleVersion) {
+    if ((int) $scheduleVersion->canonical_sequence === 7) {
+        $secondLesson7Start = (string) $scheduleVersion->starts_at_utc;
+        break;
+    }
+}
+dzn_dt_assert($secondLesson7Start !== null, 'the successor Term must have an applicable Lesson 7');
+$secondTwoKey = dzn_dt_key('successor-two');
+$sentTwo = (new DirectTermContinuationService())->sendPaymentLink($secondTermId, $actor, array('plan_kind' => 'two_instalments', 'note' => 'runtime successor two', 'request_key' => $secondTwoKey));
+$twoOfferId = (int) $sentTwo['offer_id'];
+dzn_dt_assert($twoOfferId > 0 && ($sentTwo['plan_kind'] ?? '') === 'two_instalments', 'the successor Term must accept its own two-instalment payment link');
+$twoOffer = $authority->offerByUid((string) $sentTwo['offer_uid'], false);
+$twoObligations = $authority->obligationsForOffer($twoOfferId);
+$twoSecond = null;
+foreach ($twoObligations as $twoObligation) {
+    if ((int) $twoObligation->obligation_sequence === 2) $twoSecond = $twoObligation;
+}
+dzn_dt_assert($twoSecond !== null && (string) $twoSecond->due_at !== '', 'the successor two-instalment offer must carry a second due date');
+dzn_dt_assert(strtotime((string) $twoSecond->due_at . ' UTC') === strtotime($secondLesson7Start . ' UTC') - 604800, 'successor second-instalment due date must be exactly 168h before the successor Term Lesson 7');
+$twoOfferPolicyVersion = (int) $wpdb->get_var($wpdb->prepare("SELECT policy_version FROM {$p}commercial_offer_policies WHERE offer_id=%d AND policy_key='INSTALMENT_DUE_DATE_POLICY' LIMIT 1", $twoOfferId));
+dzn_dt_assert($twoOfferPolicyVersion === $instalmentPolicyVersion, 'the successor offer must freeze the active policy version');
+// A legacy notice for another Term whose Term id numerically equals this Term's previous offer id
+// must not be expired by offer-scoped supersession under the separate direct_term_offer namespace.
+$legacyCollisionId = PortalNotificationRecorder::student($studentId, 'direct_term.payment_link.student', 'direct_term', $twoOfferId, array('term_reference' => 'OTHER-LEGACY', 'amount' => '1.00', 'portal_url' => 'https://example.test/student-portal/'), 'https://example.test/student-portal/', true);
+dzn_dt_assert($legacyCollisionId !== null, 'cross-Term legacy namespace fixture must persist');
+$wpdb->query("DROP TRIGGER IF EXISTS dzn_dt_fail_supersede");
+$wpdb->query("CREATE TRIGGER dzn_dt_fail_supersede BEFORE UPDATE ON {$p}portal_notifications FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='injected_supersede_failure'");
+$sent2 = (new DirectTermContinuationService())->sendPaymentLink($secondTermId, $actor, array('plan_kind' => 'full', 'note' => 'runtime successor send', 'request_key' => dzn_dt_key('successor-full')));
+$wpdb->query("DROP TRIGGER IF EXISTS dzn_dt_fail_supersede");
 dzn_dt_assert(!empty($sent2['offer_uid']) && (int) $sent2['offer_id'] > 0, 'the successor Term must accept its own payment link');
+dzn_dt_assert(($sent2['delivery']['portal']['state'] ?? '') === 'generated' && ($sent2['delivery']['portal']['supersede_state'] ?? '') === 'failed' && ($sent2['delivery']['state'] ?? '') === 'partial', 'a failed supersede must keep the new notice recorded but surface partial/supersede_state=failed');
+dzn_dt_assert(str_contains(DirectTermPaymentLinkDeliveryService::operatorSummary($sent2['delivery']), 'earlier notices could not be superseded'), 'operator summary must disclose a failed supersede instead of claiming a clean portal state');
+dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}portal_notifications WHERE event_key='direct_term.payment_link.student' AND audience='student' AND recipient_id=%d AND source_kind='direct_term_offer' AND source_id=%d AND (expires_at IS NULL OR expires_at>%s)", $studentId, (int) $sent2['offer_id'], gmdate('Y-m-d H:i:s'))) === 1, 'the current offer notice must remain generated even when supersede fails');
+$legacyCollision = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}portal_notifications WHERE id=%d", (int) $legacyCollisionId));
+dzn_dt_assert($legacyCollision !== null && ($legacyCollision->expires_at === null || (string) $legacyCollision->expires_at > gmdate('Y-m-d H:i:s')), 'another Term legacy notice colliding with an offer id must remain active');
+// Retire the prior notice through the canonical recorder so downstream assertions reflect the
+// successful-supersede state; the failed-supersede delivery/audit state remains captured above.
+PortalNotificationRecorder::expireStudentEventSources('direct_term.payment_link.student',$studentId,'direct_term_offer',array($twoOfferId));
 $secondOfferId = (int) $sent2['offer_id'];
+dzn_dt_assert($secondOfferId !== $twoOfferId, 'the plan switch must create the successor full offer');
+$twoNotice = $wpdb->get_row($wpdb->prepare("SELECT id,expires_at FROM {$p}portal_notifications WHERE event_key='direct_term.payment_link.student' AND audience='student' AND recipient_id=%d AND source_kind='direct_term_offer' AND source_id=%d", $studentId, $twoOfferId));
+dzn_dt_assert($twoNotice === null || (string) $twoNotice->expires_at <= gmdate('Y-m-d H:i:s'), 'the superseded two-instalment portal notice must be expired/hidden');
+$currentNoticeRows = $wpdb->get_results($wpdb->prepare("SELECT id FROM {$p}portal_notifications WHERE event_key='direct_term.payment_link.student' AND audience='student' AND recipient_id=%d AND source_kind='direct_term_offer' AND source_id=%d AND (expires_at IS NULL OR expires_at>%s)", $studentId, $secondOfferId, gmdate('Y-m-d H:i:s')));
+dzn_dt_assert(count($currentNoticeRows) === 1, 'the current full-plan offer must own one active portal notice');
+$secondTermRow = $authority->term($secondTermId, false);
+$studentWpUser = (int) $wpdb->get_var($wpdb->prepare("SELECT wordpress_user_id FROM {$p}student_principal_links WHERE student_id=%d AND status='active' AND active_slot=1 ORDER BY id DESC LIMIT 1", $studentId));
+dzn_dt_assert($studentWpUser > 0, 'the Student portal principal must resolve for refresh verification');
+$currentNoticeId = (int) $currentNoticeRows[0]->id;
+$wpdb->update($p . 'portal_notifications', array('wp_user_id' => 999999, 'button_parts' => '["stale"]'), array('id' => $currentNoticeId));
+$refreshedId = (new \Delnavazan\Platform\Portals\PortalNotificationInbox())->record('direct_term.payment_link.student', 'student', $studentId, 'direct_term_offer', $secondOfferId, array('term_reference' => (string) $secondTermRow->reference_code, 'amount' => '1.00', 'portal_url' => 'https://example.test/student-portal/'), 'https://example.test/student-portal/', true);
+$refreshedNotice = $wpdb->get_row($wpdb->prepare("SELECT wp_user_id,button_parts FROM {$p}portal_notifications WHERE id=%d", $currentNoticeId));
+dzn_dt_assert($refreshedId === $currentNoticeId && $refreshedNotice !== null && (int) $refreshedNotice->wp_user_id === $studentWpUser, 'refreshing a portal notice must rebind it to the current resolved WordPress recipient');
+dzn_dt_assert($refreshedNotice->button_parts !== '["stale"]', 'refreshing a portal notice must clear or replace stale button parts');
 $secondOffer = $authority->offerByUid((string) $sent2['offer_uid'], false);
 $secondObligations = $authority->obligationsForOffer($secondOfferId);
 dzn_dt_assert(count($secondObligations) >= 1, 'the successor offer must carry obligations');
@@ -331,5 +435,48 @@ $wpdb->query($wpdb->prepare(
 (new CanonicalLessonAuthorityService())->cancel($cancelLessonId, 'authorised', dzn_dt_evidence('runtime-cancel'), dzn_dt_key('cancel-lesson'));
 $afterCancel = count($schedules->applicableVersionsForTerm($secondTermId));
 dzn_dt_assert($beforeCancel === 12 && $afterCancel === 11, 'a cancelled lesson must drop out of the fundable session count');
+
+// A new-kind offer notice whose source id equals another Term id must survive legacy Term-id
+// supersession: the two namespaces are independent even when numeric ids coincide.
+$namespaceTermId = 777777;
+$namespaceOfferId = 888888;
+$namespaceOfferNoticeId = PortalNotificationRecorder::student($studentId, 'direct_term.payment_link.student', 'direct_term_offer', $namespaceTermId, array('term_reference' => 'OTHER-OFFER', 'amount' => '1.00', 'portal_url' => 'https://example.test/student-portal/'), 'https://example.test/student-portal/', true);
+$sameTermLegacyId = PortalNotificationRecorder::student($studentId, 'direct_term.payment_link.student', 'direct_term', $namespaceTermId, array('term_reference' => 'SAME-LEGACY', 'amount' => '1.00', 'portal_url' => 'https://example.test/student-portal/'), 'https://example.test/student-portal/', true);
+dzn_dt_assert($namespaceOfferNoticeId !== null && $sameTermLegacyId !== null, 'namespace and same-Term legacy fixture must persist');
+$priorOfferSource = $authority->offerByUid((string) $sent2['offer_uid'], false);
+$priorOfferSyntheticId = 888887;
+$priorOfferInserted = $wpdb->insert($p . 'commercial_offers', array(
+    'id' => $priorOfferSyntheticId, 'uid' => '01' . strtoupper(bin2hex(random_bytes(12))), 'reference_code' => null,
+    'beneficiary_student_id' => (int) $priorOfferSource->beneficiary_student_id, 'authority_basis' => (string) $priorOfferSource->authority_basis,
+    'source_kind' => (string) $priorOfferSource->source_kind, 'continuation_case_id' => (int) $priorOfferSource->continuation_case_id,
+    'intro_lesson_id' => (int) $priorOfferSource->intro_lesson_id, 'student_id' => (int) $priorOfferSource->student_id,
+    'teacher_id' => (int) $priorOfferSource->teacher_id, 'course_id' => (int) $priorOfferSource->course_id,
+    'product_id' => (int) $priorOfferSource->product_id, 'course_price_id' => (int) $priorOfferSource->course_price_id,
+    'region_code' => (string) $priorOfferSource->region_code, 'currency' => (string) $priorOfferSource->currency,
+    'base_amount_minor' => (int) $priorOfferSource->base_amount_minor, 'discount_total_minor' => (int) $priorOfferSource->discount_total_minor,
+    'amount_due_minor' => (int) $priorOfferSource->amount_due_minor, 'plan_kind' => (string) $priorOfferSource->plan_kind,
+    'committed_sessions' => (int) $priorOfferSource->committed_sessions, 'calculation_version' => (string) $priorOfferSource->calculation_version,
+    'evidence_channel' => (string) $priorOfferSource->evidence_channel, 'evidence_reference_digest' => (string) $priorOfferSource->evidence_reference_digest,
+    'evidence_at' => (string) $priorOfferSource->evidence_at, 'issued_at' => (string) $priorOfferSource->issued_at,
+    'state' => (string) $priorOfferSource->state, 'offer_version' => 1, 'anchor_term_id' => $namespaceTermId,
+    'created_at' => $now, 'created_by' => (int) $priorOfferSource->created_by, 'updated_at' => $now, 'updated_by' => (int) $priorOfferSource->updated_by,
+));
+dzn_dt_assert($priorOfferInserted !== false, 'synthetic prior offer fixture for namespace isolation must persist');
+$otherTermLegacyId = PortalNotificationRecorder::student($studentId, 'direct_term.payment_link.student', 'direct_term', $priorOfferSyntheticId, array('term_reference' => 'OTHER-LEGACY', 'amount' => '1.00', 'portal_url' => 'https://example.test/student-portal/'), 'https://example.test/student-portal/', true);
+dzn_dt_assert($otherTermLegacyId !== null, 'other-Term legacy collision fixture must persist');
+$namespaceDelivery = (new DirectTermPaymentLinkDeliveryService())->deliver($studentId, (object) array('id' => $namespaceTermId, 'reference_code' => 'DZN-TRM-NAMESPACE'), array('amount_due_minor' => 1000, 'currency' => 'AUD'), $namespaceOfferId, 'https://example.test/student-portal/', gmdate('Y-m-d H:i:s'), dzn_dt_key('namespace-separation'));
+$namespaceOfferRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}portal_notifications WHERE id=%d", (int) $namespaceOfferNoticeId));
+$sameTermLegacyRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}portal_notifications WHERE id=%d", (int) $sameTermLegacyId));
+$otherTermLegacyRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}portal_notifications WHERE id=%d", (int) $otherTermLegacyId));
+dzn_dt_assert(($namespaceDelivery['portal']['state'] ?? '') === 'generated' && ($namespaceDelivery['portal']['supersede_state'] ?? '') === 'superseded' && $namespaceOfferRow !== null && ($namespaceOfferRow->expires_at === null || (string) $namespaceOfferRow->expires_at > gmdate('Y-m-d H:i:s')), 'another Term new-kind notice colliding with a Term id must remain active');
+dzn_dt_assert($sameTermLegacyRow !== null && (string) $sameTermLegacyRow->expires_at <= gmdate('Y-m-d H:i:s') && (int) ($namespaceDelivery['portal']['superseded'] ?? 0) >= 1, 'a same-Term legacy Term-id notice must be retired on successful delivery');
+dzn_dt_assert($otherTermLegacyRow !== null && ($otherTermLegacyRow->expires_at === null || (string) $otherTermLegacyRow->expires_at > gmdate('Y-m-d H:i:s')), 'another Term legacy notice colliding with a prior offer id must remain active after successful supersession');
+
+// Same numeric termId and offerId must still retire the legacy same-Term notice (separate namespaces).
+$sameIdTerm = 777778;
+$sameIdLegacyId = PortalNotificationRecorder::student($studentId, 'direct_term.payment_link.student', 'direct_term', $sameIdTerm, array('term_reference' => 'SAME-ID-LEGACY', 'amount' => '1.00', 'portal_url' => 'https://example.test/student-portal/'), 'https://example.test/student-portal/', true);
+$sameIdDelivery = (new DirectTermPaymentLinkDeliveryService())->deliver($studentId, (object) array('id' => $sameIdTerm, 'reference_code' => 'DZN-TRM-SAMEID'), array('amount_due_minor' => 1000, 'currency' => 'AUD'), $sameIdTerm, 'https://example.test/student-portal/', gmdate('Y-m-d H:i:s'), dzn_dt_key('same-id'));
+$sameIdLegacyRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}portal_notifications WHERE id=%d", (int) $sameIdLegacyId));
+dzn_dt_assert($sameIdLegacyId !== null && ($sameIdDelivery['portal']['state'] ?? '') === 'generated' && $sameIdLegacyRow !== null && (string) $sameIdLegacyRow->expires_at <= gmdate('Y-m-d H:i:s'), 'a legacy notice must be retired even when termId equals offerId');
 
 echo "Direct-term runtime: PASS\n";

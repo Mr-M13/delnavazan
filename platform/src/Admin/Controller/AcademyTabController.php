@@ -118,6 +118,10 @@ final class AcademyTabController {
         'direct_term_sessions_incomplete' => 'This Term must have exactly 12 eligible scheduled sessions before a payment link can be issued.',
         'direct_term_teacher_mismatch' => 'Every scheduled session must belong to the Term\'s assigned Teacher before a payment link can be issued.',
         'direct_term_payment_link_audit_failed' => 'The payment-link evidence could not be saved, so the link was not issued. Retry in a moment.',
+        'direct_term_request_key_required' => 'The payment-link form expired. Reload the Enrolments tab and try again.',
+        'direct_term_payment_already_accepted' => 'This payment link is already accepted or being settled, so a new link was not sent. Review the Term funding instead.',
+        'direct_term_payment_link_delivery_audit_failed' => 'The payment-link delivery result could not be saved in the audit trail. Check the Term record before resending.',
+        'instalment_due_date_schedule_unavailable' => 'This Term has no authoritative Lesson 7 schedule for the second-instalment deadline, so no two-instalment payment link was issued. Fix the class schedule first.',
         'direct_term_checkout_open' => 'A payment is already being collected for this Term, so its schedule or classes cannot be changed. Wait for checkout to complete or expire.',
         'commercial_product_unresolved' => 'This Course has no single active standard product, so it cannot be priced. Fix the Course catalogue first.',
         'commercial_price_required' => 'This Student\'s country has no standard price configured for the Course product. Set the regional price in Finance settings first.',
@@ -330,21 +334,22 @@ final class AcademyTabController {
                     self::redirect('Choose a direct renewal Term first.');
                 }
                 $planKind = sanitize_key((string) ($_POST['plan_kind'] ?? 'full'));
+                $requestKey = sanitize_text_field((string) ($_POST['idempotency_key'] ?? ''));
+                if ($requestKey === '') throw new \InvalidArgumentException('direct_term_request_key_required');
                 $payment = (new DirectTermContinuationService())->sendPaymentLink(
                     $termId,
                     (int) get_current_user_id(),
                     array(
                         'plan_kind' => $planKind,
                         'note' => sanitize_textarea_field((string) ($_POST['note'] ?? '')),
+                        'request_key' => $requestKey,
                     )
                 );
-                $delivered = !empty($payment['delivery']['recorded']);
+                $deliverySummary = \Delnavazan\Platform\Core\Application\DirectTermPaymentLinkDeliveryService::operatorSummary((array) ($payment['delivery'] ?? array()));
                 $result = array(
                     'message' => 'Payment step opened (' . (string) ($payment['state'] ?? 'checkout_pending') . ') with '
                         . ($planKind === 'two_instalments' ? 'two instalments' : 'full payment') . '. '
-                        . ($delivered
-                            ? 'The offer is issued and the payment link was delivered to the Student.'
-                            : 'The offer is issued, but the payment-link notification could not be recorded. Sending again re-attempts delivery.'),
+                        . 'The offer is issued. ' . $deliverySummary,
                 );
             } elseif (in_array($operation, array('start_enrolment', 'resend_payment_link', 'decline_continuation', 'reopen_continuation', 'resume_enrolment', 'attest_intro_occurrence', 'move_first_class'), true)) {
                 if ($requestId < 1) {

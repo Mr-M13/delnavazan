@@ -12,6 +12,7 @@ $commandShape=file_get_contents($root.'/src/Core/Application/CommercialCommandSh
 $directEnrol=file_get_contents($root.'/src/Core/Application/DirectEnrolmentService.php');
 $directActivation=file_get_contents($root.'/src/Core/Application/DirectTermActivationService.php');
 $continuation=file_get_contents($root.'/src/Core/Application/DirectTermContinuationService.php');
+$policy=file_get_contents($root.'/src/Core/Application/InstalmentDeadlinePolicy.php');
 $settlementHook=file_get_contents($root.'/src/Integrations/DirectTermSettlementHook.php');
 $worker=file_get_contents($root.'/src/Integrations/DirectTermActivationWorker.php');
 $systemActor=file_get_contents($root.'/src/Core/Application/DirectTermSystemActor.php');
@@ -103,7 +104,9 @@ if(!str_contains($continuation,'direct_term_teacher_mismatch'))throw new Runtime
 // The operator note is retained as durable audit evidence and the link is delivered through the
 // existing student notification surface with the actual delivery state reported back (finding 1).
 if(!str_contains($continuation,'recordPaymentLinkAudit')||!str_contains($continuation,'direct_term.payment_link_sent'))throw new RuntimeException('The operator note must be retained as an audit event');
-if(!str_contains($continuation,'notifyStudent')||!str_contains($continuation,'direct_term.payment_link.student'))throw new RuntimeException('The payment link must be delivered through the student notification surface');
+if(!str_contains($continuation,'notifyStudent'))throw new RuntimeException('The payment link must be delivered through the student notification surface');
+$deliveryService=file_get_contents($root.'/src/Core/Application/DirectTermPaymentLinkDeliveryService.php');
+if(!str_contains($deliveryService,'direct_term.payment_link.student'))throw new RuntimeException('The payment link must use the reviewed direct-Term notification event');
 if(!str_contains($continuation,"'delivery'"))throw new RuntimeException('The payment-link flow must report the actual delivery state');
 
 // Historic import routes a direct renewal (no completed classes, the standard allocation) through the
@@ -195,6 +198,16 @@ if(!str_contains($academyView,"name=\"plan_kind\"")||!str_contains($academyView,
 if(!str_contains($workspaceView,'name="plan_kind"'))throw new RuntimeException('The Enrolment Workspace direct renewal forms must offer the instalment plan');
 if(!str_contains($academyController,"'plan_kind' => sanitize_key")||!str_contains($workspaceController,"'plan_kind' => sanitize_key"))throw new RuntimeException('The controllers must pass the selected payment plan');
 if(!str_contains($continuation,'InstalmentDeadlinePolicy')||!str_contains($continuation,'instalment_due_at')||!str_contains($continuation,'instalment_due_date_policy_version'))throw new RuntimeException('The direct payment-link flow must derive the instalment deadline from the direct pattern');
+if(!str_contains($continuation,'->forTerm(')||!str_contains($policy,'public function forTerm(')||!str_contains($policy,'applicableVersionsForTerm'))throw new RuntimeException('Direct-Term instalment deadlines must resolve the Term own Lesson 7, not the reused pattern send-time cadence');
+if(!str_contains($continuation,"'request_key'")||!str_contains($continuation,'direct_term_payment_already_accepted')||!str_contains($continuation,'direct_term.payment_link_delivery')||!str_contains($continuation,'new DirectTermPaymentLinkDeliveryService()'))throw new RuntimeException('Direct-Term sends must be request-idempotent, refuse accepted-offer resends and record delivery outcomes');
+foreach(array("'generated'","'queued'","'dispatched'","'confirmed'",'NotificationChannelPolicy','DelnavazanEmailRenderer','operatorSummary','expireStudentEventSources') as $needle) if(!str_contains($deliveryService,$needle))throw new RuntimeException('Direct payment-link delivery must distinguish generated/queued/dispatched/confirmed and use approved portal+email channels: '.$needle);
+$inbox=file_get_contents($root.'/src/Portals/PortalNotificationInbox.php');
+$recorder=file_get_contents($root.'/src/Core/Application/PortalNotificationRecorder.php');
+if(!str_contains($inbox,'refreshExisting')||!str_contains($inbox,'function expireSources')||!str_contains($recorder,'expireStudentEventSources'))throw new RuntimeException('Direct payment-link portal notices must refresh stale rows and expire superseded offers');
+if(!str_contains($recorder,"bool \$throwOnFailure=false")||!str_contains($deliveryService,"'supersede_state'")||!str_contains($deliveryService,'earlier notices could not be superseded'))throw new RuntimeException('A failed portal supersede must be recorded/surfaced instead of reported as a clean generated portal state');
+if(!str_contains($deliveryService,"SOURCE_KIND='direct_term_offer'")||!str_contains($deliveryService,"LEGACY_SOURCE_KIND='direct_term'")||!str_contains($deliveryService,'self::LEGACY_SOURCE_KIND,array($termId)'))throw new RuntimeException('Offer-scoped and legacy Term-id notice sources must use separate namespaces so cross-Term ids cannot expire another notice');
+if(!str_contains($inbox,"'wp_user_id'=>(int)\$recipient['wp_user_id']")||!str_contains($inbox,"'button_parts'=>isset(\$rendered['button_parts'])"))throw new RuntimeException('A refreshed portal notice must rebind to the current resolved WordPress recipient and clear stale button parts');
+if(!str_contains($academyController,"'request_key' => \$requestKey")||!str_contains($workspaceController,"'request_key' => 'direct-payment-link:'")||!str_contains($quick,"'request_key' => 'create-direct-renewal:'"))throw new RuntimeException('Every direct payment-link caller must supply a request key for audit/delivery idempotency');
 if(!str_contains($continuation,'changePlan(')||!str_contains($continuation,'offersForTerm'))throw new RuntimeException('A different requested plan must change the live unpaid direct offer instead of issuing a second one');
 if(!str_contains($offer,'$direct=(string)$offer->source_kind===\'direct_term\'')||!str_contains($offer,"'anchor_term_id'=>\$offer->anchor_term_id===null?null:(int)\$offer->anchor_term_id"))throw new RuntimeException('The canonical change-plan authority must support a direct-term offer and preserve its anchor Term');
 

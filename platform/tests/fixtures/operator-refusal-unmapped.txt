@@ -259,7 +259,6 @@ google_redirect_https_required
 guardian_required
 ineligible_subject_state
 initial_assignment_already_recorded
-instalment_due_date_schedule_unavailable
 instrument_setup_
 instrument_setup_ambiguous_
 instrument_setup_ambiguous_standard_product

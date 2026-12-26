@@ -127,10 +127,20 @@ class IntroPaymentRepository {
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}intro_payment_events WHERE provider_key=%s AND provider_event_reference_digest=%s", $providerKey, $eventReferenceDigest));
     }
     public function insertEvent(array $data): int { return $this->insert('intro_payment_events', $data); }
-    /** @return list<object> */
+    /**
+     * Recorded event history for one intro obligation, fail-closed on a failed read.
+     *
+     * Refund ceilings and chargeback exposure are derived from this complete history; treating a
+     * database failure as an empty history would overstate the remaining refundable amount.
+     *
+     * @return list<object>
+     */
     public function eventsFor(int $obligationId): array {
         global $wpdb;
-        return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}intro_payment_events WHERE intro_obligation_id=%d ORDER BY id", $obligationId)) ?: array();
+        $wpdb->last_error = '';
+        $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}intro_payment_events WHERE intro_obligation_id=%d ORDER BY id", $obligationId));
+        if ((string) ($wpdb->last_error ?? '') !== '' || !is_array($rows)) throw new \RuntimeException('intro_payment_history_read_failed');
+        return $rows;
     }
     public function activeSession(int $obligationId, bool $lock = false): ?object {
         global $wpdb;

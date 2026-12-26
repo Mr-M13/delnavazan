@@ -30,7 +30,12 @@ final class ManualRefundReservationRepository {
     /** Amount held by reservations that have not yet produced accepted evidence. */
     public function sumReserved(int $obligationId):int{
         global $wpdb;
-        return (int)$wpdb->get_var($wpdb->prepare("SELECT COALESCE(SUM(amount_minor),0) FROM {$this->p}finance_manual_refund_reservations WHERE obligation_id=%d AND state='reserved'",$obligationId));
+        $wpdb->last_error='';
+        $value=$wpdb->get_var($wpdb->prepare("SELECT COALESCE(SUM(amount_minor),0) FROM {$this->p}finance_manual_refund_reservations WHERE obligation_id=%d AND state='reserved'",$obligationId));
+        if((string)($wpdb->last_error??'')!==''||$value===null||$value===false||!is_numeric($value)){
+            throw new \RuntimeException('financial_exposure_read_failed');
+        }
+        return (int)$value;
     }
     public function nextEventSequence(int $reservationId):int{
         global $wpdb;

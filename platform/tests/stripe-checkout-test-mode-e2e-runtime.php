@@ -2026,6 +2026,100 @@ $v5After = (new ManualRefundService())->refundBalance($obligationDId);
 dzn_checkout_e2e_assert((int) $v5After['chargeback_minor'] === (int) $v5Before['chargeback_minor'] + 1600 && (int) $v5After['remaining_minor'] === (int) $v5Before['remaining_minor'] - 1600, 'A failed reversal-history read must conservatively consume the loss');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='conflicting_payment_evidence' AND obligation_id=%d AND state='open'", $obligationDId)) > $v5ConflictBefore, 'A failed reversal-history read must leave a visible conflict');
 
+// V6/V7. Failed exposure/reservation aggregate reads must fail closed, not look like zero
+//      accepted refunds/chargebacks or zero reserved refunds. Prior accepted refund and chargeback
+//      exposure exists on obligation D before the injected read failure.
+$v6SeedRefund = 're_' . bin2hex(random_bytes(12));
+$v6SeedBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 8, 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $v6SeedRefund, 'object' => 'refund', 'amount' => 500, 'currency' => strtolower((string) $offerD['currency']),
+        'status' => 'succeeded', 'created' => time() - 9, 'charge' => $legacyChargeD,
+    )),
+));
+$intake->receive('stripe', $selector, $v6SeedBody, $headersFor($v6SeedBody));
+$v6SeedRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE provider_key='stripe' AND evidence_kind='refund' AND evidence_reference_digest=%s", \Delnavazan\Platform\Core\Application\CommercialIdempotency::providerReference('stripe', $v6SeedRefund)));
+dzn_checkout_e2e_assert($v6SeedRow !== null && (string) $v6SeedRow->processing_state === 'accepted' && (int) $v6SeedRow->amount_minor === 500, 'The exposure-read failure fixture must persist prior accepted refund exposure');
+$v6EvidenceBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind IN ('refund','chargeback')", $obligationDId));
+$v6ReservationsBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_manual_refund_reservations WHERE obligation_id=%d", $obligationDId));
+$v6FailFilter = static function (string $query) use ($p, $obligationDId): string {
+    if (stripos(ltrim($query), 'SELECT') === 0
+        && str_contains($query, "FROM {$p}commercial_payment_evidence")
+        && str_contains($query, 'SUM(amount_minor)')
+        && preg_match('/obligation_id=' . $obligationDId . '(?:\b|$)/', $query) === 1) {
+        return str_replace('SUM(amount_minor)', 'SUM(no_such_exposure_column)', $query);
+    }
+    return $query;
+};
+$v6Refund = 're_' . bin2hex(random_bytes(12));
+$v6RefundBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 4, 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $v6Refund, 'object' => 'refund', 'amount' => 1000, 'currency' => strtolower((string) $offerD['currency']),
+        'status' => 'succeeded', 'created' => time() - 5, 'charge' => $legacyChargeD,
+    )),
+));
+$v6BalanceFailure = null;
+$v6ManualFailure = null;
+$v6IntakeFailure = null;
+$v6Suppressed = $wpdb->suppress_errors(true);
+add_filter('query', $v6FailFilter, 10, 1);
+try {
+    try { (new ManualRefundService())->refundBalance($obligationDId); } catch (\RuntimeException $error) { $v6BalanceFailure = $error->getMessage(); }
+    try {
+        (new ManualRefundService())->record(array(
+            'offer_uid' => (string) $offerD['offer_uid'], 'obligation_sequence' => 1, 'amount' => '1.00',
+            'evidence_reference' => 'FIN004-EXPOSURE-FAILURE', 'refunded_on' => gmdate('Y-m-d'),
+        ), dzn_checkout_e2e_key('fin004-exposure-failure'));
+    } catch (\RuntimeException $error) { $v6ManualFailure = $error->getMessage(); }
+    try { $intake->receive('stripe', $selector, $v6RefundBody, $headersFor($v6RefundBody)); }
+    catch (\RuntimeException $error) { $v6IntakeFailure = $error->getMessage(); }
+} finally {
+    remove_filter('query', $v6FailFilter, 10);
+    $wpdb->suppress_errors($v6Suppressed);
+}
+dzn_checkout_e2e_assert($v6BalanceFailure === 'financial_exposure_read_failed', 'A failed refund/chargeback exposure aggregate read must fail closed in refundBalance');
+dzn_checkout_e2e_assert($v6ManualFailure === 'financial_exposure_read_failed', 'A manual refund with failed exposure aggregate read must fail closed');
+dzn_checkout_e2e_assert($v6IntakeFailure === 'financial_exposure_read_failed', 'A verified refund intake with failed exposure aggregate read must fail closed');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind IN ('refund','chargeback')", $obligationDId)) === $v6EvidenceBefore,
+    'A failed exposure aggregate read must not accept or insert the refund evidence');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_manual_refund_reservations WHERE obligation_id=%d", $obligationDId)) === $v6ReservationsBefore,
+    'A failed exposure aggregate read must not reserve manual refund balance');
+// Once the read failure clears, the verified refund redelivery converges exactly once.
+$intake->receive('stripe', $selector, $v6RefundBody, $headersFor($v6RefundBody));
+$v6Accepted = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE provider_key='stripe' AND evidence_kind='refund' AND evidence_reference_digest=%s", \Delnavazan\Platform\Core\Application\CommercialIdempotency::providerReference('stripe', $v6Refund)));
+dzn_checkout_e2e_assert($v6Accepted !== null && (string) $v6Accepted->processing_state === 'accepted' && (int) $v6Accepted->amount_minor === 1000,
+    'After an exposure-read failure clears, redelivery must recover exactly one accepted refund');
+$v7ReservationsBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_manual_refund_reservations WHERE obligation_id=%d", $obligationDId));
+$v7EvidenceBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind IN ('refund','chargeback')", $obligationDId));
+$v7FailFilter = static function (string $query) use ($p, $obligationDId): string {
+    if (stripos(ltrim($query), 'SELECT') === 0
+        && str_contains($query, "FROM {$p}finance_manual_refund_reservations")
+        && str_contains($query, 'SUM(amount_minor)')
+        && preg_match('/obligation_id=' . $obligationDId . '(?:\b|$)/', $query) === 1) {
+        return str_replace('SUM(amount_minor)', 'SUM(no_such_reservation_column)', $query);
+    }
+    return $query;
+};
+$v7Failure = null;
+$v7Suppressed = $wpdb->suppress_errors(true);
+add_filter('query', $v7FailFilter, 10, 1);
+try {
+    try {
+        (new ManualRefundService())->record(array(
+            'offer_uid' => (string) $offerD['offer_uid'], 'obligation_sequence' => 1, 'amount' => '1.00',
+            'evidence_reference' => 'FIN004-RESERVED-FAILURE', 'refunded_on' => gmdate('Y-m-d'),
+        ), dzn_checkout_e2e_key('fin004-reserved-failure'));
+    } catch (\RuntimeException $error) { $v7Failure = $error->getMessage(); }
+} finally {
+    remove_filter('query', $v7FailFilter, 10);
+    $wpdb->suppress_errors($v7Suppressed);
+}
+dzn_checkout_e2e_assert($v7Failure === 'financial_exposure_read_failed', 'A failed reservation-balance read must fail closed in manual refunds');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_manual_refund_reservations WHERE obligation_id=%d", $obligationDId)) === $v7ReservationsBefore
+    && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind IN ('refund','chargeback')", $obligationDId)) === $v7EvidenceBefore,
+    'A failed reservation-balance read must not reserve balance or record refund evidence');
+
 // W. A second connection detaches the reversal's provider mapping after reversal attribution
 //    but before its write boundary; the write must fail closed without releasing exposure.
 $wBase = time() - 1500;

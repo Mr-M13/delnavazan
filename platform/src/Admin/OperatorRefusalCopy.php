@@ -82,6 +82,8 @@ final class OperatorRefusalCopy {
         'manual_refund_release_reason_invalid'        => 'Choose one of the listed release reasons. A release frees held refundable balance, so its reason must be a recorded code.',
         'manual_refund_evidence_already_accepted'     => 'A refund was already accepted for this reservation, so it was not released. The refund is now in review; resolve or dismiss it in refund review.',
         'manual_refund_evidence_review_failed'        => 'A refund was already accepted for this reservation and was not released, but its review case could not be opened. Retry the refund with the same reference to recover the review.',
+        'financial_exposure_read_failed'              => 'The refundable balance could not be read safely, so no refund or financial evidence change was made. Retry in a moment.',
+        'intro_payment_history_read_failed'           => 'The introductory payment history could not be read safely, so the payment event was not applied. Retry from the provider delivery.',
         'post_intro_proposal_missing'                 => 'The continuation proposal is missing. Rebuild the continuation before this action.',
         'post_intro_provisional_acceptance_missing'   => 'The Student has not accepted provisionally yet. Wait for acceptance, or record the agreement.',
         'post_intro_preparation_missing'              => 'The continuation preparation is missing. Record the introductory stage first.',

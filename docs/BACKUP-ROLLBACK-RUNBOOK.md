@@ -92,12 +92,16 @@ Never remove it during an active deploy or rollback.
 On a confirmed post-deploy smoke failure, `.github/workflows/deploy-production.yml` runs
 `deployment/qa/production-rollback-decision.sh`. Only when the deployment committed, the primary
 smoke failed, the independent confirmation did not pass, and recorded database compatibility is
-`unchanged` does it invoke `deployment/qa/production-auto-rollback.sh`. That script verifies the
-backup's build identity and the live database schema/completed-migrations snapshot still equal the
-pre-deploy snapshot, acquires the host lock, leaves maintenance enabled, atomically restores only
-the previous plugin/theme directories, verifies the restored build, flushes cache and appends an
-`auto_rolled_back` record to `$PRODUCTION_BACKUP_DIR/deployment-history.jsonl`. It never reads
-`database.sql`, never runs migrations, and never deactivates maintenance if verification fails.
+`unchanged` does it invoke `deployment/qa/production-auto-rollback.sh`. That script first acquires
+the host lock (recording a per-run owner token with cleanup on exit), then verifies the backup's
+build identity/deployment record and that the live build and database schema/completed-migrations
+snapshot still equal the pre-deploy snapshot. It stages/lints the archived previous plugin/theme
+files, then revalidates the live build and database snapshot again immediately before maintenance
+activation and the live swap so a concurrent deployment cannot be overwritten. It leaves
+maintenance enabled, atomically restores only the previous plugin/theme directories, verifies the
+restored build, flushes cache and appends an `auto_rolled_back` record to
+`$PRODUCTION_BACKUP_DIR/deployment-history.jsonl`. It never reads `database.sql`, never runs
+migrations, and never deactivates maintenance if verification fails.
 For any migrated/unknown database state, or if automatic application rollback fails, follow the
 operator restore procedure in this runbook; never restore a database blindly across schema-changing
 migrations. Every deploy and rollback appends a record to `deployment-history.jsonl` (mode 0600)

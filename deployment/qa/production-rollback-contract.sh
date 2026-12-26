@@ -110,6 +110,8 @@ rollback_mkdir_line="$(grep -nF 'if ! mkdir -m 700 "$lock"' "$rollback" | head -
 need "$deploy" 'rm -f "$deployment_lock_owner" 2>/dev/null || true'
 need "$rollback" 'rm -f "$lock_owner" 2>/dev/null || true'
 need "$ROOT/docs/BACKUP-ROLLBACK-RUNBOOK.md" '.deployment.lock/owner'
+runbook="$(cat "$ROOT/docs/BACKUP-ROLLBACK-RUNBOOK.md")"
+grep -Fq 'first acquires' <<<"$runbook" && grep -Fq 'revalidates the live build and database snapshot again immediately before maintenance' <<<"$runbook" || fail 'rollback runbook must describe lock-before-validation and pre-swap revalidation order'
 # Offline behavioral check of the actual extracted release functions.
 lock_test_dir="$(mktemp -d)"
 trap 'rm -rf "$lock_test_dir"' EXIT
@@ -287,6 +289,8 @@ grep -Fq 'is not the failed deployment' "$race_dir/race_build.out" || fail 'pre-
 if grep -Fq 'maintenance-mode activate' "$race_log"; then fail 'pre-swap build revalidation failure must not activate maintenance mode'; fi
 [[ ! -e "$race_backup_root/.deployment.lock" ]] || fail 'build-race failure must release the host lock'
 [[ ! -e "$race_backup_root/deployment-history.jsonl" ]] || fail 'build-race failure must not append a rollback history record'
+[[ "$(sed -n "s/.*DZN_PLATFORM_BUILD_ID', '\([^']*\)'.*/\1/p" "$race_plugin/delnavazan-platform.php")" == 'main-cccccccccccc' ]] || fail 'build-race failure must not swap or overwrite the concurrently changed live files'
+[[ ! -e "$race_dir"/home/.dzn-auto-rollback-* ]] || fail 'build-race failure must remove the staging directory'
 rm -rf "$race_dir"; trap - EXIT
 
 # Workflow wires the guarded rollback only after a confirmed smoke failure and

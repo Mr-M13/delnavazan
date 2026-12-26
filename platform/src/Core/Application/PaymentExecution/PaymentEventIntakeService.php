@@ -806,13 +806,19 @@ final class PaymentEventIntakeService {
                             return $this->reversalAttributionConflict($event,$envelope,$resolved??($reversalAttribution['obligation_id']!==null?(int)$reversalAttribution['obligation_id']:null));
                         }
                         if($reversalAttribution['refusal']===null&&$reversalAttribution['obligation_id']!==null)$resolved=(int)$reversalAttribution['obligation_id'];
+                        $reversalSource='unresolved';
+                        if($reversalAttribution['refusal']===null&&$reversalAttribution['obligation_id']!==null)$reversalSource=($obligationId!==null&&$obligationReference!==null)?'metadata':'mapping';
+                        elseif($obligationId!==null&&$obligationReference!==null)$reversalSource='metadata';
+                        $reversalDigests=$this->relatedObjectDigests($envelope);
                         $evidenceReference=$envelope->evidenceReference()??(string)$envelope->eventReference();
+                        PaymentExecutionSupport::hook('dzn_phase_2a2t_after_reversal_attribution_before_write',(int)$event->id,$resolved===null?null:(int)$resolved);
                         $reversal=$this->decisionWorkUnit('r2_chargeback_reversal',fn():array=>$this->payments->applyChargebackReversal(
                             (string)$envelope->providerKey(),$evidenceReference,(int)($envelope->amountMinor()??0),
                             (string)($envelope->currency()??''),$envelope->providerOccurredAt(),$resolved,
                             'dzn_phase_2a2t_chargeback_reversal:'.(int)$event->id,
                             (int)$event->payment_provider_account_id,
-                            $envelope->eventCreatedAt()??$envelope->providerOccurredAt()
+                            $envelope->eventCreatedAt()??$envelope->providerOccurredAt(),
+                            $reversalDigests,$reversalSource,(int)$event->payment_provider_account_id
                         ));
                         if(($reversal['obligation_id']??null)!==null)$resolved=(int)$reversal['obligation_id'];
                         if(CommercialPaymentService::chargebackReversalOutcome($reversal)==='conflicted'){
@@ -925,6 +931,7 @@ final class PaymentEventIntakeService {
             'student_id'=>$studentId,'teacher_id'=>$teacherId,'offer_id'=>$offerId,'purchase_id'=>$purchaseId,
             'obligation_id'=>$resolvedObligation,'evidence_id'=>$evidenceId,'fingerprint_value'=>$providerKey.':'.$providerDigest,
         ));
+        $this->payments->persistChargebackReversalConflict((int)$event->id,$resolvedObligation,$evidenceId,$offerId,$purchaseId);
         return $this->conflictDecisionFor('chargeback',$offerId,$resolvedObligation,$purchaseId,$evidenceId);
     }
 

@@ -485,3 +485,48 @@ Local checks at this correction head: all 372 PR PHP source-contract commands, m
 lint pass on native PHP 8.3.35; exact-head CI and the next independent review remain required. All
 findings remain OPEN/unwaived pending exact-head verification, review, merge/deploy and
 formal/cross-model verification.
+
+## 14. Independent review cycle 10 corrections (primary GPT-6.2 reviewer)
+
+Cycle 10 returned `CHANGES_REQUIRED` on `b5b73c7d` with five findings; this correction round
+addresses them with one central dispute-state rule shared by loss intake and reversal writes:
+1. **Order-independent reversal authority:** reversal observations are resolved from the complete
+   retained history and provider ordering. Stale observations older than the loss are historical
+   and never undo a valid newer reversal; a second matching reversal no longer stores `reversed` as
+   a restoration target. Contradictory observations restore counted loss accounting via
+   re-evaluation rather than restoring an arbitrary observation snapshot. Signed E2E V1 covers two
+   matching reversals followed by a contradiction (full 2,000 exposure restored, one review case);
+   V2 covers stale and valid same-facts reversals in both delivery orders (valid newer reversal
+   remains authoritative, visible conflict).
+2. **Suppressed-loss restoration:** a loss suppressed by a marker now retains its digest-only
+   obligation/account/transition/mapping metadata in its visible rejection exception;
+   `restoreCountedChargebackEvidence` re-assesses it against the locked settlement when a reversal
+   is contradicted, updates accepted/over-exposure accounting, and opens its routed review case
+   post-commit. Signed E2E V3 covers matching reversal, suppressed older loss, then contradictory
+   reversal on a settled obligation, asserting accepted 1,500 exposure and one review case.
+3. **Complete observation history:** `CommercialCapacityRepository::reversalObservationHistory`
+   reads `limit+1` rows, reports completeness and read success, and never maps failure to empty
+   history. Both marker decisions and reversal writes fail closed on incomplete/failed history.
+   Signed E2E V4 inserts 205 observations beyond the 200-row bound and proves the 2,200 loss is
+   counted conservatively; V5 injects a failed history SELECT and proves the 1,600 loss is counted
+   conservatively with a visible conflict.
+4. **Reversal attribution write revalidation:** reversal intake passes digest-only related object
+   digests, attribution source and account into the reversal write; the locked write re-locks and
+   reproves provider mappings against the obligation (mapping-sourced attribution requires an
+   active consistent mapping; metadata/unresolved allows no mapping but rejects any contradictory
+   active mapping) and records a conflicted command/exception without changing exposure when it
+   fails. Signed E2E W launches a second PHP/DB connection child detached from the reversal's
+   mapping after attribution and before its write boundary and proves the accepted 2,400 loss is
+   unchanged with visible conflict.
+5. **Recoverable attribution conflicts:** static attribution-conflict reversals now persist a
+   deterministic event-specific `apply_chargeback_reversal` command with result state `conflicted`
+   (evidence id when a loss row exists, null before any loss) through
+   `CommercialPaymentService::persistChargebackReversalConflict`. Maintenance recovers the terminal
+   conflict decision from that command. Signed E2E X interrupts the decision append before and
+   after loss existence, proves no redelivery is needed, exactly one terminal decision, and unchanged
+   exposure.
+
+Local checks at this correction head: all 372 PR PHP source-contract commands, method-call check and
+lint pass on native PHP 8.3.35; exact-head CI and next independent review remain required. All
+findings remain OPEN/unwaived pending exact-head verification, review, merge/deploy and
+formal/cross-model verification.

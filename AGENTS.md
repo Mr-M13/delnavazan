@@ -1036,8 +1036,10 @@ is optional strict parity. Docker is required only for the runtime suites.
   malformed schema text is rejected as null/invalid, a stored `deferred` reconciliation command stays
   canonical, a failed WordPress role lookup is distinguished from zero drift, valid-shaped encrypted
   integration settings and an active Meet reference with fallback salt options removed never invoke
-  the credential/reference decryption paths or write salts, and a missing plugin root still reports
-  hook observability unavailable.
+  the credential/reference decryption paths or write salts, an inconsistent booking confirmation is
+  assessed with organizer OAuth health disabled rather than decrypting the Google secret, a
+  versionless legacy cron option is reported unparsed and left byte-for-byte unchanged, and a
+  missing plugin root still reports hook observability unavailable.
   Running these suites inside the already-required
   `Post-intro runtime lifecycle` check makes it enforceable without changing the `Protect main`
   ruleset. No owner settings action is required, and no administrator bypass is used or needed.

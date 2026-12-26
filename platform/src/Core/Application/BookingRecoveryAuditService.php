@@ -12,7 +12,7 @@ final class BookingRecoveryAuditService {
     /** @var array<string,mixed>|null */
     private ?array $organizerCache = null;
 
-    public function __construct() {
+    public function __construct(private bool $includeOrganizerHealth = true) {
         global $wpdb;
         $this->p = $wpdb->prefix . 'dzn_';
     }
@@ -164,6 +164,9 @@ final class BookingRecoveryAuditService {
     /** @return array{state:string,scope_match:bool} */
     private function organizer(): array {
         if ($this->organizerCache !== null) return $this->organizerCache;
+        // Isolated diagnostics disable organizer health because OAuth health resolves the stored
+        // client secret and can generate fallback salts through the WordPress salt helper.
+        if (!$this->includeOrganizerHealth) return $this->organizerCache = array('state' => 'unavailable', 'scope_match' => false);
         $class = '\\Delnavazan\\Platform\\Integrations\\GoogleWorkspace\\GoogleWorkspaceOAuthService';
         if (!class_exists($class)) return $this->organizerCache = array('state' => 'unavailable', 'scope_match' => false);
         try {

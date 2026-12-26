@@ -124,7 +124,25 @@ $meetHook = class_exists($meetWorkerClass) ? (string) $meetWorkerClass::HOOK : '
 $meetOccurrences = 0;
 $meetRecurrences = array();
 $meetNextRun = null;
-$cron = _get_cron_array();
+// Read the stored cron option directly rather than through WordPress's cron reader: that
+// function upgrades a versionless legacy value and persists the converted option.
+$cronReadStatus = 'absent';
+$cron = array();
+$cronOptionRaw = get_option('cron', null);
+if (is_array($cronOptionRaw)) {
+    if (!array_key_exists('version', $cronOptionRaw)) {
+        $cronReadStatus = 'legacy_versionless';
+    } elseif (!is_scalar($cronOptionRaw['version']) || (string) $cronOptionRaw['version'] !== '2') {
+        $cronReadStatus = 'unsupported_version';
+    } else {
+        $cronReadStatus = 'ok';
+        $cron = $cronOptionRaw;
+        unset($cron['version']);
+    }
+} elseif ($cronOptionRaw !== null && $cronOptionRaw !== false) {
+    $cronReadStatus = 'malformed';
+}
+$cronSupported = $cronReadStatus === 'ok' || $cronReadStatus === 'absent';
 $hooks = array();
 foreach ((array) $cron as $timestamp => $events) {
     foreach ((array) $events as $hook => $unused) {
@@ -140,6 +158,12 @@ foreach ((array) $cron as $timestamp => $events) {
             $hooks[(string) $hook] = gmdate('Y-m-d H:i:s', (int) $timestamp);
         }
     }
+}
+if (!$cronSupported) {
+    $meetOccurrences = null;
+    $meetRecurrences = array();
+    $meetNextRun = null;
+    $hooks = array();
 }
 $meetFlagReport = static function (string $name, bool $default, bool $emptyConstantIsFalse, ?string $option): array {
     if (defined($name)) {
@@ -584,8 +608,9 @@ try {
     if (class_exists($recoveryClass)) {
         $bookingRecovery = array(
             'available' => true,
-            'rows' => (new $recoveryClass())->inconsistent(50),
+            'rows' => (new $recoveryClass(false))->inconsistent(50),
             'error' => null,
+            'organizer_read_status' => 'unavailable_isolated_bootstrap',
         );
     } else {
         $bookingRecovery['error'] = 'booking_recovery_service_unavailable';
@@ -727,6 +752,7 @@ foreach ($notificationWorkerDefinitions as $key => $definition) {
         'class_loaded' => class_exists($definition['class']),
         'hook_registered' => null,
         'hook_registration_status' => 'unavailable_isolated_bootstrap',
+        'schedule_read_status' => $cronReadStatus,
         'scheduled' => false,
         'occurrences' => 0,
         'recurrence' => null,
@@ -773,14 +799,20 @@ foreach ($notificationWorkerDefinitions as $key => $definition) {
         'timed_out_run_count' => is_array($health['timed_out_runs'] ?? null) ? count($health['timed_out_runs']) : 0,
         'internal_failure_code' => (string) ($io['code'] ?? '') !== '' ? $safeDiagnosticCode((string) $io['code']) : '',
     );
-    $nextRunTs = $notificationNextRun[$key] ?? null;
-    $overdue = $nextRunTs !== null && (int) $nextRunTs < time() - 300;
-    $scheduled = (bool) $notificationWorkerHealth[$key]['scheduled'];
+    if (!$cronSupported) {
+        $notificationWorkerHealth[$key]['scheduled'] = null;
+        $notificationWorkerHealth[$key]['occurrences'] = null;
+        $notificationWorkerHealth[$key]['recurrence'] = null;
+        $notificationWorkerHealth[$key]['next_run_utc'] = null;
+    }
+    $nextRunTs = $cronSupported ? ($notificationNextRun[$key] ?? null) : null;
+    $overdue = $cronSupported && $nextRunTs !== null && (int) $nextRunTs < time() - 300;
+    $scheduled = $cronSupported ? (bool) $notificationWorkerHealth[$key]['scheduled'] : null;
     $outcome = (string) $notificationWorkerHealth[$key]['health']['last_outcome'];
     $consecutive = (int) $notificationWorkerHealth[$key]['health']['consecutive_failures'];
     $internalCode = (string) $notificationWorkerHealth[$key]['health']['internal_failure_code'];
     $notificationWorkerHealth[$key]['overdue'] = $overdue;
-    $notificationWorkerHealth[$key]['schedule_status'] = !$scheduled ? 'unscheduled' : ($overdue ? 'overdue' : 'scheduled');
+    $notificationWorkerHealth[$key]['schedule_status'] = !$cronSupported ? 'unavailable' : (!$scheduled ? 'unscheduled' : ($overdue ? 'overdue' : 'scheduled'));
     $notificationWorkerHealth[$key]['health_attention'] = $overdue
         || in_array($outcome, array('failed', 'skipped', 'interrupted', 'stalled', 'unknown'), true)
         || $consecutive > 0
@@ -1179,10 +1211,11 @@ $out = array(
             'hook' => $meetHook,
             'hook_registered' => null,
             'hook_registration_status' => 'unavailable_isolated_bootstrap',
-            'scheduled' => $meetOccurrences > 0,
-            'occurrences' => $meetOccurrences,
-            'recurrence' => $meetRecurrences === array() ? null : implode(',', array_keys($meetRecurrences)),
-            'next_run_utc' => $meetNextRun === null ? null : gmdate('Y-m-d H:i:s', (int) $meetNextRun),
+            'schedule_read_status' => $cronReadStatus,
+            'scheduled' => $cronSupported ? ($meetOccurrences > 0) : null,
+            'occurrences' => $cronSupported ? $meetOccurrences : null,
+            'recurrence' => (!$cronSupported || $meetRecurrences === array()) ? null : implode(',', array_keys($meetRecurrences)),
+            'next_run_utc' => (!$cronSupported || $meetNextRun === null) ? null : gmdate('Y-m-d H:i:s', (int) $meetNextRun),
             'cron_disabled' => defined('DISABLE_WP_CRON') ? (bool) DISABLE_WP_CRON : false,
             'health' => $meetWorkerHealth,
         ),
@@ -1197,6 +1230,7 @@ $out = array(
     ),
     'completed_052' => in_array('052_payment_plan_choice', (array) get_option('dzn_platform_completed_migrations', array()), true),
     'cron_disabled' => defined('DISABLE_WP_CRON') ? (bool) DISABLE_WP_CRON : false,
+    'cron_read_status' => $cronReadStatus,
     'cron_hooks' => $hooks,
     'activation_jobs' => $group('post_intro_activation_jobs', 'state'),
     'failed_jobs' => $failedJobs,

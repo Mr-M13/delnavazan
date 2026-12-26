@@ -190,9 +190,11 @@ hardening_raw = open(os.path.join(base, 'hardening.json'), encoding='utf-8').rea
 for forbidden_text in (
     '66-malformed', '<script>', 'v1:', 'runtime-google-client-identifier', 'runtime-sms-sender',
     'runtime-whatsapp-phone', 'runtime-teacher-email', 'organizer@example.invalid',
-    'runtime-synthetic-calendar', base64.b64encode(b'n' * 24).decode(), base64.b64encode(b'c' * 64).decode(),
+    'runtime-synthetic-calendar', 'release_diagnostic_cron_secret_marker', 'should_not_emit',
+    base64.b64encode(b'n' * 24).decode(), base64.b64encode(b'c' * 64).decode(),
 ):
     check(forbidden_text not in hardening_raw, 'hardening: raw secret/malformed/schema text leaked: ' + forbidden_text[:24])
+check(hardening.get('cron_read_status') == 'legacy_versionless' and hardening.get('cron_hooks') == [], 'hardening: legacy cron must not be upgraded or parsed as supported')
 migration = hardening.get('migration_readiness') or {}
 check(migration.get('schema_option') is None and migration.get('schema_option_status') == 'invalid', 'hardening: migration schema invalid')
 check(migration.get('teacher_principal_role_backfill_expected_count') == 1, 'hardening: role expected count')
@@ -222,6 +224,18 @@ for field in (
 ):
     check(presence.get(field) is True, 'hardening: presence-only read false: ' + field)
 meet = hardening.get('meet_operational') or {}
+worker = meet.get('worker') or {}
+check(worker.get('schedule_read_status') == 'legacy_versionless' and 'scheduled' in worker and worker.get('scheduled') is None and 'occurrences' in worker and worker.get('occurrences') is None and worker.get('recurrence') is None and worker.get('next_run_utc') is None, 'hardening: legacy cron worker evidence must be unavailable')
+for worker_name in ('dispatch', 'rule_dispatch'):
+    nworker = (notification.get('worker_health') or {}).get(worker_name) or {}
+    check(nworker.get('schedule_read_status') == 'legacy_versionless' and 'scheduled' in nworker and nworker.get('scheduled') is None and nworker.get('schedule_status') == 'unavailable', 'hardening: legacy cron notification worker evidence must be unavailable: ' + worker_name)
+booking_recovery = meet.get('booking_recovery') or {}
+check(booking_recovery.get('available') is True and booking_recovery.get('organizer_read_status') == 'unavailable_isolated_bootstrap', 'hardening: booking recovery organizer health must be unavailable without decrypting')
+recovery_rows = booking_recovery.get('rows') or []
+check(len(recovery_rows) == 1, 'hardening: inconsistent booking confirmation must be assessed')
+recovery_row = recovery_rows[0]
+check(recovery_row.get('organizer_state') == 'unavailable' and recovery_row.get('organizer_scope_match') is False, 'hardening: booking recovery organizer projection must be unavailable')
+check(recovery_row.get('administrator_retry_eligible') is True and recovery_row.get('recommended_action') == 'retry_booking_projection', 'hardening: booking recovery classification must remain accurate')
 organizer = meet.get('organizer_oauth') or {}
 check(organizer.get('configured') is None and organizer.get('configured_status') == 'unavailable_isolated_bootstrap', 'hardening: organizer configured unavailable')
 check((organizer.get('configuration_presence') or {}).get('application_identifier_present') is True, 'hardening: organizer identifier presence')

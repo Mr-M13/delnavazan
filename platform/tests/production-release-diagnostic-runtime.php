@@ -227,10 +227,76 @@ if ($mode === 'setup') {
         'created_by' => 1,
     ));
     dzn_release_diagnostic_runtime_assert($referenceInserted !== false, 'meet reference fixture failed');
+
+    $bookingRequestId = $wpdb->insert($p . 'booking_requests', array(
+        'uid' => $uid('RDQ'),
+        'reference_code' => 'REQ-RD001',
+        'requested_instrument_id' => 1,
+        'lifecycle_status' => 'submitted',
+        'resolution_state' => 'unresolved',
+        'retention_due_at' => gmdate('Y-m-d H:i:s', time() + 30 * 86400),
+        'version' => 1,
+        'created_at' => $now,
+        'updated_at' => $now,
+        'created_by' => 1,
+        'updated_by' => 1,
+    ));
+    dzn_release_diagnostic_runtime_assert($bookingRequestId !== false, 'booking request fixture failed');
+    $bookingRequestId = (int) $wpdb->insert_id;
+    $deliveryId = $wpdb->insert($p . 'booking_request_teacher_deliveries', array(
+        'uid' => $uid('RDD'),
+        'booking_request_id' => $bookingRequestId,
+        'requested_time_id' => 1,
+        'teacher_id' => $teacherId,
+        'state' => 'accepting',
+        'match_strength' => 'strong',
+        'created_at' => $now,
+        'updated_at' => $now,
+    ));
+    dzn_release_diagnostic_runtime_assert($deliveryId !== false, 'booking delivery fixture failed');
+    $deliveryId = (int) $wpdb->insert_id;
+    $confirmationStart = time() + 86400;
+    $confirmationId = $wpdb->insert($p . 'booking_request_confirmations', array(
+        'uid' => $uid('RDC'),
+        'delivery_id' => $deliveryId,
+        'booking_request_id' => $bookingRequestId,
+        'requested_time_id' => 1,
+        'teacher_id' => $teacherId,
+        'connection_id' => 0,
+        'state' => 'failed',
+        'version' => 1,
+        'starts_at_utc' => gmdate('Y-m-d H:i:s', $confirmationStart),
+        'ends_at_utc' => gmdate('Y-m-d H:i:s', $confirmationStart + 1800),
+        'schedule_timezone' => 'UTC',
+        'local_wall_date' => gmdate('Y-m-d', $confirmationStart),
+        'local_wall_time' => gmdate('H:i:s', $confirmationStart),
+        'provider_code' => 'google_meet',
+        'failure_reason_code' => 'meet_cohost_assignment_blocked',
+        'attempt_count' => 1,
+        'created_at' => $now,
+        'created_by' => 1,
+        'updated_at' => $now,
+        'updated_by' => 1,
+    ));
+    dzn_release_diagnostic_runtime_assert($confirmationId !== false, 'booking confirmation fixture failed');
+    $confirmationId = (int) $wpdb->insert_id;
+
+    update_option('cron', array(
+        time() + 300 => array(
+            'dzn_google_meet_classroom_worker' => array(
+                time() + 300 => array(
+                    'schedule' => 'dzn_five_minutes',
+                    'args' => array('release_diagnostic_cron_secret_marker' => 'should_not_emit'),
+                ),
+            ),
+        ),
+    ), false);
     echo json_encode(array(
         'hardening_fixture' => true,
         'teacher_id' => $teacherId,
         'classroom_id' => $classroomId,
+        'confirmation_id' => $confirmationId,
+        'cron_shape' => 'legacy_versionless',
     )), "\n";
 } elseif ($mode === 'snapshot_after_salt_delete') {
     $placeholders = implode(',', array_fill(0, count($saltOptions), '%s'));

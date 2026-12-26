@@ -3,8 +3,9 @@
 **Date:** 2026-12-26
 **Status:** Decision record **A-16** and consolidated operator/Administrator action package. Freeze
 remains ACTIVE; **all 56 findings remain OPEN/unwaived**; no finding is closed, downgraded or
-waived; production remains build `main-8f9d044a2447` (schema 66) until reviewed changes are merged
-and deployed through the canonical protected workflow. This record does not itself authorise direct
+waived; production remains build `main-8f9d044a2447` (schema 66) until the merged remediation batch
+(PRs #1377–#1391 through `dc55c4bd`) and this docs package are deployed through the canonical
+protected workflow. This record does not itself authorise direct
 production database edits, interactive production shell, secret access or untracked expenditure.
 
 ## 1. Administrator decisions (A-16, 2026-12-26)
@@ -20,12 +21,12 @@ Phase 2 coverage register in [`37`](37-PHASE2-AUDIT-COVERAGE-REGISTER-20261226.m
 | **A-16.2 Q-2** | **APPROVED — Option A.** | Refund the gross amount actually paid in the obligation currency's exact minor units; Delnavazan absorbs provider fees; no automatic fee deduction. Account for discounts, completed refunds, accepted chargebacks and previously reimbursed amounts; never exceed captured/remaining refundable exposure. Refund each paid instalment only within its paid/remaining amount; cancel unpaid future instalments when the refund terminates the enrolment. No currency conversion, no assumed exchange rate, no cross-course allocation and no customer-credit ledger. Future currency minor-unit/rounding rules require explicit configuration before enablement. |
 | **A-16.3 Q-7** | **APPROVED — Option A.** | Keep the technical set-off in the existing authoritative payment/obligation ledger. No customer-account credits and no chargeback-fee pass-through. Finance remains responsible for external provider statement/cashbook reconciliation. Diagnostic aggregates remain triage-only counts/labels and are not event matching, reconciliation or repair authority. |
 | **A-16.4 Q-8** | **APPROVED — Option A with safeguards.** | Approve a narrowly scoped, capability-gated **corrective Finance workflow** for ambiguous/unmatched financial evidence. It must reuse the existing reconciliation/financial authority; expose only sanitized evidence; require explicit operator mapping; validate target/amount/currency/provenance; be idempotent; and write complete audit evidence. It performs **no money movement** (no provider charge/refund). Mappings that could alter refundable balances, entitlements or obligations require **secondary independent authorisation** by a distinct authorised actor; purely informational triage corrections may use a single Finance authority. Approved triage/escalation SLAs: initial triage **1 business day**, escalate unresolved ambiguous/unmapped to Administrator **3 business days**, conflict/over-exposure review **1 business day**. This is an ORP corrective exception, not a general accounting platform. Until the workflow is implemented and verified, maintain **triage-only monitoring/escalation**; do not edit the database directly. |
-| **A-16.5** | **APPROVED — ORP-ENR-004/005/006 remediation.** | Remediate ORP-ENR-004 (verify successor-Term instalment deadlines against the authoritative lesson schedule/payment rules), ORP-ENR-005 (align payment-link delivery with approved channel policy; UI status distinguishes generated/queued/dispatched/confirmed) and ORP-ENR-006 (preserve pre-fix reproduction evidence; correct stale notice/audit dedupe/idempotency while preserving financial integrity and audit; no unrelated features). Implemented for review on branch `fix/orp-direct-term-enr-20261226` (PR #1377; CI/review/merge pending). |
+| **A-16.5** | **APPROVED — ORP-ENR-004/005/006 remediation.** | Remediate ORP-ENR-004 (verify successor-Term instalment deadlines against the authoritative lesson schedule/payment rules), ORP-ENR-005 (align payment-link delivery with approved channel policy; UI status distinguishes generated/queued/dispatched/confirmed) and ORP-ENR-006 (preserve pre-fix reproduction evidence; correct stale notice/audit dedupe/idempotency while preserving financial integrity and audit; no unrelated features). Implemented and merged in PR #1377 (`18d6dadc`, reviewed head `5a52f8ee`; temporary DeepSeek independent-session review APPROVED exact, not GPT-6.2 approval; CI 27/27); finding remains OPEN/unwaived pending canonical deploy/formal verification. |
 | **A-16.6** | **APPROVED — Production operational exceptions investigation and one operator package.** | Investigate and reconcile the 7 open `snapshot_missing_for_lesson` Finance exceptions through the existing authorised Finance workspace; establish affected lessons/cause/financial implications and recovery evidence without fabricating snapshots or substituting current pricing. Also investigate 13 failed reschedule notifications, 1 failed calendar reschedule job, 3 failed post-intro activation jobs and the outstanding `ready_for_review` attendance case; distinguish historical vs active and reuse existing post-intro reconciliation evidence (record 24). Deliver one consolidated operator action package (this record §3), no direct database edits or unauthorised shell. |
-| **A-16.7** | **APPROVED — Attendance actor provisioning procedure.** | Verify provider-evidence actor remains configured and provision only the missing dedicated settlement actor through the approved mechanism. Verify both actors, authority separation and pending count. Do not replay/settle historical cases without eligibility/duplicate-settlement checks. Run the read-only release diagnostic after provisioning. Narrow CLI option `--settlement-only` implemented for review in PR #1386; operator runs it after review/deploy. |
+| **A-16.7** | **APPROVED — Attendance actor provisioning procedure.** | Verify provider-evidence actor remains configured and provision only the missing dedicated settlement actor through the approved mechanism. Verify both actors, authority separation and pending count. Do not replay/settle historical cases without eligibility/duplicate-settlement checks. Run the read-only release diagnostic after provisioning. Narrow CLI option `--settlement-only` merged in PR #1386 (`5098b68e`, reviewed head `c86d56af`; temporary DeepSeek independent-session review APPROVED exact, not GPT-6.2 approval; CI 27/27); operator runs it after canonical deploy. |
 | **A-16.8** | **APPROVED — GPT-6.2 primary reviewer restored; consolidated cross-model review; remediate findings.** | Restore primary GPT-6.2 Sol `reviewer` (not temporary DeepSeek substitution) and conduct the consolidated cross-model review prioritising PR #1372, PR #1369, security containment/session authority, recording consent/playback authority, transactional notification administration and deployment/rollback safety. Retain exact revision/PR traceability; do not repeat completed evidence unnecessarily; record and remediate substantive findings. Finance consolidated review retry outcome and controls review findings are recorded in §2. |
 | **A-16.9** | **APPROVED — Production-representative isolated test environment and operator-controlled restore rehearsal.** | Prepare requirements, cost/access request, isolation controls, sensitive-data handling and restore procedure before execution. Block real notifications, live payment and external production changes. Never restore over production. Escalate expenditure/access for Administrator authorisation before committing resources. Complete outstanding sanitized host/Pi/service/web PHP/MariaDB/cron/backup inventory. Plan/cost request in §4; no resources, credentials or expenditure committed. |
-| **A-16.10** | **APPROVED — Cron diagnostic follow-up and ORP-DATA-001 formal fault-injection/independent verification.** | Safely distinguish valid third-party cron hooks/custom recurrences from genuinely malformed cron data; never modify production cron to satisfy validation; maintain fail-closed output. Diagnostic refinement implemented for review in PR #1385. Complete ORP-DATA-001 formal fault injection/independent verification (migration lease-fencing/diagnostic evidence on PR #1383 remains OPEN/unwaived until verified/merged/deployed and independently reviewed). |
+| **A-16.10** | **APPROVED — Cron diagnostic follow-up and ORP-DATA-001 formal fault-injection/independent verification.** | Safely distinguish valid third-party cron hooks/custom recurrences from genuinely malformed cron data; never modify production cron to satisfy validation; maintain fail-closed output. Diagnostic refinement merged in PR #1385 (`c8108082`, reviewed head `68dc669d`; temporary DeepSeek independent-session review APPROVED exact, not GPT-6.2 approval; CI 27/27), pending deploy/operator read-only diagnostic. Migration lease-fencing PR #1383 merged `6ac29c04` (reviewed head `f97b4c61`, temporary DeepSeek review APPROVED exact); ORP-DATA-001 remains OPEN/unwaived pending canonical deploy, production read-only diagnostic evidence and formal independent fault-injection verification. |
 | **A-16.11** | **APPROVED — Continue Phase 2 audit and coverage.** | Continue auditing remaining domains; maintain coverage register with measurable denominators, completed scope, unreviewed workflows, unresolved invariants and gate requirements. Do not make every corrective implementation a prerequisite for Phase 2 closure unless governance requires it. Submit Phase 2 gate only when actual acceptance requirements are satisfied; continue to the next authorised phase after valid independent approval. Maintain freeze, safeguards, review and OPEN findings. |
 
 ## 2. Consolidated review outcomes and newly recorded findings
@@ -35,18 +36,18 @@ Phase 2 coverage register in [`37`](37-PHASE2-AUDIT-COVERAGE-REGISTER-20261226.m
 The controls review session (`ses_d4e916792ffetrkOHieQlpugbj`) on exact revision
 `60dc8d7f1b140eabb3d8321872ce713895792f7e` returned **CHANGES_REQUIRED** with eight substantive
 source-proven findings. All eight are now recorded in `08-AUDIT-FINDINGS.md` and
-`10-REMEDIATION-REGISTER.md`; remediation PRs are open and review/merge pending:
+`10-REMEDIATION-REGISTER.md`; remediation PRs merged and awaiting canonical deploy/formal verification:
 
 | Finding | Severity | Issue | Remediation branch / PR |
 |---|---|---|---|
-| `ORP-SEC-008` | P1 | Support View containment lost when target session remains valid but switch/target transients and cookie are missing; switched target session can act as ordinary login | `fix/orp-support-view-containment-20261226` PR #1378 (with ORP-SEC-009) |
-| `ORP-SEC-009` | P2 | Support View full-access writes/elevation persisted before mandatory audit; audit failure swallowed | PR #1378 |
-| `ORP-SEC-010` | P2 | Meta Pixel withdrawal neutralized local `fbq`/cleared cookies but did not instruct loaded provider to revoke, remove loader for in-flight load, lock global against late execution, or propagate to other open documents; Node harness did not execute provider script | `fix/orp-meta-withdraw-propagation-20261226` PR #1384 |
-| `ORP-REC-005` | P2 | Recording disposition lookup cast DB failure to empty list; worker could commit `completed/no_capture_assets` | `fix/orp-recording-lookup-failure-20261226` PR #1379 |
-| `ORP-CLS-003` | P2 | Google Meet capture convergence returned `already_disabled`/advanced guard timestamp without current provider read-back; withdrawal reused it, allowing stale local state to hide provider ON | `fix/orp-meet-convergence-verify-20261226` PR #1381 |
-| `ORP-NOT-004` | P2 | `PostIntroRepository::purchaseForOffer()` could not distinguish DB error from no purchase; post-intro resend/reminder payment guard could queue a prompt/audit on failed read | `fix/orp-notification-payment-read-20261226` PR #1380 |
-| `ORP-DEP-002` | P2 | Auto-rollback checked live build/DB markers before host lock and did not revalidate before swap | `fix/orp-rollback-lock-race-20261226` PR #1382 |
-| `ORP-DATA-003` | P2 | Migrator option lease reclaim could overlap an active runner after lease expiry; marker/schema publication not fenced | `fix/orp-migrator-lease-fencing-20261226` PR #1383 (CI runtime rerun after container-owned signal cleanup; review pending) |
+| `ORP-SEC-008` | P1 | Support View containment lost when target session remains valid but switch/target transients and cookie are missing; switched target session can act as ordinary login | PR #1378 merged `b0059482` (with ORP-SEC-009; reviewed head `3fcec6cf`, temporary DeepSeek review APPROVED exact); close active Support Views before deploy |
+| `ORP-SEC-009` | P2 | Support View full-access writes/elevation persisted before mandatory audit; audit failure swallowed | PR #1378 merged `b0059482` (reviewed head `3fcec6cf`; temporary DeepSeek review APPROVED exact) |
+| `ORP-SEC-010` | P2 | Meta Pixel withdrawal neutralized local `fbq`/cleared cookies but did not instruct loaded provider to revoke, remove loader for in-flight load, lock global against late execution, or propagate to other open documents; Node harness did not execute provider script | PR #1384 merged `6f275d4c` (reviewed head `8020a613`; temporary DeepSeek review APPROVED exact); real-provider/browser verification pending deploy |
+| `ORP-REC-005` | P2 | Recording disposition lookup cast DB failure to empty list; worker could commit `completed/no_capture_assets` | PR #1379 merged `8d457579` (reviewed head `9514d306`; temporary DeepSeek review APPROVED exact) |
+| `ORP-CLS-003` | P2 | Google Meet capture convergence returned `already_disabled`/advanced guard timestamp without current provider read-back; withdrawal reused it, allowing stale local state to hide provider ON | PR #1381 merged `9a0957f9` (reviewed head `a97411da`; temporary DeepSeek review APPROVED exact); real-provider shape verification pending deploy |
+| `ORP-NOT-004` | P2 | `PostIntroRepository::purchaseForOffer()` could not distinguish DB error from no purchase; post-intro resend/reminder payment guard could queue a prompt/audit on failed read | PR #1380 merged `c3d02730` (reviewed head `93c0916f`; temporary DeepSeek review APPROVED exact) |
+| `ORP-DEP-002` | P2 | Auto-rollback checked live build/DB markers before host lock and did not revalidate before swap | PR #1382 merged `5765c75b` (reviewed head `ae3268da`; temporary DeepSeek review APPROVED exact) |
+| `ORP-DATA-003` | P2 | Migrator option lease reclaim could overlap an active runner after lease expiry; marker/schema publication not fenced | PR #1383 merged `6ac29c04` (reviewed head `f97b4c61`; temporary DeepSeek review APPROVED exact); formal ORP-DATA-001 verification pending deploy |
 
 ### 2.2 Primary GPT-6.2 consolidated finance review
 
@@ -62,19 +63,21 @@ are now recorded as:
 
 | Finding | Severity | Issue | Remediation |
 |---|---|---|---|
-| `ORP-FIN-004` | P1 | Failed exposure aggregate/event-history reads cast to zero/empty and can be used by commercial reconciliation, manual refund balance and intro refund ceiling to accept evidence against overstated balance | `ORP-REM-037` implemented in PR #1389: checked repository/reservation/history reads fail closed; intro unit and Stripe runtime V6/V7 fault injection; CI green/review pending |
-| `ORP-FIN-005` | P1 | Intro refund/dispute events without intro metadata on the object do not attribute via related Charge/PaymentIntent object mappings to the intro obligation; loss/reversal not reflected in exposure | `ORP-REM-038` implemented in PR #1390: `intro_obligation` related-object attribution with account/mode/ambiguity refusal; signed Stripe runtime scenarios; CI/review pending |
+| `ORP-FIN-004` | P1 | Failed exposure aggregate/event-history reads cast to zero/empty and can be used by commercial reconciliation, manual refund balance and intro refund ceiling to accept evidence against overstated balance | `ORP-REM-037` PR #1389 merged `75f1945d` (reviewed head `456db882`; temporary DeepSeek review APPROVED exact): checked reads fail closed; intro unit and Stripe runtime V6/V7 fault injection; deploy/formal verification pending |
+| `ORP-FIN-005` | P1 | Intro refund/dispute events without intro metadata on the object do not attribute via related Charge/PaymentIntent object mappings to the intro obligation; loss/reversal not reflected in exposure | `ORP-REM-038` PR #1390 merged `bb7e0aaa` (reviewed head `789c6a70`; temporary DeepSeek review APPROVED exact after P1/P2/P3 corrections): related-object attribution/refusals, commercial-only fallback, worker-principal sanitized refusal exceptions; deploy/formal verification pending |
 | `ORP-FIN-006` | P1 (POTENTIAL_RISK) | Cancellation after enrolment activation commit but before capacity handoff/Term creation can leave `current` enrolment with no Term and no retry; cancellation only records finance exception | Proposed `ORP-REM-039`: reconcile provably partial activation through existing enrolment/cancellation authorities or refuse closure with recoverable state; two-connection/retry runtime test |
-| `ORP-FIN-007` | P2 | Late capture/paid-before-closure exception persistence failure swallowed; terminal refusal can hide captured money from retry | `ORP-REM-040` implemented in PR #1391: exception failures propagate and redelivery retries idempotently; unit and real trigger runtime tests; CI/review pending |
+| `ORP-FIN-007` | P2 | Late capture/paid-before-closure exception persistence failure swallowed; terminal refusal can hide captured money from retry | `ORP-REM-040` PR #1391 merged `dc55c4bd` (reviewed head `2cccfc6a`; temporary DeepSeek review APPROVED exact after correction cycles): failures propagate/retry across paid/refunded, fail-closed reads, atomic manual-settlement closed-confirmation exception/rollback; deploy/formal verification pending |
 
 ### 2.3 Existing direct-term findings and remediation status
 
 `ORP-ENR-004/005/006` remain OPEN/unwaived. Pre-fix reproduction for ORP-ENR-006 was captured before
 implementation (same portal notice id/body reused across `$100/$200/$300` changes; expired row not
 refreshed; same-plan repeat/new-note audit collapsed to one row; `full→two_instalments→full` reused
-old full offer/note). PR #1377 implements the approved corrections (Term-own Lesson 7 deadline,
-approved website+email delivery with structured status, offer-scoped portal notices and per-request
-audit/idempotent retry) and is awaiting exact-head CI and independent review.
+old full offer/note). PR #1377 merged `18d6dadc` (reviewed head `5a52f8ee`; temporary DeepSeek
+independent-session review APPROVED exact, not GPT-6.2 approval; CI 27/27) with the approved
+corrections (Term-own Lesson 7 deadline, website+email delivery with structured status, offer-scoped
+portal notices/legacy namespace separation, per-request audit/idempotent retry, failed supersede
+visibility); canonical deploy/formal verification pending.
 
 ## 3. Consolidated operator action package (single list)
 
@@ -83,10 +86,11 @@ personal data or raw provider payloads; report sanitized booleans/counts/status 
 use direct SQL/options edits. Items are ordered by operational value; all remain pending unless
 separately evidenced in the programme record.
 
-1. **Deploy reviewed fixes first (session action, not operator):** after review/merge of the
-   approved remediation PRs, dispatch canonical `deploy-production.yml` from `main` with the exact
-   full `main` SHA, confirm smoke/schema/maintenance/deployment record, then dispatch the authorised
-   read-only `diagnose-production-release.yml`. Do not deploy unreviewed branches and never queue a
+1. **Deploy reviewed fixes first (session action, not operator):** the approved remediation PRs
+   (#1377–#1391) merged through `dc55c4bd`; after merging this docs package, dispatch canonical
+   `deploy-production.yml` from final `main` with the exact full `main` SHA, confirm
+   smoke/schema/maintenance/deployment record, then dispatch the authorised read-only
+   `diagnose-production-release.yml`. Do not deploy unreviewed branches and never queue a
    second production deployment concurrently.
 2. **Finance exceptions — 7 open `snapshot_missing_for_lesson` (run `51915157135`):** open
    **Finance → Finance reconciliation** (`dzn-finance-reconciliation`). Review the 7 open exceptions
@@ -228,7 +232,7 @@ is required for the rehearsal.
 
 ## 5. Cron diagnostic follow-up and ORP-DATA-001 verification plan
 
-- PR #1385 refines read-only release-diagnostic cron classification: valid structurally shaped
+- PR #1385 merged `c8108082` (reviewed head `68dc669d`; temporary DeepSeek independent-session review APPROVED exact, not GPT-6.2 approval; CI 27/27) refines read-only release-diagnostic cron classification: valid structurally shaped
   third-party hooks and custom recurrences are distinguished from truly malformed cron data, raw
   untracked hook/recurrence text is never emitted, and malformed data still fails closed
   (`cron_read_status=malformed`, `cron_hooks=[]`, no fabricated schedule). It adds sanitized
@@ -237,18 +241,16 @@ is required for the rehearsal.
 - After reviewed deployment, dispatch read-only diagnostic and record classification only; never
   modify production cron to satisfy validation. If malformed categories remain non-zero, report
   sanitized category counts for operator investigation without dumping cron option contents.
-- ORP-DATA-001 formal fault injection/independent verification still requires: exact-head reviewed
-  merge/deploy of PR #1383 migration lease-fencing, disposable runtime evidence
-  (active runner lease expiry blocked by session advisory lock; stolen-token fenced marker/schema),
-  independent reviewer verification of exact revision, production read-only diagnostic evidence,
-  and finding closure only after applicable verification; all remain OPEN/unwaived pending those
-  steps.
+- ORP-DATA-001 formal fault injection/independent verification still requires canonical deploy of
+  merged PR #1383 (`6ac29c04`, reviewed head `f97b4c61`, temporary DeepSeek review APPROVED exact;
+  CI 27/27), disposable runtime evidence (active runner lease expiry blocked by session advisory
+  lock; stolen-token fenced marker/schema), independent verification of the exact deployed revision,
+  production read-only diagnostic evidence, and finding closure only after applicable verification;
+  all remain OPEN/unwaived pending those steps.
 
 ## 6. Current status
 
 - All 56 findings OPEN/unwaived (25 confirmed defects / 31 potential risks; 17 P1 / 33 P2 / 6 P3).
 - Decision approvals above are policy/product direction, not finding closure or gate pass.
-- Production remains `main-8f9d044a2447` (schema 66); pending PRs #1377–#1386 are open for
-  CI/independent review; no production mutation/deploy/secret read was performed by this docs
-  package. Freeze ACTIVE; Phase 2 IN PROGRESS; Phase 2 gate not submitted; Q-3/Q-4/Q-5/Q-6 remain
-  open; consolidated review follow-up findings require scoped remediation and verification.
+- Code remediation PRs #1377–#1391 (ENR, Support View, Recording, Meta withdrawal, Meet convergence, Notification lookup, Rollback race, Migrator fencing, Cron diagnostic, Attendance settlement-only CLI, Q-8 Finance workflow, FIN-004/005/007) merged through `dc55c4bd` after exact-head CI green and temporary DeepSeek independent-session reviews APPROVED exact reviewed heads (not GPT-6.2 approval); all findings remain OPEN/unwaived pending canonical deploy and formal verification. ORP-FIN-006/`ORP-REM-039` remains PROPOSED.
+- Production remains `main-8f9d044a2447` (schema 66) until canonical deploy of final `main` including this docs package; no production mutation/deploy/secret read was performed by this docs package. Freeze ACTIVE; Phase 2 IN PROGRESS; Phase 2 gate not submitted; Q-3/Q-4/Q-5/Q-6 remain open.

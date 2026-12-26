@@ -297,6 +297,8 @@ check('ThirdParty/Plugin:Hook@v2' not in open(os.path.join(base, 'third_party_cr
 tp_meet = third_party_cron.get('meet_operational') or {}
 tp_worker = tp_meet.get('worker') or {}
 check(tp_worker.get('schedule_read_status') == 'ok' and tp_worker.get('scheduled') is True and tp_worker.get('recurrence') == 'dzn_five_minutes' and tp_worker.get('occurrences') == 1, 'third_party_cron: tracked worker schedule must remain readable')
+tp_rule_worker = (third_party_cron.get('notification_operational') or {}).get('worker_health', {}).get('rule_dispatch') or {}
+check(tp_rule_worker.get('recurrence') == 'other', 'third_party_cron: custom recurrence on tracked notification worker must map to other')
 
 malformed = load('malformed_cron')
 isolated_checks(malformed, 'malformed_cron', expected_schema=None)
@@ -306,6 +308,7 @@ malformed_diag = malformed.get('cron_diagnostics') or {}
 malformed_categories = malformed_diag.get('malformed_categories') or {}
 check(malformed_diag.get('details_withheld') is True and int(malformed_diag.get('malformed_event_count') or 0) >= 3, 'malformed_cron: structural failure categories must be counted')
 check(int(malformed_categories.get('invalid_timestamp') or 0) >= 3, 'malformed_cron: invalid timestamp buckets must be classified')
+check(int(malformed_categories.get('invalid_event_bucket') or 0) >= 1 and int(malformed_categories.get('invalid_hook_name') or 0) >= 1 and int(malformed_categories.get('invalid_event_shape') or 0) >= 1 and int(malformed_categories.get('invalid_schedule') or 0) >= 1, 'malformed_cron: every structural failure category must be classified')
 malformed_meet = malformed.get('meet_operational') or {}
 malformed_worker = malformed_meet.get('worker') or {}
 check(malformed_worker.get('schedule_read_status') == 'malformed' and 'scheduled' in malformed_worker and malformed_worker.get('scheduled') is None and 'occurrences' in malformed_worker and malformed_worker.get('occurrences') is None and malformed_worker.get('recurrence') is None and malformed_worker.get('next_run_utc') is None, 'malformed_cron: worker must not fabricate scheduling/next-run')
@@ -315,6 +318,8 @@ for worker_name in ('dispatch', 'rule_dispatch'):
     check(nworker.get('schedule_read_status') == 'malformed' and 'scheduled' in nworker and nworker.get('scheduled') is None and nworker.get('schedule_status') == 'unavailable', 'malformed_cron: notification worker must be unavailable: ' + worker_name)
 malformed_raw = open(os.path.join(base, 'malformed_cron.json'), encoding='utf-8').read()
 check('release_diagnostic_unknown_recurrence_marker' not in malformed_raw, 'malformed_cron: unknown recurrence text leaked')
+for secret_marker in ('release_diagnostic_invalid_bucket_marker', 'release_diagnostic_control_hook_marker', 'release_diagnostic_shape_hook_marker', 'release_diagnostic_schedule_hook_marker', 'not-an-event-list'):
+    check(secret_marker not in malformed_raw, 'malformed_cron: malformed stored value leaked: ' + secret_marker)
 check('1970-01-01 00:00:00' not in malformed_raw, 'malformed_cron: fabricated epoch next run leaked')
 
 failed = load('failed_reads')

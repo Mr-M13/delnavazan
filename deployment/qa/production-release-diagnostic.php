@@ -208,8 +208,8 @@ if ($cronReadStatus === 'ok') {
                 && $hook !== ''
                 && trim($hook) !== ''
                 && strlen($hook) <= 191
-                && preg_match('/[\x00-\x1F\x7F]/', $hook) !== 1
-                && preg_match('//u', $hook) === 1;
+                && preg_match('//u', $hook) === 1
+                && preg_match('/[\p{Cc}\p{Cf}]/u', $hook) !== 1;
             if (!$hookValid) {
                 $cronDiagnostics['malformed_categories']['invalid_hook_name']++;
                 $cronMalformedEntries = true;
@@ -901,7 +901,9 @@ foreach ((array) $cron as $timestamp => $events) {
             if (!isset($notificationNextRun[$key]) || $ts < $notificationNextRun[$key]) $notificationNextRun[$key] = $ts;
             foreach ((array) $unused as $event) {
                 $schedule = is_array($event) ? (string) ($event['schedule'] ?? '') : '';
-                if ($schedule !== '') $notificationRecurrences[$key][$schedule] = true;
+                if ($schedule !== '') {
+                    $notificationRecurrences[$key][in_array($schedule, $cronKnownRecurrences, true) ? $schedule : 'other'] = true;
+                }
             }
         }
     }

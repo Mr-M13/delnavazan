@@ -245,6 +245,11 @@ namespace {
                 'third-party-event' => array('schedule' => 'third_party_custom_interval', 'args' => array()),
             ),
         );
+        $dznThirdPartyCron[time() + 425] = array(
+            'dzn_notification_rule_dispatch' => array(
+                'third-party-notification-custom' => array('schedule' => 'third_party_custom_interval', 'args' => array()),
+            ),
+        );
         $GLOBALS['dzn_diag_options']['cron'] = $dznThirdPartyCron;
     } elseif ($dznCronMode === 'malformed_cron') {
         $GLOBALS['dzn_diag_options']['cron'] = array(
@@ -265,6 +270,36 @@ namespace {
                 ),
             ),
         );
+    } elseif ($dznCronMode === 'malformed_root_cron') {
+        $GLOBALS['dzn_diag_options']['cron'] = 'unit_root_secret_marker';
+    } elseif ($dznCronMode === 'malformed_structure_cron') {
+        $dznMalformedStructureCron = array('version' => 2);
+        $dznMalformedStructureCron[time() + 100] = 'unit_invalid_bucket_secret';
+        $dznMalformedStructureCron[time() + 101] = array();
+        $dznMalformedStructureCron[time() + 102] = array(
+            '' => array('empty-hook' => array('schedule' => 'dzn_five_minutes', 'args' => array())),
+            "unit_control_secret\x01hook" => array('control-hook' => array('schedule' => 'dzn_five_minutes', 'args' => array())),
+            "unit_c1_secret\xC2\x85hook" => array('c1-hook' => array('schedule' => 'dzn_five_minutes', 'args' => array())),
+            "unit_invalid_utf8_secret\xC3\x28hook" => array('utf8-hook' => array('schedule' => 'dzn_five_minutes', 'args' => array())),
+            str_repeat('o', 192) => array('overlong-hook' => array('schedule' => 'dzn_five_minutes', 'args' => array())),
+            '   ' => array('whitespace-hook' => array('schedule' => 'dzn_five_minutes', 'args' => array())),
+            'unit_invalid_shape_scalar_secret' => 'not-an-event-list',
+            'unit_invalid_shape_empty_secret' => array(),
+            'unit_invalid_shape_list_secret' => array('bad-event' => 'not-an-array'),
+            'unit_missing_args_secret' => array('bad-event' => array('schedule' => 'dzn_five_minutes')),
+            'unit_bad_args_secret' => array('bad-event' => array('schedule' => 'dzn_five_minutes', 'args' => 'not-an-array')),
+            'dzn_notification_dispatch' => array(
+                'bad-empty' => array('schedule' => '', 'args' => array()),
+                'bad-null' => array('schedule' => null, 'args' => array()),
+                'bad-int' => array('schedule' => 5, 'args' => array()),
+            ),
+        );
+        $dznMalformedStructureCron[time() + 300] = array(
+            'dzn_notification_dispatch' => array(
+                'good-event' => array('schedule' => 'dzn_two_minutes', 'args' => array()),
+            ),
+        );
+        $GLOBALS['dzn_diag_options']['cron'] = $dznMalformedStructureCron;
     } else {
         $GLOBALS['dzn_diag_options']['cron'] = array('version' => 2) + $GLOBALS['dzn_diag_cron'];
     }
@@ -730,7 +765,8 @@ namespace {
     $worker = $meet['worker'] ?? array();
     $assert(($worker['class_loaded'] ?? false) === true, 'Worker class presence is missing.');
     $assert(array_key_exists('hook_registered', $worker) && $worker['hook_registered'] === null && ($worker['hook_registration_status'] ?? '') === 'unavailable_isolated_bootstrap', 'Worker hook registration must always report unavailable in the isolated diagnostic.');
-    if (in_array($mode, array('legacy_cron', 'malformed_cron'), true)) {
+    $malformedModes = array('malformed_cron', 'malformed_root_cron', 'malformed_structure_cron');
+    if (in_array($mode, array_merge(array('legacy_cron'), $malformedModes), true)) {
         $expectedStatus = $mode === 'legacy_cron' ? 'legacy_versionless' : 'malformed';
         $assert(($worker['schedule_read_status'] ?? '') === $expectedStatus, 'Unavailable cron status must be explicit.');
         $assert(array_key_exists('scheduled', $worker) && $worker['scheduled'] === null && array_key_exists('occurrences', $worker) && $worker['occurrences'] === null && $worker['recurrence'] === null && $worker['next_run_utc'] === null, 'Unavailable cron must not be reported as unscheduled/clean.');
@@ -741,6 +777,18 @@ namespace {
             $malformedCategories = $diag['malformed_categories'] ?? array();
             $assert(($diag['malformed_event_count'] ?? 0) >= 2 && ($malformedCategories['invalid_timestamp'] ?? 0) >= 2, 'Malformed cron must classify structural failure categories without exposing stored text.');
             $assert(($diag['valid_event_count'] ?? 0) === 1, 'Valid cron entries must remain countable alongside malformed categories.');
+        } elseif ($mode === 'malformed_root_cron') {
+            $malformedCategories = $diag['malformed_categories'] ?? array();
+            $assert(($malformedCategories['invalid_root'] ?? 0) === 1 && ($diag['malformed_event_count'] ?? 0) === 1 && ($diag['valid_event_count'] ?? 1) === 0, 'Malformed root cron must be counted as one invalid root with no valid events.');
+            $assert(strpos($json, 'unit_root_secret_marker') === false, 'Malformed root cron must never expose the stored scalar.');
+        } elseif ($mode === 'malformed_structure_cron') {
+            $malformedCategories = $diag['malformed_categories'] ?? array();
+            $expectedCategories = array('invalid_root' => 0, 'invalid_timestamp' => 0, 'invalid_event_bucket' => 2, 'invalid_hook_name' => 6, 'invalid_event_shape' => 5, 'invalid_schedule' => 3);
+            $assert($malformedCategories === $expectedCategories && ($diag['malformed_event_count'] ?? 0) === 16 && ($diag['valid_event_count'] ?? 0) === 1, 'Malformed structure cron categories/counts are wrong.');
+            $assert(($out['cron_recurrence_sanitized'] ?? true) === false, 'Invalid schedules must not be counted as sanitized custom recurrences.');
+            foreach (array('unit_invalid_bucket_secret', 'unit_control_secret', 'unit_c1_secret', 'unit_invalid_utf8_secret', 'unit_invalid_shape_scalar_secret', 'unit_missing_args_secret', 'unit_bad_args_secret', 'not-an-event-list', 'not-an-array') as $secret) {
+                $assert(strpos($json, $secret) === false, 'Malformed structure cron must never expose stored values: ' . $secret);
+            }
         }
     } else {
         $assert(($out['cron_read_status'] ?? '') === 'ok', 'Supported cron shape must report ok.');
@@ -748,7 +796,7 @@ namespace {
         $assert(($diag['details_withheld'] ?? false) === true && ($diag['malformed_event_count'] ?? -1) === 0, 'Supported valid cron shape must report zero malformed entries.');
         if ($mode === 'third_party_cron') {
             $assert(($out['cron_recurrence_sanitized'] ?? false) === true, 'Third-party custom recurrence must be sanitized as other.');
-            $assert(($diag['valid_event_count'] ?? 0) === 5 && ($diag['other_hook_count'] ?? 0) === 1 && ($diag['custom_recurrence_count'] ?? 0) === 1, 'Valid third-party hooks/custom recurrences must be classified separately from malformed cron data.');
+            $assert(($diag['valid_event_count'] ?? 0) === 6 && ($diag['other_hook_count'] ?? 0) === 1 && ($diag['custom_recurrence_count'] ?? 0) === 1, 'Valid third-party hooks/custom recurrences must be classified separately from malformed cron data.');
             $assert(!str_contains($json, 'ThirdParty/Plugin:Hook@v2') && !str_contains($json, 'third_party_custom_interval'), 'Third-party hook/recurrence names must never be emitted.');
         }
         $assert(($worker['schedule_read_status'] ?? '') === 'ok', 'Supported cron worker status must report ok.');
@@ -756,6 +804,12 @@ namespace {
         $assert(($worker['occurrences'] ?? 0) === 1, 'Worker occurrence count is wrong.');
         if ($mode === 'unknown_recurrence_cron') {
             $assert(($worker['recurrence'] ?? '') === 'other' && ($out['cron_recurrence_sanitized'] ?? false) === true, 'Unknown recurrence must map to other and be declared sanitized.');
+        } elseif ($mode === 'third_party_cron') {
+            $assert(($worker['recurrence'] ?? '') === 'dzn_five_minutes' && ($out['cron_recurrence_sanitized'] ?? false) === true, 'Third-party cron must preserve the tracked worker recurrence and flag sanitization.');
+            $notificationRule = ($out['notification_operational']['worker_health']['rule_dispatch'] ?? array());
+            $ruleRecurrences = explode(',', (string) ($notificationRule['recurrence'] ?? ''));
+            sort($ruleRecurrences);
+            $assert($ruleRecurrences === array('dzn_two_minutes', 'other'), 'Custom recurrence on a tracked notification worker must map to other.');
         } else {
             $assert(($worker['recurrence'] ?? '') === 'dzn_five_minutes' && ($out['cron_recurrence_sanitized'] ?? true) === false, 'Worker recurrence is wrong.');
         }
@@ -875,7 +929,7 @@ namespace {
     $dispatchHealthOk = ($dispatch['health']['last_outcome'] ?? '') === 'success' && ($dispatch['health']['last_success_at'] ?? '') === gmdate('Y-m-d H:i:s', 1790000120);
     $ruleWorker = $workers['rule_dispatch'] ?? array();
     $ruleHealthOk = ($ruleWorker['health']['last_outcome'] ?? '') === 'failed' && ($ruleWorker['health']['last_failure_error_code'] ?? '') === 'provider_error' && ($ruleWorker['health']['consecutive_failures'] ?? 0) === 2 && ($ruleWorker['health']['active_run_count'] ?? 0) === 1 && ($ruleWorker['health']['timed_out_run_count'] ?? 0) === 1;
-    if (in_array($mode, array('legacy_cron', 'malformed_cron'), true)) {
+    if (in_array($mode, array_merge(array('legacy_cron'), $malformedModes), true)) {
         $expectedStatus = $mode === 'legacy_cron' ? 'legacy_versionless' : 'malformed';
         $assert(($dispatch['class_loaded'] ?? false) === true && $dispatchHookOk && ($dispatch['schedule_read_status'] ?? '') === $expectedStatus && array_key_exists('scheduled', $dispatch) && $dispatch['scheduled'] === null && $dispatch['occurrences'] === null && ($dispatch['schedule_status'] ?? '') === 'unavailable', 'Unavailable cron notification dispatch status must be explicit.');
         $assert($dispatchHealthOk, 'Notification dispatch worker health values are wrong.');
@@ -1049,7 +1103,7 @@ namespace {
     }
 
     if ($mode === 'default') {
-        foreach (array('edges', 'options_absent', 'options_malformed', 'hardening', 'failed_reads', 'isolated_stub', 'legacy_cron', 'unknown_recurrence_cron', 'malformed_cron', 'legacy_booking_recovery') as $childMode) {
+        foreach (array('edges', 'options_absent', 'options_malformed', 'hardening', 'failed_reads', 'isolated_stub', 'legacy_cron', 'unknown_recurrence_cron', 'third_party_cron', 'malformed_cron', 'malformed_root_cron', 'malformed_structure_cron', 'legacy_booking_recovery') as $childMode) {
             $output = array();
             $exitCode = 0;
             exec('DZN_DIAG_UNIT_MODE=' . escapeshellarg($childMode) . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' 2>&1', $output, $exitCode);

@@ -2974,15 +2974,15 @@ $assertRefusedFact = static function (string $label, array $result, string $refu
     $decision = $wpdb->get_row("SELECT * FROM {$p}payment_provider_event_decisions ORDER BY id DESC LIMIT 1");
     dzn_checkout_e2e_assert($decision !== null && (string) $decision->decision_state === 'refused' && (string) $decision->reason_code === $expectedReason, $label . ' must refuse with ' . $expectedReason);
     dzn_checkout_e2e_assert($commercialEvidenceFor($refundReference) === 0, $label . ' must not create commercial payment evidence');
-    dzn_checkout_e2e_assert($openExceptionFor($refundReference) >= 1, $label . ' must leave a fingerprint-keyed open operator exception');
+    dzn_checkout_e2e_assert($openExceptionFor($refundReference) === 1, $label . ' must leave exactly one fingerprint-keyed open operator exception');
 };
 $mixedIntent = 'pi_' . bin2hex(random_bytes(12));
 wp_set_current_user(1);
 (new PaymentProviderObjectService())->link(array(
-    'provider_account_id' => $accountId, 'object_kind' => 'intent', 'canonical_kind' => 'obligation', 'canonical_id' => (int) $obligationId,
+    'provider_account_id' => $accountId, 'object_kind' => 'intent', 'canonical_kind' => 'student', 'canonical_id' => (int) $studentId,
     'object_reference' => $mixedIntent, 'evidence_channel' => 'staff_record',
-    'evidence_reference' => 'mixed-intro-obligation-map-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
-), dzn_checkout_e2e_key('mixed-intro-obligation-map'));
+    'evidence_reference' => 'mixed-intro-student-map-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_checkout_e2e_key('mixed-intro-student-map'));
 $introEventCountBeforeRefusals = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}intro_payment_events");
 $mixedRefund = 're_' . bin2hex(random_bytes(12));
 $mixedResult = $sendRelatedIntroEvent('refund.created', array('id' => $mixedRefund, 'object' => 'refund', 'amount' => 1000, 'currency' => 'aud', 'status' => 'succeeded', 'created' => time() - 18, 'charge' => $chargeA, 'payment_intent' => $mixedIntent, 'metadata' => array()), time() - 17);

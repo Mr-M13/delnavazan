@@ -102,6 +102,7 @@ namespace {
             'at' => 1790000100,
             'code' => 'worker_health_write_failed',
         ),
+        'dzn_financial_reconciliation_cursors' => array('unmatched' => 12, 'secret-provider-text' => 'hidden'),
         'dzn_worker_health_dzn_notification_rule_dispatch' => array(
             'last_started_at' => 1790000200,
             'last_heartbeat_at' => 1790000210,
@@ -138,7 +139,13 @@ namespace {
     }
     function get_bloginfo(string $key = ''): string { return '6.4'; }
     function wp_is_maintenance_mode(): bool { return false; }
-    function get_user_by(string $field, int $id): object|false { return false; }
+    $GLOBALS['dzn_diag_users'] = array(
+        101 => (object) array('roles' => array('dzn_teacher')),
+        102 => (object) array('roles' => array('subscriber')),
+    );
+    function get_user_by(string $field, int $id): object|false {
+        return $GLOBALS['dzn_diag_users'][$id] ?? false;
+    }
     function user_can(int|object $user, string $capability): bool { return false; }
     function get_current_user_id(): int { return 0; }
     function has_action(string $hook): int|false {
@@ -179,6 +186,16 @@ namespace {
                     return str_contains($sql, 'INTERVAL 60 MINUTE') ? 3 : 2;
                 }
             }
+            if (str_contains($sql, 'commercial_payment_evidence')) {
+                if (str_contains($sql, "processing_state='unmatched'")) return 2;
+                if (str_contains($sql, "processing_state='deferred'")) return 1;
+                if (str_contains($sql, "processing_state='rejected'")) return 3;
+                if (str_contains($sql, "processing_state='reversed'")) return 5;
+                if (str_contains($sql, 'reason_code IS NULL')) return 1;
+            }
+            if (str_contains($sql, 'commercial_exceptions') && str_contains($sql, "reason_code='financial_reconciliation_pending'")) return 6;
+            if (str_contains($sql, 'canonical_attendance_cases') && str_contains($sql, "state='settlement_pending'")) return 7;
+            if (str_contains($sql, 'teacher_principal_links') && str_contains($sql, 't.wordpress_user_id')) return 1;
             return str_contains($sql, 'COUNT(*)') ? 0 : null;
         }
         public function get_row(string $sql, mixed $mode = null): ?array {
@@ -220,7 +237,32 @@ namespace {
             }
             return null;
         }
+        public function get_col(string $sql): array {
+            if (str_contains($sql, 'teacher_principal_links l') && str_contains($sql, 'teacher_availability_rules')) return array(101, 102);
+            return array();
+        }
         public function get_results(string $sql, mixed $mode = null): array {
+            if (str_contains($sql, 'commercial_payment_evidence') && str_contains($sql, 'GROUP BY evidence_kind')) {
+                return array(
+                    array('evidence_kind' => 'chargeback', 'processing_state' => 'unmatched', 'reason_code' => 'unmatched_payment_evidence', 'total' => 2),
+                    array('evidence_kind' => 'refund', 'processing_state' => 'accepted', 'reason_code' => '', 'total' => 1),
+                );
+            }
+            if (str_contains($sql, 'commercial_exceptions') && str_contains($sql, 'GROUP BY reason_code')) {
+                return array(
+                    array('reason_code' => 'conflicting_payment_evidence', 'total' => 3),
+                    array('reason_code' => 'secret-provider-text', 'total' => 1),
+                );
+            }
+            if (str_contains($sql, 'finance_exceptions') && str_contains($sql, 'GROUP BY reason_code')) {
+                return array(array('reason_code' => 'manual_over_refund', 'total' => 2));
+            }
+            if (str_contains($sql, 'commercial_commands') && str_contains($sql, 'GROUP BY operation,result_state')) {
+                return array(
+                    array('operation' => 'reconcile_financial_evidence', 'result_state' => 'accepted', 'total' => 4),
+                    array('operation' => 'apply_chargeback_reversal', 'result_state' => 'conflicted', 'total' => 1),
+                );
+            }
             if (str_contains($sql, 'notification_rule_definitions') && str_contains($sql, 'GROUP BY state')) {
                 return array(
                     array('label' => 'active', 'total' => 2),
@@ -569,6 +611,34 @@ namespace {
         $assert(strpos($runtimeJson, $forbidden) === false, 'Runtime compatibility diagnostic leaked raw .htaccess content: ' . $forbidden);
     }
     $assert(($runtime['web_php_version_status'] ?? '') === 'requires_authorised_host_operator_or_shell_probe_evidence' && ($runtime['worker_runtime_status'] ?? '') === 'requires_authorised_host_operator_or_shell_probe_evidence', 'Runtime compatibility unverified status must remain explicit.');
+
+    $migration = $out['migration_readiness'] ?? null;
+    $assert(is_array($migration) && ($migration['read_only'] ?? false) === true, 'Migration readiness diagnostic section must be present and read-only.');
+    $assert(($migration['schema_option'] ?? '') === '58' && ($migration['completed_marker_count'] ?? 0) === 1, 'Migration readiness marker summary is wrong.');
+    $assert(($migration['completed_093_teacher_principal_role_backfill'] ?? true) === false, 'Migration readiness must expose the 093 marker state.');
+    $assert(($migration['teacher_principal_projection_mismatch_count'] ?? null) === 1, 'Teacher principal projection drift count is wrong.');
+    $assert(($migration['teacher_principal_role_backfill_expected_count'] ?? null) === 2 && ($migration['teacher_principal_role_backfill_missing_role_count'] ?? null) === 1, 'Teacher principal role backfill drift counts are wrong.');
+    $assert(($migration['migration_lock_present'] ?? true) === false, 'Migration lock presence must be a boolean.');
+
+    $financial = $out['financial_operational'] ?? null;
+    $assert(is_array($financial) && ($financial['read_only'] ?? false) === true, 'Financial operational section must be present and read-only.');
+    $assert(($financial['unmatched_evidence_count'] ?? 0) === 2 && ($financial['deferred_evidence_count'] ?? 0) === 1 && ($financial['rejected_evidence_count'] ?? 0) === 3 && ($financial['reversed_evidence_count'] ?? 0) === 5, 'Financial evidence state counts are wrong.');
+    $assert(($financial['reconciliation_pending_exception_count'] ?? 0) === 6 && ($financial['legacy_unmarked_accepted_chargeback_count'] ?? 0) === 1, 'Financial exception/reconciliation counts are wrong.');
+    $evidenceFirst = $financial['refund_chargeback_evidence'][0] ?? array();
+    $assert(($evidenceFirst['evidence_kind'] ?? '') === 'chargeback' && ($evidenceFirst['processing_state'] ?? '') === 'unmatched' && ($evidenceFirst['reason_code'] ?? '') === 'unmatched_payment_evidence' && ($evidenceFirst['total'] ?? 0) === 2, 'Financial evidence aggregate is wrong.');
+    $assert(array_key_exists('reason_code', $financial['refund_chargeback_evidence'][1] ?? array()) && $financial['refund_chargeback_evidence'][1]['reason_code'] === null, 'Empty evidence reason must normalise to null.');
+    $openReasons = array_column($financial['open_commercial_exceptions'] ?? array(), 'total', 'reason_code');
+    $assert(($openReasons['conflicting_payment_evidence'] ?? 0) === 3 && ($openReasons['other'] ?? 0) === 1 && !isset($openReasons['secret-provider-text']), 'Open commercial exception reasons must be normalised safely.');
+    $assert(($financial['open_finance_exceptions'][0]['reason_code'] ?? '') === 'manual_over_refund' && ($financial['open_finance_exceptions'][0]['total'] ?? 0) === 2, 'Open finance exception aggregate is wrong.');
+    $commandFirst = $financial['reconciliation_command_states'][0] ?? array();
+    $assert(($commandFirst['operation'] ?? '') === 'reconcile_financial_evidence' && ($commandFirst['result_state'] ?? '') === 'accepted' && ($commandFirst['total'] ?? 0) === 4, 'Reconciliation command state aggregate is wrong.');
+    $assert(($financial['reconciliation_cursor_option_present'] ?? false) === true && ($financial['reconciliation_cursor_keys'] ?? array()) === array('unmatched'), 'Reconciliation cursor keys must be allowlisted.');
+    $financialJson = (string) json_encode($financial, JSON_UNESCAPED_SLASHES);
+    $assert(strpos($financialJson, 'secret-provider-text') === false && strpos($financialJson, 'hidden') === false, 'Financial diagnostic must not expose unrecognised labels or cursor values.');
+
+    $actors = $meet['attendance_actors'] ?? null;
+    $assert(is_array($actors) && ($actors['read_only'] ?? false) === true, 'Attendance actor diagnostic section must be present and read-only.');
+    $assert(($actors['provider_evidence_configured'] ?? true) === false && ($actors['settlement_configured'] ?? true) === false && ($actors['pending_settlements_count'] ?? 0) === 7, 'Attendance actor readiness/pending counts are wrong.');
 
     echo "Production release diagnostic output unit passed\n";
 }

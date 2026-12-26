@@ -796,6 +796,100 @@ $runtimeCompatibility = array(
     'worker_runtime_status' => 'requires_authorised_host_operator_or_shell_probe_evidence',
 );
 
+$safeCode = static function ($value): ?string {
+    $value = trim((string) $value);
+    if ($value === '') return null;
+    return preg_match('/^[a-z0-9_]{1,64}$/D', $value) === 1 ? $value : 'other';
+};
+$completedMigrations = (array) get_option('dzn_platform_completed_migrations', array());
+$roleBackfillUsers = $wpdb->get_col("SELECT DISTINCT l.wordpress_user_id FROM {$p}teacher_principal_links l INNER JOIN {$p}teacher_onboarding_states o ON o.teacher_id=l.teacher_id INNER JOIN {$p}teachers t ON t.id=l.teacher_id INNER JOIN {$p}teacher_availability_profiles p ON p.teacher_id=t.id AND p.status='active' AND p.timezone=t.timezone INNER JOIN {$p}teacher_availability_rules r ON r.profile_id=p.id AND r.teacher_id=t.id AND r.status='active' AND r.timezone=p.timezone AND r.state IN ('preferred','requestable') WHERE l.wordpress_user_id IS NOT NULL AND l.status='active' AND l.revoked_at IS NULL AND o.state='active' AND o.readiness_state='ready' AND t.status='active' AND t.archived_at IS NULL");
+$roleBackfillReadOk = $wpdb->last_error === '';
+$roleBackfillMissing = 0;
+if ($roleBackfillReadOk) {
+    foreach ((array) $roleBackfillUsers as $roleBackfillUserId) {
+        $roleBackfillUser = get_user_by('id', (int) $roleBackfillUserId);
+        if ($roleBackfillUser && !in_array('dzn_teacher', (array) ($roleBackfillUser->roles ?? array()), true)) $roleBackfillMissing++;
+    }
+}
+$teacherProjectionMismatch = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}teacher_principal_links l INNER JOIN {$p}teachers t ON t.id=l.teacher_id WHERE l.status='active' AND l.revoked_at IS NULL AND (t.wordpress_user_id IS NULL OR t.wordpress_user_id<>l.wordpress_user_id)");
+$teacherProjectionReadOk = $wpdb->last_error === '';
+$migrationLock = get_option('dzn_platform_migration_lock', false);
+$migrationReadiness = array(
+    'read_only' => true,
+    'schema_option' => (string) get_option('dzn_platform_schema_version'),
+    'completed_marker_count' => count($completedMigrations),
+    'completed_093_teacher_principal_role_backfill' => in_array('093_teacher_principal_role_backfill', $completedMigrations, true),
+    'completed_099_booking_waiting_list' => in_array('099_booking_waiting_list', $completedMigrations, true),
+    'completed_099_post_intro_recovery_diagnostics' => in_array('099_post_intro_recovery_diagnostics', $completedMigrations, true),
+    'completed_101_configuration_centre' => in_array('101_configuration_centre', $completedMigrations, true),
+    'completed_103_notification_rule_engine' => in_array('103_notification_rule_engine', $completedMigrations, true),
+    'migration_lock_present' => $migrationLock !== false && $migrationLock !== null && $migrationLock !== '',
+    'teacher_principal_projection_mismatch_count' => $teacherProjectionReadOk ? $teacherProjectionMismatch : null,
+    'teacher_principal_role_backfill_expected_count' => $roleBackfillReadOk ? count((array) $roleBackfillUsers) : null,
+    'teacher_principal_role_backfill_missing_role_count' => $roleBackfillReadOk ? $roleBackfillMissing : null,
+);
+$financialEvidenceRows = $wpdb->get_results("SELECT evidence_kind,processing_state,COALESCE(reason_code,'') reason_code,COUNT(*) total FROM {$p}commercial_payment_evidence WHERE evidence_kind IN ('refund','chargeback') GROUP BY evidence_kind,processing_state,COALESCE(reason_code,'') ORDER BY evidence_kind,processing_state,reason_code", ARRAY_A) ?: array();
+$financialEvidence = array();
+foreach ($financialEvidenceRows as $row) {
+    $evidenceKind = in_array((string) ($row['evidence_kind'] ?? ''), array('refund', 'chargeback'), true) ? (string) $row['evidence_kind'] : 'other';
+    $processingState = preg_match('/^[a-z0-9_]{1,32}$/D', (string) ($row['processing_state'] ?? '')) === 1 ? (string) $row['processing_state'] : 'other';
+    $financialEvidence[] = array(
+        'evidence_kind' => $evidenceKind,
+        'processing_state' => $processingState,
+        'reason_code' => $safeCode($row['reason_code'] ?? null),
+        'total' => (int) ($row['total'] ?? 0),
+    );
+}
+$commercialExceptionRows = $wpdb->get_results("SELECT reason_code,COUNT(*) total FROM {$p}commercial_exceptions WHERE state='open' GROUP BY reason_code ORDER BY reason_code", ARRAY_A) ?: array();
+$openCommercialExceptions = array();
+foreach ($commercialExceptionRows as $row) {
+    $openCommercialExceptions[] = array('reason_code' => $safeCode($row['reason_code'] ?? null) ?? 'other', 'total' => (int) ($row['total'] ?? 0));
+}
+$financeExceptionRows = $wpdb->get_results("SELECT reason_code,COUNT(*) total FROM {$p}finance_exceptions WHERE state='open' GROUP BY reason_code ORDER BY reason_code", ARRAY_A) ?: array();
+$openFinanceExceptions = array();
+foreach ($financeExceptionRows as $row) {
+    $openFinanceExceptions[] = array('reason_code' => $safeCode($row['reason_code'] ?? null) ?? 'other', 'total' => (int) ($row['total'] ?? 0));
+}
+$reconciliationCommandRows = $wpdb->get_results("SELECT operation,result_state,COUNT(*) total FROM {$p}commercial_commands WHERE operation IN ('reconcile_financial_evidence','apply_chargeback_reversal') GROUP BY operation,result_state ORDER BY operation,result_state", ARRAY_A) ?: array();
+$reconciliationCommandStates = array();
+foreach ($reconciliationCommandRows as $row) {
+    $reconciliationCommandStates[] = array(
+        'operation' => $safeCode($row['operation'] ?? null) ?? 'other',
+        'result_state' => $safeCode($row['result_state'] ?? null) ?? 'other',
+        'total' => (int) ($row['total'] ?? 0),
+    );
+}
+$financeCursors = get_option('dzn_financial_reconciliation_cursors', array());
+$financeCursorKeys = array();
+if (is_array($financeCursors)) {
+    foreach (array('legacy', 'orphan', 'deferred', 'pending', 'unmatched', 'restored_review') as $cursorKey) {
+        if (array_key_exists($cursorKey, $financeCursors)) $financeCursorKeys[] = $cursorKey;
+    }
+}
+$financialOperational = array(
+    'read_only' => true,
+    'refund_chargeback_evidence' => $financialEvidence,
+    'unmatched_evidence_count' => $count('commercial_payment_evidence', "evidence_kind IN ('refund','chargeback') AND processing_state='unmatched'"),
+    'deferred_evidence_count' => $count('commercial_payment_evidence', "evidence_kind IN ('refund','chargeback') AND processing_state='deferred'"),
+    'rejected_evidence_count' => $count('commercial_payment_evidence', "evidence_kind IN ('refund','chargeback') AND processing_state='rejected'"),
+    'reversed_evidence_count' => $count('commercial_payment_evidence', "evidence_kind IN ('refund','chargeback') AND processing_state='reversed'"),
+    'reconciliation_pending_exception_count' => $count('commercial_exceptions', "reason_code='financial_reconciliation_pending' AND state='open'"),
+    'legacy_unmarked_accepted_chargeback_count' => $count('commercial_payment_evidence', "evidence_kind='chargeback' AND processing_state='accepted' AND (reason_code IS NULL OR reason_code='')"),
+    'open_commercial_exceptions' => $openCommercialExceptions,
+    'open_finance_exceptions' => $openFinanceExceptions,
+    'reconciliation_command_states' => $reconciliationCommandStates,
+    'reconciliation_cursor_option_present' => is_array($financeCursors) && $financeCursors !== array(),
+    'reconciliation_cursor_keys' => $financeCursorKeys,
+);
+$attendanceActorOperational = array(
+    'read_only' => true,
+    'provider_evidence_configured' => class_exists('Delnavazan\\Platform\\Core\\Application\\ProviderEvidenceSystemActor')
+        && \Delnavazan\Platform\Core\Application\ProviderEvidenceSystemActor::isConfigured(),
+    'settlement_configured' => class_exists('Delnavazan\\Platform\\Core\\Application\\CanonicalAttendanceSettlementSystemActor')
+        && \Delnavazan\Platform\Core\Application\CanonicalAttendanceSettlementSystemActor::isConfigured(),
+    'pending_settlements_count' => $count('canonical_attendance_cases', "state='settlement_pending'"),
+);
+
 $out = array(
     'schema' => (string) get_option('dzn_platform_schema_version'),
     'build' => defined('DZN_PLATFORM_BUILD_ID') ? (string) DZN_PLATFORM_BUILD_ID : null,
@@ -810,6 +904,8 @@ $out = array(
     })(),
     'notification_operational' => $notificationOperational,
     'runtime_compatibility' => $runtimeCompatibility,
+    'migration_readiness' => $migrationReadiness,
+    'financial_operational' => $financialOperational,
     'admin_lesson_screen' => $adminLessonScreen,
     'replacement_actor' => $actorInfo($replacementActorId),
     'reschedule_actor' => $actorInfo($rescheduleActorId),
@@ -887,6 +983,7 @@ $out = array(
             'health' => $meetWorkerHealth,
         ),
         'organizer_oauth' => $meetOrganizer,
+        'attendance_actors' => $attendanceActorOperational,
         'code_probe' => $meetCodeProbe,
         'upcoming_probe' => $meetUpcomingProbe,
         'recording_configuration' => $meetRecordingConfiguration,

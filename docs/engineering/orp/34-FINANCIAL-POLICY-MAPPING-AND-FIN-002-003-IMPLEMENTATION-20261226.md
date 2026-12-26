@@ -239,7 +239,7 @@ Corrections applied before the next exact-head review:
    rows, out-of-order reversal timestamps and unresolvable/incomplete financial events preserved as
    non-prunable observed decisions plus visible exceptions; each E2E scenario uses a distinct
    synthetic source/course product and the reconciliation concurrency fixture takes fresh sources
-   after the manual-refund concurrency fixture, while the foreign-account fixture is suspended so readiness still observes exactly one active Stripe test account; `intro-payment-unit.php` covers deferred intro
+   after the manual-refund concurrency fixture with distinct lesson anchor sequences (so the shared Teacher's earlier past-slot schedule cannot collide), while the foreign-account fixture is suspended so readiness still observes exactly one active Stripe test account; `intro-payment-unit.php` covers deferred intro
    refunds and chargeback cap.
 
 All findings remain OPEN/unwaived pending exact-head CI, independent review, merge/deploy and formal

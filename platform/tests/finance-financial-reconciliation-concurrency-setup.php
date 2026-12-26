@@ -25,14 +25,14 @@ dzn_r1_fix_availability($fixture['teachers'] ?? array());
 // The manual-refund concurrency suite reuses source[0] in the same database; take fresh distinct
 // sources so the order-independent fixture never collides with its earlier Student schedule.
 $sourceA = $fixture['sources'][1] ?? $fixture['sources'][0];
-$scenarioA = dzn_r1_fix_scenario($sourceA, 'recon-race-settle', 1);
+$scenarioA = dzn_r1_fix_scenario($sourceA, 'recon-race-settle', 2);
 $productA = dzn_r1_fix_product((int)$scenarioA['course_id'], 'AU', 25000, 'recon-race-settle');
 dzn_r1_fix_activate_enrolment((int)$scenarioA['enrolment_id'], 'recon-race-settle');
 dzn_r1_fix_pattern($scenarioA, 'recon-race-settle');
 $offerA = dzn_r1_fix_offer($scenarioA, $productA, 'full', 'recon-race-settle');
 $obligationA = dzn_r1_fix_obligation($offerA, 1);
 $sourceB = $fixture['sources'][2] ?? $fixture['sources'][0];
-$scenarioB = dzn_r1_fix_scenario($sourceB, 'recon-race-exposure', 2);
+$scenarioB = dzn_r1_fix_scenario($sourceB, 'recon-race-exposure', 3);
 $productB = dzn_r1_fix_product((int)$scenarioB['course_id'], 'AU', 25000, 'recon-race-exposure');
 dzn_r1_fix_activate_enrolment((int)$scenarioB['enrolment_id'], 'recon-race-exposure');
 dzn_r1_fix_pattern($scenarioB, 'recon-race-exposure');

@@ -214,7 +214,7 @@ final class RecordingControlPlane {
         if(!in_array($subjectType,array('teacher','student'),true))throw new \InvalidArgumentException('recording_subject_type_invalid');
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         $column=$subjectType==='teacher'?'teacher_id':'student_id';
-        $rows=(array)$wpdb->get_results($wpdb->prepare("SELECT id FROM {$p}recordings WHERE {$column}=%d AND lifecycle_state NOT IN (%s) ORDER BY id",$subjectId,RecordingLifecycle::DELETION_REQUIRED));
+        $rows=$this->recordingRowsOrFail($wpdb->prepare("SELECT id FROM {$p}recordings WHERE {$column}=%d AND lifecycle_state NOT IN (%s) ORDER BY id",$subjectId,RecordingLifecycle::DELETION_REQUIRED));
         $out=array();foreach($rows as $row)$out[]=$this->withdrawRecording((int)$row->id,$actor,$reason);
         return array('subject_type'=>$subjectType,'subject_id'=>$subjectId,'recordings'=>$out);
     }
@@ -222,7 +222,7 @@ final class RecordingControlPlane {
     /** Withdrawal is server-resolved; it never accepts a browser lesson, principal or path. */
     public function withdrawForLesson(int $lessonId,int $actor,string $reason='withdrawal'):array{
         global $wpdb;$p=$wpdb->prefix.'dzn_';
-        $rows=(array)$wpdb->get_results($wpdb->prepare("SELECT * FROM {$p}recordings WHERE lesson_id=%d AND lifecycle_state NOT IN (%s) ORDER BY id",$lessonId,RecordingLifecycle::DELETION_REQUIRED));
+        $rows=$this->recordingRowsOrFail($wpdb->prepare("SELECT * FROM {$p}recordings WHERE lesson_id=%d AND lifecycle_state NOT IN (%s) ORDER BY id",$lessonId,RecordingLifecycle::DELETION_REQUIRED));
         $out=array();
         foreach($rows as $recording)$out[]=$this->withdrawRecording((int)$recording->id,$actor,$reason);
         return array('lesson_id'=>$lessonId,'recordings'=>$out);
@@ -237,7 +237,9 @@ final class RecordingControlPlane {
      */
     public function withdrawForLessonWithinTransaction(int $lessonId,int $actor,string $reason='withdrawal'):array{
         global $wpdb;$p=$wpdb->prefix.'dzn_';
-        $rows=(array)$wpdb->get_results($wpdb->prepare("SELECT * FROM {$p}recordings WHERE lesson_id=%d AND lifecycle_state NOT IN (%s) ORDER BY id",$lessonId,RecordingLifecycle::DELETION_REQUIRED));
+        // A failed lookup must never look like "no recordings": the worker would otherwise
+        // commit completed/no_capture_assets while dispositions remain outstanding.
+        $rows=$this->recordingRowsOrFail($wpdb->prepare("SELECT * FROM {$p}recordings WHERE lesson_id=%d AND lifecycle_state NOT IN (%s) ORDER BY id",$lessonId,RecordingLifecycle::DELETION_REQUIRED));
         $out=array();$now=$this->now();
         foreach($rows as $recording){
             $outcome=$this->withdrawRecordingBody((int)$recording->id,$actor,$reason,$now);
@@ -245,6 +247,17 @@ final class RecordingControlPlane {
             $out[]=$outcome['result'];
         }
         return array('lesson_id'=>$lessonId,'recordings'=>$out);
+    }
+
+    /**
+     * @return list<object>
+     */
+    private function recordingRowsOrFail(mixed $preparedSql):array{
+        global $wpdb;
+        $wpdb->last_error='';
+        $rows=$wpdb->get_results($preparedSql);
+        if(!is_array($rows)||(string)$wpdb->last_error!=='')throw new \RuntimeException('recording_persistence_failed');
+        return array_values($rows);
     }
 
     public function withdrawRecording(int $recordingId,int $actor,string $reason='withdrawal'):array{

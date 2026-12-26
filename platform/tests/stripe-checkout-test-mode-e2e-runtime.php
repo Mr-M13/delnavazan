@@ -2413,14 +2413,17 @@ $finDisputeEnvelope = static function (string $dispute, string $chargeRef, ?stri
         'livemode' => false, 'data' => array('object' => $object),
     ));
 };
-$acFin = $newFinancialOffer('history-proof');
-$acOffer = $acFin['offer'];
-$acObligationId = (int) $acFin['obligation']['obligation_id'];
-wp_set_current_user(1);
-dzn_r1_fix_settle($acOffer, 1, 'fin002-history-proof');
+$acOffer = $offerC;
+$acObligationId = $obligationCId;
 $acCharge = 'ch_' . bin2hex(random_bytes(12));
 $acIntent = 'pi_' . bin2hex(random_bytes(12));
-$linkObject($acObligationId, 'charge', $acCharge, 'history-proof');
+wp_set_current_user(1);
+$acLink = (new PaymentProviderObjectService())->link(array(
+    'provider_account_id' => $accountId, 'object_kind' => 'charge', 'canonical_kind' => 'obligation', 'canonical_id' => $acObligationId,
+    'object_reference' => $acCharge, 'evidence_channel' => 'staff_record',
+    'evidence_reference' => 'fin002-history-proof-link-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_checkout_e2e_key('fin002-history-proof-link'));
+dzn_checkout_e2e_assert((string) ($acLink['state'] ?? '') === 'linked', 'AC loss mapping must link');
 $acDispute = 'dp_' . bin2hex(random_bytes(12));
 $acDigest = \Delnavazan\Platform\Core\Application\CommercialIdempotency::providerReference('stripe', $acDispute);
 $acBase = time() - 2900;
@@ -2462,14 +2465,14 @@ dzn_checkout_e2e_assert($acEvidence !== null && (string) $acEvidence->processing
 $acAfter = (new ManualRefundService())->refundBalance($acObligationId);
 dzn_checkout_e2e_assert((int) $acAfter['chargeback_minor'] === (int) $acBefore['chargeback_minor'] + 1500 && (int) $acAfter['remaining_minor'] === (int) $acBefore['remaining_minor'] - 1500, 'AC restored exposure must be exactly 1,500');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d AND kind='chargeback'", (int) $acEvidence->id)) === 1, 'AC restored loss must open exactly one routed review case');
+wp_set_current_user(1);
+$acDetach = (new PaymentProviderObjectService())->detach((int) $acLink['provider_object_id'], dzn_checkout_e2e_evidence('fin002-history-proof-detach'), dzn_checkout_e2e_key('fin002-history-proof-detach'));
+dzn_checkout_e2e_assert((string) ($acDetach['state'] ?? '') === 'detached', 'AC mapping cleanup must detach after proof');
 
 // AD. An unmatched older loss, a matching newer reversal bound to the obligation, then the
 //     obligation mapping must suppress the loss without counting exposure.
-$adFin = $newFinancialOffer('unmatched-later-reversal');
-$adOffer = $adFin['offer'];
-$adObligationId = (int) $adFin['obligation']['obligation_id'];
-wp_set_current_user(1);
-dzn_r1_fix_settle($adOffer, 1, 'fin002-unmatched-later-reversal');
+$adOffer = $offerK;
+$adObligationId = $obligationKId;
 $adCharge = 'ch_' . bin2hex(random_bytes(12));
 $adIntent = 'pi_' . bin2hex(random_bytes(12));
 $adDispute = 'dp_' . bin2hex(random_bytes(12));
@@ -2489,7 +2492,7 @@ dzn_checkout_e2e_assert(($adReversalAck['verification_state'] ?? null) === 'veri
 $adReversalEvent = (int) $wpdb->get_var("SELECT id FROM {$p}payment_provider_events ORDER BY id DESC LIMIT 1");
 $adReversalDecision = $latestDecisionForEvent($adReversalEvent);
 dzn_checkout_e2e_assert($adReversalDecision !== null && (string) $adReversalDecision->reason_code === 'chargeback_reversed', 'AD matching newer reversal bound to the obligation must observe reversed');
-$linkObject($adObligationId, 'charge', $adCharge, 'unmatched-later-reversal');
+$linkObject($adObligationId, 'intent', $adIntent, 'unmatched-later-reversal');
 $adEvidence = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $adUnmatched->id));
 dzn_checkout_e2e_assert($adEvidence !== null && (string) $adEvidence->processing_state === 'rejected' && (string) $adEvidence->reason_code === 'chargeback_reversed', 'AD older unmatched loss must stay suppressed after the obligation mapping appears');
 $adAfter = (new ManualRefundService())->refundBalance($adObligationId);
@@ -2498,11 +2501,8 @@ dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FRO
 
 // AE. A loss accepted directly from unmatched captures mapping provenance; after a valid reversal
 //     and mapping detach, a contradictory reversal cannot restore against the stale obligation.
-$aeFin = $newFinancialOffer('unmatched-accepted-restore');
-$aeOffer = $aeFin['offer'];
-$aeObligationId = (int) $aeFin['obligation']['obligation_id'];
-wp_set_current_user(1);
-dzn_r1_fix_settle($aeOffer, 1, 'fin002-unmatched-accepted-restore');
+$aeOffer = $offerI;
+$aeObligationId = $obligationIId;
 $aeCharge = 'ch_' . bin2hex(random_bytes(12));
 $aeIntent = 'pi_' . bin2hex(random_bytes(12));
 $aeDispute = 'dp_' . bin2hex(random_bytes(12));
@@ -2513,10 +2513,11 @@ $aeLossAck = $intake->receive('stripe', $selector, $aeLossBody, $headersFor($aeL
 dzn_checkout_e2e_assert(($aeLossAck['verification_state'] ?? null) === 'verified', 'AE unmatched loss must be acknowledged');
 $aeUnmatched = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE provider_key='stripe' AND evidence_kind='chargeback' AND evidence_reference_digest=%s", $aeDigest));
 dzn_checkout_e2e_assert($aeUnmatched !== null && (string) $aeUnmatched->processing_state === 'unmatched', 'AE initial loss must be unmatched');
+$aeBefore = (new ManualRefundService())->refundBalance($aeObligationId);
 wp_set_current_user(1);
 $aeLink = (new PaymentProviderObjectService())->link(array(
-    'provider_account_id' => $accountId, 'object_kind' => 'charge', 'canonical_kind' => 'obligation', 'canonical_id' => $aeObligationId,
-    'object_reference' => $aeCharge, 'evidence_channel' => 'staff_record',
+    'provider_account_id' => $accountId, 'object_kind' => 'intent', 'canonical_kind' => 'obligation', 'canonical_id' => $aeObligationId,
+    'object_reference' => $aeIntent, 'evidence_channel' => 'staff_record',
     'evidence_reference' => 'fin002-unmatched-accepted-map-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
 ), dzn_checkout_e2e_key('fin002-unmatched-accepted-map'));
 dzn_checkout_e2e_assert((string) ($aeLink['state'] ?? '') === 'linked', 'AE mapping must link');
@@ -2524,14 +2525,14 @@ $aeAccepted = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_paymen
 dzn_checkout_e2e_assert($aeAccepted !== null && (string) $aeAccepted->processing_state === 'accepted' && (int) $aeAccepted->obligation_id === $aeObligationId, 'AE mapping must reconcile and accept the retained loss directly from unmatched');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d AND kind='chargeback'", (int) $aeAccepted->id)) === 1, 'AE accepted reconciled loss must open one routed review case');
 $aeAcceptedBalance = (new ManualRefundService())->refundBalance($aeObligationId);
-dzn_checkout_e2e_assert((int) $aeAcceptedBalance['chargeback_minor'] === 1600 && (int) $aeAcceptedBalance['remaining_minor'] === 23400, 'AE accepted reconciled loss must consume exactly 1,600');
+dzn_checkout_e2e_assert((int) $aeAcceptedBalance['chargeback_minor'] === (int) $aeBefore['chargeback_minor'] + 1600 && (int) $aeAcceptedBalance['remaining_minor'] === (int) $aeBefore['remaining_minor'] - 1600, 'AE accepted reconciled loss must consume exactly 1,600');
 $aeReversalBody = $finDisputeEnvelope($aeDispute, $aeCharge, $aeIntent, 'won', 1600, (string) $aeOffer['currency'], $aeBase - 100, $aeBase - 70, array('provider_account_reference' => $accountReference));
 $aeReversalAck = $intake->receive('stripe', $selector, $aeReversalBody, $headersFor($aeReversalBody));
 dzn_checkout_e2e_assert(($aeReversalAck['verification_state'] ?? null) === 'verified', 'AE matching reversal must be acknowledged');
 $aeReversed = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $aeUnmatched->id));
 dzn_checkout_e2e_assert($aeReversed !== null && (string) $aeReversed->processing_state === 'reversed', 'AE matching newer reversal must reverse the accepted loss');
 $aeReversedBalance = (new ManualRefundService())->refundBalance($aeObligationId);
-dzn_checkout_e2e_assert((int) $aeReversedBalance['chargeback_minor'] === 0 && (int) $aeReversedBalance['remaining_minor'] === 25000, 'AE reversed loss must release exposure');
+dzn_checkout_e2e_assert((int) $aeReversedBalance['chargeback_minor'] === (int) $aeBefore['chargeback_minor'] && (int) $aeReversedBalance['remaining_minor'] === (int) $aeBefore['remaining_minor'], 'AE reversed loss must release exposure');
 wp_set_current_user(1);
 $aeDetach = (new PaymentProviderObjectService())->detach((int) $aeLink['provider_object_id'], dzn_checkout_e2e_evidence('fin002-unmatched-accepted-detach'), dzn_checkout_e2e_key('fin002-unmatched-accepted-detach'));
 dzn_checkout_e2e_assert((string) ($aeDetach['state'] ?? '') === 'detached', 'AE sole loss mapping must detach before contradiction');
@@ -2544,20 +2545,23 @@ dzn_checkout_e2e_assert($aeContradictionDecision !== null && (string) $aeContrad
 $aeEvidenceAfter = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $aeUnmatched->id));
 dzn_checkout_e2e_assert($aeEvidenceAfter !== null && (string) $aeEvidenceAfter->processing_state === 'reversed' && (string) $aeEvidenceAfter->reason_code === 'chargeback_reversed', 'AE restoration must be blocked after the sole saved mapping detached');
 $aeAfter = (new ManualRefundService())->refundBalance($aeObligationId);
-dzn_checkout_e2e_assert((int) $aeAfter['chargeback_minor'] === 0 && (int) $aeAfter['remaining_minor'] === 25000, 'AE blocked restoration must leave exposure uncounted');
+dzn_checkout_e2e_assert((int) $aeAfter['chargeback_minor'] === (int) $aeBefore['chargeback_minor'] && (int) $aeAfter['remaining_minor'] === (int) $aeBefore['remaining_minor'], 'AE blocked restoration must leave exposure uncounted');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d AND kind='chargeback'", (int) $aeUnmatched->id)) === 1, 'AE blocked restoration must not create a duplicate review case');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='conflicting_payment_evidence' AND obligation_id=%d AND state='open'", $aeObligationId)) >= 1, 'AE blocked restoration must remain visibly in conflict review');
 
 // AF. A stop immediately after restoration commit leaves the review obligation durably owed;
 //     redelivery replays the committed terminal conflict and drains exactly one routed review.
-$afFin = $newFinancialOffer('restore-commit-boundary');
-$afOffer = $afFin['offer'];
-$afObligationId = (int) $afFin['obligation']['obligation_id'];
-wp_set_current_user(1);
-dzn_r1_fix_settle($afOffer, 1, 'fin002-restore-commit-boundary');
+$afOffer = $offerC;
+$afObligationId = $obligationCId;
 $afCharge = 'ch_' . bin2hex(random_bytes(12));
 $afIntent = 'pi_' . bin2hex(random_bytes(12));
-$linkObject($afObligationId, 'charge', $afCharge, 'restore-commit-boundary');
+wp_set_current_user(1);
+$afLink = (new PaymentProviderObjectService())->link(array(
+    'provider_account_id' => $accountId, 'object_kind' => 'charge', 'canonical_kind' => 'obligation', 'canonical_id' => $afObligationId,
+    'object_reference' => $afCharge, 'evidence_channel' => 'staff_record',
+    'evidence_reference' => 'fin002-restore-commit-link-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_checkout_e2e_key('fin002-restore-commit-link'));
+dzn_checkout_e2e_assert((string) ($afLink['state'] ?? '') === 'linked', 'AF loss mapping must link');
 $afDispute = 'dp_' . bin2hex(random_bytes(12));
 $afDigest = \Delnavazan\Platform\Core\Application\CommercialIdempotency::providerReference('stripe', $afDispute);
 $afBase = time() - 3500;

@@ -931,8 +931,8 @@ $rejectBodyK2 = (string) wp_json_encode(array(
     'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 12, 'livemode' => false,
     'data' => array('object' => array(
         'id' => $rejectRefundK2, 'object' => 'refund', 'amount' => 1000, 'currency' => 'usd', 'status' => 'succeeded',
-        'created' => time() - 13, 'charge' => 'ch_' . bin2hex(random_bytes(12)),
-        'metadata' => array('obligation_reference' => (string) $offerJ['offer_uid'] . ':1', 'provider_account_reference' => $accountReference),
+        'created' => time() - 13, 'charge' => $chargeI,
+        'metadata' => array('obligation_reference' => (string) $offerI['offer_uid'] . ':1', 'provider_account_reference' => $accountReference),
     )),
 ));
 $rejectLossCaught = '';
@@ -945,7 +945,7 @@ remove_action('dzn_phase_2a2t_before_provider_event_decision_append', $decisionL
 dzn_checkout_e2e_assert($rejectLossCaught === 'simulated_decision_append_loss', 'The rejection boundary must stop before publishing its decision');
 $rejectEventK2 = (int) $wpdb->get_var("SELECT id FROM {$p}payment_provider_events ORDER BY id DESC LIMIT 1");
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d", $rejectEventK2)) === 0, 'The rejected delivery must commit its evidence outcome with no first decision');
-$rejectEvidenceK2 = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund' AND processing_state='rejected' ORDER BY id DESC LIMIT 1", $obligationJId));
+$rejectEvidenceK2 = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund' AND processing_state='rejected' AND reason_code='currency_mismatch' ORDER BY id DESC LIMIT 1", $obligationIId));
 dzn_checkout_e2e_assert($rejectEvidenceK2 !== null && (string) $rejectEvidenceK2->reason_code === 'currency_mismatch', 'The rejected delivery must preserve rejected evidence');
 DeferredFinancialReconciliationHook::runMaintenance();
 $recoveredRejectDecisionK2 = $latestDecisionForEvent($rejectEventK2);

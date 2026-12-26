@@ -77,6 +77,7 @@ final class PaymentExecutionController {
         $secrets=(new PaymentProviderReadService())->secretDiagnostics();
         $intake=new PaymentEventIntakeService();
         $consequences=$intake->outstandingConsequences();
+        $financialLifecycle=$intake->financialLifecycleStates();
         $decisionClaims=$intake->outstandingDecisionClaims();
         $checkoutAttempts=(new CheckoutSessionDiagnosticsService())->activeAttempts();
         echo '<div class="wrap"><h1>Payment Execution</h1>';
@@ -85,7 +86,7 @@ final class PaymentExecutionController {
         foreach($checkoutAttempts as $attempt)echo '<tr><td><code>'.esc_html((string)$attempt['attempt_uid']).'</code></td><td>'.esc_html((string)$attempt['provider_key']).'</td><td>'.esc_html((string)$attempt['state']).'</td><td>'.esc_html((string)$attempt['age_seconds']).'s</td><td>'.esc_html((string)($attempt['expires_at']??'')).'</td><td>'.esc_html($attempt['needs_attention']?'Review':'No').'</td></tr>';
         if(!$checkoutAttempts)echo '<tr><td colspan="6">No active Checkout attempts.</td></tr>';
         echo '</tbody></table>';
-        foreach(array('Commands'=>$execution,'Attempt outcomes'=>$outcomes,'Accounts'=>$accounts,'R2 consequences'=>$consequences,'Secret vault'=>$secrets) as $heading=>$values){
+        foreach(array('Commands'=>$execution,'Attempt outcomes'=>$outcomes,'Accounts'=>$accounts,'R2 consequences'=>$consequences,'Financial lifecycle decisions'=>$financialLifecycle,'Secret vault'=>$secrets) as $heading=>$values){
             echo '<h2>'.esc_html((string)$heading).'</h2><table class="widefat"><tbody>';
             foreach((array)$values as $key=>$value)echo '<tr><td>'.esc_html((string)$key).'</td><td>'.esc_html((string)$value).'</td></tr>';
             echo '</tbody></table>';

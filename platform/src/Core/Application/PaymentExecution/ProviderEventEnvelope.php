@@ -23,7 +23,8 @@ final class ProviderEventEnvelope {
         private ?string $providerObjectReference,
         private string $methodFamily='other',
         private ?string $evidenceReference=null,
-        private array $relatedObjectReferences=array()
+        private array $relatedObjectReferences=array(),
+        private ?string $eventCreatedAt=null
     ){}
     public function providerKey():string{return $this->providerKey;}
     public function eventReference():string{return $this->eventReference;}
@@ -51,6 +52,8 @@ final class ProviderEventEnvelope {
     public function relatedObjectReferences():array{return $this->relatedObjectReferences;}
     /** Provider-neutral, adapter-only payment method family: recorded as a fact, never as authority. */
     public function methodFamily():string{return $this->methodFamily;}
+    /** Top-level provider event creation instant (UTC), used for authoritative lifecycle ordering. */
+    public function eventCreatedAt():?string{return $this->eventCreatedAt;}
     /** Whether this event carries an R1 evidence submission at all. */
     public function carriesEvidence():bool{
         return in_array($this->eventType,array('payment_succeeded','payment_failed','payment_requires_action','refund_recorded','chargeback_recorded','mandate_recorded'),true);

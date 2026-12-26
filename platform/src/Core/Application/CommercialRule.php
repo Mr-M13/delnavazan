@@ -53,7 +53,7 @@ final class CommercialRule {
      * browser. `promotion` is the zero-value settlement of a fully discounted offer.
      */
     public const INTERNAL_EVIDENCE_KINDS=array('promotion');
-    public const EVIDENCE_STATES=array('accepted','rejected','unmatched');
+    public const EVIDENCE_STATES=array('accepted','rejected','unmatched','deferred','reversed');
     public const PATTERN_STATES=array('active','superseded','retired');
     public const PATTERN_SOURCE_KINDS=array('continuation_slot_authority');
     public const EXCEPTION_STATES=array('open','acknowledged','resolved');
@@ -65,8 +65,9 @@ final class CommercialRule {
         'invalid_or_expired_offer','conflicting_payment_evidence','missing_instalment_predecessor',
         'capacity_handoff_failed','duplicate_entitlement_binding','funding_term_mismatch',
         'late_payment_after_offer_window','capacity_conflict_during_transition','refund_evidence_received',
-        'chargeback_evidence_received','refund_exceeds_settlement','payment_after_booking_closure',
-        'booking_closed_after_payment',
+        'chargeback_evidence_received','refund_exceeds_settlement','chargeback_exceeds_settlement',
+        'financial_evidence_amount_required','refund_failed','chargeback_pending','chargeback_reversed',
+        'financial_reconciliation_pending','financial_evidence_unresolvable','legacy_chargeback_state_unresolved','payment_after_booking_closure','booking_closed_after_payment',
     );
 
     /** Informational reconciliation signal; never a payment failure. */

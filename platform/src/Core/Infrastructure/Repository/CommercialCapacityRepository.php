@@ -151,6 +151,76 @@ final class CommercialCapacityRepository {
     }
     public function exception(int $exceptionId,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}commercial_exceptions WHERE id=%d".($lock?' FOR UPDATE':''),$exceptionId);}
     public function openExceptionForEvidence(int $evidenceId):?object{return $this->one("SELECT * FROM {$this->p}commercial_exceptions WHERE evidence_id=%d AND state='open' ORDER BY id DESC LIMIT 1 FOR UPDATE",$evidenceId);}
+    public function latestExceptionForEvidenceReason(int $evidenceId,string $reason,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}commercial_exceptions WHERE evidence_id=%d AND reason_code=%s ORDER BY id DESC LIMIT 1".($lock?' FOR UPDATE':''),$evidenceId,$reason);}
+    /**
+     * Digest-only reversal observation history for one provider reference.
+     *
+     * Returns rows, whether the bounded page proved the complete history, and whether the read
+     * succeeded. A failed or incomplete read is never treated as an empty history by callers.
+     *
+     * @return array{rows:array<int,object>,complete:bool,ok:bool}
+     */
+    public function reversalObservationHistory(string $providerDigest,int $limit=200):array{
+        global $wpdb;
+        if(preg_match('/^[0-9a-f]{64}$/D',$providerDigest)!==1)return array('rows'=>array(),'complete'=>false,'ok'=>false);
+        $limit=max(1,min(500,$limit));
+        $needle='"provider_reference_digest":"'.$providerDigest.'"';
+        $wpdb->last_error='';
+        $rows=$wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$this->p}commercial_exceptions WHERE safe_detail IS NOT NULL AND INSTR(safe_detail,%s)>0 AND (reason_code='chargeback_reversed' OR (reason_code='conflicting_payment_evidence' AND INSTR(safe_detail,'\"reversal_observation\":true')>0)) ORDER BY id ASC LIMIT %d",
+            $needle,$limit+1
+        ));
+        if($wpdb->last_error!==''||!is_array($rows))return array('rows'=>array(),'complete'=>false,'ok'=>false);
+        $complete=count($rows)<=$limit;
+        if(!$complete)$rows=array_slice($rows,0,$limit);
+        return array('rows'=>array_values($rows),'complete'=>$complete,'ok'=>true);
+    }
+    /**
+     * Immutable attribution/loss proof for one evidence row, independent of reversal-observation volume.
+     * Reversal observations are excluded in SQL so any number of later observations cannot hide the
+     * original loss attribution facts from the proof reader.
+     */
+    public function attributionProofForEvidence(int $evidenceId,bool $lock=false):?object{
+        if($evidenceId<1)return null;
+        return $this->one(
+            "SELECT * FROM {$this->p}commercial_exceptions WHERE evidence_id=%d
+               AND reason_code IN ('unmatched_payment_evidence','chargeback_evidence_received','refund_evidence_received','chargeback_exceeds_settlement','refund_exceeds_settlement','chargeback_reversed')
+               AND safe_detail IS NOT NULL
+               AND INSTR(safe_detail,'\"reversal_observation\":true')=0
+               AND (INSTR(safe_detail,'\"metadata_obligation_id\":')>0 OR INSTR(safe_detail,'\"provider_account_id\":')>0 OR INSTR(safe_detail,'\"transition_at\":')>0 OR INSTR(safe_detail,'\"related_object_digests\":')>0)
+             ORDER BY id DESC LIMIT 1".($lock?' FOR UPDATE':''),
+            $evidenceId
+        );
+    }
+    /** Open durable retry marker for a restored chargeback review on one evidence row. */
+    public function openRestoredReviewExceptionForEvidence(int $evidenceId):?object{
+        return $this->one(
+            "SELECT * FROM {$this->p}commercial_exceptions WHERE evidence_id=%d AND reason_code='financial_reconciliation_pending' AND state='open' AND INSTR(safe_detail,'\"restored_chargeback_review\":true')>0 ORDER BY id DESC LIMIT 1 FOR UPDATE",
+            $evidenceId
+        );
+    }
+    /** Bounded page of open restored-chargeback review retry markers. */
+    public function pendingRestoredReviewExceptions(int $afterId=0,int $limit=25):array{
+        global $wpdb;
+        $afterId=max(0,$afterId);$limit=max(1,min(200,$limit));
+        return $wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$this->p}commercial_exceptions WHERE id>%d AND reason_code='financial_reconciliation_pending' AND state='open' AND safe_detail IS NOT NULL AND INSTR(safe_detail,'\"restored_chargeback_review\":true')>0 ORDER BY id ASC LIMIT %d",
+            $afterId,$limit
+        ))?:array();
+    }
+    /** Serialize dispute/financial lifecycle transitions by a keyed advisory lock; release in finally. */
+    public function acquireNamedLock(string $key,int $timeout=5):string{
+        global $wpdb;
+        $name='dzn_financial_lock_'.substr(hash('sha256',$key),0,40);
+        $acquired=$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s,%d)',$name,max(1,$timeout)));
+        if((string)$acquired!=='1')throw new \RuntimeException('financial_lifecycle_lock_unavailable');
+        return $name;
+    }
+    public function releaseNamedLock(string $name):void{
+        global $wpdb;
+        if($name!=='')$wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$name));
+    }
+    public function exceptionByFingerprint(string $fingerprint):?object{return $this->one("SELECT * FROM {$this->p}commercial_exceptions WHERE fingerprint=%s ORDER BY id DESC LIMIT 1",$fingerprint);}
     public function exceptions(string $state='open'):array{
         global $wpdb;
         return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}commercial_exceptions WHERE state=%s ORDER BY id",$state))?:array();

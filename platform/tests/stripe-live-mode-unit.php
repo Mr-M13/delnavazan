@@ -317,21 +317,24 @@ live_assert(!$testVerdict->isVerified()&&in_array($testVerdict->reason(),array('
 // All required snapshot event names translate to the intended controlled type. Events that do not
 // carry local attribution remain controlled review facts; they never silently settle an obligation.
 $expectedTypes=array(
-    'checkout.session.completed'=>'payment_succeeded','checkout.session.async_payment_succeeded'=>'payment_succeeded',
-    'checkout.session.async_payment_failed'=>'payment_failed','payment_intent.succeeded'=>'payment_succeeded',
-    'payment_intent.payment_failed'=>'payment_failed','charge.refunded'=>'refund_recorded',
-    'refund.created'=>'refund_recorded','refund.updated'=>'refund_recorded',
-    'charge.dispute.created'=>'chargeback_recorded','charge.dispute.updated'=>'chargeback_recorded',
-    'charge.dispute.closed'=>'chargeback_recorded',
+    'checkout.session.completed'=>array('payment_succeeded',null),'checkout.session.async_payment_succeeded'=>array('payment_succeeded',null),
+    'checkout.session.async_payment_failed'=>array('payment_failed',null),'payment_intent.succeeded'=>array('payment_succeeded',null),
+    'payment_intent.payment_failed'=>array('payment_failed',null),'charge.refunded'=>array('refund_recorded',null),
+    'refund.created'=>array('refund_recorded',null),'refund.updated'=>array('refund_recorded',null),
+    'charge.dispute.created'=>array('chargeback_pending','needs_response'),'charge.dispute.updated'=>array('chargeback_pending','under_review'),
+    'charge.dispute.closed'=>array('chargeback_recorded','lost'),
 );
 $translator=new StripeEventTranslator($verifier);
-foreach($expectedTypes as $rawType=>$expectedType){
+foreach($expectedTypes as $rawType=>$expectation){
+    [$expectedType,$disputeStatus]=$expectation;
     $object=array('id'=>str_starts_with($rawType,'checkout.session.')?$session['id']:'obj_'.str_repeat('R',16),
         'object'=>str_starts_with($rawType,'checkout.session.')?'checkout.session':str_replace(array('.succeeded','.payment_failed','.refunded','.created','.updated'),'',$rawType),
         'livemode'=>true,'metadata'=>array('obligation_reference'=>'SYNTHETIC:1','provider_account_reference'=>StripeProviderMode::LIVE_ACCOUNT_REFERENCE),
         'amount'=>100,'currency'=>'aud');
     if(str_starts_with($rawType,'checkout.session.'))$object=array_merge($object,array('mode'=>'payment','status'=>'complete','payment_status'=>$rawType==='checkout.session.async_payment_failed'?'unpaid':'paid','amount_total'=>100));
     if($rawType==='charge.refunded')$object['refunds']=array('data'=>array(array('id'=>'re_'.str_repeat('R',16),'amount'=>100,'currency'=>'aud','status'=>'succeeded','created'=>time())));
+    elseif(str_starts_with($rawType,'refund.'))$object['status']='succeeded';
+    if($disputeStatus!==null)$object['status']=$disputeStatus;
     $raw=json_encode(array('id'=>'evt_'.hash('sha256',$rawType),'type'=>$rawType,'livemode'=>true,'created'=>time(),'data'=>array('object'=>$object)));
     $translated=$translator->translate($raw,array(),$context,gmdate('Y-m-d H:i:s'));
     live_assert(count($translated)===1&&$translated[0]->eventType()===$expectedType,'Required event did not translate: '.$rawType);
@@ -360,14 +363,26 @@ live_assert($refundCreatedEvent[0]->amountMinor()===2500&&$refundCreatedEvent[0]
 $pendingRefund=array_merge($refund,array('status'=>'pending'));
 $pendingRaw=json_encode(array('id'=>'evt_refund_pending','type'=>'refund.created','livemode'=>true,'created'=>$refundCreated+10,'data'=>array('object'=>$pendingRefund)));
 $pendingEvent=$translator->translate($pendingRaw,array(),$context,gmdate('Y-m-d H:i:s'));
-live_assert(count($pendingEvent)===1&&$pendingEvent[0]->eventType()==='unrecognised_provider_event','A pending refund was recorded as money returned');
+live_assert(count($pendingEvent)===1&&$pendingEvent[0]->eventType()==='refund_pending','A pending refund must remain a durable non-money refund fact');
+$failedRefund=array_merge($refund,array('status'=>'failed'));
+$failedRaw=json_encode(array('id'=>'evt_refund_failed','type'=>'refund.updated','livemode'=>true,'created'=>$refundCreated+10,'data'=>array('object'=>$failedRefund)));
+$failedEvent=$translator->translate($failedRaw,array(),$context,gmdate('Y-m-d H:i:s'));
+live_assert(count($failedEvent)===1&&$failedEvent[0]->eventType()==='refund_failed','A failed refund must remain a durable failed refund fact');
 $dispute=array('id'=>'dp_'.str_repeat('D',16),'object'=>'dispute','amount'=>2500,'currency'=>'aud','status'=>'needs_response','created'=>$refundCreated,
     'charge'=>$chargeId,'payment_intent'=>$intentId);
 $disputeRaw=json_encode(array('id'=>'evt_dispute','type'=>'charge.dispute.created','livemode'=>true,'created'=>$refundCreated+10,'data'=>array('object'=>$dispute)));
 $disputeEvent=$translator->translate($disputeRaw,array(),$context,gmdate('Y-m-d H:i:s'));
-live_assert(count($disputeEvent)===1&&$disputeEvent[0]->eventType()==='chargeback_recorded','A dispute did not translate into a chargeback fact');
+live_assert(count($disputeEvent)===1&&$disputeEvent[0]->eventType()==='chargeback_pending','A pending dispute must not count as an accepted chargeback');
 live_assert($disputeEvent[0]->amountMinor()===2500&&$disputeEvent[0]->evidenceReference()===$dispute['id'],'The dispute amount or identity was lost');
 live_assert(in_array($intentId,$disputeEvent[0]->relatedObjectReferences(),true),'The dispute did not carry its PaymentIntent identity');
+$lostDispute=array_merge($dispute,array('status'=>'lost'));
+$lostRaw=json_encode(array('id'=>'evt_dispute_lost','type'=>'charge.dispute.closed','livemode'=>true,'created'=>$refundCreated+20,'data'=>array('object'=>$lostDispute)));
+$lostEvent=$translator->translate($lostRaw,array(),$context,gmdate('Y-m-d H:i:s'));
+live_assert(count($lostEvent)===1&&$lostEvent[0]->eventType()==='chargeback_recorded'&&$lostEvent[0]->evidenceReference()===$dispute['id'],'A lost dispute must translate into the accepted chargeback fact');
+$wonDispute=array_merge($dispute,array('status'=>'won'));
+$wonRaw=json_encode(array('id'=>'evt_dispute_won','type'=>'charge.dispute.closed','livemode'=>true,'created'=>$refundCreated+30,'data'=>array('object'=>$wonDispute)));
+$wonEvent=$translator->translate($wonRaw,array(),$context,gmdate('Y-m-d H:i:s'));
+live_assert(count($wonEvent)===1&&$wonEvent[0]->eventType()==='chargeback_reversed','A won dispute must translate into the reversed dispute fact');
 
 // --- rollback stops live charging and preserves credentials and history --------------------------
 $liveService->deactivate();

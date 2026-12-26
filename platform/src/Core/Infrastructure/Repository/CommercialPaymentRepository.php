@@ -1,6 +1,8 @@
 <?php
 namespace Delnavazan\Platform\Core\Infrastructure\Repository;
 
+use Delnavazan\Platform\Core\Application\Finance\RefundEvidencePolicy;
+
 /**
  * Persistence boundary for provider-neutral commercial payment evidence.
  *
@@ -42,6 +44,112 @@ final class CommercialPaymentRepository {
             "SELECT COALESCE(SUM(amount_minor),0) FROM {$this->p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund' AND processing_state='accepted'",
             $obligationId
         ));
+    }
+    /**
+     * Accepted chargebacks already counted against one obligation.
+     *
+     * A reversed or pending dispute is not accepted and is excluded; only an authoritative accepted
+     * chargeback reduces the remaining refundable captured amount.
+     */
+    public function acceptedChargebackTotalForObligation(int $obligationId): int {
+        global $wpdb;
+        return (int)$wpdb->get_var($wpdb->prepare(
+            "SELECT COALESCE(SUM(amount_minor),0) FROM {$this->p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='chargeback' AND processing_state='accepted' AND reason_code IN ('".RefundEvidencePolicy::CHARGEBACK_ACCEPTED_REASON."','".RefundEvidencePolicy::OVER_CHARGEBACK_REASON."')",
+            $obligationId
+        ));
+    }
+    /** Pre-lifecycle accepted chargeback rows whose authoritative state is unresolved (legacy snapshots). */
+    public function legacyChargebackTotalForObligation(int $obligationId): int {
+        global $wpdb;
+        return (int)$wpdb->get_var($wpdb->prepare(
+            "SELECT COALESCE(SUM(amount_minor),0) FROM {$this->p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='chargeback' AND processing_state='accepted' AND (reason_code IS NULL OR reason_code='')",
+            $obligationId
+        ));
+    }
+    /** Pre-lifecycle accepted chargeback rows with no authoritative lifecycle marker. */
+    public function legacyAcceptedChargebackEvidence(int $afterId = 0, int $limit = 500): array {
+        global $wpdb;
+        $afterId=max(0,$afterId);$limit=max(1,min(2000,$limit));
+        return $wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$this->p}commercial_payment_evidence WHERE id>%d AND evidence_kind='chargeback' AND processing_state='accepted' AND (reason_code IS NULL OR reason_code='') ORDER BY id ASC LIMIT %d",
+            $afterId,$limit
+        ))?:array();
+    }
+    /** Bounded page of obligations with retained deferred financial evidence (maintenance sweep). */
+    public function deferredFinancialObligationIds(int $afterId = 0, int $limit = 25): array {
+        global $wpdb;
+        $afterId=max(0,$afterId);$limit=max(1,min(200,$limit));
+        return array_map('intval',(array)$wpdb->get_col($wpdb->prepare("SELECT DISTINCT obligation_id FROM {$this->p}commercial_payment_evidence WHERE obligation_id>%d AND obligation_id IS NOT NULL AND evidence_kind IN ('refund','chargeback') AND processing_state='deferred' ORDER BY obligation_id ASC LIMIT %d",$afterId,$limit)));
+    }
+    /** Verified refund/chargeback evidence retained against an obligation while settlement was absent. */
+    public function deferredFinancialEvidenceForObligation(int $obligationId, int $limit = 100): array {
+        global $wpdb;
+        $limit=max(1,min(500,$limit));
+        return $wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$this->p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind IN ('refund','chargeback') AND processing_state='deferred' ORDER BY id ASC LIMIT %d",
+            $obligationId,$limit
+        ))?:array();
+    }
+    /** Verified but unmapped refund/chargeback evidence retained for deterministic re-evaluation. */
+    public function unmatchedFinancialEvidence(int $afterId = 0, int $limit = 100): array {
+        global $wpdb;
+        $afterId=max(0,$afterId);$limit=max(1,min(2000,$limit));
+        return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}commercial_payment_evidence WHERE id>%d AND evidence_kind IN ('refund','chargeback') AND processing_state='unmatched' AND offer_id IS NULL ORDER BY id ASC LIMIT %d",$afterId,$limit))?:array();
+    }
+    /**
+     * Bounded unmatched candidates that name one active provider-object mapping of this exact
+     * obligation (or one of its collection intents). Recovery is scoped to the obligation instead
+     * of scanning the whole unmatched backlog on every settlement or mapping callback.
+     */
+    public function unmatchedFinancialEvidenceForObligation(int $obligationId, int $limit = 100): array {
+        global $wpdb;
+        $limit=max(1,min(500,$limit));
+        return $wpdb->get_results($wpdb->prepare(
+            "SELECT DISTINCT e.* FROM {$this->p}commercial_payment_evidence e
+             INNER JOIN {$this->p}commercial_exceptions x ON x.evidence_id=e.id AND x.reason_code='unmatched_payment_evidence'
+             INNER JOIN {$this->p}payment_provider_objects o ON o.state='linked' AND o.active_slot=1
+               AND ((o.canonical_kind='obligation' AND o.canonical_id=%d)
+                 OR (o.canonical_kind='collection_intent' AND o.canonical_id IN (SELECT id FROM {$this->p}collection_intents WHERE obligation_id=%d)))
+             WHERE e.processing_state='unmatched' AND e.offer_id IS NULL AND e.evidence_kind IN ('refund','chargeback')
+               AND x.safe_detail IS NOT NULL
+               AND INSTR(x.safe_detail,CONCAT('\"',o.object_reference_digest,'\"'))>0
+             ORDER BY e.id ASC LIMIT %d",
+            $obligationId,$obligationId,$limit
+        ))?:array();
+    }
+    /** Durable reversal command for one provider event (including reversal-before-loss with no evidence row). */
+    public function reversalCommandForEvent(int $eventId): ?object {
+        global $wpdb;
+        if ($eventId < 1) return null;
+        $digest=\Delnavazan\Platform\Core\Application\CommercialIdempotency::key('dzn_phase_2a2t_chargeback_reversal:'.$eventId);
+        return $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$this->p}commercial_commands WHERE command_key_digest=%s AND operation='apply_chargeback_reversal' LIMIT 1",
+            $digest
+        ));
+    }
+    /** Delivery link command for one verified provider event uid. */
+    public function eventLinkForEventUid(string $eventUid): ?object {
+        global $wpdb;
+        if (preg_match('/^[0-9A-HJKMNP-TV-Z]{26}$/D', $eventUid) !== 1) return null;
+        $linkDigest=\Delnavazan\Platform\Core\Application\CommercialIdempotency::key('dzn_financial_event_link:'.$eventUid);
+        $row=$wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$this->p}commercial_commands WHERE command_key_digest=%s AND operation='record_event_evidence_link' LIMIT 1",
+            $linkDigest
+        ));
+        return $row?:null;
+    }
+    /** Evidence linked to one verified provider event through its link command or retained metadata. */
+    public function evidenceIdForEventUid(string $eventUid): ?int {
+        $link=$this->eventLinkForEventUid($eventUid);
+        if($link!==null&&$link->result_id!==null&&(int)$link->result_id>0)return(int)$link->result_id;
+        global $wpdb;
+        if (preg_match('/^[0-9A-HJKMNP-TV-Z]{26}$/D', $eventUid) !== 1) return null;
+        $needle = '"event_uid":"' . $eventUid . '"';
+        $id = (int)$wpdb->get_var($wpdb->prepare(
+            "SELECT evidence_id FROM {$this->p}commercial_exceptions WHERE evidence_id IS NOT NULL AND INSTR(safe_detail,%s)>0 ORDER BY id DESC LIMIT 1",
+            $needle
+        ));
+        return $id > 0 ? $id : null;
     }
 
     public function factForEvidence(int $evidenceId,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}commercial_payment_facts WHERE evidence_id=%d".($lock?' FOR UPDATE':''),$evidenceId);}

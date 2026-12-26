@@ -967,7 +967,11 @@ is optional strict parity. Docker is required only for the runtime suites.
   inventory checklist).
 - **Runtime suites:** `platform/runtime/bin/run-<suite>-runtime.sh`. These already drive Docker
   with the CI images `mariadb:11.4`, `wordpress:php8.3-apache` and `wordpress:cli-php8.3`.
-  The booking slot conflict suite also proves that two valid reschedules send Calendar revisions
+  The `Finance runtime` job runs `platform/runtime/bin/run-finance-refund-concurrency.sh`, which
+  also executes the `platform/tests/finance-financial-reconciliation-concurrency-*.php` two-process
+  settlement-vs-refund and refund-vs-chargeback over-exposure races in addition to the existing
+  manual refund concurrency proof.
+  The booked slot conflict suite also proves that two valid reschedules send Calendar revisions
   in version order and that Teacher availability covers the introductory buffer.
   The `Academy snapshot runtime` job runs
   `platform/runtime/bin/run-academy-snapshot-runtime.sh` against disposable MariaDB/WordPress to

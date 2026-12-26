@@ -111,4 +111,40 @@ for ($i = 0; $i < StripeWebhookRateLimit::MAX_BUCKETS + 50; $i++) {
 checkout_webhook_assert(count($bounded) <= StripeWebhookRateLimit::MAX_BUCKETS, 'The limiter map must stay bounded under a key flood');
 checkout_webhook_assert(isset($bounded[StripeWebhookRateLimit::key('stripe', 'acct-a', '198.51.100.' . (StripeWebhookRateLimit::MAX_BUCKETS + 49))]), 'The key being judged must survive the bound');
 
+
+// Refund and dispute lifecycle states are provider-authoritative: an absent refund status is
+// pending (never success), and only a lost dispute is an accepted chargeback.
+$refundBase = array(
+    'id' => 'evt_refund_status_1', 'type' => 'refund.created', 'created' => 1791000100, 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => 're_status_123', 'object' => 'refund', 'amount' => 1200, 'currency' => 'aud',
+        'created' => 1791000090, 'charge' => 'ch_status_123',
+    )),
+);
+$absentStatus = $translator->translate(json_encode($refundBase), array(), $context, gmdate('Y-m-d H:i:s'));
+checkout_webhook_assert(count($absentStatus) === 1 && $absentStatus[0]->eventType() === 'refund_pending', 'A refund without a provider status must be pending, never success');
+checkout_webhook_assert($absentStatus[0]->eventCreatedAt() === gmdate('Y-m-d H:i:s', 1791000100), 'The top-level provider event creation time must be retained for lifecycle ordering');
+$refundBase['data']['object']['status'] = 'succeeded';
+$succeededRefund = $translator->translate(json_encode($refundBase), array(), $context, gmdate('Y-m-d H:i:s'));
+checkout_webhook_assert(count($succeededRefund) === 1 && $succeededRefund[0]->eventType() === 'refund_recorded', 'A succeeded refund must be money evidence');
+$refundBase['data']['object']['status'] = 'failed';
+$failedRefund = $translator->translate(json_encode($refundBase), array(), $context, gmdate('Y-m-d H:i:s'));
+checkout_webhook_assert(count($failedRefund) === 1 && $failedRefund[0]->eventType() === 'refund_failed', 'A failed refund must be a non-money lifecycle fact');
+
+$disputeBase = array(
+    'id' => 'evt_dispute_status_1', 'type' => 'charge.dispute.updated', 'created' => 1791000200, 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => 'dp_status_123', 'object' => 'dispute', 'amount' => 1200, 'currency' => 'aud',
+        'created' => 1791000190, 'charge' => 'ch_status_123', 'status' => 'under_review',
+    )),
+);
+$pendingDispute = $translator->translate(json_encode($disputeBase), array(), $context, gmdate('Y-m-d H:i:s'));
+checkout_webhook_assert(count($pendingDispute) === 1 && $pendingDispute[0]->eventType() === 'chargeback_pending', 'An under-review dispute must be pending, never an accepted chargeback');
+$disputeBase['data']['object']['status'] = 'lost';
+$lostDispute = $translator->translate(json_encode($disputeBase), array(), $context, gmdate('Y-m-d H:i:s'));
+checkout_webhook_assert(count($lostDispute) === 1 && $lostDispute[0]->eventType() === 'chargeback_recorded', 'A lost dispute is the accepted chargeback fact');
+$disputeBase['data']['object']['status'] = 'won';
+$wonDispute = $translator->translate(json_encode($disputeBase), array(), $context, gmdate('Y-m-d H:i:s'));
+checkout_webhook_assert(count($wonDispute) === 1 && $wonDispute[0]->eventType() === 'chargeback_reversed', 'A won dispute is an authoritative reversal, not an accepted chargeback');
+
 echo "Stripe Checkout webhook translation unit passed\n";

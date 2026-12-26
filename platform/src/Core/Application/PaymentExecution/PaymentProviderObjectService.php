@@ -63,6 +63,7 @@ final class PaymentProviderObjectService {
             ));
             PaymentExecutionSupport::hook('dzn_phase_2a2t_after_provider_object_event','link_provider_object',$objectId);
             $this->repository->commit();
+            $this->afterLinkCommit($canonicalKind,$canonicalId);
             return array('provider_object_id'=>$objectId,'state'=>'linked','created'=>true);
         }catch(\Throwable $e){
             $this->repository->rollback();
@@ -101,6 +102,7 @@ final class PaymentProviderObjectService {
             if($existing){
                 PaymentExecutionIntegrity::mapping($existing);
                 $this->repository->commit();
+                if((int)$existing->active_slot===1&&(string)$existing->canonical_kind===$canonicalKind&&(int)$existing->canonical_id===$canonicalId)$this->afterLinkCommit($canonicalKind,$canonicalId);
                 return array(
                     'provider_object_id'=>(int)$existing->id,
                     'state'=>(string)$existing->state,
@@ -138,13 +140,16 @@ final class PaymentProviderObjectService {
             ));
             PaymentExecutionSupport::hook('dzn_phase_2a2t_after_provider_object_event','link_provider_object_from_verified_event',$objectId);
             $this->repository->commit();
+            $this->afterLinkCommit($canonicalKind,$canonicalId);
             return array('provider_object_id'=>$objectId,'state'=>'linked','created'=>true,'conflict'=>false);
         }catch(\Throwable $e){
             $this->repository->rollback();
             if($this->repository->duplicate($e)!==null){
                 $existing=$this->repository->objectByReferenceDigest($accountId,$objectKind,$referenceDigest);
-                if($existing&&(int)$existing->active_slot===1&&(string)$existing->canonical_kind===$canonicalKind&&(int)$existing->canonical_id===$canonicalId)
+                if($existing&&(int)$existing->active_slot===1&&(string)$existing->canonical_kind===$canonicalKind&&(int)$existing->canonical_id===$canonicalId){
+                    $this->afterLinkCommit($canonicalKind,$canonicalId);
                     return array('provider_object_id'=>(int)$existing->id,'state'=>'linked','created'=>false,'conflict'=>false);
+                }
                 return array('provider_object_id'=>$existing?(int)$existing->id:null,'state'=>$existing?(string)$existing->state:'conflict','created'=>false,'conflict'=>true);
             }
             throw $e;
@@ -224,6 +229,10 @@ final class PaymentProviderObjectService {
         }
     }
 
+    /** Optional post-commit seam for deterministic reconciliation of retained financial evidence. */
+    private function afterLinkCommit(string $canonicalKind,int $canonicalId):void{
+        if($canonicalKind==='obligation'&&$canonicalId>0&&function_exists('do_action'))do_action('dzn_phase_2a2t_after_provider_object_link',$canonicalKind,$canonicalId);
+    }
     private function canonicalExists(string $canonicalKind,int $canonicalId):bool{
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         $table=match($canonicalKind){

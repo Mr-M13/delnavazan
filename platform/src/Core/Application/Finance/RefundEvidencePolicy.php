@@ -16,28 +16,60 @@ namespace Delnavazan\Platform\Core\Application\Finance;
  * so replaying or duplicating it cannot subtract the same money twice.
  */
 final class RefundEvidencePolicy {
-    /** Controlled commercial exception reason for a refund that would exceed the settled amount. */
+    /** Controlled commercial exception reasons for exposure that would exceed the settled amount. */
     public const OVER_REFUND_REASON = 'refund_exceeds_settlement';
+    public const OVER_CHARGEBACK_REASON = 'chargeback_exceeds_settlement';
+    public const CURRENCY_MISMATCH_REASON = 'currency_mismatch';
+    /** Controlled marker on a newly authoritative accepted chargeback (legacy rows lack it). */
+    public const CHARGEBACK_ACCEPTED_REASON = 'chargeback_authoritative_lost';
+    public static function authoritativeChargebackReason(?string $reason): bool {
+        return in_array((string)$reason, array(self::CHARGEBACK_ACCEPTED_REASON, self::OVER_CHARGEBACK_REASON), true);
+    }
 
     /**
-     * @return array{accepted:bool,reason_code:?string,settled_minor:int,accepted_refunded_minor:int,refunded_minor:int,remaining_minor:int,over_refund_minor:int,countable_minor:int}
+     * Assess one incoming refund or chargeback against the settled obligation.
+     *
+     * Completed refunds and accepted chargebacks both consume the refundable captured amount. A
+     * pending, failed, deferred, rejected or reversed fact is excluded because it is not accepted
+     * evidence. A currency mismatch is never converted or assumed: the fact is refused and stays
+     * visible as evidence for reconciliation. The older three-argument form remains valid for
+     * callers that have no chargeback or currency facts.
+     *
+     * @return array{accepted:bool,reason_code:?string,settled_minor:int,accepted_refunded_minor:int,accepted_chargeback_minor:int,refunded_minor:int,chargeback_minor:int,consumed_minor:int,remaining_minor:int,over_refund_minor:int,over_exposure_minor:int,countable_minor:int}
      */
-    public static function assess(int $settledMinor, int $acceptedRefundedMinor, ?int $refundMinor): array {
+    public static function assess(int $settledMinor, int $acceptedRefundedMinor, ?int $refundMinor, int $acceptedChargebackMinor = 0, ?string $settledCurrency = null, ?string $factCurrency = null, string $kind = 'refund'): array {
         $settled = max(0, $settledMinor);
         $refunded = max(0, $acceptedRefundedMinor);
+        $chargebacks = max(0, $acceptedChargebackMinor);
         $incoming = $refundMinor === null ? 0 : max(0, $refundMinor);
-        $projected = $refunded + $incoming;
+        $consumed = $refunded + $chargebacks;
+        $currencyMismatch = $settledCurrency !== null && $factCurrency !== null
+            && strtoupper(trim($settledCurrency)) !== strtoupper(trim($factCurrency));
+        $projected = $consumed + $incoming;
         $over = max(0, $projected - $settled);
-        $accepted = $over === 0;
+        $accepted = !$currencyMismatch && $over === 0;
+        $reason = null;
+        if (!$accepted) {
+            $reason = $currencyMismatch
+                ? self::CURRENCY_MISMATCH_REASON
+                : ($kind === 'chargeback' ? self::OVER_CHARGEBACK_REASON : self::OVER_REFUND_REASON);
+        }
+        $newRefunded = $accepted && $kind === 'refund' ? $refunded + $incoming : $refunded;
+        $newChargebacks = $accepted && $kind === 'chargeback' ? $chargebacks + $incoming : $chargebacks;
+        $newConsumed = $accepted ? $projected : $consumed;
         return array(
             'accepted' => $accepted,
-            'reason_code' => $accepted ? null : self::OVER_REFUND_REASON,
+            'reason_code' => $reason,
             'settled_minor' => $settled,
             'accepted_refunded_minor' => $refunded,
+            'accepted_chargeback_minor' => $chargebacks,
             // A rejected fact is excluded, not subtracted: the recorded total stays where it was.
-            'refunded_minor' => $accepted ? $projected : $refunded,
-            'remaining_minor' => $accepted ? max(0, $settled - $projected) : max(0, $settled - $refunded),
+            'refunded_minor' => $newRefunded,
+            'chargeback_minor' => $newChargebacks,
+            'consumed_minor' => $newConsumed,
+            'remaining_minor' => max(0, $settled - $newConsumed),
             'over_refund_minor' => $over,
+            'over_exposure_minor' => $over,
             'countable_minor' => $accepted ? $incoming : 0,
         );
     }

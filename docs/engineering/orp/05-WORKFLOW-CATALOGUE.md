@@ -79,7 +79,7 @@ be inspected and state transitions confirmed against implementation.
 | ID | Workflow | Actors / trigger | Authority / evidence | Key states & outcomes | Status |
 |---|---|---|---|---|---|
 | WF-PAY-01 | Standard intro/direct checkout | Student; checkout session | Stripe integration; pricing authority; offer binding | Checkout completed or expired; payment linked to offer/authority | DRAFT |
-| WF-PAY-02 | Stripe webhook processing | Stripe → platform endpoint | Signature verification, replay protection/idempotency, payment state transitions | Authoritative payment record once; settlement/activation events; out-of-order refund/chargeback gap `ORP-FIN-002` | DRAFT — audit finding |
+| WF-PAY-02 | Stripe webhook processing | Stripe → platform endpoint | Signature verification, replay protection/idempotency, payment state transitions, durable lifecycle observations | Authoritative payment record once; settlement/activation events; out-of-order refund/chargeback retained/deferred/reconciled (`ORP-FIN-002` remediation implemented pending exact-head CI/review, record `34`) | DRAFT — remediation pending verification |
 | WF-PAY-03 | Instalment collection/schedule | Student/System; due date | Instalment deadline policy; collection mode manual/automatic as configured | Instalments due/paid/overdue per arrangement; totals reconcile | DRAFT |
 | WF-PAY-04 | Manual payment recording/correction | Admin | Finance exception/manual payment service with audit and authority | Corrected financial record only through approved service; exception state | DRAFT |
 | WF-PAY-05 | Discounts/promotions | Admin/Student | Promotion preview/apply authority; direct_term promotion refused | Applied promotion reflected in agreed amount; audit | DRAFT |
@@ -89,10 +89,10 @@ be inspected and state transitions confirmed against implementation.
 
 | ID | Workflow | Actors / trigger | Authority / evidence | Key states & outcomes | Status |
 |---|---|---|---|---|---|
-| WF-REF-01 | Refund request/decision | Admin/Student per policy | Refund authority, refundable captured amount limit, operator note/audit | Approved/refused refund recorded; no over-refund; chargeback balance gap `ORP-FIN-003` | DRAFT — audit finding |
-| WF-REF-02 | Provider refund execution | System/Admin | Stripe refund call + state tracking; concurrency safe | Refund succeeded/pending/failed visible; retries idempotent; financial reconciliation; out-of-order intake gap `ORP-FIN-002` | DRAFT — audit finding |
-| WF-REF-03 | Unreconciled/duplicate payment exception | System/Admin | Exception service (`intro_payment_unreconciled` internal); admin action | Exception detected, visible, resolved via approved authority; unmapped/refused out-of-order refund chargeback gaps `ORP-FIN-002` | DRAFT — audit finding |
-| WF-REF-04 | Delayed payment after closure | Provider/Admin | Policy TBD (BR-020, Q-1) | Financial exception detected; owner decision; no silent reactivation/duplicate | DRAFT — policy pending |
+| WF-REF-01 | Refund request/decision | Admin/Student per policy | Refund authority, refundable captured amount limit including accepted chargebacks, operator note/audit | Approved/refused refund recorded; no over-refund/duplicate reimbursement; currency unchecked gap `ORP-FIN-003` remediation pending exact-head CI/review (record `34`) | DRAFT — remediation pending verification |
+| WF-REF-02 | Provider refund execution | System/Admin | Stripe refund call + state tracking; concurrency safe; pending/failed/succeeded lifecycle states | Refund succeeded/pending/failed visible and distinct; retries idempotent; out-of-order intake retained/reconciled (`ORP-FIN-002` remediation pending exact-head CI/review, record `34`) | DRAFT — remediation pending verification |
+| WF-REF-03 | Unreconciled/duplicate payment exception | System/Admin | Exception service (`intro_payment_unreconciled` internal, commercial exceptions); deterministic reconciliation + visible unresolved exception | Exception detected, visible, resolved via approved authority; retained/deferred/unmatched refund/chargeback evidence reconciled when exact mapping/settlement available; permanent ambiguous facts remain visible (`ORP-FIN-002` remediation pending exact-head CI/review, record `34`) | DRAFT — remediation pending verification |
+| WF-REF-04 | Delayed payment after closure | Provider/Admin | 2026-12-26 direction: record accurately, never reactivate/create unintended enrolment, visible exception; no automatic refund/credit; authorised disposition per policy | Financial exception detected; owner decision; no silent reactivation/duplicate; residual disposition/SLA policy confirmation (`34` §2) | DRAFT — direction mapped, residual policy pending |
 
 ## 8. Renewals (WF-REN)
 

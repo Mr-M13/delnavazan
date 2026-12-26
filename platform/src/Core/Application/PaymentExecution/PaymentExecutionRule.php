@@ -64,15 +64,20 @@ final class PaymentExecutionRule {
 
     /** Normalised provider event vocabulary: the only event types that may reach authority. */
     public const EVENT_TYPES=array(
-        'payment_succeeded','payment_failed','payment_requires_action','refund_recorded','chargeback_recorded',
+        'payment_succeeded','payment_failed','payment_requires_action',
+        'refund_recorded','refund_pending','refund_failed',
+        'chargeback_recorded','chargeback_pending','chargeback_reversed',
         'mandate_recorded','provider_recurring_semantics_unresolved','unrecognised_provider_event',
     );
-    public const DECISION_STATES=array('translated','ignored','refused','conflicted');
+    /** `observed` is a durable, non-prunable lifecycle fact with no money consequence of its own. */
+    public const DECISION_STATES=array('translated','observed','ignored','refused','conflicted');
     public const DECISION_REASONS=array(
-        'evidence_submitted','obligation_not_yet_accepted','stale_provider_event','duplicate_provider_event',
+        'evidence_submitted','evidence_deferred','evidence_reconciled','evidence_rejected',
+        'obligation_not_yet_accepted','stale_provider_event','duplicate_provider_event',
         'unmapped_provider_account','unmapped_provider_object','ambiguous_obligation_attribution',
         'provider_recurring_semantics_unresolved','unrecognised_provider_event',
-        'conflicting_provider_event','payment_worker_principal_required','provider_event_not_authoritative',
+        'refund_pending','refund_failed','chargeback_pending','chargeback_reversed','financial_evidence_unresolvable',
+        'conflicting_provider_event','conflicting_provider_evidence','payment_worker_principal_required','provider_event_not_authoritative',
     );
     public const SECRET_CLASSES=array('webhook_signing_secret','api_key');
     public const CIPHER='sodium_secretbox_v1';
@@ -96,7 +101,7 @@ final class PaymentExecutionRule {
     public const R2_CONSEQUENCE_STATES=array('not_applicable','pending','applied','refused');
     public const R2_CONSEQUENCE_REASONS=array(
         'renewal_cycle_not_collectable','collection_intent_not_submitted','obligation_not_settled',
-        'accepted_payment_evidence_required',
+        'accepted_payment_evidence_required','financial_evidence_deferred','financial_evidence_rejected',
     );
     /** [C9-1] Durable per-event decision-claim lifecycle: the phase's own mutable intake row, the
      * single owner of one event's owed decision. `claimed` is live under a lease; `settled` ends a claim

@@ -94,7 +94,7 @@ From `05` §15 and `18` §4.2/A-14 criteria for Phase 2:
 | `ORP-FIN-004` | P1 confirmed source-proven | Consolidated GPT-6.2 finance review CHANGES_REQUIRED exact `60dc8d7f` (retry child `ses_d4e6f8586ffeYqX2OEwNu2Zs67`; prior attempt execution failure closed) | PR #1389 (`ORP-REM-037`) — checked exposure/history reads fail closed, unit/runtime fault injection; CI green/review pending |
 | `ORP-FIN-005` | P1 confirmed source-proven | Same finance review | PR #1390 (`ORP-REM-038`) — intro_obligation related-object attribution with account/mode/ambiguity refusal and signed runtime tests; CI/review pending |
 | `ORP-FIN-006` | P1 potential risk source path | Same finance review | PROPOSED `ORP-REM-039` — partial activation/cancellation reconciliation |
-| `ORP-FIN-007` | P2 confirmed source-proven | Same finance review | PROPOSED `ORP-REM-040` — durable late-capture exception/recovery |
+| `ORP-FIN-007` | P2 confirmed source-proven | Same finance review | PR #1391 (`ORP-REM-040`) — exception persistence failures propagate/retry, unit + Stripe runtime trigger injection; CI/review pending |
 
 ### 5.2 Policy/implementation decisions and operator package
 

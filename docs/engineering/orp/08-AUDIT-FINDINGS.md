@@ -559,11 +559,11 @@ authorised.
 - **Existing protection/status:** locks/continuation closure guard/finance exception; finding OPEN/unwaived; remediation proposed `ORP-REM-039`. No code fix yet.
 - **Proposed correction/verification:** reconcile provably partial activation through existing enrolment/cancellation authorities or refuse closure with recoverable state until reconciled; Post-intro runtime lifecycle test interrupting after activation commit before capacity handoff, cancellation on second connection, then both retries, asserting no stranded enrolment/duplicates.
 
-**ORP-FIN-007 — Late capture/paid-before-closure exception persistence failure swallowed; terminal refusal can hide captured money from retry (P2, CONFIRMED_DEFECT source-proven; remediation PROPOSED)**
+**ORP-FIN-007 — Late capture/paid-before-closure exception persistence failure swallowed; terminal refusal can hide captured money from retry (P2, CONFIRMED_DEFECT source-proven; remediation IN PROGRESS, PR #1391)**
 - **Subsystem/classification:** `IntroPaymentService` (`386–397,648–653,993–1016,1084–1109`), `PaymentEventIntakeService` (`220–225,1161–1171`); finance exception/notification durability; CONFIRMED_DEFECT source-proven.
 - **Evidence:** Rejected capture commits then catches failure to persist `intro_payment_unreconciled` and returns normally; intake records terminal refusal so ordinary redelivery may not reach intro retry branch; paid-before-closure exception persistence failures also swallowed. Unit fixture uses always-success callback.
 - **Impact:** Captured money can exist without durable Finance exception/operator visibility; reconciliation/recovery may stall and learner/payment state diverge.
-- **Existing protection/status:** authoritative capture recording and exception mechanism when writes succeed; finding OPEN/unwaived; remediation proposed `ORP-REM-040`. No code fix yet.
+- **Existing protection/status:** authoritative capture recording and exception mechanism when writes succeed; finding OPEN/unwaived; remediation `ORP-REM-040` implemented for review in PR #1391 (intro unreconciled exception failures propagate for rejected capture, paid-before-closure and deferred refund so delivery/decision stays owed for idempotent retry; unit fail-once tests and real MariaDB trigger runtime scenarios); CI/review/deploy/formal verification pending.
 - **Proposed correction/verification:** persist capture exception atomically or durable owed-exception marker drained idempotently before declaring reconciliation complete; failure-injection tests in Booking release runtime/Stripe E2E proving recovery creates exactly one exception and never reactivates booking.
 
 ## 4. Inherited seeds from prior reliability register (to revalidate)

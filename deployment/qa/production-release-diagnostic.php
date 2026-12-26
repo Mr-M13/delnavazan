@@ -8,11 +8,93 @@
  */
 global $wpdb;
 $p = $wpdb->prefix . 'dzn_';
-$count = static function (string $table, string $where = '1=1') use ($wpdb, $p): int {
-    return (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}{$table} WHERE {$where}");
+if (is_object($wpdb) && method_exists($wpdb, 'suppress_errors')) {
+    // Never let a failed read print SQL or provider text to stdout/stderr. The fixed
+    // read_status fields and null values report the failure instead.
+    $wpdb->suppress_errors(true);
+}
+// Isolated read-only bootstrap: this payload runs under WP-CLI with --skip-plugins --skip-themes.
+// It never includes delnavazan-platform.php (whose plugins_loaded hook can run Migrator/GodMode
+// writes). Only plugin definitions are loaded on demand from src/ for read-only probes, and the
+// deployed build/version/schema constants are read as text from the bootstrap header.
+$diagnosticPluginDir = '';
+$pluginDirCandidates = array();
+if (defined('WP_PLUGIN_DIR')) $pluginDirCandidates[] = rtrim((string) WP_PLUGIN_DIR, '/\\') . '/delnavazan-platform';
+if (defined('ABSPATH')) $pluginDirCandidates[] = rtrim((string) ABSPATH, '/\\') . '/wp-content/plugins/delnavazan-platform';
+foreach ($pluginDirCandidates as $pluginDirCandidate) {
+    if (is_readable($pluginDirCandidate . '/delnavazan-platform.php')) {
+        $realCandidate = realpath($pluginDirCandidate);
+        if ($realCandidate !== false) { $diagnosticPluginDir = $realCandidate; break; }
+    }
+}
+$diagnosticPluginVersion = null;
+$diagnosticPluginSchema = null;
+$diagnosticPluginBuild = null;
+$diagnosticPluginBootstrapRead = false;
+if ($diagnosticPluginDir !== '') {
+    $bootstrapPath = $diagnosticPluginDir . '/delnavazan-platform.php';
+    $bootstrapSource = @file_get_contents($bootstrapPath);
+    if (is_string($bootstrapSource)) {
+        $diagnosticPluginBootstrapRead = true;
+        $readBootstrapDefine = static function (string $name) use ($bootstrapSource): ?string {
+            $pattern = '/define\s*\(\s*[\'"]' . preg_quote($name, '/') . '[\'"]\s*,\s*[\'"]([^\'"]{1,128})[\'"]\s*\)/';
+            return preg_match($pattern, $bootstrapSource, $match) === 1 ? $match[1] : null;
+        };
+        $version = $readBootstrapDefine('DZN_PLATFORM_VERSION');
+        $schema = $readBootstrapDefine('DZN_PLATFORM_SCHEMA_VERSION');
+        $build = $readBootstrapDefine('DZN_PLATFORM_BUILD_ID');
+        if (is_string($version) && preg_match('/^[0-9A-Za-z._-]{1,32}$/D', $version) === 1) {
+            $diagnosticPluginVersion = $version;
+            if (!defined('DZN_PLATFORM_VERSION')) define('DZN_PLATFORM_VERSION', $version);
+        }
+        if (is_string($schema) && preg_match('/^[0-9]{1,6}$/D', $schema) === 1) {
+            $diagnosticPluginSchema = $schema;
+            if (!defined('DZN_PLATFORM_SCHEMA_VERSION')) define('DZN_PLATFORM_SCHEMA_VERSION', $schema);
+        }
+        if (is_string($build) && preg_match('/^[A-Za-z0-9._-]{1,64}$/D', $build) === 1) {
+            $diagnosticPluginBuild = $build;
+            if (!defined('DZN_PLATFORM_BUILD_ID')) define('DZN_PLATFORM_BUILD_ID', $build);
+        }
+        if (!defined('DZN_PLATFORM_FILE')) define('DZN_PLATFORM_FILE', $bootstrapPath);
+        if (!defined('DZN_PLATFORM_DIR')) define('DZN_PLATFORM_DIR', $diagnosticPluginDir . '/');
+    }
+}
+$diagnosticIsolatedBootstrap = $diagnosticPluginDir !== '';
+if ($diagnosticPluginDir !== '' && is_dir($diagnosticPluginDir . '/src')) {
+    $diagnosticSrcBase = realpath($diagnosticPluginDir . '/src');
+    if ($diagnosticSrcBase !== false) {
+        spl_autoload_register(static function (string $class) use ($diagnosticPluginDir, $diagnosticSrcBase): void {
+            $prefix = 'Delnavazan\\Platform\\';
+            if (!str_starts_with($class, $prefix)) return;
+            $relative = substr($class, strlen($prefix));
+            if (preg_match('/^[A-Za-z0-9_\\\\]+$/D', $relative) !== 1) return;
+            $file = $diagnosticPluginDir . '/src/' . str_replace('\\', '/', $relative) . '.php';
+            $real = realpath($file);
+            if ($real !== false && str_starts_with($real, $diagnosticSrcBase . DIRECTORY_SEPARATOR) && is_file($real)) {
+                require_once $real;
+                return;
+            }
+            if (str_starts_with($class, 'Delnavazan\\Platform\\Portals\\Portal')) {
+                $portal = realpath($diagnosticPluginDir . '/src/Portals/PortalReadModels.php');
+                if ($portal !== false && str_starts_with($portal, $diagnosticSrcBase . DIRECTORY_SEPARATOR)) require_once $portal;
+            }
+        });
+    }
+}
+$safeAllowedLabel = static function ($value, array $allowlist, string $unknown = 'other'): ?string {
+    $value = trim((string) $value);
+    if ($value === '') return null;
+    return in_array($value, $allowlist, true) ? $value : $unknown;
 };
-$group = static function (string $table, string $column) use ($wpdb, $p): array {
-    $rows = $wpdb->get_results("SELECT {$column} label,COUNT(*) total FROM {$p}{$table} GROUP BY {$column} ORDER BY {$column}", ARRAY_A) ?: array();
+$count = static function (string $table, string $where = '1=1') use ($wpdb, $p): ?int {
+    $wpdb->last_error = '';
+    $value = $wpdb->get_var("SELECT COUNT(*) FROM {$p}{$table} WHERE {$where}");
+    return $wpdb->last_error === '' ? (int) $value : null;
+};
+$group = static function (string $table, string $column) use ($wpdb, $p): ?array {
+    $wpdb->last_error = '';
+    $rows = $wpdb->get_results("SELECT {$column} label,COUNT(*) total FROM {$p}{$table} GROUP BY {$column} ORDER BY {$column}", ARRAY_A);
+    if ($wpdb->last_error !== '' || !is_array($rows)) return null;
     $out = array();
     foreach ($rows as $row) $out[(string) $row['label']] = (int) $row['total'];
     return $out;
@@ -640,7 +722,8 @@ foreach ($notificationWorkerDefinitions as $key => $definition) {
     $notificationWorkerHealth[$key] = array(
         'hook' => $definition['hook'],
         'class_loaded' => class_exists($definition['class']),
-        'hook_registered' => function_exists('has_action') && has_action($definition['hook']) !== false,
+        'hook_registered' => $diagnosticIsolatedBootstrap ? null : (function_exists('has_action') && has_action($definition['hook']) !== false),
+        'hook_registration_status' => $diagnosticIsolatedBootstrap ? 'unavailable_isolated_bootstrap' : 'observed',
         'scheduled' => false,
         'occurrences' => 0,
         'recurrence' => null,
@@ -706,6 +789,7 @@ $notificationProviderReadiness = array(
     'whatsapp_webhook_ready' => null,
     'sms_ir_verified' => null,
     'notification_runtime_configured' => null,
+    'notification_runtime_status' => 'unavailable',
 );
 try {
     $notificationSettingsClass = 'Delnavazan\\Platform\\Core\\Application\\IntegrationSettingsService';
@@ -717,8 +801,16 @@ try {
         $notificationProviderReadiness['sms_ir_verified'] = (bool) $notificationSettings->verified('sms_ir');
         $notificationProviderReadiness['whatsapp_send_ready'] = (bool) $notificationMeta->sendReady();
         $notificationProviderReadiness['whatsapp_webhook_ready'] = (bool) $notificationMeta->webhookReady();
-        $notificationProviderReadiness['notification_runtime_configured'] = (bool) $notificationRuntimeClass::configured();
-        $notificationProviderReadiness['status'] = 'read';
+        if ($diagnosticIsolatedBootstrap) {
+            // NotificationRuntimeFactory::configured() depends on plugin-bootstrap filters; those hooks
+            // are intentionally not loaded, so report it unavailable rather than a false negative.
+            $notificationProviderReadiness['notification_runtime_status'] = 'unavailable_isolated_bootstrap';
+            $notificationProviderReadiness['status'] = 'partial_isolated_bootstrap';
+        } else {
+            $notificationProviderReadiness['notification_runtime_configured'] = (bool) $notificationRuntimeClass::configured();
+            $notificationProviderReadiness['notification_runtime_status'] = 'observed';
+            $notificationProviderReadiness['status'] = 'read';
+        }
     }
 } catch (\Throwable) {
     $notificationProviderReadiness['status'] = 'unavailable';
@@ -796,12 +888,57 @@ $runtimeCompatibility = array(
     'worker_runtime_status' => 'requires_authorised_host_operator_or_shell_probe_evidence',
 );
 
-$safeCode = static function ($value): ?string {
-    $value = trim((string) $value);
-    if ($value === '') return null;
-    return preg_match('/^[a-z0-9_]{1,64}$/D', $value) === 1 ? $value : 'other';
-};
 $completedMigrations = (array) get_option('dzn_platform_completed_migrations', array());
+$commercialRuleClass = 'Delnavazan\\Platform\\Core\\Application\\CommercialRule';
+$financeRuleClass = 'Delnavazan\\Platform\\Core\\Application\\Finance\\FinanceRule';
+$refundPolicyClass = 'Delnavazan\\Platform\\Core\\Application\\Finance\\RefundEvidencePolicy';
+// Fixed vocabularies come from the deployed rule classes (loaded as definitions only); if a class
+// is unavailable the allowlist is empty and every observed label fails closed to one `other` bucket.
+$commercialExceptionReasons = class_exists($commercialRuleClass) && defined($commercialRuleClass . '::EXCEPTION_REASONS')
+    ? array_values((array) constant($commercialRuleClass . '::EXCEPTION_REASONS'))
+    : array();
+$commercialSignals = class_exists($commercialRuleClass) && defined($commercialRuleClass . '::RECONCILIATION_SIGNALS')
+    ? array_values((array) constant($commercialRuleClass . '::RECONCILIATION_SIGNALS'))
+    : array();
+$financeEvidenceKinds = array('refund','chargeback');
+$financeEvidenceStates = class_exists($commercialRuleClass) && defined($commercialRuleClass . '::EVIDENCE_STATES')
+    ? array_values((array) constant($commercialRuleClass . '::EVIDENCE_STATES'))
+    : array();
+$chargebackAcceptedReason = class_exists($refundPolicyClass) && defined($refundPolicyClass . '::CHARGEBACK_ACCEPTED_REASON')
+    ? (string) constant($refundPolicyClass . '::CHARGEBACK_ACCEPTED_REASON')
+    : '';
+$financeEvidenceReasons = array_values(array_unique(array_merge(
+    $commercialExceptionReasons,
+    $commercialSignals,
+    array('awaiting_settlement'),
+    $chargebackAcceptedReason !== '' ? array($chargebackAcceptedReason) : array()
+)));
+$commercialExceptionAllowlist = array_values(array_unique(array_merge(
+    $commercialExceptionReasons,
+    $commercialSignals,
+    $chargebackAcceptedReason !== '' ? array($chargebackAcceptedReason) : array()
+)));
+$financeExceptionReasons = class_exists($financeRuleClass) && defined($financeRuleClass . '::EXCEPTION_REASON_CODES')
+    ? array_values((array) constant($financeRuleClass . '::EXCEPTION_REASON_CODES'))
+    : array();
+$reconciliationOperations = array('reconcile_financial_evidence','apply_chargeback_reversal');
+$reconciliationResultStates = array('accepted','rejected','conflicted','reversed');
+$readGroupedRows = static function (string $sql) use ($wpdb): array {
+    $wpdb->last_error = '';
+    $rows = $wpdb->get_results($sql, ARRAY_A);
+    if ($wpdb->last_error !== '' || !is_array($rows)) return array('ok' => false, 'rows' => array());
+    return array('ok' => true, 'rows' => $rows);
+};
+$readCount = static function (string $table, string $where = '1=1') use ($count): ?int {
+    return $count($table, $where);
+};
+$optionRowExists = static function (string $name) use ($wpdb): ?bool {
+    $wpdb->last_error = '';
+    $found = $wpdb->get_var($wpdb->prepare("SELECT option_name FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", $name));
+    if ($wpdb->last_error !== '') return null;
+    return $found !== null;
+};
+$wpdb->last_error = '';
 $roleBackfillUsers = $wpdb->get_col("SELECT DISTINCT l.wordpress_user_id FROM {$p}teacher_principal_links l INNER JOIN {$p}teacher_onboarding_states o ON o.teacher_id=l.teacher_id INNER JOIN {$p}teachers t ON t.id=l.teacher_id INNER JOIN {$p}teacher_availability_profiles p ON p.teacher_id=t.id AND p.status='active' AND p.timezone=t.timezone INNER JOIN {$p}teacher_availability_rules r ON r.profile_id=p.id AND r.teacher_id=t.id AND r.status='active' AND r.timezone=p.timezone AND r.state IN ('preferred','requestable') WHERE l.wordpress_user_id IS NOT NULL AND l.status='active' AND l.revoked_at IS NULL AND o.state='active' AND o.readiness_state='ready' AND t.status='active' AND t.archived_at IS NULL");
 $roleBackfillReadOk = $wpdb->last_error === '';
 $roleBackfillMissing = 0;
@@ -811,9 +948,10 @@ if ($roleBackfillReadOk) {
         if ($roleBackfillUser && !in_array('dzn_teacher', (array) ($roleBackfillUser->roles ?? array()), true)) $roleBackfillMissing++;
     }
 }
+$wpdb->last_error = '';
 $teacherProjectionMismatch = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}teacher_principal_links l INNER JOIN {$p}teachers t ON t.id=l.teacher_id WHERE l.status='active' AND l.revoked_at IS NULL AND (t.wordpress_user_id IS NULL OR t.wordpress_user_id<>l.wordpress_user_id)");
 $teacherProjectionReadOk = $wpdb->last_error === '';
-$migrationLock = get_option('dzn_platform_migration_lock', false);
+$migrationLockPresent = $optionRowExists('dzn_platform_migration_lock');
 $migrationReadiness = array(
     'read_only' => true,
     'schema_option' => (string) get_option('dzn_platform_schema_version'),
@@ -823,71 +961,119 @@ $migrationReadiness = array(
     'completed_099_post_intro_recovery_diagnostics' => in_array('099_post_intro_recovery_diagnostics', $completedMigrations, true),
     'completed_101_configuration_centre' => in_array('101_configuration_centre', $completedMigrations, true),
     'completed_103_notification_rule_engine' => in_array('103_notification_rule_engine', $completedMigrations, true),
-    'migration_lock_present' => $migrationLock !== false && $migrationLock !== null && $migrationLock !== '',
+    'migration_lock_present' => $migrationLockPresent,
     'teacher_principal_projection_mismatch_count' => $teacherProjectionReadOk ? $teacherProjectionMismatch : null,
     'teacher_principal_role_backfill_expected_count' => $roleBackfillReadOk ? count((array) $roleBackfillUsers) : null,
     'teacher_principal_role_backfill_missing_role_count' => $roleBackfillReadOk ? $roleBackfillMissing : null,
+    'read_status' => array(
+        'role_backfill' => $roleBackfillReadOk ? 'ok' : 'read_failed',
+        'projection' => $teacherProjectionReadOk ? 'ok' : 'read_failed',
+        'migration_lock_option' => $migrationLockPresent === null ? 'read_failed' : 'ok',
+    ),
 );
-$financialEvidenceRows = $wpdb->get_results("SELECT evidence_kind,processing_state,COALESCE(reason_code,'') reason_code,COUNT(*) total FROM {$p}commercial_payment_evidence WHERE evidence_kind IN ('refund','chargeback') GROUP BY evidence_kind,processing_state,COALESCE(reason_code,'') ORDER BY evidence_kind,processing_state,reason_code", ARRAY_A) ?: array();
-$financialEvidence = array();
-foreach ($financialEvidenceRows as $row) {
-    $evidenceKind = in_array((string) ($row['evidence_kind'] ?? ''), array('refund', 'chargeback'), true) ? (string) $row['evidence_kind'] : 'other';
-    $processingState = preg_match('/^[a-z0-9_]{1,32}$/D', (string) ($row['processing_state'] ?? '')) === 1 ? (string) $row['processing_state'] : 'other';
-    $financialEvidence[] = array(
-        'evidence_kind' => $evidenceKind,
-        'processing_state' => $processingState,
-        'reason_code' => $safeCode($row['reason_code'] ?? null),
-        'total' => (int) ($row['total'] ?? 0),
-    );
+$financialEvidenceRead = $readGroupedRows("SELECT evidence_kind,processing_state,COALESCE(reason_code,'') reason_code,COUNT(*) total FROM {$p}commercial_payment_evidence WHERE evidence_kind IN ('refund','chargeback') GROUP BY evidence_kind,processing_state,COALESCE(reason_code,'') ORDER BY evidence_kind,processing_state,reason_code");
+$financialEvidenceBuckets = array();
+if ($financialEvidenceRead['ok']) {
+    foreach ($financialEvidenceRead['rows'] as $row) {
+        $evidenceKind = $safeAllowedLabel($row['evidence_kind'] ?? null, $financeEvidenceKinds) ?? 'other';
+        $processingState = $safeAllowedLabel($row['processing_state'] ?? null, $financeEvidenceStates) ?? 'other';
+        $reasonCode = $safeAllowedLabel($row['reason_code'] ?? null, $financeEvidenceReasons);
+        $bucketKey = $evidenceKind . "\x1f" . $processingState . "\x1f" . ($reasonCode ?? '');
+        if (!isset($financialEvidenceBuckets[$bucketKey])) {
+            $financialEvidenceBuckets[$bucketKey] = array(
+                'evidence_kind' => $evidenceKind,
+                'processing_state' => $processingState,
+                'reason_code' => $reasonCode,
+                'total' => 0,
+            );
+        }
+        $financialEvidenceBuckets[$bucketKey]['total'] += (int) ($row['total'] ?? 0);
+    }
+    ksort($financialEvidenceBuckets);
+    $financialEvidenceBuckets = array_values($financialEvidenceBuckets);
 }
-$commercialExceptionRows = $wpdb->get_results("SELECT reason_code,COUNT(*) total FROM {$p}commercial_exceptions WHERE state='open' GROUP BY reason_code ORDER BY reason_code", ARRAY_A) ?: array();
-$openCommercialExceptions = array();
-foreach ($commercialExceptionRows as $row) {
-    $openCommercialExceptions[] = array('reason_code' => $safeCode($row['reason_code'] ?? null) ?? 'other', 'total' => (int) ($row['total'] ?? 0));
+$commercialExceptionRead = $readGroupedRows("SELECT reason_code,COUNT(*) total FROM {$p}commercial_exceptions WHERE state='open' GROUP BY reason_code ORDER BY reason_code");
+$openCommercialExceptionBuckets = array();
+if ($commercialExceptionRead['ok']) {
+    foreach ($commercialExceptionRead['rows'] as $row) {
+        $reasonCode = $safeAllowedLabel($row['reason_code'] ?? null, $commercialExceptionAllowlist) ?? 'other';
+        if (!isset($openCommercialExceptionBuckets[$reasonCode])) $openCommercialExceptionBuckets[$reasonCode] = array('reason_code' => $reasonCode, 'total' => 0);
+        $openCommercialExceptionBuckets[$reasonCode]['total'] += (int) ($row['total'] ?? 0);
+    }
+    ksort($openCommercialExceptionBuckets);
+    $openCommercialExceptionBuckets = array_values($openCommercialExceptionBuckets);
 }
-$financeExceptionRows = $wpdb->get_results("SELECT reason_code,COUNT(*) total FROM {$p}finance_exceptions WHERE state='open' GROUP BY reason_code ORDER BY reason_code", ARRAY_A) ?: array();
-$openFinanceExceptions = array();
-foreach ($financeExceptionRows as $row) {
-    $openFinanceExceptions[] = array('reason_code' => $safeCode($row['reason_code'] ?? null) ?? 'other', 'total' => (int) ($row['total'] ?? 0));
+$financeExceptionRead = $readGroupedRows("SELECT reason_code,COUNT(*) total FROM {$p}finance_exceptions WHERE state='open' GROUP BY reason_code ORDER BY reason_code");
+$openFinanceExceptionBuckets = array();
+if ($financeExceptionRead['ok']) {
+    foreach ($financeExceptionRead['rows'] as $row) {
+        $reasonCode = $safeAllowedLabel($row['reason_code'] ?? null, $financeExceptionReasons) ?? 'other';
+        if (!isset($openFinanceExceptionBuckets[$reasonCode])) $openFinanceExceptionBuckets[$reasonCode] = array('reason_code' => $reasonCode, 'total' => 0);
+        $openFinanceExceptionBuckets[$reasonCode]['total'] += (int) ($row['total'] ?? 0);
+    }
+    ksort($openFinanceExceptionBuckets);
+    $openFinanceExceptionBuckets = array_values($openFinanceExceptionBuckets);
 }
-$reconciliationCommandRows = $wpdb->get_results("SELECT operation,result_state,COUNT(*) total FROM {$p}commercial_commands WHERE operation IN ('reconcile_financial_evidence','apply_chargeback_reversal') GROUP BY operation,result_state ORDER BY operation,result_state", ARRAY_A) ?: array();
-$reconciliationCommandStates = array();
-foreach ($reconciliationCommandRows as $row) {
-    $reconciliationCommandStates[] = array(
-        'operation' => $safeCode($row['operation'] ?? null) ?? 'other',
-        'result_state' => $safeCode($row['result_state'] ?? null) ?? 'other',
-        'total' => (int) ($row['total'] ?? 0),
-    );
+$reconciliationCommandRead = $readGroupedRows("SELECT operation,result_state,COUNT(*) total FROM {$p}commercial_commands WHERE operation IN ('reconcile_financial_evidence','apply_chargeback_reversal') GROUP BY operation,result_state ORDER BY operation,result_state");
+$reconciliationCommandBuckets = array();
+if ($reconciliationCommandRead['ok']) {
+    foreach ($reconciliationCommandRead['rows'] as $row) {
+        $operation = $safeAllowedLabel($row['operation'] ?? null, $reconciliationOperations) ?? 'other';
+        $resultState = $safeAllowedLabel($row['result_state'] ?? null, $reconciliationResultStates) ?? 'other';
+        $bucketKey = $operation . "\x1f" . $resultState;
+        if (!isset($reconciliationCommandBuckets[$bucketKey])) $reconciliationCommandBuckets[$bucketKey] = array('operation' => $operation, 'result_state' => $resultState, 'total' => 0);
+        $reconciliationCommandBuckets[$bucketKey]['total'] += (int) ($row['total'] ?? 0);
+    }
+    ksort($reconciliationCommandBuckets);
+    $reconciliationCommandBuckets = array_values($reconciliationCommandBuckets);
 }
-$financeCursors = get_option('dzn_financial_reconciliation_cursors', array());
-$financeCursorKeys = array();
-if (is_array($financeCursors)) {
+$financeCursorPresent = $optionRowExists('dzn_financial_reconciliation_cursors');
+$financeCursors = get_option('dzn_financial_reconciliation_cursors', null);
+$financeCursorValueValid = $financeCursorPresent === true ? is_array($financeCursors) : null;
+$financeCursorKeys = null;
+if ($financeCursorPresent === false) {
+    $financeCursorKeys = array();
+} elseif ($financeCursorPresent === true && is_array($financeCursors)) {
+    $financeCursorKeys = array();
     foreach (array('legacy', 'orphan', 'deferred', 'pending', 'unmatched', 'restored_review') as $cursorKey) {
         if (array_key_exists($cursorKey, $financeCursors)) $financeCursorKeys[] = $cursorKey;
     }
 }
 $financialOperational = array(
     'read_only' => true,
-    'refund_chargeback_evidence' => $financialEvidence,
-    'unmatched_evidence_count' => $count('commercial_payment_evidence', "evidence_kind IN ('refund','chargeback') AND processing_state='unmatched'"),
-    'deferred_evidence_count' => $count('commercial_payment_evidence', "evidence_kind IN ('refund','chargeback') AND processing_state='deferred'"),
-    'rejected_evidence_count' => $count('commercial_payment_evidence', "evidence_kind IN ('refund','chargeback') AND processing_state='rejected'"),
-    'reversed_evidence_count' => $count('commercial_payment_evidence', "evidence_kind IN ('refund','chargeback') AND processing_state='reversed'"),
-    'reconciliation_pending_exception_count' => $count('commercial_exceptions', "reason_code='financial_reconciliation_pending' AND state='open'"),
-    'legacy_unmarked_accepted_chargeback_count' => $count('commercial_payment_evidence', "evidence_kind='chargeback' AND processing_state='accepted' AND (reason_code IS NULL OR reason_code='')"),
-    'open_commercial_exceptions' => $openCommercialExceptions,
-    'open_finance_exceptions' => $openFinanceExceptions,
-    'reconciliation_command_states' => $reconciliationCommandStates,
-    'reconciliation_cursor_option_present' => is_array($financeCursors) && $financeCursors !== array(),
+    'refund_chargeback_evidence' => $financialEvidenceRead['ok'] ? $financialEvidenceBuckets : null,
+    'unmatched_evidence_count' => $readCount('commercial_payment_evidence', "evidence_kind IN ('refund','chargeback') AND processing_state='unmatched'"),
+    'deferred_evidence_count' => $readCount('commercial_payment_evidence', "evidence_kind IN ('refund','chargeback') AND processing_state='deferred'"),
+    'rejected_evidence_count' => $readCount('commercial_payment_evidence', "evidence_kind IN ('refund','chargeback') AND processing_state='rejected'"),
+    'reversed_evidence_count' => $readCount('commercial_payment_evidence', "evidence_kind IN ('refund','chargeback') AND processing_state='reversed'"),
+    'reconciliation_pending_exception_count' => $readCount('commercial_exceptions', "reason_code='financial_reconciliation_pending' AND state='open'"),
+    'legacy_unmarked_accepted_chargeback_count' => $readCount('commercial_payment_evidence', "evidence_kind='chargeback' AND processing_state='accepted' AND (reason_code IS NULL OR reason_code='')"),
+    'open_commercial_exceptions' => $commercialExceptionRead['ok'] ? $openCommercialExceptionBuckets : null,
+    'open_finance_exceptions' => $financeExceptionRead['ok'] ? $openFinanceExceptionBuckets : null,
+    'reconciliation_command_states' => $reconciliationCommandRead['ok'] ? $reconciliationCommandBuckets : null,
+    'reconciliation_cursor_option_present' => $financeCursorPresent,
+    'reconciliation_cursor_value_valid' => $financeCursorValueValid,
     'reconciliation_cursor_keys' => $financeCursorKeys,
+    'read_status' => array(
+        'evidence' => $financialEvidenceRead['ok'] ? 'ok' : 'read_failed',
+        'commercial_exceptions' => $commercialExceptionRead['ok'] ? 'ok' : 'read_failed',
+        'finance_exceptions' => $financeExceptionRead['ok'] ? 'ok' : 'read_failed',
+        'reconciliation_commands' => $reconciliationCommandRead['ok'] ? 'ok' : 'read_failed',
+        'reconciliation_cursor_option' => $financeCursorPresent === null ? 'read_failed' : 'ok',
+    ),
 );
+$attendanceProviderActorClass = 'Delnavazan\\Platform\\Core\\Application\\ProviderEvidenceSystemActor';
+$attendanceSettlementActorClass = 'Delnavazan\\Platform\\Core\\Application\\CanonicalAttendanceSettlementSystemActor';
+$attendanceProviderActorReady = class_exists($attendanceProviderActorClass);
+$attendanceSettlementActorReady = class_exists($attendanceSettlementActorClass);
+$attendancePendingSettlements = $readCount('canonical_attendance_cases', "state='settlement_pending'");
 $attendanceActorOperational = array(
     'read_only' => true,
-    'provider_evidence_configured' => class_exists('Delnavazan\\Platform\\Core\\Application\\ProviderEvidenceSystemActor')
-        && \Delnavazan\Platform\Core\Application\ProviderEvidenceSystemActor::isConfigured(),
-    'settlement_configured' => class_exists('Delnavazan\\Platform\\Core\\Application\\CanonicalAttendanceSettlementSystemActor')
-        && \Delnavazan\Platform\Core\Application\CanonicalAttendanceSettlementSystemActor::isConfigured(),
-    'pending_settlements_count' => $count('canonical_attendance_cases', "state='settlement_pending'"),
+    'provider_evidence_configured' => $attendanceProviderActorReady ? $attendanceProviderActorClass::isConfigured() : null,
+    'settlement_configured' => $attendanceSettlementActorReady ? $attendanceSettlementActorClass::isConfigured() : null,
+    'pending_settlements_count' => $attendancePendingSettlements,
+    'actor_probe_status' => ($attendanceProviderActorReady && $attendanceSettlementActorReady) ? 'observed_structural_check' : 'unavailable_plugin_class_unavailable',
+    'pending_settlements_read' => $attendancePendingSettlements === null ? 'read_failed' : 'ok',
 );
 
 $out = array(
@@ -904,6 +1090,15 @@ $out = array(
     })(),
     'notification_operational' => $notificationOperational,
     'runtime_compatibility' => $runtimeCompatibility,
+    'isolated_bootstrap' => array(
+        'read_only' => true,
+        'mode' => 'wp_cli_skip_plugins_themes_selective_class_definitions',
+        'plugin_root_found' => $diagnosticPluginDir !== '',
+        'plugin_bootstrap_file_read' => $diagnosticPluginBootstrapRead,
+        'plugin_bootstrap_executed' => false,
+        'runtime_hooks_observed' => !$diagnosticIsolatedBootstrap,
+        'runtime_hooks_status' => $diagnosticIsolatedBootstrap ? 'unavailable_isolated_bootstrap' : 'observed_stub_or_full_bootstrap',
+    ),
     'migration_readiness' => $migrationReadiness,
     'financial_operational' => $financialOperational,
     'admin_lesson_screen' => $adminLessonScreen,
@@ -974,7 +1169,8 @@ $out = array(
         'worker' => array(
             'class_loaded' => class_exists($meetWorkerClass),
             'hook' => $meetHook,
-            'hook_registered' => class_exists($meetWorkerClass) && has_action($meetHook) !== false,
+            'hook_registered' => $diagnosticIsolatedBootstrap ? null : (class_exists($meetWorkerClass) && has_action($meetHook) !== false),
+            'hook_registration_status' => $diagnosticIsolatedBootstrap ? 'unavailable_isolated_bootstrap' : 'observed',
             'scheduled' => $meetOccurrences > 0,
             'occurrences' => $meetOccurrences,
             'recurrence' => $meetRecurrences === array() ? null : implode(',', array_keys($meetRecurrences)),

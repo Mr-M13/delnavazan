@@ -31,7 +31,7 @@ if wp --path="$root" --skip-plugins --skip-themes maintenance-mode is-active >/d
   maintenance="active"
 fi
 printf 'MAINTENANCE_MODE=%s\n' "$maintenance"
-state="$(wp --path="$root" --skip-themes eval "eval(base64_decode('$code'));")"
+state="$(wp --path="$root" --skip-plugins --skip-themes eval "eval(base64_decode('$code'));")"
 printf 'RELEASE_DIAGNOSTIC=%s\n' "$state"
 
 # BEGIN_RUNTIME_PROBE

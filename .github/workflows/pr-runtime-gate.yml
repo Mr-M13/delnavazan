@@ -1144,6 +1144,24 @@ jobs:
           DZN_COMPOSE_PROJECT: dzn-migrator-readiness-runtime
           DZN_WP_PORT: 18106
         run: platform/runtime/bin/destroy.sh YES || true
+      # The read-only production release diagnostic runtime proof rides the same required runtime
+      # check. It proves stale-schema execution with skipped plugin bootstrap performs no database
+      # writes, failed reads report null/read_failed without raw errors, and attendance actors are
+      # reported as configured or invalid.
+      - name: Run disposable release diagnostic runtime
+        if: needs.risk-classification.outputs.rca == '3'
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-release-diagnostic-runtime
+          DZN_COMPOSE_PROJECT: dzn-release-diagnostic-runtime
+          DZN_WP_PORT: 18107
+        run: platform/runtime/bin/run-release-diagnostic-runtime.sh
+      - name: Dispose release diagnostic runtime
+        if: always() && needs.risk-classification.outputs.rca == '3'
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-release-diagnostic-runtime
+          DZN_COMPOSE_PROJECT: dzn-release-diagnostic-runtime
+          DZN_WP_PORT: 18107
+        run: platform/runtime/bin/destroy.sh YES || true
       - name: Dispose runtime
         if: always() && needs.risk-classification.outputs.rca == '3'
         env:

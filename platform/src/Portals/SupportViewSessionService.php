@@ -30,11 +30,14 @@ final class SupportViewSessionService {
     private const COOKIE = 'dzn_support_view_session';
     private const TRANSIENT_PREFIX = 'dzn_support_switch_';
     private const TARGET_PREFIX = 'dzn_support_target_';
+    /** Durable per-token option binding target WordPress session to this Support View. */
+    private const DURABLE_TARGET_PREFIX = 'dzn_support_view_durable_target_';
     private const AUDIT_AGGREGATE = 'support_view';
     /** The cookie outlives the view slightly so Exit still restores the operator. */
     private const COOKIE_GRACE = 300;
-    /** Distinguishes two writes of the same action inside one request. */
+    /** Distinguishes two writes/mode changes of the same action inside one request. */
     private static int $writeSeq = 0;
+    private static int $modeSeq = 0;
 
     /** @return array<int,string> */
     public static function kinds(): array {
@@ -130,8 +133,7 @@ final class SupportViewSessionService {
         if ($targetToken === '') throw new \RuntimeException('support_view_unavailable');
         $targetHash = hash('sha256', $targetToken);
         $context['target_session_hash'] = $targetHash;
-        set_transient(self::key($context['token']), $context, self::TTL_SECONDS + self::COOKIE_GRACE);
-        set_transient(self::TARGET_PREFIX . $targetHash, array(
+        $marker = array(
             'reference' => $context['reference'],
             'context_token' => (string) $context['token'],
             'context_token_hash' => hash('sha256', (string) $context['token']),
@@ -141,7 +143,20 @@ final class SupportViewSessionService {
             'target_user_id' => $targetUserId,
             'target_session_token' => $targetToken,
             'expires_at' => $expiresAt + self::COOKIE_GRACE,
-        ), self::TTL_SECONDS + self::COOKIE_GRACE);
+        );
+        $contextStored = set_transient(self::key($context['token']), $context, self::TTL_SECONDS + self::COOKIE_GRACE);
+        $markerStored = set_transient(self::TARGET_PREFIX . $targetHash, $marker, self::TTL_SECONDS + self::COOKIE_GRACE);
+        $durableStored = self::storeDurableTargetMarker($targetHash, $marker);
+        if (!$contextStored || !$markerStored || !$durableStored) {
+            delete_transient(self::key((string) $context['token']));
+            delete_transient(self::TARGET_PREFIX . $targetHash);
+            self::forgetDurableTargetMarker($targetHash);
+            $manager = self::sessionManager($targetUserId);
+            if ($manager !== null) {
+                try { $manager->destroy($targetToken); } catch (\Throwable $e) {}
+            }
+            throw new \RuntimeException('support_view_unavailable');
+        }
         self::writeCookie($context);
         self::switchSession($targetUserId, $targetToken);
         self::audit('support_view.started', $context, array());
@@ -202,12 +217,16 @@ final class SupportViewSessionService {
         if ($sessionToken === '') return false;
         $targetHash = hash('sha256', $sessionToken);
         if (!hash_equals((string) ($context['target_session_hash'] ?? ''), $targetHash)) return false;
-        if (!function_exists('get_transient')) return false;
-        $marker = get_transient(self::TARGET_PREFIX . $targetHash);
+        $marker = self::durableTargetMarker($targetHash);
+        if ($marker === null && function_exists('get_transient')) {
+            $transient = get_transient(self::TARGET_PREFIX . $targetHash);
+            if (is_array($transient)) $marker = $transient;
+        }
         if (!is_array($marker)) return false;
         if (!hash_equals((string) ($marker['context_token_hash'] ?? ''), hash('sha256', (string) ($context['token'] ?? '')))) return false;
         if ((int) ($marker['actor_id'] ?? 0) !== (int) ($context['actor_id'] ?? 0)) return false;
         if ((int) ($marker['target_user_id'] ?? 0) !== (int) ($context['target_user_id'] ?? 0)) return false;
+        if ((int) ($marker['expires_at'] ?? 0) <= time()) return false;
         return true;
     }
 
@@ -352,16 +371,21 @@ final class SupportViewSessionService {
         self::audit('support_view.blocked', $context, array('screen' => $attempt));
     }
 
-    /** Record a state-changing request that full access allowed through. */
-    public static function recordWrite(string $attempt): void {
+    /**
+     * Record a state-changing request before full access allows it through.
+     *
+     * Returns false when the audit row could not be persisted; the request guard
+     * must refuse the write in that case.
+     */
+    public static function recordWrite(string $attempt): bool {
         $context = self::context();
-        if ($context === null) return;
+        if ($context === null) return false;
         $attempt = substr((string) preg_replace('/[^a-z0-9:_\-\.]/i', '', $attempt), 0, 64);
-        if ($attempt === '') return;
+        if ($attempt === '') return false;
         // A write is an event, not a state: every occurrence gets its own audit row
         // even when the same action is retried.
         self::$writeSeq++;
-        self::audit('support_view.write', $context, array('screen' => $attempt, 'seq' => microtime(true) . ':' . self::$writeSeq));
+        return self::audit('support_view.write', $context, array('screen' => $attempt, 'seq' => microtime(true) . ':' . self::$writeSeq));
     }
 
     /** @param array<string,mixed> $context */
@@ -385,11 +409,19 @@ final class SupportViewSessionService {
         if (!is_array($live)) return null;
         if (is_array($context) && !empty($context['token']) && !hash_equals((string) ($live['token'] ?? ''), (string) $context['token'])) return null;
         $mode = $mode === self::MODE_FULL ? self::MODE_FULL : self::MODE_READ_ONLY;
-        $live['mode'] = $mode;
         $token = (string) ($live['token'] ?? '');
         if ($token === '') return null;
-        set_transient(self::key($token), $live, max(1, (int) ($live['expires_at'] ?? 0) - time()) + self::COOKIE_GRACE);
-        self::audit($mode === self::MODE_FULL ? 'support_view.full_access' : 'support_view.read_only', $live, array());
+        self::$modeSeq++;
+        // Elevation/restoration must be durably audited before the new mode is persisted.
+        $audited = self::audit(
+            $mode === self::MODE_FULL ? 'support_view.full_access' : 'support_view.read_only',
+            $live,
+            array('mode_seq' => microtime(true) . ':' . self::$modeSeq)
+        );
+        if (!$audited) return null;
+        $live['mode'] = $mode;
+        $stored = set_transient(self::key($token), $live, max(1, (int) ($live['expires_at'] ?? 0) - time()) + self::COOKIE_GRACE);
+        if ($stored === false) return null;
         return self::publicContext($live);
     }
 
@@ -462,9 +494,51 @@ final class SupportViewSessionService {
     /** @return array<string,mixed>|null */
     private static function markerForCurrentSession(): ?array {
         $token = self::currentSessionToken();
-        if ($token === '' || !function_exists('get_transient')) return null;
-        $marker = get_transient(self::TARGET_PREFIX . hash('sha256', $token));
-        return is_array($marker) ? $marker : null;
+        if ($token === '') return null;
+        $hash = hash('sha256', $token);
+        if (function_exists('get_transient')) {
+            $marker = get_transient(self::TARGET_PREFIX . $hash);
+            if (is_array($marker)) return $marker;
+        }
+        return self::durableTargetMarker($hash);
+    }
+
+    /** @return array<string,mixed>|null */
+    private static function durableTargetMarker(string $hash): ?array {
+        if ($hash === '' || !function_exists('get_option')) return null;
+        $record = get_option(self::DURABLE_TARGET_PREFIX . $hash, null);
+        if (!is_array($record)) return null;
+        if ((int) ($record['expires_at'] ?? 0) <= time()) {
+            self::forgetDurableTargetMarker($hash);
+            return null;
+        }
+        return $record;
+    }
+
+    /**
+     * Bind the target session durably (database option) so a transient eviction does
+     * not turn the switched target session into an ordinary user login. The raw target
+     * session token stays in WordPress's own session store, never in this durable copy.
+     *
+     * @param array<string,mixed> $record
+     */
+    private static function storeDurableTargetMarker(string $hash, array $record): bool {
+        if ($hash === '' || !function_exists('update_option') || !function_exists('get_option')) return false;
+        unset($record['target_session_token']);
+        $name = self::DURABLE_TARGET_PREFIX . $hash;
+        update_option($name, $record, false);
+        $stored = get_option($name, null);
+        if (!is_array($stored)) return false;
+        return hash_equals((string) ($stored['context_token_hash'] ?? ''), (string) ($record['context_token_hash'] ?? ''))
+            && hash_equals((string) ($stored['reference'] ?? ''), (string) ($record['reference'] ?? ''))
+            && (int) ($stored['actor_id'] ?? 0) === (int) ($record['actor_id'] ?? 0)
+            && (int) ($stored['target_user_id'] ?? 0) === (int) ($record['target_user_id'] ?? 0)
+            && (int) ($stored['expires_at'] ?? 0) === (int) ($record['expires_at'] ?? 0);
+    }
+
+    private static function forgetDurableTargetMarker(string $hash): void {
+        if ($hash === '' || !function_exists('delete_option')) return;
+        delete_option(self::DURABLE_TARGET_PREFIX . $hash);
     }
 
     /**
@@ -556,6 +630,7 @@ final class SupportViewSessionService {
                 }
             }
             delete_transient(self::TARGET_PREFIX . (string) $hash);
+            self::forgetDurableTargetMarker((string) $hash);
         }
         if (!$currentIsTarget && $currentHash !== '' && $contextHash !== '' && hash_equals($contextHash, $currentHash)) {
             $targetId = (int) ($context['target_user_id'] ?? 0);
@@ -566,8 +641,10 @@ final class SupportViewSessionService {
                 }
             }
             delete_transient(self::TARGET_PREFIX . $currentHash);
+            self::forgetDurableTargetMarker($currentHash);
             $currentIsTarget = true;
         }
+        if ($contextHash !== '') self::forgetDurableTargetMarker($contextHash);
         // Pre-deploy legacy view: no target_session_hash and no marker transient.
         // The current target identity must match the stored target exactly; never
         // touch unrelated users or the operator.
@@ -684,7 +761,7 @@ final class SupportViewSessionService {
      * @param array<string,mixed> $context
      * @param array<string,mixed> $detail
      */
-    private static function audit(string $event, array $context, array $detail): void {
+    private static function audit(string $event, array $context, array $detail): bool {
         try {
             global $wpdb;
             $table = $wpdb->prefix . 'dzn_platform_audit_events';
@@ -700,10 +777,11 @@ final class SupportViewSessionService {
                 (string) ($context['reference'] ?? ''),
                 (string) ($detail['screen'] ?? ''),
                 (string) ($detail['seq'] ?? ''),
+                (string) ($detail['mode_seq'] ?? ''),
             )));
             $existing = $wpdb->get_var($wpdb->prepare("SELECT id FROM {$table} WHERE idempotency_key=%s", $key));
-            if ($existing !== null) return;
-            $wpdb->insert($table, array(
+            if ($existing !== null) return true;
+            $inserted = $wpdb->insert($table, array(
                 'aggregate_type' => self::AUDIT_AGGREGATE,
                 'aggregate_id' => max(1, (int) ($context['principal_id'] ?? 1)),
                 'event_type' => $event,
@@ -714,8 +792,11 @@ final class SupportViewSessionService {
                 'idempotency_key' => $key,
                 'occurred_at' => gmdate('Y-m-d H:i:s'),
             ));
+            return !empty($inserted);
         } catch (\Throwable $e) {
-            // Audit must never break the support view.
+            // Return false so mandatory pre-write/elevation auditing fails closed; other
+            // audit call sites may remain fail-soft where they do not gate a write.
+            return false;
         }
     }
 }

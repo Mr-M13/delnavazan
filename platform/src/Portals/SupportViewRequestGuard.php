@@ -61,8 +61,10 @@ final class SupportViewRequestGuard {
                 self::deny('این نما فقط خواندنی است. برای انجام این کار، از خودِ ' . self::personLabel($context) . ' بخواهید آن را انجام دهد.', $context);
             }
             // Full access is deliberate and bounded: every state-changing request
-            // is recorded first, then allowed through as the person's own action.
-            SupportViewSessionService::recordWrite($action !== '' ? 'action:' . $action : 'method:' . strtolower($method));
+            // must be durably recorded before it can proceed as the person's action.
+            if (!SupportViewSessionService::recordWrite($action !== '' ? 'action:' . $action : 'method:' . strtolower($method))) {
+                self::deny('ثبت رویداد ممیزی ممکن نشد؛ این عملیات انجام نشد. دوباره تلاش کنید.', $context);
+            }
         }
 
         if (self::isAdminPath($path) && !self::isAjaxPath($path) && !($full && self::isAdminPostPath($path))) {

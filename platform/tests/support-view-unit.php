@@ -27,6 +27,9 @@ namespace {
     $GLOBALS['dzn_destroyed_sessions'] = 0;
     $GLOBALS['dzn_cookies'] = array();
     $GLOBALS['dzn_redirect'] = '';
+    $GLOBALS['dzn_fail_durable_store'] = false;
+    $GLOBALS['dzn_fail_target_marker'] = false;
+    $GLOBALS['dzn_fail_audit_insert'] = false;
 
     function get_current_user_id() { return (int) $GLOBALS['dzn_user_id']; }
     function wp_set_current_user($userId) { $GLOBALS['dzn_user_id'] = (int) $userId; return true; }
@@ -54,6 +57,7 @@ namespace {
     function current_time($type, $gmt = false) { return gmdate('Y-m-d H:i:s'); }
     function sanitize_key($key) { return strtolower(preg_replace('/[^a-z0-9_\-]/i', '', (string) $key)); }
     function set_transient($key, $value, $expiration = 0) {
+        if (!empty($GLOBALS['dzn_fail_target_marker']) && str_starts_with((string) $key, 'dzn_support_target_')) return false;
         $GLOBALS['dzn_transients'][$key] = $value;
         if ((int) $expiration > 0) $GLOBALS['dzn_transient_expiry'][$key] = (int) $GLOBALS['dzn_now'] + (int) $expiration;
         else unset($GLOBALS['dzn_transient_expiry'][$key]);
@@ -70,7 +74,8 @@ namespace {
     function delete_transient($key) { unset($GLOBALS['dzn_transients'][$key], $GLOBALS['dzn_transient_expiry'][$key]); return true; }
     function wp_json_encode($value, $flags = 0) { return json_encode($value, $flags); }
     function get_option($name, $default = false) { return $GLOBALS['dzn_options'][$name] ?? $default; }
-    function update_option($name, $value, $autoload = true) { $GLOBALS['dzn_options'][$name] = $value; return true; }
+    function update_option($name, $value, $autoload = true) { if (!empty($GLOBALS['dzn_fail_durable_store']) && str_starts_with((string) $name, 'dzn_support_view_durable_target_')) return false; $GLOBALS['dzn_options'][$name] = $value; return true; }
+    function delete_option($name) { unset($GLOBALS['dzn_options'][$name]); return true; }
     function wp_salt($scheme = 'auth') { return 'unit-test-salt'; }
     function is_ssl() { return false; }
     function wp_unslash($value) { return $value; }
@@ -141,7 +146,7 @@ namespace {
             foreach ($this->vars as $needle => $value) if (str_contains($sql, $needle)) return $value;
             return null;
         }
-        public function insert($table, $data) { $this->inserts[] = array('table' => $table, 'data' => $data); return 1; }
+        public function insert($table, $data) { if (!empty($GLOBALS['dzn_fail_audit_insert']) && in_array((string) ($data['event_type'] ?? ''), array('support_view.write','support_view.full_access','support_view.read_only'), true)) return false; $this->inserts[] = array('table' => $table, 'data' => $data); return 1; }
     }
 
     $GLOBALS['wpdb'] = new FakeSupportViewWpdb();
@@ -184,6 +189,9 @@ namespace Delnavazan\Platform\Portals {
         $GLOBALS['dzn_destroyed_sessions'] = 0;
         $GLOBALS['dzn_cookies'] = array();
         $GLOBALS['dzn_redirect'] = '';
+        $GLOBALS['dzn_fail_durable_store'] = false;
+        $GLOBALS['dzn_fail_target_marker'] = false;
+        $GLOBALS['dzn_fail_audit_insert'] = false;
         $_COOKIE = array();
         $_POST = array();
         $_REQUEST = array();
@@ -390,6 +398,7 @@ namespace Delnavazan\Platform\Portals {
     unset($stored['actor_session_token'], $stored['target_session_hash']);
     $GLOBALS['dzn_transients'][$switchKey] = $stored;
     delete_transient($markerKey);
+    delete_option('dzn_support_view_durable_target_' . hash('sha256', $targetToken));
     $assert(SupportViewSessionService::context() === null, 'A legacy context without session evidence/binding/marker must not resolve');
     $assert(!SupportViewSessionService::hasTargetSessionMarker(), 'The genuine legacy fixture must have no target marker');
     $assert(SupportViewSessionService::recover() === false, 'A legacy context must not restore admin');
@@ -410,6 +419,7 @@ namespace Delnavazan\Platform\Portals {
     unset($stored['actor_session_token'], $stored['target_session_hash']);
     $GLOBALS['dzn_transients'][$switchKey] = $stored;
     delete_transient('dzn_support_target_' . hash('sha256', $targetToken));
+    delete_option('dzn_support_view_durable_target_' . hash('sha256', $targetToken));
     $GLOBALS['dzn_session_tokens'][99]['other-user-99'] = $GLOBALS['dzn_now'] + 7200;
     $GLOBALS['dzn_current_token'] = 'other-user-99';
     $GLOBALS['dzn_user_id'] = 99;
@@ -429,6 +439,7 @@ namespace Delnavazan\Platform\Portals {
     unset($stored['actor_session_token'], $stored['target_session_hash']);
     $GLOBALS['dzn_transients'][$switchKey] = $stored;
     delete_transient('dzn_support_target_' . hash('sha256', $targetToken));
+    delete_option('dzn_support_view_durable_target_' . hash('sha256', $targetToken));
     $GLOBALS['dzn_current_token'] = 'actor-session-7';
     $GLOBALS['dzn_user_id'] = 7;
     $assert(SupportViewSessionService::recover() === false, 'A markerless legacy switch cookie must not restore admin from cookie data');
@@ -446,6 +457,7 @@ namespace Delnavazan\Platform\Portals {
     unset($stored['actor_session_token'], $stored['target_session_hash']);
     $GLOBALS['dzn_transients'][$switchKey] = $stored;
     delete_transient('dzn_support_target_' . hash('sha256', $targetToken));
+    delete_option('dzn_support_view_durable_target_' . hash('sha256', $targetToken));
     $GLOBALS['dzn_transient_expiry'][$switchKey] = $GLOBALS['dzn_now'] + 99999;
     $GLOBALS['dzn_now'] += SupportViewSessionService::TTL_SECONDS + 301;
     $assert(SupportViewSessionService::recover() === false, 'An expired legacy switch cookie must not restore admin');
@@ -463,6 +475,7 @@ namespace Delnavazan\Platform\Portals {
     unset($stored['actor_session_token'], $stored['target_session_hash']);
     $GLOBALS['dzn_transients'][$switchKey] = $stored;
     delete_transient('dzn_support_target_' . hash('sha256', $targetToken));
+    delete_option('dzn_support_view_durable_target_' . hash('sha256', $targetToken));
     $GLOBALS['dzn_now'] += SupportViewSessionService::TTL_SECONDS + 1;
     $redirected = false;
     try { \Delnavazan\Platform\Admin\Controller\SupportViewController::handleEnd(); }
@@ -758,6 +771,80 @@ namespace Delnavazan\Platform\Portals {
     $assert(get_current_user_id() === 7, 'Mode after expiry with valid bound evidence must restore the operator');
     $assert(!isset($GLOBALS['dzn_session_tokens'][42][$targetToken]), 'Mode after expiry recovery must destroy the target session token');
     $assert(!SupportViewSessionService::hasSwitchCookie(), 'Mode after expiry recovery must clear the switch cookie');
+
+
+    /* ORP-SEC-008: durable session binding survives transient marker loss. */
+    $reset();
+    $context = SupportViewSessionService::start('student', 42);
+    $targetToken = (string) $GLOBALS['dzn_current_token'];
+    $targetHash = hash('sha256', $targetToken);
+    unset($GLOBALS['dzn_transients']['dzn_support_target_' . $targetHash]);
+    $assert(is_array(SupportViewSessionService::context()), 'Support View context must survive loss of the target transient marker via the durable binding');
+    $assert(SupportViewSessionService::hasTargetSessionMarker(), 'The durable target marker must still identify the target session');
+    SupportViewSessionService::end();
+    $assert(!isset($GLOBALS['dzn_options']['dzn_support_view_durable_target_' . $targetHash]), 'Ending the view must delete the durable target marker');
+    $assert(!isset($GLOBALS['dzn_session_tokens'][42][$targetToken]), 'Ending after transient loss must still destroy the target session token');
+
+    /* ORP-SEC-008: with transient marker, switch context and cookie all gone, a valid target session is contained. */
+    $reset();
+    $context = SupportViewSessionService::start('student', 42);
+    $targetToken = (string) $GLOBALS['dzn_current_token'];
+    $targetHash = hash('sha256', $targetToken);
+    unset($GLOBALS['dzn_transients']['dzn_support_target_' . $targetHash], $GLOBALS['dzn_transients']['dzn_support_switch_' . $context['token']]);
+    $_COOKIE = array();
+    $GLOBALS['dzn_user_id'] = 42;
+    $assert(SupportViewSessionService::context() === null, 'Without switch context/cookie the view context is unavailable');
+    $assert(SupportViewSessionService::hasTargetSessionMarker(), 'The durable marker must identify a stale switched target session without transient context');
+    $redirected = false;
+    try { SupportViewRequestGuard::enforce(); }
+    catch (\RuntimeException $error) { $redirected = $error->getMessage() === 'wp_safe_redirect'; }
+    $assert($redirected && $GLOBALS['dzn_redirect'] === 'https://example.test/wp-login.php', 'A target session whose transient context vanished must be contained and require login, never treated as an ordinary login');
+    $assert(get_current_user_id() === 0, 'Stale durable target containment must clear authentication');
+    $assert(!isset($GLOBALS['dzn_session_tokens'][42][$targetToken]), 'Stale durable target containment must destroy the target session token');
+    $assert(!isset($GLOBALS['dzn_options']['dzn_support_view_durable_target_' . $targetHash]), 'Stale durable target containment must delete the durable marker');
+    $assert($GLOBALS['dzn_cleared_auth'] >= 1, 'Stale durable target containment must clear auth cookies');
+
+    /* ORP-SEC-008: start must verify both transient and durable markers persisted; otherwise fail closed. */
+    $reset();
+    $GLOBALS['dzn_fail_durable_store'] = true;
+    $failed = null;
+    try { SupportViewSessionService::start('student', 42); } catch (\RuntimeException $error) { $failed = $error; }
+    $assert($failed !== null && $failed->getMessage() === 'support_view_unavailable', 'Failed durable binding must refuse to start a Support View');
+    $assert(get_current_user_id() === 7 && $GLOBALS['dzn_auth_cookies'] === array(), 'Failed durable binding must never sign the browser in as the target');
+    $assert(empty($GLOBALS['dzn_session_tokens'][42] ?? array()), 'Failed durable binding must destroy the created target session token');
+    $reset();
+    $GLOBALS['dzn_fail_target_marker'] = true;
+    $failed = null;
+    try { SupportViewSessionService::start('student', 42); } catch (\RuntimeException $error) { $failed = $error; }
+    $assert($failed !== null && $failed->getMessage() === 'support_view_unavailable', 'Failed target marker persistence must refuse to start a Support View');
+    $assert(get_current_user_id() === 7 && $GLOBALS['dzn_auth_cookies'] === array(), 'Failed marker persistence must never sign the browser in as the target');
+    $assert(empty($GLOBALS['dzn_session_tokens'][42] ?? array()), 'Failed marker persistence must destroy the created target session token');
+
+    /* ORP-SEC-009: elevation and full-access writes fail closed when audit persistence fails. */
+    $reset();
+    $context = SupportViewSessionService::start('student', 42);
+    $GLOBALS['dzn_fail_audit_insert'] = true;
+    $assert(SupportViewSessionService::setMode(SupportViewSessionService::MODE_FULL) === null, 'Elevation must refuse when its audit row cannot be persisted');
+    $assert(SupportViewSessionService::mode(SupportViewSessionService::context()) === SupportViewSessionService::MODE_READ_ONLY, 'Failed elevation must not persist full access');
+    $fullAccessRows = array_values(array_filter($GLOBALS['wpdb']->inserts, static fn(array $row): bool => $row['data']['event_type'] === 'support_view.full_access'));
+    $assert(count($fullAccessRows) === 0, 'Failed elevation must not leave an audit row claiming full access');
+    $GLOBALS['dzn_fail_audit_insert'] = false;
+    $assert(SupportViewSessionService::setMode(SupportViewSessionService::MODE_FULL)['mode'] === SupportViewSessionService::MODE_FULL, 'Elevation must succeed when audit persistence works');
+    $GLOBALS['dzn_fail_audit_insert'] = true;
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_SERVER['REQUEST_URI'] = '/student-portal/';
+    $_POST['action'] = 'checkout';
+    $denied = false;
+    try { SupportViewRequestGuard::enforce(); }
+    catch (\RuntimeException $error) { $denied = $error->getMessage() === 'wp_die'; }
+    $assert($denied && ($GLOBALS['dzn_status_header'] ?? 0) === 403, 'Full-access write must be refused when its audit row cannot be persisted');
+    $assert(SupportViewSessionService::mode(SupportViewSessionService::context()) === SupportViewSessionService::MODE_FULL, 'The refused write must not change the live view mode');
+    $GLOBALS['dzn_fail_audit_insert'] = false;
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_POST['action'] = 'checkout';
+    SupportViewRequestGuard::enforce();
+    $writeRows = array_values(array_filter($GLOBALS['wpdb']->inserts, static fn(array $row): bool => $row['data']['event_type'] === 'support_view.write'));
+    $assert(count($writeRows) === 1, 'A full-access write with durable audit must be recorded once before proceeding');
 
     echo "Support view unit passed\n";
 }

@@ -63,6 +63,9 @@ $fail( str_contains( $session, 'private static function targetSessionBound(' ) &
 $fail( str_contains( $session, "'target_session_token' => \$targetToken" ) && str_contains( $session, 'private static function publicContext(' ) && str_contains( $session, "unset(\$context['actor_session_token'])" ), 'Raw session tokens must stay server-side and never be exposed in public context' );
 $fail( ! str_contains( $session, 'else wp_set_auth_cookie(' ) && ! str_contains( $session, '$current !== $actorId' ), 'The switch must never mint an unaligned token or treat an arbitrary non-actor session as the target' );
 $fail( str_contains( $session, 'auditCookieOnlyExpiry(' ) && str_contains( $session, "cookie_only" ), 'Cookie-only expiry cleanup must still be audited' );
+$fail( str_contains( $session, 'DURABLE_TARGET_PREFIX' ) && str_contains( $session, 'storeDurableTargetMarker' ) && str_contains( $session, 'durableTargetMarker' ) && str_contains( $session, 'forgetDurableTargetMarker' ), 'The target session binding must be persisted durably and cleaned with the view' );
+$fail( str_contains( $session, '$durableStored = self::storeDurableTargetMarker' ) && str_contains( $session, 'if (!$contextStored || !$markerStored || !$durableStored)' ), 'Start must verify context, target marker and durable binding persistence and fail closed' );
+$fail( str_contains( $session, 'public static function recordWrite(string $attempt): bool' ) && str_contains( $session, '$audited = self::audit(' ) && str_contains( $session, 'if (!$audited) return null;' ), 'Full-access writes and elevation must fail closed when audit persistence fails' );
 $fail( str_contains( $session, 'Pre-deploy legacy view' ) && str_contains( $session, '$legacyTargetId' ) && str_contains( $session, '$currentUserId === $legacyTargetId' ), 'A pre-deploy markerless legacy context must clean up only its exact target user session' );
 $fail( str_contains( $teacherDoc, 'Deployment note:' ) && str_contains( $teacherDoc, 'close any active Support View before deploying' ), 'The deployment containment requirement for pre-deploy Support View tokens must be documented' );
 
@@ -79,6 +82,7 @@ $fail( str_contains( $requestGuard, "\$_POST['action']" ) && ! str_contains( $re
 $fail( str_contains( $requestGuard, 'SupportViewController::exitForm(' ), 'A refusal page must offer a way back to the portal and an Exit command' );
 $fail( str_contains( $requestGuard, 'SupportViewController::MODE' ) && str_contains( $requestGuard, 'SupportViewSessionService::recordWrite(' ), 'Full access must be an explicit, audited mode and its own command must reach its handler' );
 $fail( str_contains( $requestGuard, 'isAdminPostPath(' ), 'Full access must keep the portal\'s admin-post forms reachable' );
+$fail( str_contains( $requestGuard, "if (!SupportViewSessionService::recordWrite(" ), 'Full-access writes must be refused when the required pre-write audit cannot be persisted' );
 
 /* The support resolver reads the target, never the operator. */
 $fail( str_contains( $resolver, 'extends PortalPrincipalResolver' ), 'The support resolver must reuse the principal contract' );

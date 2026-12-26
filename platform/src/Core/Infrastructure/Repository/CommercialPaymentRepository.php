@@ -117,6 +117,16 @@ final class CommercialPaymentRepository {
             $obligationId,$obligationId,$limit
         ))?:array();
     }
+    /** Durable reversal command for one provider event (including reversal-before-loss with no evidence row). */
+    public function reversalCommandForEvent(int $eventId): ?object {
+        global $wpdb;
+        if ($eventId < 1) return null;
+        $digest=\Delnavazan\Platform\Core\Application\CommercialIdempotency::key('dzn_phase_2a2t_chargeback_reversal:'.$eventId);
+        return $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$this->p}commercial_commands WHERE command_key_digest=%s AND operation='apply_chargeback_reversal' LIMIT 1",
+            $digest
+        ));
+    }
     /** Evidence linked to one verified provider event through its retained exception metadata. */
     public function evidenceIdForEventUid(string $eventUid): ?int {
         global $wpdb;

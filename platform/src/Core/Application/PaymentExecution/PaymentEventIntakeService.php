@@ -809,6 +809,9 @@ final class PaymentEventIntakeService {
                             $envelope->eventCreatedAt()??$envelope->providerOccurredAt()
                         ));
                         if(($reversal['obligation_id']??null)!==null)$resolved=(int)$reversal['obligation_id'];
+                        if(($reversal['state']??'')==='conflict'){
+                            return $this->conflictDecisionFor('chargeback',$reversal['offer_id']??null,$resolved,$reversal['purchase_id']??null,null);
+                        }
                         return $this->observedDecision($event,$eventType,$resolved,$reversal);
                     }
                     if($obligationReference===null||$obligationId!==null){
@@ -969,6 +972,8 @@ final class PaymentEventIntakeService {
         if($financial){
             if($includeRelatedDigests)$input['related_object_digests']=$this->relatedObjectDigests($envelope);
             $input['provider_account_id']=(int)$event->payment_provider_account_id;
+            $verifiedAccountDigest=$this->accountDigest((int)$event->payment_provider_account_id);
+            if($verifiedAccountDigest!=='')$input['provider_account_verified_digest']=$verifiedAccountDigest;
             $input['provider_transition_at']=$envelope->eventCreatedAt()??$occurredAt;
             $constraints=array('provider_account_id'=>(int)$event->payment_provider_account_id);
             $metadataReference=$envelope->obligationReference();
@@ -997,6 +1002,11 @@ final class PaymentEventIntakeService {
         $purchaseId=isset($result['purchase_id'])&&$result['purchase_id']!==null?(int)$result['purchase_id']:null;
         $recordedObligation=$obligationId??(isset($result['obligation_id'])&&$result['obligation_id']!==null?(int)$result['obligation_id']:null);
         $offerId=isset($result['offer_id'])?(int)$result['offer_id']:null;
+        if(($result['conflicting']??false)===true){
+            // A materially conflicting delivery must never inherit the recorded row's accepted
+            // outcome or run the normal review consequence; its decision records the conflict.
+            return $this->conflictDecisionFor($evidenceKind,$offerId,$recordedObligation,$purchaseId,null);
+        }
         if($financial&&in_array($processing,array('deferred','unmatched'),true)){
             // Retain the verified fact for deterministic reconciliation; the event owes completion
             // (r2 pending) until the retained evidence is accepted or finally rejected.
@@ -1315,6 +1325,18 @@ final class PaymentEventIntakeService {
         $orphanLimit=15;$orphansCompleted=0;
         $orphanBatch=$this->repository->eventsMissingDecision((int)($cursors['orphan']??0),$orphanLimit);
         foreach($orphanBatch as $orphanEvent){
+            if((string)($orphanEvent->event_type??'')==='chargeback_reversed'){
+                $reversalCommand=$payments->reversalCommandForEvent((int)$orphanEvent->id);
+                if($reversalCommand!==null){
+                    try{
+                        $this->recoverOwedReversalDecision($orphanEvent,$reversalCommand);
+                        $orphansCompleted++;
+                    }catch(\Throwable $error){
+                        try{$this->recordReconciliationPendingException((int)($reversalCommand->obligation_id??0),0,(object)array('id'=>0,'obligation_id'=>$reversalCommand->obligation_id,'processing_state'=>'observed','reason_code'=>'chargeback_reversed'),$error);}catch(\Throwable){}
+                    }
+                    continue;
+                }
+            }
             $evidenceId=$payments->evidenceIdForEventUid((string)$orphanEvent->uid);
             if($evidenceId===null)continue;
             $evidence=$payments->evidence($evidenceId);
@@ -1405,6 +1427,30 @@ final class PaymentEventIntakeService {
             if(in_array($state,array('rejected','reversed'),true))return $this->reconciledDecisionForEvidence($evidence,$obligationId);
             return $this->deferredDecisionForEvidence($evidence,$obligationId);
         },'maintenance_recovery');
+    }
+
+    private function recoverOwedReversalDecision(object $event,object $command):void{
+        $resultState=(string)$command->result_state;
+        $evidenceId=$command->result_id===null?null:(int)$command->result_id;
+        $offerId=$command->offer_id===null?null:(int)$command->offer_id;
+        $obligationId=$command->obligation_id===null?null:(int)$command->obligation_id;
+        $purchaseId=$command->purchase_id===null?null:(int)$command->purchase_id;
+        if($resultState==='conflicted'){
+            $decision=$this->conflictDecisionFor('chargeback',$offerId,$obligationId,$purchaseId,null);
+        }else{
+            $decision=array('decision_state'=>'observed','reason_code'=>'chargeback_reversed','evidence_kind'=>'chargeback',
+                'offer_id'=>$offerId,'obligation_id'=>$obligationId,'purchase_id'=>$purchaseId,'commercial_evidence_id'=>$evidenceId,
+                'collection_intent_id'=>null,'renewal_cycle_id'=>null,'renewal_cycle_state'=>null,'collection_intent_state'=>null,
+                'r2_consequence_state'=>'not_applicable','r2_reason_code'=>null,'execution_command_id'=>null,'recorded_by'=>$this->recordedBy());
+        }
+        $this->completeDecision($event,static fn():array=>$decision,'maintenance_reversal_recovery');
+    }
+
+    private function conflictDecisionFor(?string $evidenceKind,?int $offerId,?int $obligationId,?int $purchaseId,?int $evidenceId):array{
+        return array('decision_state'=>'conflicted','reason_code'=>'conflicting_provider_event','evidence_kind'=>$evidenceKind,
+            'offer_id'=>$offerId,'obligation_id'=>$obligationId,'purchase_id'=>$purchaseId,'commercial_evidence_id'=>$evidenceId,
+            'collection_intent_id'=>null,'renewal_cycle_id'=>null,'renewal_cycle_state'=>null,'collection_intent_state'=>null,
+            'r2_consequence_state'=>'not_applicable','r2_reason_code'=>null,'execution_command_id'=>null,'recorded_by'=>$this->recordedBy());
     }
 
     private function deferredDecisionForEvidence(object $evidence,int $obligationId):array{

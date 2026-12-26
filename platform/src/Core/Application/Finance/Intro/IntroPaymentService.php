@@ -254,7 +254,6 @@ final class IntroPaymentService {
                             if (!in_array((string) $prior->result_state, array('accepted', 'observed'), true)) continue;
                             if (!in_array((string) $prior->event_kind, array('chargeback_recorded', 'chargeback_reversed'), true)) continue;
                             if (substr((string) $prior->provider_event_reference_digest, 0, 32) !== $disputePrefix) continue;
-                            if ($prior->amount_minor !== null && (int) $prior->amount_minor !== $amount) { $lifecycleReason = 'intro_payment_amount_mismatch'; break; }
                             if ($prior->currency !== null && strtoupper((string) $prior->currency) !== $currency) { $lifecycleReason = 'intro_payment_currency_mismatch'; break; }
                         }
                     }
@@ -267,6 +266,7 @@ final class IntroPaymentService {
                         if (!in_array((string) $prior->event_kind, array('chargeback_recorded', 'chargeback_reversed'), true)) continue;
                         if (substr((string) $prior->provider_event_reference_digest, 0, 32) !== $disputePrefix) continue;
                         if ((string) $prior->provider_occurred_at === $storedOccurredAt && (string) $prior->event_kind !== $kind) { $terminalContradiction = true; break; }
+                        if ($prior->amount_minor !== null && (int) $prior->amount_minor !== $amount) { $terminalContradiction = true; break; }
                     }
                 }
                 $resultState = $lifecycleReason !== null ? 'rejected' : ($acceptedLifecycle ? 'accepted' : 'observed');
@@ -722,19 +722,30 @@ final class IntroPaymentService {
             if (!in_array($kind, array('chargeback_recorded', 'chargeback_reversed'), true)) continue;
             $key = substr((string) $e->provider_event_reference_digest, 0, 32);
             $at = (string) ($e->provider_occurred_at ?? '');
-            if (!isset($groups[$key][$at])) $groups[$key][$at] = array();
-            $groups[$key][$at][$kind] = max($groups[$key][$at][$kind] ?? 0, max(0, (int) $e->amount_minor));
+            $groups[$key][] = array('at' => $at, 'kind' => $kind, 'amount' => max(0, (int) $e->amount_minor));
         }
         $exposure = 0;
-        foreach ($groups as $byTime) {
-            ksort($byTime, SORT_STRING);
-            $latestAt = array_key_last($byTime);
-            if ($latestAt === null) continue;
-            $states = $byTime[$latestAt];
-            // Contradictory terminal states at the same provider timestamp are ambiguous: hold them
-            // for review and conservatively retain the recorded-loss exposure independent of the
-            // order in which the two deliveries arrived.
-            if (isset($states['chargeback_recorded'])) $exposure += (int) $states['chargeback_recorded'];
+        foreach ($groups as $transitions) {
+            $amounts = array();
+            $recordedAmounts = array();
+            $latestAt = '';
+            foreach ($transitions as $row) {
+                $amounts[(string) $row['amount']] = true;
+                if ($row['kind'] === 'chargeback_recorded') $recordedAmounts[(string) $row['amount']] = true;
+                if (strcmp((string) $row['at'], $latestAt) > 0) $latestAt = (string) $row['at'];
+            }
+            $latestKinds = array();
+            foreach ($transitions as $row) if ((string) $row['at'] === $latestAt) $latestKinds[$row['kind']] = true;
+            $singleAmount = count($amounts) === 1;
+            // Exposure clears only when every verified terminal transition agrees on one amount and
+            // the latest authoritative timestamp is a reversal. Amount disagreement or a recorded
+            // loss at the latest timestamp conservatively retains the largest recorded loss, so the
+            // result never depends on the delivery order.
+            if ($singleAmount && isset($latestKinds['chargeback_reversed']) && !isset($latestKinds['chargeback_recorded'])) {
+                continue;
+            }
+            if ($recordedAmounts === array()) continue;
+            $exposure += max(array_map('intval', array_keys($recordedAmounts)));
         }
         return $exposure;
     }

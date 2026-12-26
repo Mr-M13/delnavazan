@@ -2940,6 +2940,7 @@ final class FinanceAdminController {
                     'financial_reconciliation_required' => 'A retained financial fact needs both a recorded obligation and an idempotency key before reconciliation can run.',
                     'commercial_evidence_not_reconcilable' => 'Only a retained refund or chargeback evidence row can be reconciled; this evidence row is a different financial fact.',
                     'chargeback_reversal_required' => 'A chargeback reversal needs a provider reference and command key; nothing was changed.',
+                    'commercial_evidence_account_conflict' => 'The provider account reference no longer matches the verified provider account binding; no payment evidence was changed.',
                     'manual_refund_amount_required' => 'Enter a refund amount greater than zero.',
                     'manual_refund_exceeds_remaining' => 'The refund amount is more than the remaining settled balance.',
                     'manual_refund_evidence_reference_required' => 'Enter the refund/bank evidence reference.',

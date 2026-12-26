@@ -329,3 +329,43 @@ Local checks at this correction head: targeted contracts/tests and lint/method-c
 native PHP 8.3.35; exact-head CI and next independent review remain required. All findings remain
 OPEN/unwaived pending exact-head verification, review, merge/deploy and formal/cross-model
 verification.
+
+## 10. Independent review cycle 6 corrections (primary GPT-6.2 reviewer)
+
+Cycle 6 returned `CHANGES_REQUIRED` on `4cbca982` with five findings; this correction round
+addresses them:
+1. **Conflicting deliveries:** `PaymentEventIntakeService::translate` now detects R1 conflict
+   outcomes and records an explicit `conflicted` decision with reason `conflicting_provider_event`
+   and no normal review consequence; reversal conflicts do the same. State/exposure of the recorded
+   row is unchanged and the finance exception remains visible. Signed E2E K3 covers a materially
+   conflicting refund delivery against accepted evidence.
+2. **Intro unequal-amount ordering:** intro dispute validation no longer rejects a valid transition
+   because an earlier plausible transition used another amount; exposure is resolved from the
+   complete set of accepted terminal transitions. Exposure clears only when all terminal
+   transitions agree on one amount and the latest authoritative timestamp is a reversal; amount
+   disagreement or a recorded loss at the latest timestamp conservatively retains the largest
+   recorded loss regardless of delivery order. Visible contradiction exceptions remain. Unit tests
+   and signed E2E intro cases cover unequal-amount loss/reversal in both delivery orders.
+3. **Commercial equal-timestamp contradiction:** `chargebackMarkerDecision` and
+   `applyChargebackReversalLocked` now treat equal/unordered terminal timestamps as ambiguous
+   conflicts; a later verified loss is accepted conservatively with visible
+   `conflicting_payment_evidence` rather than rejected as already reversed, and an equal-time
+   reversal after accepted loss conflicts without clearing accepted exposure. Signed E2E N3/N4 cover
+   both orders on a settled obligation with manual-refund refusal above the reduced remaining
+   balance.
+4. **Distinct selector/account reference:** financial intake now passes the verified provider-domain
+   account digest (`provider_account_verified_digest`) alongside the signed account reference;
+   commercial ingest proves the raw reference against that digest and persists the binding on
+   retained evidence metadata. Recovery re-proves the account row digest without assuming selector
+   equals account reference. Signed E2E N5 registers an account with distinct selector/reference,
+   receives a verified refund, links the mapping later and proves delayed acceptance, then suspends
+   the fixture account before readiness checks.
+5. **Committed reversal recovery:** maintenance detects orphan `chargeback_reversed` events and
+   recovers the first decision from the deterministic `apply_chargeback_reversal` command (including
+   reversal-before-loss with no evidence row), publishing observed/conflicted decisions through the
+   existing claim authority. Signed E2E N1/N2 interrupt reversal decision append both with and
+   without existing chargeback evidence.
+
+Local contracts/lint/method checks pass on native PHP 8.3.35; exact-head CI and next independent
+review remain required. All findings remain OPEN/unwaived pending exact-head verification, review,
+merge/deploy and formal/cross-model verification.

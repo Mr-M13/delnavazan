@@ -19,6 +19,23 @@ final class BookingRecoveryAuditService {
 
     /** @return array<int,array<string,mixed>> */
     public function inconsistent(int $limit = 200): array {
+        return $this->inconsistentInternal($limit, true);
+    }
+
+    /**
+     * Read-only discovery that never resolves or decrypts organizer OAuth credentials.
+     *
+     * Used by isolated diagnostics where OAuth health may generate fallback salts via the
+     * WordPress salt helper. Callers must check this dedicated method exists before use.
+     *
+     * @return array<int,array<string,mixed>>
+     */
+    public function inconsistentWithoutOrganizerHealth(int $limit = 200): array {
+        return $this->inconsistentInternal($limit, false);
+    }
+
+    /** @return array<int,array<string,mixed>> */
+    private function inconsistentInternal(int $limit, bool $includeOrganizerHealth): array {
         global $wpdb;
         $this->requireReader();
         $limit = max(1, min(500, $limit));
@@ -30,7 +47,10 @@ final class BookingRecoveryAuditService {
             $limit
         ));
         if ($wpdb->last_error !== '') throw new \RuntimeException('Booking recovery audit read unavailable');
-        return array_map(fn(object $row): array => $this->assessRow($row), is_array($rows) ? $rows : array());
+        return array_map(
+            fn(object $row): array => $this->assessRow($row, $includeOrganizerHealth),
+            is_array($rows) ? $rows : array()
+        );
     }
 
     /**
@@ -85,7 +105,7 @@ final class BookingRecoveryAuditService {
     }
 
     /** @return array<string,mixed> */
-    private function assessRow(object $row): array {
+    private function assessRow(object $row, bool $includeOrganizerHealth = true): array {
         $now = gmdate('Y-m-d H:i:s');
         $liveOffer = (int) ($row->active_offer_count ?? 0) > 0;
         $recovery = BookingProvisioningRecoveryRule::assess(
@@ -120,7 +140,7 @@ final class BookingRecoveryAuditService {
         $recommended = (string) $row->confirmation_state === 'failed'
             ? ($administratorRetry ? 'retry_booking_projection' : 'manual_review')
             : ($automaticRetry ? 'monitor_automatic_retry' : 'manual_review');
-        $organizer = $this->organizer();
+        $organizer = $this->organizer($includeOrganizerHealth);
         return array(
             'booking_request_id' => (int) $row->booking_request_id,
             'booking_reference' => (string) $row->request_reference,
@@ -162,7 +182,8 @@ final class BookingRecoveryAuditService {
     }
 
     /** @return array{state:string,scope_match:bool} */
-    private function organizer(): array {
+    private function organizer(bool $includeOrganizerHealth = true): array {
+        if (!$includeOrganizerHealth) return array('state' => 'unavailable', 'scope_match' => false);
         if ($this->organizerCache !== null) return $this->organizerCache;
         $class = '\\Delnavazan\\Platform\\Integrations\\GoogleWorkspace\\GoogleWorkspaceOAuthService';
         if (!class_exists($class)) return $this->organizerCache = array('state' => 'unavailable', 'scope_match' => false);

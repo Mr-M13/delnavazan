@@ -1,0 +1,332 @@
+#!/usr/bin/env bash
+# Disposable WordPress/MariaDB proof for the read-only production release diagnostic.
+# Synthetic local data only; no provider, production or external contact.
+set -euo pipefail
+source "$(dirname "$BASH_SOURCE")/common.sh"
+bin="$(cd "$(dirname "$BASH_SOURCE")" && pwd)"
+
+"$bin/run-fresh-install.sh"
+
+helper="$DZN_PLUGIN_SOURCE/platform/tests/production-release-diagnostic-runtime.php"
+payload="$DZN_PLUGIN_SOURCE/deployment/qa/production-release-diagnostic.php"
+[[ -f "$helper" && -f "$payload" ]] || { echo 'Release diagnostic runtime sources are missing.' >&2; exit 1; }
+state_dir="$DZN_RUNTIME_STATE_DIR/release-diagnostic"
+mkdir -p "$state_dir"
+# Match the production runner: remove core WP-Cron hooks for this process before load so a
+# versionless legacy cron option is never upgraded by WordPress bootstrap/shutdown.
+cron_guard="--exec=WP_CLI::add_wp_hook('pre_get_scheduled_event', static function (\$pre) { return \$pre !== null ? \$pre : (object) array('hook' => 'dzn_diagnostic_suppressed', 'timestamp' => PHP_INT_MAX, 'schedule' => false, 'args' => array()); }, 10, 1); WP_CLI::add_wp_hook('pre_get_ready_cron_jobs', static function (\$pre) { return \$pre !== null ? \$pre : array(); }, 10, 1); WP_CLI::add_wp_hook('muplugins_loaded', static function () { foreach (array('wp_cron', 'wp_schedule_update_checks', 'wp_schedule_delete_old_privacy_export_files', 'wp_schedule_personal_data_cleanup_requests') as \$callback) { remove_action('init', \$callback); } remove_action('shutdown', '_wp_cron'); });"
+
+helper_run() {
+  local mode="$1" output="$2"
+  dzn_wp_env DZN_RELEASE_DIAGNOSTIC_RUNTIME="$mode" -- --skip-plugins --skip-themes "$cron_guard" eval-file "$helper" > "$output"
+}
+
+warmup() {
+  dzn_wp_env -- --skip-plugins --skip-themes "$cron_guard" eval 'echo "warmup\n";' >/dev/null
+}
+
+code="$(tail -n +2 "$payload" | base64 | tr -d '\n')"
+[[ -n "$code" ]] || { echo 'Release diagnostic payload is empty.' >&2; exit 1; }
+
+run_diagnostic() {
+  local label="$1"
+  local out="$state_dir/$label.json"
+  local err="$state_dir/$label.err"
+  if ! dzn_wp_env -- --skip-plugins --skip-themes "$cron_guard" eval "eval(base64_decode('$code'));" >"$out" 2>"$err"; then
+    cat "$out" "$err" >&2
+    echo "Release diagnostic $label failed." >&2
+    exit 1
+  fi
+  if [[ -s "$err" ]]; then
+    cat "$err" >&2
+    echo "Release diagnostic $label wrote stderr." >&2
+    exit 1
+  fi
+  if grep -Eiq 'WordPress database error|database error|Table .*doesn.t exist|SELECT ' "$out" "$err"; then
+    cat "$out" "$err" >&2
+    echo "Release diagnostic $label emitted raw database error text." >&2
+    exit 1
+  fi
+  python3 - "$out" "$label" <<'PY'
+import json, sys
+raw = open(sys.argv[1], encoding='utf-8').read()
+try:
+    data = json.loads(raw)
+except Exception as exc:
+    raise SystemExit(f'{sys.argv[2]}: diagnostic output is not single JSON: {exc}: {raw[:400]}')
+if not isinstance(data, dict):
+    raise SystemExit(f'{sys.argv[2]}: diagnostic output must be a JSON object')
+PY
+}
+
+assert_snapshot_equal() {
+  local before="$1" after="$2" label="$3"
+  python3 - "$before" "$after" "$label" <<'PY'
+import json, sys
+before = json.load(open(sys.argv[1], encoding='utf-8'))
+after = json.load(open(sys.argv[2], encoding='utf-8'))
+if before != after:
+    changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    raise SystemExit(f'{sys.argv[3]}: diagnostic changed database state: {changed}')
+PY
+}
+
+run_scenario() {
+  local label="$1"
+  local before="$state_dir/$label.before.json"
+  local after="$state_dir/$label.after.json"
+  warmup
+  helper_run snapshot "$before"
+  run_diagnostic "$label"
+  helper_run snapshot "$after"
+  assert_snapshot_equal "$before" "$after" "$label"
+}
+
+helper_run setup "$state_dir/setup.json"
+run_scenario stale_unconfigured
+helper_run provision_actors "$state_dir/provision-actors.json"
+run_scenario actors_configured
+helper_run tamper_settlement_actor "$state_dir/tamper-settlement-actor.json"
+run_scenario actors_invalid
+
+# Hardening fixture: malformed schema, deferred command, failed WordPress role lookup,
+# valid-shaped encrypted settings and active Meet reference with fallback salts removed
+# immediately before the diagnostic snapshot.
+warmup
+helper_run hardening_fixture "$state_dir/hardening-fixture.json"
+helper_run snapshot_after_salt_delete "$state_dir/hardening.before.json"
+run_diagnostic hardening
+helper_run snapshot "$state_dir/hardening.after.json"
+assert_snapshot_equal "$state_dir/hardening.before.json" "$state_dir/hardening.after.json" hardening
+
+# Prior-plugin compatibility: swap to a plugin copy without the isolated booking method.
+helper_run prepare_prior_plugin "$state_dir/prepare-prior-plugin.json"
+helper_run use_prior_plugin "$state_dir/use-prior-plugin.json"
+helper_run snapshot "$state_dir/prior_plugin.before.json"
+run_diagnostic prior_plugin
+helper_run snapshot "$state_dir/prior_plugin.after.json"
+assert_snapshot_equal "$state_dir/prior_plugin.before.json" "$state_dir/prior_plugin.after.json" prior_plugin
+helper_run restore_candidate_plugin "$state_dir/restore-candidate-plugin.json"
+
+helper_run malformed_cron_fixture "$state_dir/malformed-cron-fixture.json"
+helper_run snapshot "$state_dir/malformed_cron.before.json"
+run_diagnostic malformed_cron
+helper_run snapshot "$state_dir/malformed_cron.after.json"
+assert_snapshot_equal "$state_dir/malformed_cron.before.json" "$state_dir/malformed_cron.after.json" malformed_cron
+
+helper_run break_reads "$state_dir/break-reads.json"
+run_scenario failed_reads
+
+# Missing plugin root must still report hook observability unavailable.
+warmup
+helper_run hide_plugin_root "$state_dir/hide-plugin-root.json"
+helper_run snapshot "$state_dir/missing_plugin_root.before.json"
+run_diagnostic missing_plugin_root
+helper_run snapshot "$state_dir/missing_plugin_root.after.json"
+assert_snapshot_equal "$state_dir/missing_plugin_root.before.json" "$state_dir/missing_plugin_root.after.json" missing_plugin_root
+
+python3 - "$state_dir" <<'PY'
+import base64, json, os, sys
+base = sys.argv[1]
+
+def load(label):
+    with open(os.path.join(base, label + '.json'), encoding='utf-8') as fh:
+        return json.load(fh)
+
+def check(ok, message):
+    if not ok:
+        raise SystemExit('Release diagnostic runtime assertion failed: ' + message)
+
+def isolated_checks(data, label, expected_schema='58', expected_plugin_root=True):
+    if expected_schema is None:
+        check('schema' in data and data.get('schema') is None, label + ': malformed schema must be null')
+        check(data.get('schema_status') == 'invalid', label + ': malformed schema status must be invalid')
+    else:
+        check(data.get('schema') == expected_schema, label + ': schema option must remain stale 58')
+        check(data.get('schema_status') == 'valid', label + ': schema option status must be valid')
+    bootstrap = data.get('isolated_bootstrap') or {}
+    check(bootstrap.get('read_only') is True, label + ': isolated bootstrap must be read-only')
+    if expected_plugin_root:
+        check(bootstrap.get('plugin_root_found') is True, label + ': plugin root must be found')
+        check(bootstrap.get('plugin_bootstrap_file_read') is True, label + ': bootstrap header must be read')
+    else:
+        check(bootstrap.get('plugin_root_found') is False, label + ': plugin root must be absent')
+        check(bootstrap.get('plugin_bootstrap_file_read') is False, label + ': bootstrap header must not be read')
+    check(bootstrap.get('plugin_bootstrap_executed') is False, label + ': plugin bootstrap must not execute')
+    check(bootstrap.get('runtime_hooks_observed') is False, label + ': runtime hooks must be unavailable')
+    check(bootstrap.get('runtime_hooks_status') == 'unavailable_isolated_bootstrap', label + ': isolated bootstrap status')
+    check(bootstrap.get('wp_cron_execution_suppressed') is True, label + ': WP-Cron execution suppression must be declared')
+    check(data.get('plugin_active') is True, label + ': active_plugins option must remain visible')
+    meet = data.get('meet_operational') or {}
+    check(meet.get('worker', {}).get('hook_registered') is None, label + ': meet hook must be null')
+    check(meet.get('worker', {}).get('hook_registration_status') == 'unavailable_isolated_bootstrap', label + ': meet hook status')
+    notification = data.get('notification_operational') or {}
+    for key in ('dispatch', 'rule_dispatch'):
+        worker = notification.get('worker_health', {}).get(key) or {}
+        check(worker.get('hook_registered') is None, label + ': notification ' + key + ' hook must be null')
+        check(worker.get('hook_registration_status') == 'unavailable_isolated_bootstrap', label + ': notification ' + key + ' hook status')
+    readiness = notification.get('provider_readiness') or {}
+    check(readiness.get('status') == 'partial_isolated_bootstrap', label + ': provider readiness status')
+    check('notification_runtime_configured' in readiness and readiness.get('notification_runtime_configured') is None, label + ': notification runtime must be null')
+    check(readiness.get('notification_runtime_status') == 'unavailable_isolated_bootstrap', label + ': notification runtime status')
+
+stale = load('stale_unconfigured')
+isolated_checks(stale, 'stale_unconfigured')
+migration = stale.get('migration_readiness') or {}
+check(migration.get('schema_option') == '58', 'stale_unconfigured: schema_option')
+check(migration.get('completed_marker_count') == 1, 'stale_unconfigured: marker count')
+check(migration.get('completed_093_teacher_principal_role_backfill') is False, 'stale_unconfigured: 093 marker false')
+check(migration.get('migration_lock_present') is True, 'stale_unconfigured: empty lock row must report present')
+check(migration.get('read_status') == {'role_backfill': 'ok', 'projection': 'ok', 'migration_lock_option': 'ok'}, 'stale_unconfigured: migration read status')
+financial = stale.get('financial_operational') or {}
+check(financial.get('reconciliation_cursor_option_present') is True, 'stale_unconfigured: empty cursor row must report present')
+check(financial.get('reconciliation_cursor_value_valid') is True, 'stale_unconfigured: empty cursor array must be valid')
+check(financial.get('reconciliation_cursor_keys') == [], 'stale_unconfigured: empty cursor keys')
+check(financial.get('read_status', {}).get('reconciliation_cursor_option') == 'ok', 'stale_unconfigured: cursor read status')
+check(financial.get('read_status', {}).get('evidence') == 'ok', 'stale_unconfigured: evidence read status')
+actors = (stale.get('meet_operational') or {}).get('attendance_actors') or {}
+check(actors.get('provider_evidence_configured') is False, 'stale_unconfigured: provider actor must be unconfigured')
+check(actors.get('settlement_configured') is False, 'stale_unconfigured: settlement actor must be unconfigured')
+check(actors.get('actor_probe_status') == 'observed_structural_check', 'stale_unconfigured: actor probe status')
+check(actors.get('pending_settlements_read') == 'ok' and isinstance(actors.get('pending_settlements_count'), int), 'stale_unconfigured: pending settlements read')
+
+configured = load('actors_configured')
+isolated_checks(configured, 'actors_configured')
+actors = (configured.get('meet_operational') or {}).get('attendance_actors') or {}
+check(actors.get('provider_evidence_configured') is True, 'actors_configured: provider actor must be configured')
+check(actors.get('settlement_configured') is True, 'actors_configured: settlement actor must be configured')
+check(actors.get('pending_settlements_read') == 'ok', 'actors_configured: pending settlements read')
+
+invalid = load('actors_invalid')
+isolated_checks(invalid, 'actors_invalid')
+actors = (invalid.get('meet_operational') or {}).get('attendance_actors') or {}
+check(actors.get('provider_evidence_configured') is True, 'actors_invalid: provider actor stays configured')
+check(actors.get('settlement_configured') is False, 'actors_invalid: tampered settlement actor must fail closed')
+
+hardening = load('hardening')
+isolated_checks(hardening, 'hardening', expected_schema=None)
+hardening_raw = open(os.path.join(base, 'hardening.json'), encoding='utf-8').read()
+for forbidden_text in (
+    '66-malformed', '<script>', 'v1:', 'runtime-google-client-identifier', 'runtime-sms-sender',
+    'runtime-whatsapp-phone', 'runtime-teacher-email', 'organizer@example.invalid',
+    'runtime-synthetic-calendar', 'release_diagnostic_cron_secret_marker', 'should_not_emit',
+    base64.b64encode(b'n' * 24).decode(), base64.b64encode(b'c' * 64).decode(),
+):
+    check(forbidden_text not in hardening_raw, 'hardening: raw secret/malformed/schema text leaked: ' + forbidden_text[:24])
+check(hardening.get('cron_read_status') == 'legacy_versionless' and hardening.get('cron_hooks') == [], 'hardening: legacy cron must not be upgraded or parsed as supported')
+migration = hardening.get('migration_readiness') or {}
+check(migration.get('schema_option') is None and migration.get('schema_option_status') == 'invalid', 'hardening: migration schema invalid')
+check(migration.get('teacher_principal_role_backfill_expected_count') == 1, 'hardening: role expected count')
+check(migration.get('teacher_principal_role_backfill_missing_role_count') is None, 'hardening: role missing count must be null')
+check(migration.get('read_status', {}).get('role_backfill') == 'user_lookup_failed', 'hardening: role lookup status')
+check(migration.get('read_status', {}).get('projection') == 'ok', 'hardening: projection read status')
+check(migration.get('migration_lock_present') is True, 'hardening: empty lock row remains present')
+financial = hardening.get('financial_operational') or {}
+command_map = {}
+for row in financial.get('reconciliation_command_states') or []:
+    command_map[(row.get('operation') or '') + '|' + (row.get('result_state') or '')] = row.get('total')
+check(command_map.get('reconcile_financial_evidence|deferred') == 1, 'hardening: deferred command must stay canonical')
+check('reconcile_financial_evidence|other' not in command_map, 'hardening: deferred command must not be other')
+check(financial.get('read_status', {}).get('reconciliation_commands') == 'ok', 'hardening: command read status')
+notification = hardening.get('notification_operational') or {}
+readiness = notification.get('provider_readiness') or {}
+check(readiness.get('status') == 'partial_isolated_bootstrap', 'hardening: readiness status')
+check(readiness.get('credential_read_status') == 'unavailable_isolated_bootstrap', 'hardening: credential read status')
+for field in ('whatsapp_send_ready', 'whatsapp_webhook_ready', 'sms_ir_verified', 'notification_runtime_configured'):
+    check(field in readiness and readiness.get(field) is None, 'hardening: decrypt-dependent readiness must be null: ' + field)
+presence = readiness.get('configuration_presence') or {}
+for field in (
+    'integration_settings_option_present', 'sms_ir_credential_present', 'sms_ir_sender_present',
+    'sms_ir_test_success_recorded', 'whatsapp_phone_identifier_present', 'whatsapp_credential_present',
+    'whatsapp_signing_credential_present', 'whatsapp_webhook_verification_present',
+    'google_application_identifier_present', 'google_application_credential_present',
+):
+    check(presence.get(field) is True, 'hardening: presence-only read false: ' + field)
+meet = hardening.get('meet_operational') or {}
+worker = meet.get('worker') or {}
+check(worker.get('schedule_read_status') == 'legacy_versionless' and 'scheduled' in worker and worker.get('scheduled') is None and 'occurrences' in worker and worker.get('occurrences') is None and worker.get('recurrence') is None and worker.get('next_run_utc') is None, 'hardening: legacy cron worker evidence must be unavailable')
+for worker_name in ('dispatch', 'rule_dispatch'):
+    nworker = (notification.get('worker_health') or {}).get(worker_name) or {}
+    check(nworker.get('schedule_read_status') == 'legacy_versionless' and 'scheduled' in nworker and nworker.get('scheduled') is None and nworker.get('schedule_status') == 'unavailable', 'hardening: legacy cron notification worker evidence must be unavailable: ' + worker_name)
+booking_recovery = meet.get('booking_recovery') or {}
+check(booking_recovery.get('available') is True and booking_recovery.get('organizer_read_status') == 'unavailable_isolated_bootstrap', 'hardening: booking recovery organizer health must be unavailable without decrypting')
+recovery_rows = booking_recovery.get('rows') or []
+check(len(recovery_rows) == 1, 'hardening: inconsistent booking confirmation must be assessed')
+recovery_row = recovery_rows[0]
+check(recovery_row.get('organizer_state') == 'unavailable' and recovery_row.get('organizer_scope_match') is False, 'hardening: booking recovery organizer projection must be unavailable')
+check(recovery_row.get('administrator_retry_eligible') is True and recovery_row.get('recommended_action') == 'retry_booking_projection', 'hardening: booking recovery classification must remain accurate')
+organizer = meet.get('organizer_oauth') or {}
+check(organizer.get('configured') is None and organizer.get('configured_status') == 'unavailable_isolated_bootstrap', 'hardening: organizer configured unavailable')
+check((organizer.get('configuration_presence') or {}).get('application_identifier_present') is True, 'hardening: organizer identifier presence')
+check((organizer.get('configuration_presence') or {}).get('application_credential_present') is True, 'hardening: organizer credential presence')
+check(hardening.get('google_oauth_configured') is None and hardening.get('google_oauth_status') == 'unavailable_isolated_bootstrap', 'hardening: google oauth unavailable')
+reference_probe = (meet.get('recording_configuration') or {}).get('upcoming_reference_probe') or []
+reference_total = sum(int(row.get('total') or 0) for row in reference_probe if row.get('reference_profile') == 'vault_open_unavailable_isolated_bootstrap')
+check(reference_total == 1, 'hardening: active reference must be reported unavailable without decryption')
+check(all(row.get('reference_profile') != 'open_ok_app_origin_with_named_space' for row in reference_probe), 'hardening: reference was opened')
+
+prior = load('prior_plugin')
+isolated_checks(prior, 'prior_plugin', expected_schema=None)
+prior_meet = prior.get('meet_operational') or {}
+prior_recovery = prior_meet.get('booking_recovery') or {}
+check(prior_recovery.get('available') is False and prior_recovery.get('error') == 'booking_recovery_isolated_read_unavailable', 'prior_plugin: booking recovery must fail closed when isolated method is absent')
+check(prior_recovery.get('organizer_read_status') == 'unavailable_isolated_bootstrap' and prior_recovery.get('rows') == [], 'prior_plugin: booking recovery must not run or call organizer health')
+check(prior.get('cron_read_status') == 'legacy_versionless', 'prior_plugin: legacy cron must remain unparsed/unchanged')
+prior_raw = open(os.path.join(base, 'prior_plugin.json'), encoding='utf-8').read()
+for forbidden_text in ('v1:', 'runtime-google-client-identifier', 'runtime-sms-sender', 'runtime-whatsapp-phone', '66-malformed', 'release_diagnostic_cron_secret_marker'):
+    check(forbidden_text not in prior_raw, 'prior_plugin: raw secret/malformed/cron text leaked: ' + forbidden_text[:24])
+
+malformed = load('malformed_cron')
+isolated_checks(malformed, 'malformed_cron', expected_schema=None)
+check(malformed.get('cron_read_status') == 'malformed' and malformed.get('cron_hooks') == [], 'malformed_cron: malformed supported-version cron must fail closed')
+check(malformed.get('cron_recurrence_sanitized') is True, 'malformed_cron: unknown recurrence must be flagged sanitized before fail-closed clear')
+malformed_meet = malformed.get('meet_operational') or {}
+malformed_worker = malformed_meet.get('worker') or {}
+check(malformed_worker.get('schedule_read_status') == 'malformed' and 'scheduled' in malformed_worker and malformed_worker.get('scheduled') is None and 'occurrences' in malformed_worker and malformed_worker.get('occurrences') is None and malformed_worker.get('recurrence') is None and malformed_worker.get('next_run_utc') is None, 'malformed_cron: worker must not fabricate scheduling/next-run')
+malformed_notification = malformed.get('notification_operational') or {}
+for worker_name in ('dispatch', 'rule_dispatch'):
+    nworker = (malformed_notification.get('worker_health') or {}).get(worker_name) or {}
+    check(nworker.get('schedule_read_status') == 'malformed' and 'scheduled' in nworker and nworker.get('scheduled') is None and nworker.get('schedule_status') == 'unavailable', 'malformed_cron: notification worker must be unavailable: ' + worker_name)
+malformed_raw = open(os.path.join(base, 'malformed_cron.json'), encoding='utf-8').read()
+check('release_diagnostic_unknown_recurrence_marker' not in malformed_raw, 'malformed_cron: unknown recurrence text leaked')
+check('1970-01-01 00:00:00' not in malformed_raw, 'malformed_cron: fabricated epoch next run leaked')
+
+failed = load('failed_reads')
+isolated_checks(failed, 'failed_reads', expected_schema=None)
+migration = failed.get('migration_readiness') or {}
+check(migration.get('teacher_principal_projection_mismatch_count') is None, 'failed_reads: projection count null')
+check(migration.get('teacher_principal_role_backfill_expected_count') is None, 'failed_reads: role expected count null')
+check(migration.get('teacher_principal_role_backfill_missing_role_count') is None, 'failed_reads: role missing count null')
+check(migration.get('read_status', {}).get('role_backfill') == 'read_failed', 'failed_reads: role read status')
+check(migration.get('read_status', {}).get('projection') == 'read_failed', 'failed_reads: projection read status')
+check(migration.get('migration_lock_present') is True, 'failed_reads: options table remains readable')
+financial = failed.get('financial_operational') or {}
+for field in (
+    'refund_chargeback_evidence', 'open_commercial_exceptions', 'open_finance_exceptions', 'reconciliation_command_states',
+    'unmatched_evidence_count', 'deferred_evidence_count', 'rejected_evidence_count', 'reversed_evidence_count',
+    'reconciliation_pending_exception_count', 'legacy_unmarked_accepted_chargeback_count',
+):
+    check(field in financial and financial[field] is None, 'failed_reads: ' + field + ' must be null')
+check(financial.get('read_status') == {
+    'evidence': 'read_failed', 'commercial_exceptions': 'read_failed', 'finance_exceptions': 'read_failed',
+    'reconciliation_commands': 'read_failed', 'reconciliation_cursor_option': 'ok',
+}, 'failed_reads: finance read status')
+check(financial.get('reconciliation_cursor_option_present') is True, 'failed_reads: cursor option still readable')
+actors = (failed.get('meet_operational') or {}).get('attendance_actors') or {}
+check(actors.get('pending_settlements_count') is None, 'failed_reads: pending settlements count null')
+check(actors.get('pending_settlements_read') == 'read_failed', 'failed_reads: pending settlements read_failed')
+check(failed.get('attendance_cases') is None, 'failed_reads: grouped attendance_cases null')
+missing_root = load('missing_plugin_root')
+isolated_checks(missing_root, 'missing_plugin_root', expected_schema=None, expected_plugin_root=False)
+bootstrap = missing_root.get('isolated_bootstrap') or {}
+check(bootstrap.get('plugin_root_found') is False and bootstrap.get('plugin_bootstrap_file_read') is False, 'missing_plugin_root: plugin root must be absent')
+check(bootstrap.get('plugin_bootstrap_executed') is False, 'missing_plugin_root: bootstrap not executed')
+meet = missing_root.get('meet_operational') or {}
+check((meet.get('worker') or {}).get('hook_registered') is None, 'missing_plugin_root: meet hook still null')
+actors = meet.get('attendance_actors') or {}
+check(actors.get('provider_evidence_configured') is None and actors.get('settlement_configured') is None, 'missing_plugin_root: unavailable actor classes null')
+check(actors.get('actor_probe_status') == 'unavailable_plugin_class_unavailable', 'missing_plugin_root: actor probe unavailable')
+print('Release diagnostic runtime assertions: PASS')
+PY
+
+echo 'Release diagnostic runtime: PASS'

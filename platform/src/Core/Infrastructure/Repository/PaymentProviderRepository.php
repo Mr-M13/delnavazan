@@ -102,6 +102,16 @@ final class PaymentProviderRepository {
     private function latestDecisionSql():string{
         return "d.id=(SELECT d2.id FROM {$this->p}payment_provider_event_decisions d2 WHERE d2.provider_event_id=d.provider_event_id AND d2.reason_code<>'conflicting_provider_event' ORDER BY d2.decision_sequence DESC,d2.id DESC LIMIT 1)";
     }
+    /** Active mapping rows by exact ids scoped to one account, locked for attribution re-proof. */
+    public function activeObjectsByIds(array $ids,int $accountId,bool $lock=false):array{
+        global $wpdb;
+        $ids=array_values(array_unique(array_filter(array_map('intval',$ids),static fn($value):bool=>$value>0)));
+        if($ids===array()||$accountId<1)return array();
+        $placeholders=implode(',',array_fill(0,count($ids),'%d'));
+        $args=$ids;$args[]=$accountId;
+        $sql="SELECT * FROM {$this->p}payment_provider_objects WHERE id IN ({$placeholders}) AND payment_provider_account_id=%d AND state='linked' AND active_slot=1 ORDER BY id ASC".($lock?' FOR UPDATE':'');
+        return $wpdb->get_results($wpdb->prepare($sql,...$args))?:array();
+    }
     /** Provider events whose latest decision is still a pending deferred decision for one evidence row. */
     public function pendingDecisionEventIdsForEvidence(int $evidenceId,int $limit=50):array{
         global $wpdb;

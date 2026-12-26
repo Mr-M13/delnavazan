@@ -369,3 +369,41 @@ addresses them:
 Local contracts/lint/method checks pass on native PHP 8.3.35; exact-head CI and next independent
 review remain required. All findings remain OPEN/unwaived pending exact-head verification, review,
 merge/deploy and formal/cross-model verification.
+
+## 11. Independent review cycle 7 corrections (primary GPT-6.2 reviewer)
+
+Cycle 7 returned `CHANGES_REQUIRED` on `3d7e277a` with three findings; this correction round
+addresses them:
+1. **Commercial unequal-amount dispute ordering:** marker amount/currency/account disagreements are
+   now treated as ambiguous conflicts rather than rejecting the later verified loss. The loss is
+   conservatively accepted and counted against the refundable balance, while the opposite delivery
+   order refuses the disagreeing reversal without clearing the accepted exposure; both orders leave
+   identical refund eligibility and a visible `conflicting_payment_evidence` exception. Signed E2E
+   scenario O delivers unequal-amount loss/reversal in both orders on a 25,000 settlement and
+   proves identical `chargeback_minor`/`remaining_minor` and manual-refund refusal above the
+   reduced remaining balance.
+2. **Deferred mapping revalidation:** moving unmatched evidence to `deferred` now persists the exact
+   active mapping ids that provisionally attributed it (`attribution_mapping_ids` in retained
+   digest-only exception metadata). The final posting boundary re-locks those mapping ids for the
+   account and requires every one to remain active for the same obligation (historical rows without
+   ids fall back to re-proving retained related-object digests); a detached/corrected mapping leaves
+   the evidence deferred, consumes no balance, opens no review case and records a visible
+   `ambiguous_obligation_attribution` exception. Signed E2E scenario P detaches the mapping after
+   deferred attribution and before settlement and proves no posting to the old obligation.
+3. **Terminal conflict vs supplemental conflict:** a delivery's own terminal conflict now uses the
+   distinct persisted reason `conflicting_provider_evidence` (added to the controlled decision
+   vocabulary) and is a completed decision, while `conflicting_provider_event` remains only for a
+   supplementary changed-body redelivery that never discharges the original event. Decision claims,
+   replay convergence and maintenance orphan selection therefore treat terminal conflicts as final:
+   replay appends no second decision, maintenance does not reclassify them as orphans, and the
+   durable delivery link records result state `conflicted` so an interrupted conflict-decision append
+   recovers exactly once. Reversal outcomes are normalized through one decoder
+   (`CommercialPaymentService::chargebackReversalOutcome`) so a replayed stored `conflicted` reversal
+   command publishes a terminal conflict, never an observed `chargeback_reversed`. Signed E2E Q1/Q2
+   cover interrupted refund conflict recovery/replay and interrupted reversal conflict replay with no
+   false reversal, no duplicate consequence and unchanged exposure.
+
+Local checks at this correction head: all 372 PR PHP source-contract commands, method-call check and
+lint pass on native PHP 8.3.35; exact-head CI and next independent review remain required. All
+findings remain OPEN/unwaived pending exact-head verification, review, merge/deploy and
+formal/cross-model verification.

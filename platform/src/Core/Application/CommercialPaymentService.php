@@ -114,28 +114,30 @@ final class CommercialPaymentService {
             // pre-lifecycle accepted chargeback row, but only when every immutable fact matches.
             if($kind==='chargeback'&&$this->isLegacyAcceptedChargeback($existing)&&hash_equals((string)$existing->evidence_fact_digest,$factDigest)){
                 $outcome=$this->resolveLegacyChargebackWithVerifiedLoss($existing,$factDigest,$offer,$obligation,$providerKey,$providerDigest,$actor,$now,$providerAccountId,$transitionAt,$eventUid);
-                if($eventUid!==null&&empty($outcome['conflicting']))$this->recordFinancialEventEvidenceLink($eventUid,(int)$existing->id,$offer,$obligation,null,$actor);
+                if($eventUid!==null)$this->recordFinancialEventEvidenceLink($eventUid,(int)$existing->id,$offer,$obligation,null,$actor,($outcome['conflicting']??false)===true);
                 return $outcome;
             }
             // Verified refund/chargeback evidence retained before mapping or settlement is
             // re-evaluated deterministically once the canonical obligation/settlement is available.
             if($this->isDeferredFinancialEvidence($existing,$kind)){
                 if(!$this->financialFactsMatch($existing,$providerKey,$providerDigest,$kind,$amount,$currency,$occurredAt,$accountDigest)){
-                    return $this->recordFinancialConflict($existing,$offer,$obligation,$providerKey,$providerDigest);
+                    $outcome=$this->recordFinancialConflict($existing,$offer,$obligation,$providerKey,$providerDigest);
+                    if($eventUid!==null)$this->recordFinancialEventEvidenceLink($eventUid,(int)$existing->id,$offer,$obligation,null,$actor,true);
+                    return $outcome;
                 }
                 if($obligation===null||$offer===null){
                     if($eventUid!==null)$this->recordFinancialEventEvidenceLink($eventUid,(int)$existing->id,null,null,null,$actor);
                     return $this->evidenceOutcome($existing);
                 }
                 $outcome=$this->reconcileFinancialEvidence((int)$existing->id,(int)$obligation->id,'dzn_phase_2a2t_reconcile_ingest:'.$providerDigest.':'.(int)$obligation->id);
-                if($eventUid!==null&&empty($outcome['conflicting']))$this->recordFinancialEventEvidenceLink($eventUid,(int)$existing->id,$offer,$obligation,null,$actor);
+                if($eventUid!==null)$this->recordFinancialEventEvidenceLink($eventUid,(int)$existing->id,$offer,$obligation,null,$actor,($outcome['conflicting']??false)===true);
                 return $outcome;
             }
             // Every duplicate-evidence path compares the recorded immutable fact identity through
             // the one canonical recovery boundary: identical facts converge, a material difference
             // is preserved and routed.
             $outcome=$this->convergeExistingEvidence($existing,$factDigest,$offer,$obligation,$providerKey,$providerDigest,false);
-            if($eventUid!==null&&empty($outcome['conflicting']))$this->recordFinancialEventEvidenceLink($eventUid,(int)$existing->id,$offer,$obligation,null,$actor);
+            if($eventUid!==null)$this->recordFinancialEventEvidenceLink($eventUid,(int)$existing->id,$offer,$obligation,null,$actor,($outcome['conflicting']??false)===true);
             // A replayed settlement must still trigger deferred reconciliation (ordinary replay once
             // returned before the post-commit seam and could strand acknowledged evidence).
             if($kind==='success'&&(string)$existing->processing_state==='accepted'&&$existing->obligation_id!==null&&($outcome['conflicting']??false)!==true){
@@ -230,7 +232,7 @@ final class CommercialPaymentService {
                 $recorded=$this->payments->evidenceByProviderReference($providerKey,$providerDigest);
                 if($recorded){
                     $outcome=$this->convergeExistingEvidence($recorded,$factDigest,$offer,$obligation,$providerKey,$providerDigest,false);
-                    if($eventUid!==null&&empty($outcome['conflicting']))$this->recordFinancialEventEvidenceLink($eventUid,(int)$recorded->id,$offer,$obligation,null,$actor);
+                    if($eventUid!==null)$this->recordFinancialEventEvidenceLink($eventUid,(int)$recorded->id,$offer,$obligation,null,$actor,($outcome['conflicting']??false)===true);
                     return $outcome;
                 }
             }
@@ -604,7 +606,7 @@ final class CommercialPaymentService {
             $existing=$this->payments->evidenceByProviderReference($providerKey,$providerDigest,true);
             if($existing){
                 $outcome=$this->convergeExistingEvidence($existing,$factDigest,null,null,$providerKey,$providerDigest,true);
-                if($eventUid!==null)$this->recordFinancialEventEvidenceLink($eventUid,(int)$existing->id,null,null,null,$actor);
+                if($eventUid!==null)$this->recordFinancialEventEvidenceLink($eventUid,(int)$existing->id,null,null,null,$actor,($outcome['conflicting']??false)===true);
                 $this->payments->commit();
                 return $outcome;
             }
@@ -644,7 +646,7 @@ final class CommercialPaymentService {
             $existing=$this->payments->evidenceByProviderReference($providerKey,$providerDigest);
             if($existing){
                 $outcome=$this->convergeExistingEvidence($existing,$factDigest,null,null,$providerKey,$providerDigest,false);
-                if($eventUid!==null&&empty($outcome['conflicting']))$this->recordFinancialEventEvidenceLink($eventUid,(int)$existing->id,null,null,null,$actor);
+                if($eventUid!==null)$this->recordFinancialEventEvidenceLink($eventUid,(int)$existing->id,null,null,null,$actor,($outcome['conflicting']??false)===true);
                 return $outcome;
             }
             throw $e;
@@ -997,10 +999,10 @@ final class CommercialPaymentService {
         $marker=$this->chargebackReversalMarker($providerKey,$providerDigest);
         if(!$marker)return 'none';
         $detail=is_string($marker->safe_detail??null)?json_decode((string)$marker->safe_detail,true):null;
-        if(!is_array($detail))return 'conflicting_payment_evidence';
-        if(isset($detail['provider_account_id'])&&$providerAccountId>0&&(int)$detail['provider_account_id']!==$providerAccountId)return 'conflicting_payment_evidence';
-        if(!isset($detail['amount_minor'])||(int)$detail['amount_minor']!==$amount)return 'conflicting_payment_evidence';
-        if(!isset($detail['currency'])||strtoupper((string)$detail['currency'])!==strtoupper($currency))return 'conflicting_payment_evidence';
+        if(!is_array($detail))return 'ambiguous_chargeback_conflict';
+        if(isset($detail['provider_account_id'])&&$providerAccountId>0&&(int)$detail['provider_account_id']!==$providerAccountId)return 'ambiguous_chargeback_conflict';
+        if(!isset($detail['amount_minor'])||(int)$detail['amount_minor']!==$amount)return 'ambiguous_chargeback_conflict';
+        if(!isset($detail['currency'])||strtoupper((string)$detail['currency'])!==strtoupper($currency))return 'ambiguous_chargeback_conflict';
         $markerAt=isset($detail['transition_at'])&&is_string($detail['transition_at'])?$detail['transition_at']:null;
         if($markerAt!==null&&$transitionAt!==null&&$transitionAt<$markerAt)return 'chargeback_reversed';
         return 'ambiguous_chargeback_conflict';
@@ -1101,6 +1103,45 @@ final class CommercialPaymentService {
             if(!isset($detail['metadata_obligation_id'])||(int)$detail['metadata_obligation_id']!==$obligationId)return false;
             if(!isset($detail['metadata_obligation_digest'])||!hash_equals((string)$obligation->obligation_reference_digest,(string)$detail['metadata_obligation_digest']))return false;
             if(array_key_exists('provider_account_id',$detail)&&!$accountMatches((int)$detail['provider_account_id'],isset($detail['provider_account_verified_digest'])?(string)$detail['provider_account_verified_digest']:null))return false;
+            $acctId=isset($detail['provider_account_id'])?(int)$detail['provider_account_id']:0;
+            if(array_key_exists('attribution_mapping_ids',$detail)){
+                $ids=is_array($detail['attribution_mapping_ids'])?array_values(array_unique(array_filter(array_map('intval',$detail['attribution_mapping_ids']),static fn($value):bool=>$value>0))):array();
+                if($ids===array()||$acctId<1)return false;
+                $objects=$providers->activeObjectsByIds($ids,$acctId,true);
+                if(count($objects)!==count($ids))return false;
+                $proven=array();
+                foreach($objects as $mapping){
+                    try{\Delnavazan\Platform\Core\Application\PaymentExecution\PaymentExecutionIntegrity::mapping($mapping);}catch(\Throwable){return false;}
+                    if((int)$mapping->payment_provider_account_id!==$acctId)return false;
+                    $mappedKind=(string)$mapping->canonical_kind;
+                    if($mappedKind==='obligation')$proven[(int)$mapping->canonical_id]=true;
+                    elseif($mappedKind==='collection_intent'){
+                        $mappedObligation=$providers->obligationForCollectionIntent((int)$mapping->canonical_id);
+                        if($mappedObligation===null)return false;
+                        $proven[$mappedObligation]=true;
+                    }else{return false;}
+                }
+                if(count($proven)!==1||!isset($proven[$obligationId]))return false;
+            }elseif(!empty($detail['related_object_digests'])&&is_array($detail['related_object_digests'])&&!isset($detail['metadata_obligation_id'])&&!isset($detail['metadata_obligation_digest'])){
+                // Historical mapping-derived deferred rows predate the captured id proof; re-prove
+                // through their retained object digests so a corrected mapping cannot post either.
+                if($acctId<1)return false;
+                $objects=$providers->activeObjectsByReferenceDigests($detail['related_object_digests'],$acctId,true);
+                if($objects===array())return false;
+                $proven=array();
+                foreach($objects as $mapping){
+                    try{\Delnavazan\Platform\Core\Application\PaymentExecution\PaymentExecutionIntegrity::mapping($mapping);}catch(\Throwable){return false;}
+                    if((int)$mapping->payment_provider_account_id!==$acctId)return false;
+                    $mappedKind=(string)$mapping->canonical_kind;
+                    if($mappedKind==='obligation')$proven[(int)$mapping->canonical_id]=true;
+                    elseif($mappedKind==='collection_intent'){
+                        $mappedObligation=$providers->obligationForCollectionIntent((int)$mapping->canonical_id);
+                        if($mappedObligation===null)return false;
+                        $proven[$mappedObligation]=true;
+                    }else{return false;}
+                }
+                if(count($proven)!==1||!isset($proven[$obligationId]))return false;
+            }
             return true;
         }
         if($state!=='unmatched')return true;
@@ -1129,10 +1170,23 @@ final class CommercialPaymentService {
         return count($obligations)===1&&isset($obligations[$obligationId]);
     }
 
+    /** Capture the exact active mapping ids that provisionally attributed unmatched evidence. */
+    private function mappingAttributionProof(object $evidence):array{
+        $metadata=$this->latestRetainedMetadataDetail((int)$evidence->id);
+        $digests=isset($metadata['related_object_digests'])&&is_array($metadata['related_object_digests'])?$metadata['related_object_digests']:array();
+        $accountId=isset($metadata['provider_account_id'])?(int)$metadata['provider_account_id']:0;
+        if($digests===array()||$accountId<1)return array();
+        $providers=new \Delnavazan\Platform\Core\Infrastructure\Repository\PaymentProviderRepository();
+        $objects=$providers->activeObjectsByReferenceDigests($digests,$accountId,true);
+        $ids=array();
+        foreach($objects as $mapping)$ids[]=(int)$mapping->id;
+        return array('related_object_digests'=>$digests,'attribution_mapping_ids'=>array_values(array_unique($ids)));
+    }
+
     /** Build the digest-only attribution/lifecycle metadata retained with a financial exception. */
     private function metadataDetailJson(int $obligationId,string $obligationDigest,?int $accountId=null,?string $transitionAt=null,array $existing=array()):?string{
         $subset=array();
-        foreach(array('provider_account_id','metadata_obligation_id','metadata_obligation_digest','transition_at','event_uid','provider_account_verified_digest') as $key){
+        foreach(array('provider_account_id','metadata_obligation_id','metadata_obligation_digest','transition_at','event_uid','provider_account_verified_digest','related_object_digests','attribution_mapping_ids') as $key){
             if(isset($existing[$key]))$subset[$key]=$existing[$key];
         }
         if(!isset($subset['provider_account_id'])&&$accountId!==null&&$accountId>0)$subset['provider_account_id']=$accountId;
@@ -1154,7 +1208,7 @@ final class CommercialPaymentService {
      * exception dedupe text, so maintenance can publish an owed decision after an interrupted append
      * for accepted, deferred, rejected, unmatched and reused-evidence outcomes alike.
      */
-    private function recordFinancialEventEvidenceLink(string $eventUid,int $evidenceId,?object $offer=null,?object $obligation=null,?object $purchase=null,?int $actor=null):void{
+    private function recordFinancialEventEvidenceLink(string $eventUid,int $evidenceId,?object $offer=null,?object $obligation=null,?object $purchase=null,?int $actor=null,bool $conflicted=false):void{
         if($evidenceId<1||preg_match('/^[0-9A-HJKMNP-TV-Z]{26}$/D',$eventUid)!==1)return;
         try{
             $digest=$this->financialEventLinkDigest($eventUid);
@@ -1165,7 +1219,7 @@ final class CommercialPaymentService {
                 'command_key_digest'=>$digest,'command_payload_digest'=>$payload,
                 'student_id'=>$offer?(int)$offer->beneficiary_student_id:null,'teacher_id'=>$offer?(int)$offer->teacher_id:null,
                 'offer_id'=>$offer?(int)$offer->id:null,'obligation_id'=>$obligation?(int)$obligation->id:null,
-                'purchase_id'=>$purchase?(int)$purchase->id:null,'result_state'=>'linked','result_id'=>$evidenceId,
+                'purchase_id'=>$purchase?(int)$purchase->id:null,'result_state'=>$conflicted?'conflicted':'linked','result_id'=>$evidenceId,
                 'created_at'=>CommercialSupport::now(),'created_by'=>$actor??CommercialSupport::actor(),
             ));
         }catch(\Throwable $e){
@@ -1280,8 +1334,9 @@ final class CommercialPaymentService {
                     'purchase_id'=>$purchase?(int)$purchase->id:null,
                 ));
                 if($wasUnmatched){
+                    $proofMetadata=$this->mappingAttributionProof($evidence);
                     $this->resolveUnmatchedExceptionForEvidence($evidence,'Provider financial evidence attributed; awaiting settlement',$actor,$now);
-                    $this->recordFinancialEvidenceException($offer,$obligation,$purchase,(int)$evidence->id,$kind,'deferred');
+                    $this->recordFinancialEvidenceException($offer,$obligation,$purchase,(int)$evidence->id,$kind,'deferred',$proofMetadata);
                 }
                 $this->insertFinancialReconciliationCommand($digest,$payload,$evidence,$offer,$obligation,$purchase,'deferred',$actor,$now);
                 $this->repository->commit();
@@ -1416,6 +1471,12 @@ final class CommercialPaymentService {
         return $outcome;
     }
 
+    /** Normalize persisted/live reversal outcomes through one decoder. */
+    public static function chargebackReversalOutcome(array $result):string{
+        $state=strtolower(trim((string)($result['state']??'')));
+        return $state==='conflict'?'conflicted':$state;
+    }
+
     /**
      * Apply one authoritative reversed dispute to its accepted chargeback evidence.
      *
@@ -1451,7 +1512,7 @@ final class CommercialPaymentService {
             if($winner=$this->repository->command($digest)){
                 if(!hash_equals((string)$winner->command_payload_digest,$payload)||(string)$winner->command_domain!==CommercialRule::DOMAIN||(string)$winner->operation!=='apply_chargeback_reversal')throw new \RuntimeException('Idempotency conflict');
                 $this->repository->commit();
-                return array('state'=>(string)$winner->result_state,'evidence_id'=>$winner->result_id===null?null:(int)$winner->result_id,'obligation_id'=>null,'purchase_id'=>null,'offer_id'=>null,'idempotent'=>true);
+                return array('state'=>self::chargebackReversalOutcome(array('state'=>(string)$winner->result_state)),'evidence_id'=>$winner->result_id===null?null:(int)$winner->result_id,'obligation_id'=>$winner->obligation_id===null?null:(int)$winner->obligation_id,'purchase_id'=>$winner->purchase_id===null?null:(int)$winner->purchase_id,'offer_id'=>$winner->offer_id===null?null:(int)$winner->offer_id,'idempotent'=>true);
             }
             $markerDetail=array('provider_account_id'=>$providerAccountId,'amount_minor'=>$amountMinor,'currency'=>strtoupper(trim($currency)),'transition_at'=>$transitionAt,'provider_reference_digest'=>$providerDigest);
             $existing=$this->payments->evidenceByProviderReference($providerKey,$providerDigest);
@@ -1503,7 +1564,7 @@ final class CommercialPaymentService {
                     'result_state'=>'conflicted','result_id'=>(int)$evidence->id,'created_at'=>$now,'created_by'=>$actor,
                 ));
                 $this->repository->commit();
-                return array('state'=>'conflict','evidence_id'=>(int)$evidence->id,'obligation_id'=>$obligation?(int)$obligation->id:null,'purchase_id'=>$purchase?(int)$purchase->id:null,'offer_id'=>$offer?(int)$offer->id:null);
+                return array('state'=>'conflicted','evidence_id'=>(int)$evidence->id,'obligation_id'=>$obligation?(int)$obligation->id:null,'purchase_id'=>$purchase?(int)$purchase->id:null,'offer_id'=>$offer?(int)$offer->id:null);
             }
             $state=(string)$evidence->processing_state;
             if($state==='accepted'){
@@ -1536,7 +1597,7 @@ final class CommercialPaymentService {
             $this->repository->rollback();
             if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest))){
                 if(!hash_equals((string)$winner->command_payload_digest,$payload)||(string)$winner->command_domain!==CommercialRule::DOMAIN||(string)$winner->operation!=='apply_chargeback_reversal')throw new \RuntimeException('Idempotency conflict');
-                return array('state'=>(string)$winner->result_state,'evidence_id'=>$winner->result_id===null?null:(int)$winner->result_id,'obligation_id'=>null,'purchase_id'=>null,'offer_id'=>null,'idempotent'=>true);
+                return array('state'=>self::chargebackReversalOutcome(array('state'=>(string)$winner->result_state)),'evidence_id'=>$winner->result_id===null?null:(int)$winner->result_id,'obligation_id'=>$winner->obligation_id===null?null:(int)$winner->obligation_id,'purchase_id'=>$winner->purchase_id===null?null:(int)$winner->purchase_id,'offer_id'=>$winner->offer_id===null?null:(int)$winner->offer_id,'idempotent'=>true);
             }
             throw $e;
         }

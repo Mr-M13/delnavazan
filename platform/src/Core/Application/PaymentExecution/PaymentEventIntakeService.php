@@ -225,12 +225,13 @@ final class PaymentEventIntakeService {
         return $decision===null||$this->decisionIsPending($decision);
     }
     /**
-     * [C9-1] The decision that decides one event: the newest row that is not the controlled conflict record.
+     * [C9-1] The decision that decides one event: the newest row that is not the supplemental changed-body conflict record.
      *
-     * A conflict row records that a *different* delivery carried materially different facts; it never
-     * discharges the event's own decision and never replaces it, so "does this event still owe a decision"
-     * is asked of the non-conflict timeline. An event whose only rows are conflict records still owes its
-     * first decision.
+     * A changed-body conflict row records that a *different* delivery carried materially different facts;
+     * it never discharges the event's own decision and never replaces it, so "does this event still owe a
+     * decision" is asked of that timeline. A delivery's own terminal conflict is recorded with the distinct
+     * `conflicting_provider_evidence` reason and *does* discharge its decision, so replay converges and
+     * maintenance does not treat it as an orphan.
      */
     private function decisionForEvent(int $providerEventId):?object{
         $latest=$this->repository->latestDecision($providerEventId);
@@ -809,8 +810,8 @@ final class PaymentEventIntakeService {
                             $envelope->eventCreatedAt()??$envelope->providerOccurredAt()
                         ));
                         if(($reversal['obligation_id']??null)!==null)$resolved=(int)$reversal['obligation_id'];
-                        if(($reversal['state']??'')==='conflict'){
-                            return $this->conflictDecisionFor('chargeback',$reversal['offer_id']??null,$resolved,$reversal['purchase_id']??null,null);
+                        if(CommercialPaymentService::chargebackReversalOutcome($reversal)==='conflicted'){
+                            return $this->conflictDecisionFor('chargeback',$reversal['offer_id']??null,$resolved,$reversal['purchase_id']??null,isset($reversal['evidence_id'])?(int)$reversal['evidence_id']:null);
                         }
                         return $this->observedDecision($event,$eventType,$resolved,$reversal);
                     }
@@ -1005,7 +1006,7 @@ final class PaymentEventIntakeService {
         if(($result['conflicting']??false)===true){
             // A materially conflicting delivery must never inherit the recorded row's accepted
             // outcome or run the normal review consequence; its decision records the conflict.
-            return $this->conflictDecisionFor($evidenceKind,$offerId,$recordedObligation,$purchaseId,null);
+            return $this->conflictDecisionFor($evidenceKind,$offerId,$recordedObligation,$purchaseId,$evidenceId);
         }
         if($financial&&in_array($processing,array('deferred','unmatched'),true)){
             // Retain the verified fact for deterministic reconciliation; the event owes completion
@@ -1337,6 +1338,16 @@ final class PaymentEventIntakeService {
                     continue;
                 }
             }
+            $eventLink=$payments->eventLinkForEventUid((string)$orphanEvent->uid);
+            if($eventLink!==null&&(string)$eventLink->result_state==='conflicted'){
+                try{
+                    $this->recoverOwedConflictDecision($orphanEvent,$eventLink,$payments);
+                    $orphansCompleted++;
+                }catch(\Throwable $error){
+                    try{$this->recordReconciliationPendingException((int)($eventLink->obligation_id??0),$eventLink->result_id===null?0:(int)$eventLink->result_id,(object)array('id'=>$eventLink->result_id,'obligation_id'=>$eventLink->obligation_id,'processing_state'=>'conflicted','reason_code'=>'conflicting_provider_evidence'),$error);}catch(\Throwable){}
+                }
+                continue;
+            }
             $evidenceId=$payments->evidenceIdForEventUid((string)$orphanEvent->uid);
             if($evidenceId===null)continue;
             $evidence=$payments->evidence($evidenceId);
@@ -1435,8 +1446,8 @@ final class PaymentEventIntakeService {
         $offerId=$command->offer_id===null?null:(int)$command->offer_id;
         $obligationId=$command->obligation_id===null?null:(int)$command->obligation_id;
         $purchaseId=$command->purchase_id===null?null:(int)$command->purchase_id;
-        if($resultState==='conflicted'){
-            $decision=$this->conflictDecisionFor('chargeback',$offerId,$obligationId,$purchaseId,null);
+        if(CommercialPaymentService::chargebackReversalOutcome(array('state'=>$resultState))==='conflicted'){
+            $decision=$this->conflictDecisionFor('chargeback',$offerId,$obligationId,$purchaseId,$evidenceId);
         }else{
             $decision=array('decision_state'=>'observed','reason_code'=>'chargeback_reversed','evidence_kind'=>'chargeback',
                 'offer_id'=>$offerId,'obligation_id'=>$obligationId,'purchase_id'=>$purchaseId,'commercial_evidence_id'=>$evidenceId,
@@ -1446,8 +1457,25 @@ final class PaymentEventIntakeService {
         $this->completeDecision($event,static fn():array=>$decision,'maintenance_reversal_recovery');
     }
 
+    /** Publish the terminal conflict decision for an event whose own delivery conflicted and lost its append. */
+    private function recoverOwedConflictDecision(object $event,object $link,CommercialPaymentRepository $payments):void{
+        $evidenceId=$link->result_id===null?null:(int)$link->result_id;
+        $evidence=$evidenceId!==null?$payments->evidence($evidenceId):null;
+        $evidenceKind=$evidence?($evidence->evidence_kind===null?null:(string)$evidence->evidence_kind):null;
+        $offerId=$link->offer_id!==null?(int)$link->offer_id:($evidence&&$evidence->offer_id!==null?(int)$evidence->offer_id:null);
+        $obligationId=$link->obligation_id!==null?(int)$link->obligation_id:($evidence&&$evidence->obligation_id!==null?(int)$evidence->obligation_id:null);
+        $purchaseId=$link->purchase_id!==null?(int)$link->purchase_id:($evidence&&$evidence->purchase_id!==null?(int)$evidence->purchase_id:null);
+        $decision=$this->conflictDecisionFor($evidenceKind,$offerId,$obligationId,$purchaseId,$evidenceId);
+        $this->completeDecision($event,static fn():array=>$decision,'maintenance_conflict_recovery');
+    }
+
+    /**
+     * Terminal conflict for a delivery whose own verified facts conflicted with already-recorded
+     * evidence. Unlike the supplemental changed-body conflict (`conflicting_provider_event`), this
+     * row is the event's terminal decision and is never excluded from the decision timeline.
+     */
     private function conflictDecisionFor(?string $evidenceKind,?int $offerId,?int $obligationId,?int $purchaseId,?int $evidenceId):array{
-        return array('decision_state'=>'conflicted','reason_code'=>'conflicting_provider_event','evidence_kind'=>$evidenceKind,
+        return array('decision_state'=>'conflicted','reason_code'=>'conflicting_provider_evidence','evidence_kind'=>$evidenceKind,
             'offer_id'=>$offerId,'obligation_id'=>$obligationId,'purchase_id'=>$purchaseId,'commercial_evidence_id'=>$evidenceId,
             'collection_intent_id'=>null,'renewal_cycle_id'=>null,'renewal_cycle_state'=>null,'collection_intent_state'=>null,
             'r2_consequence_state'=>'not_applicable','r2_reason_code'=>null,'execution_command_id'=>null,'recorded_by'=>$this->recordedBy());

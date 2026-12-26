@@ -16,7 +16,7 @@ if (getenv('DZN_DIRECT_TERM_RUNTIME_TEST') !== 'authority' || !defined('WP_CLI')
     exit(1);
 }
 
-use Delnavazan\Platform\Core\Application\{CanonicalLessonAuthorityService,CanonicalLessonScheduleService,CanonicalTermAuthorityService,CommercialCapacityService,CommercialPaymentService,CommercialPolicyService,DirectEnrolmentService,DirectTermContinuationService,DirectTermProvisioningService,DirectTermSystemActor,InstalmentDeadlinePolicy};
+use Delnavazan\Platform\Core\Application\{CanonicalLessonAuthorityService,CanonicalLessonScheduleService,CanonicalTermAuthorityService,CommercialCapacityService,CommercialPaymentService,CommercialPolicyService,DirectEnrolmentService,DirectTermContinuationService,DirectTermPaymentLinkDeliveryService,DirectTermProvisioningService,DirectTermSystemActor,InstalmentDeadlinePolicy,PortalNotificationRecorder};
 use Delnavazan\Platform\Core\Application\Checkout\{CheckoutRequest,CheckoutSessionPort,StudentCheckoutInitiationService};
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalLessonScheduleRepository,CheckoutSessionRepository,CommercialAuthorityRepository,DirectTermActivationRepository,RecurringEnrolmentRepository};
 use Delnavazan\Platform\Core\Support\Identifier;

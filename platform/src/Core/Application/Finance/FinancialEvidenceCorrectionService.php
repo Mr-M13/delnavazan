@@ -1,8 +1,9 @@
 <?php
 namespace Delnavazan\Platform\Core\Application\Finance;
 
+use Delnavazan\Platform\Core\Application\CommercialIdempotency;
 use Delnavazan\Platform\Core\Application\PaymentExecution\PaymentExecutionIdempotency;
-use Delnavazan\Platform\Core\Application\PaymentExecution\PaymentExecutionRule;
+use Delnavazan\Platform\Core\Application\PaymentExecution\PaymentProviderAccountService;
 use Delnavazan\Platform\Core\Application\PaymentExecution\PaymentProviderObjectService;
 
 /**
@@ -55,13 +56,15 @@ final class FinancialEvidenceCorrectionService {
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
         $limit = max(1, min(100, $limit));
+        $wpdb->last_error = '';
         $rows = $wpdb->get_results($wpdb->prepare(
-            "SELECT id,evidence_kind,provider_key,processing_state,reason_code,amount_minor,currency,provider_occurred_at,obligation_id,offer_id,provider_reference_digest FROM {$p}commercial_payment_evidence WHERE evidence_kind IN ('refund','chargeback') AND processing_state IN ('unmatched','deferred') ORDER BY id DESC LIMIT %d",
+            "SELECT id,evidence_kind,provider_key,processing_state,reason_code,amount_minor,currency,provider_occurred_at,obligation_id,offer_id,evidence_reference_digest FROM {$p}commercial_payment_evidence WHERE evidence_kind IN ('refund','chargeback') AND processing_state IN ('unmatched','deferred') ORDER BY id DESC LIMIT %d",
             $limit
         ));
         $this->assertReadOk();
+        if (!is_array($rows)) throw new \RuntimeException('financial_correction_read_failed');
         $out = array();
-        foreach ((array) $rows as $row) {
+        foreach ($rows as $row) {
             $out[] = array(
                 'evidence_id' => (int) $row->id,
                 'evidence_kind' => (string) $row->evidence_kind,
@@ -73,7 +76,7 @@ final class FinancialEvidenceCorrectionService {
                 'provider_occurred_at' => $row->provider_occurred_at === null ? null : (string) $row->provider_occurred_at,
                 'obligation_id' => $row->obligation_id === null ? null : (int) $row->obligation_id,
                 'offer_id' => $row->offer_id === null ? null : (int) $row->offer_id,
-                'reference_digest_present' => trim((string) ($row->provider_reference_digest ?? '')) !== '',
+                'reference_digest_present' => trim((string) ($row->evidence_reference_digest ?? '')) !== '',
             );
         }
         return $out;
@@ -85,22 +88,19 @@ final class FinancialEvidenceCorrectionService {
         global $wpdb;
         $table = $wpdb->prefix . 'dzn_platform_audit_events';
         $limit = max(1, min(100, $limit));
+        $wpdb->last_error = '';
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT id,aggregate_id,actor_id,safe_detail,occurred_at FROM {$table} WHERE event_type=%s AND aggregate_type='commercial_payment_evidence' ORDER BY id DESC LIMIT %d",
             self::EVENT_PROPOSED,
             $limit
         ));
         $this->assertReadOk();
+        if (!is_array($rows)) throw new \RuntimeException('financial_correction_read_failed');
         $out = array();
-        foreach ((array) $rows as $row) {
+        foreach ($rows as $row) {
             $detail = json_decode((string) $row->safe_detail, true);
             if (!is_array($detail)) continue;
-            $approved = $wpdb->get_var($wpdb->prepare(
-                "SELECT id FROM {$table} WHERE event_type=%s AND aggregate_type='financial_evidence_correction' AND aggregate_id=%d LIMIT 1",
-                self::EVENT_APPROVED,
-                (int) $row->id
-            ));
-            $approvedDetail = $approved ? $wpdb->get_row($wpdb->prepare("SELECT safe_detail,actor_id,occurred_at FROM {$table} WHERE id=%d LIMIT 1", (int) $approved)) : null;
+            $approvedDetail = $this->approvalForProposal((int) $row->id);
             $out[] = array(
                 'proposal_id' => (int) $row->id,
                 'evidence_id' => (int) $row->aggregate_id,
@@ -112,7 +112,7 @@ final class FinancialEvidenceCorrectionService {
                 'canonical_id' => (int) ($detail['canonical_id'] ?? 0),
                 'object_reference_digest' => (string) ($detail['object_reference_digest'] ?? ''),
                 'note' => (string) ($detail['note'] ?? ''),
-                'state' => $approved ? 'approved' : 'pending',
+                'state' => $approvedDetail ? 'approved' : 'pending',
                 'approved_by' => $approvedDetail ? (int) $approvedDetail->actor_id : null,
                 'approved_at' => $approvedDetail ? (string) $approvedDetail->occurred_at : null,
             );
@@ -131,7 +131,7 @@ final class FinancialEvidenceCorrectionService {
         $digest = self::commandKey('note', $rawKey);
         $identity = array('evidence_id' => $evidenceId, 'category' => $category, 'note' => $note);
         $existing = $this->auditByKey($digest);
-        if ($existing !== null) return $this->replayNote($existing, $identity);
+        if ($existing !== null) return $this->replayNote($existing, $identity, $actor);
         $evidence = $this->eligibleEvidence($evidenceId);
         $id = $this->insertAudit(array(
             'aggregate_type' => 'commercial_payment_evidence',
@@ -167,16 +167,18 @@ final class FinancialEvidenceCorrectionService {
             'object_reference_digest' => $referenceDigest, 'note' => $note,
         );
         $existing = $this->auditByKey($digest);
-        if ($existing !== null) return $this->replayProposal($existing, $identity);
+        if ($existing !== null) return $this->replayProposal($existing, $identity, $actor);
         $evidence = $this->eligibleEvidence($evidenceId);
         $account = $this->providerAccount($accountId);
-        if ((string) $account->provider_key !== (string) $evidence->provider_key) throw new \InvalidArgumentException('financial_correction_provider_account_mismatch');
-        if (isset($account->mode) && isset($evidence->provider_mode) && (string) $evidence->provider_mode !== '' && (string) $evidence->provider_mode !== 'unknown' && (string) $account->mode !== (string) $evidence->provider_mode) throw new \InvalidArgumentException('financial_correction_provider_account_mismatch');
-        if (isset($account->state) && (string) $account->state === 'closed') throw new \InvalidArgumentException('financial_correction_provider_account_inactive');
-        $this->requireObligation($canonicalId);
-        $active = $this->activeMapping($accountId, $objectKind, $referenceDigest);
-        if ($active !== null) {
-            if ((string) $active->canonical_kind === $canonicalKind && (int) $active->canonical_id === $canonicalId) throw new \RuntimeException('financial_correction_mapping_exists');
+        $this->assertAccountMatchesEvidence($account, $evidence);
+        $obligation = $this->requireObligation($canonicalId);
+        $this->assertEvidenceMatchesObligation($evidence, $obligation);
+        $referenceRow = $this->mappingByReference($accountId, $objectKind, $referenceDigest);
+        if ($referenceRow !== null) {
+            if ((int) ($referenceRow->active_slot ?? 0) === 1 && (string) $referenceRow->canonical_kind === $canonicalKind && (int) $referenceRow->canonical_id === $canonicalId) throw new \RuntimeException('financial_correction_mapping_exists');
+            throw new \RuntimeException('financial_correction_mapping_conflict');
+        }
+        if ($this->activeMappingForCanonical($accountId, $canonicalKind, $canonicalId, $objectKind) !== null) {
             throw new \RuntimeException('financial_correction_mapping_conflict');
         }
         $id = $this->insertAudit(array(
@@ -203,8 +205,10 @@ final class FinancialEvidenceCorrectionService {
         self::requireApproverAuthority();
         $actor = self::actor();
         $proposalId = self::positiveInt($proposalId);
+        if (trim($rawKey) === '') throw new \InvalidArgumentException('financial_correction_command_key_required');
         $table = self::auditTable();
         global $wpdb;
+        $wpdb->last_error = '';
         $proposal = $wpdb->get_row($wpdb->prepare(
             "SELECT * FROM {$table} WHERE id=%d AND event_type=%s AND aggregate_type='commercial_payment_evidence' LIMIT 1",
             $proposalId,
@@ -215,15 +219,13 @@ final class FinancialEvidenceCorrectionService {
         $detail = json_decode((string) $proposal->safe_detail, true);
         if (!is_array($detail)) throw new \RuntimeException('financial_correction_proposal_invalid');
         if ((int) $proposal->actor_id === $actor) throw new \RuntimeException('financial_correction_secondary_authorisation_required');
-        $digest = self::commandKey('approve:' . $proposalId, $rawKey);
-        $existing = $this->auditByKey($digest);
-        if ($existing !== null) return $this->replayApproval($existing, $proposalId, (int) $proposal->actor_id);
-        $priorApproval = $wpdb->get_row($wpdb->prepare(
-            "SELECT * FROM {$table} WHERE event_type=%s AND aggregate_type='financial_evidence_correction' AND aggregate_id=%d ORDER BY id ASC LIMIT 1",
-            self::EVENT_APPROVED,
-            $proposalId
-        ));
-        if ($priorApproval) {
+        $reference = self::providerReference($input['object_reference'] ?? '');
+        if (!hash_equals((string) ($detail['object_reference_digest'] ?? ''), PaymentExecutionIdempotency::reference($reference))) {
+            throw new \InvalidArgumentException('financial_correction_reference_mismatch');
+        }
+        $approvalNote = self::note($input['note'] ?? '');
+        $priorApproval = $this->approvalForProposal($proposalId);
+        if ($priorApproval !== null) {
             $priorDetail = json_decode((string) $priorApproval->safe_detail, true);
             return array(
                 'proposal_id' => $proposalId, 'state' => 'approved', 'evidence_id' => (int) $proposal->aggregate_id,
@@ -231,22 +233,19 @@ final class FinancialEvidenceCorrectionService {
                 'proposed_by' => (int) $proposal->actor_id, 'approved_by' => (int) $priorApproval->actor_id, 'replayed' => true,
             );
         }
-        $reference = self::providerReference($input['object_reference'] ?? '');
-        if (!hash_equals((string) ($detail['object_reference_digest'] ?? ''), PaymentExecutionIdempotency::reference($reference))) {
-            throw new \InvalidArgumentException('financial_correction_reference_mismatch');
-        }
-        $approvalNote = self::note($input['note'] ?? '');
-        $evidence = $this->eligibleEvidence((int) $proposal->aggregate_id);
+        $evidenceId = (int) $proposal->aggregate_id;
+        $evidence = $this->evidenceRow($evidenceId);
         $account = $this->providerAccount((int) ($detail['provider_account_id'] ?? 0));
-        if ((string) $account->provider_key !== (string) $evidence->provider_key) throw new \InvalidArgumentException('financial_correction_provider_account_mismatch');
-        if (isset($account->mode) && isset($evidence->provider_mode) && (string) $evidence->provider_mode !== '' && (string) $evidence->provider_mode !== 'unknown' && (string) $account->mode !== (string) $evidence->provider_mode) throw new \InvalidArgumentException('financial_correction_provider_account_mismatch');
-        if (isset($account->state) && (string) $account->state === 'closed') throw new \InvalidArgumentException('financial_correction_provider_account_inactive');
+        $this->assertAccountMatchesEvidence($account, $evidence);
         $canonicalKind = (string) ($detail['canonical_kind'] ?? '');
         $canonicalId = (int) ($detail['canonical_id'] ?? 0);
         if ($canonicalKind !== 'obligation' || $canonicalId < 1) throw new \RuntimeException('financial_correction_proposal_invalid');
-        $this->requireObligation($canonicalId);
+        $obligation = $this->requireObligation($canonicalId);
+        $this->assertEvidenceMatchesObligation($evidence, $obligation);
         $objectKind = (string) ($detail['object_kind'] ?? '');
         if (!in_array($objectKind, self::OBJECT_KINDS, true)) throw new \RuntimeException('financial_correction_proposal_invalid');
+        $referenceDigest = (string) ($detail['object_reference_digest'] ?? '');
+        if (preg_match('/^[0-9a-f]{64}$/D', $referenceDigest) !== 1) throw new \RuntimeException('financial_correction_proposal_invalid');
         $linkInput = array(
             'provider_account_id' => (int) $account->id,
             'object_kind' => $objectKind,
@@ -254,47 +253,74 @@ final class FinancialEvidenceCorrectionService {
             'canonical_id' => $canonicalId,
             'object_reference' => $reference,
         );
-        $linkKey = 'financial-correction-approval-' . $proposalId;
-        try {
-            $linked = $this->linkProviderObject($linkInput, $linkKey);
-        } catch (\Throwable $e) {
-            $existingMapping = $this->activeMapping((int) $account->id, $objectKind, (string) $detail['object_reference_digest']);
-            if ($existingMapping !== null && (string) $existingMapping->canonical_kind === $canonicalKind && (int) $existingMapping->canonical_id === $canonicalId) {
-                $linked = array('provider_object_id' => (int) $existingMapping->id, 'state' => 'linked', 'created' => false);
-            } elseif ($e instanceof \InvalidArgumentException || $e instanceof \RuntimeException) {
-                $message = (string) $e->getMessage();
-                if (in_array($message, array('payment_provider_account_required', 'payment_provider_account_inactive', 'payment_provider_object_canonical_conflict', 'payment_provider_object_conflict'), true)) {
-                    throw new \RuntimeException($message);
-                }
-                throw new \RuntimeException('financial_correction_mapping_failed');
+        // Approval is a recoverable convergence unit: if the mapping was already created by an
+        // earlier approval attempt whose audit write failed, or by the concurrent winner, reuse the
+        // exact matching active mapping and only persist the missing approval audit. The evidence may
+        // already have been reconciled by the link hook in that case, so eligibility is required only
+        // when this call actually creates the mapping.
+        $existingReference = $this->mappingByReference((int) $account->id, $objectKind, $referenceDigest);
+        if ($existingReference !== null) {
+            if ((int) ($existingReference->active_slot ?? 0) === 1
+                && (string) $existingReference->canonical_kind === $canonicalKind
+                && (int) $existingReference->canonical_id === $canonicalId) {
+                $linked = array('provider_object_id' => (int) $existingReference->id, 'state' => 'linked', 'created' => false);
             } else {
-                throw new \RuntimeException('financial_correction_mapping_failed');
+                throw new \RuntimeException('financial_correction_mapping_conflict');
+            }
+        } else {
+            if ($this->activeMappingForCanonical((int) $account->id, $canonicalKind, $canonicalId, $objectKind) !== null) {
+                throw new \RuntimeException('financial_correction_mapping_conflict');
+            }
+            $this->assertEvidenceEligible($evidence);
+            $linkKey = 'financial-correction-approval-' . $proposalId;
+            try {
+                $linked = $this->linkProviderObject($linkInput, $linkKey);
+            } catch (\Throwable $e) {
+                $existingMapping = $this->activeMapping((int) $account->id, $objectKind, $referenceDigest);
+                if ($existingMapping !== null && (string) $existingMapping->canonical_kind === $canonicalKind && (int) $existingMapping->canonical_id === $canonicalId) {
+                    $linked = array('provider_object_id' => (int) $existingMapping->id, 'state' => 'linked', 'created' => false);
+                } elseif ($e instanceof \InvalidArgumentException || $e instanceof \RuntimeException) {
+                    $message = (string) $e->getMessage();
+                    if (in_array($message, array('payment_provider_account_required', 'payment_provider_account_inactive', 'payment_provider_object_canonical_conflict', 'payment_provider_object_conflict'), true)) {
+                        throw new \RuntimeException($message);
+                    }
+                    throw new \RuntimeException('financial_correction_mapping_failed');
+                } else {
+                    throw new \RuntimeException('financial_correction_mapping_failed');
+                }
             }
         }
         $providerObjectId = (int) ($linked['provider_object_id'] ?? 0);
         if ($providerObjectId < 1) throw new \RuntimeException('financial_correction_mapping_failed');
         $approvalDetail = array(
             'proposal_id' => $proposalId,
-            'evidence_id' => (int) $proposal->aggregate_id,
+            'evidence_id' => $evidenceId,
             'provider_object_id' => $providerObjectId,
             'proposed_by' => (int) $proposal->actor_id,
             'approved_by' => $actor,
             'approval_note' => $approvalNote,
-            'object_reference_digest' => (string) $detail['object_reference_digest'],
+            'object_reference_digest' => $referenceDigest,
         );
-        $eventId = $this->insertAudit(array(
-            'aggregate_type' => 'financial_evidence_correction',
-            'aggregate_id' => $proposalId,
-            'event_type' => self::EVENT_APPROVED,
-            'actor_type' => 'user',
-            'actor_id' => $actor,
-            'reason_code' => 'financial_evidence_mapping_approved',
-            'safe_detail' => self::json($approvalDetail),
-            'idempotency_key' => $digest,
-            'occurred_at' => gmdate('Y-m-d H:i:s'),
-        ));
+        try {
+            $eventId = $this->insertAudit(array(
+                'aggregate_type' => 'financial_evidence_correction',
+                'aggregate_id' => $proposalId,
+                'event_type' => self::EVENT_APPROVED,
+                'actor_type' => 'user',
+                'actor_id' => $actor,
+                'reason_code' => 'financial_evidence_mapping_approved',
+                'safe_detail' => self::json($approvalDetail),
+                'idempotency_key' => self::approvalDigest($proposalId),
+                'occurred_at' => gmdate('Y-m-d H:i:s'),
+            ));
+        } catch (\Throwable $e) {
+            if ($e->getMessage() === 'financial_correction_audit_failed') {
+                throw new \RuntimeException('financial_correction_approval_audit_pending');
+            }
+            throw $e;
+        }
         return array(
-            'proposal_id' => $proposalId, 'state' => 'approved', 'evidence_id' => (int) $proposal->aggregate_id,
+            'proposal_id' => $proposalId, 'state' => 'approved', 'evidence_id' => $evidenceId,
             'provider_object_id' => $providerObjectId, 'proposed_by' => (int) $proposal->actor_id,
             'approved_by' => $actor, 'approval_event_id' => $eventId, 'replayed' => false,
         );
@@ -302,46 +328,105 @@ final class FinancialEvidenceCorrectionService {
 
     /** @return array<string,mixed> */
     private function eligibleEvidence(int $evidenceId): object {
+        $row = $this->evidenceRow($evidenceId);
+        $this->assertEvidenceEligible($row);
+        return $row;
+    }
+
+    private function evidenceRow(int $evidenceId): object {
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
+        $wpdb->last_error = '';
         $row = $wpdb->get_row($wpdb->prepare(
-            "SELECT id,evidence_kind,provider_key,provider_mode,processing_state,reason_code,amount_minor,currency,provider_occurred_at,obligation_id,offer_id,provider_reference_digest FROM {$p}commercial_payment_evidence WHERE id=%d LIMIT 1",
+            "SELECT id,evidence_kind,provider_key,provider_mode,provider_account_digest,processing_state,reason_code,amount_minor,currency,provider_occurred_at,obligation_id,offer_id,evidence_reference_digest FROM {$p}commercial_payment_evidence WHERE id=%d LIMIT 1",
             $evidenceId
         ));
         $this->assertReadOk();
         if (!$row) throw new \InvalidArgumentException('financial_correction_evidence_not_found');
+        return $row;
+    }
+
+    private function assertEvidenceEligible(object $row): void {
         if (!in_array((string) $row->evidence_kind, array('refund', 'chargeback'), true)
             || !in_array((string) $row->processing_state, array('unmatched', 'deferred'), true)) {
             throw new \RuntimeException('financial_correction_evidence_not_eligible');
         }
-        return $row;
     }
 
     private function providerAccount(int $accountId): object {
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
-        $row = $wpdb->get_row($wpdb->prepare("SELECT id,provider_key,mode,state FROM {$p}payment_provider_accounts WHERE id=%d LIMIT 1", $accountId));
+        $wpdb->last_error = '';
+        $row = $wpdb->get_row($wpdb->prepare("SELECT id,provider_key,mode,state,reference_code,account_reference_digest FROM {$p}payment_provider_accounts WHERE id=%d LIMIT 1", $accountId));
         $this->assertReadOk();
         if (!$row) throw new \InvalidArgumentException('financial_correction_provider_account_required');
         return $row;
     }
 
-    private function requireObligation(int $obligationId): void {
-        global $wpdb;
-        $p = $wpdb->prefix . 'dzn_';
-        $found = $wpdb->get_row($wpdb->prepare("SELECT id FROM {$p}commercial_offer_obligations WHERE id=%d LIMIT 1", $obligationId));
-        $this->assertReadOk();
-        if (!$found) throw new \InvalidArgumentException('financial_correction_obligation_required');
+    private function assertAccountMatchesEvidence(object $account, object $evidence): void {
+        if ((string) $account->provider_key !== (string) $evidence->provider_key) throw new \InvalidArgumentException('financial_correction_provider_account_mismatch');
+        if (isset($account->mode) && isset($evidence->provider_mode) && (string) $evidence->provider_mode !== '' && (string) $evidence->provider_mode !== 'unknown' && (string) $account->mode !== (string) $evidence->provider_mode) throw new \InvalidArgumentException('financial_correction_provider_account_mismatch');
+        if ((string) ($account->state ?? '') !== 'active') throw new \InvalidArgumentException('financial_correction_provider_account_inactive');
+        $binding = trim((string) ($evidence->provider_account_digest ?? ''));
+        if ($binding === '') return;
+        $matches = hash_equals((string) ($account->account_reference_digest ?? ''), $binding);
+        if (!$matches) {
+            $canonical = PaymentProviderAccountService::canonicalReference($account);
+            if ($canonical !== null) $matches = hash_equals(CommercialIdempotency::evidence($canonical), $binding);
+        }
+        if (!$matches) throw new \InvalidArgumentException('financial_correction_provider_account_mismatch');
     }
 
-    private function activeMapping(int $accountId, string $objectKind, string $referenceDigest): ?object {
+    private function requireObligation(int $obligationId): object {
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
+        $wpdb->last_error = '';
+        $found = $wpdb->get_row($wpdb->prepare("SELECT id,currency FROM {$p}commercial_offer_obligations WHERE id=%d LIMIT 1", $obligationId));
+        $this->assertReadOk();
+        if (!$found) throw new \InvalidArgumentException('financial_correction_obligation_required');
+        return $found;
+    }
+
+    private function assertEvidenceMatchesObligation(object $evidence, object $obligation): void {
+        if (isset($evidence->obligation_id) && $evidence->obligation_id !== null && (int) $evidence->obligation_id !== (int) $obligation->id) {
+            throw new \InvalidArgumentException('financial_correction_obligation_mismatch');
+        }
+        $evidenceCurrency = strtoupper(trim((string) ($evidence->currency ?? '')));
+        $obligationCurrency = strtoupper(trim((string) ($obligation->currency ?? '')));
+        if ($evidenceCurrency !== '' && $obligationCurrency !== '' && $evidenceCurrency !== $obligationCurrency) {
+            throw new \InvalidArgumentException('financial_correction_currency_mismatch');
+        }
+    }
+
+    private function mappingByReference(int $accountId, string $objectKind, string $referenceDigest): ?object {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $wpdb->last_error = '';
         $row = $wpdb->get_row($wpdb->prepare(
-            "SELECT * FROM {$p}payment_provider_objects WHERE payment_provider_account_id=%d AND object_kind=%s AND object_reference_digest=%s AND active_slot=1 LIMIT 1",
+            "SELECT * FROM {$p}payment_provider_objects WHERE payment_provider_account_id=%d AND object_kind=%s AND object_reference_digest=%s LIMIT 1",
             $accountId,
             $objectKind,
             $referenceDigest
+        ));
+        $this->assertReadOk();
+        return $row ?: null;
+    }
+
+    private function activeMapping(int $accountId, string $objectKind, string $referenceDigest): ?object {
+        $row = $this->mappingByReference($accountId, $objectKind, $referenceDigest);
+        return $row !== null && (int) ($row->active_slot ?? 0) === 1 ? $row : null;
+    }
+
+    private function activeMappingForCanonical(int $accountId, string $canonicalKind, int $canonicalId, string $objectKind): ?object {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $wpdb->last_error = '';
+        $row = $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$p}payment_provider_objects WHERE payment_provider_account_id=%d AND canonical_kind=%s AND canonical_id=%d AND object_kind=%s AND active_slot=1 LIMIT 1",
+            $accountId,
+            $canonicalKind,
+            $canonicalId,
+            $objectKind
         ));
         $this->assertReadOk();
         return $row ?: null;
@@ -354,9 +439,24 @@ final class FinancialEvidenceCorrectionService {
     }
 
     /** @return array<string,mixed>|null */
+    private function approvalForProposal(int $proposalId): ?object {
+        global $wpdb;
+        $table = self::auditTable();
+        $wpdb->last_error = '';
+        $row = $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$table} WHERE event_type=%s AND aggregate_type='financial_evidence_correction' AND aggregate_id=%d ORDER BY id ASC LIMIT 1",
+            self::EVENT_APPROVED,
+            $proposalId
+        ));
+        $this->assertReadOk();
+        return $row ?: null;
+    }
+
+    /** @return array<string,mixed>|null */
     private function auditByKey(string $digest): ?object {
         global $wpdb;
         $table = self::auditTable();
+        $wpdb->last_error = '';
         $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$table} WHERE idempotency_key=%s LIMIT 1", $digest));
         $this->assertReadOk();
         return $row ?: null;
@@ -366,18 +466,33 @@ final class FinancialEvidenceCorrectionService {
     private function insertAudit(array $row): int {
         global $wpdb;
         $table = self::auditTable();
+        $wpdb->last_error = '';
         if ($wpdb->insert($table, $row) === false) {
             $existing = $this->auditByKey((string) $row['idempotency_key']);
             if (!$existing) throw new \RuntimeException('financial_correction_audit_failed');
+            if (!$this->auditRowMatches($existing, $row)) throw new \RuntimeException('financial_correction_idempotency_conflict');
             return (int) $existing->id;
         }
         return (int) $wpdb->insert_id;
     }
 
+    /** @param array<string,mixed> $expected */
+    private function auditRowMatches(object $existing, array $expected): bool {
+        if ((string) ($existing->event_type ?? '') !== (string) ($expected['event_type'] ?? '')
+            || (string) ($existing->aggregate_type ?? '') !== (string) ($expected['aggregate_type'] ?? '')
+            || (int) ($existing->aggregate_id ?? 0) !== (int) ($expected['aggregate_id'] ?? 0)
+            || (int) ($existing->actor_id ?? 0) !== (int) ($expected['actor_id'] ?? 0)
+            || (string) ($existing->reason_code ?? '') !== (string) ($expected['reason_code'] ?? '')) return false;
+        $actualDetail = json_decode((string) ($existing->safe_detail ?? ''), true);
+        $expectedDetail = json_decode((string) ($expected['safe_detail'] ?? ''), true);
+        return is_array($actualDetail) && is_array($expectedDetail) && $actualDetail == $expectedDetail;
+    }
+
     /** @param array<string,mixed> $identity @return array<string,mixed> */
-    private function replayNote(object $existing, array $identity): array {
+    private function replayNote(object $existing, array $identity, int $actor): array {
         $detail = json_decode((string) $existing->safe_detail, true);
         if ((string) $existing->event_type !== self::EVENT_NOTE
+            || (int) ($existing->actor_id ?? 0) !== $actor
             || !is_array($detail)
             || (int) $existing->aggregate_id !== (int) $identity['evidence_id']
             || (string) ($detail['category'] ?? '') !== (string) $identity['category']
@@ -388,9 +503,11 @@ final class FinancialEvidenceCorrectionService {
     }
 
     /** @param array<string,mixed> $identity @return array<string,mixed> */
-    private function replayProposal(object $existing, array $identity): array {
+    private function replayProposal(object $existing, array $identity, int $actor): array {
         $detail = json_decode((string) $existing->safe_detail, true);
-        if ((string) $existing->event_type !== self::EVENT_PROPOSED || !is_array($detail)
+        if ((string) $existing->event_type !== self::EVENT_PROPOSED
+            || (int) ($existing->actor_id ?? 0) !== $actor
+            || !is_array($detail)
             || (int) $existing->aggregate_id !== (int) $identity['evidence_id']
             || (int) ($detail['provider_account_id'] ?? 0) !== (int) $identity['provider_account_id']
             || (string) ($detail['object_kind'] ?? '') !== (string) $identity['object_kind']
@@ -400,11 +517,16 @@ final class FinancialEvidenceCorrectionService {
             || (string) ($detail['note'] ?? '') !== (string) $identity['note']) {
             throw new \RuntimeException('financial_correction_idempotency_conflict');
         }
+        $approval = $this->approvalForProposal((int) $existing->id);
+        $approvalDetail = $approval !== null ? json_decode((string) $approval->safe_detail, true) : null;
         return array(
-            'proposal_id' => (int) $existing->id, 'state' => 'pending', 'evidence_id' => (int) $identity['evidence_id'],
+            'proposal_id' => (int) $existing->id, 'state' => $approval !== null ? 'approved' : 'pending', 'evidence_id' => (int) $identity['evidence_id'],
             'provider_account_id' => (int) $identity['provider_account_id'], 'object_kind' => (string) $identity['object_kind'],
             'canonical_kind' => (string) $identity['canonical_kind'], 'canonical_id' => (int) $identity['canonical_id'],
-            'object_reference_digest' => (string) $identity['object_reference_digest'], 'proposed_by' => (int) $existing->actor_id, 'replayed' => true,
+            'object_reference_digest' => (string) $identity['object_reference_digest'], 'proposed_by' => (int) $existing->actor_id,
+            'approved_by' => $approval !== null ? (int) $approval->actor_id : null,
+            'provider_object_id' => is_array($approvalDetail) ? (int) ($approvalDetail['provider_object_id'] ?? 0) : null,
+            'replayed' => true,
         );
     }
 
@@ -467,7 +589,8 @@ final class FinancialEvidenceCorrectionService {
     private static function note(mixed $value): string {
         $text = trim((string) $value);
         if (function_exists('sanitize_textarea_field')) $text = trim((string) sanitize_textarea_field($text));
-        if ($text === '' || strlen($text) < 3 || strlen($text) > 500) throw new \InvalidArgumentException('financial_correction_note_required');
+        $length = function_exists('mb_strlen') ? mb_strlen($text, 'UTF-8') : strlen($text);
+        if ($text === '' || $length < 3 || $length > 500) throw new \InvalidArgumentException('financial_correction_note_required');
         return $text;
     }
 
@@ -480,6 +603,15 @@ final class FinancialEvidenceCorrectionService {
     private static function commandKey(string $scope, string $rawKey): string {
         $raw = trim($rawKey);
         if ($raw === '') throw new \InvalidArgumentException('financial_correction_command_key_required');
+        return self::saltedDigest($scope, $raw);
+    }
+
+    /** One approval audit identity per proposal, independent of concurrent raw request keys. */
+    private static function approvalDigest(int $proposalId): string {
+        return self::saltedDigest('approve-proposal:' . $proposalId, 'proposal-approval');
+    }
+
+    private static function saltedDigest(string $scope, string $raw): string {
         $salt = function_exists('wp_salt') ? (string) wp_salt('dzn_financial_correction') : 'dzn-financial-correction';
         return hash_hmac('sha256', 'financial-evidence-correction|' . $scope . '|' . $raw, $salt);
     }

@@ -169,8 +169,10 @@ final class FinanceReconciliationController {
             'financial_correction_evidence_not_eligible'=>'Only unmatched or deferred refund/chargeback evidence can be corrected here.',
             'financial_correction_provider_account_required'=>'Choose a valid provider account.',
             'financial_correction_provider_account_mismatch'=>'The provider account does not match this evidence provider or mode.',
-            'financial_correction_provider_account_inactive'=>'The provider account is closed; no mapping can be proposed.',
+            'financial_correction_provider_account_inactive'=>'The provider account is not active; no mapping can be proposed.',
             'financial_correction_obligation_required'=>'Choose an existing obligation.',
+            'financial_correction_obligation_mismatch'=>'The proposed obligation does not match the obligation already attributed to this evidence.',
+            'financial_correction_currency_mismatch'=>'The evidence currency does not match the target obligation currency.',
             'financial_correction_object_kind_invalid'=>'Choose a listed provider object kind (charge or intent).',
             'financial_correction_provider_reference_invalid'=>'Enter a valid provider object reference from the verified provider statement.',
             'financial_correction_persistence_failed'=>'The corrective action could not be persisted; nothing was changed.',
@@ -186,8 +188,9 @@ final class FinanceReconciliationController {
             'financial_correction_proposal_invalid'=>'The mapping proposal data is invalid; create a fresh proposal.',
             'financial_correction_mapping_failed'=>'The provider-object mapping authority refused the mapping; nothing was changed.',
             'financial_correction_audit_failed'=>'The corrective audit event could not be saved; nothing was changed.',
+            'financial_correction_approval_audit_pending'=>'The provider-object mapping is active, but the corrective approval audit could not be saved. No funds moved; retry approval for this proposal to converge the audit.',
             'financial_correction_read_failed'=>'A Finance read failed; nothing was changed. Retry when the database is available.',
-            'payment_provider_account_inactive'=>'The provider account is closed; no mapping can be applied.',
+            'payment_provider_account_inactive'=>'The provider account is not active; no mapping can be applied.',
             default=>'The correction was refused; nothing was changed.',
         };
     }
@@ -287,7 +290,7 @@ final class FinanceReconciliationController {
                                 .'<input type="hidden" name="action" value="'.esc_attr(self::EVIDENCE_NOTE_ACTION).'"><input type="hidden" name="evidence_id" value="'.esc_attr((string)$row['evidence_id']).'"><input type="hidden" name="command_key" value="'.esc_attr('financial-note-'.wp_generate_uuid4()).'">'
                                 .wp_nonce_field(self::EVIDENCE_NOTE_ACTION,'_wpnonce',true,false)
                                 .'<select name="category">'; foreach(FinancialEvidenceCorrectionService::noteCategories() as $category)echo '<option value="'.esc_attr($category).'">'.esc_html($category).'</option>'; echo '</select> '
-                                .'<input type="text" name="note" maxlength="500" required placeholder="Trirage note"> <button class="button button-small">Record note</button></form></td>';
+                                .'<input type="text" name="note" maxlength="500" required placeholder="Triage note"> <button class="button button-small">Record note</button></form></td>';
                             echo '<td><form method="post" action="'.esc_url(admin_url('admin-post.php')).'">'
                                 .'<input type="hidden" name="action" value="'.esc_attr(self::EVIDENCE_PROPOSE_ACTION).'"><input type="hidden" name="evidence_id" value="'.esc_attr((string)$row['evidence_id']).'"><input type="hidden" name="command_key" value="'.esc_attr('financial-propose-'.wp_generate_uuid4()).'">'
                                 .wp_nonce_field(self::EVIDENCE_PROPOSE_ACTION,'_wpnonce',true,false)

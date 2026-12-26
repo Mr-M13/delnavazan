@@ -285,11 +285,23 @@ $contains($correction, array(
     'safe_detail',
     'provider_statement_checked',
     'escalated_to_administrator',
-), 'Q-8 corrective service must be scoped, audited, idempotent and reuse provider-object authority');
+    'evidence_reference_digest',
+    'approvalDigest(',
+    'financial_correction_approval_audit_pending',
+    'financial_correction_obligation_mismatch',
+    'financial_correction_currency_mismatch',
+    'mappingByReference(',
+    'activeMappingForCanonical(',
+    'assertAccountMatchesEvidence(',
+    'assertEvidenceMatchesObligation(',
+    'auditRowMatches(',
+), 'Q-8 corrective service must be scoped, schema-correct, recoverable, audited, idempotent and reuse provider-object authority');
+$assert(!str_contains($correction, 'provider_reference_digest'), 'The correction service must use the canonical commercial_payment_evidence.evidence_reference_digest column');
 $assert(str_contains($correction, "if ((int) \$proposal->actor_id === \$actor) throw new \\RuntimeException('financial_correction_secondary_authorisation_required')"), 'A proposer must not be able to approve their own balance-affecting mapping');
 $assert(!str_contains($correction, 'wp_remote_') && !str_contains($correction, 'StripeRefund') && !str_contains($correction, 'refund('), 'Q-8 workflow must perform no provider money movement');
 $assert(str_contains($correction, "hash_equals((string) (\$detail['object_reference_digest'] ?? ''), PaymentExecutionIdempotency::reference(\$reference))"), 'Approver must re-enter the exact provider reference digest from the approved proposal');
-$assert(!str_contains($correction, "safe_detail' => self::json(\$identity)") || !str_contains($correction, 'object_reference\'=>'), 'Raw provider object reference must never persist in audit detail');
+$assert(str_contains($correction, "'object_reference_digest' => \$referenceDigest") && !preg_match('/[\'\"]safe_detail[\'\"]\s*=>[^\n]*\$reference\b/', $correction), 'Audit detail may store only the provider object digest, never the raw provider reference');
+$assert(str_contains($correction, 'self::approvalDigest($proposalId)') && str_contains($correction, "saltedDigest('approve-proposal:' . \$proposalId, 'proposal-approval')"), 'Approval audit identity must be deterministic per proposal so concurrent approvers cannot create duplicate approval events');
 $contains($reconciliationController, array(
     'FinancialEvidenceCorrectionService',
     'handleEvidenceNote',
@@ -301,7 +313,18 @@ $contains($reconciliationController, array(
     'check_admin_referer(self::EVIDENCE_APPROVE_ACTION)',
     'Proposer cannot self-approve',
     'No provider money movement was performed',
-), 'Finance reconciliation must expose capability-gated sanitized Q-8 triage/propose/secondary-approval actions');
+    'financial_correction_approval_audit_pending',
+    'financial_correction_obligation_mismatch',
+    'financial_correction_currency_mismatch',
+    'Triage note',
+    'esc_html',
+    'esc_attr',
+    'esc_url',
+), 'Finance reconciliation must expose capability-gated sanitized Q-8 triage/propose/secondary-approval actions with truthful failure messages and escaped output');
+$handlers = $reconciliationController;
+$assert(strpos($handlers, 'if(!FinancialEvidenceCorrectionService::canInitiate())wp_die') !== false && strpos($handlers, 'if(!FinancialEvidenceCorrectionService::canApprove())wp_die') !== false, 'Q-8 controller handlers must enforce initiate/approve capabilities before processing');
+$assert(strpos($handlers, 'check_admin_referer(self::EVIDENCE_NOTE_ACTION)') !== false && strpos($handlers, 'check_admin_referer(self::EVIDENCE_PROPOSE_ACTION)') !== false && strpos($handlers, 'check_admin_referer(self::EVIDENCE_APPROVE_ACTION)') !== false, 'Each Q-8 controller handler must verify its own nonce');
+$contains($read('runtime/bin/run-finance-refund-concurrency.sh'), array('DZN_FINANCIAL_EVIDENCE_CORRECTION_TEST=runtime', 'financial-evidence-correction-runtime.php'), 'The Finance runtime suite must execute the real-schema Q-8 correction workflow through the actual provider-object link and audit tables');
 require __DIR__ . '/financial-evidence-correction-unit.php';
 
 echo "finance-refund-batch-contract: OK\n";

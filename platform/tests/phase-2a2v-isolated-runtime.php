@@ -175,7 +175,7 @@ $refused(fn()=>$adapter->authorizationUri(array('client_reference'=>'','redirect
 $projection=$adapter->project(array('provider_code'=>'google_calendar','operation'=>'project','lesson_id'=>7,'schedule_version_id'=>91,'starts_at_utc'=>'2026-09-25 08:00:00','ends_at_utc'=>'2026-09-25 09:00:00','schedule_timezone'=>'Australia/Brisbane','local_wall_date'=>'2026-09-25','local_wall_time'=>'18:00:00','projection_reference'=>'ref-1','now_utc'=>'2026-09-25 07:00:00'));
 $assert(($projection['provider_request']['body']['start']['dateTime']??'')==='2026-09-25T08:00:00Z','the provider write must carry the exact canonical start instant');
 $assert(($projection['provider_request']['body']['end']['dateTime']??'')==='2026-09-25T09:00:00Z','the provider write must carry the exact canonical end instant');
-$assert(($projection['provider_request']['body']['privateExtendedProperties']['dzn_schedule_version_id']??'')==='91','the provider write must name the exact canonical schedule version');
+$assert(($projection['provider_request']['body']['extendedProperties']['private']['dzn_schedule_version_id']??'')==='91','the provider write must name the exact canonical schedule version');
 $assert(ProviderIntegrationRule::digest($projection['provider_facts_digest']),'the provider command facts must be digested, not stored raw');
 $assert(($projection['acknowledged']??true)===false&&!isset($projection['provider_object_reference']),'a translation-only seam must never claim an acknowledged provider reference');
 $refused(fn()=>$adapter->project(array('provider_code'=>'google_calendar','operation'=>'project','lesson_id'=>7,'schedule_version_id'=>91,'starts_at_utc'=>'','ends_at_utc'=>'')),'a projection without a canonical interval');

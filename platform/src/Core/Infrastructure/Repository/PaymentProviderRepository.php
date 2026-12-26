@@ -98,15 +98,37 @@ final class PaymentProviderRepository {
         $sql="SELECT * FROM {$this->p}payment_provider_objects WHERE object_reference_digest IN ({$placeholders}) AND state='linked' AND active_slot=1{$accountClause} ORDER BY id ASC".($lock?' FOR UPDATE':'');
         return $wpdb->get_results($wpdb->prepare($sql,...$args))?:array();
     }
-    /** Provider events whose deferred financial decision still owes reconciliation for one evidence row. */
-    public function pendingDecisionEventIdsForEvidence(int $evidenceId):array{
-        global $wpdb;
-        return array_map('intval',(array)$wpdb->get_col($wpdb->prepare("SELECT DISTINCT provider_event_id FROM {$this->p}payment_provider_event_decisions WHERE commercial_evidence_id=%d AND decision_state='translated' AND reason_code='evidence_deferred' AND r2_consequence_state='pending' ORDER BY provider_event_id ASC",$evidenceId)));
+    /** Latest non-conflict decision predicate shared by pending-recovery queries. */
+    private function latestDecisionSql():string{
+        return "d.id=(SELECT d2.id FROM {$this->p}payment_provider_event_decisions d2 WHERE d2.provider_event_id=d.provider_event_id AND d2.reason_code<>'conflicting_provider_event' ORDER BY d2.decision_sequence DESC,d2.id DESC LIMIT 1)";
     }
-    /** Retained financial evidence rows that still own a pending deferred decision. */
-    public function pendingFinancialEvidenceIds():array{
+    /** Provider events whose latest decision is still a pending deferred decision for one evidence row. */
+    public function pendingDecisionEventIdsForEvidence(int $evidenceId,int $limit=50):array{
         global $wpdb;
-        return array_map('intval',(array)$wpdb->get_col("SELECT DISTINCT commercial_evidence_id FROM {$this->p}payment_provider_event_decisions WHERE commercial_evidence_id IS NOT NULL AND reason_code='evidence_deferred' AND r2_consequence_state='pending' ORDER BY commercial_evidence_id ASC"));
+        $limit=max(1,min(200,$limit));
+        $sql="SELECT DISTINCT d.provider_event_id FROM {$this->p}payment_provider_event_decisions d WHERE d.commercial_evidence_id=%d AND d.decision_state='translated' AND d.reason_code='evidence_deferred' AND d.r2_consequence_state='pending' AND ".$this->latestDecisionSql()." ORDER BY d.provider_event_id ASC LIMIT %d";
+        return array_map('intval',(array)$wpdb->get_col($wpdb->prepare($sql,$evidenceId,$limit)));
+    }
+    /** Bounded page of retained financial evidence ids whose latest decision is still pending deferred. */
+    public function pendingFinancialEvidenceIds(int $afterId=0,int $limit=25):array{
+        global $wpdb;
+        $afterId=max(0,$afterId);$limit=max(1,min(200,$limit));
+        $sql="SELECT DISTINCT d.commercial_evidence_id FROM {$this->p}payment_provider_event_decisions d WHERE d.commercial_evidence_id IS NOT NULL AND d.commercial_evidence_id>%d AND d.decision_state='translated' AND d.reason_code='evidence_deferred' AND d.r2_consequence_state='pending' AND ".$this->latestDecisionSql()." ORDER BY d.commercial_evidence_id ASC LIMIT %d";
+        return array_map('intval',(array)$wpdb->get_col($wpdb->prepare($sql,$afterId,$limit)));
+    }
+    /** Bounded pending deferred decisions for financial evidence already attributed to one obligation. */
+    public function pendingFinancialEvidenceForObligation(int $obligationId,int $limit=50):array{
+        global $wpdb;
+        $obligationId=max(1,$obligationId);$limit=max(1,min(200,$limit));
+        $sql="SELECT DISTINCT e.* FROM {$this->p}commercial_payment_evidence e WHERE e.obligation_id=%d AND e.evidence_kind IN ('refund','chargeback') AND EXISTS (SELECT 1 FROM {$this->p}payment_provider_event_decisions d WHERE d.commercial_evidence_id=e.id AND d.decision_state='translated' AND d.reason_code='evidence_deferred' AND d.r2_consequence_state='pending' AND ".$this->latestDecisionSql().") ORDER BY e.id ASC LIMIT %d";
+        return $wpdb->get_results($wpdb->prepare($sql,$obligationId,$limit))?:array();
+    }
+    /** Bounded page of verified provider events with no non-conflict decision yet. */
+    public function eventsMissingDecision(int $afterId=0,int $limit=25):array{
+        global $wpdb;
+        $afterId=max(0,$afterId);$limit=max(1,min(200,$limit));
+        $sql="SELECT e.* FROM {$this->p}payment_provider_events e WHERE e.id>%d AND NOT EXISTS (SELECT 1 FROM {$this->p}payment_provider_event_decisions d WHERE d.provider_event_id=e.id AND d.reason_code<>'conflicting_provider_event') ORDER BY e.id ASC LIMIT %d";
+        return $wpdb->get_results($wpdb->prepare($sql,$afterId,$limit))?:array();
     }
     public function allObjects():array{
         global $wpdb;

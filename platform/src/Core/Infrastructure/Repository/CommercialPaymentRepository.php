@@ -75,24 +75,58 @@ final class CommercialPaymentRepository {
             $afterId,$limit
         ))?:array();
     }
-    /** Obligations with retained deferred financial evidence (maintenance recovery sweep). */
-    public function deferredFinancialObligationIds(): array {
+    /** Bounded page of obligations with retained deferred financial evidence (maintenance sweep). */
+    public function deferredFinancialObligationIds(int $afterId = 0, int $limit = 25): array {
         global $wpdb;
-        return array_map('intval',(array)$wpdb->get_col("SELECT DISTINCT obligation_id FROM {$this->p}commercial_payment_evidence WHERE obligation_id IS NOT NULL AND evidence_kind IN ('refund','chargeback') AND processing_state='deferred' ORDER BY obligation_id ASC"));
+        $afterId=max(0,$afterId);$limit=max(1,min(200,$limit));
+        return array_map('intval',(array)$wpdb->get_col($wpdb->prepare("SELECT DISTINCT obligation_id FROM {$this->p}commercial_payment_evidence WHERE obligation_id>%d AND obligation_id IS NOT NULL AND evidence_kind IN ('refund','chargeback') AND processing_state='deferred' ORDER BY obligation_id ASC LIMIT %d",$afterId,$limit)));
     }
     /** Verified refund/chargeback evidence retained against an obligation while settlement was absent. */
-    public function deferredFinancialEvidenceForObligation(int $obligationId): array {
+    public function deferredFinancialEvidenceForObligation(int $obligationId, int $limit = 100): array {
         global $wpdb;
+        $limit=max(1,min(500,$limit));
         return $wpdb->get_results($wpdb->prepare(
-            "SELECT * FROM {$this->p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind IN ('refund','chargeback') AND processing_state='deferred' ORDER BY id ASC",
-            $obligationId
+            "SELECT * FROM {$this->p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind IN ('refund','chargeback') AND processing_state='deferred' ORDER BY id ASC LIMIT %d",
+            $obligationId,$limit
         ))?:array();
     }
     /** Verified but unmapped refund/chargeback evidence retained for deterministic re-evaluation. */
-    public function unmatchedFinancialEvidence(int $afterId = 0, int $limit = 500): array {
+    public function unmatchedFinancialEvidence(int $afterId = 0, int $limit = 100): array {
         global $wpdb;
         $afterId=max(0,$afterId);$limit=max(1,min(2000,$limit));
         return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}commercial_payment_evidence WHERE id>%d AND evidence_kind IN ('refund','chargeback') AND processing_state='unmatched' AND offer_id IS NULL ORDER BY id ASC LIMIT %d",$afterId,$limit))?:array();
+    }
+    /**
+     * Bounded unmatched candidates that name one active provider-object mapping of this exact
+     * obligation (or one of its collection intents). Recovery is scoped to the obligation instead
+     * of scanning the whole unmatched backlog on every settlement or mapping callback.
+     */
+    public function unmatchedFinancialEvidenceForObligation(int $obligationId, int $limit = 100): array {
+        global $wpdb;
+        $limit=max(1,min(500,$limit));
+        return $wpdb->get_results($wpdb->prepare(
+            "SELECT DISTINCT e.* FROM {$this->p}commercial_payment_evidence e
+             INNER JOIN {$this->p}commercial_exceptions x ON x.evidence_id=e.id AND x.reason_code='unmatched_payment_evidence'
+             INNER JOIN {$this->p}payment_provider_objects o ON o.state='linked' AND o.active_slot=1
+               AND ((o.canonical_kind='obligation' AND o.canonical_id=%d)
+                 OR (o.canonical_kind='collection_intent' AND o.canonical_id IN (SELECT id FROM {$this->p}collection_intents WHERE obligation_id=%d)))
+             WHERE e.processing_state='unmatched' AND e.offer_id IS NULL AND e.evidence_kind IN ('refund','chargeback')
+               AND x.safe_detail IS NOT NULL
+               AND INSTR(x.safe_detail,CONCAT('\"',o.object_reference_digest,'\"'))>0
+             ORDER BY e.id ASC LIMIT %d",
+            $obligationId,$obligationId,$limit
+        ))?:array();
+    }
+    /** Evidence linked to one verified provider event through its retained exception metadata. */
+    public function evidenceIdForEventUid(string $eventUid): ?int {
+        global $wpdb;
+        if (preg_match('/^[0-9A-HJKMNP-TV-Z]{26}$/D', $eventUid) !== 1) return null;
+        $needle = '"event_uid":"' . $eventUid . '"';
+        $id = (int)$wpdb->get_var($wpdb->prepare(
+            "SELECT evidence_id FROM {$this->p}commercial_exceptions WHERE evidence_id IS NOT NULL AND INSTR(safe_detail,%s)>0 ORDER BY id DESC LIMIT 1",
+            $needle
+        ));
+        return $id > 0 ? $id : null;
     }
 
     public function factForEvidence(int $evidenceId,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}commercial_payment_facts WHERE evidence_id=%d".($lock?' FOR UPDATE':''),$evidenceId);}

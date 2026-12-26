@@ -801,6 +801,217 @@ $incompleteDecision = $latestDecisionForEvent($incompleteEventId);
 dzn_checkout_e2e_assert($incompleteDecision !== null && (string) $incompleteDecision->decision_state === 'observed' && (string) $incompleteDecision->reason_code === 'financial_evidence_unresolvable', 'An incomplete amount/currency pair must remain a durable observed unresolvable fact');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='financial_evidence_unresolvable' AND state='open' AND obligation_id=%d", $obligationAId)) >= 1, 'An incomplete amount/currency pair must remain visible to finance');
 
+// I. Mapping before settlement must converge: unmatched evidence attributed to an obligation
+//    without settlement becomes deferred with its attribution metadata, and later settlement accepts it.
+$finI = $newFinancialOffer('mapping-before-settlement');
+$offerI = $finI['offer'];
+$obligationIId = (int) $finI['obligation']['obligation_id'];
+$chargeI = 'ch_' . bin2hex(random_bytes(12));
+$refundI = 're_' . bin2hex(random_bytes(12));
+$refundIBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 19, 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $refundI, 'object' => 'refund', 'amount' => 7000, 'currency' => strtolower((string) $offerI['currency']),
+        'status' => 'succeeded', 'created' => time() - 20, 'charge' => $chargeI,
+    )),
+));
+$intake->receive('stripe', $selector, $refundIBody, $headersFor($refundIBody));
+$eventIId = (int) $wpdb->get_var("SELECT id FROM {$p}payment_provider_events ORDER BY id DESC LIMIT 1");
+$unmatchedI = $wpdb->get_row("SELECT * FROM {$p}commercial_payment_evidence WHERE provider_key='stripe' AND evidence_kind='refund' AND processing_state='unmatched' AND obligation_id IS NULL ORDER BY id DESC LIMIT 1");
+dzn_checkout_e2e_assert($unmatchedI !== null, 'The mapping-before-settlement refund must first be retained as unmatched evidence');
+$linkObject($obligationIId, 'charge', $chargeI, 'mapping-before-settlement');
+$deferredI = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $unmatchedI->id));
+dzn_checkout_e2e_assert($deferredI !== null && (string) $deferredI->processing_state === 'deferred' && (int) $deferredI->obligation_id === $obligationIId, 'Mapping before settlement must move unmatched evidence to deferred for the exact obligation');
+$deferredExceptionI = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_exceptions WHERE evidence_id=%d AND reason_code='refund_evidence_received' ORDER BY id DESC LIMIT 1", (int) $unmatchedI->id));
+$deferredDetailI = $deferredExceptionI ? json_decode((string) $deferredExceptionI->safe_detail, true) : null;
+$obligationIDigest = (string) $wpdb->get_var($wpdb->prepare("SELECT obligation_reference_digest FROM {$p}commercial_offer_obligations WHERE id=%d", $obligationIId));
+dzn_checkout_e2e_assert(is_array($deferredDetailI) && (int) ($deferredDetailI['metadata_obligation_id'] ?? 0) === $obligationIId && hash_equals($obligationIDigest, (string) ($deferredDetailI['metadata_obligation_digest'] ?? '')), 'The deferred exception must retain the newly proven obligation attribution; otherwise later verification strands the fact');
+dzn_r1_fix_settle($offerI, 1, 'fin002-mapping-before-settle');
+$acceptedI = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $unmatchedI->id));
+dzn_checkout_e2e_assert($acceptedI !== null && (string) $acceptedI->processing_state === 'accepted', 'Settlement after mapping-before-deferred must accept the retained refund');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d AND kind='refund' AND state='review_required'", (int) $unmatchedI->id)) === 1, 'Mapping-before-settlement recovery must open exactly one routed review case');
+$decisionI = $latestDecisionForEvent($eventIId);
+dzn_checkout_e2e_assert($decisionI !== null && (string) $decisionI->reason_code === 'evidence_reconciled' && (string) $decisionI->r2_consequence_state === 'applied', 'The mapping-before-settlement event decision must converge to applied');
+dzn_checkout_e2e_assert((new ManualRefundService())->refundBalance($obligationIId)['remaining_minor'] === 18000, 'The recovered refund must consume its exact amount');
+
+// J. A manual reservation whose balance is consumed by a later verified chargeback must fail
+//    closed at evidence consumption; the verified-external-money over-exposure exception never
+//    applies to a normal staff-recorded manual refund.
+$finJ = $newFinancialOffer('manual-reservation-race');
+$offerJ = $finJ['offer'];
+$obligationJId = (int) $finJ['obligation']['obligation_id'];
+dzn_r1_fix_settle($offerJ, 1, 'fin002-manual-race-settle');
+$raceChargebackRef = 'dp_' . bin2hex(random_bytes(12));
+$raceInjected = false;
+$raceHook = static function (int $reservationId) use (&$raceInjected, $offerJ, $raceChargebackRef): void {
+    if ($raceInjected) return;
+    $raceInjected = true;
+    wp_set_current_user(1);
+    (new \Delnavazan\Platform\Core\Application\CommercialPaymentService())->ingest(array(
+        'provider_key' => 'stripe', 'provider_mode' => 'live', 'provider_reference' => $raceChargebackRef,
+        'evidence_kind' => 'chargeback', 'amount_minor' => '18000', 'currency' => 'AUD',
+        'obligation_reference' => (string) $offerJ['offer_uid'] . ':1',
+        'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'evidence_channel' => 'staff_record',
+        'evidence_reference' => 'fin002-manual-race-chargeback', 'evidence_at' => gmdate('Y-m-d H:i:s'),
+    ), dzn_checkout_e2e_key('fin002-manual-race-chargeback'));
+};
+add_action('dzn_manual_refund_after_reservation', $raceHook, 10, 1);
+$manualRaceRefusal = '';
+try {
+    (new ManualRefundService())->record(array(
+        'offer_uid' => (string) $offerJ['offer_uid'], 'obligation_sequence' => 1, 'amount' => '100.00',
+        'evidence_reference' => 'FIN002-MANUAL-RACE', 'refunded_on' => gmdate('Y-m-d'),
+    ), dzn_checkout_e2e_key('fin002-manual-race'));
+} catch (\InvalidArgumentException $error) {
+    $manualRaceRefusal = $error->getMessage();
+}
+remove_action('dzn_manual_refund_after_reservation', $raceHook, 10);
+dzn_checkout_e2e_assert($raceInjected && $manualRaceRefusal === 'manual_refund_over_refund_detected', 'A reserved manual refund overtaken by a verified chargeback must fail closed as over-refund, got: ' . $manualRaceRefusal);
+$manualRaceEvidence = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND provider_key='manual' ORDER BY id DESC LIMIT 1", $obligationJId));
+dzn_checkout_e2e_assert($manualRaceEvidence !== null && (string) $manualRaceEvidence->processing_state === 'rejected' && (string) $manualRaceEvidence->reason_code === 'refund_exceeds_settlement', 'The overtaken staff-recorded manual refund must be preserved as rejected evidence, never accepted over-exposure');
+$manualRaceReservation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_manual_refund_reservations WHERE obligation_id=%d ORDER BY id DESC LIMIT 1", $obligationJId));
+dzn_checkout_e2e_assert($manualRaceReservation !== null && (string) $manualRaceReservation->state === 'evidence_failed' && (string) $manualRaceReservation->failure_reason_code === 'refund_exceeds_settlement', 'The overtaken manual reservation must fail in the evidence phase');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d", (int) $manualRaceEvidence->id)) === 0, 'A rejected manual over-exposure fact must not open a refund review case');
+$balanceJ = (new ManualRefundService())->refundBalance($obligationJId);
+dzn_checkout_e2e_assert((int) $balanceJ['chargeback_minor'] === 18000 && (int) $balanceJ['remaining_minor'] === 7000, 'The verified chargeback must set the exact remaining refundable balance');
+
+// K. If R1 commits evidence and the worker loses its event claim before publishing the first
+//    decision, maintenance recovers the link through retained event_uid metadata and publishes it.
+$finK = $newFinancialOffer('missing-first-decision');
+$offerK = $finK['offer'];
+$obligationKId = (int) $finK['obligation']['obligation_id'];
+$chargeK = 'ch_' . bin2hex(random_bytes(12));
+$linkObject($obligationKId, 'charge', $chargeK, 'missing-first-decision');
+$shouldThrowDecision = true;
+$decisionLossHook = static function (int $eventId, int $generation) use (&$shouldThrowDecision): void {
+    if (!$shouldThrowDecision) return;
+    $shouldThrowDecision = false;
+    throw new \RuntimeException('simulated_decision_append_loss');
+};
+add_action('dzn_phase_2a2t_before_provider_event_decision_append', $decisionLossHook, 10, 2);
+$refundK = 're_' . bin2hex(random_bytes(12));
+$refundKBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 16, 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $refundK, 'object' => 'refund', 'amount' => 5000, 'currency' => strtolower((string) $offerK['currency']),
+        'status' => 'succeeded', 'created' => time() - 17, 'charge' => $chargeK,
+    )),
+));
+$lossCaught = '';
+try {
+    $intake->receive('stripe', $selector, $refundKBody, $headersFor($refundKBody));
+} catch (\Throwable $error) {
+    $lossCaught = $error->getMessage();
+}
+remove_action('dzn_phase_2a2t_before_provider_event_decision_append', $decisionLossHook, 10);
+dzn_checkout_e2e_assert($lossCaught === 'simulated_decision_append_loss', 'The simulated lost-decision boundary must stop before publishing a decision');
+$eventKId = (int) $wpdb->get_var("SELECT id FROM {$p}payment_provider_events ORDER BY id DESC LIMIT 1");
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d", $eventKId)) === 0, 'The interrupted event must have committed evidence but no first decision');
+$evidenceK = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund' ORDER BY id DESC LIMIT 1", $obligationKId));
+dzn_checkout_e2e_assert($evidenceK !== null && (string) $evidenceK->processing_state === 'deferred', 'The interrupted financial event must leave its deferred evidence durably committed');
+DeferredFinancialReconciliationHook::runMaintenance();
+$recoveredFirstDecisionK = $latestDecisionForEvent($eventKId);
+dzn_checkout_e2e_assert($recoveredFirstDecisionK !== null && (string) $recoveredFirstDecisionK->decision_state === 'translated' && (string) $recoveredFirstDecisionK->reason_code === 'evidence_deferred' && (string) $recoveredFirstDecisionK->r2_consequence_state === 'pending' && (int) $recoveredFirstDecisionK->commercial_evidence_id === (int) $evidenceK->id, 'Maintenance must recover and publish the missing first deferred decision from durable evidence linkage');
+dzn_r1_fix_settle($offerK, 1, 'fin002-missing-decision-settle');
+$acceptedK = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $evidenceK->id));
+dzn_checkout_e2e_assert($acceptedK !== null && (string) $acceptedK->processing_state === 'accepted', 'Settlement must reconcile the recovered deferred evidence');
+$decisionK = $latestDecisionForEvent($eventKId);
+dzn_checkout_e2e_assert($decisionK !== null && (string) $decisionK->reason_code === 'evidence_reconciled' && (string) $decisionK->r2_consequence_state === 'applied', 'The recovered pending decision must complete after settlement');
+dzn_checkout_e2e_assert((new ManualRefundService())->refundBalance($obligationKId)['remaining_minor'] === 20000, 'The recovered interrupted refund must consume exactly once');
+
+// L. More than 500 permanent unmatched rows must not starve a later mapped row: the bounded
+//    maintenance sweep advances its durable cursor and reaches later work without unbounded scans.
+$finL = $newFinancialOffer('bounded-backlog');
+$offerL = $finL['offer'];
+$obligationLId = (int) $finL['obligation']['obligation_id'];
+dzn_r1_fix_settle($offerL, 1, 'fin002-bounded-settle');
+$dummyNow = gmdate('Y-m-d H:i:s');
+for ($dummyIndex = 0; $dummyIndex < 510; $dummyIndex++) {
+    $wpdb->insert($p . 'commercial_payment_evidence', array(
+        'uid' => Identifier::uid(), 'reference_code' => null, 'provider_key' => 'stripe', 'provider_account_digest' => null, 'provider_mode' => 'test',
+        'evidence_reference_digest' => hash('sha256', 'fin002-backlog-ref-' . $dummyIndex . '-' . bin2hex(random_bytes(4))),
+        'evidence_fact_digest' => hash('sha256', 'fin002-backlog-fact-' . $dummyIndex . '-' . bin2hex(random_bytes(4))),
+        'evidence_kind' => 'refund', 'amount_minor' => 1000, 'currency' => 'AUD', 'obligation_reference_digest' => null,
+        'provider_occurred_at' => $dummyNow, 'ingested_at' => $dummyNow, 'processing_state' => 'unmatched',
+        'reason_code' => 'unmatched_payment_evidence', 'offer_id' => null, 'purchase_id' => null, 'obligation_id' => null,
+        'created_at' => $dummyNow, 'created_by' => 1,
+    ));
+}
+$chargeL = 'ch_' . bin2hex(random_bytes(12));
+$refundL = 're_' . bin2hex(random_bytes(12));
+$refundLBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 14, 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $refundL, 'object' => 'refund', 'amount' => 5000, 'currency' => strtolower((string) $offerL['currency']),
+        'status' => 'succeeded', 'created' => time() - 15, 'charge' => $chargeL,
+    )),
+));
+$intake->receive('stripe', $selector, $refundLBody, $headersFor($refundLBody));
+$unmatchedL = $wpdb->get_row("SELECT * FROM {$p}commercial_payment_evidence WHERE provider_key='stripe' AND evidence_kind='refund' AND processing_state='unmatched' AND obligation_id IS NULL ORDER BY id DESC LIMIT 1");
+dzn_checkout_e2e_assert($unmatchedL !== null, 'The bounded-backlog refund must be retained as unmatched before its mapping arrives');
+remove_action(DeferredFinancialReconciliationHook::OBJECT_LINK_HOOK, array(DeferredFinancialReconciliationHook::class, 'handleObjectLink'), 10);
+$linkObject($obligationLId, 'charge', $chargeL, 'bounded-backlog');
+add_action(DeferredFinancialReconciliationHook::OBJECT_LINK_HOOK, array(DeferredFinancialReconciliationHook::class, 'handleObjectLink'), 10, 2);
+$stillUnmatchedL = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $unmatchedL->id));
+dzn_checkout_e2e_assert($stillUnmatchedL !== null && (string) $stillUnmatchedL->processing_state === 'unmatched', 'With the mapping callback suppressed the later row must remain queued for maintenance progress proof');
+for ($sweepRun = 0; $sweepRun < 11; $sweepRun++) DeferredFinancialReconciliationHook::runMaintenance();
+$reconciledL = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $unmatchedL->id));
+dzn_checkout_e2e_assert($reconciledL !== null && (string) $reconciledL->processing_state === 'accepted' && (int) $reconciledL->obligation_id === $obligationLId, 'Eleven bounded maintenance passes must progress past 510 permanent unmatched rows and reconcile the later mapped refund');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d AND state='review_required'", (int) $unmatchedL->id)) === 1, 'The later reconciled refund must open exactly one review case');
+dzn_checkout_e2e_assert((new ManualRefundService())->refundBalance($obligationLId)['remaining_minor'] === 20000, 'The later bounded-progress refund must consume its exact amount');
+
+// M. A later verified lost-dispute event resolves a quarantined legacy accepted chargeback
+//    through an audited marker transition and resolves the legacy exception.
+$finM = $newFinancialOffer('legacy-resolution');
+$offerM = $finM['offer'];
+$obligationMId = (int) $finM['obligation']['obligation_id'];
+dzn_r1_fix_settle($offerM, 1, 'fin002-legacy-resolve-settle');
+$chargeM = 'ch_' . bin2hex(random_bytes(12));
+$linkObject($obligationMId, 'charge', $chargeM, 'legacy-resolution');
+$disputeM = 'dp_' . bin2hex(random_bytes(12));
+$legacyEpochM = time() - 45;
+$legacyAtM = gmdate('Y-m-d H:i:s', $legacyEpochM);
+$legacyProviderDigestM = \Delnavazan\Platform\Core\Application\CommercialIdempotency::providerReference('stripe', $disputeM);
+$legacyObligationDigestM = \Delnavazan\Platform\Core\Application\CommercialIdempotency::obligationReference((string) $offerM['offer_uid'] . ':1');
+$legacyPurchaseM = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial_purchases WHERE offer_id=%d", (int) $offerM['offer_id']));
+$legacyFactM = \Delnavazan\Platform\Core\Application\CommercialIdempotency::providerFact(array(
+    'provider_key' => 'stripe', 'provider_reference_digest' => $legacyProviderDigestM, 'evidence_kind' => 'chargeback',
+    'amount_minor' => 5000, 'currency' => 'AUD', 'obligation_reference_digest' => $legacyObligationDigestM,
+    'provider_occurred_at' => $legacyAtM, 'provider_account_digest' => null,
+    'offer_id' => (int) $offerM['offer_id'], 'obligation_id' => $obligationMId,
+));
+$wpdb->insert($p . 'commercial_payment_evidence', array(
+    'uid' => Identifier::uid(), 'reference_code' => null, 'provider_key' => 'stripe', 'provider_account_digest' => null, 'provider_mode' => 'test',
+    'evidence_reference_digest' => $legacyProviderDigestM, 'evidence_fact_digest' => $legacyFactM,
+    'evidence_kind' => 'chargeback', 'amount_minor' => 5000, 'currency' => 'AUD',
+    'obligation_reference_digest' => $legacyObligationDigestM, 'provider_occurred_at' => $legacyAtM, 'ingested_at' => $legacyAtM,
+    'processing_state' => 'accepted', 'reason_code' => null, 'offer_id' => (int) $offerM['offer_id'],
+    'purchase_id' => $legacyPurchaseM, 'obligation_id' => $obligationMId, 'created_at' => $legacyAtM, 'created_by' => 1,
+));
+$legacyEvidenceM = $wpdb->get_row("SELECT * FROM {$p}commercial_payment_evidence WHERE provider_key='stripe' AND evidence_reference_digest=" . "'" . $legacyProviderDigestM . "'");
+dzn_checkout_e2e_assert($legacyEvidenceM !== null, 'The legacy chargeback fixture must exist');
+DeferredFinancialReconciliationHook::runMaintenance();
+$legacyExceptionM = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_exceptions WHERE evidence_id=%d AND reason_code='legacy_chargeback_state_unresolved' ORDER BY id DESC LIMIT 1", (int) $legacyEvidenceM->id));
+dzn_checkout_e2e_assert($legacyExceptionM !== null && (string) $legacyExceptionM->state === 'open', 'Maintenance must proactively surface the legacy chargeback as an unresolved exception');
+dzn_checkout_e2e_assert((int) (new ManualRefundService())->refundBalance($obligationMId)['unresolved_chargeback_minor'] === 5000, 'The legacy chargeback must be surfaced as unresolved exposure before resolution');
+$legacyLostBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => time() - 5, 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $disputeM, 'object' => 'dispute', 'amount' => 5000, 'currency' => 'aud', 'status' => 'lost',
+        'created' => $legacyEpochM, 'charge' => $chargeM,
+    )),
+));
+$legacyLostResult = $intake->receive('stripe', $selector, $legacyLostBody, $headersFor($legacyLostBody));
+dzn_checkout_e2e_assert(($legacyLostResult['verification_state'] ?? null) === 'verified' && (int) ($legacyLostResult['status'] ?? 0) === 200, 'The verified lost-dispute event must resolve the legacy chargeback');
+$resolvedLegacyM = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $legacyEvidenceM->id));
+dzn_checkout_e2e_assert($resolvedLegacyM !== null && (string) $resolvedLegacyM->processing_state === 'accepted' && (string) $resolvedLegacyM->reason_code === 'chargeback_authoritative_lost', 'Verified loss must set the authoritative accepted-chargeback marker on the legacy row');
+$resolvedLegacyExceptionM = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_exceptions WHERE id=%d", (int) $legacyExceptionM->id));
+dzn_checkout_e2e_assert($resolvedLegacyExceptionM !== null && (string) $resolvedLegacyExceptionM->state === 'resolved', 'The legacy unresolved exception must be resolved by the authoritative transition, preserving history');
+$balanceM = (new ManualRefundService())->refundBalance($obligationMId);
+dzn_checkout_e2e_assert((int) $balanceM['unresolved_chargeback_minor'] === 0 && (int) $balanceM['chargeback_minor'] === 5000 && (int) $balanceM['remaining_minor'] === 20000, 'The resolved legacy chargeback must count as authoritative exposure without blocking refunds as unresolved');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d AND kind='chargeback' AND state='review_required'", (int) $legacyEvidenceM->id)) === 1, 'The resolved legacy chargeback must have one routed review case');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE evidence_id=%d AND reason_code='chargeback_evidence_received' AND state='open'", (int) $legacyEvidenceM->id)) === 1, 'The authoritative transition must leave the normal accepted-chargeback exception visible');
+
 // An identical duplicate verified webhook must converge on the existing event and settlement.
 $eventsBeforeReplay = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_events");
 $replayed = $intake->receive('stripe', $selector, $validBody, $headersFor($validBody));

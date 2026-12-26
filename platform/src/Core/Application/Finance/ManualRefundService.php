@@ -129,6 +129,10 @@ final class ManualRefundService {
             throw new \InvalidArgumentException('manual_refund_already_complete');
         }
         $reservation = $this->reserve($offer, $obligation, $purchase, $settlement, $input, $currency, $requestKeyDigest, $evidenceKeyDigest, $refundedOn, $note);
+        // Post-commit seam after the durable reservation, before evidence consumption. The evidence
+        // boundary still revalidates the balance under the account-root lock, so a concurrent
+        // chargeback between reservation and consumption can never be recorded as a manual refund.
+        if (function_exists('do_action')) do_action('dzn_manual_refund_after_reservation', (int) $reservation->id);
         return $this->continueReservation($reservation);
     }
 
@@ -463,8 +467,11 @@ final class ManualRefundService {
         ), 'manual-refund-evidence:' . (string) $reservation->uid);
         if ((string) ($evidence['processing_state'] ?? '') !== 'accepted' || (int) ($evidence['evidence_id'] ?? 0) < 1) {
             $reason = (string) ($evidence['reason_code'] ?? 'manual_refund_not_accepted');
+            $refusal = in_array($reason, array(RefundEvidencePolicy::OVER_REFUND_REASON, RefundEvidencePolicy::OVER_CHARGEBACK_REASON), true)
+                ? 'manual_refund_over_refund_detected'
+                : ($reason === 'legacy_chargeback_state_unresolved' ? 'manual_refund_unresolved_chargeback_review_required' : $reason);
             $this->transition($reservation, 'evidence_failed', $reason, null, null);
-            throw new \InvalidArgumentException($reason);
+            throw new \InvalidArgumentException($refusal);
         }
         $reservation = $this->transition($reservation, 'evidence_recorded', null, (int) $evidence['evidence_id'], null);
         return $this->finalizeReview($reservation);

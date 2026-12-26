@@ -244,3 +244,55 @@ Corrections applied before the next exact-head review:
 
 All findings remain OPEN/unwaived pending exact-head CI, independent review, merge/deploy and formal
 verification.
+
+## 8. Independent review cycle 4 corrections (primary GPT-6.2 reviewer)
+
+Cycle 3 returned `BLOCKED` only for an incomplete special-file scan predicate (corrected preflight now
+uses `! -type f ! -type d ! -type l` in addition to the p/s/b/c and symlink scans, all exit 0 with
+empty stdout/stderr). Cycle 4 returned `CHANGES_REQUIRED` on `2f28dd92`; corrections applied before
+the next exact-head review:
+
+1. **Mapping before settlement converges:** when unmatched evidence (no obligation metadata) is
+   attributed through a mapping before settlement, the deferred exception is created from the
+   resolved obligation id/digest plus retained account/transition facts (`CommercialPaymentService::
+   recordFinancialEvidenceException`/`metadataDetailJson`), so the deferred-state verification on
+   later settlement succeeds. Signed E2E scenario I covers mapping-before-settlement without
+   redelivery.
+2. **Intro chargeback exposure is per dispute:** intro chargeback lifecycle events retain the
+   validated `dp_…` dispute identity in a deterministic prefix of the existing event digest and
+   transition time in the existing occurrence column (no schema change); intake passes
+   `provider_transition_at`. Wrong-currency, wrong-amount, malformed or mismatched dispute
+   transitions are rejected and recorded as visible operational exceptions; exposure is computed
+   from the latest accepted transition per dispute, so duplicate loss/reversal deliveries cannot
+   double count or erase another dispute's exposure. `intro-payment-unit.php` adds duplicate-loss,
+   duplicate-reversal across two disputes, wrong-currency and wrong-amount reversal coverage.
+3. **Manual refund consumption revalidation:** staff-recorded manual refund evidence never uses the
+   verified-external-money over-exposure acceptance path. If a concurrent chargeback/refund consumes
+   the reserved balance before evidence ingestion, the evidence is preserved as rejected with the
+   controlled over-exposure reason, the reservation transitions to `evidence_failed`, no review case
+   opens, and the operator receives `manual_refund_over_refund_detected`; unresolved legacy
+   chargeback exposure similarly fails closed. A post-reservation seam supports deterministic E2E
+   interleaving (scenario J).
+4. **Missing first decision recovery:** financial R1 intake retains the verified event uid in
+   exception safe_detail (digest-safe metadata). A bounded maintenance scan over verified events
+   with no non-conflict decision recovers the event-to-evidence link and publishes the owed
+   `evidence_deferred` decision (or ledger-final reconciled/refused decision), using the existing
+   decision-claim authority. E2E scenario K forces loss after R1 commit before the decision append
+   and proves recovery plus later settlement completion.
+5. **Bounded maintenance and callback work:** settlement/mapping callbacks query only pending,
+   deferred and mapping-scoped unmatched evidence for the target obligation (never the global
+   backlog); maintenance uses fixed-size pages and durable cursors (option
+   `dzn_financial_reconciliation_cursors`) across legacy chargebacks, orphan events, deferred
+   obligations, pending evidence and unmatched evidence, and pending queries only consider each
+   event's latest non-conflict decision. E2E scenario L inserts 510 permanent unmatched rows and
+   proves bounded cursor progress reaches a later mapped refund.
+6. **Legacy chargeback resolution:** a later verified lost-dispute event whose immutable provider
+   facts match a quarantined pre-lifecycle accepted chargeback writes the authoritative accepted
+   marker, resolves the legacy unresolved exception with an audit note, leaves the normal
+   accepted-chargeback exception/review visible and counts as authoritative exposure. E2E scenario M
+   covers resolution after proactive legacy exception surfacing.
+
+All 372 PR `PHP source contracts` commands passed locally at this head on native PHP 8.3.35 plus
+lint/method-call checks; exact-head CI/runtime suites and the next independent review remain required
+before merge. All findings remain OPEN/unwaived pending exact-head verification, review, merge/deploy
+and formal/cross-model verification.

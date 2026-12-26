@@ -684,13 +684,14 @@ $chargeE = 'ch_' . bin2hex(random_bytes(12));
 $linkObject($obligationEId, 'charge', $chargeE, 'worker-retry');
 // P. Deferred evidence whose mapping was detached before settlement must not post against the
 //    old obligation or open a review case; the visible attribution exception remains.
+$detachedIntentE = 'pi_' . bin2hex(random_bytes(12));
 $detachedChargeE = 'ch_' . bin2hex(random_bytes(12));
 $detachedRefundE = 're_' . bin2hex(random_bytes(12));
 $detachedRefundEBody = (string) wp_json_encode(array(
     'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 22, 'livemode' => false,
     'data' => array('object' => array(
         'id' => $detachedRefundE, 'object' => 'refund', 'amount' => 6000, 'currency' => strtolower((string) $offerE['currency']),
-        'status' => 'succeeded', 'created' => time() - 23, 'charge' => $detachedChargeE,
+        'status' => 'succeeded', 'created' => time() - 23, 'charge' => $detachedChargeE, 'payment_intent' => $detachedIntentE,
         'metadata' => array('provider_account_reference' => $accountReference),
     )),
 ));
@@ -699,8 +700,8 @@ $unmatchedDetachedE = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercia
 dzn_checkout_e2e_assert($unmatchedDetachedE !== null && (string) $unmatchedDetachedE->processing_state === 'unmatched', 'The detached-mapping fixture refund must first be retained unmatched');
 wp_set_current_user(1);
 $detachLinkE = (new PaymentProviderObjectService())->link(array(
-    'provider_account_id' => $accountId, 'object_kind' => 'charge', 'canonical_kind' => 'obligation', 'canonical_id' => $obligationEId,
-    'object_reference' => $detachedChargeE, 'evidence_channel' => 'staff_record',
+    'provider_account_id' => $accountId, 'object_kind' => 'intent', 'canonical_kind' => 'obligation', 'canonical_id' => $obligationEId,
+    'object_reference' => $detachedIntentE, 'evidence_channel' => 'staff_record',
     'evidence_reference' => 'fin002-detached-link-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
 ), dzn_checkout_e2e_key('fin002-detached-link'));
 $deferredDetachedE = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $unmatchedDetachedE->id));

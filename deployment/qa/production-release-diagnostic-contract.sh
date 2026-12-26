@@ -15,7 +15,9 @@ grep -Fq 'base64' "$script" || fail 'diagnostic payload transport missing'
 grep -Fq 'eval(base64_decode' "$script" || fail 'diagnostic payload evaluation missing'
 grep -Fq 'wp --path="$root" --skip-plugins --skip-themes "$cron_guard" eval' "$script" || fail 'diagnostic must use isolated WP-CLI eval (skip plugins and themes) with the WP-Cron guard'
 grep -Fq -- "--exec=WP_CLI::add_wp_hook('muplugins_loaded'" "$script" || fail 'diagnostic must remove process-local WP-Cron hooks before WordPress loads'
-grep -Fq "remove_action('init', 'wp_cron')" "$script" || fail 'diagnostic must suppress core WP-Cron init hook'
+for core_cron_hook in wp_cron wp_schedule_update_checks wp_schedule_delete_old_privacy_export_files wp_schedule_personal_data_cleanup_requests; do
+  grep -Fq "'$core_cron_hook'" "$script" || fail "diagnostic must suppress core WP-Cron-related init hook: $core_cron_hook"
+done
 grep -Fq "remove_action('shutdown', '_wp_cron')" "$script" || fail 'diagnostic must suppress core WP-Cron shutdown callback'
 grep -Fq 'RUNTIME_PROBE=' "$script" || fail 'diagnostic must emit sanitized runtime probe evidence'
 grep -Fq 'cli_php_version' "$script" || fail 'runtime probe missing CLI PHP version'
@@ -42,6 +44,9 @@ workflow_gate="$root/.github/workflows/pr-runtime-gate.yml"
 bash -n "$runtime_script" || fail 'release diagnostic runtime exercise shell syntax'
 grep -Fq -- '--skip-plugins --skip-themes' "$runtime_script" || fail 'release diagnostic runtime exercise must skip plugins and themes'
 grep -Fq -- "--exec=WP_CLI::add_wp_hook('muplugins_loaded'" "$runtime_script" || fail 'release diagnostic runtime exercise must install the WP-Cron guard'
+for core_cron_hook in wp_cron wp_schedule_update_checks wp_schedule_delete_old_privacy_export_files wp_schedule_personal_data_cleanup_requests; do
+  grep -Fq "'$core_cron_hook'" "$runtime_script" || fail "release diagnostic runtime guard missing core cron hook: $core_cron_hook"
+done
 for runtime_case in 'hardening_fixture' 'snapshot_after_salt_delete' 'hide_plugin_root' 'user_lookup_failed' 'reconciliation_command_states' 'malformed schema' 'legacy_versionless' 'booking_recovery' 'release_diagnostic_cron_secret_marker'; do
   grep -Fq "$runtime_case" "$runtime_script" "$root/platform/tests/production-release-diagnostic-runtime.php" || fail "release diagnostic runtime exercise missing case: $runtime_case"
 done

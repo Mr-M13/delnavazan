@@ -28,7 +28,7 @@ command -v wp >/dev/null || { echo 'FAIL WP-CLI is required' >&2; exit 1; }
 
 # WP-Cron is a core init hook and its shutdown callback can upgrade a versionless legacy cron
 # option. Remove that process-local hook before WordPress loads without changing DISABLE_WP_CRON.
-cron_guard="--exec=WP_CLI::add_wp_hook('muplugins_loaded', static function () { remove_action('init', 'wp_cron'); remove_action('shutdown', '_wp_cron'); });"
+cron_guard="--exec=WP_CLI::add_wp_hook('muplugins_loaded', static function () { foreach (array('wp_cron', 'wp_schedule_update_checks', 'wp_schedule_delete_old_privacy_export_files', 'wp_schedule_personal_data_cleanup_requests') as \$callback) { remove_action('init', \$callback); } remove_action('shutdown', '_wp_cron'); });"
 maintenance="inactive"
 if wp --path="$root" --skip-plugins --skip-themes "$cron_guard" maintenance-mode is-active >/dev/null 2>&1; then
   maintenance="active"

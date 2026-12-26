@@ -857,7 +857,9 @@ namespace {
     $assert($wpdb->suppress === true, 'Diagnostic must suppress raw database error output.');
     $assert($GLOBALS['dzn_diag_wp_salt_calls'] === 0, 'Diagnostic must never call wp_salt().');
     $assert($GLOBALS['dzn_diag_wp_cron_array_calls'] === 0, 'Diagnostic must never call WordPress _get_cron_array().');
-    $assert(in_array('init:wp_cron', $GLOBALS['dzn_diag_removed_actions'], true) && in_array('shutdown:_wp_cron', $GLOBALS['dzn_diag_removed_actions'], true), 'Diagnostic must remove process-local WP-Cron hooks.');
+    foreach (array('init:wp_cron', 'init:wp_schedule_update_checks', 'init:wp_schedule_delete_old_privacy_export_files', 'init:wp_schedule_personal_data_cleanup_requests', 'shutdown:_wp_cron') as $removedHook) {
+        $assert(in_array($removedHook, $GLOBALS['dzn_diag_removed_actions'], true), 'Diagnostic must remove process-local root cron hook: ' . $removedHook);
+    }
     foreach ($GLOBALS['dzn_diag_decrypt_calls'] as $callName => $callCount) {
         $assert($callCount === 0, 'Diagnostic must never invoke credential/reference decryption path: ' . $callName);
     }

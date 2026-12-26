@@ -14,7 +14,7 @@ state_dir="$DZN_RUNTIME_STATE_DIR/release-diagnostic"
 mkdir -p "$state_dir"
 # Match the production runner: remove core WP-Cron hooks for this process before load so a
 # versionless legacy cron option is never upgraded by WordPress bootstrap/shutdown.
-cron_guard="--exec=WP_CLI::add_wp_hook('muplugins_loaded', static function () { remove_action('init', 'wp_cron'); remove_action('shutdown', '_wp_cron'); });"
+cron_guard="--exec=WP_CLI::add_wp_hook('muplugins_loaded', static function () { foreach (array('wp_cron', 'wp_schedule_update_checks', 'wp_schedule_delete_old_privacy_export_files', 'wp_schedule_personal_data_cleanup_requests') as \$callback) { remove_action('init', \$callback); } remove_action('shutdown', '_wp_cron'); });"
 
 helper_run() {
   local mode="$1" output="$2"

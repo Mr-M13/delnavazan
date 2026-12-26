@@ -15,7 +15,14 @@ if (is_object($wpdb) && method_exists($wpdb, 'suppress_errors')) {
 }
 if (function_exists('remove_action')) {
     // Defense in depth for the process-local WP-Cron suppression already installed by the runner.
-    remove_action('init', 'wp_cron');
+    foreach (array(
+        'wp_cron',
+        'wp_schedule_update_checks',
+        'wp_schedule_delete_old_privacy_export_files',
+        'wp_schedule_personal_data_cleanup_requests',
+    ) as $callback) {
+        remove_action('init', $callback);
+    }
     remove_action('shutdown', '_wp_cron');
 }
 // Isolated read-only bootstrap: this payload runs under WP-CLI with --skip-plugins --skip-themes.

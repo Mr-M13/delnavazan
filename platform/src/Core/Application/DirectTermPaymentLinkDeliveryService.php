@@ -66,7 +66,7 @@ final class DirectTermPaymentLinkDeliveryService {
                             $attempted=true;
                             $supersededCount+=PortalNotificationRecorder::expireStudentEventSources(self::EVENT_KEY,$studentId,self::SOURCE_KIND,$priorSources,true);
                         }
-                        if($termId>0&&$termId!==$offerId){
+                        if($termId>0){
                             // Pre-deploy notices used source_kind=direct_term with the Term id. They
                             // live in a separate namespace from offer-scoped notices, so an offer id
                             // can never collide with another Term's legacy Term-id source.

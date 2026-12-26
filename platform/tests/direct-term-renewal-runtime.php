@@ -441,9 +441,42 @@ dzn_dt_assert($beforeCancel === 12 && $afterCancel === 11, 'a cancelled lesson m
 $namespaceTermId = 777777;
 $namespaceOfferId = 888888;
 $namespaceOfferNoticeId = PortalNotificationRecorder::student($studentId, 'direct_term.payment_link.student', 'direct_term_offer', $namespaceTermId, array('term_reference' => 'OTHER-OFFER', 'amount' => '1.00', 'portal_url' => 'https://example.test/student-portal/'), 'https://example.test/student-portal/', true);
-dzn_dt_assert($namespaceOfferNoticeId !== null, 'other-Term offer notice collision fixture must persist');
+$sameTermLegacyId = PortalNotificationRecorder::student($studentId, 'direct_term.payment_link.student', 'direct_term', $namespaceTermId, array('term_reference' => 'SAME-LEGACY', 'amount' => '1.00', 'portal_url' => 'https://example.test/student-portal/'), 'https://example.test/student-portal/', true);
+dzn_dt_assert($namespaceOfferNoticeId !== null && $sameTermLegacyId !== null, 'namespace and same-Term legacy fixture must persist');
+$priorOfferSource = $authority->offerByUid((string) $sent2['offer_uid'], false);
+$priorOfferSyntheticId = 888887;
+$priorOfferInserted = $wpdb->insert($p . 'commercial_offers', array(
+    'id' => $priorOfferSyntheticId, 'uid' => '01' . strtoupper(bin2hex(random_bytes(12))), 'reference_code' => null,
+    'beneficiary_student_id' => (int) $priorOfferSource->beneficiary_student_id, 'authority_basis' => (string) $priorOfferSource->authority_basis,
+    'source_kind' => (string) $priorOfferSource->source_kind, 'continuation_case_id' => (int) $priorOfferSource->continuation_case_id,
+    'intro_lesson_id' => (int) $priorOfferSource->intro_lesson_id, 'student_id' => (int) $priorOfferSource->student_id,
+    'teacher_id' => (int) $priorOfferSource->teacher_id, 'course_id' => (int) $priorOfferSource->course_id,
+    'product_id' => (int) $priorOfferSource->product_id, 'course_price_id' => (int) $priorOfferSource->course_price_id,
+    'region_code' => (string) $priorOfferSource->region_code, 'currency' => (string) $priorOfferSource->currency,
+    'base_amount_minor' => (int) $priorOfferSource->base_amount_minor, 'discount_total_minor' => (int) $priorOfferSource->discount_total_minor,
+    'amount_due_minor' => (int) $priorOfferSource->amount_due_minor, 'plan_kind' => (string) $priorOfferSource->plan_kind,
+    'committed_sessions' => (int) $priorOfferSource->committed_sessions, 'calculation_version' => (string) $priorOfferSource->calculation_version,
+    'evidence_channel' => (string) $priorOfferSource->evidence_channel, 'evidence_reference_digest' => (string) $priorOfferSource->evidence_reference_digest,
+    'evidence_at' => (string) $priorOfferSource->evidence_at, 'issued_at' => (string) $priorOfferSource->issued_at,
+    'state' => (string) $priorOfferSource->state, 'offer_version' => 1, 'anchor_term_id' => $namespaceTermId,
+    'created_at' => $now, 'created_by' => (int) $priorOfferSource->created_by, 'updated_at' => $now, 'updated_by' => (int) $priorOfferSource->updated_by,
+));
+dzn_dt_assert($priorOfferInserted !== false, 'synthetic prior offer fixture for namespace isolation must persist');
+$otherTermLegacyId = PortalNotificationRecorder::student($studentId, 'direct_term.payment_link.student', 'direct_term', $priorOfferSyntheticId, array('term_reference' => 'OTHER-LEGACY', 'amount' => '1.00', 'portal_url' => 'https://example.test/student-portal/'), 'https://example.test/student-portal/', true);
+dzn_dt_assert($otherTermLegacyId !== null, 'other-Term legacy collision fixture must persist');
 $namespaceDelivery = (new DirectTermPaymentLinkDeliveryService())->deliver($studentId, (object) array('id' => $namespaceTermId, 'reference_code' => 'DZN-TRM-NAMESPACE'), array('amount_due_minor' => 1000, 'currency' => 'AUD'), $namespaceOfferId, 'https://example.test/student-portal/', gmdate('Y-m-d H:i:s'), dzn_dt_key('namespace-separation'));
 $namespaceOfferRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}portal_notifications WHERE id=%d", (int) $namespaceOfferNoticeId));
-dzn_dt_assert(($namespaceDelivery['portal']['state'] ?? '') === 'generated' && $namespaceOfferRow !== null && ($namespaceOfferRow->expires_at === null || (string) $namespaceOfferRow->expires_at > gmdate('Y-m-d H:i:s')), 'another Term new-kind notice colliding with a Term id must remain active');
+$sameTermLegacyRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}portal_notifications WHERE id=%d", (int) $sameTermLegacyId));
+$otherTermLegacyRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}portal_notifications WHERE id=%d", (int) $otherTermLegacyId));
+dzn_dt_assert(($namespaceDelivery['portal']['state'] ?? '') === 'generated' && ($namespaceDelivery['portal']['supersede_state'] ?? '') === 'superseded' && $namespaceOfferRow !== null && ($namespaceOfferRow->expires_at === null || (string) $namespaceOfferRow->expires_at > gmdate('Y-m-d H:i:s')), 'another Term new-kind notice colliding with a Term id must remain active');
+dzn_dt_assert($sameTermLegacyRow !== null && (string) $sameTermLegacyRow->expires_at <= gmdate('Y-m-d H:i:s') && (int) ($namespaceDelivery['portal']['superseded'] ?? 0) >= 1, 'a same-Term legacy Term-id notice must be retired on successful delivery');
+dzn_dt_assert($otherTermLegacyRow !== null && ($otherTermLegacyRow->expires_at === null || (string) $otherTermLegacyRow->expires_at > gmdate('Y-m-d H:i:s')), 'another Term legacy notice colliding with a prior offer id must remain active after successful supersession');
+
+// Same numeric termId and offerId must still retire the legacy same-Term notice (separate namespaces).
+$sameIdTerm = 777778;
+$sameIdLegacyId = PortalNotificationRecorder::student($studentId, 'direct_term.payment_link.student', 'direct_term', $sameIdTerm, array('term_reference' => 'SAME-ID-LEGACY', 'amount' => '1.00', 'portal_url' => 'https://example.test/student-portal/'), 'https://example.test/student-portal/', true);
+$sameIdDelivery = (new DirectTermPaymentLinkDeliveryService())->deliver($studentId, (object) array('id' => $sameIdTerm, 'reference_code' => 'DZN-TRM-SAMEID'), array('amount_due_minor' => 1000, 'currency' => 'AUD'), $sameIdTerm, 'https://example.test/student-portal/', gmdate('Y-m-d H:i:s'), dzn_dt_key('same-id'));
+$sameIdLegacyRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}portal_notifications WHERE id=%d", (int) $sameIdLegacyId));
+dzn_dt_assert($sameIdLegacyId !== null && ($sameIdDelivery['portal']['state'] ?? '') === 'generated' && $sameIdLegacyRow !== null && (string) $sameIdLegacyRow->expires_at <= gmdate('Y-m-d H:i:s'), 'a legacy notice must be retired even when termId equals offerId');
 
 echo "Direct-term runtime: PASS\n";

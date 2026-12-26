@@ -2953,6 +2953,81 @@ $wrongModeBody = (string) wp_json_encode(array(
 $wrongModeResult = $intake->receive('stripe', $selector, $wrongModeBody, $headersFor($wrongModeBody));
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $mappedIntroA['obligation_id'])) === $mappedEventsBeforeMode, 'A wrong-mode related-object refund must not append to the intro obligation');
 
+// Refused verified intro facts must leave a durable fingerprint-keyed operator exception and never
+// create commercial evidence or intro events. Cover mixed mappings, metadata conflict, missing
+// accepted payment history, lifecycle refusal, and a non-intro-only mapping passing to commercial.
+$commercialEvidenceFor = static function (string $providerReference) use ($wpdb, $p): int {
+    return (int) $wpdb->get_var($wpdb->prepare(
+        "SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE provider_key='stripe' AND evidence_reference_digest=%s",
+        \Delnavazan\Platform\Core\Application\CommercialIdempotency::providerReference('stripe', $providerReference)
+    ));
+};
+$openExceptionFor = static function (string $refundReference) use ($wpdb, $p): int {
+    $digest = \Delnavazan\Platform\Core\Application\CommercialIdempotency::providerReference('stripe', $refundReference);
+    return (int) $wpdb->get_var($wpdb->prepare(
+        "SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='ambiguous_obligation_attribution' AND state='open' AND INSTR(safe_detail,%s)>0",
+        $digest
+    ));
+};
+$assertRefusedFact = static function (string $label, array $result, string $refundReference, string $expectedReason) use ($wpdb, $p, $commercialEvidenceFor, $openExceptionFor): void {
+    dzn_checkout_e2e_assert(($result['verification_state'] ?? null) === 'verified' && (int) ($result['status'] ?? 0) === 200, $label . ' must be acknowledged safely');
+    $decision = $wpdb->get_row("SELECT * FROM {$p}payment_provider_event_decisions ORDER BY id DESC LIMIT 1");
+    dzn_checkout_e2e_assert($decision !== null && (string) $decision->decision_state === 'refused' && (string) $decision->reason_code === $expectedReason, $label . ' must refuse with ' . $expectedReason);
+    dzn_checkout_e2e_assert($commercialEvidenceFor($refundReference) === 0, $label . ' must not create commercial payment evidence');
+    dzn_checkout_e2e_assert($openExceptionFor($refundReference) >= 1, $label . ' must leave a fingerprint-keyed open operator exception');
+};
+$mixedIntent = 'pi_' . bin2hex(random_bytes(12));
+wp_set_current_user(1);
+(new PaymentProviderObjectService())->link(array(
+    'provider_account_id' => $accountId, 'object_kind' => 'intent', 'canonical_kind' => 'obligation', 'canonical_id' => (int) $obligationId,
+    'object_reference' => $mixedIntent, 'evidence_channel' => 'staff_record',
+    'evidence_reference' => 'mixed-intro-obligation-map-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_checkout_e2e_key('mixed-intro-obligation-map'));
+$introEventCountBeforeRefusals = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}intro_payment_events");
+$mixedRefund = 're_' . bin2hex(random_bytes(12));
+$mixedResult = $sendRelatedIntroEvent('refund.created', array('id' => $mixedRefund, 'object' => 'refund', 'amount' => 1000, 'currency' => 'aud', 'status' => 'succeeded', 'created' => time() - 18, 'charge' => $chargeA, 'payment_intent' => $mixedIntent, 'metadata' => array()), time() - 17);
+$assertRefusedFact('Mixed intro/commercial same-account refund', $mixedResult, $mixedRefund, 'ambiguous_obligation_attribution');
+
+$metaConflictRefund = 're_' . bin2hex(random_bytes(12));
+$metaConflictResult = $sendRelatedIntroEvent('refund.created', array('id' => $metaConflictRefund, 'object' => 'refund', 'amount' => 900, 'currency' => 'aud', 'status' => 'succeeded', 'created' => time() - 16, 'charge' => $chargeA, 'payment_intent' => $intentA, 'metadata' => array('obligation_reference' => 'commercial-metadata-other')), time() - 15);
+$assertRefusedFact('Metadata-conflicting intro refund', $metaConflictResult, $metaConflictRefund, 'ambiguous_obligation_attribution');
+
+$mappedIntroC = $makeUnpaidIntroForMapping('mapped-c', 10000);
+$chargeC = 'ch_' . bin2hex(random_bytes(12));
+wp_set_current_user(1);
+(new PaymentProviderObjectService())->link(array(
+    'provider_account_id' => $accountId, 'object_kind' => 'charge', 'canonical_kind' => 'intro_obligation', 'canonical_id' => (int) $mappedIntroC['obligation_id'],
+    'object_reference' => $chargeC, 'evidence_channel' => 'staff_record',
+    'evidence_reference' => 'intro-historyless-map-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_checkout_e2e_key('intro-historyless-map'));
+$historylessRefund = 're_' . bin2hex(random_bytes(12));
+$historylessResult = $sendRelatedIntroEvent('refund.created', array('id' => $historylessRefund, 'object' => 'refund', 'amount' => 800, 'currency' => 'aud', 'status' => 'succeeded', 'created' => time() - 14, 'charge' => $chargeC, 'metadata' => array()), time() - 13);
+$assertRefusedFact('Intro mapping without accepted payment history', $historylessResult, $historylessRefund, 'unmapped_provider_account');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $mappedIntroC['obligation_id'])) === 0, 'Historyless intro mapping refusal must not append intro events');
+
+$mixedLifecycleRefund = 're_' . bin2hex(random_bytes(12));
+$mixedLifecycleResult = $sendRelatedIntroEvent('refund.updated', array('id' => $mixedLifecycleRefund, 'object' => 'refund', 'amount' => 1000, 'currency' => 'aud', 'status' => 'failed', 'created' => time() - 12, 'charge' => $chargeA, 'payment_intent' => $mixedIntent, 'metadata' => array()), time() - 11);
+$assertRefusedFact('Mixed intro/commercial lifecycle refusal', $mixedLifecycleResult, $mixedLifecycleRefund, 'ambiguous_obligation_attribution');
+
+dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}intro_payment_events") === $introEventCountBeforeRefusals, 'Refused verified intro facts must not append any intro payment event');
+
+// A commercial-only non-intro canonical mapping must no longer be caught by the intro resolver:
+// commercial attribution/retention proceeds unchanged with no intro event.
+$commercialOnlyCharge = 'ch_' . bin2hex(random_bytes(12));
+wp_set_current_user(1);
+(new PaymentProviderObjectService())->link(array(
+    'provider_account_id' => $accountId, 'object_kind' => 'charge', 'canonical_kind' => 'student', 'canonical_id' => (int) $studentId,
+    'object_reference' => $commercialOnlyCharge, 'evidence_channel' => 'staff_record',
+    'evidence_reference' => 'commercial-only-student-map-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_checkout_e2e_key('commercial-only-student-map'));
+$commercialOnlyRefund = 're_' . bin2hex(random_bytes(12));
+$commercialOnlyResult = $sendRelatedIntroEvent('refund.created', array('id' => $commercialOnlyRefund, 'object' => 'refund', 'amount' => 700, 'currency' => 'aud', 'status' => 'succeeded', 'created' => time() - 10, 'charge' => $commercialOnlyCharge, 'metadata' => array()), time() - 9);
+$commercialOnlyDecision = $wpdb->get_row("SELECT * FROM {$p}payment_provider_event_decisions ORDER BY id DESC LIMIT 1");
+dzn_checkout_e2e_assert(($commercialOnlyResult['verification_state'] ?? null) === 'verified' && $commercialOnlyDecision !== null, 'Commercial-only non-intro mapping refund must be acknowledged');
+dzn_checkout_e2e_assert((string) $commercialOnlyDecision->reason_code !== 'ambiguous_obligation_attribution' && (string) $commercialOnlyDecision->decision_state === 'translated' && (string) $commercialOnlyDecision->reason_code === 'evidence_deferred', 'Commercial-only non-intro mapping must retain unmatched commercial evidence instead of intro refusal');
+dzn_checkout_e2e_assert($commercialEvidenceFor($commercialOnlyRefund) === 1, 'Commercial-only non-intro mapping refund must create one retained commercial evidence row');
+dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}intro_payment_events") === $introEventCountBeforeRefusals, 'Commercial-only refund must not append an intro payment event');
+
 // Signed intro dispute lifecycle: wrong-currency reversal before a valid loss, and contradictory
 // same-timestamp terminal transitions in both delivery orders, keep exposure deterministic.
 $makeIntroLifecycleObligation = static function (string $label) use ($wpdb, $p, $studentId, $introCourseId, $fixture, $introNow): array {

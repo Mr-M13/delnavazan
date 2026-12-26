@@ -795,12 +795,12 @@ final class PaymentEventIntakeService {
         $lifecycle=in_array($eventType,array('refund_pending','refund_failed','chargeback_pending','chargeback_reversed'),true);
         if(($isFinancial||$lifecycle)){
             $introMapped=$this->introMappingAttribution($event,$envelope);
-            if($introMapped['refusal']!==null)return $this->refusal((string)$introMapped['refusal']);
+            if($introMapped['refusal']!==null)return $this->refuseIntroAttributedFact($event,$envelope,(string)$introMapped['refusal']);
             if($introMapped['reference']!==null){
-                if($envelope->providerAccountReference()!==null&&!hash_equals($this->accountDigest((int)$event->payment_provider_account_id),PaymentExecutionIdempotency::reference((string)$envelope->providerAccountReference())))return $this->refusal('unmapped_provider_account');
+                if($envelope->providerAccountReference()!==null&&!hash_equals($this->accountDigest((int)$event->payment_provider_account_id),PaymentExecutionIdempotency::reference((string)$envelope->providerAccountReference())))return $this->refuseIntroAttributedFact($event,$envelope,'unmapped_provider_account');
                 if(PaymentExecutionSupport::workerPrincipalId()<1)return $this->refusal('payment_worker_principal_required');
                 $introMode=$this->providerModeForEvent($event);
-                if($introMode===null)return $this->refusal('unmapped_provider_account');
+                if($introMode===null)return $this->refuseIntroAttributedFact($event,$envelope,'unmapped_provider_account');
                 try{return $this->worker->run(fn():array=>$this->translateIntro($event,$envelope,(string)$introMapped['reference'],$introMode));}
                 catch(\RuntimeException $e){if($e->getMessage()==='payment_worker_principal_required')return $this->refusal('payment_worker_principal_required');throw $e;}
             }
@@ -1788,6 +1788,40 @@ final class PaymentEventIntakeService {
         return null;
     }
     /**
+     * Refuse a verified introductory refund/dispute/lifecycle fact without discarding its only
+     * operator-visible trace. The event carries no canonical obligation/evidence row in this branch,
+     * so a fingerprint-keyed controlled exception preserves the digest, amount, currency and refusal
+     * reason while repeating deliveries converge on the same open row. Raw provider references are
+     * never stored.
+     */
+    private function refuseIntroAttributedFact(object $event,ProviderEventEnvelope $envelope,string $reason):array{
+        $eventType=(string)$envelope->eventType();
+        $financial=in_array($eventType,array('refund_recorded','chargeback_recorded'),true);
+        $lifecycle=in_array($eventType,array('refund_pending','refund_failed','chargeback_pending','chargeback_reversed'),true);
+        if($financial||$lifecycle){
+            $providerKey=(string)$envelope->providerKey();
+            $reference=$envelope->evidenceReference()??(string)$envelope->eventReference();
+            $providerDigest=CommercialIdempotency::providerReference($providerKey,(string)$reference);
+            $detail=array(
+                'provider_reference_digest'=>$providerDigest,'event_type'=>$eventType,
+                'refusal_reason'=>$reason,'amount_minor'=>$envelope->amountMinor(),
+                'currency'=>$envelope->currency(),'authority'=>'intro_payment',
+            );
+            $encoded=function_exists('wp_json_encode')?wp_json_encode($detail):json_encode($detail);
+            $this->exceptions->recordAfterFailure(array(
+                'reason_code'=>'ambiguous_obligation_attribution',// controlled vocabulary for unattributable payment facts
+                'severity'=>$financial?'error':'warning',
+                'summary'=>$financial
+                    ?'A verified introductory refund or chargeback could not be attributed safely; no money or exposure was changed and Finance review is required'
+                    :'A verified introductory payment lifecycle event could not be attributed safely; it was preserved for Finance review',
+                'safe_detail'=>is_string($encoded)?$encoded:null,
+                'fingerprint_value'=>$providerKey.':'.$providerDigest.':'.$eventType,
+            ));
+        }
+        return $this->refusal($reason);
+    }
+
+    /**
      * Resolve a refund/dispute event to an introductory payment obligation through exact
      * provider-object mappings created by the verified introductory payment.
      *
@@ -1825,8 +1859,10 @@ final class PaymentEventIntakeService {
             if((int)$mapping->payment_provider_account_id!==$accountId)continue;
             $kind=(string)$mapping->canonical_kind;
             if($kind==='intro_obligation'){$introIds[(int)$mapping->canonical_id]=true;continue;}
-            if(in_array($kind,array('obligation','collection_intent'),true)){$otherCanonical=true;continue;}
-            return array('refusal'=>'ambiguous_obligation_attribution','reference'=>null);
+            // Non-intro mappings on related objects are only a mixed-relation conflict when this
+            // event also names an introductory mapping. A commercial-only mapping set must continue
+            // through commercial attribution/retention unchanged.
+            $otherCanonical=true;
         }
         if($introIds===array())return array('refusal'=>null,'reference'=>null);
         if($otherCanonical||count($introIds)!==1)return array('refusal'=>'ambiguous_obligation_attribution','reference'=>null);

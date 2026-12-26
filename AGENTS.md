@@ -962,7 +962,11 @@ is optional strict parity. Docker is required only for the runtime suites.
   `IntegrationControlPlaneReadService`),
   `platform/tests/notification-dispatch-worker-contract.php` (which also executes
   `platform/tests/notification-dispatch-worker-recovery-unit.php`) and the regenerated
-  `platform/docs/NOTIFICATION-TEMPLATE-INVENTORY.{json,md}`. The recording/consent pure units
+  `platform/docs/NOTIFICATION-TEMPLATE-INVENTORY.{json,md}`. The provider-integration isolated
+  runtime test `php platform/tests/phase-2a2v-isolated-runtime.php` (272 assertions covering the
+  rule, digest boundary, credential sealing, the translation-only Google adapter's actual
+  `extendedProperties.private` request shape and deterministic adapters) also runs in the
+  `PHP source contracts` job. The recording/consent pure units
   `php platform/tests/consent-lifecycle-worker-unit.php`,
   `php platform/tests/recording-control-plane-unit.php` and
   `php platform/tests/recording-playback-guard-unit.php` also run directly in the `PHP source

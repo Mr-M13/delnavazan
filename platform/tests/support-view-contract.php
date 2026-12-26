@@ -65,7 +65,7 @@ $fail( ! str_contains( $session, 'else wp_set_auth_cookie(' ) && ! str_contains(
 $fail( str_contains( $session, 'auditCookieOnlyExpiry(' ) && str_contains( $session, "cookie_only" ), 'Cookie-only expiry cleanup must still be audited' );
 $fail( str_contains( $session, 'DURABLE_TARGET_PREFIX' ) && str_contains( $session, 'storeDurableTargetMarker' ) && str_contains( $session, 'durableTargetMarker' ) && str_contains( $session, 'forgetDurableTargetMarker' ), 'The target session binding must be persisted durably and cleaned with the view' );
 $fail( str_contains( $session, '$durableStored = self::storeDurableTargetMarker' ) && str_contains( $session, 'if (!$contextStored || !$markerStored || !$durableStored)' ), 'Start must verify context, target marker and durable binding persistence and fail closed' );
-$fail( str_contains( $session, 'public static function recordWrite(string $attempt): bool' ) && str_contains( $session, '$audited = self::audit(' ) && str_contains( $session, 'if (!$audited) return null;' ), 'Full-access writes and elevation must fail closed when audit persistence fails' );
+$fail( str_contains( $session, 'public static function recordWrite(string $attempt): bool' ) && str_contains( $session, '$audited = self::audit(' ) && str_contains( $session, "if (\$mode === self::MODE_FULL && !\$audited)" ), 'Full-access writes and elevation must fail closed when audit persistence fails, while safe demotion remains possible' );
 $fail( str_contains( $session, 'Pre-deploy legacy view' ) && str_contains( $session, '$legacyTargetId' ) && str_contains( $session, '$currentUserId === $legacyTargetId' ), 'A pre-deploy markerless legacy context must clean up only its exact target user session' );
 $fail( str_contains( $teacherDoc, 'Deployment note:' ) && str_contains( $teacherDoc, 'close any active Support View before deploying' ), 'The deployment containment requirement for pre-deploy Support View tokens must be documented' );
 
@@ -176,3 +176,12 @@ $fail( str_contains( $principalDoc, 'Support View' ) && str_contains( $principal
 $fail( str_contains( $registryDoc, 'bounded, owner-only, read-only sign-in' ), 'The authorization registry must distinguish the Support View from impersonation' );
 
 echo "Support view contract passed\n";
+
+$fail( str_contains( $session, 'presentedSessionTokens' ) && str_contains( $session, 'wp_parse_auth_cookie' ), 'Support View binding must consider authenticated auth/logged-in cookie credentials as well as wp_get_session_token' );
+$fail( str_contains( $session, 'pruneExpiredDurableMarkers' ) && str_contains( $session, 'WHERE option_name LIKE %s LIMIT 25' ), 'Abandoned durable target markers must have bounded expiry cleanup' );
+$fail( str_contains( $session, 'isCurrentUserBoundTarget' ) && str_contains( $session, 'clearCurrentAuthentication' ) && str_contains( $requestGuard, 'isCurrentUserBoundTarget()' ), 'A bound target session must be contained even when exact revocation cannot be proven' );
+$fail( str_contains( $session, 'A noncurrent durable-only marker is intentionally preserved' ), 'Unproven revocation must preserve the durable deny barrier' );
+$fail( str_contains( $requestGuard, 'effectiveMethod' ) && str_contains( $requestGuard, "|| self::isAdminPostPath(\$path)" ), 'The audit gate must cover effective REST method overrides and admin-post GET state changes' );
+$fail( str_contains( $session, "if (\$mode === self::MODE_FULL && !\$audited)" ) && str_contains( $session, "if (\$mode === self::MODE_READ_ONLY)" ), 'Elevation must require durable audit while safe demotion remains possible' );
+$fail( str_contains( $session, 'bin2hex(random_bytes(16))' ) && str_contains( $session, "'seq' => self::occurrenceId()" ) && str_contains( $session, "'mode_seq' => \$sequence" ), 'Mandatory audit occurrences must use strong unique identities' );
+$fail( str_contains( $controller, 'support_view_mode_failed' ) && str_contains( $controller, "array('response' => 503)" ), 'Mode update failures must be visible to the operator' );

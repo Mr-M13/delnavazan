@@ -90,7 +90,7 @@ The questions below are **commercial/operational policy choices** left open by t
 
 ## 6. Decision record template (Administrator)
 
-No option below is approved until the Administrator records the decision (for example in `PROGRAMME-STATUS.md` §7 or a new decision row):
+Administrator decisions recorded below (approved 2026-12-26; historic recommendation text above was not approval):
 
 | Question | Administrator decision | Date | Scope/notes |
 |---|---|---|---|

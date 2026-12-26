@@ -4,7 +4,7 @@
 **Status:** Decision record **A-16** and consolidated operator/Administrator action package. Freeze
 remains ACTIVE; **all 56 findings remain OPEN/unwaived**; no finding is closed, downgraded or
 waived; production remains build `main-8f9d044a2447` (schema 66) until the merged remediation batch
-(PRs #1377–#1391 through `dc55c4bd`) and this docs package are deployed through the canonical
+(code PRs #1377–#1386 and #1388–#1391 through `dc55c4bd`) and this docs package are deployed through the canonical
 protected workflow. This record does not itself authorise direct
 production database edits, interactive production shell, secret access or untracked expenditure.
 
@@ -87,7 +87,7 @@ use direct SQL/options edits. Items are ordered by operational value; all remain
 separately evidenced in the programme record.
 
 1. **Deploy reviewed fixes first (session action, not operator):** the approved remediation PRs
-   (#1377–#1391) merged through `dc55c4bd`; after merging this docs package, dispatch canonical
+   (#1377–#1386 and #1388–#1391) merged through `dc55c4bd`; after merging this docs package, dispatch canonical
    `deploy-production.yml` from final `main` with the exact full `main` SHA, confirm
    smoke/schema/maintenance/deployment record, then dispatch the authorised read-only
    `diagnose-production-release.yml`. Do not deploy unreviewed branches and never queue a
@@ -106,8 +106,10 @@ separately evidenced in the programme record.
    already-recorded evidence for:
    - 3 failed post-intro activation jobs with `meet_calendar_conference_mismatch` — historical
      reconciliation accepted in record `24`; verify no new failures and do not retry blindly;
-   - 1 recoverable failed reschedule calendar job id 28 / lesson 114 / proposal 32 — use existing
-     controlled reschedule reprojection/retry only if still active and eligible; preserve audit;
+   - 1 recoverable failed reschedule calendar job id 28 / lesson 114 / proposal 32 (working IDs
+     from prior read-only diagnostics; confirm against current read-only diagnostic before action)
+     — use existing controlled reschedule reprojection/retry only if still active and eligible;
+     preserve audit;
    - 13 failed reschedule notifications — inspect via existing notification workspace/read-only
      diagnostic; distinguish historical terminal failures from retryable/pending and do not
      mass-resend without recipient/consent eligibility;
@@ -203,7 +205,7 @@ is required for the rehearsal.
    payments disabled; record exact image/plugin build SHA.
 3. Transfer/decrypt only into isolated host; prepare the isolated backup root
    `DZN_BACKUP_ROOT/points/<point>/` with verified manifest/sidecars/archives and an isolated
-   WordPress root (`DZN_BACKUP_WP_ROOT`) with `wp`, `php`, `gzip`, `tar` and `curl` available. The
+   WordPress root (`DZN_BACKUP_WP_ROOT`) with `wp`, `php`, `gzip`, `tar`, `curl` and a SHA-256 utility (`sha256sum` or `shasum`) available. The
    script requires `wp_get_environment_type()` to return `production`; set
    `WP_ENVIRONMENT_TYPE=production` **only inside the disposable isolated target**, never on the
    production host. Safe drill invocation (run `--dry-run` first; never default the smoke URL to
@@ -252,5 +254,5 @@ is required for the rehearsal.
 
 - All 56 findings OPEN/unwaived (25 confirmed defects / 31 potential risks; 17 P1 / 33 P2 / 6 P3).
 - Decision approvals above are policy/product direction, not finding closure or gate pass.
-- Code remediation PRs #1377–#1391 (ENR, Support View, Recording, Meta withdrawal, Meet convergence, Notification lookup, Rollback race, Migrator fencing, Cron diagnostic, Attendance settlement-only CLI, Q-8 Finance workflow, FIN-004/005/007) merged through `dc55c4bd` after exact-head CI green and temporary DeepSeek independent-session reviews APPROVED exact reviewed heads (not GPT-6.2 approval); all findings remain OPEN/unwaived pending canonical deploy and formal verification. ORP-FIN-006/`ORP-REM-039` remains PROPOSED.
+- Code remediation PRs #1377–#1386 and #1388–#1391 (ENR, Support View, Recording, Meta withdrawal, Meet convergence, Notification lookup, Rollback race, Migrator fencing, Cron diagnostic, Attendance settlement-only CLI, Q-8 Finance workflow, FIN-004/005/007) merged through `dc55c4bd` after exact-head CI green and temporary DeepSeek independent-session reviews APPROVED exact reviewed heads (not GPT-6.2 approval); all findings remain OPEN/unwaived pending canonical deploy and formal verification. ORP-FIN-006/`ORP-REM-039` remains PROPOSED.
 - Production remains `main-8f9d044a2447` (schema 66) until canonical deploy of final `main` including this docs package; no production mutation/deploy/secret read was performed by this docs package. Freeze ACTIVE; Phase 2 IN PROGRESS; Phase 2 gate not submitted; Q-3/Q-4/Q-5/Q-6 remain open.

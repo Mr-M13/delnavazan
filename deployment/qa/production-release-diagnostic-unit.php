@@ -7,6 +7,16 @@
  */
 namespace {
     $GLOBALS['dzn_diag_mode'] = getenv('DZN_DIAG_UNIT_MODE') ?: 'default';
+    $GLOBALS['dzn_diag_wp_salt_calls'] = 0;
+    $GLOBALS['dzn_diag_decrypt_calls'] = array(
+        'google_workspace_oauth_service_configured' => 0,
+        'provider_reference_vault_open' => 0,
+        'integration_settings_verified' => 0,
+        'integration_settings_value' => 0,
+        'meta_whatsapp_send_ready' => 0,
+        'meta_whatsapp_webhook_ready' => 0,
+        'notification_runtime_configured' => 0,
+    );
 }
 
 namespace Delnavazan\Platform\Integrations\GoogleWorkspace {
@@ -15,7 +25,10 @@ namespace Delnavazan\Platform\Integrations\GoogleWorkspace {
 
     if (!class_exists(__NAMESPACE__ . '\\GoogleWorkspaceOAuthService')) {
         class GoogleWorkspaceOAuthService {
-            public static function configured(): bool { return true; }
+            public static function configured(): bool {
+                $GLOBALS['dzn_diag_decrypt_calls']['google_workspace_oauth_service_configured']++;
+                return true;
+            }
         }
     }
 }
@@ -23,6 +36,7 @@ namespace Delnavazan\Platform\Integrations\GoogleWorkspace {
 namespace Delnavazan\Platform\Core\Application {
     final class ProviderReferenceVault {
         public function open(string $kind, int $mappingId, object|array $row): array {
+            $GLOBALS['dzn_diag_decrypt_calls']['provider_reference_vault_open']++;
             $row = (array) $row;
             if ((string) ($row['ciphertext'] ?? '') === 'malformed') {
                 throw new \RuntimeException('provider_reference_authentication_failed');
@@ -36,7 +50,14 @@ namespace Delnavazan\Platform\Core\Application {
         }
     }
     final class IntegrationSettingsService {
-        public function verified(string $provider): bool { return $provider === 'sms_ir'; }
+        public function verified(string $provider): bool {
+            $GLOBALS['dzn_diag_decrypt_calls']['integration_settings_verified']++;
+            return $provider === 'sms_ir';
+        }
+        public function value(string $provider, string $field): string {
+            $GLOBALS['dzn_diag_decrypt_calls']['integration_settings_value']++;
+            return '';
+        }
     }
     final class ProviderEvidenceSystemActor {
         public static function isConfigured(): bool { return ($GLOBALS['dzn_diag_mode'] ?? 'default') === 'edges'; }
@@ -49,11 +70,20 @@ namespace Delnavazan\Platform\Core\Application {
 namespace Delnavazan\Platform\Integrations\Notifications {
     final class MetaWhatsAppConfiguration {
         public function __construct(private object $settings) {}
-        public function sendReady(): bool { return true; }
-        public function webhookReady(): bool { return false; }
+        public function sendReady(): bool {
+            $GLOBALS['dzn_diag_decrypt_calls']['meta_whatsapp_send_ready']++;
+            return true;
+        }
+        public function webhookReady(): bool {
+            $GLOBALS['dzn_diag_decrypt_calls']['meta_whatsapp_webhook_ready']++;
+            return false;
+        }
     }
     final class NotificationRuntimeFactory {
-        public static function configured(): bool { return true; }
+        public static function configured(): bool {
+            $GLOBALS['dzn_diag_decrypt_calls']['notification_runtime_configured']++;
+            return true;
+        }
     }
     final class NotificationWorkerBootstrap {
         public const HOOK = 'dzn_notification_dispatch';
@@ -113,6 +143,25 @@ namespace {
             'code' => 'worker_health_write_failed',
         ),
         'dzn_financial_reconciliation_cursors' => array('unmatched' => 12, 'secret-provider-text' => 'hidden'),
+        'dzn_integration_settings_v1' => array(
+            'google' => array(
+                'client_id' => 'unit-google-client-id',
+                'client_secret' => 'v1:' . base64_encode(str_repeat('g', 64)),
+            ),
+            'sms_ir' => array(
+                'api_key' => 'v1:' . base64_encode(str_repeat('s', 64)),
+                'sender_id' => 'unit-sender',
+                'endpoint' => 'https://sms.example.invalid',
+            ),
+            'whatsapp' => array(
+                'phone_number_id' => 'unit-phone-number-id',
+                'access_token' => 'v1:' . base64_encode(str_repeat('w', 64)),
+                'app_secret' => 'v1:' . base64_encode(str_repeat('a', 64)),
+                'verify_token' => 'v1:' . base64_encode(str_repeat('v', 64)),
+                'graph_api_version' => 'v23.0',
+            ),
+        ),
+        'dzn_integration_test_sms_ir' => array('state' => 'success'),
         'dzn_worker_health_dzn_notification_rule_dispatch' => array(
             'last_started_at' => 1790000200,
             'last_heartbeat_at' => 1790000210,
@@ -132,6 +181,8 @@ namespace {
         unset($GLOBALS['dzn_diag_options']['dzn_financial_reconciliation_cursors']);
     } elseif (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'options_malformed') {
         $GLOBALS['dzn_diag_options']['dzn_financial_reconciliation_cursors'] = 'not-an-array';
+    } elseif (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'hardening') {
+        $GLOBALS['dzn_diag_options']['dzn_platform_schema_version'] = '58-malformed<script>alert(1)</script>';
     }
     $GLOBALS['dzn_diag_cron'] = array(
         time() + 300 => array(
@@ -162,7 +213,12 @@ namespace {
         102 => (object) array('roles' => array('subscriber')),
     );
     function get_user_by(string $field, int $id): object|false {
+        if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'hardening') return false;
         return $GLOBALS['dzn_diag_users'][$id] ?? false;
+    }
+    function wp_salt(string $scheme = 'auth'): string {
+        $GLOBALS['dzn_diag_wp_salt_calls']++;
+        return 'unit-salt-' . $scheme;
     }
     function user_can(int|object $user, string $capability): bool { return false; }
     function get_current_user_id(): int { return 0; }
@@ -335,6 +391,7 @@ namespace {
                         array('operation' => 'apply_chargeback_reversal', 'result_state' => 'conflicted', 'total' => 1),
                         array('operation' => 'reconcile_financial_evidence', 'result_state' => 'mystery_state', 'total' => 2),
                         array('operation' => 'other_operation', 'result_state' => 'accepted', 'total' => 3),
+                        array('operation' => 'reconcile_financial_evidence', 'result_state' => 'deferred', 'total' => 5),
                     );
                 }
             }
@@ -360,6 +417,7 @@ namespace {
                 return array(
                     array('operation' => 'reconcile_financial_evidence', 'result_state' => 'accepted', 'total' => 4),
                     array('operation' => 'apply_chargeback_reversal', 'result_state' => 'conflicted', 'total' => 1),
+                    array('operation' => 'reconcile_financial_evidence', 'result_state' => 'deferred', 'total' => 3),
                 );
             }
             if (str_contains($sql, 'notification_rule_definitions') && str_contains($sql, 'GROUP BY state')) {
@@ -449,7 +507,7 @@ namespace {
                     ),
                 );
             }
-            if (str_contains($sql, 'r.ciphertext') && str_contains($sql, 'mc.id classroom_id')) {
+            if (str_contains($sql, 'r.id reference_id') && str_contains($sql, 'mc.id classroom_id')) {
                 return array(
                     array('classroom_id' => 101, 'classroom_state' => 'ready', 'recording_state' => 'configured',
                         'subject_kind' => 'lesson', 'reference_id' => 1, 'reference_state' => 'active',
@@ -597,11 +655,7 @@ namespace {
 
     $worker = $meet['worker'] ?? array();
     $assert(($worker['class_loaded'] ?? false) === true, 'Worker class presence is missing.');
-    if ($mode === 'isolated_stub') {
-        $assert(array_key_exists('hook_registered', $worker) && $worker['hook_registered'] === null && ($worker['hook_registration_status'] ?? '') === 'unavailable_isolated_bootstrap', 'Isolated mode must report worker hook registration unavailable.');
-    } else {
-        $assert(($worker['hook_registered'] ?? false) === true, 'Worker hook registration is missing.');
-    }
+    $assert(array_key_exists('hook_registered', $worker) && $worker['hook_registered'] === null && ($worker['hook_registration_status'] ?? '') === 'unavailable_isolated_bootstrap', 'Worker hook registration must always report unavailable in the isolated diagnostic.');
     $assert(($worker['scheduled'] ?? false) === true, 'Worker scheduling is missing.');
     $assert(($worker['occurrences'] ?? 0) === 1, 'Worker occurrence count is wrong.');
     $assert(($worker['recurrence'] ?? '') === 'dzn_five_minutes', 'Worker recurrence is wrong.');
@@ -613,7 +667,8 @@ namespace {
     $assert(array_key_exists('available', $upcomingProbe) && array_key_exists('count', $upcomingProbe), 'Upcoming probe section is missing.');
 
     $oauth = $meet['organizer_oauth'] ?? array();
-    $assert(($oauth['configured'] ?? false) === true, 'Organizer configured state is missing.');
+    $assert(array_key_exists('configured', $oauth) && $oauth['configured'] === null && ($oauth['configured_status'] ?? '') === 'unavailable_isolated_bootstrap', 'Organizer decrypt-dependent configured state must be unavailable.');
+    $assert(($oauth['configuration_presence']['application_identifier_present'] ?? false) === true && ($oauth['configuration_presence']['application_credential_present'] ?? false) === true, 'Organizer client credential presence must be read without decryption.');
     $assert(($oauth['connection_state'] ?? '') === 'connected', 'Organizer connection state is wrong.');
     $assert(($oauth['identity_state'] ?? '') === 'verified', 'Organizer identity state is wrong.');
     $assert(($oauth['credential_state'] ?? '') === 'active', 'Organizer credential state is wrong.');
@@ -632,12 +687,15 @@ namespace {
     $assert(($breakdown[1]['cohost_due'] ?? true) === false && ($breakdown[1]['reference_active'] ?? true) === false, 'Recording breakdown false booleans are wrong.');
     $assert(($breakdown[1]['recording_state'] ?? '') === 'other', 'Recording breakdown state must use the safe other bucket.');
     $probe = $recording['upcoming_reference_probe'] ?? array();
-    $assert(count($probe) === 4, 'Reference probe profiles are missing.');
-    $profiles = array_column($probe, 'total', 'reference_profile');
-    $assert(($profiles['open_ok_app_origin_with_named_space'] ?? 0) === 1, 'App-origin reference profile is wrong.');
-    $assert(($profiles['open_ok_calendar_origin_with_named_space'] ?? 0) === 1, 'Calendar-origin reference profile is wrong.');
-    $assert(($profiles['open_error_provider_reference_authentication_failed'] ?? 0) === 1, 'Open-error reference profile is wrong.');
+    $assert(count($probe) === 3, 'Reference probe profile buckets are missing.');
+    $profiles = array();
+    foreach ($probe as $probeRow) {
+        $profileKey = (string) ($probeRow['reference_profile'] ?? '');
+        $profiles[$profileKey] = ($profiles[$profileKey] ?? 0) + (int) ($probeRow['total'] ?? 0);
+    }
+    $assert(($profiles['vault_open_unavailable_isolated_bootstrap'] ?? 0) === 3, 'Active references must be reported unavailable without decryption.');
     $assert(($profiles['no_active_reference'] ?? 0) === 1, 'No-reference profile is wrong.');
+    $assert(!isset($profiles['open_ok_app_origin_with_named_space']) && !isset($profiles['open_error_provider_reference_authentication_failed']), 'Isolated diagnostic must never open provider references.');
     $events = $recording['recent_events'] ?? array();
     $assert(count($events) === 2, 'Recording recent events are missing.');
     $assert(($events[0]['reason_code'] ?? '') === 'other', 'Free-text reason_code must be normalised to other.');
@@ -712,9 +770,7 @@ namespace {
     $assert(!array_key_exists('payload', $webhook) && !array_key_exists('provider_event_reference_digest', $webhook), 'Provider webhook aggregate must whitelist safe fields.');
     $workers = $notification['worker_health'] ?? array();
     $dispatch = $workers['dispatch'] ?? array();
-    $dispatchHookOk = $mode === 'isolated_stub'
-        ? (array_key_exists('hook_registered', $dispatch) && $dispatch['hook_registered'] === null && ($dispatch['hook_registration_status'] ?? '') === 'unavailable_isolated_bootstrap')
-        : (($dispatch['hook_registered'] ?? false) === true);
+    $dispatchHookOk = array_key_exists('hook_registered', $dispatch) && $dispatch['hook_registered'] === null && ($dispatch['hook_registration_status'] ?? '') === 'unavailable_isolated_bootstrap';
     $assert(($dispatch['class_loaded'] ?? false) === true && $dispatchHookOk && ($dispatch['scheduled'] ?? false) === true && ($dispatch['occurrences'] ?? 0) === 1 && ($dispatch['recurrence'] ?? '') === 'dzn_two_minutes', 'Notification dispatch worker health scheduling is wrong.');
     $assert(($dispatch['health']['last_outcome'] ?? '') === 'success' && ($dispatch['health']['last_success_at'] ?? '') === gmdate('Y-m-d H:i:s', 1790000120), 'Notification dispatch worker health values are wrong.');
     $assert(($dispatch['schedule_status'] ?? '') === 'scheduled' && ($dispatch['overdue'] ?? true) === false && ($dispatch['health_attention'] ?? false) === true, 'Notification dispatch scheduling/attention flags are wrong.');
@@ -722,15 +778,19 @@ namespace {
     $assert(($ruleWorker['scheduled'] ?? false) === true && ($ruleWorker['health']['last_outcome'] ?? '') === 'failed' && ($ruleWorker['health']['last_failure_error_code'] ?? '') === 'provider_error' && ($ruleWorker['health']['consecutive_failures'] ?? 0) === 2 && ($ruleWorker['health']['active_run_count'] ?? 0) === 1 && ($ruleWorker['health']['timed_out_run_count'] ?? 0) === 1, 'Notification rule dispatch worker health values are wrong.');
     $assert(($ruleWorker['schedule_status'] ?? '') === 'scheduled' && ($ruleWorker['overdue'] ?? true) === false && ($ruleWorker['health_attention'] ?? false) === true, 'Notification rule dispatch scheduling/attention flags are wrong.');
     $readiness = $notification['provider_readiness'] ?? array();
-    if ($mode === 'isolated_stub') {
-        $assert(($readiness['status'] ?? '') === 'partial_isolated_bootstrap' && ($readiness['whatsapp_send_ready'] ?? null) === true && ($readiness['whatsapp_webhook_ready'] ?? null) === false && ($readiness['sms_ir_verified'] ?? null) === true && array_key_exists('notification_runtime_configured', $readiness) && $readiness['notification_runtime_configured'] === null && ($readiness['notification_runtime_status'] ?? '') === 'unavailable_isolated_bootstrap', 'Isolated provider readiness must report runtime hook result unavailable.');
-    } else {
-        $assert(($readiness['status'] ?? '') === 'read' && ($readiness['whatsapp_send_ready'] ?? null) === true && ($readiness['whatsapp_webhook_ready'] ?? null) === false && ($readiness['sms_ir_verified'] ?? null) === true && ($readiness['notification_runtime_configured'] ?? null) === true, 'Notification provider readiness booleans are wrong.');
+    $assert(($readiness['status'] ?? '') === 'partial_isolated_bootstrap' && ($readiness['credential_read_status'] ?? '') === 'unavailable_isolated_bootstrap' && ($readiness['notification_runtime_status'] ?? '') === 'unavailable_isolated_bootstrap', 'Provider readiness must report isolated credential/runtime unavailability.');
+    foreach (array('whatsapp_send_ready', 'whatsapp_webhook_ready', 'sms_ir_verified', 'notification_runtime_configured') as $field) {
+        $assert(array_key_exists($field, $readiness) && $readiness[$field] === null, 'Decryption-dependent readiness must be null: ' . $field);
+    }
+    $presence = $readiness['configuration_presence'] ?? array();
+    foreach (array('integration_settings_option_present', 'sms_ir_credential_present', 'sms_ir_sender_present', 'sms_ir_test_success_recorded', 'whatsapp_phone_identifier_present', 'whatsapp_credential_present', 'whatsapp_signing_credential_present', 'whatsapp_webhook_verification_present', 'google_application_identifier_present', 'google_application_credential_present') as $field) {
+        $assert(($presence[$field] ?? false) === true, 'Presence-only credential read must be true: ' . $field);
     }
     $notificationJson = (string) json_encode($notification, JSON_UNESCAPED_SLASHES);
-    foreach (array('secret-provider-text', 'secret-recipient', 'secret-digest', 'secret-message-body', 'secret-webhook-body', 'secret-provider-ref', 'contact_envelope', 'recipient_digest', 'provider_event_reference_digest', 'access_token', 'app_secret', 'payload') as $forbidden) {
+    foreach (array('secret-provider-text', 'secret-recipient', 'secret-digest', 'secret-message-body', 'secret-webhook-body', 'secret-provider-ref', 'contact_envelope', 'recipient_digest', 'provider_event_reference_digest', 'access_token', 'app_secret', 'payload', 'v1:', 'unit-google-client-id', 'unit-sender', 'unit-phone-number-id', substr(base64_encode(str_repeat('g', 64)), 0, 24)) as $forbidden) {
         $assert(strpos($notificationJson, $forbidden) === false, 'Notification operational diagnostic leaked a sensitive field or raw text: ' . $forbidden);
     }
+    $assert(array_key_exists('google_oauth_configured', $out) && $out['google_oauth_configured'] === null && ($out['google_oauth_status'] ?? '') === 'unavailable_isolated_bootstrap', 'Top-level Google OAuth configured state must be unavailable.');
     $runtime = $out['runtime_compatibility'] ?? null;
     $assert(is_array($runtime) && ($runtime['read_only'] ?? false) === true, 'Runtime compatibility section must be present and read-only.');
     $assert(($runtime['wp_cli_php_version'] ?? '') === PHP_VERSION && ($runtime['wp_cli_sapi'] ?? '') === PHP_SAPI, 'Runtime compatibility CLI identity is wrong.');
@@ -751,22 +811,26 @@ namespace {
     $assert(($isolated['plugin_bootstrap_executed'] ?? true) === false, 'Plugin bootstrap must never execute.');
     if ($mode === 'isolated_stub') {
         $assert(($isolated['plugin_root_found'] ?? false) === true && ($isolated['plugin_bootstrap_file_read'] ?? false) === true, 'Isolated fixture plugin root must be read textually.');
-        $assert(($isolated['runtime_hooks_observed'] ?? true) === false && ($isolated['runtime_hooks_status'] ?? '') === 'unavailable_isolated_bootstrap', 'Isolated fixture must report runtime hooks unavailable.');
         $assert(!is_file($dznIsolatedPluginRoot . '/bootstrap-executed.marker'), 'Plugin bootstrap must not be included or executed.');
         $assert(($out['build'] ?? null) === 'main-stubbuild' && ($out['platform_version'] ?? null) === '0.1.0', 'Bootstrap definitions must be read without executing the bootstrap.');
-        $assert(($meet['worker']['hook_registration_status'] ?? '') === 'unavailable_isolated_bootstrap', 'Worker hook status must be unavailable in isolated fixture.');
-        $assert(($notification['provider_readiness']['notification_runtime_status'] ?? '') === 'unavailable_isolated_bootstrap', 'Notification runtime status must be unavailable in isolated fixture.');
     } else {
         $assert(($isolated['plugin_root_found'] ?? true) === false && ($isolated['plugin_bootstrap_file_read'] ?? true) === false, 'Unit fixture has no plugin root; bootstrap must not be read.');
-        $assert(($isolated['runtime_hooks_observed'] ?? false) === true && ($isolated['runtime_hooks_status'] ?? '') === 'observed_stub_or_full_bootstrap', 'Stub fixture should report observed hooks explicitly.');
-        $assert(($meet['worker']['hook_registration_status'] ?? '') === 'observed', 'Worker hook status must be explicit in stub fixture.');
-        $assert(($notification['provider_readiness']['notification_runtime_status'] ?? '') === 'observed', 'Notification runtime status must be explicit in stub fixture.');
     }
+    $assert(($isolated['runtime_hooks_observed'] ?? true) === false && ($isolated['runtime_hooks_status'] ?? '') === 'unavailable_isolated_bootstrap', 'Runtime hooks must be unavailable regardless of plugin-root discovery.');
+    $assert(($meet['worker']['hook_registration_status'] ?? '') === 'unavailable_isolated_bootstrap', 'Worker hook status must be unavailable.');
+    $assert(($notification['provider_readiness']['notification_runtime_status'] ?? '') === 'unavailable_isolated_bootstrap', 'Notification runtime status must be unavailable.');
     $assert($wpdb->suppress === true, 'Diagnostic must suppress raw database error output.');
+    $assert($GLOBALS['dzn_diag_wp_salt_calls'] === 0, 'Diagnostic must never call wp_salt().');
+    foreach ($GLOBALS['dzn_diag_decrypt_calls'] as $callName => $callCount) {
+        $assert($callCount === 0, 'Diagnostic must never invoke credential/reference decryption path: ' . $callName);
+    }
 
     $migration = $out['migration_readiness'] ?? null;
     $assert(is_array($migration) && ($migration['read_only'] ?? false) === true, 'Migration readiness diagnostic section must be present and read-only.');
-    $assert(($migration['schema_option'] ?? '') === '58' && ($migration['completed_marker_count'] ?? 0) === 1, 'Migration readiness marker summary is wrong.');
+    if ($mode !== 'hardening') {
+        $assert(($migration['schema_option'] ?? '') === '58' && ($out['schema'] ?? '') === '58' && ($migration['schema_option_status'] ?? '') === 'valid' && ($out['schema_status'] ?? '') === 'valid', 'Validated schema option must match in both fields.');
+    }
+    $assert(($migration['completed_marker_count'] ?? 0) === 1, 'Migration readiness marker summary is wrong.');
     $assert(($migration['completed_093_teacher_principal_role_backfill'] ?? true) === false, 'Migration readiness must expose the 093 marker state.');
 
     $financial = $out['financial_operational'] ?? null;
@@ -790,7 +854,7 @@ namespace {
         $assert(($financeReasons['reconciliation_finding_open'] ?? 0) === 2 && ($financeReasons['other'] ?? 0) === 1, 'Open finance exception aggregate is wrong.');
         $commandMap = array();
         foreach (($financial['reconciliation_command_states'] ?? array()) as $row) $commandMap[($row['operation'] ?? '') . '|' . ($row['result_state'] ?? '')] = $row['total'] ?? 0;
-        $assert(($commandMap['reconcile_financial_evidence|accepted'] ?? 0) === 4 && ($commandMap['apply_chargeback_reversal|conflicted'] ?? 0) === 1, 'Reconciliation command state aggregate is wrong.');
+        $assert(($commandMap['reconcile_financial_evidence|accepted'] ?? 0) === 4 && ($commandMap['apply_chargeback_reversal|conflicted'] ?? 0) === 1 && ($commandMap['reconcile_financial_evidence|deferred'] ?? 0) === 3, 'Reconciliation command state aggregate must preserve canonical deferred.');
         $assert(($financial['reconciliation_cursor_option_present'] ?? false) === true && ($financial['reconciliation_cursor_value_valid'] ?? false) === true && ($financial['reconciliation_cursor_keys'] ?? array()) === array('unmatched'), 'Reconciliation cursor option and allowlisted keys are wrong.');
         $assert(($financial['read_status'] ?? array()) === array('evidence' => 'ok', 'commercial_exceptions' => 'ok', 'finance_exceptions' => 'ok', 'reconciliation_commands' => 'ok', 'reconciliation_cursor_option' => 'ok'), 'Financial read status must be ok.');
         $financialJson = (string) json_encode($financial, JSON_UNESCAPED_SLASHES);
@@ -817,7 +881,7 @@ namespace {
         $assert(($finReasons['reconciliation_finding_open'] ?? 0) === 1 && ($finReasons['other'] ?? 0) === 5, 'Unknown finance exception reasons must merge into one other bucket.');
         $cmdMap = array();
         foreach (($financial['reconciliation_command_states'] ?? array()) as $row) $cmdMap[($row['operation'] ?? '') . '|' . ($row['result_state'] ?? '')] = $row['total'] ?? 0;
-        $assert(($cmdMap['reconcile_financial_evidence|accepted'] ?? 0) === 4 && ($cmdMap['apply_chargeback_reversal|conflicted'] ?? 0) === 1 && ($cmdMap['reconcile_financial_evidence|other'] ?? 0) === 2 && ($cmdMap['other|accepted'] ?? 0) === 3, 'Unknown command labels must merge into one other bucket per grouping.');
+        $assert(($cmdMap['reconcile_financial_evidence|accepted'] ?? 0) === 4 && ($cmdMap['apply_chargeback_reversal|conflicted'] ?? 0) === 1 && ($cmdMap['reconcile_financial_evidence|other'] ?? 0) === 2 && ($cmdMap['other|accepted'] ?? 0) === 3 && ($cmdMap['reconcile_financial_evidence|deferred'] ?? 0) === 5, 'Unknown command labels must merge into one other bucket per grouping and deferred must stay canonical.');
         $assert(($financial['reconciliation_cursor_option_present'] ?? false) === true && ($financial['reconciliation_cursor_value_valid'] ?? false) === true && ($financial['reconciliation_cursor_keys'] ?? null) === array(), 'Present empty cursor array must report valid with no keys.');
         $financialJson = (string) json_encode($financial, JSON_UNESCAPED_SLASHES);
         foreach (array('re_synthetic123', 'another_unknown_reason', 'unknown_kind', 'unknown_state', 'unknown_reason', 'secret-provider-text', 'custom_reason', 'manual_over_refund', 'custom_finance_reason', 'mystery_state', 'other_operation') as $rawLabel) {
@@ -836,6 +900,16 @@ namespace {
         $assert(array_key_exists('reconciliation_cursor_keys', $financial) && $financial['reconciliation_cursor_keys'] === null, 'Malformed cursor option keys must be null.');
         $assert(($financial['read_status']['reconciliation_cursor_option'] ?? '') === 'ok', 'Malformed cursor option is still a successful read.');
         $assert(($actors['provider_evidence_configured'] ?? true) === false && ($actors['settlement_configured'] ?? true) === false, 'Default fixture actors remain invalid/unconfigured.');
+    } elseif ($mode === 'hardening') {
+        $assert(array_key_exists('schema', $out) && $out['schema'] === null && ($out['schema_status'] ?? '') === 'invalid', 'Malformed stored schema must be null/invalid at top level.');
+        $assert(array_key_exists('schema_option', $migration) && $migration['schema_option'] === null && ($migration['schema_option_status'] ?? '') === 'invalid', 'Malformed stored schema must be null/invalid in migration readiness.');
+        $assert(strpos($json, '58-malformed') === false && strpos($json, '<script>') === false, 'Malformed stored schema text must never be emitted.');
+        $assert(($migration['teacher_principal_role_backfill_expected_count'] ?? null) === 2 && array_key_exists('teacher_principal_role_backfill_missing_role_count', $migration) && $migration['teacher_principal_role_backfill_missing_role_count'] === null, 'Failed role lookup must make missing-role count unavailable.');
+        $assert(($migration['read_status']['role_backfill'] ?? '') === 'user_lookup_failed' && ($migration['read_status']['projection'] ?? '') === 'ok', 'Failed role lookup status must be explicit and distinct from zero drift.');
+        $cmdMap = array();
+        foreach (($financial['reconciliation_command_states'] ?? array()) as $row) $cmdMap[($row['operation'] ?? '') . '|' . ($row['result_state'] ?? '')] = $row['total'] ?? 0;
+        $assert(($cmdMap['reconcile_financial_evidence|deferred'] ?? 0) === 3 && !isset($cmdMap['reconcile_financial_evidence|other']), 'Canonical deferred command state must be preserved.');
+        $assert(($financial['read_status']['reconciliation_commands'] ?? '') === 'ok', 'Deferred command read must be ok.');
     } elseif ($mode === 'failed_reads') {
         $assert(array_key_exists('migration_lock_present', $migration) && $migration['migration_lock_present'] === null, 'Failed option probe must report null migration lock presence.');
         $assert(array_key_exists('teacher_principal_projection_mismatch_count', $migration) && $migration['teacher_principal_projection_mismatch_count'] === null && array_key_exists('teacher_principal_role_backfill_expected_count', $migration) && $migration['teacher_principal_role_backfill_expected_count'] === null && array_key_exists('teacher_principal_role_backfill_missing_role_count', $migration) && $migration['teacher_principal_role_backfill_missing_role_count'] === null, 'Failed migration reads must be null, not zero.');
@@ -853,7 +927,7 @@ namespace {
     }
 
     if ($mode === 'default') {
-        foreach (array('edges', 'options_absent', 'options_malformed', 'failed_reads', 'isolated_stub') as $childMode) {
+        foreach (array('edges', 'options_absent', 'options_malformed', 'hardening', 'failed_reads', 'isolated_stub') as $childMode) {
             $output = array();
             $exitCode = 0;
             exec('DZN_DIAG_UNIT_MODE=' . escapeshellarg($childMode) . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' 2>&1', $output, $exitCode);

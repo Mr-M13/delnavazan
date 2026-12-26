@@ -1032,7 +1032,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   verifies the schema/bootstrap is not repaired or executed, compares database table checksums before
   and after each run to prove no writes, verifies empty option rows are reported present, proves
   missing finance/migration/attendance tables produce null/`read_failed` states with no raw database
-  error text on stdout/stderr, and verifies configured and tampered attendance actors.
+  error text on stdout/stderr, and verifies configured and tampered attendance actors. It also proves
+  malformed schema text is rejected as null/invalid, a stored `deferred` reconciliation command stays
+  canonical, a failed WordPress role lookup is distinguished from zero drift, valid-shaped encrypted
+  integration settings and an active Meet reference with fallback salt options removed never invoke
+  the credential/reference decryption paths or write salts, and a missing plugin root still reports
+  hook observability unavailable.
   Running these suites inside the already-required
   `Post-intro runtime lifecycle` check makes it enforceable without changing the `Protect main`
   ruleset. No owner settings action is required, and no administrator bypass is used or needed.

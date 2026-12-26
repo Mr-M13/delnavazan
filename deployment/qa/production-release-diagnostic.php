@@ -59,7 +59,9 @@ if ($diagnosticPluginDir !== '') {
         if (!defined('DZN_PLATFORM_DIR')) define('DZN_PLATFORM_DIR', $diagnosticPluginDir . '/');
     }
 }
-$diagnosticIsolatedBootstrap = $diagnosticPluginDir !== '';
+// The production runner always invokes WP-CLI with --skip-plugins --skip-themes. Hook
+// registration is therefore never observable, independently of whether the plugin directory
+// could be located for selective class-definition loading.
 if ($diagnosticPluginDir !== '' && is_dir($diagnosticPluginDir . '/src')) {
     $diagnosticSrcBase = realpath($diagnosticPluginDir . '/src');
     if ($diagnosticSrcBase !== false) {
@@ -86,6 +88,24 @@ $safeAllowedLabel = static function ($value, array $allowlist, string $unknown =
     if ($value === '') return null;
     return in_array($value, $allowlist, true) ? $value : $unknown;
 };
+// Presence-only read of non-secret option presence. Never call IntegrationSettingsService::value(),
+// verified(), MetaWhatsAppConfiguration readiness or Google OAuth configured() here: those methods
+// decrypt stored secrets and can reach the WordPress salt helper, which may generate and persist
+// fallback salt options when salt constants/options are missing.
+$diagnosticIntegrationSettingsRaw = get_option('dzn_integration_settings_v1', null);
+$diagnosticIntegrationOptionPresent = is_array($diagnosticIntegrationSettingsRaw);
+$diagnosticIntegrationSettings = $diagnosticIntegrationOptionPresent ? $diagnosticIntegrationSettingsRaw : array();
+$diagnosticIntegrationFieldPresent = static function (string $provider, string $field) use ($diagnosticIntegrationSettings): bool {
+    $providerSettings = $diagnosticIntegrationSettings[$provider] ?? null;
+    return is_array($providerSettings) && trim((string) ($providerSettings[$field] ?? '')) !== '';
+};
+$diagnosticSmsIrTestRaw = get_option('dzn_integration_test_sms_ir', null);
+$diagnosticSmsIrTestSuccessRecorded = is_array($diagnosticSmsIrTestRaw)
+    && (string) ($diagnosticSmsIrTestRaw['state'] ?? '') === 'success';
+$diagnosticGoogleClientIdPresent = $diagnosticIntegrationFieldPresent('google', 'client_id')
+    || (defined('DZN_GOOGLE_OAUTH_CLIENT_ID') && trim((string) constant('DZN_GOOGLE_OAUTH_CLIENT_ID')) !== '');
+$diagnosticGoogleClientSecretPresent = $diagnosticIntegrationFieldPresent('google', 'client_secret')
+    || (defined('DZN_GOOGLE_OAUTH_CLIENT_SECRET') && trim((string) constant('DZN_GOOGLE_OAUTH_CLIENT_SECRET')) !== '');
 $count = static function (string $table, string $where = '1=1') use ($wpdb, $p): ?int {
     $wpdb->last_error = '';
     $value = $wpdb->get_var("SELECT COUNT(*) FROM {$p}{$table} WHERE {$where}");
@@ -201,9 +221,10 @@ $actorInfo = static function (int $actorId): array {
     );
 };
 $projectionWorkerClass = 'Delnavazan\\Platform\\Integrations\\ProviderProjectionWorkerContext';
-$googleOAuthClass = 'Delnavazan\\Platform\\Integrations\\GoogleOAuthController';
 $projectionWorkerReady = class_exists($projectionWorkerClass) && $projectionWorkerClass::principalId() > 0;
-$googleOAuthConfigured = class_exists($googleOAuthClass) && $googleOAuthClass::configured();
+// GoogleOAuthController::configured() decrypts the stored client secret through IntegrationSettingsService.
+$googleOAuthConfigured = null;
+$googleOAuthStatus = 'unavailable_isolated_bootstrap';
 $replacementActorId = (int) get_option('dzn_replacement_system_user_id', 0);
 $rescheduleActorId = (int) get_option('dzn_reschedule_system_user_id', 0);
 $calendarActorId = (int) get_option('dzn_reschedule_calendar_system_user_id', 0);
@@ -229,8 +250,12 @@ if ($meetCredential) {
     else $meetCredentialExpiration = 'valid';
 }
 $meetOrganizer = array(
-    'configured' => class_exists('Delnavazan\\Platform\\Integrations\\GoogleWorkspace\\GoogleWorkspaceOAuthService')
-        && \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceOAuthService::configured(),
+    'configured' => null,
+    'configured_status' => 'unavailable_isolated_bootstrap',
+    'configuration_presence' => array(
+        'application_identifier_present' => $diagnosticGoogleClientIdPresent,
+        'application_credential_present' => $diagnosticGoogleClientSecretPresent,
+    ),
     'connection_state' => $meetConnection === null ? null : (string) $meetConnection['connection_state'],
     'identity_state' => $meetConnection === null ? null : (string) $meetConnection['identity_state'],
     'credential_state' => $meetCredential === null ? null : (string) $meetCredential['state'],
@@ -423,8 +448,7 @@ $meetReferenceProbeRows = $wpdb->get_results($wpdb->prepare(
             CASE WHEN mc.lesson_id IS NOT NULL AND mc.lesson_id>0 THEN 'lesson'
                  WHEN mc.booking_confirmation_id IS NOT NULL AND mc.booking_confirmation_id>0 THEN 'booking'
                  ELSE 'other' END subject_kind,
-            r.id reference_id,r.state reference_state,r.active_slot reference_active_slot,
-            r.key_version,r.cipher_version,r.nonce,r.ciphertext
+            r.id reference_id,r.state reference_state,r.active_slot reference_active_slot
      FROM {$p}meet_classrooms mc
      LEFT JOIN {$p}meet_classroom_references r ON r.classroom_id=mc.id AND r.active_slot=1
      WHERE mc.active_slot=1 AND mc.classroom_state IN ('provisioning','ready','rescheduled','failed','blocked')
@@ -432,8 +456,6 @@ $meetReferenceProbeRows = $wpdb->get_results($wpdb->prepare(
      ORDER BY mc.id LIMIT 200",
     gmdate('Y-m-d H:i:s', time() - 3600)
 ), ARRAY_A) ?: array();
-$meetVaultClass = 'Delnavazan\\Platform\\Core\\Application\\ProviderReferenceVault';
-$meetVault = class_exists($meetVaultClass) ? new $meetVaultClass() : null;
 $meetProbeCounts = array();
 foreach ($meetReferenceProbeRows as $row) {
     $state = (string) ($row['recording_state'] ?? '');
@@ -441,28 +463,9 @@ foreach ($meetReferenceProbeRows as $row) {
     $profile = 'no_active_reference';
     if ((int) ($row['reference_id'] ?? 0) > 0 && (string) ($row['reference_state'] ?? '') === 'active'
         && (int) ($row['reference_active_slot'] ?? 0) === 1) {
-        if ($meetVault === null) {
-            $profile = 'vault_unavailable';
-        } else {
-            try {
-                $references = $meetVault->open('meet_classroom', (int) $row['classroom_id'], (array) $row);
-                $hasProvider = trim((string) ($references['provider_object_reference'] ?? '')) !== '';
-                $hasJoin = trim((string) ($references['join_uri_reference'] ?? '')) !== '';
-                $hasSpace = trim((string) ($references['space_name'] ?? '')) !== '';
-                $origin = (string) ($references['space_origin'] ?? '');
-                if (!$hasProvider && !$hasJoin) $profile = 'open_missing_both';
-                elseif (!$hasProvider) $profile = 'open_missing_provider_reference';
-                elseif (!$hasJoin) $profile = 'open_missing_join_reference';
-                elseif ($origin === 'app') $profile = 'open_ok_app_origin';
-                elseif ($origin === 'calendar') $profile = 'open_ok_calendar_origin';
-                else $profile = 'open_ok_unknown_origin';
-                if ($hasSpace && strpos($profile, 'open_ok_') === 0) $profile .= '_with_named_space';
-            } catch (\Throwable $error) {
-                $message = trim((string) $error->getMessage());
-                $code = preg_match('/^[a-z0-9_]{3,64}$/D', $message) === 1 ? $message : 'other';
-                $profile = 'open_error_' . $code;
-            }
-        }
+        // Decrypting the reference reaches ProviderReferenceVault::key() and the WordPress salt helper,
+        // which may persist fallback salts. Report presence without decrypting.
+        $profile = 'vault_open_unavailable_isolated_bootstrap';
     }
     $bucket = (string) ($row['classroom_state'] ?? '') . '|' . $state . '|' . (string) ($row['subject_kind'] ?? 'other') . '|' . $profile;
     if (!isset($meetProbeCounts[$bucket])) {
@@ -722,8 +725,8 @@ foreach ($notificationWorkerDefinitions as $key => $definition) {
     $notificationWorkerHealth[$key] = array(
         'hook' => $definition['hook'],
         'class_loaded' => class_exists($definition['class']),
-        'hook_registered' => $diagnosticIsolatedBootstrap ? null : (function_exists('has_action') && has_action($definition['hook']) !== false),
-        'hook_registration_status' => $diagnosticIsolatedBootstrap ? 'unavailable_isolated_bootstrap' : 'observed',
+        'hook_registered' => null,
+        'hook_registration_status' => 'unavailable_isolated_bootstrap',
         'scheduled' => false,
         'occurrences' => 0,
         'recurrence' => null,
@@ -784,37 +787,26 @@ foreach ($notificationWorkerDefinitions as $key => $definition) {
         || $internalCode !== '';
 }
 $notificationProviderReadiness = array(
-    'status' => 'unavailable',
+    'status' => 'partial_isolated_bootstrap',
+    'credential_read_status' => 'unavailable_isolated_bootstrap',
+    'notification_runtime_status' => 'unavailable_isolated_bootstrap',
     'whatsapp_send_ready' => null,
     'whatsapp_webhook_ready' => null,
     'sms_ir_verified' => null,
     'notification_runtime_configured' => null,
-    'notification_runtime_status' => 'unavailable',
+    'configuration_presence' => array(
+        'integration_settings_option_present' => $diagnosticIntegrationOptionPresent,
+        'sms_ir_credential_present' => $diagnosticIntegrationFieldPresent('sms_ir', 'api_key'),
+        'sms_ir_sender_present' => $diagnosticIntegrationFieldPresent('sms_ir', 'sender_id'),
+        'sms_ir_test_success_recorded' => $diagnosticSmsIrTestSuccessRecorded,
+        'whatsapp_phone_identifier_present' => $diagnosticIntegrationFieldPresent('whatsapp', 'phone_number_id'),
+        'whatsapp_credential_present' => $diagnosticIntegrationFieldPresent('whatsapp', 'access_token'),
+        'whatsapp_signing_credential_present' => $diagnosticIntegrationFieldPresent('whatsapp', 'app_secret'),
+        'whatsapp_webhook_verification_present' => $diagnosticIntegrationFieldPresent('whatsapp', 'verify_token'),
+        'google_application_identifier_present' => $diagnosticGoogleClientIdPresent,
+        'google_application_credential_present' => $diagnosticGoogleClientSecretPresent,
+    ),
 );
-try {
-    $notificationSettingsClass = 'Delnavazan\\Platform\\Core\\Application\\IntegrationSettingsService';
-    $notificationMetaClass = 'Delnavazan\\Platform\\Integrations\\Notifications\\MetaWhatsAppConfiguration';
-    $notificationRuntimeClass = 'Delnavazan\\Platform\\Integrations\\Notifications\\NotificationRuntimeFactory';
-    if (class_exists($notificationSettingsClass) && class_exists($notificationMetaClass) && class_exists($notificationRuntimeClass)) {
-        $notificationSettings = new $notificationSettingsClass();
-        $notificationMeta = new $notificationMetaClass($notificationSettings);
-        $notificationProviderReadiness['sms_ir_verified'] = (bool) $notificationSettings->verified('sms_ir');
-        $notificationProviderReadiness['whatsapp_send_ready'] = (bool) $notificationMeta->sendReady();
-        $notificationProviderReadiness['whatsapp_webhook_ready'] = (bool) $notificationMeta->webhookReady();
-        if ($diagnosticIsolatedBootstrap) {
-            // NotificationRuntimeFactory::configured() depends on plugin-bootstrap filters; those hooks
-            // are intentionally not loaded, so report it unavailable rather than a false negative.
-            $notificationProviderReadiness['notification_runtime_status'] = 'unavailable_isolated_bootstrap';
-            $notificationProviderReadiness['status'] = 'partial_isolated_bootstrap';
-        } else {
-            $notificationProviderReadiness['notification_runtime_configured'] = (bool) $notificationRuntimeClass::configured();
-            $notificationProviderReadiness['notification_runtime_status'] = 'observed';
-            $notificationProviderReadiness['status'] = 'read';
-        }
-    }
-} catch (\Throwable) {
-    $notificationProviderReadiness['status'] = 'unavailable';
-}
 $notificationOperational = array(
     'read_only' => true,
     'rule_engine' => array(
@@ -922,7 +914,7 @@ $financeExceptionReasons = class_exists($financeRuleClass) && defined($financeRu
     ? array_values((array) constant($financeRuleClass . '::EXCEPTION_REASON_CODES'))
     : array();
 $reconciliationOperations = array('reconcile_financial_evidence','apply_chargeback_reversal');
-$reconciliationResultStates = array('accepted','rejected','conflicted','reversed');
+$reconciliationResultStates = array('accepted','rejected','conflicted','reversed','deferred');
 $readGroupedRows = static function (string $sql) use ($wpdb): array {
     $wpdb->last_error = '';
     $rows = $wpdb->get_results($sql, ARRAY_A);
@@ -941,20 +933,34 @@ $optionRowExists = static function (string $name) use ($wpdb): ?bool {
 $wpdb->last_error = '';
 $roleBackfillUsers = $wpdb->get_col("SELECT DISTINCT l.wordpress_user_id FROM {$p}teacher_principal_links l INNER JOIN {$p}teacher_onboarding_states o ON o.teacher_id=l.teacher_id INNER JOIN {$p}teachers t ON t.id=l.teacher_id INNER JOIN {$p}teacher_availability_profiles p ON p.teacher_id=t.id AND p.status='active' AND p.timezone=t.timezone INNER JOIN {$p}teacher_availability_rules r ON r.profile_id=p.id AND r.teacher_id=t.id AND r.status='active' AND r.timezone=p.timezone AND r.state IN ('preferred','requestable') WHERE l.wordpress_user_id IS NOT NULL AND l.status='active' AND l.revoked_at IS NULL AND o.state='active' AND o.readiness_state='ready' AND t.status='active' AND t.archived_at IS NULL");
 $roleBackfillReadOk = $wpdb->last_error === '';
+$roleBackfillLookupOk = $roleBackfillReadOk;
 $roleBackfillMissing = 0;
 if ($roleBackfillReadOk) {
     foreach ((array) $roleBackfillUsers as $roleBackfillUserId) {
-        $roleBackfillUser = get_user_by('id', (int) $roleBackfillUserId);
-        if ($roleBackfillUser && !in_array('dzn_teacher', (array) ($roleBackfillUser->roles ?? array()), true)) $roleBackfillMissing++;
+        try {
+            $roleBackfillUser = get_user_by('id', (int) $roleBackfillUserId);
+        } catch (\Throwable) {
+            $roleBackfillUser = false;
+        }
+        if (!$roleBackfillUser) {
+            $roleBackfillLookupOk = false;
+            continue;
+        }
+        if (!in_array('dzn_teacher', (array) ($roleBackfillUser->roles ?? array()), true)) $roleBackfillMissing++;
     }
 }
 $wpdb->last_error = '';
 $teacherProjectionMismatch = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}teacher_principal_links l INNER JOIN {$p}teachers t ON t.id=l.teacher_id WHERE l.status='active' AND l.revoked_at IS NULL AND (t.wordpress_user_id IS NULL OR t.wordpress_user_id<>l.wordpress_user_id)");
 $teacherProjectionReadOk = $wpdb->last_error === '';
 $migrationLockPresent = $optionRowExists('dzn_platform_migration_lock');
+$storedSchemaOptionRaw = get_option('dzn_platform_schema_version', null);
+$schemaOptionValid = is_string($storedSchemaOptionRaw) && preg_match('/^[0-9]{1,6}$/D', trim($storedSchemaOptionRaw)) === 1;
+$schemaOptionValue = $schemaOptionValid ? trim($storedSchemaOptionRaw) : null;
+$schemaOptionStatus = $storedSchemaOptionRaw === null ? 'missing' : ($schemaOptionValid ? 'valid' : 'invalid');
 $migrationReadiness = array(
     'read_only' => true,
-    'schema_option' => (string) get_option('dzn_platform_schema_version'),
+    'schema_option' => $schemaOptionValue,
+    'schema_option_status' => $schemaOptionStatus,
     'completed_marker_count' => count($completedMigrations),
     'completed_093_teacher_principal_role_backfill' => in_array('093_teacher_principal_role_backfill', $completedMigrations, true),
     'completed_099_booking_waiting_list' => in_array('099_booking_waiting_list', $completedMigrations, true),
@@ -964,9 +970,9 @@ $migrationReadiness = array(
     'migration_lock_present' => $migrationLockPresent,
     'teacher_principal_projection_mismatch_count' => $teacherProjectionReadOk ? $teacherProjectionMismatch : null,
     'teacher_principal_role_backfill_expected_count' => $roleBackfillReadOk ? count((array) $roleBackfillUsers) : null,
-    'teacher_principal_role_backfill_missing_role_count' => $roleBackfillReadOk ? $roleBackfillMissing : null,
+    'teacher_principal_role_backfill_missing_role_count' => ($roleBackfillReadOk && $roleBackfillLookupOk) ? $roleBackfillMissing : null,
     'read_status' => array(
-        'role_backfill' => $roleBackfillReadOk ? 'ok' : 'read_failed',
+        'role_backfill' => !$roleBackfillReadOk ? 'read_failed' : (!$roleBackfillLookupOk ? 'user_lookup_failed' : 'ok'),
         'projection' => $teacherProjectionReadOk ? 'ok' : 'read_failed',
         'migration_lock_option' => $migrationLockPresent === null ? 'read_failed' : 'ok',
     ),
@@ -1077,7 +1083,8 @@ $attendanceActorOperational = array(
 );
 
 $out = array(
-    'schema' => (string) get_option('dzn_platform_schema_version'),
+    'schema' => $schemaOptionValue,
+    'schema_status' => $schemaOptionStatus,
     'build' => defined('DZN_PLATFORM_BUILD_ID') ? (string) DZN_PLATFORM_BUILD_ID : null,
     'platform_version' => defined('DZN_PLATFORM_VERSION') ? (string) DZN_PLATFORM_VERSION : null,
     'wordpress_version' => (string) get_bloginfo('version'),
@@ -1096,8 +1103,8 @@ $out = array(
         'plugin_root_found' => $diagnosticPluginDir !== '',
         'plugin_bootstrap_file_read' => $diagnosticPluginBootstrapRead,
         'plugin_bootstrap_executed' => false,
-        'runtime_hooks_observed' => !$diagnosticIsolatedBootstrap,
-        'runtime_hooks_status' => $diagnosticIsolatedBootstrap ? 'unavailable_isolated_bootstrap' : 'observed_stub_or_full_bootstrap',
+        'runtime_hooks_observed' => false,
+        'runtime_hooks_status' => 'unavailable_isolated_bootstrap',
     ),
     'migration_readiness' => $migrationReadiness,
     'financial_operational' => $financialOperational,
@@ -1107,6 +1114,7 @@ $out = array(
     'calendar_actor' => $actorInfo($calendarActorId),
     'projection_worker_ready' => $projectionWorkerReady,
     'google_oauth_configured' => $googleOAuthConfigured,
+    'google_oauth_status' => $googleOAuthStatus,
     'replacement_workflow' => array(
         'proposals' => $group('lesson_reschedule_proposals', 'state'),
         'replacement_lessons' => $count('lessons', "record_model='canonical_term_lesson_v1' AND lesson_type='replacement' AND archived_at IS NULL"),
@@ -1169,8 +1177,8 @@ $out = array(
         'worker' => array(
             'class_loaded' => class_exists($meetWorkerClass),
             'hook' => $meetHook,
-            'hook_registered' => $diagnosticIsolatedBootstrap ? null : (class_exists($meetWorkerClass) && has_action($meetHook) !== false),
-            'hook_registration_status' => $diagnosticIsolatedBootstrap ? 'unavailable_isolated_bootstrap' : 'observed',
+            'hook_registered' => null,
+            'hook_registration_status' => 'unavailable_isolated_bootstrap',
             'scheduled' => $meetOccurrences > 0,
             'occurrences' => $meetOccurrences,
             'recurrence' => $meetRecurrences === array() ? null : implode(',', array_keys($meetRecurrences)),

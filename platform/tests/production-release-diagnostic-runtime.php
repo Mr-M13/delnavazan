@@ -21,6 +21,22 @@ function dzn_release_diagnostic_runtime_assert(bool $ok, string $message): void 
     if (!$ok) throw new RuntimeException('Release diagnostic runtime failed: ' . $message);
 }
 
+$snapshot = static function () use ($wpdb): array {
+    $tables = $wpdb->get_col('SHOW TABLES');
+    sort($tables);
+    $result = array();
+    foreach ((array) $tables as $table) {
+        $quoted = str_replace('`', '``', (string) $table);
+        $row = $wpdb->get_row("CHECKSUM TABLE `{$quoted}`", ARRAY_A);
+        $result[(string) $table] = is_array($row) ? ($row['Checksum'] ?? null) : null;
+    }
+    return $result;
+};
+$saltOptions = array(
+    'auth_key','auth_salt','secure_auth_key','secure_auth_salt',
+    'logged_in_key','logged_in_salt','nonce_key','nonce_salt','secret_key','secret_salt',
+);
+
 if ($mode === 'setup') {
     // Stale schema plus a partial completed-migration marker: if delnavazan-platform.php were
     // loaded, plugins_loaded would call Migrator::maybe_upgrade() and mutate the schema/options.
@@ -71,16 +87,164 @@ if ($mode === 'setup') {
     }
     dzn_release_diagnostic_runtime_assert(count($broken) === count($renames), 'all expected tables must be hidden');
     echo json_encode(array('broken_tables' => $broken)), "\n";
+} elseif ($mode === 'hardening_fixture') {
+    $now = gmdate('Y-m-d H:i:s');
+    $uid = static function (string $prefix): string {
+        return substr($prefix . bin2hex(random_bytes(16)), 0, 26);
+    };
+    $cipher = static function (string $character): string {
+        return 'v1:' . base64_encode(str_repeat($character, 64));
+    };
+    update_option('dzn_platform_schema_version', '66-malformed<script>alert(1)</script>', false);
+    update_option('dzn_integration_settings_v1', array(
+        'google' => array(
+            'client_id' => 'runtime-google-client-identifier',
+            'client_secret' => $cipher('g'),
+        ),
+        'sms_ir' => array(
+            'api_key' => $cipher('s'),
+            'sender_id' => 'runtime-sms-sender',
+            'endpoint' => 'https://sms.example.invalid',
+        ),
+        'whatsapp' => array(
+            'phone_number_id' => 'runtime-whatsapp-phone',
+            'access_token' => $cipher('w'),
+            'app_secret' => $cipher('a'),
+            'verify_token' => $cipher('v'),
+            'graph_api_version' => 'v23.0',
+        ),
+    ), false);
+    update_option('dzn_integration_test_sms_ir', array('state' => 'success'), false);
+    dzn_release_diagnostic_runtime_assert(is_array(get_option('dzn_integration_settings_v1', null)), 'integration settings fixture missing');
+
+    $commandInserted = $wpdb->insert($p . 'commercial_commands', array(
+        'uid' => $uid('RDC'),
+        'command_domain' => 'commercial_v1',
+        'operation' => 'reconcile_financial_evidence',
+        'command_key_digest' => hash('sha256', 'release-diagnostic-deferred-key'),
+        'command_payload_digest' => hash('sha256', 'release-diagnostic-deferred-payload'),
+        'result_state' => 'deferred',
+        'result_id' => null,
+        'created_at' => $now,
+        'created_by' => 1,
+    ));
+    dzn_release_diagnostic_runtime_assert($commandInserted !== false, 'deferred command fixture failed');
+
+    $missingUserId = 999999;
+    $teacherInserted = $wpdb->insert($p . 'teachers', array(
+        'uid' => $uid('RDT'),
+        'status' => 'active',
+        'display_name' => 'Synthetic Release Diagnostic Teacher',
+        'timezone' => 'UTC',
+        'wordpress_user_id' => $missingUserId,
+        'created_at' => $now,
+        'updated_at' => $now,
+        'created_by' => 1,
+        'updated_by' => 1,
+    ));
+    dzn_release_diagnostic_runtime_assert($teacherInserted !== false, 'teacher fixture failed');
+    $teacherId = (int) $wpdb->insert_id;
+    $onboardingInserted = $wpdb->insert($p . 'teacher_onboarding_states', array(
+        'teacher_id' => $teacherId,
+        'state' => 'active',
+        'readiness_state' => 'ready',
+        'profile_state' => 'complete',
+        'availability_state' => 'complete',
+        'agreement_state' => 'not_required',
+        'version' => 1,
+        'created_at' => $now,
+        'updated_at' => $now,
+    ));
+    dzn_release_diagnostic_runtime_assert($onboardingInserted !== false, 'onboarding fixture failed');
+    $linkInserted = $wpdb->insert($p . 'teacher_principal_links', array(
+        'teacher_id' => $teacherId,
+        'wordpress_user_id' => $missingUserId,
+        'status' => 'active',
+        'linked_at' => $now,
+        'linked_by' => 1,
+    ));
+    dzn_release_diagnostic_runtime_assert($linkInserted !== false, 'principal link fixture failed');
+    $profileInserted = $wpdb->insert($p . 'teacher_availability_profiles', array(
+        'teacher_id' => $teacherId,
+        'timezone' => 'UTC',
+        'status' => 'active',
+        'version' => 1,
+        'created_at' => $now,
+        'updated_at' => $now,
+    ));
+    dzn_release_diagnostic_runtime_assert($profileInserted !== false, 'availability profile fixture failed');
+    $profileId = (int) $wpdb->insert_id;
+    $ruleInserted = $wpdb->insert($p . 'teacher_availability_rules', array(
+        'profile_id' => $profileId,
+        'teacher_id' => $teacherId,
+        'weekday' => 1,
+        'local_start_time' => '00:00:00',
+        'local_end_time' => '23:59:59',
+        'state' => 'requestable',
+        'timezone' => 'UTC',
+        'status' => 'active',
+        'version' => 1,
+        'created_at' => $now,
+        'updated_at' => $now,
+    ));
+    dzn_release_diagnostic_runtime_assert($ruleInserted !== false, 'availability rule fixture failed');
+
+    $startsAt = gmdate('Y-m-d H:i:s', time() + 3600);
+    $endsAt = gmdate('Y-m-d H:i:s', time() + 5400);
+    $classroomInserted = $wpdb->insert($p . 'meet_classrooms', array(
+        'uid' => $uid('RDM'),
+        'classroom_kind' => 'standard_lesson',
+        'teacher_id' => $teacherId,
+        'student_id' => 0,
+        'teacher_email_digest' => hash('sha256', 'runtime-teacher-email'),
+        'organizer_email' => 'organizer@example.invalid',
+        'calendar_id' => 'runtime-synthetic-calendar',
+        'classroom_state' => 'ready',
+        'active_slot' => 1,
+        'recording_state' => 'disabled',
+        'cohost_state' => 'verified',
+        'starts_at_utc' => $startsAt,
+        'ends_at_utc' => $endsAt,
+        'schedule_timezone' => 'UTC',
+        'version' => 1,
+        'created_at' => $now,
+        'created_by' => 1,
+        'updated_at' => $now,
+        'updated_by' => 1,
+    ));
+    dzn_release_diagnostic_runtime_assert($classroomInserted !== false, 'meet classroom fixture failed');
+    $classroomId = (int) $wpdb->insert_id;
+    $referenceInserted = $wpdb->insert($p . 'meet_classroom_references', array(
+        'uid' => $uid('RDR'),
+        'classroom_id' => $classroomId,
+        'state' => 'active',
+        'key_version' => 'dzn_provider_reference_v1',
+        'cipher_version' => 'sodium_secretbox_v1',
+        'nonce' => base64_encode(str_repeat('n', 24)),
+        'ciphertext' => base64_encode(str_repeat('c', 64)),
+        'active_slot' => 1,
+        'created_at' => $now,
+        'created_by' => 1,
+    ));
+    dzn_release_diagnostic_runtime_assert($referenceInserted !== false, 'meet reference fixture failed');
+    echo json_encode(array(
+        'hardening_fixture' => true,
+        'teacher_id' => $teacherId,
+        'classroom_id' => $classroomId,
+    )), "\n";
+} elseif ($mode === 'snapshot_after_salt_delete') {
+    $placeholders = implode(',', array_fill(0, count($saltOptions), '%s'));
+    $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name IN ({$placeholders})", ...$saltOptions));
+    echo json_encode($snapshot(), JSON_UNESCAPED_SLASHES), "\n";
 } elseif ($mode === 'snapshot') {
-    $tables = $wpdb->get_col('SHOW TABLES');
-    sort($tables);
-    $snapshot = array();
-    foreach ((array) $tables as $table) {
-        $quoted = str_replace('`', '``', (string) $table);
-        $row = $wpdb->get_row("CHECKSUM TABLE `{$quoted}`", ARRAY_A);
-        $snapshot[(string) $table] = is_array($row) ? ($row['Checksum'] ?? null) : null;
-    }
-    echo json_encode($snapshot, JSON_UNESCAPED_SLASHES), "\n";
+    echo json_encode($snapshot(), JSON_UNESCAPED_SLASHES), "\n";
+} elseif ($mode === 'hide_plugin_root') {
+    $pluginRoot = rtrim((string) WP_PLUGIN_DIR, '/\\') . '/delnavazan-platform';
+    $hiddenRoot = $pluginRoot . '-hidden';
+    dzn_release_diagnostic_runtime_assert(is_link($pluginRoot) || file_exists($pluginRoot), 'plugin root link missing');
+    dzn_release_diagnostic_runtime_assert(!file_exists($hiddenRoot) && !is_link($hiddenRoot), 'hidden plugin root already present');
+    dzn_release_diagnostic_runtime_assert(rename($pluginRoot, $hiddenRoot), 'could not hide plugin root');
+    echo json_encode(array('plugin_root_hidden' => true)), "\n";
 } else {
     fwrite(STDERR, "Unknown release diagnostic runtime mode.\n");
     exit(1);

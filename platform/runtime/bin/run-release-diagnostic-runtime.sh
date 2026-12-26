@@ -56,14 +56,8 @@ if not isinstance(data, dict):
 PY
 }
 
-run_scenario() {
-  local label="$1"
-  local before="$state_dir/$label.before.json"
-  local after="$state_dir/$label.after.json"
-  warmup
-  helper_run snapshot "$before"
-  run_diagnostic "$label"
-  helper_run snapshot "$after"
+assert_snapshot_equal() {
+  local before="$1" after="$2" label="$3"
   python3 - "$before" "$after" "$label" <<'PY'
 import json, sys
 before = json.load(open(sys.argv[1], encoding='utf-8'))
@@ -74,17 +68,47 @@ if before != after:
 PY
 }
 
+run_scenario() {
+  local label="$1"
+  local before="$state_dir/$label.before.json"
+  local after="$state_dir/$label.after.json"
+  warmup
+  helper_run snapshot "$before"
+  run_diagnostic "$label"
+  helper_run snapshot "$after"
+  assert_snapshot_equal "$before" "$after" "$label"
+}
+
 helper_run setup "$state_dir/setup.json"
 run_scenario stale_unconfigured
 helper_run provision_actors "$state_dir/provision-actors.json"
 run_scenario actors_configured
 helper_run tamper_settlement_actor "$state_dir/tamper-settlement-actor.json"
 run_scenario actors_invalid
+
+# Hardening fixture: malformed schema, deferred command, failed WordPress role lookup,
+# valid-shaped encrypted settings and active Meet reference with fallback salts removed
+# immediately before the diagnostic snapshot.
+warmup
+helper_run hardening_fixture "$state_dir/hardening-fixture.json"
+helper_run snapshot_after_salt_delete "$state_dir/hardening.before.json"
+run_diagnostic hardening
+helper_run snapshot "$state_dir/hardening.after.json"
+assert_snapshot_equal "$state_dir/hardening.before.json" "$state_dir/hardening.after.json" hardening
+
 helper_run break_reads "$state_dir/break-reads.json"
 run_scenario failed_reads
 
+# Missing plugin root must still report hook observability unavailable.
+warmup
+helper_run hide_plugin_root "$state_dir/hide-plugin-root.json"
+helper_run snapshot "$state_dir/missing_plugin_root.before.json"
+run_diagnostic missing_plugin_root
+helper_run snapshot "$state_dir/missing_plugin_root.after.json"
+assert_snapshot_equal "$state_dir/missing_plugin_root.before.json" "$state_dir/missing_plugin_root.after.json" missing_plugin_root
+
 python3 - "$state_dir" <<'PY'
-import json, os, sys
+import base64, json, os, sys
 base = sys.argv[1]
 
 def load(label):
@@ -95,8 +119,13 @@ def check(ok, message):
     if not ok:
         raise SystemExit('Release diagnostic runtime assertion failed: ' + message)
 
-def isolated_checks(data, label):
-    check(data.get('schema') == '58', label + ': schema option must remain stale 58')
+def isolated_checks(data, label, expected_schema='58'):
+    if expected_schema is None:
+        check('schema' in data and data.get('schema') is None, label + ': malformed schema must be null')
+        check(data.get('schema_status') == 'invalid', label + ': malformed schema status must be invalid')
+    else:
+        check(data.get('schema') == expected_schema, label + ': schema option must remain stale 58')
+        check(data.get('schema_status') == 'valid', label + ': schema option status must be valid')
     bootstrap = data.get('isolated_bootstrap') or {}
     check(bootstrap.get('read_only') is True, label + ': isolated bootstrap must be read-only')
     check(bootstrap.get('plugin_root_found') is True, label + ': plugin root must be found')
@@ -151,8 +180,56 @@ actors = (invalid.get('meet_operational') or {}).get('attendance_actors') or {}
 check(actors.get('provider_evidence_configured') is True, 'actors_invalid: provider actor stays configured')
 check(actors.get('settlement_configured') is False, 'actors_invalid: tampered settlement actor must fail closed')
 
+hardening = load('hardening')
+isolated_checks(hardening, 'hardening', expected_schema=None)
+hardening_raw = open(os.path.join(base, 'hardening.json'), encoding='utf-8').read()
+for forbidden_text in (
+    '66-malformed', '<script>', 'v1:', 'runtime-google-client-identifier', 'runtime-sms-sender',
+    'runtime-whatsapp-phone', 'runtime-teacher-email', 'organizer@example.invalid',
+    'runtime-synthetic-calendar', base64.b64encode(b'n' * 24).decode(), base64.b64encode(b'c' * 64).decode(),
+):
+    check(forbidden_text not in hardening_raw, 'hardening: raw secret/malformed/schema text leaked: ' + forbidden_text[:24])
+migration = hardening.get('migration_readiness') or {}
+check(migration.get('schema_option') is None and migration.get('schema_option_status') == 'invalid', 'hardening: migration schema invalid')
+check(migration.get('teacher_principal_role_backfill_expected_count') == 1, 'hardening: role expected count')
+check(migration.get('teacher_principal_role_backfill_missing_role_count') is None, 'hardening: role missing count must be null')
+check(migration.get('read_status', {}).get('role_backfill') == 'user_lookup_failed', 'hardening: role lookup status')
+check(migration.get('read_status', {}).get('projection') == 'ok', 'hardening: projection read status')
+check(migration.get('migration_lock_present') is True, 'hardening: empty lock row remains present')
+financial = hardening.get('financial_operational') or {}
+command_map = {}
+for row in financial.get('reconciliation_command_states') or []:
+    command_map[(row.get('operation') or '') + '|' + (row.get('result_state') or '')] = row.get('total')
+check(command_map.get('reconcile_financial_evidence|deferred') == 1, 'hardening: deferred command must stay canonical')
+check('reconcile_financial_evidence|other' not in command_map, 'hardening: deferred command must not be other')
+check(financial.get('read_status', {}).get('reconciliation_commands') == 'ok', 'hardening: command read status')
+notification = hardening.get('notification_operational') or {}
+readiness = notification.get('provider_readiness') or {}
+check(readiness.get('status') == 'partial_isolated_bootstrap', 'hardening: readiness status')
+check(readiness.get('credential_read_status') == 'unavailable_isolated_bootstrap', 'hardening: credential read status')
+for field in ('whatsapp_send_ready', 'whatsapp_webhook_ready', 'sms_ir_verified', 'notification_runtime_configured'):
+    check(field in readiness and readiness.get(field) is None, 'hardening: decrypt-dependent readiness must be null: ' + field)
+presence = readiness.get('configuration_presence') or {}
+for field in (
+    'integration_settings_option_present', 'sms_ir_credential_present', 'sms_ir_sender_present',
+    'sms_ir_test_success_recorded', 'whatsapp_phone_identifier_present', 'whatsapp_credential_present',
+    'whatsapp_signing_credential_present', 'whatsapp_webhook_verification_present',
+    'google_application_identifier_present', 'google_application_credential_present',
+):
+    check(presence.get(field) is True, 'hardening: presence-only read false: ' + field)
+meet = hardening.get('meet_operational') or {}
+organizer = meet.get('organizer_oauth') or {}
+check(organizer.get('configured') is None and organizer.get('configured_status') == 'unavailable_isolated_bootstrap', 'hardening: organizer configured unavailable')
+check((organizer.get('configuration_presence') or {}).get('application_identifier_present') is True, 'hardening: organizer identifier presence')
+check((organizer.get('configuration_presence') or {}).get('application_credential_present') is True, 'hardening: organizer credential presence')
+check(hardening.get('google_oauth_configured') is None and hardening.get('google_oauth_status') == 'unavailable_isolated_bootstrap', 'hardening: google oauth unavailable')
+reference_probe = (meet.get('recording_configuration') or {}).get('upcoming_reference_probe') or []
+reference_total = sum(int(row.get('total') or 0) for row in reference_probe if row.get('reference_profile') == 'vault_open_unavailable_isolated_bootstrap')
+check(reference_total == 1, 'hardening: active reference must be reported unavailable without decryption')
+check(all(row.get('reference_profile') != 'open_ok_app_origin_with_named_space' for row in reference_probe), 'hardening: reference was opened')
+
 failed = load('failed_reads')
-isolated_checks(failed, 'failed_reads')
+isolated_checks(failed, 'failed_reads', expected_schema=None)
 migration = failed.get('migration_readiness') or {}
 check(migration.get('teacher_principal_projection_mismatch_count') is None, 'failed_reads: projection count null')
 check(migration.get('teacher_principal_role_backfill_expected_count') is None, 'failed_reads: role expected count null')
@@ -176,6 +253,16 @@ actors = (failed.get('meet_operational') or {}).get('attendance_actors') or {}
 check(actors.get('pending_settlements_count') is None, 'failed_reads: pending settlements count null')
 check(actors.get('pending_settlements_read') == 'read_failed', 'failed_reads: pending settlements read_failed')
 check(failed.get('attendance_cases') is None, 'failed_reads: grouped attendance_cases null')
+missing_root = load('missing_plugin_root')
+isolated_checks(missing_root, 'missing_plugin_root', expected_schema=None)
+bootstrap = missing_root.get('isolated_bootstrap') or {}
+check(bootstrap.get('plugin_root_found') is False and bootstrap.get('plugin_bootstrap_file_read') is False, 'missing_plugin_root: plugin root must be absent')
+check(bootstrap.get('plugin_bootstrap_executed') is False, 'missing_plugin_root: bootstrap not executed')
+meet = missing_root.get('meet_operational') or {}
+check((meet.get('worker') or {}).get('hook_registered') is None, 'missing_plugin_root: meet hook still null')
+actors = meet.get('attendance_actors') or {}
+check(actors.get('provider_evidence_configured') is None and actors.get('settlement_configured') is None, 'missing_plugin_root: unavailable actor classes null')
+check(actors.get('actor_probe_status') == 'unavailable_plugin_class_unavailable', 'missing_plugin_root: actor probe unavailable')
 print('Release diagnostic runtime assertions: PASS')
 PY
 

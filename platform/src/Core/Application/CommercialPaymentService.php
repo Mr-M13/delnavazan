@@ -1063,7 +1063,6 @@ final class CommercialPaymentService {
         $actor=CommercialSupport::actor();
         $now=CommercialSupport::now();
         if($evidenceId<1||$obligationId<1||trim($key)==='')throw new \InvalidArgumentException('financial_reconciliation_required');
-        $digest=CommercialSupport::keyString($key);
         $payload=CommercialIdempotency::payload(array('domain'=>CommercialRule::DOMAIN,'operation'=>'reconcile_financial_evidence','evidence_id'=>$evidenceId,'obligation_id'=>$obligationId));
         // Read-only pre-check finds the Student account root before the transaction lock order begins.
         $preEvidence=$this->payments->evidence($evidenceId);
@@ -1071,6 +1070,10 @@ final class CommercialPaymentService {
         $preObligation=$this->repository->obligation($obligationId);
         $preOffer=$preObligation?$this->repository->offer((int)$preObligation->offer_id):null;
         if(!$preObligation||!$preOffer)throw new \InvalidArgumentException('commercial_obligation_required');
+        // A no-settlement reconciliation records a historical deferred outcome; once settlement
+        // exists the same logical attempt uses a distinct deterministic key so it re-evaluates
+        // instead of replaying the earlier deferred result.
+        $digest=CommercialSupport::keyString($key.($this->payments->settlementForObligation($obligationId)!==null?':settled':''));
         $studentId=(int)$preOffer->beneficiary_student_id;
         $this->repository->begin();
         try{

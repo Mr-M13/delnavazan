@@ -96,8 +96,8 @@ namespace {
     $assert($GLOBALS['wpdb']->queries >= 4, 'Discovery and assessment must remain read-only.');
 
     $healthCallsBefore = \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceOAuthService::$healthCalls;
-    $isolatedService = new BookingRecoveryAuditService(false);
-    $isolatedRows = $isolatedService->inconsistent(50);
+    $isolatedService = new BookingRecoveryAuditService();
+    $isolatedRows = $isolatedService->inconsistentWithoutOrganizerHealth(50);
     $assert(count($isolatedRows) === 5, 'Organizer-disabled discovery must still return every inconsistent booking.');
     $assert($isolatedRows[0]['organizer_state'] === 'unavailable' && $isolatedRows[0]['organizer_scope_match'] === false, 'Organizer-disabled discovery must report organizer readiness unavailable.');
     $assert(\Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceOAuthService::$healthCalls === $healthCallsBefore, 'Organizer-disabled discovery must not call OAuth health.');

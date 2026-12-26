@@ -304,6 +304,76 @@ if ($mode === 'setup') {
     echo json_encode($snapshot(), JSON_UNESCAPED_SLASHES), "\n";
 } elseif ($mode === 'snapshot') {
     echo json_encode($snapshot(), JSON_UNESCAPED_SLASHES), "\n";
+} elseif ($mode === 'prepare_prior_plugin') {
+    $source = dirname(__DIR__);
+    $destination = rtrim((string) ABSPATH, '/') . '/prior-plugin';
+    dzn_release_diagnostic_runtime_assert(is_dir($source) && is_readable($source . '/delnavazan-platform.php'), 'candidate plugin source missing');
+    dzn_release_diagnostic_runtime_assert(!file_exists($destination), 'prior plugin destination already exists');
+    $copy = static function (string $from, string $to) use (&$copy): void {
+        if (is_dir($from)) {
+            if (!mkdir($to, 0755, true) && !is_dir($to)) throw new RuntimeException('could not create prior plugin directory: ' . $to);
+            foreach (scandir($from) ?: array() as $entry) {
+                if ($entry === '.' || $entry === '..') continue;
+                $copy($from . '/' . $entry, $to . '/' . $entry);
+            }
+            return;
+        }
+        if (!copy($from, $to)) throw new RuntimeException('could not copy prior plugin file: ' . $from);
+    };
+    $copy($source, $destination);
+    $serviceFile = $destination . '/src/Core/Application/BookingRecoveryAuditService.php';
+    $serviceSource = file_get_contents($serviceFile);
+    dzn_release_diagnostic_runtime_assert(is_string($serviceSource) && str_contains($serviceSource, 'inconsistentWithoutOrganizerHealth'), 'candidate booking recovery method missing in prior plugin copy');
+    file_put_contents($serviceFile, str_replace('inconsistentWithoutOrganizerHealth', 'legacyInconsistentWithOrganizerHealth', $serviceSource));
+    echo json_encode(array('prior_plugin_prepared' => true)), "\n";
+} elseif ($mode === 'use_prior_plugin') {
+    $pluginLink = rtrim((string) WP_PLUGIN_DIR, '/\\') . '/delnavazan-platform';
+    $candidateLink = $pluginLink . '-candidate-link';
+    $priorPlugin = rtrim((string) ABSPATH, '/') . '/prior-plugin';
+    dzn_release_diagnostic_runtime_assert(is_link($pluginLink) || file_exists($pluginLink), 'candidate plugin link missing');
+    dzn_release_diagnostic_runtime_assert(!file_exists($candidateLink) && !is_link($candidateLink), 'candidate plugin backup link already exists');
+    dzn_release_diagnostic_runtime_assert(is_readable($priorPlugin . '/delnavazan-platform.php'), 'prior plugin bootstrap missing');
+    dzn_release_diagnostic_runtime_assert(rename($pluginLink, $candidateLink), 'could not park candidate plugin link');
+    dzn_release_diagnostic_runtime_assert(symlink($priorPlugin, $pluginLink), 'could not link prior plugin');
+    echo json_encode(array('prior_plugin_active' => true)), "\n";
+} elseif ($mode === 'restore_candidate_plugin') {
+    $pluginLink = rtrim((string) WP_PLUGIN_DIR, '/\\') . '/delnavazan-platform';
+    $candidateLink = $pluginLink . '-candidate-link';
+    dzn_release_diagnostic_runtime_assert(is_link($pluginLink), 'prior plugin link missing');
+    dzn_release_diagnostic_runtime_assert(is_link($candidateLink) || file_exists($candidateLink), 'candidate backup link missing');
+    dzn_release_diagnostic_runtime_assert(unlink($pluginLink), 'could not remove prior plugin link');
+    dzn_release_diagnostic_runtime_assert(rename($candidateLink, $pluginLink), 'could not restore candidate plugin link');
+    echo json_encode(array('candidate_plugin_restored' => true)), "\n";
+} elseif ($mode === 'malformed_cron_fixture') {
+    update_option('cron', array(
+        'version' => 2,
+        0 => array(
+            'dzn_google_meet_classroom_worker' => array(
+                'bad-epoch' => array('schedule' => 'dzn_five_minutes', 'args' => array()),
+            ),
+        ),
+        'not-a-timestamp' => array(
+            'dzn_google_meet_classroom_worker' => array(
+                'bad-text' => array('schedule' => 'release_diagnostic_unknown_recurrence_marker', 'args' => array()),
+            ),
+        ),
+        -5 => array(
+            'dzn_google_meet_classroom_worker' => array(
+                'bad-negative' => array('schedule' => 'dzn_two_minutes', 'args' => array()),
+            ),
+        ),
+        time() + 300 => array(
+            'dzn_notification_dispatch' => array(
+                'bad-valid' => array('schedule' => 'dzn_two_minutes', 'args' => array()),
+            ),
+        ),
+        time() + 301 => array(
+            'dzn_google_meet_classroom_worker' => array(
+                'bad-unknown' => array('schedule' => 'release_diagnostic_unknown_recurrence_marker', 'args' => array()),
+            ),
+        ),
+    ), false);
+    echo json_encode(array('malformed_cron_fixture' => true)), "\n";
 } elseif ($mode === 'hide_plugin_root') {
     $pluginRoot = rtrim((string) WP_PLUGIN_DIR, '/\\') . '/delnavazan-platform';
     $hiddenRoot = $pluginRoot . '-hidden';

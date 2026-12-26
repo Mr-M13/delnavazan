@@ -139,6 +139,8 @@ $meetNextRun = null;
 // Read the stored cron option directly rather than through WordPress's cron reader: that
 // function upgrades a versionless legacy value and persists the converted option.
 $cronReadStatus = 'absent';
+$cronSupported = false;
+$cronSanitizedRecurrence = false;
 $cron = array();
 $cronOptionRaw = get_option('cron', null);
 if (is_array($cronOptionRaw)) {
@@ -154,23 +156,75 @@ if (is_array($cronOptionRaw)) {
 } elseif ($cronOptionRaw !== null && $cronOptionRaw !== false) {
     $cronReadStatus = 'malformed';
 }
-$cronSupported = $cronReadStatus === 'ok' || $cronReadStatus === 'absent';
-$hooks = array();
-foreach ((array) $cron as $timestamp => $events) {
-    foreach ((array) $events as $hook => $unused) {
-        if ((string) $hook === $meetHook) {
-            $meetOccurrences += is_array($unused) ? count($unused) : 1;
-            if ($meetNextRun === null || (int) $timestamp < (int) $meetNextRun) $meetNextRun = (int) $timestamp;
-            foreach ((array) $unused as $event) {
-                $schedule = is_array($event) ? (string) ($event['schedule'] ?? '') : '';
-                if ($schedule !== '') $meetRecurrences[$schedule] = true;
+$cronKnownRecurrences = array(
+    'hourly','twicedaily','daily','weekly','five_minutes','dzn_five_minutes','dzn_two_minutes',
+);
+$cronParsedEntries = array();
+if ($cronReadStatus === 'ok') {
+    $cronMalformedEntries = false;
+    foreach ($cron as $timestamp => $events) {
+        if (!is_int($timestamp) || $timestamp <= 0 || !is_array($events) || $events === array()) {
+            $cronMalformedEntries = true;
+            continue;
+        }
+        foreach ($events as $hook => $eventList) {
+            if (!is_string($hook) || $hook === '' || strlen($hook) > 191
+                || preg_match('/^[A-Za-z0-9_.:-]{1,191}$/D', $hook) !== 1
+                || !is_array($eventList) || $eventList === array()) {
+                $cronMalformedEntries = true;
+                continue;
+            }
+            foreach ($eventList as $event) {
+                if (!is_array($event)
+                    || !array_key_exists('schedule', $event)
+                    || !array_key_exists('args', $event)
+                    || !is_array($event['args'])) {
+                    $cronMalformedEntries = true;
+                    continue;
+                }
+                $schedule = $event['schedule'];
+                if ($schedule === false) {
+                    $safeSchedule = null;
+                } elseif (is_string($schedule) && $schedule !== '') {
+                    if (in_array($schedule, $cronKnownRecurrences, true)) {
+                        $safeSchedule = $schedule;
+                    } else {
+                        $safeSchedule = 'other';
+                        $cronSanitizedRecurrence = true;
+                    }
+                } else {
+                    $cronMalformedEntries = true;
+                    continue;
+                }
+                $cronParsedEntries[] = array(
+                    'timestamp' => $timestamp,
+                    'hook' => $hook,
+                    'schedule' => $safeSchedule,
+                );
             }
         }
-        if (in_array((string) $hook, array('dzn_post_intro_activation_dispatch', 'dzn_lesson_completion_automation_dispatch', 'dzn_lesson_reschedule_dispatch', 'dzn_google_calendar_projection_dispatch', $meetHook), true)) {
-            $hooks[(string) $hook] = gmdate('Y-m-d H:i:s', (int) $timestamp);
-        }
+    }
+    if ($cronMalformedEntries) {
+        $cronReadStatus = 'malformed';
+        $cronParsedEntries = array();
     }
 }
+$cronSupported = $cronReadStatus === 'ok' || $cronReadStatus === 'absent';
+$hooks = array();
+foreach ($cronParsedEntries as $entry) {
+    $timestamp = $entry['timestamp'];
+    $hook = $entry['hook'];
+    $schedule = $entry['schedule'];
+    if ($hook === $meetHook) {
+        $meetOccurrences++;
+        if ($meetNextRun === null || $timestamp < $meetNextRun) $meetNextRun = $timestamp;
+        if (is_string($schedule) && $schedule !== '') $meetRecurrences[$schedule] = true;
+    }
+    if (in_array($hook, array('dzn_post_intro_activation_dispatch', 'dzn_lesson_completion_automation_dispatch', 'dzn_lesson_reschedule_dispatch', 'dzn_google_calendar_projection_dispatch', $meetHook), true)) {
+        $hooks[$hook] = gmdate('Y-m-d H:i:s', $timestamp);
+    }
+}
+ksort($meetRecurrences);
 if (!$cronSupported) {
     $meetOccurrences = null;
     $meetRecurrences = array();
@@ -613,17 +667,23 @@ $meetRecordingConfiguration = array(
     'recent_events' => $meetRecentEvents,
 );
 
-$bookingRecovery = array('available' => false, 'rows' => array(), 'error' => null);
+$bookingRecovery = array(
+    'available' => false,
+    'rows' => array(),
+    'error' => null,
+    'organizer_read_status' => 'unavailable_isolated_bootstrap',
+);
 try {
     if (function_exists('wp_set_current_user')) wp_set_current_user(1);
     $recoveryClass = '\\Delnavazan\\Platform\\Core\\Application\\BookingRecoveryAuditService';
     if (class_exists($recoveryClass)) {
-        $bookingRecovery = array(
-            'available' => true,
-            'rows' => (new $recoveryClass(false))->inconsistent(50),
-            'error' => null,
-            'organizer_read_status' => 'unavailable_isolated_bootstrap',
-        );
+        if (method_exists($recoveryClass, 'inconsistentWithoutOrganizerHealth')) {
+            $bookingRecovery['available'] = true;
+            $bookingRecovery['rows'] = (new $recoveryClass())->inconsistentWithoutOrganizerHealth(50);
+            $bookingRecovery['error'] = null;
+        } else {
+            $bookingRecovery['error'] = 'booking_recovery_isolated_read_unavailable';
+        }
     } else {
         $bookingRecovery['error'] = 'booking_recovery_service_unavailable';
     }
@@ -1244,6 +1304,7 @@ $out = array(
     'completed_052' => in_array('052_payment_plan_choice', (array) get_option('dzn_platform_completed_migrations', array()), true),
     'cron_disabled' => defined('DISABLE_WP_CRON') ? (bool) DISABLE_WP_CRON : false,
     'cron_read_status' => $cronReadStatus,
+    'cron_recurrence_sanitized' => $cronSanitizedRecurrence,
     'cron_hooks' => $hooks,
     'activation_jobs' => $group('post_intro_activation_jobs', 'state'),
     'failed_jobs' => $failedJobs,

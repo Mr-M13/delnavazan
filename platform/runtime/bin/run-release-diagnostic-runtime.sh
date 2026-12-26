@@ -99,6 +99,21 @@ run_diagnostic hardening
 helper_run snapshot "$state_dir/hardening.after.json"
 assert_snapshot_equal "$state_dir/hardening.before.json" "$state_dir/hardening.after.json" hardening
 
+# Prior-plugin compatibility: swap to a plugin copy without the isolated booking method.
+helper_run prepare_prior_plugin "$state_dir/prepare-prior-plugin.json"
+helper_run use_prior_plugin "$state_dir/use-prior-plugin.json"
+helper_run snapshot "$state_dir/prior_plugin.before.json"
+run_diagnostic prior_plugin
+helper_run snapshot "$state_dir/prior_plugin.after.json"
+assert_snapshot_equal "$state_dir/prior_plugin.before.json" "$state_dir/prior_plugin.after.json" prior_plugin
+helper_run restore_candidate_plugin "$state_dir/restore-candidate-plugin.json"
+
+helper_run malformed_cron_fixture "$state_dir/malformed-cron-fixture.json"
+helper_run snapshot "$state_dir/malformed_cron.before.json"
+run_diagnostic malformed_cron
+helper_run snapshot "$state_dir/malformed_cron.after.json"
+assert_snapshot_equal "$state_dir/malformed_cron.before.json" "$state_dir/malformed_cron.after.json" malformed_cron
+
 helper_run break_reads "$state_dir/break-reads.json"
 run_scenario failed_reads
 
@@ -249,6 +264,32 @@ reference_probe = (meet.get('recording_configuration') or {}).get('upcoming_refe
 reference_total = sum(int(row.get('total') or 0) for row in reference_probe if row.get('reference_profile') == 'vault_open_unavailable_isolated_bootstrap')
 check(reference_total == 1, 'hardening: active reference must be reported unavailable without decryption')
 check(all(row.get('reference_profile') != 'open_ok_app_origin_with_named_space' for row in reference_probe), 'hardening: reference was opened')
+
+prior = load('prior_plugin')
+isolated_checks(prior, 'prior_plugin', expected_schema=None)
+prior_meet = prior.get('meet_operational') or {}
+prior_recovery = prior_meet.get('booking_recovery') or {}
+check(prior_recovery.get('available') is False and prior_recovery.get('error') == 'booking_recovery_isolated_read_unavailable', 'prior_plugin: booking recovery must fail closed when isolated method is absent')
+check(prior_recovery.get('organizer_read_status') == 'unavailable_isolated_bootstrap' and prior_recovery.get('rows') == [], 'prior_plugin: booking recovery must not run or call organizer health')
+check(prior.get('cron_read_status') == 'legacy_versionless', 'prior_plugin: legacy cron must remain unparsed/unchanged')
+prior_raw = open(os.path.join(base, 'prior_plugin.json'), encoding='utf-8').read()
+for forbidden_text in ('v1:', 'runtime-google-client-identifier', 'runtime-sms-sender', 'runtime-whatsapp-phone', '66-malformed', 'release_diagnostic_cron_secret_marker'):
+    check(forbidden_text not in prior_raw, 'prior_plugin: raw secret/malformed/cron text leaked: ' + forbidden_text[:24])
+
+malformed = load('malformed_cron')
+isolated_checks(malformed, 'malformed_cron', expected_schema=None)
+check(malformed.get('cron_read_status') == 'malformed' and malformed.get('cron_hooks') == [], 'malformed_cron: malformed supported-version cron must fail closed')
+check(malformed.get('cron_recurrence_sanitized') is True, 'malformed_cron: unknown recurrence must be flagged sanitized before fail-closed clear')
+malformed_meet = malformed.get('meet_operational') or {}
+malformed_worker = malformed_meet.get('worker') or {}
+check(malformed_worker.get('schedule_read_status') == 'malformed' and 'scheduled' in malformed_worker and malformed_worker.get('scheduled') is None and 'occurrences' in malformed_worker and malformed_worker.get('occurrences') is None and malformed_worker.get('recurrence') is None and malformed_worker.get('next_run_utc') is None, 'malformed_cron: worker must not fabricate scheduling/next-run')
+malformed_notification = malformed.get('notification_operational') or {}
+for worker_name in ('dispatch', 'rule_dispatch'):
+    nworker = (malformed_notification.get('worker_health') or {}).get(worker_name) or {}
+    check(nworker.get('schedule_read_status') == 'malformed' and 'scheduled' in nworker and nworker.get('scheduled') is None and nworker.get('schedule_status') == 'unavailable', 'malformed_cron: notification worker must be unavailable: ' + worker_name)
+malformed_raw = open(os.path.join(base, 'malformed_cron.json'), encoding='utf-8').read()
+check('release_diagnostic_unknown_recurrence_marker' not in malformed_raw, 'malformed_cron: unknown recurrence text leaked')
+check('1970-01-01 00:00:00' not in malformed_raw, 'malformed_cron: fabricated epoch next run leaked')
 
 failed = load('failed_reads')
 isolated_checks(failed, 'failed_reads', expected_schema=None)

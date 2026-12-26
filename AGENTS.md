@@ -1037,11 +1037,14 @@ is optional strict parity. Docker is required only for the runtime suites.
   canonical, a failed WordPress role lookup is distinguished from zero drift, valid-shaped encrypted
   integration settings and an active Meet reference with fallback salt options removed never invoke
   the credential/reference decryption paths or write salts, an inconsistent booking confirmation is
-  assessed with organizer OAuth health disabled rather than decrypting the Google secret, a
-  versionless legacy cron option is reported unparsed and left byte-for-byte unchanged (the runner
-  installs a process-local WP-CLI `--exec` guard short-circuiting core scheduled-event/ready-cron reads
-  and removing cron-scheduling init hooks before WordPress loads without changing `DISABLE_WP_CRON`),
-  and a missing plugin root still reports hook observability unavailable.
+  assessed with organizer OAuth health disabled rather than decrypting the Google secret, the same
+  fixture against a prior-plugin copy lacking the dedicated isolated booking method fails closed
+  without invoking the decrypting path, a versionless legacy cron option is reported unparsed and
+  left byte-for-byte unchanged (the runner installs a process-local WP-CLI `--exec` guard
+  short-circuiting core scheduled-event/ready-cron reads and removing cron-scheduling init hooks
+  before WordPress loads without changing `DISABLE_WP_CRON`), a version-2 cron fixture with invalid
+  timestamps and unknown recurrence text fails closed with sanitized labels/no fabricated next run
+  and unchanged storage, and a missing plugin root still reports hook observability unavailable.
   Running these suites inside the already-required
   `Post-intro runtime lifecycle` check makes it enforceable without changing the `Protect main`
   ruleset. No owner settings action is required, and no administrator bypass is used or needed.

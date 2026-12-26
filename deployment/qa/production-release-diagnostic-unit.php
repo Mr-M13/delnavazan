@@ -10,7 +10,9 @@ namespace {
     $GLOBALS['dzn_diag_wp_salt_calls'] = 0;
     $GLOBALS['dzn_diag_wp_cron_array_calls'] = 0;
     $GLOBALS['dzn_diag_removed_actions'] = array();
-    $GLOBALS['dzn_diag_recovery_organizer_health_arg'] = null;
+    $GLOBALS['dzn_diag_recovery_constructor_calls'] = 0;
+    $GLOBALS['dzn_diag_recovery_isolated_calls'] = 0;
+    $GLOBALS['dzn_diag_recovery_legacy_calls'] = 0;
     $GLOBALS['dzn_diag_decrypt_calls'] = array(
         'google_workspace_oauth_service_configured' => 0,
         'provider_reference_vault_open' => 0,
@@ -68,11 +70,26 @@ namespace Delnavazan\Platform\Core\Application {
     final class CanonicalAttendanceSettlementSystemActor {
         public static function isConfigured(): bool { return ($GLOBALS['dzn_diag_mode'] ?? 'default') === 'edges'; }
     }
-    final class BookingRecoveryAuditService {
-        public function __construct(private bool $includeOrganizerHealth = true) {
-            $GLOBALS['dzn_diag_recovery_organizer_health_arg'] = $includeOrganizerHealth;
+    if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'legacy_booking_recovery') {
+        final class BookingRecoveryAuditService {
+            public function __construct() { $GLOBALS['dzn_diag_recovery_constructor_calls']++; }
+            public function inconsistent(int $limit = 200): array {
+                $GLOBALS['dzn_diag_recovery_legacy_calls']++;
+                return array();
+            }
         }
-        public function inconsistent(int $limit = 200): array { return array(); }
+    } else {
+        final class BookingRecoveryAuditService {
+            public function __construct() { $GLOBALS['dzn_diag_recovery_constructor_calls']++; }
+            public function inconsistent(int $limit = 200): array {
+                $GLOBALS['dzn_diag_recovery_legacy_calls']++;
+                return array();
+            }
+            public function inconsistentWithoutOrganizerHealth(int $limit = 200): array {
+                $GLOBALS['dzn_diag_recovery_isolated_calls']++;
+                return array();
+            }
+        }
     }
 }
 
@@ -209,9 +226,40 @@ namespace {
             ),
         ),
     );
-    $GLOBALS['dzn_diag_options']['cron'] = ($GLOBALS['dzn_diag_mode'] ?? 'default') === 'legacy_cron'
-        ? $GLOBALS['dzn_diag_cron']
-        : array('version' => 2) + $GLOBALS['dzn_diag_cron'];
+    $dznCronMode = $GLOBALS['dzn_diag_mode'] ?? 'default';
+    if ($dznCronMode === 'legacy_cron') {
+        $GLOBALS['dzn_diag_options']['cron'] = $GLOBALS['dzn_diag_cron'];
+    } elseif ($dznCronMode === 'unknown_recurrence_cron') {
+        $dznUnknownCron = array('version' => 2) + $GLOBALS['dzn_diag_cron'];
+        foreach ($dznUnknownCron as $cronTs => $cronEvents) {
+            if (!is_array($cronEvents) || !isset($cronEvents['dzn_google_meet_classroom_worker'])) continue;
+            foreach ($cronEvents['dzn_google_meet_classroom_worker'] as $eventKey => $event) {
+                $dznUnknownCron[$cronTs]['dzn_google_meet_classroom_worker'][$eventKey]['schedule'] = 'unit_unknown_recurrence_secret';
+            }
+        }
+        $GLOBALS['dzn_diag_options']['cron'] = $dznUnknownCron;
+    } elseif ($dznCronMode === 'malformed_cron') {
+        $GLOBALS['dzn_diag_options']['cron'] = array(
+            'version' => 2,
+            0 => array(
+                'dzn_google_meet_classroom_worker' => array(
+                    'bad-epoch' => array('schedule' => 'dzn_five_minutes', 'args' => array()),
+                ),
+            ),
+            'not-a-timestamp' => array(
+                'dzn_google_meet_classroom_worker' => array(
+                    'bad-text' => array('schedule' => 'unit_unknown_recurrence_secret', 'args' => array()),
+                ),
+            ),
+            time() + 300 => array(
+                'dzn_notification_dispatch' => array(
+                    'bad-valid' => array('schedule' => 'dzn_two_minutes', 'args' => array()),
+                ),
+            ),
+        );
+    } else {
+        $GLOBALS['dzn_diag_options']['cron'] = array('version' => 2) + $GLOBALS['dzn_diag_cron'];
+    }
 
     function get_option(string $key, mixed $default = false): mixed {
         return array_key_exists($key, $GLOBALS['dzn_diag_options'])
@@ -674,16 +722,21 @@ namespace {
     $worker = $meet['worker'] ?? array();
     $assert(($worker['class_loaded'] ?? false) === true, 'Worker class presence is missing.');
     $assert(array_key_exists('hook_registered', $worker) && $worker['hook_registered'] === null && ($worker['hook_registration_status'] ?? '') === 'unavailable_isolated_bootstrap', 'Worker hook registration must always report unavailable in the isolated diagnostic.');
-    if ($mode === 'legacy_cron') {
-        $assert(($worker['schedule_read_status'] ?? '') === 'legacy_versionless', 'Legacy cron status must be explicit.');
-        $assert(array_key_exists('scheduled', $worker) && $worker['scheduled'] === null && array_key_exists('occurrences', $worker) && $worker['occurrences'] === null && $worker['recurrence'] === null && $worker['next_run_utc'] === null, 'Legacy cron must not be reported as unscheduled/clean.');
-        $assert(($out['cron_read_status'] ?? '') === 'legacy_versionless' && ($out['cron_hooks'] ?? null) === array(), 'Top-level legacy cron status/hooks must be explicit.');
+    if (in_array($mode, array('legacy_cron', 'malformed_cron'), true)) {
+        $expectedStatus = $mode === 'legacy_cron' ? 'legacy_versionless' : 'malformed';
+        $assert(($worker['schedule_read_status'] ?? '') === $expectedStatus, 'Unavailable cron status must be explicit.');
+        $assert(array_key_exists('scheduled', $worker) && $worker['scheduled'] === null && array_key_exists('occurrences', $worker) && $worker['occurrences'] === null && $worker['recurrence'] === null && $worker['next_run_utc'] === null, 'Unavailable cron must not be reported as unscheduled/clean.');
+        $assert(($out['cron_read_status'] ?? '') === $expectedStatus && ($out['cron_hooks'] ?? null) === array(), 'Top-level unavailable cron status/hooks must be explicit.');
     } else {
         $assert(($out['cron_read_status'] ?? '') === 'ok', 'Supported cron shape must report ok.');
         $assert(($worker['schedule_read_status'] ?? '') === 'ok', 'Supported cron worker status must report ok.');
         $assert(($worker['scheduled'] ?? false) === true, 'Worker scheduling is missing.');
         $assert(($worker['occurrences'] ?? 0) === 1, 'Worker occurrence count is wrong.');
-        $assert(($worker['recurrence'] ?? '') === 'dzn_five_minutes', 'Worker recurrence is wrong.');
+        if ($mode === 'unknown_recurrence_cron') {
+            $assert(($worker['recurrence'] ?? '') === 'other' && ($out['cron_recurrence_sanitized'] ?? false) === true, 'Unknown recurrence must map to other and be declared sanitized.');
+        } else {
+            $assert(($worker['recurrence'] ?? '') === 'dzn_five_minutes' && ($out['cron_recurrence_sanitized'] ?? true) === false, 'Worker recurrence is wrong.');
+        }
         $assert(is_string($worker['next_run_utc'] ?? null), 'Worker next run is missing.');
     }
 
@@ -800,10 +853,11 @@ namespace {
     $dispatchHealthOk = ($dispatch['health']['last_outcome'] ?? '') === 'success' && ($dispatch['health']['last_success_at'] ?? '') === gmdate('Y-m-d H:i:s', 1790000120);
     $ruleWorker = $workers['rule_dispatch'] ?? array();
     $ruleHealthOk = ($ruleWorker['health']['last_outcome'] ?? '') === 'failed' && ($ruleWorker['health']['last_failure_error_code'] ?? '') === 'provider_error' && ($ruleWorker['health']['consecutive_failures'] ?? 0) === 2 && ($ruleWorker['health']['active_run_count'] ?? 0) === 1 && ($ruleWorker['health']['timed_out_run_count'] ?? 0) === 1;
-    if ($mode === 'legacy_cron') {
-        $assert(($dispatch['class_loaded'] ?? false) === true && $dispatchHookOk && ($dispatch['schedule_read_status'] ?? '') === 'legacy_versionless' && array_key_exists('scheduled', $dispatch) && $dispatch['scheduled'] === null && $dispatch['occurrences'] === null && ($dispatch['schedule_status'] ?? '') === 'unavailable', 'Legacy cron notification dispatch status must be unavailable.');
+    if (in_array($mode, array('legacy_cron', 'malformed_cron'), true)) {
+        $expectedStatus = $mode === 'legacy_cron' ? 'legacy_versionless' : 'malformed';
+        $assert(($dispatch['class_loaded'] ?? false) === true && $dispatchHookOk && ($dispatch['schedule_read_status'] ?? '') === $expectedStatus && array_key_exists('scheduled', $dispatch) && $dispatch['scheduled'] === null && $dispatch['occurrences'] === null && ($dispatch['schedule_status'] ?? '') === 'unavailable', 'Unavailable cron notification dispatch status must be explicit.');
         $assert($dispatchHealthOk, 'Notification dispatch worker health values are wrong.');
-        $assert(($ruleWorker['schedule_read_status'] ?? '') === 'legacy_versionless' && array_key_exists('scheduled', $ruleWorker) && $ruleWorker['scheduled'] === null && ($ruleWorker['schedule_status'] ?? '') === 'unavailable', 'Legacy cron rule dispatch status must be unavailable.');
+        $assert(($ruleWorker['schedule_read_status'] ?? '') === $expectedStatus && array_key_exists('scheduled', $ruleWorker) && $ruleWorker['scheduled'] === null && ($ruleWorker['schedule_status'] ?? '') === 'unavailable', 'Unavailable cron rule dispatch status must be explicit.');
         $assert($ruleHealthOk, 'Notification rule dispatch worker health values are wrong.');
     } else {
         $assert(($dispatch['class_loaded'] ?? false) === true && $dispatchHookOk && ($dispatch['scheduled'] ?? false) === true && ($dispatch['occurrences'] ?? 0) === 1 && ($dispatch['recurrence'] ?? '') === 'dzn_two_minutes', 'Notification dispatch worker health scheduling is wrong.');
@@ -863,8 +917,13 @@ namespace {
     foreach ($GLOBALS['dzn_diag_decrypt_calls'] as $callName => $callCount) {
         $assert($callCount === 0, 'Diagnostic must never invoke credential/reference decryption path: ' . $callName);
     }
-    $assert(($GLOBALS['dzn_diag_recovery_organizer_health_arg'] ?? true) === false, 'Booking recovery must disable organizer OAuth health in the diagnostic.');
-    $assert(($meet['booking_recovery']['available'] ?? false) === true && ($meet['booking_recovery']['organizer_read_status'] ?? '') === 'unavailable_isolated_bootstrap', 'Booking recovery must report organizer health unavailable.');
+    if ($mode === 'legacy_booking_recovery') {
+        $assert(array_key_exists('available', $meet['booking_recovery'] ?? array()) && $meet['booking_recovery']['available'] === false && ($meet['booking_recovery']['error'] ?? '') === 'booking_recovery_isolated_read_unavailable', 'Prior plugin without isolated booking method must fail closed.');
+        $assert($GLOBALS['dzn_diag_recovery_constructor_calls'] === 0 && $GLOBALS['dzn_diag_recovery_legacy_calls'] === 0 && $GLOBALS['dzn_diag_recovery_isolated_calls'] === 0, 'Prior plugin booking service must not be invoked.');
+    } else {
+        $assert(($meet['booking_recovery']['available'] ?? false) === true && ($meet['booking_recovery']['organizer_read_status'] ?? '') === 'unavailable_isolated_bootstrap', 'Booking recovery must report organizer health unavailable.');
+        $assert($GLOBALS['dzn_diag_recovery_constructor_calls'] === 1 && $GLOBALS['dzn_diag_recovery_isolated_calls'] === 1 && $GLOBALS['dzn_diag_recovery_legacy_calls'] === 0, 'Candidate booking recovery must call only the isolated read method.');
+    }
 
     $migration = $out['migration_readiness'] ?? null;
     $assert(is_array($migration) && ($migration['read_only'] ?? false) === true, 'Migration readiness diagnostic section must be present and read-only.');
@@ -968,7 +1027,7 @@ namespace {
     }
 
     if ($mode === 'default') {
-        foreach (array('edges', 'options_absent', 'options_malformed', 'hardening', 'failed_reads', 'isolated_stub', 'legacy_cron') as $childMode) {
+        foreach (array('edges', 'options_absent', 'options_malformed', 'hardening', 'failed_reads', 'isolated_stub', 'legacy_cron', 'unknown_recurrence_cron', 'malformed_cron', 'legacy_booking_recovery') as $childMode) {
             $output = array();
             $exitCode = 0;
             exec('DZN_DIAG_UNIT_MODE=' . escapeshellarg($childMode) . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' 2>&1', $output, $exitCode);

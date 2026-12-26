@@ -375,6 +375,7 @@ jobs:
             platform/tests/phase-2a2f-contract.php
             platform/tests/phase-2a2q-contract.php
             platform/tests/phase-2a2n-contract.php
+            platform/tests/phase-2a2v-isolated-runtime.php
             platform/tests/seo-legacy-redirects-contract.php
             platform/tests/seo-virtual-route-canonical-contract.php
             platform/tests/livekit-attendance-contract.php

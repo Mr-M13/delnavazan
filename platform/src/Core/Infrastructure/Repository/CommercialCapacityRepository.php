@@ -175,15 +175,22 @@ final class CommercialCapacityRepository {
         if(!$complete)$rows=array_slice($rows,0,$limit);
         return array('rows'=>array_values($rows),'complete'=>$complete,'ok'=>true);
     }
-    /** Bounded exception rows for one evidence id (oldest/newest by id desc) for proof readers. */
-    public function exceptionsForEvidence(int $evidenceId,int $limit=100):array{
-        global $wpdb;
-        if($evidenceId<1)return array();
-        $limit=max(1,min(200,$limit));
-        return $wpdb->get_results($wpdb->prepare(
-            "SELECT * FROM {$this->p}commercial_exceptions WHERE evidence_id=%d ORDER BY id DESC LIMIT %d",
-            $evidenceId,$limit
-        ))?:array();
+    /**
+     * Immutable attribution/loss proof for one evidence row, independent of reversal-observation volume.
+     * Reversal observations are excluded in SQL so any number of later observations cannot hide the
+     * original loss attribution facts from the proof reader.
+     */
+    public function attributionProofForEvidence(int $evidenceId,bool $lock=false):?object{
+        if($evidenceId<1)return null;
+        return $this->one(
+            "SELECT * FROM {$this->p}commercial_exceptions WHERE evidence_id=%d
+               AND reason_code IN ('unmatched_payment_evidence','chargeback_evidence_received','refund_evidence_received','chargeback_exceeds_settlement','refund_exceeds_settlement','chargeback_reversed')
+               AND safe_detail IS NOT NULL
+               AND INSTR(safe_detail,'\"reversal_observation\":true')=0
+               AND (INSTR(safe_detail,'\"metadata_obligation_id\":')>0 OR INSTR(safe_detail,'\"provider_account_id\":')>0 OR INSTR(safe_detail,'\"transition_at\":')>0 OR INSTR(safe_detail,'\"related_object_digests\":')>0)
+             ORDER BY id DESC LIMIT 1".($lock?' FOR UPDATE':''),
+            $evidenceId
+        );
     }
     /** Open durable retry marker for a restored chargeback review on one evidence row. */
     public function openRestoredReviewExceptionForEvidence(int $evidenceId):?object{

@@ -571,3 +571,41 @@ Local checks at this correction head: all 372 PR PHP source-contract commands, m
 lint pass on native PHP 8.3.35; exact-head CI and next independent review remain required. All
 findings remain OPEN/unwaived pending exact-head verification, review, merge/deploy and
 formal/cross-model verification.
+
+
+## 16. Independent review cycle 12 corrections (primary GPT-6.2 reviewer)
+
+Cycle 12 returned `CHANGES_REQUIRED` on `493ec074` with four findings; this correction round
+addresses them:
+1. **Proof retrieval independent of observation volume:** `CommercialCapacityRepository::attributionProofForEvidence`
+   selects the latest non-observation proof row by evidence identity in SQL, excluding
+   `reversal_observation` rows before applying the limit; the proof reader no longer scans a bounded
+   page of newer reversal observations. Signed E2E AC inserts 120 newer matching reversal
+   observations between suppression and contradiction and proves the original 1,500 loss still
+   restores with exact exposure and one routed review.
+2. **Original unmatched-loss facts for reversal authority:** `chargebackLossFacts` accepts the
+   obligation proven under lock and reads the original verified account/transition facts from the
+   retained non-observation proof even when the evidence row has no stored obligation id or metadata
+   obligation constraint. Signed E2E AD delivers an unmatched older loss, a matching newer reversal
+   bound to the obligation, then the obligation mapping; the loss stays rejected/uncounted with no
+   review case.
+3. **Mapping provenance persisted on immediate unmatched acceptance:** the direct
+   `unmatched -> accepted` reconciliation path now captures the active mapping ids/source and
+   persists them with the loss proof, and `lossAttributionStillValid` requires the saved mapping
+   proof and active current mappings whenever related provider objects exist. Signed E2E AE accepts
+   a loss directly from unmatched, reverses it, detaches its sole mapping and delivers a
+   contradictory reversal; restoration is blocked with visible conflict, unchanged zero exposure
+   and no duplicate review.
+4. **Restoration review obligation committed atomically:** `restoreCountedChargebackEvidence` writes
+   the deterministic `financial_reconciliation_pending` owed-review marker inside the restoration
+   transaction before commit; the reversal wrapper fires a post-commit seam before draining it,
+   reversal-command redelivery drains the marker before publishing its terminal decision, and
+   maintenance step 6 continues to retry open markers idempotently. Signed E2E AF stops immediately
+   after restoration commit, proves the accepted 1,200 loss, open marker and committed conflict
+   command with no decision/review yet, then redelivers before maintenance and proves one terminal
+   conflict, exactly one routed review, resolved marker and unchanged exposure.
+
+Local checks at this correction head: all 372 PR PHP source-contract commands, method-call check and
+lint pass on native PHP 8.3.35; exact-head CI and next independent review remain required. All
+findings remain OPEN/unwaived pending exact-head verification, review, merge/deploy and
+formal/cross-model verification.

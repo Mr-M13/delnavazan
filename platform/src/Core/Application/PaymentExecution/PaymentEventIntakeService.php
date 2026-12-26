@@ -803,6 +803,17 @@ final class PaymentEventIntakeService {
                     if($eventType==='chargeback_reversed'){
                         $replayedReversal=$this->payments->replayChargebackReversalCommand((int)$event->id);
                         if($replayedReversal!==null){
+                            $replayedEvidenceId=isset($replayedReversal['evidence_id'])&&$replayedReversal['evidence_id']!==null?(int)$replayedReversal['evidence_id']:0;
+                            if($replayedEvidenceId>0){
+                                // A committed restoration may have been interrupted after commit and before
+                                // its routed review was drained; replay drains the durable marker first.
+                                $this->payments->ensureChargebackReviewByEvidence(
+                                    $replayedEvidenceId,
+                                    isset($replayedReversal['offer_id'])&&$replayedReversal['offer_id']!==null?(int)$replayedReversal['offer_id']:null,
+                                    isset($replayedReversal['obligation_id'])&&$replayedReversal['obligation_id']!==null?(int)$replayedReversal['obligation_id']:null,
+                                    isset($replayedReversal['purchase_id'])&&$replayedReversal['purchase_id']!==null?(int)$replayedReversal['purchase_id']:null
+                                );
+                            }
                             if(CommercialPaymentService::chargebackReversalOutcome($replayedReversal)==='conflicted'){
                                 return $this->conflictDecisionFor('chargeback',$replayedReversal['offer_id']??null,$replayedReversal['obligation_id']??null,$replayedReversal['purchase_id']??null,$replayedReversal['evidence_id']??null);
                             }

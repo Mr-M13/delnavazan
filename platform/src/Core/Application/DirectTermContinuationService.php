@@ -38,6 +38,10 @@ final class DirectTermContinuationService {
         if (!in_array($planKind, CommercialRule::PLAN_KINDS, true)) {
             throw new \InvalidArgumentException('Controlled payment plan required');
         }
+        $requestKey = trim((string) ($input['request_key'] ?? ''));
+        if ($requestKey === '' || mb_strlen($requestKey) > 191) {
+            throw new \InvalidArgumentException('direct_term_request_key_required');
+        }
 
         $authority = new CommercialAuthorityRepository();
 
@@ -123,12 +127,13 @@ final class DirectTermContinuationService {
             }
         }
 
-        // The two-instalment plan carries the approved second-instalment deadline (one week
-        // before Lesson 7) derived from the direct pattern, exactly like the post-intro flow.
+        // The two-instalment deadline is one week before THIS canonical Term's own Lesson 7.
+        // A successor Term reuses the first-Term pattern anchor, so pattern-relative send-time
+        // derivation would put its deadline months early. Read the Term's authoritative schedule.
         $instalmentDueAt = null;
         $instalmentPolicyVersion = null;
-        if ($planKind === 'two_instalments' && $patternRow) {
-            $deadline = (new InstalmentDeadlinePolicy())->forPattern($patternRow, $now);
+        if ($planKind === 'two_instalments') {
+            $deadline = (new InstalmentDeadlinePolicy())->forTerm($termId, $now);
             if (!empty($deadline['configured'])) {
                 $instalmentDueAt = (string) $deadline['due_at'];
                 $instalmentPolicyVersion = (int) $deadline['policy_version'];
@@ -148,6 +153,9 @@ final class DirectTermContinuationService {
             }
         }
         if ($liveOffer !== null) {
+            if ((string) $liveOffer->state === 'accepted') {
+                throw new \InvalidArgumentException('direct_term_payment_already_accepted');
+            }
             if ((string) $liveOffer->plan_kind !== $planKind) {
                 if ((string) $liveOffer->state !== 'issued') {
                     throw new \InvalidArgumentException('plan_change_unavailable');
@@ -190,10 +198,11 @@ final class DirectTermContinuationService {
         }
 
         // Retain the operator's note as durable audit evidence, then deliver the payment link through
-        // the student portal notification; the Student completes the payment via the existing checkout
-        // flow (StudentCheckoutInitiationService). The delivery state is reported, never assumed.
-        $this->recordPaymentLinkAudit($term, $enrolmentId, $offer, $note, $administratorUserId, $now);
-        $delivery = $this->notifyStudent($studentId, $term, $offer);
+        // the approved portal + email channels; the Student completes payment via the existing
+        // checkout flow (StudentCheckoutInitiationService). Each meaningful action has its own
+        // request key so exact request retries replay while later sends/offers keep full audit.
+        $this->recordPaymentLinkAudit($term, $enrolmentId, $offer, $note, $administratorUserId, $now, $requestKey);
+        $delivery = $this->notifyStudent($studentId, $enrolmentId, $term, $offer, $now, $requestKey, $administratorUserId);
 
         return array(
             'state' => 'checkout_pending',
@@ -251,15 +260,14 @@ final class DirectTermContinuationService {
     }
 
     /**
-     * Write the operator's note as a durable audit event so a repeat or later read can always show who
-     * sent the payment link and why. Idempotent on the Term identity.
+     * Write the operator's note as a durable audit event so a later read can always show who sent
+     * which offer, plan and note. Exact request retries replay the recorded event; each new request
+     * action has its own request key and appends a new immutable audit row.
      */
-    private function recordPaymentLinkAudit(object $term, int $enrolmentId, array $offer, string $note, int $administratorUserId, string $now): void {
+    private function recordPaymentLinkAudit(object $term, int $enrolmentId, array $offer, string $note, int $administratorUserId, string $now, string $requestKey): void {
         global $wpdb;
         $planKind = (string) ($offer['plan_kind'] ?? 'full');
-        $digest = hash_hmac('sha256', 'direct-term-payment-link:' . (string) $term->uid . ($planKind === 'full' ? '' : ':' . $planKind), wp_salt('dzn_platform_audit'));
-        // A repeat send must not re-insert the same unique audit key and throw before notification
-        // delivery: if the event is already recorded, the retry is a no-op and proceeds to notify.
+        $digest = hash_hmac('sha256', 'direct-term-payment-link:' . (string) $term->uid . ':' . $planKind . ':' . $requestKey, wp_salt('dzn_platform_audit'));
         $existing = $wpdb->get_var($wpdb->prepare(
             "SELECT id FROM {$wpdb->prefix}dzn_platform_audit_events WHERE idempotency_key = %s LIMIT 1",
             $digest
@@ -290,25 +298,93 @@ final class DirectTermContinuationService {
     }
 
     /**
-     * Deliver the payment-link notice into the student's portal inbox and report the actual delivery
-     * state. The portal link is the student's checkout entry point; the Student owns the checkout.
+     * Deliver the payment-link notification through the approved portal + email channels and keep
+     * exact-request idempotency. A delivery audit row holds the sanitized lifecycle result; a retry
+     * with the same request key returns it without re-sending. A new action gets a new key.
      *
-     * @return array{recorded:bool,id:?int}
+     * @return array<string,mixed>
      */
-    private function notifyStudent(int $studentId, object $term, array $offer): array {
-        $portalUrl = function_exists('home_url') ? (string) home_url('/student-portal/') : '';
-        $recordedId = PortalNotificationRecorder::student(
-            $studentId,
-            'direct_term.payment_link.student',
-            'direct_term',
-            (int) $term->id,
-            array(
-                'term_reference' => (string) $term->reference_code,
-                'amount' => PricingMoney::format((int) ($offer['amount_due_minor'] ?? 0), (string) ($offer['currency'] ?? ''), true),
-                'portal_url' => $portalUrl,
-            ),
-            $portalUrl
+    private function notifyStudent(int $studentId, int $enrolmentId, object $term, array $offer, string $now, string $requestKey, int $administratorUserId): array {
+        $deliveryDigest = hash_hmac(
+            'sha256',
+            'direct-term-payment-link-delivery:' . (string) $term->uid . ':' . (int) ($offer['offer_id'] ?? 0) . ':' . $requestKey,
+            wp_salt('dzn_platform_audit')
         );
-        return array('recorded' => $recordedId !== null, 'id' => $recordedId);
+        $existing = $this->existingPaymentLinkDelivery($deliveryDigest);
+        if ($existing !== null) {
+            return $existing;
+        }
+        $portalUrl = function_exists('home_url') ? (string) home_url('/student-portal/') : '';
+        $delivery = (new DirectTermPaymentLinkDeliveryService())->deliver(
+            $studentId,
+            $term,
+            $offer,
+            (int) ($offer['offer_id'] ?? 0),
+            $portalUrl,
+            $now,
+            $requestKey
+        );
+        $inserted = $this->recordPaymentLinkDeliveryAudit($term, $enrolmentId, $offer, $delivery, $deliveryDigest, $administratorUserId, $now);
+        if (!$inserted) {
+            throw new \RuntimeException('direct_term_payment_link_delivery_audit_failed');
+        }
+        return $delivery;
+    }
+
+    /** @return array<string,mixed>|null */
+    private function existingPaymentLinkDelivery(string $digest): ?array {
+        global $wpdb;
+        $detail = $wpdb->get_var($wpdb->prepare(
+            "SELECT safe_detail FROM {$wpdb->prefix}dzn_platform_audit_events WHERE idempotency_key = %s AND event_type = 'direct_term.payment_link_delivery' LIMIT 1",
+            $digest
+        ));
+        if ($detail === null) {
+            return null;
+        }
+        $decoded = json_decode((string) $detail, true);
+        if (!is_array($decoded) || !isset($decoded['delivery']) || !is_array($decoded['delivery'])) {
+            throw new \RuntimeException('direct_term_payment_link_delivery_audit_failed');
+        }
+        return $decoded['delivery'];
+    }
+
+    /** @param array<string,mixed> $delivery */
+    private function recordPaymentLinkDeliveryAudit(object $term, int $enrolmentId, array $offer, array $delivery, string $digest, int $administratorUserId, string $now): bool {
+        global $wpdb;
+        $safeDelivery = array(
+            'state' => (string) ($delivery['state'] ?? 'failed'),
+            'generated' => (array) ($delivery['generated'] ?? array()),
+            'queued' => (array) ($delivery['queued'] ?? array()),
+            'dispatched' => (array) ($delivery['dispatched'] ?? array()),
+            'confirmed' => (array) ($delivery['confirmed'] ?? array()),
+            'portal' => array(
+                'state' => (string) ($delivery['portal']['state'] ?? 'failed'),
+                'notification_id' => isset($delivery['portal']['notification_id']) ? (int) $delivery['portal']['notification_id'] : null,
+            ),
+            'email' => array(
+                'state' => (string) ($delivery['email']['state'] ?? 'failed'),
+                'handoff_accepted' => !empty($delivery['email']['handoff_accepted']),
+                'provider' => (string) ($delivery['email']['provider'] ?? 'wordpress_mail'),
+            ),
+            'recorded' => !empty($delivery['recorded']),
+        );
+        $inserted = $wpdb->insert($wpdb->prefix . 'dzn_platform_audit_events', array(
+            'aggregate_type' => 'enrolment',
+            'aggregate_id' => $enrolmentId,
+            'event_type' => 'direct_term.payment_link_delivery',
+            'actor_type' => 'administrator',
+            'actor_id' => $administratorUserId,
+            'reason_code' => 'direct_term_payment_link_delivery',
+            'safe_detail' => wp_json_encode(array(
+                'term_id' => (int) $term->id,
+                'offer_uid' => (string) ($offer['offer_uid'] ?? ''),
+                'offer_id' => (int) ($offer['offer_id'] ?? 0),
+                'plan_kind' => (string) ($offer['plan_kind'] ?? ''),
+                'delivery' => $safeDelivery,
+            )),
+            'idempotency_key' => $digest,
+            'occurred_at' => $now,
+        ));
+        return $inserted !== false;
     }
 }

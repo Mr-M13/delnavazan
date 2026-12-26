@@ -1,6 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
+use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonScheduleRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CommercialAuthorityRepository;
 
 /**
@@ -22,10 +23,12 @@ final class InstalmentDeadlinePolicy {
 
     public function __construct(
         private ?CommercialAuthorityRepository $repository = null,
-        private ?CommercialPatternService $patterns = null
+        private ?CommercialPatternService $patterns = null,
+        private ?CanonicalLessonScheduleRepository $schedules = null
     ) {
         $this->repository ??= new CommercialAuthorityRepository();
         $this->patterns ??= new CommercialPatternService();
+        $this->schedules ??= new CanonicalLessonScheduleRepository();
     }
 
     /**
@@ -64,6 +67,54 @@ final class InstalmentDeadlinePolicy {
         return array(
             'configured' => true,
             'policy_version' => (int) $row->policy_version,
+            'due_at' => gmdate('Y-m-d H:i:s', $dueTimestamp),
+            'lesson_starts_at' => $startsAt,
+        );
+    }
+
+    /**
+     * Resolve the deadline for one canonical Term from its own authoritative Lesson 7 schedule.
+     *
+     * A successor Term reuses the Enrolment's weekly pattern anchored to the first Term. Deriving
+     * the second-instalment deadline from that pattern relative to send-time would therefore use
+     * the predecessor cadence instead of this Term's Lesson 7. The canonical applicable schedule
+     * version for sequence 7 is the authoritative occurrence; subtracting the exact approved lead
+     * in UTC keeps a daylight-saving transition from moving the deadline.
+     *
+     * @return array{configured:bool,policy_version:?int,due_at:?string,lesson_starts_at:?string}
+     */
+    public function forTerm(int $termId, ?string $now = null): array {
+        $now ??= gmdate('Y-m-d H:i:s');
+        $row = $this->repository->latestEffectivePolicy(self::POLICY_KEY, $now);
+        if ($row === null) return self::unset();
+        if (!CommercialValidator::policyValid($row)) throw new \InvalidArgumentException('instalment_due_date_policy_invalid');
+        if ($row->policy_value === null) return self::unset();
+
+        $lead = $this->leadSeconds((string) $row->value_type, (string) $row->policy_value);
+        if ($lead !== self::LEAD_SECONDS) throw new \InvalidArgumentException('instalment_due_date_policy_invalid');
+
+        $lesson = null;
+        foreach ($this->schedules->applicableVersionsForTerm($termId) as $version) {
+            if ((int) ($version->canonical_sequence ?? 0) === self::LESSON_SEQUENCE) {
+                $lesson = $version;
+                break;
+            }
+        }
+        if (!is_object($lesson) || trim((string) ($lesson->starts_at_utc ?? '')) === '') {
+            throw new \InvalidArgumentException('instalment_due_date_schedule_unavailable');
+        }
+        return $this->fromLessonStartsAt((string) $lesson->starts_at_utc, (int) $row->policy_version, $lead);
+    }
+
+    /** @return array{configured:bool,policy_version:?int,due_at:?string,lesson_starts_at:?string} */
+    private function fromLessonStartsAt(string $startsAt, int $policyVersion, int $lead): array {
+        $startsTimestamp = strtotime($startsAt . ' UTC');
+        if ($startsTimestamp === false) throw new \InvalidArgumentException('instalment_due_date_schedule_unavailable');
+        $dueTimestamp = $startsTimestamp - $lead;
+        if ($dueTimestamp < 1) throw new \InvalidArgumentException('instalment_due_date_schedule_unavailable');
+        return array(
+            'configured' => true,
+            'policy_version' => $policyVersion,
             'due_at' => gmdate('Y-m-d H:i:s', $dueTimestamp),
             'lesson_starts_at' => $startsAt,
         );

@@ -30,7 +30,7 @@ final class PortalNotificationInbox {
      *
      * @param array<string,string> $variables
      */
-    public function record(string $eventKey,string $audience,int $recipientId,string $sourceKind,int $sourceId,array $variables=array(),?string $linkUrl=null):?int{
+    public function record(string $eventKey,string $audience,int $recipientId,string $sourceKind,int $sourceId,array $variables=array(),?string $linkUrl=null,bool $refreshExisting=false):?int{
         $event=NotificationCatalogue::get($eventKey);
         if($event===null||!in_array('website',(array)$event['channels'],true))return null;
         if(!NotificationChannelPolicy::allows($eventKey,'website'))return null;
@@ -59,7 +59,20 @@ final class PortalNotificationInbox {
         global $wpdb;
         $table=$this->prefix.'portal_notifications';
         $existing=$wpdb->get_var($wpdb->prepare("SELECT id FROM {$table} WHERE dedupe_key=%s LIMIT 1",$dedupe));
-        if($existing!==null&&$existing!==false)return (int)$existing;
+        if($existing!==null&&$existing!==false){
+            if(!$refreshExisting)return (int)$existing;
+            // A refreshed event keeps the same dedupe identity but replaces stale copy/expiry and
+            // surfaces the renewed notice unread in the inbox.
+            $now=gmdate('Y-m-d H:i:s');
+            $fields=array(
+                'title'=>mb_substr($title,0,191),'body'=>mb_substr($body,0,4000),'link_url'=>$link,
+                'read_at'=>null,'created_at'=>$now,
+                'expires_at'=>gmdate('Y-m-d H:i:s',time()+self::RETENTION_DAYS*86400),
+            )+(isset($rendered['button_parts'])?array('button_parts'=>json_encode($rendered['button_parts'],JSON_INVALID_UTF8_SUBSTITUTE)):array());
+            $changed=$wpdb->update($table,$fields,array('dedupe_key'=>$dedupe));
+            if($changed===false)return null;
+            return (int)$existing;
+        }
         $now=gmdate('Y-m-d H:i:s');
         $ok=$wpdb->insert($table,array(
             'uid'=>$this->uid(),'event_key'=>substr($eventKey,0,64),'category'=>substr((string)($event['category']??'lesson'),0,24),
@@ -74,6 +87,29 @@ final class PortalNotificationInbox {
             return $existing===null||$existing===false?null:(int)$existing;
         }
         return (int)$wpdb->insert_id;
+    }
+
+    /**
+     * Hide superseded notices for one event/source family. The caller passes exactly the source ids
+     * that precede the current source (for example earlier offers of one Term), so notices for a
+     * different Term or event are never touched. Expiry hides the row without deleting its
+     * immutable audit/event identity.
+     *
+     * @param int[] $sourceIds
+     */
+    public function expireSources(string $eventKey,string $audience,int $recipientId,string $sourceKind,array $sourceIds): int{
+        $sourceIds=array_values(array_unique(array_filter(array_map('intval',$sourceIds),static fn(int $id):bool=>$id>0)));
+        if($eventKey===''||$audience===''||$recipientId<1||$sourceKind===''||$sourceIds===array())return 0;
+        global $wpdb;
+        $now=gmdate('Y-m-d H:i:s');
+        $table=$this->prefix.'portal_notifications';
+        $placeholders=implode(',',array_fill(0,count($sourceIds),'%d'));
+        $changed=$wpdb->query($wpdb->prepare(
+            "UPDATE {$table} SET expires_at=%s WHERE event_key=%s AND audience=%s AND recipient_id=%d AND source_kind=%s AND source_id IN ({$placeholders}) AND (expires_at IS NULL OR expires_at>%s)",
+            array_merge(array($now,$eventKey,$audience,$recipientId,$sourceKind),$sourceIds,array($now))
+        ));
+        if($changed===false)throw new \RuntimeException('portal_notification_supersede_failed');
+        return (int)$changed;
     }
 
     /**

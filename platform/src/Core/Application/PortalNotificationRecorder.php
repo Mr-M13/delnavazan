@@ -13,8 +13,8 @@ use Delnavazan\Platform\Portals\PortalNotificationInbox;
 final class PortalNotificationRecorder {
     public const RETENTION_HOOK = 'dzn_portal_notification_retention';
 
-    public static function student(int $studentId,string $eventKey,string $sourceKind,int $sourceId,array $variables=array(),?string $linkUrl=null):?int{
-        return self::record($eventKey,'student',$studentId,$sourceKind,$sourceId,$variables,$linkUrl);
+    public static function student(int $studentId,string $eventKey,string $sourceKind,int $sourceId,array $variables=array(),?string $linkUrl=null,bool $refreshExisting=false):?int{
+        return self::record($eventKey,'student',$studentId,$sourceKind,$sourceId,$variables,$linkUrl,$refreshExisting);
     }
     public static function teacher(int $teacherId,string $eventKey,string $sourceKind,int $sourceId,array $variables=array(),?string $linkUrl=null):?int{
         return self::record($eventKey,'teacher',$teacherId,$sourceKind,$sourceId,$variables,$linkUrl);
@@ -28,13 +28,24 @@ final class PortalNotificationRecorder {
         return self::record($eventKey,'guardian',$studentId,$sourceKind,$sourceId,$variables,$linkUrl);
     }
 
-    public static function record(string $eventKey,string $audience,int $recipientId,string $sourceKind,int $sourceId,array $variables=array(),?string $linkUrl=null):?int{
+    public static function record(string $eventKey,string $audience,int $recipientId,string $sourceKind,int $sourceId,array $variables=array(),?string $linkUrl=null,bool $refreshExisting=false):?int{
         if(!isset($GLOBALS['wpdb'])||!is_object($GLOBALS['wpdb']))return null;
         try{
-            return (new PortalNotificationInbox())->record($eventKey,$audience,$recipientId,$sourceKind,$sourceId,$variables,$linkUrl);
+            return (new PortalNotificationInbox())->record($eventKey,$audience,$recipientId,$sourceKind,$sourceId,$variables,$linkUrl,$refreshExisting);
         }catch(\Throwable $error){
             if(function_exists('do_action'))do_action('dzn_portal_notification_record_failed',$eventKey,$audience,$recipientId,$error->getMessage());
             return null;
+        }
+    }
+
+    /** Hide superseded notices of one student event for the listed prior source ids. @param int[] $sourceIds */
+    public static function expireStudentEventSources(string $eventKey,int $studentId,string $sourceKind,array $sourceIds): int{
+        if(!isset($GLOBALS['wpdb'])||!is_object($GLOBALS['wpdb']))return 0;
+        try{
+            return (new PortalNotificationInbox())->expireSources($eventKey,'student',$studentId,$sourceKind,$sourceIds);
+        }catch(\Throwable $error){
+            if(function_exists('do_action'))do_action('dzn_portal_notification_supersede_failed',$eventKey,$studentId,$error->getMessage());
+            return 0;
         }
     }
 

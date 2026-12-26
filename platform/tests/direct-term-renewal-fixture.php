@@ -54,11 +54,10 @@ dzn_dt_fixture_assert($requestId > 0, 'booking request persistence');
 (new StudentIdentityResolutionService())->createAndResolve($requestId, array('display_name' => 'Synthetic Direct Student'), 'synthetic_fixture', 'synthetic_fixture', $at, $actor);
 $studentId = (int) $wpdb->get_var($wpdb->prepare("SELECT student_id FROM {$p}booking_requests WHERE id=%d", $requestId));
 dzn_dt_fixture_assert($studentId > 0, 'identity resolution must bind the Student');
-// createAndResolve() writes only display_name/status, so the contact country is absent from the
-// students row. Backfill it so the direct flow's region resolution (studentCountry -> regionForCountry)
-// resolves to AU, where the price below is registered; otherwise the region falls back to the default
-// US and sendPaymentLink throws commercial_price_required.
-$wpdb->query($wpdb->prepare("UPDATE {$p}students SET country_code='AU' WHERE id=%d", $studentId));
+// createAndResolve() writes only display_name/status, so the contact country, synthetic email and
+// locale are absent from the students row. Backfill them: the direct flow resolves region from
+// studentCountry (AU price below) and needs a usable synthetic contact for the approved email leg.
+$wpdb->query($wpdb->prepare("UPDATE {$p}students SET country_code='AU', email=%s, locale='en' WHERE id=%d", 'direct-student-' . $suffix . '@direct-term.invalid', $studentId));
 $studentPrincipal = wp_insert_user(array(
     'user_login' => 'direct-student-' . $suffix,
     'user_pass' => wp_generate_password(32, true, true),

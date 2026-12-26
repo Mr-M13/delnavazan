@@ -1764,6 +1764,7 @@ TXT;
             echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
             echo '<input type="hidden" name="operation" value="send_direct_payment_link">';
             echo '<input type="hidden" name="term_id" value="' . esc_attr((string) $termId) . '">';
+            echo '<input type="hidden" name="idempotency_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
             echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
             echo '<label class="dzn-academy-field"><span>Payment plan</span><select name="plan_kind"><option value="full">Full payment for the 12-class course</option><option value="two_instalments">Two instalments (6 + 6)</option></select></label>';
             echo '<label class="dzn-academy-field"><span>Agreement note</span><textarea name="note" rows="2" required maxlength="1000"></textarea><small class="dzn-academy-field__hint">1 to 1000 characters. Recorded in the audit trail with your account.</small></label>';

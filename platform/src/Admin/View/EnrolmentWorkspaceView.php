@@ -1275,9 +1275,10 @@ final class EnrolmentWorkspaceView {
             echo '<input type="hidden" name="action" value="' . esc_attr(\Delnavazan\Platform\Admin\Controller\EnrolmentWorkspaceController::ACTION) . '">';
             echo '<input type="hidden" name="operation" value="send_direct_payment_link">';
             echo '<input type="hidden" name="term_id" value="' . esc_attr((string) $class['term_id']) . '">';
+            echo '<input type="hidden" name="idempotency_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
             echo '<p><label>Payment plan<select name="plan_kind"><option value="full">Full payment for the 12-class course</option><option value="two_instalments">Two instalments (6 + 6)</option></select></label></p>';
             echo '<p><label>What was agreed<textarea name="note" rows="2" maxlength="1000" required placeholder="Who confirmed the term and plan, how, and when"></textarea></label></p>';
-            echo '<p><button class="button button-primary">Send payment link</button> <span class="description">Issues the direct-Term offer and delivers the payment link to the Student. The existing Term is funded once the payment is verified; no new class is created here.</span></p>';
+            echo '<p><button class="button button-primary">Send payment link</button> <span class="description">Issues the direct-Term offer and records the portal notice and email handoff status accurately; email handoff is not delivery confirmation. The existing Term is funded once the payment is verified; no new class is created here.</span></p>';
             echo '</form>';
         }
         echo '</section>';

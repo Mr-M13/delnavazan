@@ -395,6 +395,12 @@ $workspaceRead = $read('src/Core/Application/EnrolmentWorkspaceReadService.php')
 $contains($workspaceRead, array('public function historicalEnrolmentOptions(', "e.record_model='legacy_phase1' AND e.archived_at IS NULL"), 'The retirement list must read historical rows directly, not through the class-allocation filters.');
 $contains($view, array('$read->historicalEnrolmentOptions()'), 'The retirement control must list the historical enrolments the allocation list hides.');
 
-$contains($repositoryForAdmin, array('return $wpdb->get_row($wpdb->prepare('), 'The shared purchaseForOffer read must keep its original caller scope; notification uses the checked lookup.');
+$contains($repositoryForAdmin, array(
+    'public function purchaseForOffer(int $offerId, bool $lock = false): ?object {',
+    'return $wpdb->get_row($wpdb->prepare(',
+    '"SELECT * FROM {$this->p}commercial_purchases WHERE offer_id=%d ORDER BY id DESC LIMIT 1" . ($lock ? \' FOR UPDATE\' : \'\'),',
+    'public function purchaseForOfferChecked(',
+), 'The shared purchaseForOffer read must keep its original body/caller scope; notification uses the checked lookup.');
+$contains($notificationService, array('purchaseForOfferChecked((int) $prep->offer_id, $lock)'), 'Post-intro notification administration must use the checked paid-offer lookup.');
 
 echo "Enrolment administration workspace contract passed\n";

@@ -119,7 +119,7 @@ def check(ok, message):
     if not ok:
         raise SystemExit('Release diagnostic runtime assertion failed: ' + message)
 
-def isolated_checks(data, label, expected_schema='58'):
+def isolated_checks(data, label, expected_schema='58', expected_plugin_root=True):
     if expected_schema is None:
         check('schema' in data and data.get('schema') is None, label + ': malformed schema must be null')
         check(data.get('schema_status') == 'invalid', label + ': malformed schema status must be invalid')
@@ -128,8 +128,12 @@ def isolated_checks(data, label, expected_schema='58'):
         check(data.get('schema_status') == 'valid', label + ': schema option status must be valid')
     bootstrap = data.get('isolated_bootstrap') or {}
     check(bootstrap.get('read_only') is True, label + ': isolated bootstrap must be read-only')
-    check(bootstrap.get('plugin_root_found') is True, label + ': plugin root must be found')
-    check(bootstrap.get('plugin_bootstrap_file_read') is True, label + ': bootstrap header must be read')
+    if expected_plugin_root:
+        check(bootstrap.get('plugin_root_found') is True, label + ': plugin root must be found')
+        check(bootstrap.get('plugin_bootstrap_file_read') is True, label + ': bootstrap header must be read')
+    else:
+        check(bootstrap.get('plugin_root_found') is False, label + ': plugin root must be absent')
+        check(bootstrap.get('plugin_bootstrap_file_read') is False, label + ': bootstrap header must not be read')
     check(bootstrap.get('plugin_bootstrap_executed') is False, label + ': plugin bootstrap must not execute')
     check(bootstrap.get('runtime_hooks_observed') is False, label + ': runtime hooks must be unavailable')
     check(bootstrap.get('runtime_hooks_status') == 'unavailable_isolated_bootstrap', label + ': isolated bootstrap status')
@@ -254,7 +258,7 @@ check(actors.get('pending_settlements_count') is None, 'failed_reads: pending se
 check(actors.get('pending_settlements_read') == 'read_failed', 'failed_reads: pending settlements read_failed')
 check(failed.get('attendance_cases') is None, 'failed_reads: grouped attendance_cases null')
 missing_root = load('missing_plugin_root')
-isolated_checks(missing_root, 'missing_plugin_root', expected_schema=None)
+isolated_checks(missing_root, 'missing_plugin_root', expected_schema=None, expected_plugin_root=False)
 bootstrap = missing_root.get('isolated_bootstrap') or {}
 check(bootstrap.get('plugin_root_found') is False and bootstrap.get('plugin_bootstrap_file_read') is False, 'missing_plugin_root: plugin root must be absent')
 check(bootstrap.get('plugin_bootstrap_executed') is False, 'missing_plugin_root: bootstrap not executed')

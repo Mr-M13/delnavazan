@@ -3357,4 +3357,77 @@ $fin007DeferredRetry = (new IntroPaymentService())->recordProviderEvent($fin007D
 dzn_checkout_e2e_assert(($fin007DeferredRetry['idempotent'] ?? false) === true && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}operational_exceptions WHERE entity_type='booking_request' AND entity_id=%d AND error_code='intro_payment_refund_awaiting_settlement' AND status='open'", (int) $fin007Deferred['request_id'])) === 1,
     'Deferred refund retry must converge on one resting finance exception');
 
+// FIN-007 follow-up: multiple rejected deferred-refund reconciliations are committed with the
+// payment; a failed exception write must retry every rejected row on redelivery.
+$fin007Multi = $makeFin007Intro('deferred-reconcile-multi', 4000);
+$wpdb->update($p . 'booking_request_confirmations', array('state' => 'confirmed'), array('id' => (int) $fin007Multi['confirmation_id']));
+for ($multiIndex = 1; $multiIndex <= 3; $multiIndex++) {
+    $multiDeferredPayload = array(
+        'reference' => (string) $fin007Multi['reference'], 'provider_key' => 'stripe',
+        'event_reference' => 'evt_Fin007MultiDeferred' . $multiIndex . bin2hex(random_bytes(6)),
+        'refund_reference' => 're_Fin007MultiRefund' . $multiIndex . bin2hex(random_bytes(6)),
+        'event_kind' => 'refund_recorded', 'amount_minor' => 3000, 'currency' => 'AUD',
+        'provider_occurred_at' => $fin007Now, 'provider_mode' => 'test',
+    );
+    $multiDeferred = (new IntroPaymentService())->recordProviderEvent($multiDeferredPayload);
+    dzn_checkout_e2e_assert(($multiDeferred['accepted'] ?? false) === true && ($multiDeferred['reason'] ?? null) === 'refund_awaiting_settlement',
+        'Each FIN-007 pre-settlement refund must remain deferred');
+}
+$fin007MultiPaidPayload = array(
+    'reference' => (string) $fin007Multi['reference'], 'provider_key' => 'stripe',
+    'event_reference' => 'evt_Fin007MultiPaid' . bin2hex(random_bytes(8)),
+    'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD',
+    'provider_occurred_at' => $fin007Now, 'provider_mode' => 'test',
+);
+$fin007Trigger();
+$fin007MultiFailure = null;
+$fin007Suppress = $wpdb->suppress_errors(true);
+try { (new IntroPaymentService())->recordProviderEvent($fin007MultiPaidPayload); }
+catch (\RuntimeException $error) { $fin007MultiFailure = $error->getMessage(); }
+finally { $wpdb->suppress_errors($fin007Suppress); $fin007DropTrigger(); }
+dzn_checkout_e2e_assert($fin007MultiFailure === 'intro_payment_unreconciled_exception_failed', 'A failed deferred-reconciliation exception write must fail the payment decision');
+$fin007MultiObligation = $wpdb->get_row($wpdb->prepare("SELECT state,refunded_amount_minor FROM {$p}intro_payment_obligations WHERE id=%d", (int) $fin007Multi['obligation_id']));
+dzn_checkout_e2e_assert($fin007MultiObligation !== null && (string) $fin007MultiObligation->state === 'paid' && (int) $fin007MultiObligation->refunded_amount_minor === 3000,
+    'The accepted payment and first reconciled refund must remain committed after the exception failure');
+$fin007MultiRejected = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d AND event_kind='refund_recorded' AND result_state='rejected'", (int) $fin007Multi['obligation_id']));
+dzn_checkout_e2e_assert($fin007MultiRejected === 2, 'Both rejected deferred-refund reconciliation facts must remain recorded');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}operational_exceptions WHERE entity_type='booking_request' AND entity_id=%d AND error_code='intro_payment_refund_exceeds_amount' AND status='open'", (int) $fin007Multi['request_id'])) === 0,
+    'A failed reconciliation exception write must leave no claimed open exception');
+$fin007MultiEventsBeforeRetry = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $fin007Multi['obligation_id']));
+$fin007MultiRetry = (new IntroPaymentService())->recordProviderEvent($fin007MultiPaidPayload);
+dzn_checkout_e2e_assert(($fin007MultiRetry['idempotent'] ?? false) === true
+    && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $fin007Multi['obligation_id'])) === $fin007MultiEventsBeforeRetry
+    && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}operational_exceptions WHERE entity_type='booking_request' AND entity_id=%d AND error_code='intro_payment_refund_exceeds_amount' AND status='open'", (int) $fin007Multi['request_id'])) === 1,
+    'Payment redelivery must retry every rejected reconciliation row and converge on one open exception');
+
+// FIN-007 follow-up: manual settlement on a cancelled confirmation records the captured-payment
+// exception atomically; a failed exception write rolls back payment/command so retry converges.
+$fin007Manual = $makeFin007Intro('manual-closed', 4000);
+$wpdb->update($p . 'booking_request_confirmations', array('state' => 'cancelled', 'failure_reason_code' => 'cancelled_before_manual'), array('id' => (int) $fin007Manual['confirmation_id']));
+$fin007ManualUid = (string) $wpdb->get_var($wpdb->prepare("SELECT uid FROM {$p}intro_payment_obligations WHERE id=%d", (int) $fin007Manual['obligation_id']));
+$fin007ManualKey = 'fin007-manual-' . bin2hex(random_bytes(8));
+$fin007ManualKeyDigest = hash('sha256', 'dzn-intro-manual-settlement:' . $fin007ManualKey);
+$fin007Trigger();
+$fin007ManualFailure = null;
+$fin007Suppress = $wpdb->suppress_errors(true);
+try { (new IntroPaymentService())->recordManualSettlement($fin007ManualUid, array('evidence_reference' => 'fin007-manual-closed-evidence', 'provider_occurred_at' => $fin007Now), $fin007ManualKey); }
+catch (\RuntimeException $error) { $fin007ManualFailure = $error->getMessage(); }
+finally { $wpdb->suppress_errors($fin007Suppress); $fin007DropTrigger(); }
+dzn_checkout_e2e_assert($fin007ManualFailure === 'intro_payment_unreconciled_exception_failed', 'A failed captured-on-closed-booking exception write must propagate from manual settlement');
+dzn_checkout_e2e_assert((string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}intro_payment_obligations WHERE id=%d", (int) $fin007Manual['obligation_id'])) === 'pending'
+    && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $fin007Manual['obligation_id'])) === 0
+    && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_commands WHERE command_key_digest=%s", $fin007ManualKeyDigest)) === 0
+    && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}operational_exceptions WHERE entity_type='booking_request' AND entity_id=%d AND error_code='intro_payment_state_conflict' AND status='open'", (int) $fin007Manual['request_id'])) === 0,
+    'Failed manual-settlement exception write must roll back the paid obligation, event and command');
+$fin007ManualRetry = (new IntroPaymentService())->recordManualSettlement($fin007ManualUid, array('evidence_reference' => 'fin007-manual-closed-evidence', 'provider_occurred_at' => $fin007Now), $fin007ManualKey);
+dzn_checkout_e2e_assert(($fin007ManualRetry['accepted'] ?? false) === true && ($fin007ManualRetry['manual'] ?? false) === true
+    && (string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}intro_payment_obligations WHERE id=%d", (int) $fin007Manual['obligation_id'])) === 'paid'
+    && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}operational_exceptions WHERE entity_type='booking_request' AND entity_id=%d AND error_code='intro_payment_state_conflict' AND status='open'", (int) $fin007Manual['request_id'])) === 1,
+    'Retried manual settlement on a cancelled confirmation must commit paid evidence with exactly one open finance exception');
+$fin007ManualReplay = (new IntroPaymentService())->recordManualSettlement($fin007ManualUid, array('evidence_reference' => 'fin007-manual-closed-evidence', 'provider_occurred_at' => $fin007Now), $fin007ManualKey);
+dzn_checkout_e2e_assert(($fin007ManualReplay['idempotent'] ?? false) === true && ($fin007ManualReplay['accepted'] ?? false) === true
+    && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $fin007Manual['obligation_id'])) === 1
+    && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}operational_exceptions WHERE entity_type='booking_request' AND entity_id=%d AND error_code='intro_payment_state_conflict' AND status='open'", (int) $fin007Manual['request_id'])) === 1,
+    'Replayed manual settlement must remain idempotent with one event and one open finance exception');
+
 echo "stripe-checkout-test-mode-e2e-runtime: OK\n";

@@ -222,7 +222,13 @@ final class IntroPaymentService {
                 if ($recordedMode !== PaymentProvenance::UNKNOWN && $recordedMode !== $providerMode) throw new \InvalidArgumentException('intro_payment_conflict');
                 $retryDispatch = ($kind === 'payment_succeeded' && (string) $existing->result_state === 'accepted' && (string) $obligation->state === self::STATE_PAID) ? (int) $obligation->confirmation_id : null;
                 $this->repository->commit();
-                if ($retryDispatch !== null) $this->confirmPaidBooking($retryDispatch);
+                if ($retryDispatch !== null) {
+                    $this->confirmPaidBooking($retryDispatch);
+                    // A deferred refund rejected during reconciliation is committed beside the
+                    // payment event; if its exception write failed, provider redelivery retries
+                    // every rejected reconciliation row, not only the first one.
+                    $this->retryRejectedRefundReconciliationExceptions((int) $obligation->id);
+                }
                 if ($lifecycle && in_array((string) $existing->result_state, array('observed', 'accepted'), true)) $this->recordLifecycleProviderEvent($obligation, $kind);
                 if ((string) $existing->result_state === 'deferred') $this->recordDeferredRefundException($obligation, $existing);
                 // A webhook retry re-records the fingerprinted operational exception so a
@@ -438,8 +444,10 @@ final class IntroPaymentService {
                 $obligation = $this->repository->obligation((int) $command->result_id);
                 if (!$obligation) throw new \RuntimeException('intro_payment_obligation_required');
                 if ((string) $command->command_payload_digest !== $payloadDigest) throw new \RuntimeException('intro_payment_manual_replay_conflict');
+                $confirmationId = (int) $obligation->confirmation_id;
                 $this->repository->commit();
-                return array('accepted' => (string) $obligation->state === self::STATE_PAID, 'reason' => null, 'obligation_id' => (int) $obligation->id, 'idempotent' => true, 'manual' => true);
+                $projectionPending = $this->finalizeManualSettlementProjection($confirmationId);
+                return array('accepted' => (string) $obligation->state === self::STATE_PAID, 'reason' => null, 'obligation_id' => (int) $obligation->id, 'idempotent' => true, 'manual' => true, 'projection_pending' => $projectionPending);
             }
             $obligation = $this->repository->obligationByUid($obligationUid, true);
             if (!$obligation) throw new \InvalidArgumentException('intro_payment_obligation_required');
@@ -470,6 +478,19 @@ final class IntroPaymentService {
                 'intro_obligation_id' => (int) $obligation->id, 'result_state' => self::STATE_PAID,
                 'result_id' => (int) $obligation->id, 'created_at' => $now, 'created_by' => $actor,
             ));
+            $confirmationId = (int) $obligation->confirmation_id;
+            $closedConfirmation = false;
+            if ($confirmationId > 0) {
+                $confirmation = $this->repository->confirmation($confirmationId);
+                if ($confirmation && (string) $confirmation->state === 'cancelled') {
+                    // Record the captured-on-closed-booking finance exception inside the manual
+                    // settlement transaction: if that write fails the paid obligations and command
+                    // roll back, so a fresh or replayed operator retry can converge atomically.
+                    $paidObligation = $this->repository->obligation((int) $obligation->id) ?? $obligation;
+                    $this->recordCapturedOnClosedBooking($paidObligation, 'booking_closed_before_confirmation');
+                    $closedConfirmation = true;
+                }
+            }
             if (strtoupper((string) $obligation->currency) === 'AUD') {
                 if (function_exists('do_action')) do_action('dzn_finance_cash_intro_payment', array(
                     'source_uid' => 'intro:obligation:' . (int) $obligation->id,
@@ -481,20 +502,12 @@ final class IntroPaymentService {
                     'category' => 'Introductory payments',
                 ));
             }
-            $confirmationId = (int) $obligation->confirmation_id;
             $this->repository->commit();
         } catch (\Throwable $error) {
             $this->repository->rollback();
             throw $error;
         }
-        $projectionPending = false;
-        try {
-            $this->confirmPaidBooking($confirmationId);
-        } catch (\Throwable) {
-            // The payment and its paid obligation are already committed. A projection failure is
-            // retried by the existing booking worker; it must never be reported as a lost payment.
-            $projectionPending = true;
-        }
+        $projectionPending = $closedConfirmation ? false : $this->finalizeManualSettlementProjection($confirmationId);
         return array('accepted' => true, 'reason' => null, 'obligation_id' => (int) $obligation->id, 'idempotent' => false, 'manual' => true, 'projection_pending' => $projectionPending);
     }
 
@@ -786,6 +799,52 @@ final class IntroPaymentService {
             }
         }
         return $rejections;
+    }
+
+    /**
+     * Retry fingerprint-keyed exceptions for rejected refund rows created by post-settlement
+     * reconciliation. Rows are identified by their deterministic reconciliation digest against a
+     * still-present deferred refund event; ordinary rejected refunds keep their own delivery retry.
+     */
+    public function retryRejectedRefundReconciliationExceptions(int $obligationId): void {
+        $obligation = $this->repository->obligation($obligationId);
+        if (!$obligation) return;
+        $events = $this->repository->eventsFor((int) $obligation->id);
+        $deferredDigests = array();
+        foreach ($events as $event) {
+            if ((string) $event->event_kind === 'refund_recorded' && (string) $event->result_state === 'deferred') {
+                $deferredDigests[PaymentExecutionIdempotency::eventReference('intro_refund_reconcile:' . (string) $event->uid)] = true;
+            }
+        }
+        if ($deferredDigests === array()) return;
+        foreach ($events as $event) {
+            if ((string) $event->event_kind !== 'refund_recorded' || (string) $event->result_state !== 'rejected') continue;
+            $digest = (string) ($event->provider_event_reference_digest ?? '');
+            if (!isset($deferredDigests[$digest])) continue;
+            $reason = (string) ($event->reason_code ?? '');
+            if ($reason === '') continue;
+            $this->recordRejectedProviderEvent(
+                $obligation, 'refund_recorded', $reason,
+                $event->amount_minor === null ? null : (int) $event->amount_minor,
+                $event->currency === null ? null : (string) $event->currency
+            );
+        }
+    }
+
+    /** Project the already-committed manual payment without swallowing an exception-durability failure. */
+    private function finalizeManualSettlementProjection(int $confirmationId): bool {
+        if ($confirmationId < 1) return false;
+        try {
+            $this->confirmPaidBooking($confirmationId);
+            return false;
+        } catch (\RuntimeException $error) {
+            if ($error->getMessage() === 'intro_payment_unreconciled_exception_failed') throw $error;
+            // The payment and its paid obligation are already committed. A projection failure is
+            // retried by the existing booking worker; it must never be reported as a lost payment.
+            return true;
+        } catch (\Throwable) {
+            return true;
+        }
     }
 
     private function recordDeferredRefundException(object $obligation, ?object $event = null): void {

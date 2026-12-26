@@ -296,3 +296,36 @@ All 372 PR `PHP source contracts` commands passed locally at this head on native
 lint/method-call checks; exact-head CI/runtime suites and the next independent review remain required
 before merge. All findings remain OPEN/unwaived pending exact-head verification, review, merge/deploy
 and formal/cross-model verification.
+
+## 9. Independent review cycle 5 corrections (primary GPT-6.2 reviewer)
+
+Cycle 5 returned `CHANGES_REQUIRED` on `e4c8c3bf` with four findings; this correction round addresses
+them before the next exact-head review:
+1. **Account digest domain:** recovery compares the commercial evidence account digest only within
+   its own verified domain by resolving the account's canonical reference and hashing it with
+   `CommercialIdempotency::evidence`, never against the payment-execution reference digest column.
+   Signed E2E scenarios C and I now carry an explicit correct `provider_account_reference` across
+   both delayed ordering paths (settlement-before-mapping and mapping-before-settlement).
+2. **Intro dispute ordering:** prior amount/currency validation ignores rejected observations;
+   exposure is grouped per dispute by provider timestamp, and same-timestamp contradictory terminal
+   states conservatively retain recorded-loss exposure regardless of delivery order while recording
+   a visible `intro_payment_state_conflict` exception. Unit tests cover rejected wrong-currency
+   reversal before valid loss and same-timestamp contradictions in both orders; signed E2E intro
+   dispute cases cover the same paths through the webhook/intake boundary.
+3. **Legacy promotion proof:** verified loss promotion now persists the verified provider account id,
+   transition time and event uid in the existing accepted-chargeback exception audit record (even
+   when an older deduplicated exception lacks proof), so reversal account/time ordering applies
+   identically to promoted and new rows; signed E2E M now sends an older `won` reversal after
+   promotion and proves the authoritative loss and exposure remain intact with a visible conflict.
+4. **Delivery-to-outcome linkage:** every verified financial delivery with an event uid records a
+   deterministic `record_event_evidence_link` command mapping event uid to the result evidence id
+   inside the outcome transaction (accepted, deferred, rejected, unmatched and reused-evidence
+   paths), independent of deduplicated exception text. Maintenance resolves the link from this
+   command (with exception safe_detail fallback for earlier rows), and signed E2E K2 interrupts the
+   decision append after a committed rejection and after an evidence-reuse delivery, proving
+   maintenance publishes the owed refused/reconciled decisions without duplicate evidence or review.
+
+Local checks at this correction head: targeted contracts/tests and lint/method-call checks pass on
+native PHP 8.3.35; exact-head CI and next independent review remain required. All findings remain
+OPEN/unwaived pending exact-head verification, review, merge/deploy and formal/cross-model
+verification.

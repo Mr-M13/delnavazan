@@ -644,6 +644,7 @@ $refundC = 're_' . bin2hex(random_bytes(12));
 $refundCObject = array(
     'id' => $refundC, 'object' => 'refund', 'amount' => 7000, 'currency' => strtolower((string) $offerC['currency']),
     'status' => 'succeeded', 'created' => time() - 20, 'charge' => $chargeC, 'payment_intent' => $intentC,
+    'metadata' => array('provider_account_reference' => $accountReference),
 );
 $refundCBody = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 19, 'livemode' => false, 'data' => array('object' => $refundCObject)));
 $intake->receive('stripe', $selector, $refundCBody, $headersFor($refundCBody));
@@ -808,11 +809,13 @@ $offerI = $finI['offer'];
 $obligationIId = (int) $finI['obligation']['obligation_id'];
 $chargeI = 'ch_' . bin2hex(random_bytes(12));
 $refundI = 're_' . bin2hex(random_bytes(12));
+$refundICreated = time() - 20;
 $refundIBody = (string) wp_json_encode(array(
     'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 19, 'livemode' => false,
     'data' => array('object' => array(
         'id' => $refundI, 'object' => 'refund', 'amount' => 7000, 'currency' => strtolower((string) $offerI['currency']),
-        'status' => 'succeeded', 'created' => time() - 20, 'charge' => $chargeI,
+        'status' => 'succeeded', 'created' => $refundICreated, 'charge' => $chargeI,
+        'metadata' => array('provider_account_reference' => $accountReference),
     )),
 ));
 $intake->receive('stripe', $selector, $refundIBody, $headersFor($refundIBody));
@@ -919,6 +922,61 @@ $decisionK = $latestDecisionForEvent($eventKId);
 dzn_checkout_e2e_assert($decisionK !== null && (string) $decisionK->reason_code === 'evidence_reconciled' && (string) $decisionK->r2_consequence_state === 'applied', 'The recovered pending decision must complete after settlement');
 dzn_checkout_e2e_assert((new ManualRefundService())->refundBalance($obligationKId)['remaining_minor'] === 20000, 'The recovered interrupted refund must consume exactly once');
 
+// K2. Interrupted decision append after a committed rejection and after evidence reuse must
+//     also be recoverable through the durable delivery link.
+$shouldThrowDecision = true;
+add_action('dzn_phase_2a2t_before_provider_event_decision_append', $decisionLossHook, 10, 2);
+$rejectRefundK2 = 're_' . bin2hex(random_bytes(12));
+$rejectBodyK2 = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 12, 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $rejectRefundK2, 'object' => 'refund', 'amount' => 1000, 'currency' => 'usd', 'status' => 'succeeded',
+        'created' => time() - 13, 'charge' => 'ch_' . bin2hex(random_bytes(12)),
+        'metadata' => array('obligation_reference' => (string) $offerJ['offer_uid'] . ':1', 'provider_account_reference' => $accountReference),
+    )),
+));
+$rejectLossCaught = '';
+try {
+    $intake->receive('stripe', $selector, $rejectBodyK2, $headersFor($rejectBodyK2));
+} catch (\Throwable $error) {
+    $rejectLossCaught = $error->getMessage();
+}
+remove_action('dzn_phase_2a2t_before_provider_event_decision_append', $decisionLossHook, 10);
+dzn_checkout_e2e_assert($rejectLossCaught === 'simulated_decision_append_loss', 'The rejection boundary must stop before publishing its decision');
+$rejectEventK2 = (int) $wpdb->get_var("SELECT id FROM {$p}payment_provider_events ORDER BY id DESC LIMIT 1");
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d", $rejectEventK2)) === 0, 'The rejected delivery must commit its evidence outcome with no first decision');
+$rejectEvidenceK2 = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund' AND processing_state='rejected' ORDER BY id DESC LIMIT 1", $obligationJId));
+dzn_checkout_e2e_assert($rejectEvidenceK2 !== null && (string) $rejectEvidenceK2->reason_code === 'currency_mismatch', 'The rejected delivery must preserve rejected evidence');
+DeferredFinancialReconciliationHook::runMaintenance();
+$recoveredRejectDecisionK2 = $latestDecisionForEvent($rejectEventK2);
+dzn_checkout_e2e_assert($recoveredRejectDecisionK2 !== null && (string) $recoveredRejectDecisionK2->decision_state === 'refused' && (string) $recoveredRejectDecisionK2->reason_code === 'evidence_rejected', 'Maintenance must recover a missing decision for committed rejected evidence');
+$evidenceIReuseBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund'", $obligationIId));
+$reviewIReuseBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE obligation_id=%d AND kind='refund'", $obligationIId));
+$shouldThrowDecision = true;
+add_action('dzn_phase_2a2t_before_provider_event_decision_append', $decisionLossHook, 10, 2);
+$reuseBodyI = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 2, 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $refundI, 'object' => 'refund', 'amount' => 7000, 'currency' => strtolower((string) $offerI['currency']),
+        'status' => 'succeeded', 'created' => $refundICreated, 'charge' => $chargeI,
+        'metadata' => array('provider_account_reference' => $accountReference),
+    )),
+));
+$reuseLossCaught = '';
+try {
+    $intake->receive('stripe', $selector, $reuseBodyI, $headersFor($reuseBodyI));
+} catch (\Throwable $error) {
+    $reuseLossCaught = $error->getMessage();
+}
+remove_action('dzn_phase_2a2t_before_provider_event_decision_append', $decisionLossHook, 10);
+dzn_checkout_e2e_assert($reuseLossCaught === 'simulated_decision_append_loss', 'The evidence-reuse delivery must stop before publishing its decision');
+$reuseEventI = (int) $wpdb->get_var("SELECT id FROM {$p}payment_provider_events ORDER BY id DESC LIMIT 1");
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d", $reuseEventI)) === 0, 'The evidence-reuse delivery must have no first decision');
+DeferredFinancialReconciliationHook::runMaintenance();
+$recoveredReuseDecisionI = $latestDecisionForEvent($reuseEventI);
+dzn_checkout_e2e_assert($recoveredReuseDecisionI !== null && (string) $recoveredReuseDecisionI->decision_state === 'translated' && (string) $recoveredReuseDecisionI->reason_code === 'evidence_reconciled' && (int) $recoveredReuseDecisionI->commercial_evidence_id === (int) $acceptedI->id, 'Maintenance must recover a missing decision for a reused-evidence delivery');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund'", $obligationIId)) === $evidenceIReuseBefore && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE obligation_id=%d AND kind='refund'", $obligationIId)) === $reviewIReuseBefore, 'Recovering the reused-evidence delivery must not duplicate evidence or review cases');
+
 // L. More than 500 permanent unmatched rows must not starve a later mapped row: the bounded
 //    maintenance sweep advances its durable cursor and reaches later work without unbounded scans.
 $finL = $newFinancialOffer('bounded-backlog');
@@ -1011,6 +1069,20 @@ $balanceM = (new ManualRefundService())->refundBalance($obligationMId);
 dzn_checkout_e2e_assert((int) $balanceM['unresolved_chargeback_minor'] === 0 && (int) $balanceM['chargeback_minor'] === 5000 && (int) $balanceM['remaining_minor'] === 20000, 'The resolved legacy chargeback must count as authoritative exposure without blocking refunds as unresolved');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d AND kind='chargeback' AND state='review_required'", (int) $legacyEvidenceM->id)) === 1, 'The resolved legacy chargeback must have one routed review case');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE evidence_id=%d AND reason_code='chargeback_evidence_received' AND state='open'", (int) $legacyEvidenceM->id)) === 1, 'The authoritative transition must leave the normal accepted-chargeback exception visible');
+$staleWonBodyM = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => time() - 60, 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $disputeM, 'object' => 'dispute', 'amount' => 5000, 'currency' => 'aud', 'status' => 'won',
+        'created' => $legacyEpochM, 'charge' => $chargeM,
+    )),
+));
+$staleWonResultM = $intake->receive('stripe', $selector, $staleWonBodyM, $headersFor($staleWonBodyM));
+dzn_checkout_e2e_assert(($staleWonResultM['verification_state'] ?? null) === 'verified' && (int) ($staleWonResultM['status'] ?? 0) === 200, 'The stale reversal delivery must be receipted and decided safely');
+$afterStaleM = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $legacyEvidenceM->id));
+dzn_checkout_e2e_assert($afterStaleM !== null && (string) $afterStaleM->processing_state === 'accepted' && (string) $afterStaleM->reason_code === 'chargeback_authoritative_lost', 'An older reversal after legacy promotion must not clear the authoritative accepted chargeback');
+$balanceAfterStaleM = (new ManualRefundService())->refundBalance($obligationMId);
+dzn_checkout_e2e_assert((int) $balanceAfterStaleM['chargeback_minor'] === 5000 && (int) $balanceAfterStaleM['unresolved_chargeback_minor'] === 0 && (int) $balanceAfterStaleM['remaining_minor'] === 20000, 'The promoted legacy loss must keep consuming exposure against a stale reversal');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='conflicting_payment_evidence' AND obligation_id=%d AND state='open'", $obligationMId)) >= 1, 'The stale reversal contradiction must be visible as a conflicting payment exception');
 
 // An identical duplicate verified webhook must converge on the existing event and settlement.
 $eventsBeforeReplay = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_events");
@@ -1120,6 +1192,77 @@ $introReplay = $intake->receive('stripe', $selector, $introBody, $headersFor($in
 dzn_checkout_e2e_assert(($introReplay['verification_state'] ?? null) === 'verified', 'Duplicate intro webhook must be acknowledged');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $introObligation['obligation_id'])) === $introEvents && $introEvents === 1, 'Duplicate intro webhook must not create duplicate payment evidence');
 dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}commercial_offers") === $offersBeforeIntro, 'Intro webhook must not create a commercial offer');
+
+// Signed intro dispute lifecycle: wrong-currency reversal before a valid loss, and contradictory
+// same-timestamp terminal transitions in both delivery orders, keep exposure deterministic.
+$makeIntroLifecycleObligation = static function (string $label) use ($wpdb, $p, $studentId, $introCourseId, $fixture, $introNow): array {
+    $suffix = bin2hex(random_bytes(5));
+    $wpdb->insert($p . 'booking_requests', array('uid' => Identifier::uid(), 'reference_code' => null, 'student_id' => $studentId, 'requested_instrument_id' => (int) $wpdb->get_var($wpdb->prepare("SELECT instrument_id FROM {$p}courses WHERE id=%d", $introCourseId)), 'selected_intro_course_id' => $introCourseId, 'lifecycle_status' => 'submitted', 'resolution_state' => 'unresolved', 'retention_due_at' => gmdate('Y-m-d H:i:s', time() + 86400), 'version' => 1, 'created_at' => $introNow, 'updated_at' => $introNow, 'created_by' => 1, 'updated_by' => 1));
+    $requestId = (int) $wpdb->insert_id;
+    $wpdb->insert($p . 'booking_request_contact_snapshots', array('booking_request_id' => $requestId, 'snapshot_sequence' => 1, 'full_name' => 'Stripe intro lifecycle student', 'email' => 'stripe-intro-life-' . $suffix . '@example.invalid', 'mobile' => '+61400000000', 'country' => 'AU', 'city' => 'Sydney', 'timezone' => 'Australia/Sydney', 'communication_language' => 'en', 'whatsapp_same_as_mobile' => 1, 'whatsapp_number' => '+61400000000', 'privacy_notice_version' => '1', 'privacy_notice_accepted' => 1, 'privacy_notice_accepted_at' => $introNow, 'submission_source' => 'runtime', 'created_at' => $introNow));
+    $wpdb->insert($p . 'booking_request_teacher_deliveries', array('uid' => Identifier::uid(), 'booking_request_id' => $requestId, 'requested_time_id' => 0, 'teacher_id' => (int) ($fixture['teachers'][0] ?? 1), 'state' => 'accepting', 'match_strength' => 'strong', 'created_at' => $introNow, 'updated_at' => $introNow));
+    $deliveryId = (int) $wpdb->insert_id;
+    $wpdb->insert($p . 'booking_request_confirmations', array('uid' => Identifier::uid(), 'delivery_id' => $deliveryId, 'booking_request_id' => $requestId, 'requested_time_id' => 0, 'teacher_id' => (int) ($fixture['teachers'][0] ?? 1), 'connection_id' => 0, 'state' => 'awaiting_payment', 'version' => 1, 'starts_at_utc' => gmdate('Y-m-d H:i:s', time() + 86400), 'ends_at_utc' => gmdate('Y-m-d H:i:s', time() + 88200), 'schedule_timezone' => 'Australia/Sydney', 'local_wall_date' => gmdate('Y-m-d', time() + 86400), 'local_wall_time' => '10:00:00', 'provider_code' => 'google_calendar', 'provider_event_digest' => null, 'failure_reason_code' => null, 'attempt_count' => 0, 'next_attempt_at' => $introNow, 'confirmed_at' => null, 'created_at' => $introNow, 'created_by' => 1, 'updated_at' => $introNow, 'updated_by' => 1));
+    $confirmationId = (int) $wpdb->insert_id;
+    $obligation = (new IntroPaymentService())->ensureObligation(array('booking_request_id' => $requestId, 'confirmation_id' => $confirmationId, 'student_id' => $studentId, 'teacher_id' => (int) ($fixture['teachers'][0] ?? 1), 'course_id' => $introCourseId, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 10000), 'stripe-intro-lifecycle-' . $label . '-' . $suffix);
+    $paid = (new IntroPaymentService())->recordProviderEvent(array(
+        'reference' => (string) $obligation['reference'], 'provider_key' => 'stripe',
+        'event_reference' => 'evt_Paid' . substr(hash('sha256', $label . $suffix), 0, 20),
+        'event_kind' => 'payment_succeeded', 'amount_minor' => 10000, 'currency' => 'AUD',
+        'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'test',
+    ));
+    dzn_checkout_e2e_assert($paid['accepted'] === true, 'The intro lifecycle obligation must settle before dispute events');
+    return array('obligation_id' => (int) $obligation['obligation_id'], 'reference' => (string) $obligation['reference']);
+};
+$sendSignedIntroDispute = static function (string $reference, string $disputeId, string $status, int $amount, string $currency, int $objectCreated, int $eventCreated) use ($intake, $selector, $headersFor, $accountReference): array {
+    $body = (string) wp_json_encode(array(
+        'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => $eventCreated, 'livemode' => false,
+        'data' => array('object' => array(
+            'id' => $disputeId, 'object' => 'dispute', 'amount' => $amount, 'currency' => $currency, 'status' => $status,
+            'created' => $objectCreated, 'charge' => 'ch_' . bin2hex(random_bytes(12)),
+            'metadata' => array('obligation_reference' => $reference, 'provider_account_reference' => $accountReference),
+        )),
+    ));
+    return $intake->receive('stripe', $selector, $body, $headersFor($body));
+};
+$sendIntroRefund = static function (string $reference, string $refundId, int $amount, string $currency): array {
+    return (new IntroPaymentService())->recordProviderEvent(array(
+        'reference' => $reference, 'provider_key' => 'stripe', 'event_reference' => 'evt_Refund' . substr(hash('sha256', $refundId), 0, 20),
+        'refund_reference' => $refundId, 'event_kind' => 'refund_recorded', 'amount_minor' => $amount,
+        'currency' => $currency, 'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'test',
+    ));
+};
+$introLifeA = $makeIntroLifecycleObligation('wrong-currency-first');
+$introLifeAId = $introLifeA['obligation_id'];
+$badRevA = $sendSignedIntroDispute($introLifeA['reference'], 'dp_' . bin2hex(random_bytes(12)), 'won', 3000, 'usd', time() - 200, time() - 190);
+dzn_checkout_e2e_assert(($badRevA['verification_state'] ?? null) === 'verified' && (int) ($badRevA['status'] ?? 0) === 200, 'The wrong-currency intro reversal webhook must be acknowledged safely');
+$badRevEventA = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}intro_payment_events WHERE intro_obligation_id=%d ORDER BY id DESC LIMIT 1", $introLifeAId));
+dzn_checkout_e2e_assert($badRevEventA !== null && (string) $badRevEventA->result_state === 'rejected' && (string) $badRevEventA->reason_code === 'intro_payment_currency_mismatch', 'A wrong-currency intro reversal observation must be stored rejected and visible');
+$disputeA = 'dp_' . bin2hex(random_bytes(12));
+$validLossA = $sendSignedIntroDispute($introLifeA['reference'], $disputeA, 'lost', 3000, 'aud', time() - 180, time() - 170);
+dzn_checkout_e2e_assert(($validLossA['verification_state'] ?? null) === 'verified' && (int) ($validLossA['status'] ?? 0) === 200, 'The valid intro loss after a rejected reversal must be acknowledged');
+$validLossEventA = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}intro_payment_events WHERE intro_obligation_id=%d ORDER BY id DESC LIMIT 1", $introLifeAId));
+dzn_checkout_e2e_assert($validLossEventA !== null && (string) $validLossEventA->result_state === 'accepted' && (string) $validLossEventA->event_kind === 'chargeback_recorded', 'A valid intro loss must remain accepted after an earlier rejected observation');
+$overIntroLifeA = $sendIntroRefund($introLifeA['reference'], 're_' . bin2hex(random_bytes(10)), 7001, 'AUD');
+dzn_checkout_e2e_assert($overIntroLifeA['accepted'] === false && $overIntroLifeA['reason'] === 'intro_payment_refund_exceeds_amount', 'The rejected observation must not erase the valid loss exposure');
+$okIntroLifeA = $sendIntroRefund($introLifeA['reference'], 're_' . bin2hex(random_bytes(10)), 7000, 'AUD');
+dzn_checkout_e2e_assert($okIntroLifeA['accepted'] === true, 'A refund within the valid intro loss exposure must remain possible');
+$sameTime = time() - 120;
+foreach (array('loss-first', 'reversal-first') as $contradictionOrder) {
+    $introLife = $makeIntroLifecycleObligation($contradictionOrder);
+    $lifeId = $introLife['obligation_id'];
+    $disputeId = 'dp_' . bin2hex(random_bytes(12));
+    $firstStatus = $contradictionOrder === 'loss-first' ? 'lost' : 'won';
+    $secondStatus = $contradictionOrder === 'loss-first' ? 'won' : 'lost';
+    $first = $sendSignedIntroDispute($introLife['reference'], $disputeId, $firstStatus, 3000, 'aud', $sameTime, $sameTime);
+    $second = $sendSignedIntroDispute($introLife['reference'], $disputeId, $secondStatus, 3000, 'aud', $sameTime, $sameTime);
+    dzn_checkout_e2e_assert(($first['verification_state'] ?? null) === 'verified' && ($second['verification_state'] ?? null) === 'verified', 'Both same-timestamp contradictory intro terminal transitions must be acknowledged');
+    dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d AND result_state='accepted' AND event_kind IN ('chargeback_recorded','chargeback_reversed')", $lifeId)) === 2, 'Both contradictory same-timestamp terminal transitions must remain visible durable facts');
+    $overIntroLife = $sendIntroRefund($introLife['reference'], 're_' . bin2hex(random_bytes(10)), 7001, 'AUD');
+    dzn_checkout_e2e_assert($overIntroLife['accepted'] === false && $overIntroLife['reason'] === 'intro_payment_refund_exceeds_amount', 'A same-timestamp contradiction must conservatively retain loss exposure in order: ' . $contradictionOrder);
+    $okIntroLife = $sendIntroRefund($introLife['reference'], 're_' . bin2hex(random_bytes(10)), 7000, 'AUD');
+    dzn_checkout_e2e_assert($okIntroLife['accepted'] === true, 'A refund within remaining exposure must succeed for same-timestamp contradiction order: ' . $contradictionOrder);
+}
 
 /* -------------------------------------------------------------------------------------------------
  * [H1-1]/[H1-2]/[H1-3] Webhook receipt hygiene on the real registered route.

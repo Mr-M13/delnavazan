@@ -248,8 +248,10 @@ final class IntroPaymentService {
                     } elseif ($amount > (int) $obligation->amount_minor) {
                         $lifecycleReason = 'intro_payment_amount_mismatch';
                     } elseif ($disputePrefix !== '') {
-                        // Every transition of one dispute must keep the same amount and currency.
+                        // Every accepted/observed transition of one dispute must keep the same amount
+                        // and currency. Rejected observations never constrain a later valid fact.
                         foreach ($this->repository->eventsFor((int) $obligation->id) as $prior) {
+                            if (!in_array((string) $prior->result_state, array('accepted', 'observed'), true)) continue;
                             if (!in_array((string) $prior->event_kind, array('chargeback_recorded', 'chargeback_reversed'), true)) continue;
                             if (substr((string) $prior->provider_event_reference_digest, 0, 32) !== $disputePrefix) continue;
                             if ($prior->amount_minor !== null && (int) $prior->amount_minor !== $amount) { $lifecycleReason = 'intro_payment_amount_mismatch'; break; }
@@ -258,6 +260,15 @@ final class IntroPaymentService {
                     }
                 }
                 $acceptedLifecycle = $lifecycleReason === null && in_array($kind, array('chargeback_recorded', 'chargeback_reversed'), true);
+                $terminalContradiction = false;
+                if ($acceptedLifecycle && $disputePrefix !== '') {
+                    foreach ($this->repository->eventsFor((int) $obligation->id) as $prior) {
+                        if ((string) $prior->result_state !== 'accepted') continue;
+                        if (!in_array((string) $prior->event_kind, array('chargeback_recorded', 'chargeback_reversed'), true)) continue;
+                        if (substr((string) $prior->provider_event_reference_digest, 0, 32) !== $disputePrefix) continue;
+                        if ((string) $prior->provider_occurred_at === $storedOccurredAt && (string) $prior->event_kind !== $kind) { $terminalContradiction = true; break; }
+                    }
+                }
                 $resultState = $lifecycleReason !== null ? 'rejected' : ($acceptedLifecycle ? 'accepted' : 'observed');
                 $this->repository->insertEvent(array(
                     'uid' => Identifier::uid(), 'intro_obligation_id' => (int) $obligation->id,
@@ -272,6 +283,7 @@ final class IntroPaymentService {
                     return array('accepted' => false, 'reason' => $lifecycleReason, 'obligation_id' => (int) $obligation->id, 'idempotent' => false);
                 }
                 $this->recordLifecycleProviderEvent($obligation, $kind);
+                if ($terminalContradiction) $this->recordChargebackContradiction($obligation, (string) $storedOccurredAt);
                 return array('accepted' => true, 'reason' => null, 'obligation_id' => (int) $obligation->id, 'idempotent' => false);
             }
             $reason = null;
@@ -703,19 +715,27 @@ final class IntroPaymentService {
      * exposure belonging to another dispute.
      */
     private function introChargebackExposure(int $obligationId): int {
-        $latest = array();
+        $groups = array();
         foreach ($this->repository->eventsFor($obligationId) as $e) {
             if ((string) $e->result_state !== 'accepted') continue;
             $kind = (string) $e->event_kind;
             if (!in_array($kind, array('chargeback_recorded', 'chargeback_reversed'), true)) continue;
             $key = substr((string) $e->provider_event_reference_digest, 0, 32);
-            $sort = (string) ($e->provider_occurred_at ?? '') . '|' . str_pad((string) (int) $e->id, 20, '0', STR_PAD_LEFT);
-            if (!isset($latest[$key]) || strcmp($sort, $latest[$key]['sort']) > 0) {
-                $latest[$key] = array('sort' => $sort, 'kind' => $kind, 'amount' => max(0, (int) $e->amount_minor));
-            }
+            $at = (string) ($e->provider_occurred_at ?? '');
+            if (!isset($groups[$key][$at])) $groups[$key][$at] = array();
+            $groups[$key][$at][$kind] = max($groups[$key][$at][$kind] ?? 0, max(0, (int) $e->amount_minor));
         }
         $exposure = 0;
-        foreach ($latest as $row) if ($row['kind'] === 'chargeback_recorded') $exposure += (int) $row['amount'];
+        foreach ($groups as $byTime) {
+            ksort($byTime, SORT_STRING);
+            $latestAt = array_key_last($byTime);
+            if ($latestAt === null) continue;
+            $states = $byTime[$latestAt];
+            // Contradictory terminal states at the same provider timestamp are ambiguous: hold them
+            // for review and conservatively retain the recorded-loss exposure independent of the
+            // order in which the two deliveries arrived.
+            if (isset($states['chargeback_recorded'])) $exposure += (int) $states['chargeback_recorded'];
+        }
         return $exposure;
     }
 
@@ -990,6 +1010,33 @@ final class IntroPaymentService {
      * reversed disputes and accepted chargebacks on an intro payment do not mutate booking/payment
      * state here; they stay visible as an operator finance exception for reconciliation.
      */
+    private function recordChargebackContradiction(object $obligation, string $transitionAt): void {
+        $requestId = (int) $obligation->booking_request_id;
+        $reason = 'intro_payment_state_conflict';
+        $detail = 'kind=chargeback_contradiction;reason=' . $reason . ';transition_at=' . $transitionAt
+            . ';amount_minor=' . (int) $obligation->amount_minor . ';currency=' . (string) $obligation->currency;
+        if ($this->operatorException !== null) {
+            ($this->operatorException)($requestId, $reason, $detail, (int) $obligation->id);
+            return;
+        }
+        if (!class_exists(ExceptionService::class)) return;
+        try {
+            (new ExceptionService())->recordTrusted(array(
+                'exception_type' => 'intro_payment_unreconciled',
+                'severity' => 'error',
+                'entity_type' => 'booking_request',
+                'entity_id' => $requestId,
+                'fingerprint_key' => 'chargeback_contradiction:' . $reason . ':' . $transitionAt,
+                'summary' => 'Contradictory same-timestamp intro dispute transitions require finance review',
+                'safe_detail' => $detail,
+                'error_code' => $reason,
+                'retry_available' => false,
+            ));
+        } catch (\Throwable $error) {
+            if (function_exists('do_action')) do_action('dzn_intro_payment_unreconciled_exception_failed', (int) $obligation->id, get_class($error));
+        }
+    }
+
     private function recordLifecycleProviderEvent(object $obligation, string $kind): void {
         if (!in_array($kind, array('refund_failed', 'chargeback_pending', 'chargeback_recorded', 'chargeback_reversed'), true)) return;
         $requestId = (int) $obligation->booking_request_id;

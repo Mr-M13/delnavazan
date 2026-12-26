@@ -121,6 +121,13 @@ final class CommercialPaymentRepository {
     public function evidenceIdForEventUid(string $eventUid): ?int {
         global $wpdb;
         if (preg_match('/^[0-9A-HJKMNP-TV-Z]{26}$/D', $eventUid) !== 1) return null;
+        $linkDigest=\Delnavazan\Platform\Core\Application\CommercialIdempotency::key('dzn_financial_event_link:'.$eventUid);
+        $id = (int)$wpdb->get_var($wpdb->prepare(
+            "SELECT result_id FROM {$this->p}commercial_commands WHERE command_key_digest=%s AND operation='record_event_evidence_link' AND result_id IS NOT NULL LIMIT 1",
+            $linkDigest
+        ));
+        if ($id > 0) return $id;
+        // Compatibility for evidence linked only through retained exception metadata from earlier builds.
         $needle = '"event_uid":"' . $eventUid . '"';
         $id = (int)$wpdb->get_var($wpdb->prepare(
             "SELECT evidence_id FROM {$this->p}commercial_exceptions WHERE evidence_id IS NOT NULL AND INSTR(safe_detail,%s)>0 ORDER BY id DESC LIMIT 1",

@@ -1475,7 +1475,6 @@ final class CommercialPaymentService {
             $purchase=$this->repository->purchaseByOffer((int)$offer->id,true);
             $ambiguousReconciledChargeback=false;
             if($kind==='chargeback'){
-                $detail=null;
                 $exception=$this->retainedAttributionProofMetadata((int)$evidence->id);
                 $eventAccount=isset($exception['provider_account_id'])?(int)$exception['provider_account_id']:0;
                 $eventTransition=isset($exception['transition_at'])?(string)$exception['transition_at']:null;

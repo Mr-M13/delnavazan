@@ -539,6 +539,9 @@ try {
 dzn_checkout_e2e_assert($manualRefusal === 'manual_refund_over_refund_detected', 'A fully consumed/over-exposed obligation must refuse another manual refund and surface the over-exposure exception');
 
 // B. Chargeback before settlement: deferred -> accepted after settlement -> reversed by authoritative state.
+// Capture one reference instant so every provider object/event timestamp in this scenario is
+// deterministic regardless of wall-clock second boundaries between deliveries.
+$disputeBClock = time();
 $finB = $newFinancialOffer('pre-settlement-chargeback');
 $offerB = $finB['offer'];
 $obligationBId = (int) $finB['obligation']['obligation_id'];
@@ -547,17 +550,17 @@ $linkObject($obligationBId, 'charge', $chargeB, 'pre-chargeback');
 $disputeB = 'dp_' . bin2hex(random_bytes(12));
 $disputeBObject = array(
     'id' => $disputeB, 'object' => 'dispute', 'amount' => 6000, 'currency' => strtolower((string) $offerB['currency']),
-    'status' => 'needs_response', 'created' => time() - 10, 'charge' => $chargeB,
+    'status' => 'needs_response', 'created' => $disputeBClock - 10, 'charge' => $chargeB,
 );
 $disputeBPendingBody = (string) wp_json_encode(array(
-    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.created', 'created' => time() - 9, 'livemode' => false,
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.created', 'created' => $disputeBClock - 9, 'livemode' => false,
     'data' => array('object' => $disputeBObject),
 ));
 $intake->receive('stripe', $selector, $disputeBPendingBody, $headersFor($disputeBPendingBody));
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='chargeback_pending' AND state='open' AND obligation_id=%d", $obligationBId)) === 1, 'A pre-settlement pending dispute must be visible without counting money');
 $disputeBLostObject = array_merge($disputeBObject, array('status' => 'lost'));
 $disputeBLostBody = (string) wp_json_encode(array(
-    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => time() - 8, 'livemode' => false,
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => $disputeBClock - 8, 'livemode' => false,
     'data' => array('object' => $disputeBLostObject),
 ));
 $intake->receive('stripe', $selector, $disputeBLostBody, $headersFor($disputeBLostBody));
@@ -584,7 +587,7 @@ try {
 }
 dzn_checkout_e2e_assert($manualRefusalB === 'manual_refund_exceeds_remaining', 'A manual refund above the remaining balance after an accepted chargeback must fail closed');
 $disputeBWonBody = (string) wp_json_encode(array(
-    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => time() - 7, 'livemode' => false,
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => $disputeBClock - 7, 'livemode' => false,
     'data' => array('object' => array_merge($disputeBObject, array('status' => 'won'))),
 ));
 $intake->receive('stripe', $selector, $disputeBWonBody, $headersFor($disputeBWonBody));
@@ -594,12 +597,12 @@ $balanceB = (new ManualRefundService())->refundBalance($obligationBId);
 dzn_checkout_e2e_assert((int) $balanceB['chargeback_minor'] === 0 && (int) $balanceB['remaining_minor'] === 25000, 'A reversed dispute must restore the remaining refundable amount');
 // A reversal that arrives before any accepted chargeback blocks a later out-of-order loss.
 $disputeB2 = 'dp_' . bin2hex(random_bytes(12));
-$disputeB2Base = array('id' => $disputeB2, 'object' => 'dispute', 'amount' => 3000, 'currency' => strtolower((string) $offerB['currency']), 'created' => time() - 6, 'charge' => $chargeB);
+$disputeB2Base = array('id' => $disputeB2, 'object' => 'dispute', 'amount' => 3000, 'currency' => strtolower((string) $offerB['currency']), 'created' => $disputeBClock - 6, 'charge' => $chargeB);
 // The won reversal is the later provider event (created -3) delivered first; the earlier lost
 // event (created -4) arrives later out of order and must not override the authoritative reversal.
-$wonFirstBody = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => time() - 3, 'livemode' => false, 'data' => array('object' => array_merge($disputeB2Base, array('status' => 'won')))));
+$wonFirstBody = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => $disputeBClock - 3, 'livemode' => false, 'data' => array('object' => array_merge($disputeB2Base, array('status' => 'won')))));
 $intake->receive('stripe', $selector, $wonFirstBody, $headersFor($wonFirstBody));
-$lostSecondBody = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => time() - 4, 'livemode' => false, 'data' => array('object' => array_merge($disputeB2Base, array('status' => 'lost')))));
+$lostSecondBody = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => $disputeBClock - 4, 'livemode' => false, 'data' => array('object' => array_merge($disputeB2Base, array('status' => 'lost')))));
 $intake->receive('stripe', $selector, $lostSecondBody, $headersFor($lostSecondBody));
 $blockedChargeback = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='chargeback' ORDER BY id DESC LIMIT 1", $obligationBId));
 dzn_checkout_e2e_assert($blockedChargeback !== null && (string) $blockedChargeback->processing_state === 'rejected' && (string) $blockedChargeback->reason_code === 'chargeback_reversed', 'An out-of-order accepted chargeback after a reversal marker must be preserved as rejected evidence');

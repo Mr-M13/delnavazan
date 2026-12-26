@@ -1314,21 +1314,24 @@ $commRevObj = $unequalCommBase - 5;
 $commRevEvent = $unequalCommBase - 1;
 $unequalCommercialBalances = array();
 foreach (array(
-    'rev-first' => array('offer' => $offerI, 'obligationId' => $obligationIId, 'charge' => $chargeI, 'first' => 'won', 'firstAmount' => 3000, 'firstObj' => $commRevObj, 'firstEvent' => $commRevEvent, 'second' => 'lost', 'secondAmount' => 6000, 'secondObj' => $commLossObj, 'secondEvent' => $commLossEvent),
-    'loss-first' => array('offer' => $offerC, 'obligationId' => $obligationCId, 'charge' => $chargeC, 'first' => 'lost', 'firstAmount' => 6000, 'firstObj' => $commLossObj, 'firstEvent' => $commLossEvent, 'second' => 'won', 'secondAmount' => 3000, 'secondObj' => $commRevObj, 'secondEvent' => $commRevEvent),
+    'rev-first' => array('offer' => $offerI, 'obligationId' => $obligationIId, 'charge' => $chargeI, 'paymentIntent' => null, 'first' => 'won', 'firstAmount' => 3000, 'firstObj' => $commRevObj, 'firstEvent' => $commRevEvent, 'second' => 'lost', 'secondAmount' => 6000, 'secondObj' => $commLossObj, 'secondEvent' => $commLossEvent),
+    'loss-first' => array('offer' => $offerC, 'obligationId' => $obligationCId, 'charge' => $chargeC, 'paymentIntent' => $intentC, 'first' => 'lost', 'firstAmount' => 6000, 'firstObj' => $commLossObj, 'firstEvent' => $commLossEvent, 'second' => 'won', 'secondAmount' => 3000, 'secondObj' => $commRevObj, 'secondEvent' => $commRevEvent),
 ) as $commOrder => $commPlan) {
     $offerO = $commPlan['offer'];
     $obligationOId = (int) $commPlan['obligationId'];
     $chargeO = (string) $commPlan['charge'];
+    $paymentIntentO = $commPlan['paymentIntent'];
     $disputeO = 'dp_' . bin2hex(random_bytes(12));
-    $sendCommDispute = static function (string $status, int $amount, int $objCreated, int $eventCreated) use ($intake, $selector, $headersFor, $disputeO, $chargeO, $offerO, $accountReference): array {
+    $sendCommDispute = static function (string $status, int $amount, int $objCreated, int $eventCreated) use ($intake, $selector, $headersFor, $disputeO, $chargeO, $paymentIntentO, $offerO, $accountReference): array {
+        $disputeObject = array(
+            'id' => $disputeO, 'object' => 'dispute', 'amount' => $amount, 'currency' => strtolower((string) $offerO['currency']),
+            'status' => $status, 'created' => $objCreated, 'charge' => $chargeO,
+            'metadata' => array('obligation_reference' => (string) $offerO['offer_uid'] . ':1', 'provider_account_reference' => $accountReference),
+        );
+        if ($paymentIntentO !== null) $disputeObject['payment_intent'] = $paymentIntentO;
         $body = (string) wp_json_encode(array(
             'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => $eventCreated, 'livemode' => false,
-            'data' => array('object' => array(
-                'id' => $disputeO, 'object' => 'dispute', 'amount' => $amount, 'currency' => strtolower((string) $offerO['currency']),
-                'status' => $status, 'created' => $objCreated, 'charge' => $chargeO,
-                'metadata' => array('obligation_reference' => (string) $offerO['offer_uid'] . ':1', 'provider_account_reference' => $accountReference),
-            )),
+            'data' => array('object' => $disputeObject),
         ));
         return $intake->receive('stripe', $selector, $body, $headersFor($body));
     };

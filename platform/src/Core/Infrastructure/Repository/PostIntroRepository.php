@@ -187,16 +187,10 @@ final class PostIntroRepository {
 
     public function purchaseForOffer(int $offerId, bool $lock = false): ?object {
         global $wpdb;
-        $wpdb->last_error = '';
-        $purchase = $wpdb->get_row($wpdb->prepare(
+        return $wpdb->get_row($wpdb->prepare(
             "SELECT * FROM {$this->p}commercial_purchases WHERE offer_id=%d ORDER BY id DESC LIMIT 1" . ($lock ? ' FOR UPDATE' : ''),
             $offerId
         ));
-        // A read error must never look like "no verified purchase" to a payment guard.
-        if ($purchase === null && (string) $wpdb->last_error !== '') {
-            throw new \RuntimeException('post_intro_purchase_lookup_failed');
-        }
-        return $purchase ?: null;
     }
 
     /**
@@ -226,12 +220,18 @@ final class PostIntroRepository {
             }
             return $row ?: null;
         }
+        if (!is_int($result) || $result < 0) {
+            throw new \RuntimeException('post_intro_purchase_lookup_failed');
+        }
         if (!property_exists($wpdb, 'last_result') || !is_array($wpdb->last_result)) {
             throw new \RuntimeException('post_intro_purchase_lookup_failed');
         }
         $rows = $wpdb->last_result;
-        if ($rows === array()) return null;
-        $first = $rows[0];
+        if ($rows === array()) {
+            if ($result > 0) throw new \RuntimeException('post_intro_purchase_lookup_failed');
+            return null;
+        }
+        $first = reset($rows);
         return is_object($first) ? $first : (object) $first;
     }
 

@@ -89,6 +89,8 @@ final class SqliteWpdb {
     public $insert_id = 0;
     public ?string $failNextQueryContains = null;
     public ?string $failNextQueryEmptyError = null;
+    public bool $wpdbLastResultMode = false;
+    public array $last_result = array();
     public ?string $failNextInsertTable = null;
     public string $failNextInsertMessage = '';
     private $suppressedErrors = false;
@@ -139,6 +141,12 @@ final class SqliteWpdb {
         }
         $sql = str_replace(' FOR UPDATE', '', $sql);
         try {
+            if ($this->wpdbLastResultMode && str_contains($sql, 'wp_dzn_commercial_purchases') && preg_match('/^\s*SELECT\b/i', $sql)) {
+                $stmt = $this->pdo->query($sql);
+                $this->last_result = $stmt->fetchAll(PDO::FETCH_ASSOC);
+                $this->last_error = '';
+                return count($this->last_result);
+            }
             $stmt = $this->pdo->query($sql);
             $this->last_error = '';
             return preg_match('/^\s*(SELECT|WITH|PRAGMA|EXPLAIN)\b/i', $sql) ? $stmt : $stmt->rowCount();
@@ -964,6 +972,8 @@ foreach (array('error' => 'failNextQueryContains', 'empty_error' => 'failNextQue
 }
 check('ORP-NOT-004: failed verified-payment lookup fails closed for resend and reminder with and without last_error, without queue or audit mutation', $purchaseGuardFailures === 4);
 $GLOBALS['wpdb']->query("UPDATE wp_dzn_post_intro_preparations SET offer_id=NULL WHERE booking_request_id=201");
+
+
 $resendRetry = $postIntroAdmin->resendPaymentLink(201, 'orp-not-003-resend-audit-fail');
 check('ORP-NOT-003: retry after rolled-back audit succeeds once', ($resendRetry['state'] ?? '') === 'queued' && $auditCount('post_intro.payment_link_resend') === 6 && (string) $notificationRow(201, 'post_intro_invitation')->state === 'queued');
 
@@ -1076,6 +1086,26 @@ $emptyKeyRefused = false;
 try { $postIntroAdmin->sendReminder(203, '   '); }
 catch (\InvalidArgumentException $error) { $emptyKeyRefused = $error->getMessage() === 'notification_action_idempotency_key_required'; }
 check('ORP-NOT-003: blank idempotency key is refused before mutation', $emptyKeyRefused && $auditCount('post_intro.payment_reminder') === $expectedReminderAudit);
+
+/* ORP-NOT-004: production wpdb int-row-count + last_result branch, zero-row success and purchase-present refusal for both commands. */
+$GLOBALS['wpdb']->wpdbLastResultMode = true;
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_post_intro_preparations SET state='checkout_pending',student_action_at=NULL,offer_id=999999 WHERE booking_request_id IN (201,202)");
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',updated_at='2026-01-01 00:00:00',handed_off_at=NULL WHERE delivery_id=201 AND notification_kind IN ('post_intro_invitation','post_intro_reminder')");
+$zeroRowResend = $postIntroAdmin->resendPaymentLink(201, 'orp-not-004-prod-zero-resend');
+check('ORP-NOT-004: production last_result branch zero-row lookup permits resend once', ($zeroRowResend['state'] ?? '') === 'queued' && (string) $notificationRow(201, 'post_intro_invitation')->state === 'queued');
+$zeroRowReminder = $postIntroAdmin->sendReminder(201, 'orp-not-004-prod-zero-reminder');
+check('ORP-NOT-004: production last_result branch zero-row lookup permits reminder once', ($zeroRowReminder['state'] ?? '') === 'queued' && is_object($notificationRow(201, 'post_intro_reminder')) && (string) $notificationRow(201, 'post_intro_reminder')->state === 'queued');
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_commercial_purchases (offer_id) VALUES (999999)");
+$resendPurchaseRefused = false;
+try { $postIntroAdmin->resendPaymentLink(202, 'orp-not-004-prod-purchase-resend'); }
+catch (\InvalidArgumentException $error) { $resendPurchaseRefused = str_contains($error->getMessage(), 'Verified payment already exists'); }
+$reminderPurchaseRefused = false;
+try { $postIntroAdmin->sendReminder(202, 'orp-not-004-prod-purchase-reminder'); }
+catch (\InvalidArgumentException $error) { $reminderPurchaseRefused = str_contains($error->getMessage(), 'Verified payment already exists'); }
+check('ORP-NOT-004: production last_result branch purchase-present refuses resend and reminder', $resendPurchaseRefused && $reminderPurchaseRefused);
+$GLOBALS['wpdb']->query("DELETE FROM wp_dzn_commercial_purchases WHERE offer_id=999999");
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_post_intro_preparations SET offer_id=NULL WHERE booking_request_id IN (201,202)");
+$GLOBALS['wpdb']->wpdbLastResultMode = false;
 
 /* ============================== 6. Verdict ============================== */
 

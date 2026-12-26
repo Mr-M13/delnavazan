@@ -270,6 +270,16 @@ deployment_mutation_started=0
 deployment_committed=0
 plugin_previous="${plugin}.dzn-previous-${stamp}"
 theme_previous="${theme}.dzn-previous-${stamp}"
+previous_release_reads_intro_obligation_mappings(){
+  local rule_path="$1/src/Core/Application/PaymentExecution/PaymentExecutionRule.php"
+  [[ -f "$rule_path" ]] && grep -Fq "'intro_obligation'" "$rule_path"
+}
+intro_obligation_mapping_count(){
+  local count
+  count="$(wp --path="$root" --skip-plugins --skip-themes eval "global \$wpdb; \$wpdb->suppress_errors(true); \$wpdb->last_error=''; \$v=\$wpdb->get_var(\"SELECT COUNT(*) FROM {\$wpdb->prefix}dzn_payment_provider_objects WHERE canonical_kind='intro_obligation'\"); if(\$wpdb->last_error!==''||\$v===null||!preg_match('/^[0-9]+\$/D',(string)\$v)){echo 'read_failed';}else{echo (string)(int)\$v;}")" || return 1
+  [[ "$count" =~ ^[0-9]+$ ]] || return 1
+  printf '%s' "$count"
+}
 restore_files(){
   local restore_failed=0
   if [[ -e "$plugin_previous" ]]; then
@@ -286,16 +296,53 @@ restore_files(){
 }
 on_exit(){
   local result=$?
+  local forward_failed=0
+  local forward_completed=0
   trap - EXIT
   trap '' HUP INT TERM
   if [[ "$deployment_mutation_started" == 1 && "$deployment_committed" == 0 ]]; then
-    if ! restore_files; then
-      echo "FAIL automatic application-file rollback failed; file backup: $backup" >&2
+    local restore_allowed=1
+    local mapping_count=''
+    if [[ -e "$plugin_previous" ]] && ! previous_release_reads_intro_obligation_mappings "$plugin_previous"; then
+      if ! mapping_count="$(intro_obligation_mapping_count)" || [[ "$mapping_count" != 0 ]]; then
+        restore_allowed=0
+        echo "FAIL previous release cannot read ${mapping_count:-unknown} intro_obligation provider mapping row(s); automatic application rollback refused; forward-fix required (maintenance mode remains on; file backup: $backup)" >&2
+      fi
+    fi
+    if [[ "$restore_allowed" == 1 ]]; then
+      if ! restore_files; then
+        echo "FAIL automatic application-file rollback failed; file backup: $backup" >&2
+      else
+        echo "Application files restored after failed deployment; maintenance mode remains on; file backup: $backup" >&2
+      fi
     else
-      echo "Application files restored after failed deployment; maintenance mode remains on; file backup: $backup" >&2
+      if [[ ! -d "$plugin" && -d "$staged_plugin" ]]; then
+        if rm -rf "$plugin" && mv "$staged_plugin" "$plugin"; then forward_completed=1; else forward_failed=1; fi
+      fi
+      if [[ ! -d "$theme" && -d "$staged_theme" ]]; then
+        if rm -rf "$theme" && mv "$staged_theme" "$theme"; then forward_completed=1; else forward_failed=1; fi
+      fi
+      if [[ ! -d "$plugin" || ! -d "$theme" ]]; then forward_failed=1; fi
+      if [[ "$forward_failed" == 1 ]]; then
+        echo "FAIL automatic application rollback refused and staged new-release files could not be completed in place; staged new-release files and upload preserved for manual recovery (staged: $staged; upload: $upload; file backup: $backup)" >&2
+      else
+        if [[ -d "$plugin" && -d "$theme" ]]; then
+          chmod 755 "$root/wp-content" "$root/wp-content/plugins" "$root/wp-content/themes" "$plugin" "$theme" 2>/dev/null || true
+        fi
+        if [[ "$forward_completed" == 1 ]]; then
+          echo "FAIL automatic application rollback refused; staged new-release files completed in place for forward-fix (maintenance mode remains on; file backup: $backup; previous directories preserved beside live paths if any)" >&2
+        else
+          echo "FAIL automatic application rollback refused; live new-release files present for forward-fix (maintenance mode remains on; file backup: $backup; previous directories preserved beside live paths if any)" >&2
+        fi
+      fi
     fi
   fi
-  rm -rf "$staged" || echo 'WARN could not remove staged package directory' >&2
+  if [[ "$forward_failed" == 0 ]]; then
+    rm -f "$upload" 2>/dev/null || true
+    rm -rf "$staged" || echo 'WARN could not remove staged package directory' >&2
+  else
+    echo "Recovery sources preserved for manual forward-fix: staged=$staged upload=$upload file_backup=$backup" >&2
+  fi
   release_deployment_lock
   exit "$result"
 }

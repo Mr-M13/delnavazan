@@ -360,8 +360,17 @@ dzn_dt_assert($twoSecond !== null && (string) $twoSecond->due_at !== '', 'the su
 dzn_dt_assert(strtotime((string) $twoSecond->due_at . ' UTC') === strtotime($secondLesson7Start . ' UTC') - 604800, 'successor second-instalment due date must be exactly 168h before the successor Term Lesson 7');
 $twoOfferPolicyVersion = (int) $wpdb->get_var($wpdb->prepare("SELECT policy_version FROM {$p}commercial_offer_policies WHERE offer_id=%d AND policy_key='INSTALMENT_DUE_DATE_POLICY' LIMIT 1", $twoOfferId));
 dzn_dt_assert($twoOfferPolicyVersion === $instalmentPolicyVersion, 'the successor offer must freeze the active policy version');
+$wpdb->query("DROP TRIGGER IF EXISTS dzn_dt_fail_supersede");
+$wpdb->query("CREATE TRIGGER dzn_dt_fail_supersede BEFORE UPDATE ON {$p}portal_notifications FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='injected_supersede_failure'");
 $sent2 = (new DirectTermContinuationService())->sendPaymentLink($secondTermId, $actor, array('plan_kind' => 'full', 'note' => 'runtime successor send', 'request_key' => dzn_dt_key('successor-full')));
+$wpdb->query("DROP TRIGGER IF EXISTS dzn_dt_fail_supersede");
 dzn_dt_assert(!empty($sent2['offer_uid']) && (int) $sent2['offer_id'] > 0, 'the successor Term must accept its own payment link');
+dzn_dt_assert(($sent2['delivery']['portal']['state'] ?? '') === 'generated' && ($sent2['delivery']['portal']['supersede_state'] ?? '') === 'failed' && ($sent2['delivery']['state'] ?? '') === 'partial', 'a failed supersede must keep the new notice recorded but surface partial/supersede_state=failed');
+dzn_dt_assert(str_contains(DirectTermPaymentLinkDeliveryService::operatorSummary($sent2['delivery']), 'earlier notices could not be superseded'), 'operator summary must disclose a failed supersede instead of claiming a clean portal state');
+dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}portal_notifications WHERE event_key='direct_term.payment_link.student' AND audience='student' AND recipient_id=%d AND source_kind='direct_term' AND source_id=%d AND (expires_at IS NULL OR expires_at>%s)", $studentId, (int) $sent2['offer_id'], gmdate('Y-m-d H:i:s'))) === 1, 'the current offer notice must remain generated even when supersede fails');
+// Retire the prior notice through the canonical recorder so downstream assertions reflect the
+// successful-supersede state; the failed-supersede delivery/audit state remains captured above.
+PortalNotificationRecorder::expireStudentEventSources('direct_term.payment_link.student',$studentId,'direct_term',array($twoOfferId));
 $secondOfferId = (int) $sent2['offer_id'];
 dzn_dt_assert($secondOfferId !== $twoOfferId, 'the plan switch must create the successor full offer');
 $twoNotice = $wpdb->get_row($wpdb->prepare("SELECT id,expires_at FROM {$p}portal_notifications WHERE event_key='direct_term.payment_link.student' AND audience='student' AND recipient_id=%d AND source_kind='direct_term' AND source_id=%d", $studentId, $twoOfferId));

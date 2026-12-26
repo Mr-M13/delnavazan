@@ -38,13 +38,26 @@ final class PortalNotificationRecorder {
         }
     }
 
-    /** Hide superseded notices of one student event for the listed prior source ids. @param int[] $sourceIds */
-    public static function expireStudentEventSources(string $eventKey,int $studentId,string $sourceKind,array $sourceIds): int{
-        if(!isset($GLOBALS['wpdb'])||!is_object($GLOBALS['wpdb']))return 0;
+    /**
+     * Hide superseded notices of one student event for the listed prior source ids.
+     *
+     * Returns the changed row count. With $throwOnFailure=false this remains fail-soft for
+     * existing senders; an authoritative delivery caller may request the controlled
+     * portal_notification_supersede_failed exception so a failed supersession is surfaced in its
+     * delivery state/audit/operator summary instead of looking like a clean zero-row update.
+     *
+     * @param int[] $sourceIds
+     */
+    public static function expireStudentEventSources(string $eventKey,int $studentId,string $sourceKind,array $sourceIds,bool $throwOnFailure=false): int{
+        if(!isset($GLOBALS['wpdb'])||!is_object($GLOBALS['wpdb'])){
+            if($throwOnFailure)throw new \RuntimeException('portal_notification_supersede_failed');
+            return 0;
+        }
         try{
             return (new PortalNotificationInbox())->expireSources($eventKey,'student',$studentId,$sourceKind,$sourceIds);
         }catch(\Throwable $error){
             if(function_exists('do_action'))do_action('dzn_portal_notification_supersede_failed',$eventKey,$studentId,$error->getMessage());
+            if($throwOnFailure)throw new \RuntimeException('portal_notification_supersede_failed');
             return 0;
         }
     }

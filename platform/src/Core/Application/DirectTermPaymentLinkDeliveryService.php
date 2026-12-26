@@ -49,15 +49,23 @@ final class DirectTermPaymentLinkDeliveryService {
         );
         $portalState='failed';
         $portalId=null;
+        $supersedeState='not_required';
+        $superseded=null;
         try{
             if(($this->policyAllows)(self::EVENT_KEY,'website')){
                 $portalId=PortalNotificationRecorder::student($studentId,self::EVENT_KEY,self::SOURCE_KIND,$offerId,$variables,$portalUrl,true);
                 if($portalId!==null){
+                    $portalState='generated';
                     $priorSources=$this->priorNoticeSources((int)($term->id??0),$offerId);
                     if($priorSources!==array()){
-                        PortalNotificationRecorder::expireStudentEventSources(self::EVENT_KEY,$studentId,self::SOURCE_KIND,$priorSources);
+                        try{
+                            $superseded=PortalNotificationRecorder::expireStudentEventSources(self::EVENT_KEY,$studentId,self::SOURCE_KIND,$priorSources,true);
+                            $supersedeState='superseded';
+                        }catch(\Throwable){
+                            $supersedeState='failed';
+                            $superseded=null;
+                        }
                     }
-                    $portalState='generated';
                 }
             }else{
                 $portalState='skipped_policy';
@@ -100,7 +108,8 @@ final class DirectTermPaymentLinkDeliveryService {
         }
 
         $portalGenerated=$portalState==='generated';
-        if($portalGenerated&&$emailDispatched)$overall='dispatched';
+        if($supersedeState==='failed')$overall='partial';
+        elseif($portalGenerated&&$emailDispatched)$overall='dispatched';
         elseif($portalGenerated||$emailDispatched)$overall=in_array($portalState,array('failed'),true)||in_array($emailState,array('failed','render_failed'),true)?'partial':'generated';
         else $overall='failed';
         return array(
@@ -110,7 +119,7 @@ final class DirectTermPaymentLinkDeliveryService {
             'queued'=>array('portal'=>false,'email'=>false),
             'dispatched'=>array('portal'=>false,'email'=>$emailDispatched),
             'confirmed'=>array('portal'=>false,'email'=>false),
-            'portal'=>array('channel'=>'website','state'=>$portalState,'notification_id'=>$portalId),
+            'portal'=>array('channel'=>'website','state'=>$portalState,'notification_id'=>$portalId,'supersede_state'=>$supersedeState,'superseded'=>$superseded),
             'email'=>array('channel'=>'email','state'=>$emailState,'handoff_accepted'=>$emailDispatched,'provider'=>'wordpress_mail','locale'=>$emailLocale),
             'as_of'=>$now,
         );
@@ -124,6 +133,9 @@ final class DirectTermPaymentLinkDeliveryService {
             'skipped_policy'=>'Portal notice skipped by channel policy',
             default=>'Portal notice not recorded',
         };
+        $supersede=(string)($delivery['portal']['supersede_state']??'not_required');
+        if($supersede==='failed')$portalText.='; earlier notices could not be superseded (portal_notification_supersede_failed)';
+        elseif($supersede==='superseded'&&isset($delivery['portal']['superseded']))$portalText.='; earlier notices superseded: '.(int)$delivery['portal']['superseded'];
         $email=(string)($delivery['email']['state']??'failed');
         $emailText=match($email){
             'dispatched'=>'email handed to the site mail transport (delivery not confirmed)',

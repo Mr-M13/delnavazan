@@ -241,7 +241,7 @@ final class PostIntroNotificationAdministrationService {
         if (!in_array((string) $prep->state, array('prepared', 'checkout_pending', 'payment_received'), true)) throw new \InvalidArgumentException('The continuation is not in an open decision or payment period');
         if ($prep->student_action_at !== null) throw new \InvalidArgumentException('The Student already made a decision; do not send another payment prompt');
         if ((int) ($prep->offer_id ?? 0) > 0) {
-            $purchase = $this->repository->purchaseForOffer((int) $prep->offer_id, $lock);
+            $purchase = $this->repository->purchaseForOfferChecked((int) $prep->offer_id, $lock);
             if ($purchase) throw new \InvalidArgumentException('Verified payment already exists; no payment prompt is permitted');
         }
         if ((string) $prep->state === 'expired') throw new \InvalidArgumentException('The continuation reservation has expired');

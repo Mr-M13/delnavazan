@@ -199,6 +199,42 @@ final class PostIntroRepository {
         return $purchase ?: null;
     }
 
+    /**
+     * Prove a paid-offer lookup succeeded before deciding no purchase exists.
+     *
+     * WordPress get_row()/get_results() can return an empty result buffer when query()
+     * returns false without populating last_error. Execute the prepared SELECT once and
+     * require a positive statement result before treating zero rows as unpaid.
+     */
+    public function purchaseForOfferChecked(int $offerId, bool $lock = false): ?object {
+        global $wpdb;
+        $wpdb->last_error = '';
+        $prepared = $wpdb->prepare(
+            "SELECT * FROM {$this->p}commercial_purchases WHERE offer_id=%d ORDER BY id DESC LIMIT 1" . ($lock ? ' FOR UPDATE' : ''),
+            $offerId
+        );
+        $result = $wpdb->query($prepared);
+        if ($result === false || (string) $wpdb->last_error !== '') {
+            throw new \RuntimeException('post_intro_purchase_lookup_failed');
+        }
+        // Production WordPress exposes the selected rows in last_result after query().
+        // SQLite/fake wpdb harnesses may return a statement object instead; fetch once.
+        if (is_object($result)) {
+            $row = $wpdb->get_row($prepared);
+            if ($row === null && (string) $wpdb->last_error !== '') {
+                throw new \RuntimeException('post_intro_purchase_lookup_failed');
+            }
+            return $row ?: null;
+        }
+        if (!property_exists($wpdb, 'last_result') || !is_array($wpdb->last_result)) {
+            throw new \RuntimeException('post_intro_purchase_lookup_failed');
+        }
+        $rows = $wpdb->last_result;
+        if ($rows === array()) return null;
+        $first = $rows[0];
+        return is_object($first) ? $first : (object) $first;
+    }
+
     public function insertPreparation(array $data): int {
         global $wpdb;
         if ($wpdb->insert($this->p . 'post_intro_preparations', $data) === false) throw new \RuntimeException('post_intro_preparation_persistence_failed');

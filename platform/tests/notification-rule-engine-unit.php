@@ -88,6 +88,7 @@ final class SqliteWpdb {
     public $rows_affected = 0;
     public $insert_id = 0;
     public ?string $failNextQueryContains = null;
+    public ?string $failNextQueryEmptyError = null;
     public ?string $failNextInsertTable = null;
     public string $failNextInsertMessage = '';
     private $suppressedErrors = false;
@@ -113,6 +114,11 @@ final class SqliteWpdb {
     }
     public function query($sql) {
         $trim = trim((string) $sql);
+        if ($this->failNextQueryEmptyError !== null && str_starts_with($trim, $this->failNextQueryEmptyError)) {
+            $this->failNextQueryEmptyError = null;
+            // Deliberately leave last_error empty to model wpdb query failure without diagnostics.
+            return false;
+        }
         if ($this->failNextQueryContains !== null && str_starts_with($trim, $this->failNextQueryContains)) {
             $this->failNextQueryContains = null;
             $this->last_error = 'injected_query_failure';
@@ -941,20 +947,22 @@ check('ORP-NOT-003: audit failure rolls back resend requeue', $resendAuditFailed
 $GLOBALS['wpdb']->query("UPDATE wp_dzn_post_intro_preparations SET offer_id=999999,state='checkout_pending',student_action_at=NULL WHERE booking_request_id=201");
 $GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',updated_at='2026-01-01 00:00:00' WHERE id=201");
 $purchaseGuardFailures = 0;
-foreach (array('resend' => 'orp-not-004-resend-read-fail', 'reminder' => 'orp-not-004-reminder-read-fail') as $command => $key) {
-    $GLOBALS['wpdb']->failNextQueryContains = 'SELECT * FROM wp_dzn_commercial_purchases';
-    $readFailed = false;
-    try {
-        if ($command === 'resend') $postIntroAdmin->resendPaymentLink(201, $key);
-        else $postIntroAdmin->sendReminder(201, $key);
-    } catch (\RuntimeException $error) {
-        $readFailed = $error->getMessage() === 'post_intro_purchase_lookup_failed';
+foreach (array('error' => 'failNextQueryContains', 'empty_error' => 'failNextQueryEmptyError') as $faultMode => $property) {
+    foreach (array('resend' => 'orp-not-004-resend-read-fail-'.$faultMode, 'reminder' => 'orp-not-004-reminder-read-fail-'.$faultMode) as $command => $key) {
+        $GLOBALS['wpdb']->{$property} = 'SELECT * FROM wp_dzn_commercial_purchases';
+        $readFailed = false;
+        try {
+            if ($command === 'resend') $postIntroAdmin->resendPaymentLink(201, $key);
+            else $postIntroAdmin->sendReminder(201, $key);
+        } catch (\RuntimeException $error) {
+            $readFailed = $error->getMessage() === 'post_intro_purchase_lookup_failed';
+        }
+        $remaining = $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_booking_request_student_notifications WHERE id=201");
+        if ($readFailed && is_object($remaining) && (string) $remaining->state === 'failed' && $auditCount('post_intro.payment_link_resend') === 5 && $auditCount('post_intro.payment_reminder') === 0) $purchaseGuardFailures++;
+        $GLOBALS['wpdb']->{$property} = null;
     }
-    $remaining = $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_booking_request_student_notifications WHERE id=201");
-    if ($readFailed && is_object($remaining) && (string) $remaining->state === 'failed' && $auditCount('post_intro.payment_link_resend') === 5 && $auditCount('post_intro.payment_reminder') === 0) $purchaseGuardFailures++;
-    $GLOBALS['wpdb']->failNextQueryContains = null;
 }
-check('ORP-NOT-004: failed verified-payment lookup fails closed for resend and reminder without queue or audit mutation', $purchaseGuardFailures === 2);
+check('ORP-NOT-004: failed verified-payment lookup fails closed for resend and reminder with and without last_error, without queue or audit mutation', $purchaseGuardFailures === 4);
 $GLOBALS['wpdb']->query("UPDATE wp_dzn_post_intro_preparations SET offer_id=NULL WHERE booking_request_id=201");
 $resendRetry = $postIntroAdmin->resendPaymentLink(201, 'orp-not-003-resend-audit-fail');
 check('ORP-NOT-003: retry after rolled-back audit succeeds once', ($resendRetry['state'] ?? '') === 'queued' && $auditCount('post_intro.payment_link_resend') === 6 && (string) $notificationRow(201, 'post_intro_invitation')->state === 'queued');

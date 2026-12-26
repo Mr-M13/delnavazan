@@ -280,7 +280,7 @@ $contains($postIntro, array(
     "notificationForBookingKind(\$bookingRequestId, 'post_intro_invitation', true)",
     "notificationForBookingKind(\$bookingRequestId, 'post_intro_reminder', true)",
     'confirmationByBooking($bookingRequestId, true)',
-    'purchaseForOffer((int) $prep->offer_id, $lock)',
+    'purchaseForOfferChecked((int) $prep->offer_id, $lock)',
 ), 'Post-intro admin commands must lock preparation, notification, purchase and confirmation rows inside the transaction.');
 $repositoryForAdmin = $read('src/Core/Infrastructure/Repository/PostIntroRepository.php');
 $contains($repositoryForAdmin, array(
@@ -290,8 +290,10 @@ $contains($repositoryForAdmin, array(
     'function confirmationByBooking(int $bookingRequestId, bool $lock = false)',
     'function notificationForBookingKind(int $bookingRequestId, string $kind, bool $lock = false)',
     'function purchaseForOffer(int $offerId, bool $lock = false)',
+    'function purchaseForOfferChecked(int $offerId, bool $lock = false)',
     "(\$lock ? ' FOR UPDATE' : '')",
-    "if (\$purchase === null && (string) \$wpdb->last_error !== '')",
+    "\$result = \$wpdb->query(\$prepared);",
+    "if (\$result === false || (string) \$wpdb->last_error !== '')",
     "post_intro_purchase_lookup_failed",
     'preparationByBooking(int $bookingRequestId, bool $lock = false)',
 ), 'Post-intro repository reads used by admin commands must support checked READ COMMITTED transactions and row locks.');

@@ -202,7 +202,15 @@ case "$cmd" in
   'maintenance-mode deactivate') rm -f "$state/active"; printf 'Maintenance mode deactivated.\n'; exit 0 ;;
   'core is-installed') exit 0 ;;
   'cache flush') printf 'Success: The cache was flushed.\n'; exit 0 ;;
+  'config get DB_NAME') printf '%s' "${DZN_STUB_DB_NAME:-wptest_db}"; exit 0 ;;
+  'config get DB_USER') printf '%s' "${DZN_STUB_DB_USER:-wp_user}"; exit 0 ;;
+  'config get DB_PASSWORD') printf '%s' "${DZN_STUB_DB_PASSWORD:-super-secret-pass}"; exit 0 ;;
+  'config get DB_HOST') printf '%s' "${DZN_STUB_DB_HOST:-db.example:3307}"; exit 0 ;;
   'db export '*)
+    if [[ "${DZN_STUB_FAIL_DB_EXPORT:-0}" == '1' ]]; then
+      printf 'Error: proc_open is disabled for WP-CLI db export\n' >&2
+      exit 1
+    fi
     out="${cmd#db export }"
     printf -- '-- stub dump\n' > "$out"
     printf 'CREATE TABLE dzn_stub (id int);\n' >> "$out"
@@ -254,7 +262,32 @@ cat > "$stub/sleep" <<'STUB'
 #!/usr/bin/env bash
 exit 0
 STUB
-chmod +x "$stub/wp" "$stub/curl" "$stub/sleep"
+cat > "$stub/mariadb-dump" <<'STUB'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+log="${DZN_DUMP_LOG:?}"
+printf 'ARGS=%s\n' "$*" >> "$log"
+if [[ "${MYSQL_PWD:-}" != "${DZN_EXPECT_PASSWORD:?}" ]]; then
+  printf 'stub mariadb-dump: MYSQL_PWD does not match the WordPress credential\n' >&2
+  exit 3
+fi
+if [[ "$*" == *"${DZN_EXPECT_PASSWORD}"* ]]; then
+  printf 'stub mariadb-dump: password appeared in argv\n' >&2
+  exit 4
+fi
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+{
+  printf -- '-- STUB_MARIADB_DUMP_MARKER\n-- Dump completed on 2026-12-27\n'
+  printf 'DROP TABLE IF EXISTS wp_posts;\nCREATE TABLE wp_posts (id bigint unsigned NOT NULL,post_title text NOT NULL,PRIMARY KEY (id));\n'
+  for i in $(seq 1 20000); do
+    printf 'INSERT INTO wp_posts VALUES (%d,"synthetic-row-%d");\n' "$i" "$i"
+  done
+} > "$tmp"
+printf 'DUMP_SHA=%s BYTES=%s\n' "$(sha256sum "$tmp" | awk '{print $1}')" "$(wc -c < "$tmp" | tr -d ' ')" >> "$log"
+cat "$tmp"
+STUB
+chmod +x "$stub/wp" "$stub/curl" "$stub/sleep" "$stub/mariadb-dump"
 
 fixture="$tmp/fixture"
 mkdir -p "$fixture/public_html/wp-content/plugins/delnavazan-platform" \
@@ -409,6 +442,107 @@ grep -Fq "$files_sha" "$backup_point/public_html.tar.gz.sha256" || fail 'file si
 gzip -t "$backup_point/database.sql.gz" || fail 'database archive is not valid gzip'
 tar -tzf "$backup_point/public_html.tar.gz" >/dev/null || fail 'file archive is not a valid tar'
 pass 'backup takes a verified point and documents the off-site skip'
+
+# ------------------------------------------------ direct dump fallback ------
+fbhome="$tmp/backup-fallback-home"
+mkdir -p "$fbhome/domains/delnavazan.com/public_html/wp-content/plugins/delnavazan-platform" \
+  "$fbhome/domains/delnavazan.com/public_html/wp-content/themes/delnavazan-theme/assets/css" \
+  "$fbhome/stub-state"
+printf '<?php // live fixture\n' > "$fbhome/domains/delnavazan.com/public_html/wp-config.php"
+printf '<?php // live fixture\n' > "$fbhome/domains/delnavazan.com/public_html/wp-load.php"
+printf '<?php // live fixture\n' > "$fbhome/domains/delnavazan.com/public_html/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
+printf '/* live fixture */\n' > "$fbhome/domains/delnavazan.com/public_html/wp-content/themes/delnavazan-theme/assets/css/theme.css"
+: > "$fbhome/stub.log"
+fb_dump_log="$fbhome/mariadb-dump.log"
+: > "$fb_dump_log"
+if ! fb_out="$(env HOME="$fbhome" PATH="$stub:$PATH" DZN_BACKUP_ROOT="$fbhome/backups" \
+  DZN_STUB_LOG="$fbhome/stub.log" DZN_STUB_STATE="$fbhome/stub-state" \
+  DZN_STUB_BUILD='main-aaaaaaaaaaaa' DZN_STUB_DEPLOYED_SCHEMA=77 DZN_STUB_DB_SCHEMA=77 \
+  DZN_STUB_ENV=production DZN_STUB_FAIL_DB_EXPORT=1 \
+  DZN_STUB_DB_NAME=wptest_db DZN_STUB_DB_USER=wp_user DZN_STUB_DB_PASSWORD=super-secret-pass \
+  DZN_STUB_DB_HOST='db.example:3307' DZN_DUMP_LOG="$fb_dump_log" DZN_EXPECT_PASSWORD='super-secret-pass' \
+  bash "$backup_sh" 2>&1)"; then
+  fail "backup-point.sh direct dump fallback failed: $fb_out"
+fi
+case "$fb_out" in
+  *'DB_EXPORT=direct-fallback'*'ROLLBACK_POINT=ok'*|*'ROLLBACK_POINT=ok'*'DB_EXPORT=direct-fallback'*) : ;;
+  *) fail "direct dump fallback did not report the expected markers: $fb_out" ;;
+esac
+grep -q 'wp db export ' "$fbhome/stub.log" || fail 'fallback test did not attempt WP-CLI db export first'
+case "$(cat "$fb_dump_log")" in
+  *'--add-drop-table --single-transaction --quick --default-character-set=utf8mb4 --host=db.example --port=3307 --user=wp_user wptest_db'*) : ;;
+  *) fail "mariadb-dump did not receive the expected safe arguments: $(cat "$fb_dump_log")" ;;
+esac
+if grep -Fq 'super-secret-pass' "$fb_dump_log"; then
+  fail 'database password leaked into the dump log/argv'
+fi
+if grep -Eq 'super-secret-pass' "$fbhome/stub.log"; then
+  fail 'database password leaked into the WP-CLI stub log'
+fi
+fb_point="$(printf '%s\n' "$fb_out" | sed -n 's/^POINT=//p' | head -1)"
+[[ -d "$fb_point" ]] || fail 'direct dump fallback did not create a rollback point'
+fb_sha="$(sha256_of "$fb_point/database.sql.gz")"
+grep -Fq "$fb_sha" "$fb_point/database.sql.gz.sha256" || fail 'direct dump fallback sidecar does not match archive'
+grep -Fq "\"sha256\": \"$fb_sha\"" "$fb_point/manifest.json" || fail 'direct dump fallback manifest does not bind the archive hash'
+gzip -t "$fb_point/database.sql.gz" || fail 'direct dump fallback archive is invalid gzip'
+gzip -dc "$fb_point/database.sql.gz" > "$tmp/fallback.sql"
+fb_expected_sha="$(sed -n 's/^DUMP_SHA=\([0-9a-f]*\) BYTES=.*$/\1/p' "$fb_dump_log" | head -1)"
+fb_expected_bytes="$(sed -n 's/^DUMP_SHA=[0-9a-f]* BYTES=\([0-9]*\)$/\1/p' "$fb_dump_log" | head -1)"
+[[ -n "$fb_expected_sha" && -n "$fb_expected_bytes" ]] || fail 'mariadb-dump stub did not record source hash/bytes'
+[[ "$(sha256_of "$tmp/fallback.sql")" == "$fb_expected_sha" && "$(wc -c < "$tmp/fallback.sql" | tr -d ' ')" == "$fb_expected_bytes" ]] \
+  || fail 'fallback archive does not reproduce the exact direct dump bytes'
+head -n 3 "$tmp/fallback.sql" | grep -Fq 'STUB_MARIADB_DUMP_MARKER' || fail 'fallback archive is missing the dump marker'
+grep -Fq 'CREATE TABLE wp_posts' "$tmp/fallback.sql" || fail 'fallback archive is missing CREATE TABLE statements'
+grep -Fq 'INSERT INTO wp_posts VALUES (20000,"synthetic-row-20000");' "$tmp/fallback.sql" || fail 'fallback archive is truncated'
+pass 'direct dump fallback preserves exact bytes, safe argv/MYSQL_PWD, manifest and sidecar'
+
+# The fallback point is accepted and consumed by restore-point.sh.
+fb_restore_home="$(fresh_home 'fallback-restore')"
+rm -rf "$fb_restore_home/backups/points/20260101T000000Z"
+mkdir -p "$fb_restore_home/backups/points"
+fb_stamp="$(basename "$fb_point")"
+cp -R "$fb_point" "$fb_restore_home/backups/points/$fb_stamp"
+if ! fb_restore_out="$(run_restore "$fb_restore_home" --point "$fb_stamp" --confirm RESTORE 2>&1)"; then
+  fail "restore-point.sh rejected the direct dump fallback point: $fb_restore_out"
+fi
+case "$fb_restore_out" in
+  *'RESTORE=ok'*) : ;;
+  *) fail "restore-point.sh did not report RESTORE=ok for the fallback point: $fb_restore_out" ;;
+esac
+grep -Fq "STUB_DB_IMPORTED bytes=$fb_expected_bytes" "$fb_restore_home/stub.log" \
+  || fail 'restore-point.sh did not import the exact fallback dump bytes'
+pass 'restore-point.sh accepts and consumes the direct dump fallback archive'
+
+# The deploy preflight's own direct dump fallback is exercised with the same stubs.
+deploy_root="$tmp/deploy-fallback-root/domains/delnavazan.com/public_html"
+mkdir -p "$deploy_root" "$tmp/deploy-fallback-state"
+: > "$tmp/deploy-fallback-state/state"
+: > "$tmp/deploy-wp.log"
+: > "$tmp/deploy-dump.log"
+deploy_target="$tmp/deploy-fallback.sql"
+{
+  printf 'set -Eeuo pipefail\n'
+  awk '/^export_database\(\)\{/{f=1} f{print} f&&/^}$/{exit}' "$deploy_sh"
+} > "$tmp/deploy-export.sh"
+[[ -s "$tmp/deploy-export.sh" ]] || fail 'could not extract production-deploy.sh export_database helper'
+if ! env root="$deploy_root" PATH="$stub:$PATH" DZN_STUB_LOG="$tmp/deploy-wp.log" DZN_STUB_STATE="$tmp/deploy-fallback-state" \
+  DZN_STUB_FAIL_DB_EXPORT=1 DZN_STUB_DB_NAME=wptest_db DZN_STUB_DB_USER=wp_user \
+  DZN_STUB_DB_PASSWORD=super-secret-pass DZN_STUB_DB_HOST='db.example:3307' \
+  DZN_DUMP_LOG="$tmp/deploy-dump.log" DZN_EXPECT_PASSWORD='super-secret-pass' \
+  bash -c 'source "$1"; export_database "$2"' _ "$tmp/deploy-export.sh" "$deploy_target" > "$tmp/deploy-export.out" 2>&1; then
+  fail "production-deploy.sh export_database fallback failed: $(cat "$tmp/deploy-export.out")"
+fi
+grep -Fq 'WP-CLI db export was unavailable; the preflight backup used the direct dump fallback.' "$tmp/deploy-export.out" \
+  || fail 'deploy fallback did not emit the documented fallback notice'
+[[ -s "$deploy_target" ]] || fail 'deploy fallback did not write the dump'
+grep -Fq "DUMP_SHA=$(sha256_of "$deploy_target") BYTES=$(wc -c < "$deploy_target" | tr -d ' ')" "$tmp/deploy-dump.log" \
+  || fail 'deploy fallback output does not match the exact direct dump bytes'
+grep -Fq -- '--add-drop-table --single-transaction --quick --default-character-set=utf8mb4 --host=db.example --port=3307 --user=wp_user wptest_db' "$tmp/deploy-dump.log" \
+  || fail 'deploy fallback dump arguments are wrong'
+if grep -Fq 'super-secret-pass' "$tmp/deploy-dump.log" "$tmp/deploy-wp.log"; then
+  fail 'deploy fallback leaked the database password into argv/logs'
+fi
+pass 'production-deploy.sh direct dump fallback preserves exact bytes and safe credentials'
 
 # Second and third runs prove retention keeps the newest two.
 sleep 1

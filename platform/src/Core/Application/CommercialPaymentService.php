@@ -82,6 +82,13 @@ final class CommercialPaymentService {
             $transitionAt=CommercialSupport::utc($input['provider_transition_at'],'Valid provider transition time required');
         }
         $deferredConstraints=(isset($input['deferred_constraints'])&&is_array($input['deferred_constraints']))?$this->deferredConstraints($input['deferred_constraints']):array();
+        $attributionSource='';
+        if(isset($input['attribution_source'])){
+            $candidate=is_string($input['attribution_source'])?trim($input['attribution_source']):'';
+            if(!in_array($candidate,array('metadata','mapping'),true))throw new \InvalidArgumentException('commercial_attribution_source_invalid');
+            $attributionSource=$candidate;
+        }
+        if($attributionSource!=='')$deferredConstraints['attribution_source']=$attributionSource;
         if($providerAccountId>0)$deferredConstraints['provider_account_id']=$providerAccountId;
         if($transitionAt!==null)$deferredConstraints['transition_at']=$transitionAt;
         $eventUid=null;
@@ -171,7 +178,7 @@ final class CommercialPaymentService {
             // purchase, entitlement or funding truth is created.
             CommercialLineageValidator::assertForOffer($offer,true,$this->repository);
             if($kind!=='success'){
-                $outcome=$this->recordNonSettlement($offer,$obligation,$kind,$providerKey,$providerDigest,$factDigest,$amount,$currency,$occurredAt,$accountDigest,$evidence,$digest,$payload,$actor,$now,$providerMode,$providerAccountId,$transitionAt,$eventUid,$verifiedAccountDigest);
+                $outcome=$this->recordNonSettlement($offer,$obligation,$kind,$providerKey,$providerDigest,$factDigest,$amount,$currency,$occurredAt,$accountDigest,$evidence,$digest,$payload,$actor,$now,$providerMode,$providerAccountId,$transitionAt,$eventUid,$verifiedAccountDigest,$relatedDigests,$deferredConstraints);
                 if($eventUid!==null&&!empty($outcome['evidence_id'])&&empty($outcome['conflicting']))$this->recordFinancialEventEvidenceLink($eventUid,(int)$outcome['evidence_id'],$offer,$obligation,null,$actor);
                 return $outcome;
             }
@@ -665,7 +672,7 @@ final class CommercialPaymentService {
     }
 
     /** A non-success fact is durable evidence with no financial or academic consequence. */
-    private function recordNonSettlement(object $offer,object $obligation,string $kind,string $providerKey,string $providerDigest,string $factDigest,?int $amount,?string $currency,?string $occurredAt,?string $accountDigest,array $evidence,string $digest,string $payload,int $actor,string $now,string $providerMode,?int $providerAccountId=null,?string $transitionAt=null,?string $eventUid=null,?string $verifiedAccountDigest=null):array{
+    private function recordNonSettlement(object $offer,object $obligation,string $kind,string $providerKey,string $providerDigest,string $factDigest,?int $amount,?string $currency,?string $occurredAt,?string $accountDigest,array $evidence,string $digest,string $payload,int $actor,string $now,string $providerMode,?int $providerAccountId=null,?string $transitionAt=null,?string $eventUid=null,?string $verifiedAccountDigest=null,array $relatedDigests=array(),array $deferredConstraints=array()):array{
         $purchase=$this->repository->purchaseByOffer((int)$offer->id);
         $reasonCode=null;$overExposure=false;$ambiguousChargeback=false;
         if($kind==='refund'||$kind==='chargeback'){
@@ -678,14 +685,14 @@ final class CommercialPaymentService {
                 return $this->reject($offer,$obligation,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,(string)$obligation->obligation_reference_digest,$accountDigest,$evidence,$actor,$now,'currency_mismatch',$providerMode,$eventUid);
             }
             if($kind==='chargeback'){
-                $markerDecision=$this->chargebackMarkerDecision($providerKey,$providerDigest,$providerAccountId??0,$amount,$currency,$transitionAt);
+                $markerDecision=$this->chargebackMarkerDecision($providerKey,$providerDigest,$providerAccountId??0,$amount,$currency,$transitionAt,(int)$obligation->id);
                 if(in_array($markerDecision,array('chargeback_reversed','conflicting_payment_evidence'),true)){
                     return $this->reject($offer,$obligation,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,(string)$obligation->obligation_reference_digest,$accountDigest,$evidence,$actor,$now,$markerDecision,$providerMode,$eventUid);
                 }
                 if($markerDecision==='ambiguous_chargeback_conflict')$ambiguousChargeback=true;
             }
             if(!$settlement){
-                return $this->recordDeferredFinancialEvidence($offer,$obligation,$purchase,$kind,$providerKey,$providerDigest,$factDigest,$amount,$currency,$occurredAt,(string)$obligation->obligation_reference_digest,$accountDigest,$actor,$now,$digest,$payload,$providerMode,$providerAccountId,$transitionAt,$eventUid,$verifiedAccountDigest,$ambiguousChargeback);
+                return $this->recordDeferredFinancialEvidence($offer,$obligation,$purchase,$kind,$providerKey,$providerDigest,$factDigest,$amount,$currency,$occurredAt,(string)$obligation->obligation_reference_digest,$accountDigest,$actor,$now,$digest,$payload,$providerMode,$providerAccountId,$transitionAt,$eventUid,$verifiedAccountDigest,$ambiguousChargeback,$relatedDigests,$deferredConstraints);
             }
             $settledCurrency=strtoupper(trim((string)$settlement->currency));
             if(strtoupper(trim((string)$currency))!==$settledCurrency){
@@ -784,7 +791,7 @@ final class CommercialPaymentService {
     }
 
     /** Retain verified refund/chargeback evidence that arrived before its settlement. */
-    private function recordDeferredFinancialEvidence(object $offer,object $obligation,?object $purchase,string $kind,string $providerKey,string $providerDigest,string $factDigest,int $amount,string $currency,?string $occurredAt,string $obligationDigest,?string $accountDigest,int $actor,string $now,string $digest,string $payload,string $providerMode,?int $providerAccountId=null,?string $transitionAt=null,?string $eventUid=null,?string $verifiedAccountDigest=null,bool $ambiguousChargeback=false):array{
+    private function recordDeferredFinancialEvidence(object $offer,object $obligation,?object $purchase,string $kind,string $providerKey,string $providerDigest,string $factDigest,int $amount,string $currency,?string $occurredAt,string $obligationDigest,?string $accountDigest,int $actor,string $now,string $digest,string $payload,string $providerMode,?int $providerAccountId=null,?string $transitionAt=null,?string $eventUid=null,?string $verifiedAccountDigest=null,bool $ambiguousChargeback=false,array $relatedDigests=array(),array $deferredConstraints=array()):array{
         $evidenceId=$this->payments->insertEvidence(array(
             'uid'=>Identifier::uid(),'reference_code'=>null,'provider_key'=>$providerKey,'provider_account_digest'=>$accountDigest,'provider_mode'=>$providerMode,
             'evidence_reference_digest'=>$providerDigest,'evidence_fact_digest'=>$factDigest,'evidence_kind'=>$kind,'amount_minor'=>$amount,'currency'=>$currency,
@@ -793,6 +800,11 @@ final class CommercialPaymentService {
             'purchase_id'=>$purchase?(int)$purchase->id:null,'obligation_id'=>(int)$obligation->id,'created_at'=>$now,'created_by'=>$actor,
         ));
         $extraMeta=array();if($eventUid!==null)$extraMeta['event_uid']=$eventUid;if($verifiedAccountDigest!==null)$extraMeta['provider_account_verified_digest']=$verifiedAccountDigest;
+        if(isset($deferredConstraints['attribution_source']))$extraMeta['attribution_source']=$deferredConstraints['attribution_source'];
+        if($relatedDigests!==array()){
+            $proof=$this->mappingProofFromDigests($relatedDigests,$providerAccountId??0);
+            if($proof!==array())$extraMeta=array_merge($extraMeta,$proof);
+        }
         $detail=$this->metadataDetailJson((int)$obligation->id,(string)$obligationDigest,$providerAccountId,$transitionAt,$extraMeta);
         $this->exceptions->recordWithinTransaction(array(
             'reason_code'=>$kind==='chargeback'?'chargeback_evidence_received':'refund_evidence_received',
@@ -993,14 +1005,16 @@ final class CommercialPaymentService {
     }
     /**
      * Decide a later chargeback against an authoritative reversal marker.
-     * Returns none/reversed/conflicting_payment_evidence.
+     * Returns none/reversed/ambiguous_chargeback_conflict.
      */
-    private function chargebackMarkerDecision(string $providerKey,string $providerDigest,int $providerAccountId,int $amount,string $currency,?string $transitionAt):string{
+    private function chargebackMarkerDecision(string $providerKey,string $providerDigest,int $providerAccountId,int $amount,string $currency,?string $transitionAt,?int $obligationId=null):string{
         $marker=$this->chargebackReversalMarker($providerKey,$providerDigest);
         if(!$marker)return 'none';
         $detail=is_string($marker->safe_detail??null)?json_decode((string)$marker->safe_detail,true):null;
         if(!is_array($detail))return 'ambiguous_chargeback_conflict';
         if(isset($detail['provider_account_id'])&&$providerAccountId>0&&(int)$detail['provider_account_id']!==$providerAccountId)return 'ambiguous_chargeback_conflict';
+        $markerObligation=isset($detail['obligation_id'])&&is_numeric($detail['obligation_id'])?(int)$detail['obligation_id']:0;
+        if($markerObligation>0&&($obligationId===null||$obligationId<1||$markerObligation!==$obligationId))return 'ambiguous_chargeback_conflict';
         if(!isset($detail['amount_minor'])||(int)$detail['amount_minor']!==$amount)return 'ambiguous_chargeback_conflict';
         if(!isset($detail['currency'])||strtoupper((string)$detail['currency'])!==strtoupper($currency))return 'ambiguous_chargeback_conflict';
         $markerAt=isset($detail['transition_at'])&&is_string($detail['transition_at'])?$detail['transition_at']:null;
@@ -1104,6 +1118,7 @@ final class CommercialPaymentService {
             if(!isset($detail['metadata_obligation_digest'])||!hash_equals((string)$obligation->obligation_reference_digest,(string)$detail['metadata_obligation_digest']))return false;
             if(array_key_exists('provider_account_id',$detail)&&!$accountMatches((int)$detail['provider_account_id'],isset($detail['provider_account_verified_digest'])?(string)$detail['provider_account_verified_digest']:null))return false;
             $acctId=isset($detail['provider_account_id'])?(int)$detail['provider_account_id']:0;
+            $source=isset($detail['attribution_source'])&&is_string($detail['attribution_source'])?$detail['attribution_source']:null;
             if(array_key_exists('attribution_mapping_ids',$detail)){
                 $ids=is_array($detail['attribution_mapping_ids'])?array_values(array_unique(array_filter(array_map('intval',$detail['attribution_mapping_ids']),static fn($value):bool=>$value>0))):array();
                 if($ids===array()||$acctId<1)return false;
@@ -1122,9 +1137,11 @@ final class CommercialPaymentService {
                     }else{return false;}
                 }
                 if(count($proven)!==1||!isset($proven[$obligationId]))return false;
-            }elseif(!empty($detail['related_object_digests'])&&is_array($detail['related_object_digests'])&&!isset($detail['metadata_obligation_id'])&&!isset($detail['metadata_obligation_digest'])){
-                // Historical mapping-derived deferred rows predate the captured id proof; re-prove
-                // through their retained object digests so a corrected mapping cannot post either.
+            }
+            if(!empty($detail['related_object_digests'])&&is_array($detail['related_object_digests'])){
+                // Every active mapping currently naming this event's provider objects must still
+                // point at the single target obligation: a newly added contradictory mapping for a
+                // different related object blocks posting even while the original mapping remains.
                 if($acctId<1)return false;
                 $objects=$providers->activeObjectsByReferenceDigests($detail['related_object_digests'],$acctId,true);
                 if($objects===array())return false;
@@ -1142,6 +1159,7 @@ final class CommercialPaymentService {
                 }
                 if(count($proven)!==1||!isset($proven[$obligationId]))return false;
             }
+            if($source==='mapping'&&(!array_key_exists('attribution_mapping_ids',$detail)||empty($detail['attribution_mapping_ids'])))return false;
             return true;
         }
         if($state!=='unmatched')return true;
@@ -1170,11 +1188,9 @@ final class CommercialPaymentService {
         return count($obligations)===1&&isset($obligations[$obligationId]);
     }
 
-    /** Capture the exact active mapping ids that provisionally attributed unmatched evidence. */
-    private function mappingAttributionProof(object $evidence):array{
-        $metadata=$this->latestRetainedMetadataDetail((int)$evidence->id);
-        $digests=isset($metadata['related_object_digests'])&&is_array($metadata['related_object_digests'])?$metadata['related_object_digests']:array();
-        $accountId=isset($metadata['provider_account_id'])?(int)$metadata['provider_account_id']:0;
+    /** Capture the exact active mapping ids and digest-only object references for deferred attribution. */
+    private function mappingProofFromDigests(array $digests,int $accountId):array{
+        $digests=array_values(array_unique(array_filter($digests,static fn($value):bool=>is_string($value)&&preg_match('/^[0-9a-f]{64}$/D',$value)===1)));
         if($digests===array()||$accountId<1)return array();
         $providers=new \Delnavazan\Platform\Core\Infrastructure\Repository\PaymentProviderRepository();
         $objects=$providers->activeObjectsByReferenceDigests($digests,$accountId,true);
@@ -1183,10 +1199,20 @@ final class CommercialPaymentService {
         return array('related_object_digests'=>$digests,'attribution_mapping_ids'=>array_values(array_unique($ids)));
     }
 
+    /** Capture the exact active mapping ids that provisionally attributed unmatched evidence. */
+    private function mappingAttributionProof(object $evidence):array{
+        $metadata=$this->latestRetainedMetadataDetail((int)$evidence->id);
+        $digests=isset($metadata['related_object_digests'])&&is_array($metadata['related_object_digests'])?$metadata['related_object_digests']:array();
+        $accountId=isset($metadata['provider_account_id'])?(int)$metadata['provider_account_id']:0;
+        $proof=$this->mappingProofFromDigests($digests,$accountId);
+        if($proof!==array())$proof['attribution_source']='mapping';
+        return $proof;
+    }
+
     /** Build the digest-only attribution/lifecycle metadata retained with a financial exception. */
     private function metadataDetailJson(int $obligationId,string $obligationDigest,?int $accountId=null,?string $transitionAt=null,array $existing=array()):?string{
         $subset=array();
-        foreach(array('provider_account_id','metadata_obligation_id','metadata_obligation_digest','transition_at','event_uid','provider_account_verified_digest','related_object_digests','attribution_mapping_ids') as $key){
+        foreach(array('provider_account_id','metadata_obligation_id','metadata_obligation_digest','transition_at','event_uid','provider_account_verified_digest','related_object_digests','attribution_mapping_ids','attribution_source') as $key){
             if(isset($existing[$key]))$subset[$key]=$existing[$key];
         }
         if(!isset($subset['provider_account_id'])&&$accountId!==null&&$accountId>0)$subset['provider_account_id']=$accountId;
@@ -1303,7 +1329,7 @@ final class CommercialPaymentService {
                 $exception=$this->latestRetainedMetadataDetail((int)$evidence->id);
                 $eventAccount=isset($exception['provider_account_id'])?(int)$exception['provider_account_id']:0;
                 $eventTransition=isset($exception['transition_at'])?(string)$exception['transition_at']:null;
-                $markerDecision=$this->chargebackMarkerDecision($providerKey,$providerDigest,$eventAccount,$amount??0,$currency,$eventTransition);
+                $markerDecision=$this->chargebackMarkerDecision($providerKey,$providerDigest,$eventAccount,$amount??0,$currency,$eventTransition,$obligationId);
                 if(in_array($markerDecision,array('chargeback_reversed','conflicting_payment_evidence'),true)){
                     $row=$this->rejectRetainedFinancialEvidence($evidence,$offer,$obligation,$purchase,$factDigest,$markerDecision,$providerKey,$providerDigest,$actor,$now);
                     $this->insertFinancialReconciliationCommand($digest,$payload,$evidence,$offer,$obligation,$purchase,'rejected',$actor,$now);
@@ -1514,7 +1540,7 @@ final class CommercialPaymentService {
                 $this->repository->commit();
                 return array('state'=>self::chargebackReversalOutcome(array('state'=>(string)$winner->result_state)),'evidence_id'=>$winner->result_id===null?null:(int)$winner->result_id,'obligation_id'=>$winner->obligation_id===null?null:(int)$winner->obligation_id,'purchase_id'=>$winner->purchase_id===null?null:(int)$winner->purchase_id,'offer_id'=>$winner->offer_id===null?null:(int)$winner->offer_id,'idempotent'=>true);
             }
-            $markerDetail=array('provider_account_id'=>$providerAccountId,'amount_minor'=>$amountMinor,'currency'=>strtoupper(trim($currency)),'transition_at'=>$transitionAt,'provider_reference_digest'=>$providerDigest);
+            $markerDetail=array('provider_account_id'=>$providerAccountId,'obligation_id'=>$obligationId,'amount_minor'=>$amountMinor,'currency'=>strtoupper(trim($currency)),'transition_at'=>$transitionAt,'provider_reference_digest'=>$providerDigest);
             $existing=$this->payments->evidenceByProviderReference($providerKey,$providerDigest);
             $capacity=new \Delnavazan\Platform\Core\Infrastructure\Repository\CommercialCapacityRepository();
             $markerFingerprint=$this->chargebackReversalFingerprint($providerKey,$providerDigest);
@@ -1540,10 +1566,12 @@ final class CommercialPaymentService {
             $acceptedMetadata=$this->latestRetainedMetadataDetail((int)$evidence->id);
             $acceptedAccount=isset($acceptedMetadata['provider_account_id'])?(int)$acceptedMetadata['provider_account_id']:0;
             $acceptedTransition=isset($acceptedMetadata['transition_at'])?(string)$acceptedMetadata['transition_at']:null;
+            $legacyProofMissing=$this->isLegacyAcceptedChargeback($evidence)&&($acceptedAccount<1||$acceptedTransition===null);
             $conflict=(string)$evidence->evidence_kind!=='chargeback'
                 ||($evidence->amount_minor!==null&&(int)$evidence->amount_minor!==$amountMinor)
                 ||($evidence->currency!==null&&strtoupper(trim((string)$evidence->currency))!==strtoupper(trim($currency)))
                 ||($obligationId!==null&&$evidence->obligation_id!==null&&(int)$evidence->obligation_id!==$obligationId)
+                ||$legacyProofMissing
                 ||($providerAccountId!==null&&$acceptedAccount>0&&$providerAccountId!==$acceptedAccount)
                 ||($transitionAt!==null&&$acceptedTransition!==null&&$transitionAt<=$acceptedTransition)
                 ||((string)$evidence->processing_state==='rejected'&&(string)$evidence->reason_code!=='chargeback_reversed');

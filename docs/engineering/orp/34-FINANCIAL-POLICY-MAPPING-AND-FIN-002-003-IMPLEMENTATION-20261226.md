@@ -407,3 +407,41 @@ Local checks at this correction head: all 372 PR PHP source-contract commands, m
 lint pass on native PHP 8.3.35; exact-head CI and next independent review remain required. All
 findings remain OPEN/unwaived pending exact-head verification, review, merge/deploy and
 formal/cross-model verification.
+
+## 12. Independent review cycle 8 corrections (primary GPT-6.2 reviewer)
+
+Cycle 8 returned `CHANGES_REQUIRED` on `9bbf9f28` with three findings; this correction round
+addresses them:
+1. **Direct deferred attribution proof:** all financial-deferred entry paths now preserve the
+   attribution source (`metadata` or `mapping`), the digest-only `related_object_digests` named by
+   the event, and the exact active `attribution_mapping_ids`. At the locked posting boundary,
+   `verifyRetainedAttribution` rechecks those captured mapping ids for the single target obligation
+   *and* reloads the current active mapping set for every related-object digest, requiring it to be
+   non-empty and to resolve only to the target; mapping-sourced rows without captured ids fail
+   closed. Detaching the original mapping or adding a contradictory mapping for another object named
+   by the same event leaves the evidence deferred with a visible
+   `ambiguous_obligation_attribution`, no review case and no balance consumption. Signed E2E P2/P3
+   cases (inside the cycle-E fixture) cover an already-mapped direct deferred event whose mapping is
+   detached before settlement and a new contradictory mapping added for another named object while
+   the original mapping remains active; the existing unmatched-to-deferred P case remains covered.
+2. **Reversal obligation binding:** reversal markers now persist the resolved `obligation_id`
+   (resolving mapping attribution when the reversal names none and metadata names a different
+   obligation only as a conflict), and `chargebackMarkerDecision` treats a marker obligation that
+   differs from the later loss target as `ambiguous_chargeback_conflict`. A loss on obligation A and
+   a reversal explicitly naming obligation B therefore retain the A loss in both delivery orders
+   with a visible `conflicting_payment_evidence`; signed E2E O2 exercises both orders on obligations K
+   and L and asserts identical retained loss exposure, manual-refund refusal and visible conflict.
+3. **Legacy reversal proof:** an accepted pre-lifecycle chargeback row (`reason_code` null/empty)
+   now requires retained account and transition proof before any reversal can release it; when the
+   proof is absent the reversal is recorded as a conflict and moves no exposure, leaving the legacy
+   row accepted and quarantined for unresolved-exposure review. After verified loss promotion writes
+   account/transition proof, a later proven reversal releases the exposure exactly once and replay
+   converges without a second reversal record. Signed E2E R covers an older unpromoted reversal
+   (quarantined), verified loss promotion, the later proven reversal to `reversed`/restored balance,
+   and replay idempotency.
+
+Operator refusal coverage maps the new controlled input refusal
+`commercial_attribution_source_invalid`. Local checks at this correction head: all 372 PR PHP
+source-contract commands, method-call check and lint pass on native PHP 8.3.35; exact-head CI and
+the next independent review remain required. All findings remain OPEN/unwaived pending exact-head
+verification, review, merge/deploy and formal/cross-model verification.

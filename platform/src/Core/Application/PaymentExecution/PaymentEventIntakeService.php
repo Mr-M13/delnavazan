@@ -801,6 +801,10 @@ final class PaymentEventIntakeService {
                     $obligationId=$obligationReference===null?null:$this->obligationFor((string)$obligationReference);
                     $resolved=$obligationId;
                     if($eventType==='chargeback_reversed'){
+                        if($resolved===null){
+                            $reversalAttribution=$this->attributionFor($event,$envelope,null);
+                            if($reversalAttribution['refusal']===null&&$reversalAttribution['obligation_id']!==null)$resolved=(int)$reversalAttribution['obligation_id'];
+                        }
                         $evidenceReference=$envelope->evidenceReference()??(string)$envelope->eventReference();
                         $reversal=$this->decisionWorkUnit('r2_chargeback_reversal',fn():array=>$this->payments->applyChargebackReversal(
                             (string)$envelope->providerKey(),$evidenceReference,(int)($envelope->amountMinor()??0),
@@ -972,6 +976,7 @@ final class PaymentEventIntakeService {
         );
         if($financial){
             if($includeRelatedDigests)$input['related_object_digests']=$this->relatedObjectDigests($envelope);
+            if(!$submitUnattributed)$input['attribution_source']=$envelope->obligationReference()!==null?'metadata':'mapping';
             $input['provider_account_id']=(int)$event->payment_provider_account_id;
             $verifiedAccountDigest=$this->accountDigest((int)$event->payment_provider_account_id);
             if($verifiedAccountDigest!=='')$input['provider_account_verified_digest']=$verifiedAccountDigest;

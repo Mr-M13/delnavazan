@@ -291,6 +291,8 @@ $contains($repositoryForAdmin, array(
     'function notificationForBookingKind(int $bookingRequestId, string $kind, bool $lock = false)',
     'function purchaseForOffer(int $offerId, bool $lock = false)',
     "(\$lock ? ' FOR UPDATE' : '')",
+    "if (\$purchase === null && (string) \$wpdb->last_error !== '')",
+    "post_intro_purchase_lookup_failed",
     'preparationByBooking(int $bookingRequestId, bool $lock = false)',
 ), 'Post-intro repository reads used by admin commands must support checked READ COMMITTED transactions and row locks.');
 $operatorCopy = $read('src/Admin/OperatorRefusalCopy.php');
@@ -299,6 +301,7 @@ $contains($operatorCopy, array(
     "'notification_action_idempotency_conflict'",
     "'post_intro_transaction_start_failed'",
     "'post_intro_transaction_commit_failed'",
+    "'post_intro_purchase_lookup_failed'",
 ), 'New post-intro command refusal codes must have operator sentences.');
 $contains($worker, array("post_intro_reminder", 'Reminder: complete your Delnavazan enrolment'), 'The notification worker must understand the distinct reminder kind.');
 $contains($readService, array('pendingDelivery(', "d.state='pending_request'", "'Awaiting teacher response'", "'Monitor the Teacher response'", "'Awaiting coordination'"), 'The workspace must show the pending Teacher delivery as a real match, not as an unselected Teacher.');

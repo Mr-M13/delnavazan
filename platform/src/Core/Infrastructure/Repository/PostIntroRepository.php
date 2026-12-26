@@ -187,10 +187,16 @@ final class PostIntroRepository {
 
     public function purchaseForOffer(int $offerId, bool $lock = false): ?object {
         global $wpdb;
-        return $wpdb->get_row($wpdb->prepare(
+        $wpdb->last_error = '';
+        $purchase = $wpdb->get_row($wpdb->prepare(
             "SELECT * FROM {$this->p}commercial_purchases WHERE offer_id=%d ORDER BY id DESC LIMIT 1" . ($lock ? ' FOR UPDATE' : ''),
             $offerId
         ));
+        // A read error must never look like "no verified purchase" to a payment guard.
+        if ($purchase === null && (string) $wpdb->last_error !== '') {
+            throw new \RuntimeException('post_intro_purchase_lookup_failed');
+        }
+        return $purchase ?: null;
     }
 
     public function insertPreparation(array $data): int {

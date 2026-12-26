@@ -423,7 +423,15 @@ final class PaymentEventIntakeService {
             $this->abandonDecisionClaim($claim);
             throw $e;
         }
-        return $this->appendDecisionUnderClaim($event,$decision,$claim,$context);
+        try{
+            return $this->appendDecisionUnderClaim($event,$decision,$claim,$context);
+        }catch(\Throwable $e){
+            // A failed append (including a pre-append seam failure) must not leave a live claim
+            // blocking recovery until lease expiry: release ownership so maintenance/recovery can
+            // immediately re-claim and publish the owed decision from durable evidence.
+            $this->abandonDecisionClaim($claim);
+            throw $e;
+        }
     }
 
     /**

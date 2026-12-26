@@ -250,13 +250,22 @@ final class RecordingControlPlane {
     }
 
     /**
+     * Execute the prepared SELECT once and prove it succeeded before accepting rows.
+     *
+     * WordPress get_results() can return its result buffer even when query() returns
+     * false without populating last_error; checking only last_error is not proof of a
+     * successful query. query() returns false on failure and populates last_result
+     * (an array, possibly empty) on a successful SELECT.
+     *
      * @return list<object>
      */
     private function recordingRowsOrFail(mixed $preparedSql):array{
         global $wpdb;
         $wpdb->last_error='';
-        $rows=$wpdb->get_results($preparedSql);
-        if(!is_array($rows)||(string)$wpdb->last_error!=='')throw new \RuntimeException('recording_persistence_failed');
+        $result=$wpdb->query($preparedSql);
+        if($result===false||(string)$wpdb->last_error!=='')throw new \RuntimeException('recording_persistence_failed');
+        $rows=$wpdb->last_result??null;
+        if(!is_array($rows))throw new \RuntimeException('recording_persistence_failed');
         return array_values($rows);
     }
 

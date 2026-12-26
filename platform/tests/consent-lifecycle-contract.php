@@ -80,7 +80,7 @@ $need(str_contains($worker, 'if($workError===null){') && str_contains($worker, '
 $need(str_contains($worker, 'function withTransactionSession') && str_contains($worker, 'extends \\wpdb') && str_contains($worker, 'public function check_connection($allow_bail=true){return false;}'), 'Worker must run on one transaction-bound session with WordPress reconnect/replay disabled');
 $need(str_contains($worker, 'no_capture_assets'), 'Worker must report truthful recording disposition when no asset exists');
 $controlPlane = $read('src/Core/Application/Recording/RecordingControlPlane.php');
-$need(str_contains($controlPlane, 'private function recordingRowsOrFail') && str_contains($controlPlane, "if(!is_array(\$rows)||(string)\$wpdb->last_error!=='')throw new \\RuntimeException('recording_persistence_failed')"), 'Recording disposition lookups must fail closed instead of treating a read error as no recordings');
+$need(str_contains($controlPlane, 'private function recordingRowsOrFail') && str_contains($controlPlane, '$result=$wpdb->query($preparedSql);') && str_contains($controlPlane, "if(\$result===false||(string)\$wpdb->last_error!=='')throw new \\RuntimeException('recording_persistence_failed')"), 'Recording disposition lookups must prove the SELECT succeeded instead of treating a read failure as no recordings');
 $workerUnit = $read('tests/consent-lifecycle-worker-unit.php');
 $need(str_contains($workerUnit, 'fail_recording_query') && str_contains($workerUnit, "last_error_code === 'recording_persistence_failed'"), 'Unit test must prove a failed disposition lookup retries and never commits no_capture_assets');
 $runtime = $read('tests/recording-decision-behavior-runtime.php');

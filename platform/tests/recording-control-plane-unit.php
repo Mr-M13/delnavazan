@@ -81,12 +81,17 @@ final class DznRecordingUnitFakeWpdb {
     public array $queries = array();
     public string $last_error = '';
     public bool $fail_get_results = false;
-    public function query(string $sql) { $this->queries[] = $sql; return array_key_exists($sql, $this->queryResults) ? $this->queryResults[$sql] : true; }
+    public array $last_result = array();
     public function prepare(string $sql, ...$args): string { return $sql; }
-    public function get_results(string $sql) {
-        $this->last_error = '';
-        if ($this->fail_get_results) { $this->last_error = 'db_error'; return false; }
-        return array();
+    public function query(string $sql) {
+        $this->queries[] = $sql;
+        if (array_key_exists($sql, $this->queryResults)) return $this->queryResults[$sql];
+        if (str_contains($sql, 'FROM wp_dzn_recordings')) {
+            $this->last_error = '';
+            $this->last_result = array();
+            return $this->fail_get_results ? false : 0;
+        }
+        return true;
     }
 }
 $GLOBALS['wpdb'] = new DznRecordingUnitFakeWpdb();
@@ -130,7 +135,7 @@ try { $transactional->invoke($control, static fn(): array => array('result' => '
 $fail($threw instanceof RuntimeException && $threw->getMessage() === 'recording_persistence_failed', 'A failed commit must roll back and surface the controlled persistence failure');
 
 /* A disposition lookup read failure must surface, never masquerade as zero recordings. */
-$fail(str_contains($source, 'private function recordingRowsOrFail') && str_contains($source, "if(!is_array(\$rows)||(string)\$wpdb->last_error!=='')throw new \\RuntimeException('recording_persistence_failed')"), 'Recording disposition lookups must fail closed on database read errors');
+$fail(str_contains($source, 'private function recordingRowsOrFail') && str_contains($source, '$result=$wpdb->query($preparedSql);') && str_contains($source, "if(\$result===false||(string)\$wpdb->last_error!=='')throw new \\RuntimeException('recording_persistence_failed')") && str_contains($source, "if(!is_array(\$rows))throw new \\RuntimeException('recording_persistence_failed')"), 'Recording disposition lookups must prove the SELECT succeeded before accepting rows');
 $db->fail_get_results = true;
 $threw = null;
 try { $control->withdrawForLessonWithinTransaction(114, 1, 'recording_consent_withdrawn'); }

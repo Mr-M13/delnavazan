@@ -12,6 +12,7 @@ final class DznConsentWorkerFakeWpdb {
     public int $event_insert_calls = 0;
     public bool $fail_get_row = false;
     public bool $fail_recording_query = false;
+    public array $last_result = array();
     public bool $fail_update = false;
     public int $fail_commit_at = 0;
     public int $commit_calls = 0;
@@ -36,6 +37,11 @@ final class DznConsentWorkerFakeWpdb {
             return true;
         }
         if (strcasecmp($sql, 'ROLLBACK') === 0) { if ($this->snapshot !== null) { [$this->jobs, $this->events] = $this->snapshot; $this->snapshot = null; } return true; }
+        if (str_contains($sql, 'FROM wp_dzn_recordings')) {
+            $this->last_result = array();
+            if ($this->fail_recording_query) return false; // failed query with empty last_error
+            return 0;
+        }
         return false;
     }
 
@@ -292,7 +298,7 @@ $retried = $runWorker->run(1);
 $fail(($retried['processed'] ?? 0) === 1 && ($retried['retried'] ?? 0) === 1 && ($retried['failed'] ?? 0) === 0, 'An execution failure within retry budget must record a retry');
 $fail($db->jobById(15)->state === 'pending' && $db->jobById(15)->last_error_code === 'consent_processing_job_type_unknown' && count($db->events) === 1, 'An execution failure must roll back work effects and record one retry event');
 
-/* A failed recording disposition lookup must retry, never commit completed/no_capture_assets. */
+/* A failed recording disposition query (query() false with empty last_error) must retry, never commit completed/no_capture_assets. */
 $db->reset(array(array_merge($base, array('id' => 16, 'job_type' => 'recording_disposition', 'source_kind' => 'lesson', 'source_id' => 114))));
 $db->fail_recording_query = true;
 $lookupFailed = $runWorker->run(1);

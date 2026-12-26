@@ -359,6 +359,7 @@ namespace {
                     || str_contains($sql, 'finance_exceptions')
                     || str_contains($sql, 'commercial_commands')
                     || str_contains($sql, 'canonical_attendance_cases')
+                    || str_contains($sql, 'payment_provider_objects')
                     || (str_contains($sql, 'teacher_principal_links') && str_contains($sql, 't.wordpress_user_id'))
                     || str_contains($sql, 'option_name'))) {
                 $this->last_error = 'Simulated database error: raw SQL detail must never be printed';
@@ -406,6 +407,9 @@ namespace {
             if (str_contains($sql, 'commercial_exceptions') && str_contains($sql, "reason_code='financial_reconciliation_pending'")) return 6;
             if (str_contains($sql, 'canonical_attendance_cases') && str_contains($sql, "state='settlement_pending'")) return 7;
             if (str_contains($sql, 'teacher_principal_links') && str_contains($sql, 't.wordpress_user_id')) return 1;
+            if (str_contains($sql, 'payment_provider_objects') && str_contains($sql, "canonical_kind='intro_obligation'")) {
+                return ($GLOBALS['dzn_diag_mode'] ?? 'default') === 'edges' ? 4 : 0;
+            }
             return str_contains($sql, 'COUNT(*)') ? 0 : null;
         }
         public function get_row(string $sql, mixed $mode = null): ?array {
@@ -1009,6 +1013,10 @@ namespace {
     $assert(($migration['completed_marker_count'] ?? 0) === 1, 'Migration readiness marker summary is wrong.');
     $assert(($migration['completed_093_teacher_principal_role_backfill'] ?? true) === false, 'Migration readiness must expose the 093 marker state.');
 
+    $rollback = $out['rollback_compatibility'] ?? null;
+    $assert(is_array($rollback) && ($rollback['read_only'] ?? false) === true, 'Rollback compatibility section must be present and read-only.');
+    $assert(($rollback['automatic_rollback_guard'] ?? '') === 'refuses_previous_release_without_intro_obligation_support_when_rows_exist', 'Rollback compatibility must state the intro mapping guard.');
+
     $financial = $out['financial_operational'] ?? null;
     $assert(is_array($financial) && ($financial['read_only'] ?? false) === true, 'Financial operational section must be present and read-only.');
     $actors = $meet['attendance_actors'] ?? null;
@@ -1019,6 +1027,7 @@ namespace {
         $assert(($migration['teacher_principal_role_backfill_expected_count'] ?? null) === 2 && ($migration['teacher_principal_role_backfill_missing_role_count'] ?? null) === 1, 'Teacher principal role backfill drift counts are wrong.');
         $assert(($migration['migration_lock_present'] ?? true) === false, 'Absent migration lock option must be false.');
         $assert(($migration['read_status'] ?? array()) === array('role_backfill' => 'ok', 'projection' => 'ok', 'migration_lock_option' => 'ok'), 'Migration read status must be ok.');
+        $assert(($rollback['intro_obligation_mapping_count'] ?? null) === 0 && ($rollback['pre_1390_code_compatible'] ?? null) === true && ($rollback['read_status'] ?? '') === 'ok', 'Rollback compatibility must report zero intro mappings as compatible.');
         $assert(($financial['unmatched_evidence_count'] ?? 0) === 2 && ($financial['deferred_evidence_count'] ?? 0) === 1 && ($financial['rejected_evidence_count'] ?? 0) === 3 && ($financial['reversed_evidence_count'] ?? 0) === 5, 'Financial evidence state counts are wrong.');
         $assert(($financial['reconciliation_pending_exception_count'] ?? 0) === 6 && ($financial['legacy_unmarked_accepted_chargeback_count'] ?? 0) === 1, 'Financial exception/reconciliation counts are wrong.');
         $evidenceFirst = $financial['refund_chargeback_evidence'][0] ?? array();
@@ -1039,6 +1048,7 @@ namespace {
         $assert(($actors['actor_probe_status'] ?? '') === 'observed_structural_check' && ($actors['pending_settlements_read'] ?? '') === 'ok', 'Attendance actor probe/read status is wrong.');
     } elseif ($mode === 'edges') {
         $assert(($migration['migration_lock_present'] ?? false) === true, 'Empty migration-lock row must still report present.');
+        $assert(($rollback['intro_obligation_mapping_count'] ?? null) === 4 && ($rollback['pre_1390_code_compatible'] ?? null) === false && ($rollback['read_status'] ?? '') === 'ok', 'Present intro_obligation mappings must mark pre-1390 rollback incompatible.');
         $assert(($migration['read_status']['migration_lock_option'] ?? '') === 'ok', 'Migration lock read status must be ok.');
         $evMap = array();
         foreach (($financial['refund_chargeback_evidence'] ?? array()) as $row) {
@@ -1088,6 +1098,7 @@ namespace {
         $assert(($financial['read_status']['reconciliation_commands'] ?? '') === 'ok', 'Deferred command read must be ok.');
     } elseif ($mode === 'failed_reads') {
         $assert(array_key_exists('migration_lock_present', $migration) && $migration['migration_lock_present'] === null, 'Failed option probe must report null migration lock presence.');
+        $assert(array_key_exists('intro_obligation_mapping_count', $rollback) && $rollback['intro_obligation_mapping_count'] === null && array_key_exists('pre_1390_code_compatible', $rollback) && $rollback['pre_1390_code_compatible'] === null && ($rollback['read_status'] ?? '') === 'read_failed', 'Failed intro mapping read must be null/read_failed (fail closed).');
         $assert(array_key_exists('teacher_principal_projection_mismatch_count', $migration) && $migration['teacher_principal_projection_mismatch_count'] === null && array_key_exists('teacher_principal_role_backfill_expected_count', $migration) && $migration['teacher_principal_role_backfill_expected_count'] === null && array_key_exists('teacher_principal_role_backfill_missing_role_count', $migration) && $migration['teacher_principal_role_backfill_missing_role_count'] === null, 'Failed migration reads must be null, not zero.');
         $assert(($migration['read_status'] ?? array()) === array('role_backfill' => 'read_failed', 'projection' => 'read_failed', 'migration_lock_option' => 'read_failed'), 'Failed migration read status must be explicit.');
         foreach (array('unmatched_evidence_count', 'deferred_evidence_count', 'rejected_evidence_count', 'reversed_evidence_count', 'reconciliation_pending_exception_count', 'legacy_unmarked_accepted_chargeback_count') as $field) {

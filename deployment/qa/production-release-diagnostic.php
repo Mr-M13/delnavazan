@@ -1244,6 +1244,17 @@ $attendanceActorOperational = array(
     'pending_settlements_read' => $attendancePendingSettlements === null ? 'read_failed' : 'ok',
 );
 
+$wpdb->last_error = '';
+$introObligationMappingCountRaw = $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_objects WHERE canonical_kind='intro_obligation'");
+$introObligationMappingReadOk = $wpdb->last_error === '' && $introObligationMappingCountRaw !== null && preg_match('/^[0-9]+$/D', (string) $introObligationMappingCountRaw) === 1;
+$rollbackCompatibility = array(
+    'read_only' => true,
+    'intro_obligation_mapping_count' => $introObligationMappingReadOk ? (int) $introObligationMappingCountRaw : null,
+    'pre_1390_code_compatible' => $introObligationMappingReadOk ? ((int) $introObligationMappingCountRaw === 0) : null,
+    'automatic_rollback_guard' => 'refuses_previous_release_without_intro_obligation_support_when_rows_exist',
+    'read_status' => $introObligationMappingReadOk ? 'ok' : 'read_failed',
+);
+
 $out = array(
     'schema' => $schemaOptionValue,
     'schema_status' => $schemaOptionStatus,
@@ -1270,6 +1281,7 @@ $out = array(
         'wp_cron_execution_suppressed' => true,
     ),
     'migration_readiness' => $migrationReadiness,
+    'rollback_compatibility' => $rollbackCompatibility,
     'financial_operational' => $financialOperational,
     'admin_lesson_screen' => $adminLessonScreen,
     'replacement_actor' => $actorInfo($replacementActorId),

@@ -270,6 +270,16 @@ deployment_mutation_started=0
 deployment_committed=0
 plugin_previous="${plugin}.dzn-previous-${stamp}"
 theme_previous="${theme}.dzn-previous-${stamp}"
+previous_release_reads_intro_obligation_mappings(){
+  local rule_path="$1/src/Core/Application/PaymentExecution/PaymentExecutionRule.php"
+  [[ -f "$rule_path" ]] && grep -Fq "'intro_obligation'" "$rule_path"
+}
+intro_obligation_mapping_count(){
+  local count
+  count="$(wp --path="$root" --skip-plugins --skip-themes eval "global \$wpdb; echo (int) \$wpdb->get_var(\"SELECT COUNT(*) FROM {\$wpdb->prefix}dzn_payment_provider_objects WHERE canonical_kind='intro_obligation'\");")" || return 1
+  [[ "$count" =~ ^[0-9]+$ ]] || return 1
+  printf '%s' "$count"
+}
 restore_files(){
   local restore_failed=0
   if [[ -e "$plugin_previous" ]]; then
@@ -289,10 +299,20 @@ on_exit(){
   trap - EXIT
   trap '' HUP INT TERM
   if [[ "$deployment_mutation_started" == 1 && "$deployment_committed" == 0 ]]; then
-    if ! restore_files; then
-      echo "FAIL automatic application-file rollback failed; file backup: $backup" >&2
-    else
-      echo "Application files restored after failed deployment; maintenance mode remains on; file backup: $backup" >&2
+    local restore_allowed=1
+    local mapping_count=''
+    if [[ -e "$plugin_previous" ]] && ! previous_release_reads_intro_obligation_mappings "$plugin_previous"; then
+      if ! mapping_count="$(intro_obligation_mapping_count)" || [[ "$mapping_count" != 0 ]]; then
+        restore_allowed=0
+        echo "FAIL previous release cannot read ${mapping_count:-unknown} intro_obligation provider mapping row(s); automatic application rollback refused; forward-fix required (maintenance mode remains on; file backup: $backup)" >&2
+      fi
+    fi
+    if [[ "$restore_allowed" == 1 ]]; then
+      if ! restore_files; then
+        echo "FAIL automatic application-file rollback failed; file backup: $backup" >&2
+      else
+        echo "Application files restored after failed deployment; maintenance mode remains on; file backup: $backup" >&2
+      fi
     fi
   fi
   rm -rf "$staged" || echo 'WARN could not remove staged package directory' >&2

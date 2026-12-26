@@ -107,6 +107,32 @@ operator restore procedure in this runbook; never restore a database blindly acr
 migrations. Every deploy and rollback appends a record to `deployment-history.jsonl` (mode 0600)
 and the workflow uploads the deployment record, automatic-rollback record and logs as artifacts.
 
+**`intro_obligation` provider-object mapping guard (2026-12-27).** Releases before PR #1390 reject
+rows in `dzn_payment_provider_objects` whose `canonical_kind` is `intro_obligation` as corrupt
+(`payment_provider_object_corrupt`) during reads such as `PaymentProviderReadService::objects()`.
+Before either automatic rollback path restores previous application files, it checks whether the
+previous release's `PaymentExecutionRule.php` names `'intro_obligation'`. If it does not, the rollback
+queries the live database for `intro_obligation` mapping rows and refuses with `forward-fix required`
+when any exist **or when the count cannot be read** (fail closed). It leaves maintenance mode on and
+never restores the old code over incompatible rows; code revert alone is not a recovery procedure.
+The read-only production diagnostic also reports `rollback_compatibility.intro_obligation_mapping_count`
+and `pre_1390_code_compatible` so an operator can check before choosing a rollback path.
+
+Recovery when the guard refuses:
+
+1. Keep maintenance mode active and do not delete mapping rows or restore an older database blindly.
+2. **Forward-fix (preferred):** merge/deploy a reviewed `main` release that supports the
+   `intro_obligation` canonical kind via the canonical `Deploy production` workflow; the
+   pre-existing rows become readable again and the deployment verifies smoke and build identity.
+3. If an operator restore to a pre-#1390 point is unavoidable, use only the full paired restore in
+   §6 (`restore-point.sh --dry-run` then `--confirm RESTORE`) from a point taken before the mapping
+   rows existed, accepting the documented data-loss window; never mix pre-#1390 code with a database
+   that still contains `intro_obligation` rows.
+
+The guard and its helper extraction/behavioral cases are tested offline in
+`deployment/qa/production-rollback-contract.sh` (new/old release rule detection, 0/3-row counts,
+unreadable count, refusal message, no maintenance activation and no live file swap on refusal).
+
 ## 3. Install on the host
 
 Installing is an audited workflow dispatch, so it needs no operator workstation and no local

@@ -388,7 +388,7 @@ addresses them:
    account and requires every one to remain active for the same obligation (historical rows without
    ids fall back to re-proving retained related-object digests); a detached/corrected mapping leaves
    the evidence deferred, consumes no balance, opens no review case and records a visible
-   `ambiguous_obligation_attribution` exception. Signed E2E scenario P detaches the mapping after
+   `ambiguous_obligation_attribution` exception. Signed E2E P case detaches the mapping after
    deferred attribution and before settlement and proves no posting to the old obligation.
 3. **Terminal conflict vs supplemental conflict:** a delivery's own terminal conflict now uses the
    distinct persisted reason `conflicting_provider_evidence` (added to the controlled decision
@@ -399,9 +399,9 @@ addresses them:
    durable delivery link records result state `conflicted` so an interrupted conflict-decision append
    recovers exactly once. Reversal outcomes are normalized through one decoder
    (`CommercialPaymentService::chargebackReversalOutcome`) so a replayed stored `conflicted` reversal
-   command publishes a terminal conflict, never an observed `chargeback_reversed`. Signed E2E Q1/Q2
-   cover interrupted refund conflict recovery/replay and interrupted reversal conflict replay with no
-   false reversal, no duplicate consequence and unchanged exposure.
+   command publishes a terminal conflict, never an observed `chargeback_reversed`. Signed E2E K3 and
+   Q cover interrupted refund conflict recovery/replay and interrupted reversal conflict replay with
+   no false reversal, no duplicate consequence and unchanged exposure.
 
 Local checks at this correction head: all 372 PR PHP source-contract commands, method-call check and
 lint pass on native PHP 8.3.35; exact-head CI and next independent review remain required. All

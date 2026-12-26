@@ -73,6 +73,10 @@ $assert(str_contains($js, 'sentLeads.has(eventId)'), 'one-shot duplicate prevent
 $assert(str_contains($js, 'content_name: \'intro_booking_request\''), 'fixed Lead content_name');
 $assert(str_contains($js, "deleteCookie('_fbp')") && str_contains($js, "deleteCookie('_fbc')"), 'advertising cookie cleanup');
 $assert(str_contains($js, 'neutralizeFbq'), 'withdrawal suppresses loaded fbq');
+$assert(str_contains($js, "active.callMethod.call(active, 'consent', 'revoke')"), 'withdrawal tells an executed Meta provider to revoke consent');
+$assert(str_contains($js, 'Object.freeze(noop)') && str_contains($js, 'Object.defineProperty(window, name'), 'withdrawal locks the neutralized fbq global so a late provider cannot re-attach');
+$assert(str_contains($js, 'const removePixelScript') && str_contains($js, 'removePixelScript();'), 'withdrawal removes the injected provider loader');
+$assert(str_contains($js, 'new window.BroadcastChannel') && str_contains($js, "addEventListener('storage'") && str_contains($js, 'handleSyncMessage'), 'withdrawal propagates to other open documents with a storage fallback');
 $assert(!str_contains($js, "fbq('track', 'Purchase'"), 'no Purchase event');
 $assert(!str_contains($js, "fbq('track', 'Schedule'"), 'no Schedule event');
 $assert(str_contains($js, 'window.location.reload'), 're-accept after withdrawal reloads cleanly');
@@ -116,6 +120,9 @@ $assert(str_contains($docs, 'consent-first and default-deny'), 'docs describe de
 $assert(str_contains($docs, 'trackLead') && str_contains($docs, 'one-shot'), 'docs describe Lead guard');
 $assert(str_contains($docs, 'Temporary disable'), 'docs cover temporary admin disable');
 $assert(str_contains($docs, 'No server-side Conversions API implementation exists'), 'docs preserve no-CAPI boundary');
+$assert(str_contains($docs, 'consent`) / `revoke') || str_contains($docs, '`consent`/`revoke`'), 'docs describe provider consent revoke on withdrawal');
+$assert(str_contains($docs, 'BroadcastChannel') && str_contains($docs, 'storage-event fallback'), 'docs describe cross-document withdrawal propagation');
+$assert(str_contains($docs, 'cannot be forcibly killed by page JavaScript') && str_contains($docs, 'best-effort browser'), 'docs state honest limits of stopping an already executing third-party provider');
 
 // Render the theme consent controls with stubbed WordPress functions (no runtime WordPress).
 if (!defined('ABSPATH')) define('ABSPATH', '/tmp/');

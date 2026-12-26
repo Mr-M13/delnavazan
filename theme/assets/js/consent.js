@@ -12,6 +12,9 @@
   }, config.strings || {});
   // Authoritative booking references are REQ- followed by a 26-character Identifier::uid().
   const REFERENCE_PATTERN = /^REQ-[0-9A-HJKMNP-TV-Z]{26}$/;
+  const SYNC_CHANNEL = 'dzn-consent-sync';
+  const SYNC_STORAGE_KEY = COOKIE_NAME + '_sync';
+  const SYNC_MESSAGE_TYPE = 'dzn-consent-sync';
 
   const metaElement = document.querySelector('meta[name="dzn-meta-pixel-id"]');
   const pixelId = metaElement && typeof metaElement.getAttribute === 'function'
@@ -21,6 +24,8 @@
 
   let revoked = false;
   let loadAttempted = false;
+  let pixelScript = null;
+  let syncChannel = null;
   const sentLeads = new Set();
 
   const readCookie = (name) => {
@@ -95,11 +100,58 @@
 
   window.dznMetaPixel = buildHelper();
 
+  const lockWindowProperty = (name, value) => {
+    try {
+      Object.defineProperty(window, name, {
+        value: value,
+        writable: false,
+        configurable: false,
+        enumerable: true,
+      });
+    } catch (_error) {
+      try { window[name] = value; } catch (_ignored) {}
+    }
+  };
+
   const neutralizeFbq = () => {
     const noop = function () {};
     noop.queue = [];
-    window.fbq = noop;
-    window._fbq = noop;
+    Object.freeze(noop);
+    lockWindowProperty('fbq', noop);
+    lockWindowProperty('_fbq', noop);
+  };
+
+  const tellProviderRevoke = () => {
+    const active = window.fbq;
+    if (typeof active !== 'function') return false;
+    // fbevents.js installs callMethod once it has executed. Ask the provider to stop
+    // sending events before neutralizing our reference; if it has not executed yet,
+    // the loader is removed and the global is locked below instead.
+    if (typeof active.callMethod !== 'function') return false;
+    try {
+      active.callMethod.call(active, 'consent', 'revoke');
+      return true;
+    } catch (_error) {
+      return false;
+    }
+  };
+
+  const removePixelScript = () => {
+    let nodes = [];
+    try {
+      nodes = Array.from(document.querySelectorAll('script[data-dzn-meta-pixel="1"]') || []);
+    } catch (_error) {
+      nodes = [];
+    }
+    if (pixelScript && nodes.indexOf(pixelScript) === -1) nodes.push(pixelScript);
+    nodes.forEach((node) => {
+      try { node.src = 'about:blank'; } catch (_error) {}
+      try {
+        if (typeof node.remove === 'function') node.remove();
+        else if (node.parentNode && typeof node.parentNode.removeChild === 'function') node.parentNode.removeChild(node);
+      } catch (_error) {}
+    });
+    pixelScript = null;
   };
 
   const loadPixel = () => {
@@ -111,12 +163,88 @@
       script.async = true;
       script.src = FACEBOOK_SCRIPT_URL;
       script.setAttribute('data-dzn-meta-pixel', '1');
+      pixelScript = script;
       (document.head || document.body || document.documentElement).appendChild(script);
     }
     fbq('init', pixelId);
     fbq('track', 'PageView');
     return true;
   };
+
+  const containProvider = () => {
+    tellProviderRevoke();
+    removePixelScript();
+    deleteCookie('_fbp');
+    deleteCookie('_fbc');
+    if (loadAttempted) neutralizeFbq();
+    window.dznMetaPixel = buildHelper();
+  };
+
+  const broadcastConsent = (value) => {
+    const message = {
+      type: SYNC_MESSAGE_TYPE,
+      value: value,
+      at: Date.now(),
+      nonce: Math.random().toString(36).slice(2),
+    };
+    try {
+      if (syncChannel && typeof syncChannel.postMessage === 'function') syncChannel.postMessage(message);
+    } catch (_error) {}
+    try {
+      if (window.localStorage && typeof window.localStorage.setItem === 'function') {
+        window.localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify(message));
+      }
+    } catch (_error) {}
+  };
+
+  const handleRemoteConsent = (value) => {
+    const next = value === 'accepted' ? 'accepted' : 'denied';
+    if (next === 'denied') {
+      revoked = true;
+      containProvider();
+      render();
+      return;
+    }
+    if (currentConsent() !== 'accepted') return;
+    if (!revoked) return;
+    revoked = false;
+    render();
+    if (loadAttempted) {
+      if (window.location && typeof window.location.reload === 'function') window.location.reload();
+    } else {
+      loadPixel();
+    }
+  };
+
+  const handleSyncMessage = (payload) => {
+    let message = payload;
+    if (typeof message === 'string') {
+      try { message = JSON.parse(message); } catch (_error) { return; }
+    }
+    if (!message || message.type !== SYNC_MESSAGE_TYPE) return;
+    if (message.value !== 'accepted' && message.value !== 'denied') return;
+    handleRemoteConsent(message.value);
+  };
+
+  try {
+    if (typeof window.BroadcastChannel === 'function') {
+      syncChannel = new window.BroadcastChannel(SYNC_CHANNEL);
+      const onChannelMessage = (event) => {
+        if (event && typeof event === 'object' && 'data' in event) handleSyncMessage(event.data);
+      };
+      if (typeof syncChannel.addEventListener === 'function') syncChannel.addEventListener('message', onChannelMessage);
+      else syncChannel.onmessage = onChannelMessage;
+    }
+  } catch (_error) {
+    syncChannel = null;
+  }
+  try {
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('storage', (event) => {
+        if (event && event.key === SYNC_STORAGE_KEY) handleSyncMessage(event.newValue);
+      });
+    }
+  } catch (_error) {}
 
   const banner = document.querySelector('[data-dzn-consent-banner]');
   const dialog = document.getElementById('dzn-consent-dialog');
@@ -158,19 +286,19 @@
     writeCookie(COOKIE_NAME, next, COOKIE_MAX_AGE);
     if (next === 'accepted') {
       revoked = false;
+      broadcastConsent(next);
       if (wasRevoked && loadAttempted) {
-        // The previously loaded pixel was neutralized on withdrawal; a fresh page starts cleanly.
+        // The previously loaded pixel was neutralized and locked on withdrawal; a fresh page starts cleanly.
         if (window.location && typeof window.location.reload === 'function') window.location.reload();
         return;
       }
       loadPixel();
-    } else {
-      revoked = true;
-      deleteCookie('_fbp');
-      deleteCookie('_fbc');
-      if (loadAttempted) neutralizeFbq();
-      window.dznMetaPixel = buildHelper();
+      render();
+      return;
     }
+    revoked = true;
+    containProvider();
+    broadcastConsent(next);
     render();
   };
 

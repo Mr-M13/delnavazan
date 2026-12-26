@@ -36,9 +36,19 @@ Deliberately **not** implemented:
    portal functionality.
 4. **Reject/withdraw.** Reject or Withdraw writes `dzn_marketing_consent=denied`, removes `_fbp`
    and `_fbc` from the current host/parent domain where possible, suppresses the helper and, on
-   the next page load, prevents Meta's loader from being emitted again. Already-sent requests
-   cannot be recalled; withdrawal prevents further platform events on this page and future pages.
-   A fresh page load is required to re-enable a pixel that was already loaded and then withdrawn.
+   the next page load, prevents Meta's loader from being emitted again. When the provider script
+   already executed, withdrawal first sends its `consent`/`revoke` command through
+   `fbq.callMethod`, then removes the injected loader element and replaces both `window.fbq` and
+   `window._fbq` with a frozen, non-configurable inert function so a late or background provider
+   callback cannot re-attach or queue more events. Withdrawal propagates to other open documents on
+   the same origin through `BroadcastChannel`, with a `localStorage` storage-event fallback; each
+   receiving document performs the same provider revoke, loader removal, cookie deletion and
+   helper shutdown. Already-sent requests cannot be recalled, and a third-party script that has
+   already been fetched or executed cannot be forcibly killed by page JavaScript; the revoke
+   command, removed loader, locked global and cross-document propagation are best-effort browser
+   controls. If a browser blocks those APIs, closing/reloading the page remains the strongest
+   containment. A fresh page load is required to re-enable a pixel that was already loaded and
+   then withdrawn.
 5. **Accept.** Accept writes `dzn_marketing_consent=accepted` (180 days) and loads the pixel
    immediately without reloading the page, so an in-progress booking form is not cleared.
 6. **Server eligibility.** The configuration meta tag is emitted only when the integration is
@@ -78,8 +88,10 @@ publish a draft as part of a code deployment.
 
 - The unit/contract suites prove the PHP configuration gates, default-deny cookie semantics,
   consent UI markup, client-side loading gate, no script/cookie/event before consent,
-  accept/reject/withdraw behavior, one-shot Lead dedupe and fixed payload. They use synthetic
-  local fixtures and make no Meta request.
+  accept/reject/withdraw behavior, provider-double revoke/loader-removal/locked-global behavior,
+  withdrawal during load and after init, two-document BroadcastChannel/storage propagation,
+  one-shot Lead dedupe and fixed payload. They use synthetic local fixtures and make no Meta
+  request.
 - Local admin validation checks only pixel id format and the enable switch; it never contacts Meta
   and proves configuration, not delivery or attribution.
 - A successful request to Meta is not proof of attribution. Meta Events Manager Test Events,
@@ -95,9 +107,10 @@ publish a draft as part of a code deployment.
   Manager may show a gap or warning until re-enabled; essential academy booking/portal functions
   are unaffected.
 - After deployment, verify from a signed-out public page: no `fbevents.js`/`_fbp`/`facebook.com/tr`
-  request before acceptance; Accept loads PageView; Reject/Withdraw leaves no Meta script/cookie
-  after reload; booking/portal flows still work. Use synthetic booking data only if a Lead check is
-  required in an approved test environment.
+  request before acceptance; Accept loads PageView; Reject/Withdraw sends provider consent revoke,
+  removes the loader and leaves no Meta script/cookie after reload; a second open tab stops
+  receiving events; booking/portal flows still work. Use synthetic booking data only if a Lead
+  check is required in an approved test environment.
 - The status card on **Settings → Integrations** shows enabled/configured state, affirmative
   consent mode and the last local validation only.
 - No server-side Conversions API implementation exists in this repository. Any external report of

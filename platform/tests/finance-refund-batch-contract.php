@@ -267,4 +267,41 @@ $assert($overChargeback['accepted'] === false && $overChargeback['reason_code'] 
 $currencyMismatch = $policyClass::assess(10000, 0, 1000, 0, 'AUD', 'USD', 'refund');
 $assert($currencyMismatch['accepted'] === false && $currencyMismatch['reason_code'] === 'currency_mismatch' && $currencyMismatch['countable_minor'] === 0 && $currencyMismatch['remaining_minor'] === 10000, 'A mismatched refund currency must be refused without conversion or balance change');
 
+
+$correction = $read('src/Core/Application/Finance/FinancialEvidenceCorrectionService.php');
+$reconciliationController = $read('src/Admin/Controller/FinanceReconciliationController.php');
+$contains($correction, array(
+    "EVENT_NOTE = 'finance.evidence_correction.info'",
+    "EVENT_PROPOSED = 'finance.evidence_correction.mapping_proposed'",
+    "EVENT_APPROVED = 'finance.evidence_correction.mapping_approved'",
+    "APPROVER_CAPABILITY = 'dzn_manage_payment_providers'",
+    'financial_correction_secondary_authorisation_required',
+    "PaymentExecutionIdempotency::reference(\$reference)",
+    "new PaymentProviderObjectService()",
+    'recordTriageNote(',
+    'proposeMapping(',
+    'approveMapping(',
+    'idempotency_key',
+    'safe_detail',
+    'provider_statement_checked',
+    'escalated_to_administrator',
+), 'Q-8 corrective service must be scoped, audited, idempotent and reuse provider-object authority');
+$assert(str_contains($correction, "if ((int) \$proposal->actor_id === \$actor) throw new \\RuntimeException('financial_correction_secondary_authorisation_required')"), 'A proposer must not be able to approve their own balance-affecting mapping');
+$assert(!str_contains($correction, 'wp_remote_') && !str_contains($correction, 'StripeRefund') && !str_contains($correction, 'refund('), 'Q-8 workflow must perform no provider money movement');
+$assert(str_contains($correction, "hash_equals((string) (\$detail['object_reference_digest'] ?? ''), PaymentExecutionIdempotency::reference(\$reference))"), 'Approver must re-enter the exact provider reference digest from the approved proposal');
+$assert(!str_contains($correction, "safe_detail' => self::json(\$identity)") || !str_contains($correction, 'object_reference\'=>'), 'Raw provider object reference must never persist in audit detail');
+$contains($reconciliationController, array(
+    'FinancialEvidenceCorrectionService',
+    'handleEvidenceNote',
+    'handleEvidenceProposeMapping',
+    'handleEvidenceApproveMapping',
+    'EVIDENCE_APPROVE_ACTION',
+    'check_admin_referer(self::EVIDENCE_NOTE_ACTION)',
+    'check_admin_referer(self::EVIDENCE_PROPOSE_ACTION)',
+    'check_admin_referer(self::EVIDENCE_APPROVE_ACTION)',
+    'Proposer cannot self-approve',
+    'No provider money movement was performed',
+), 'Finance reconciliation must expose capability-gated sanitized Q-8 triage/propose/secondary-approval actions');
+require __DIR__ . '/financial-evidence-correction-unit.php';
+
 echo "finance-refund-batch-contract: OK\n";

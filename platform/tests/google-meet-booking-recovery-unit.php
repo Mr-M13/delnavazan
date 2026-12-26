@@ -28,13 +28,26 @@ namespace Delnavazan\Platform\Integrations\GoogleWorkspace {
         public bool $legacyReplacement = false;
         public bool $replacementAttached = false;
         public bool $applyPatchConfig = true;
+        public bool $patched = false;
+        public bool $omitSpaceName = false;
+        public ?array $artifactConfigAfterPatch = null;
+        public ?int $spaceStatusAfterPatch = null;
+        public ?string $spaceNameAfterPatch = null;
         public array $patches = array();
         public array $artifactConfig = array(
             'recordingConfig' => array('autoRecordingGeneration' => 'OFF'),
             'transcriptionConfig' => array('autoTranscriptionGeneration' => 'OFF'),
         );
         public function createSpace(): array { $this->calls[] = array('createSpace'); return array('status' => 200, 'body' => array('name' => 'spaces/abc-defg-hij', 'meetingUri' => 'https://meet.google.com/abc-defg-hij', 'meetingCode' => 'abc-defg-hij')); }
-        public function getSpace(string $code): array { $this->calls[] = array('getSpace', $code); return array('status' => $this->spaceStatus, 'body' => $this->spaceStatus >= 200 && $this->spaceStatus < 300 ? array('name' => 'spaces/abc-defg-hij', 'meetingUri' => 'https://meet.google.com/abc-defg-hij', 'config' => array('artifactConfig' => $this->artifactConfig)) : array(), 'error_class' => $this->spaceErrorClass); }
+        public function getSpace(string $code): array {
+            $this->calls[] = array('getSpace', $code);
+            $status = ($this->patched && $this->spaceStatusAfterPatch !== null) ? $this->spaceStatusAfterPatch : $this->spaceStatus;
+            if ($status < 200 || $status >= 300) return array('status' => $status, 'body' => array(), 'error_class' => $this->spaceErrorClass);
+            $name = ($this->patched && $this->spaceNameAfterPatch !== null) ? $this->spaceNameAfterPatch : 'spaces/abc-defg-hij';
+            if ($this->omitSpaceName) $name = '';
+            $config = ($this->patched && $this->artifactConfigAfterPatch !== null) ? $this->artifactConfigAfterPatch : $this->artifactConfig;
+            return array('status' => $status, 'body' => array('name' => $name, 'meetingUri' => 'https://meet.google.com/abc-defg-hij', 'config' => array('artifactConfig' => $config)), 'error_class' => $this->spaceErrorClass);
+        }
         public function createMember(string $space,string $email,string $role='COHOST'): array {
             $this->calls[] = array('createMember', $space, $email, $role);
             return array('status' => $this->memberStatus, 'body' => array(), 'error_class' => $this->memberErrorClass);
@@ -47,8 +60,11 @@ namespace Delnavazan\Platform\Integrations\GoogleWorkspace {
         public function patchSpace(string $space,array $config,?string $mask=null): array {
             $this->calls[] = array('patchSpace', $space);
             $this->patches[] = array('space' => $space, 'config' => $config, 'mask' => $mask);
-            if ($this->patchStatus >= 200 && $this->patchStatus < 300 && $this->applyPatchConfig && isset($config['config']['artifactConfig'])) {
-                $this->artifactConfig = $config['config']['artifactConfig'];
+            if ($this->patchStatus >= 200 && $this->patchStatus < 300) {
+                $this->patched = true;
+                if ($this->applyPatchConfig && isset($config['config']['artifactConfig'])) {
+                    $this->artifactConfig = $config['config']['artifactConfig'];
+                }
             }
             return array('status' => $this->patchStatus, 'body' => array(), 'error_class' => $this->patchErrorClass);
         }
@@ -164,8 +180,9 @@ namespace {
 
     final class DznMeetWithdrawalFakeWpdb {
         public string $prefix = 'wp_';
+        public array $ids = array('9');
         public function prepare(string $query, ...$args): string { return $query; }
-        public function get_col(string $query): array { return array('9'); }
+        public function get_col(string $query): array { return $this->ids; }
     }
     $GLOBALS['wpdb'] = new DznMeetWithdrawalFakeWpdb();
 
@@ -251,6 +268,89 @@ namespace {
     $assert((string) $repoReadFail->rows[0]->recording_state === 'reconciliation_failed', 'A provider read failure during capture verification must mark recording reconciliation_failed.');
     $assert((string) $repoReadFail->rows[0]->classroom_state === 'ready' && (int) $repoReadFail->rows[0]->active_slot === 1, 'A capture verification read failure must not corrupt classroom provisioning state or the active slot.');
     $assert(empty(array_filter($apiReadFail->calls, static fn(array $call): bool => ($call[0] ?? '') === 'patchSpace')), 'A failed provider read must not issue an unverified patch.');
+
+    // Repeated provider read failures and forced withdrawal must preserve provisioning/co-host
+    // state on every attempt, not fall through to the provisioning failure writer on retry.
+    $repoRepeat = new GoogleWorkspaceRepository();
+    $repoRepeat->rows[0]->classroom_state = 'ready';
+    $repoRepeat->rows[0]->cohost_state = 'verified';
+    $repoRepeat->rows[0]->active_slot = 1;
+    $repoRepeat->rows[0]->recording_state = 'disabled';
+    $repoRepeat->rows[0]->recording_consent_digest = $repo->rows[0]->recording_consent_digest;
+    $repoRepeat->reference = $repo->reference;
+    $apiRepeat = new GoogleWorkspaceApiClient();
+    $apiRepeat->spaceStatus = 503;
+    $repeatService = new GoogleWorkspaceClassroomService($repoRepeat, $apiRepeat, new GoogleWorkspaceOAuthService(), new ProviderReferenceVault(), new RecordingDecisionAuthorityService());
+    $firstFail = $repeatService->syncRecordingConfiguration(9);
+    $secondFail = $repeatService->syncRecordingConfiguration(9);
+    $assert(empty($firstFail['updated']) && empty($secondFail['updated']) && ($secondFail['reason'] ?? '') === 'meet_recording_config_failed', 'Repeated provider read failures must keep failing capture convergence.');
+    $assert((string) $repoRepeat->rows[0]->classroom_state === 'ready' && (string) $repoRepeat->rows[0]->cohost_state === 'verified' && (int) $repoRepeat->rows[0]->active_slot === 1, 'Repeated capture read failures must preserve classroom provisioning, co-host and active-slot fields.');
+    $assert(count($apiRepeat->patches) === 0, 'A failed capture provider read must not issue an unverified PATCH.');
+    $GLOBALS['wpdb']->ids = array('9');
+    $forcedFail = $repeatService->disableCaptureForSubject('student', 5, 'recording_consent_withdrawn');
+    $assert(($forcedFail['updated'] ?? 0) === 0 && ($forcedFail['failed'] ?? 0) === 1, 'Forced withdrawal provider failures must be counted as failed, not skipped.');
+    $assert((string) $repoRepeat->rows[0]->classroom_state === 'ready' && (string) $repoRepeat->rows[0]->cohost_state === 'verified' && (int) $repoRepeat->rows[0]->active_slot === 1, 'Forced withdrawal read failure must preserve classroom provisioning, co-host and active-slot fields.');
+    $assert((string) $repoRepeat->rows[0]->recording_state === 'reconciliation_failed', 'Forced withdrawal read failure must mark only recording convergence failed.');
+
+    // Post-PATCH read-back must prove both fields OFF on the exact same space; one explicit ON
+    // with the other omitted is contradictory and must not mark disabled/advance the guard.
+    $repoPartial = new GoogleWorkspaceRepository();
+    $repoPartial->rows[0]->classroom_state = 'ready';
+    $repoPartial->rows[0]->cohost_state = 'verified';
+    $repoPartial->rows[0]->active_slot = 1;
+    $repoPartial->rows[0]->recording_state = 'configured';
+    $repoPartial->rows[0]->recording_consent_digest = null;
+    $repoPartial->rows[0]->recording_consent_at = null;
+    $apiPartial = new GoogleWorkspaceApiClient();
+    $apiPartial->applyPatchConfig = false;
+    $apiPartial->artifactConfigAfterPatch = array('recordingConfig' => array('autoRecordingGeneration' => 'ON'));
+    $partial = (new GoogleWorkspaceClassroomService($repoPartial, $apiPartial, new GoogleWorkspaceOAuthService(), new ProviderReferenceVault(), new RecordingDecisionAuthorityService()))->syncRecordingConfiguration(9);
+    $assert(empty($partial['updated']) && ($partial['reason'] ?? '') === 'meet_recording_config_failed' && ($partial['error_class'] ?? '') === 'provider_config_not_applied', 'One explicit ON field with the other omitted must fail convergence as contradictory.');
+    $assert((string) $repoPartial->rows[0]->recording_state === 'reconciliation_failed' && $repoPartial->rows[0]->recording_consent_at === null, 'Contradictory read-back must not claim disabled or advance the hourly guard.');
+    $assert((string) $repoPartial->rows[0]->classroom_state === 'ready' && (string) $repoPartial->rows[0]->cohost_state === 'verified' && (int) $repoPartial->rows[0]->active_slot === 1, 'Post-PATCH read-back failure must not mutate provisioning fields.');
+
+    // Post-PATCH unreadable response must not claim verified OFF or advance the guard.
+    $repoUnverified = new GoogleWorkspaceRepository();
+    $repoUnverified->rows[0]->classroom_state = 'ready';
+    $repoUnverified->rows[0]->cohost_state = 'verified';
+    $repoUnverified->rows[0]->active_slot = 1;
+    $repoUnverified->rows[0]->recording_state = 'configured';
+    $repoUnverified->rows[0]->recording_consent_digest = null;
+    $repoUnverified->rows[0]->recording_consent_at = null;
+    $apiUnverified = new GoogleWorkspaceApiClient();
+    $apiUnverified->spaceStatusAfterPatch = 503;
+    $unverifiedPost = (new GoogleWorkspaceClassroomService($repoUnverified, $apiUnverified, new GoogleWorkspaceOAuthService(), new ProviderReferenceVault(), new RecordingDecisionAuthorityService()))->syncRecordingConfiguration(9);
+    $assert(empty($unverifiedPost['updated']) && ($unverifiedPost['reason'] ?? '') === 'meet_recording_config_failed' && ($unverifiedPost['error_class'] ?? '') === 'provider_readback_unverified', 'An unavailable post-PATCH read-back must fail as unverified.');
+    $assert((string) $repoUnverified->rows[0]->recording_state === 'reconciliation_failed' && $repoUnverified->rows[0]->recording_consent_at === null, 'Unverified post-PATCH read-back must not claim disabled or advance the hourly guard.');
+    $assert((string) $repoUnverified->rows[0]->classroom_state === 'ready' && (string) $repoUnverified->rows[0]->cohost_state === 'verified' && (int) $repoUnverified->rows[0]->active_slot === 1, 'Unverified post-PATCH read-back must not mutate provisioning fields.');
+
+    // Identity must be present and match on both the initial and post-PATCH reads.
+    $repoIdentity = new GoogleWorkspaceRepository();
+    $repoIdentity->rows[0]->classroom_state = 'failed';
+    $repoIdentity->rows[0]->cohost_state = 'blocked';
+    $repoIdentity->rows[0]->failure_reason_code = 'meet_cohost_assignment_blocked';
+    $repoIdentity->rows[0]->active_slot = 1;
+    $repoIdentity->rows[0]->recording_state = 'configured';
+    $repoIdentity->rows[0]->recording_consent_digest = null;
+    $apiIdentity = new GoogleWorkspaceApiClient();
+    $apiIdentity->spaceNameAfterPatch = 'spaces/OtherSpace_999';
+    $identity = (new GoogleWorkspaceClassroomService($repoIdentity, $apiIdentity, new GoogleWorkspaceOAuthService(), new ProviderReferenceVault(), new RecordingDecisionAuthorityService()))->syncRecordingConfiguration(9);
+    $assert(empty($identity['updated']) && ($identity['reason'] ?? '') === 'meet_recording_config_failed' && ($identity['error_class'] ?? '') === 'provider_readback_unverified', 'A post-PATCH response naming a different space must fail read-back verification.');
+    $assert((string) $repoIdentity->rows[0]->recording_state === 'reconciliation_failed' && (string) $repoIdentity->rows[0]->failure_reason_code === 'meet_cohost_assignment_blocked', 'Identity-mismatched read-back must preserve the provisioning failure reason.');
+    $assert((string) $repoIdentity->rows[0]->classroom_state === 'failed' && (string) $repoIdentity->rows[0]->cohost_state === 'blocked' && (int) $repoIdentity->rows[0]->active_slot === 1, 'Identity-mismatched read-back must preserve classroom/co-host/active-slot state.');
+
+    $repoNoName = new GoogleWorkspaceRepository();
+    $repoNoName->rows[0]->classroom_state = 'ready';
+    $repoNoName->rows[0]->cohost_state = 'verified';
+    $repoNoName->rows[0]->active_slot = 1;
+    $repoNoName->rows[0]->recording_state = 'disabled';
+    $repoNoName->rows[0]->recording_consent_digest = $repo->rows[0]->recording_consent_digest;
+    $repoNoName->rows[0]->recording_consent_at = null;
+    $apiNoName = new GoogleWorkspaceApiClient();
+    $apiNoName->omitSpaceName = true;
+    $noName = (new GoogleWorkspaceClassroomService($repoNoName, $apiNoName, new GoogleWorkspaceOAuthService(), new ProviderReferenceVault(), new RecordingDecisionAuthorityService()))->syncRecordingConfiguration(9);
+    $assert(empty($noName['updated']) && ($noName['reason'] ?? '') === 'meet_recording_config_failed', 'A provider response without the space identity must not produce a verified OFF verdict.');
+    $assert($repoNoName->rows[0]->recording_consent_at === null && (string) $repoNoName->rows[0]->classroom_state === 'ready' && (int) $repoNoName->rows[0]->active_slot === 1, 'Identity-less read must not advance the guard or mutate provisioning state.');
 
     // A provider that still reports capture ON after a 2xx PATCH is a failed convergence.
     $repoReadback = new GoogleWorkspaceRepository();

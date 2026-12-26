@@ -94,6 +94,8 @@ rollback_maint_line="$(grep -nF 'maintenance-mode activate' "$rollback" | head -
 rollback_mutation_line="$(grep -nF 'mutation=1' "$rollback" | head -1 | cut -d: -f1)"
 [[ -n "$rollback_intro_line" && -n "$rollback_maint_line" && -n "$rollback_mutation_line" && "$rollback_maint_line" -lt "$rollback_intro_line" && "$rollback_intro_line" -lt "$rollback_mutation_line" ]] || fail 'auto-rollback must activate maintenance before the intro_obligation mapping compatibility guard and only then allow mutation'
 need "$deploy" 'staged new-release files completed in place'
+need "$deploy" 'staged new-release files and upload preserved for manual recovery'
+need "$deploy" 'Recovery sources preserved for manual forward-fix'
 need "$deploy" 'forward_failed'
 deploy_intro_line="$(grep -nF 'previous_release_reads_intro_obligation_mappings "$plugin_previous"' "$deploy" | head -1 | cut -d: -f1)"
 deploy_restore_call_line="$(grep -nF 'if ! restore_files; then' "$deploy" | head -1 | cut -d: -f1)"
@@ -444,7 +446,7 @@ extract_deploy_fn(){ awk -v fn="$2" '$0 ~ "^" fn "\\(\\)\\{" {f=1} f{print} f&&/
 } > "$trap_dir/functions.sh"
 [[ -s "$trap_dir/functions.sh" ]] || fail 'could not extract production-deploy.sh on_exit functions'
 run_deploy_trap_case(){
-  local name="$1" supports="$2" count_mode="$3" plugin_live_state="$4" theme_live_state="$5"
+  local name="$1" supports="$2" count_mode="$3" plugin_live_state="$4" theme_live_state="$5" drop_staged_plugin="${6:-no}"
   local case_dir="$trap_dir/$name"
   local root="$case_dir/root"
   local plugin="$case_dir/root/wp-content/plugins/delnavazan-platform"
@@ -485,6 +487,7 @@ run_deploy_trap_case(){
   fi
   mkdir -p "$theme_previous"
   printf '%s\n' '/* old theme */' > "$theme_previous/style.css"
+  if [[ "$drop_staged_plugin" == 'yes' ]]; then rm -rf "$staged_plugin"; fi
   local out="$case_dir/out.txt"
   set +e
   (
@@ -539,6 +542,14 @@ grep -Fq 'Application files restored after failed deployment' "$trap_dir/support
 grep -Fq 'main-oldoldoldol' "$trap_dir/supported/root/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" || fail 'deploy on_exit supported previous release did not restore previous plugin'
 if [[ -f "$trap_dir/supported/wp.log" ]] && grep -Fq 'payment_provider_objects' "$trap_dir/supported/wp.log"; then fail 'deploy on_exit compatible previous release must not query intro mapping count'; fi
 [[ ! -e "$trap_dir/supported/lock" && ! -e "$trap_dir/supported/staged" && ! -e "$trap_dir/supported/upload.tar.gz" ]] || fail 'deploy on_exit supported previous release must release lock and clean staging/upload'
+# 7e. refusal with live plugin missing and staged plugin unavailable: fail honest, preserve staged/upload recovery sources
+run_deploy_trap_case 'forward-fail' 'no' 'rows' 'missing' 'present' 'yes'
+[[ "$(cat "$trap_dir/forward-fail/rc")" == 1 ]] || fail 'deploy on_exit forward-failure path must preserve non-zero exit code'
+out="$(cat "$trap_dir/forward-fail/out.txt")"
+case "$out" in *'staged new-release files could not be completed in place; staged new-release files and upload preserved for manual recovery'*) : ;; *) fail "deploy on_exit forward-failure message missing: $out";; esac
+case "$out" in *'Recovery sources preserved for manual forward-fix'*) : ;; *) fail "deploy on_exit forward-failure did not report preserved recovery sources: $out";; esac
+[[ -d "$trap_dir/forward-fail/staged" && -f "$trap_dir/forward-fail/upload.tar.gz" ]] || fail 'deploy on_exit forward-failure must preserve staged/upload recovery sources'
+[[ ! -e "$trap_dir/forward-fail/lock" ]] || fail 'deploy on_exit forward-failure must release lock'
 rm -rf "$race_dir"; trap - EXIT
 
 # Workflow wires the guarded rollback only after a confirmed smoke failure and

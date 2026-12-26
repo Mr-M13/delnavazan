@@ -134,7 +134,10 @@ Recovery when the guard refuses:
    Stale `*.dzn-previous-*` directories or the uploaded deploy archive left beside the site after a
    failed deploy refusal are preserved as recovery evidence and may be removed by the operator only
    after the verified forward-fix deploy succeeds and the backup path in the failure message is
-   retained.
+   retained. On a normal refusal where the staged new-release files were completed into the live
+   tree, the uploaded deploy archive and staging directory are cleaned automatically; if forward
+   completion could not be completed, the failure message names and preserves the staged directory
+   and uploaded archive for manual recovery.
 3. If an operator restore to a pre-#1390 point is unavoidable, use only the full paired restore in
    §6 (`restore-point.sh --dry-run` then `--confirm RESTORE`) from a point taken before the mapping
    rows existed, accepting the documented data-loss window; never mix pre-#1390 code with a database

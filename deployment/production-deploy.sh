@@ -296,6 +296,8 @@ restore_files(){
 }
 on_exit(){
   local result=$?
+  local forward_failed=0
+  local forward_completed=0
   trap - EXIT
   trap '' HUP INT TERM
   if [[ "$deployment_mutation_started" == 1 && "$deployment_committed" == 0 ]]; then
@@ -314,25 +316,33 @@ on_exit(){
         echo "Application files restored after failed deployment; maintenance mode remains on; file backup: $backup" >&2
       fi
     else
-      local forward_failed=0
       if [[ ! -d "$plugin" && -d "$staged_plugin" ]]; then
-        rm -rf "$plugin" && mv "$staged_plugin" "$plugin" || forward_failed=1
+        if rm -rf "$plugin" && mv "$staged_plugin" "$plugin"; then forward_completed=1; else forward_failed=1; fi
       fi
       if [[ ! -d "$theme" && -d "$staged_theme" ]]; then
-        rm -rf "$theme" && mv "$staged_theme" "$theme" || forward_failed=1
+        if rm -rf "$theme" && mv "$staged_theme" "$theme"; then forward_completed=1; else forward_failed=1; fi
       fi
+      if [[ ! -d "$plugin" || ! -d "$theme" ]]; then forward_failed=1; fi
       if [[ "$forward_failed" == 1 ]]; then
-        echo "FAIL automatic application rollback refused and staged new-release files could not be completed in place; staged files/backup preserved: $backup" >&2
+        echo "FAIL automatic application rollback refused and staged new-release files could not be completed in place; staged new-release files and upload preserved for manual recovery (staged: $staged; upload: $upload; file backup: $backup)" >&2
       else
         if [[ -d "$plugin" && -d "$theme" ]]; then
           chmod 755 "$root/wp-content" "$root/wp-content/plugins" "$root/wp-content/themes" "$plugin" "$theme" 2>/dev/null || true
         fi
-        echo "FAIL automatic application rollback refused; staged new-release files completed in place for forward-fix (maintenance mode remains on; file backup: $backup; previous directories preserved beside live paths if any)" >&2
+        if [[ "$forward_completed" == 1 ]]; then
+          echo "FAIL automatic application rollback refused; staged new-release files completed in place for forward-fix (maintenance mode remains on; file backup: $backup; previous directories preserved beside live paths if any)" >&2
+        else
+          echo "FAIL automatic application rollback refused; live new-release files present for forward-fix (maintenance mode remains on; file backup: $backup; previous directories preserved beside live paths if any)" >&2
+        fi
       fi
     fi
   fi
-  rm -f "$upload" 2>/dev/null || true
-  rm -rf "$staged" || echo 'WARN could not remove staged package directory' >&2
+  if [[ "$forward_failed" == 0 ]]; then
+    rm -f "$upload" 2>/dev/null || true
+    rm -rf "$staged" || echo 'WARN could not remove staged package directory' >&2
+  else
+    echo "Recovery sources preserved for manual forward-fix: staged=$staged upload=$upload file_backup=$backup" >&2
+  fi
   release_deployment_lock
   exit "$result"
 }

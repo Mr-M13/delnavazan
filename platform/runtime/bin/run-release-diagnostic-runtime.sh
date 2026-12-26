@@ -108,6 +108,15 @@ helper_run snapshot "$state_dir/prior_plugin.after.json"
 assert_snapshot_equal "$state_dir/prior_plugin.before.json" "$state_dir/prior_plugin.after.json" prior_plugin
 helper_run restore_candidate_plugin "$state_dir/restore-candidate-plugin.json"
 
+# Valid third-party hooks and custom recurrences must remain structurally readable and must
+# never force a fail-closed malformed status or leak their raw names; genuine malformed data
+# below must still fail closed with sanitized category counts.
+helper_run third_party_cron_fixture "$state_dir/third-party-cron-fixture.json"
+helper_run snapshot "$state_dir/third_party_cron.before.json"
+run_diagnostic third_party_cron
+helper_run snapshot "$state_dir/third_party_cron.after.json"
+assert_snapshot_equal "$state_dir/third_party_cron.before.json" "$state_dir/third_party_cron.after.json" third_party_cron
+
 helper_run malformed_cron_fixture "$state_dir/malformed-cron-fixture.json"
 helper_run snapshot "$state_dir/malformed_cron.before.json"
 run_diagnostic malformed_cron
@@ -276,10 +285,30 @@ prior_raw = open(os.path.join(base, 'prior_plugin.json'), encoding='utf-8').read
 for forbidden_text in ('v1:', 'runtime-google-client-identifier', 'runtime-sms-sender', 'runtime-whatsapp-phone', '66-malformed', 'release_diagnostic_cron_secret_marker'):
     check(forbidden_text not in prior_raw, 'prior_plugin: raw secret/malformed/cron text leaked: ' + forbidden_text[:24])
 
+third_party_cron = load('third_party_cron')
+isolated_checks(third_party_cron, 'third_party_cron', expected_schema=None)
+check(third_party_cron.get('cron_read_status') == 'ok', 'third_party_cron: valid third-party hook/custom recurrence must not be classified malformed')
+check(third_party_cron.get('cron_recurrence_sanitized') is True, 'third_party_cron: custom recurrence must be sanitized as other')
+tp_diag = third_party_cron.get('cron_diagnostics') or {}
+check(tp_diag.get('details_withheld') is True, 'third_party_cron: diagnostics must withhold details')
+check(tp_diag.get('malformed_event_count') == 0 and int(tp_diag.get('valid_event_count') or 0) >= 2, 'third_party_cron: valid events must count with zero malformed entries')
+check(int(tp_diag.get('other_hook_count') or 0) >= 1 and int(tp_diag.get('custom_recurrence_count') or 0) >= 1, 'third_party_cron: third-party hook and custom recurrence counts missing')
+check('ThirdParty/Plugin:Hook@v2' not in open(os.path.join(base, 'third_party_cron.json'), encoding='utf-8').read() and 'third_party_custom_interval' not in open(os.path.join(base, 'third_party_cron.json'), encoding='utf-8').read(), 'third_party_cron: raw third-party hook/recurrence text leaked')
+tp_meet = third_party_cron.get('meet_operational') or {}
+tp_worker = tp_meet.get('worker') or {}
+check(tp_worker.get('schedule_read_status') == 'ok' and tp_worker.get('scheduled') is True and tp_worker.get('recurrence') == 'dzn_five_minutes' and tp_worker.get('occurrences') == 1, 'third_party_cron: tracked worker schedule must remain readable')
+tp_rule_worker = (third_party_cron.get('notification_operational') or {}).get('worker_health', {}).get('rule_dispatch') or {}
+check(tp_rule_worker.get('recurrence') == 'other', 'third_party_cron: custom recurrence on tracked notification worker must map to other')
+
 malformed = load('malformed_cron')
 isolated_checks(malformed, 'malformed_cron', expected_schema=None)
 check(malformed.get('cron_read_status') == 'malformed' and malformed.get('cron_hooks') == [], 'malformed_cron: malformed supported-version cron must fail closed')
 check(malformed.get('cron_recurrence_sanitized') is True, 'malformed_cron: unknown recurrence must be flagged sanitized before fail-closed clear')
+malformed_diag = malformed.get('cron_diagnostics') or {}
+malformed_categories = malformed_diag.get('malformed_categories') or {}
+check(malformed_diag.get('details_withheld') is True and int(malformed_diag.get('malformed_event_count') or 0) >= 3, 'malformed_cron: structural failure categories must be counted')
+check(int(malformed_categories.get('invalid_timestamp') or 0) >= 3, 'malformed_cron: invalid timestamp buckets must be classified')
+check(int(malformed_categories.get('invalid_event_bucket') or 0) >= 1 and int(malformed_categories.get('invalid_hook_name') or 0) >= 1 and int(malformed_categories.get('invalid_event_shape') or 0) >= 1 and int(malformed_categories.get('invalid_schedule') or 0) >= 1, 'malformed_cron: every structural failure category must be classified')
 malformed_meet = malformed.get('meet_operational') or {}
 malformed_worker = malformed_meet.get('worker') or {}
 check(malformed_worker.get('schedule_read_status') == 'malformed' and 'scheduled' in malformed_worker and malformed_worker.get('scheduled') is None and 'occurrences' in malformed_worker and malformed_worker.get('occurrences') is None and malformed_worker.get('recurrence') is None and malformed_worker.get('next_run_utc') is None, 'malformed_cron: worker must not fabricate scheduling/next-run')
@@ -289,6 +318,8 @@ for worker_name in ('dispatch', 'rule_dispatch'):
     check(nworker.get('schedule_read_status') == 'malformed' and 'scheduled' in nworker and nworker.get('scheduled') is None and nworker.get('schedule_status') == 'unavailable', 'malformed_cron: notification worker must be unavailable: ' + worker_name)
 malformed_raw = open(os.path.join(base, 'malformed_cron.json'), encoding='utf-8').read()
 check('release_diagnostic_unknown_recurrence_marker' not in malformed_raw, 'malformed_cron: unknown recurrence text leaked')
+for secret_marker in ('release_diagnostic_invalid_bucket_marker', 'release_diagnostic_control_hook_marker', 'release_diagnostic_shape_hook_marker', 'release_diagnostic_schedule_hook_marker', 'not-an-event-list'):
+    check(secret_marker not in malformed_raw, 'malformed_cron: malformed stored value leaked: ' + secret_marker)
 check('1970-01-01 00:00:00' not in malformed_raw, 'malformed_cron: fabricated epoch next run leaked')
 
 failed = load('failed_reads')

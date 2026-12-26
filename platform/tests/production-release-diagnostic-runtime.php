@@ -344,6 +344,22 @@ if ($mode === 'setup') {
     dzn_release_diagnostic_runtime_assert(unlink($pluginLink), 'could not remove prior plugin link');
     dzn_release_diagnostic_runtime_assert(rename($candidateLink, $pluginLink), 'could not restore candidate plugin link');
     echo json_encode(array('candidate_plugin_restored' => true)), "\n";
+} elseif ($mode === 'third_party_cron_fixture') {
+    update_option('cron', array(
+        'version' => 2,
+        time() + 240 => array(
+            'dzn_google_meet_classroom_worker' => array(
+                'diagnostic-meet' => array('schedule' => 'dzn_five_minutes', 'args' => array()),
+            ),
+            'ThirdParty/Plugin:Hook@v2' => array(
+                'diagnostic-third-party' => array('schedule' => 'third_party_custom_interval', 'args' => array()),
+            ),
+            'dzn_notification_rule_dispatch' => array(
+                'diagnostic-third-party-notification' => array('schedule' => 'third_party_custom_interval', 'args' => array()),
+            ),
+        ),
+    ), false);
+    echo json_encode(array('third_party_cron_fixture' => true)), "\n";
 } elseif ($mode === 'malformed_cron_fixture') {
     update_option('cron', array(
         'version' => 2,
@@ -361,6 +377,16 @@ if ($mode === 'setup') {
             'dzn_google_meet_classroom_worker' => array(
                 'bad-negative' => array('schedule' => 'dzn_two_minutes', 'args' => array()),
             ),
+        ),
+        time() + 302 => 'release_diagnostic_invalid_bucket_marker',
+        time() + 303 => array(
+            "release_diagnostic_control_hook_marker\x01" => array('bad-control' => array('schedule' => 'dzn_two_minutes', 'args' => array())),
+        ),
+        time() + 304 => array(
+            'release_diagnostic_shape_hook_marker' => 'not-an-event-list',
+        ),
+        time() + 305 => array(
+            'release_diagnostic_schedule_hook_marker' => array('bad-schedule' => array('schedule' => null, 'args' => array())),
         ),
         time() + 300 => array(
             'dzn_notification_dispatch' => array(

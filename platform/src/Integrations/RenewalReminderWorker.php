@@ -20,8 +20,9 @@ use Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEventPu
 /**
  * Date-authoritative Term renewal reminders at 14, 7 and 0 days before the Term end.
  *
- * The Term end is the canonical Term end, or the last canonical lesson end when the Term itself has
- * no explicit end. The day count is evaluated in the Student's own timezone, so a reminder lands on
+ * The Term end is the canonical Term end, or the last canonical lesson's occupied end (instructional
+ * end plus buffer) when the Term itself has no explicit end, matching the renewal boundary. The day
+ * count is evaluated in the Student's own timezone, so a reminder lands on
  * the intended local calendar day rather than on a UTC boundary. Each interval is a distinct event
  * and is claimed once per Term; the portal inbox row is the durable visible record.
  *
@@ -76,7 +77,7 @@ final class RenewalReminderWorker {
                           JOIN {$prefix}commercial_obligation_settlements settlement ON settlement.obligation_id=obligation.id
                          WHERE plan.term_id=term.id) paid_instalments,
                        COALESCE(term.ends_at,(
-                          SELECT MAX(version.ends_at_utc) FROM {$prefix}lessons last_lesson
+                          SELECT MAX(version.occupied_ends_at_utc) FROM {$prefix}lessons last_lesson
                           JOIN {$prefix}canonical_lesson_schedule_versions version
                             ON version.lesson_id=last_lesson.id AND version.applicable_slot=1
                           WHERE last_lesson.term_id=term.id AND last_lesson.archived_at IS NULL AND last_lesson.activity_type<>'test'

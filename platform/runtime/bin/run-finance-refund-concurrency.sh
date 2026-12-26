@@ -130,4 +130,10 @@ dzn_wp_env \
   DZN_RECON_RESULT_DIR=/var/www/html/refund-results \
   -- eval-file "$DZN_PLUGIN_SOURCE/tests/finance-financial-reconciliation-concurrency-verify.php" --user=1
 
+# Real-schema Q-8 corrective workflow: sanitized triage, explicit mapping proposal, secondary
+# independent approval through PaymentProviderObjectService::link, hook reconciliation and
+# recoverable approval audit failure.
+dzn_wp_env DZN_FINANCIAL_EVIDENCE_CORRECTION_TEST=runtime \
+  -- eval-file "$DZN_PLUGIN_SOURCE/tests/financial-evidence-correction-runtime.php" --user=1
+
 echo 'Finance refund concurrency: PASS'

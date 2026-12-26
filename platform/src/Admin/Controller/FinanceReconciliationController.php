@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Admin\Controller;
 
 use Delnavazan\Platform\Core\Application\Finance\FinanceReconciliationService;
+use Delnavazan\Platform\Core\Application\Finance\FinancialEvidenceCorrectionService;
 use Delnavazan\Platform\Core\Application\Finance\LessonFinanceOrchestrationService;
 use Delnavazan\Platform\Core\Application\Finance\Read\FinanceReconciliationReadService;
 
@@ -19,12 +20,18 @@ final class FinanceReconciliationController {
     public const PARENT_SLUG=Menu::ROOT_SLUG;
     public const RESOLVE_ACTION='dzn_finance_exception_resolve';
     public const RETRY_ACTION='dzn_finance_snapshot_retry';
+    public const EVIDENCE_NOTE_ACTION='dzn_finance_evidence_note';
+    public const EVIDENCE_PROPOSE_ACTION='dzn_finance_evidence_propose_mapping';
+    public const EVIDENCE_APPROVE_ACTION='dzn_finance_evidence_approve_mapping';
     private const NOTICE_KEY='dzn_finance_exception_notice_';
 
     public static function register():void{
         add_action('admin_menu',array(__CLASS__,'menu'));
         add_action('admin_post_'.self::RESOLVE_ACTION,array(__CLASS__,'handleResolve'));
         add_action('admin_post_'.self::RETRY_ACTION,array(__CLASS__,'handleRetry'));
+        add_action('admin_post_'.self::EVIDENCE_NOTE_ACTION,array(__CLASS__,'handleEvidenceNote'));
+        add_action('admin_post_'.self::EVIDENCE_PROPOSE_ACTION,array(__CLASS__,'handleEvidenceProposeMapping'));
+        add_action('admin_post_'.self::EVIDENCE_APPROVE_ACTION,array(__CLASS__,'handleEvidenceApproveMapping'));
     }
     public static function menu():void{
         if(!function_exists('add_submenu_page'))return;
@@ -81,6 +88,111 @@ final class FinanceReconciliationController {
         set_transient(self::NOTICE_KEY.get_current_user_id(),$notice,120);
         wp_safe_redirect(add_query_arg(array('page'=>self::MENU_SLUG),admin_url('admin.php')));
         exit;
+    }
+
+
+    /** Purely informational Finance triage note; no ledger or evidence state changes. */
+    public static function handleEvidenceNote():void{
+        if(!FinancialEvidenceCorrectionService::canInitiate())wp_die('Forbidden',403);
+        check_admin_referer(self::EVIDENCE_NOTE_ACTION);
+        $commandKey=sanitize_text_field((string)wp_unslash($_POST['command_key']??''));
+        if($commandKey==='')$commandKey='financial-correction-'.wp_generate_uuid4();
+        try{
+            (new FinancialEvidenceCorrectionService())->recordTriageNote(array(
+                'evidence_id'=>absint($_POST['evidence_id']??0),
+                'category'=>sanitize_key(wp_unslash((string)($_POST['category']??'triaged'))),
+                'note'=>wp_unslash((string)($_POST['note']??'')),
+            ),$commandKey);
+            $notice=array('ok'=>true,'message'=>'The informational triage note was recorded in the audit trail. No evidence, obligation or balance was changed.');
+        }catch(\Throwable $error){
+            error_log('[Delnavazan finance] evidence triage note refused: '.get_class($error).' '.$error->getMessage());
+            $notice=array('ok'=>false,'message'=>self::correctionMessage($error));
+        }
+        set_transient(self::NOTICE_KEY.get_current_user_id(),$notice,120);
+        wp_safe_redirect(add_query_arg(array('page'=>self::MENU_SLUG),admin_url('admin.php')));
+        exit;
+    }
+
+    /** Propose an explicit provider-object mapping; it stays pending until a second authorised actor approves it. */
+    public static function handleEvidenceProposeMapping():void{
+        if(!FinancialEvidenceCorrectionService::canInitiate())wp_die('Forbidden',403);
+        check_admin_referer(self::EVIDENCE_PROPOSE_ACTION);
+        $commandKey=sanitize_text_field((string)wp_unslash($_POST['command_key']??''));
+        if($commandKey==='')$commandKey='financial-correction-'.wp_generate_uuid4();
+        try{
+            $result=(new FinancialEvidenceCorrectionService())->proposeMapping(array(
+                'evidence_id'=>absint($_POST['evidence_id']??0),
+                'provider_account_id'=>absint($_POST['provider_account_id']??0),
+                'object_kind'=>sanitize_key(wp_unslash((string)($_POST['object_kind']??'charge'))),
+                'canonical_kind'=>'obligation',
+                'canonical_id'=>absint($_POST['canonical_id']??0),
+                'object_reference'=>trim((string)wp_unslash($_POST['object_reference']??'')),
+                'note'=>wp_unslash((string)($_POST['note']??'')),
+            ),$commandKey);
+            $notice=array('ok'=>true,'message'=>'Mapping proposal #' . (int)($result['proposal_id']??0) . ' recorded (sanitized digest only). It changes nothing until a different authorised actor approves it.');
+        }catch(\Throwable $error){
+            error_log('[Delnavazan finance] evidence mapping proposal refused: '.get_class($error).' '.$error->getMessage());
+            $notice=array('ok'=>false,'message'=>self::correctionMessage($error));
+        }
+        set_transient(self::NOTICE_KEY.get_current_user_id(),$notice,120);
+        wp_safe_redirect(add_query_arg(array('page'=>self::MENU_SLUG),admin_url('admin.php')));
+        exit;
+    }
+
+    /** Secondary independent authorisation: executes the explicit mapping through existing authority. */
+    public static function handleEvidenceApproveMapping():void{
+        if(!FinancialEvidenceCorrectionService::canApprove())wp_die('Forbidden',403);
+        check_admin_referer(self::EVIDENCE_APPROVE_ACTION);
+        $commandKey=sanitize_text_field((string)wp_unslash($_POST['command_key']??''));
+        if($commandKey==='')$commandKey='financial-correction-'.wp_generate_uuid4();
+        try{
+            $result=(new FinancialEvidenceCorrectionService())->approveMapping(absint($_POST['proposal_id']??0),array(
+                'object_reference'=>trim((string)wp_unslash($_POST['object_reference']??'')),
+                'note'=>wp_unslash((string)($_POST['note']??'')),
+            ),$commandKey);
+            $notice=array('ok'=>true,'message'=>'Mapping approved through the existing provider-object authority (provider object #' . (int)($result['provider_object_id']??0) . '). No provider money movement was performed.');
+        }catch(\Throwable $error){
+            error_log('[Delnavazan finance] evidence mapping approval refused: '.get_class($error).' '.$error->getMessage());
+            $notice=array('ok'=>false,'message'=>self::correctionMessage($error));
+        }
+        set_transient(self::NOTICE_KEY.get_current_user_id(),$notice,120);
+        wp_safe_redirect(add_query_arg(array('page'=>self::MENU_SLUG),admin_url('admin.php')));
+        exit;
+    }
+
+    private static function correctionMessage(\Throwable $error):string{
+        $code=(string)$error->getMessage();
+        return match($code){
+            'Unauthorized'=>'You do not have the Finance corrective authority for this action.',
+            'financial_correction_secondary_authorisation_required'=>'A different authorised actor must approve this mapping; the proposer cannot approve their own mapping.',
+            'financial_correction_evidence_not_found'=>'The financial evidence record no longer exists.',
+            'financial_correction_evidence_not_eligible'=>'Only unmatched or deferred refund/chargeback evidence can be corrected here.',
+            'financial_correction_provider_account_required'=>'Choose a valid provider account.',
+            'financial_correction_provider_account_mismatch'=>'The provider account does not match this evidence provider or mode.',
+            'financial_correction_provider_account_inactive'=>'The provider account is not active; no mapping can be proposed.',
+            'financial_correction_obligation_required'=>'Choose an existing obligation.',
+            'financial_correction_obligation_mismatch'=>'The proposed obligation does not match the obligation already attributed to this evidence.',
+            'financial_correction_currency_mismatch'=>'The evidence currency does not match the target obligation currency.',
+            'financial_correction_object_kind_invalid'=>'Choose a listed provider object kind (charge or intent).',
+            'financial_correction_provider_reference_invalid'=>'Enter a valid provider object reference from the verified provider statement.',
+            'financial_correction_persistence_failed'=>'The corrective action could not be persisted; nothing was changed.',
+            'financial_correction_reference_mismatch'=>'The re-entered provider object reference does not match the approved proposal digest.',
+            'financial_correction_note_required'=>'Record a reason note (3–500 characters).',
+            'financial_correction_category_invalid'=>'Choose a listed triage category.',
+            'financial_correction_required_identifier'=>'Choose the evidence/account/obligation identifier.',
+            'financial_correction_command_key_required'=>'The action is missing its unique retry key; reload and try again.',
+            'financial_correction_idempotency_conflict'=>'That retry key was already used for a different correction. Reload before trying again.',
+            'financial_correction_mapping_exists'=>'That provider object is already actively mapped to the target obligation.',
+            'financial_correction_mapping_conflict'=>'That provider object is already actively mapped to a different target; resolve the conflict before proposing another mapping.',
+            'financial_correction_proposal_not_found'=>'The mapping proposal no longer exists.',
+            'financial_correction_proposal_invalid'=>'The mapping proposal data is invalid; create a fresh proposal.',
+            'financial_correction_mapping_failed'=>'The provider-object mapping authority refused the mapping; nothing was changed.',
+            'financial_correction_audit_failed'=>'The corrective audit event could not be saved; nothing was changed.',
+            'financial_correction_approval_audit_pending'=>'The provider-object mapping is active, but the corrective approval audit could not be saved. No funds moved; retry approval for this proposal to converge the audit.',
+            'financial_correction_read_failed'=>'A Finance read failed; nothing was changed. Retry when the database is available.',
+            'payment_provider_account_inactive'=>'The provider account is not active; no mapping can be applied.',
+            default=>'The correction was refused; nothing was changed.',
+        };
     }
 
     private static function message(\Throwable $error):string{
@@ -155,6 +267,73 @@ final class FinanceReconciliationController {
             }
             echo '</tbody></table>';
             if(!$canResolve)echo '<p class="description">Resolving an exception needs the statement-management authority.</p>';
+        }
+
+
+        if(current_user_can(FinancialEvidenceCorrectionService::VIEW_CAPABILITY)){
+            echo '<h2>Financial evidence corrections (scoped ORP workflow)</h2>';
+            echo '<div class="notice notice-info inline"><p>Triage notes are informational and require one Finance authority. Any explicit provider-object mapping that could alter refundable balances, entitlements or obligations stays pending until a <strong>different</strong> authorised actor approves it with the provider object reference from the verified provider statement. Raw provider references are never stored; only digests are persisted. No funds are moved by this workflow.</p></div>';
+            try{
+                $correction=new FinancialEvidenceCorrectionService();
+                $evidenceRows=$correction->listEvidence(50);
+                $proposals=$correction->listProposals(50);
+                $canInitiate=FinancialEvidenceCorrectionService::canInitiate();
+                $canApprove=FinancialEvidenceCorrectionService::canApprove();
+                echo '<h3>Unmatched / deferred financial evidence (sanitized)</h3>';
+                if($evidenceRows===array())echo '<p>No unmatched or deferred refund/chargeback evidence.</p>';
+                else{
+                    echo '<table class="widefat"><thead><tr><th>Evidence</th><th>Kind</th><th>Provider</th><th>State</th><th>Amount</th><th>Currency</th><th>Occurred</th><th>Obligation</th>'.($canInitiate?'<th>Informational triage</th><th>Propose mapping</th>':'').'</tr></thead><tbody>';
+                    foreach($evidenceRows as $row){
+                        echo '<tr><td>'.esc_html((string)$row['evidence_id']).'</td><td>'.esc_html((string)$row['evidence_kind']).'</td><td>'.esc_html((string)$row['provider_key']).'</td><td>'.esc_html((string)$row['processing_state']).'</td><td>'.esc_html((string)($row['amount_minor']??'—')).'</td><td>'.esc_html((string)($row['currency']??'—')).'</td><td>'.esc_html((string)($row['provider_occurred_at']??'—')).'</td><td>'.esc_html((string)($row['obligation_id']??'—')).'</td>';
+                        if($canInitiate){
+                            echo '<td><form method="post" action="'.esc_url(admin_url('admin-post.php')).'">'
+                                .'<input type="hidden" name="action" value="'.esc_attr(self::EVIDENCE_NOTE_ACTION).'"><input type="hidden" name="evidence_id" value="'.esc_attr((string)$row['evidence_id']).'"><input type="hidden" name="command_key" value="'.esc_attr('financial-note-'.wp_generate_uuid4()).'">'
+                                .wp_nonce_field(self::EVIDENCE_NOTE_ACTION,'_wpnonce',true,false)
+                                .'<select name="category">'; foreach(FinancialEvidenceCorrectionService::noteCategories() as $category)echo '<option value="'.esc_attr($category).'">'.esc_html($category).'</option>'; echo '</select> '
+                                .'<input type="text" name="note" maxlength="500" required placeholder="Triage note"> <button class="button button-small">Record note</button></form></td>';
+                            echo '<td><form method="post" action="'.esc_url(admin_url('admin-post.php')).'">'
+                                .'<input type="hidden" name="action" value="'.esc_attr(self::EVIDENCE_PROPOSE_ACTION).'"><input type="hidden" name="evidence_id" value="'.esc_attr((string)$row['evidence_id']).'"><input type="hidden" name="command_key" value="'.esc_attr('financial-propose-'.wp_generate_uuid4()).'">'
+                                .wp_nonce_field(self::EVIDENCE_PROPOSE_ACTION,'_wpnonce',true,false)
+                                .'<label>Account <input type="number" name="provider_account_id" min="1" required></label> '
+                                .'<label>Object <select name="object_kind"><option value="charge">charge</option><option value="intent">intent</option></select></label> '
+                                .'<label>Obligation <input type="number" name="canonical_id" min="1" value="'.esc_attr((string)($row['obligation_id']??'')).'" required></label><br>'
+                                .'<label>Provider object reference <input type="text" name="object_reference" maxlength="191" required></label> '
+                                .'<label>Reason <input type="text" name="note" maxlength="500" required></label> '
+                                .'<button class="button button-small">Propose mapping</button></form></td>';
+                        }
+                        echo '</tr>';
+                    }
+                    echo '</tbody></table>';
+                }
+                echo '<h3>Mapping proposals</h3>';
+                if($proposals===array())echo '<p>No mapping proposals.</p>';
+                else{
+                    echo '<table class="widefat"><thead><tr><th>#</th><th>Evidence</th><th>Account</th><th>Object</th><th>Target</th><th>Note</th><th>State</th><th>Proposed by</th><th>Approved by</th>'.($canApprove?'<th>Secondary approval</th>':'').'</tr></thead><tbody>';
+                    $currentUser=(int)get_current_user_id();
+                    foreach($proposals as $proposal){
+                        echo '<tr><td>'.esc_html((string)$proposal['proposal_id']).'</td><td>'.esc_html((string)$proposal['evidence_id']).'</td><td>'.esc_html((string)$proposal['provider_account_id']).'</td><td>'.esc_html((string)$proposal['object_kind']).'</td><td>'.esc_html((string)$proposal['canonical_kind'].' #'.(string)$proposal['canonical_id']).'</td><td>'.esc_html((string)$proposal['note']).'</td><td>'.esc_html((string)$proposal['state']).'</td><td>'.esc_html((string)$proposal['proposed_by']).'</td><td>'.esc_html((string)($proposal['approved_by']??'—')).'</td>';
+                        if($canApprove){
+                            echo '<td>';
+                            if((string)$proposal['state']!=='pending')echo 'Already approved.';
+                            elseif((int)$proposal['proposed_by']===$currentUser)echo 'Proposer cannot self-approve; a different authorised actor must approve.';
+                            else{
+                                echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'">'
+                                    .'<input type="hidden" name="action" value="'.esc_attr(self::EVIDENCE_APPROVE_ACTION).'"><input type="hidden" name="proposal_id" value="'.esc_attr((string)$proposal['proposal_id']).'"><input type="hidden" name="command_key" value="'.esc_attr('financial-approve-'.wp_generate_uuid4()).'">'
+                                    .wp_nonce_field(self::EVIDENCE_APPROVE_ACTION,'_wpnonce',true,false)
+                                    .'<label>Re-enter provider object reference <input type="text" name="object_reference" maxlength="191" required></label> '
+                                    .'<label>Approval note <input type="text" name="note" maxlength="500" required></label> '
+                                    .'<button class="button button-small">Approve mapping</button></form>';
+                            }
+                            echo '</td>';
+                        }
+                        echo '</tr>';
+                    }
+                    echo '</tbody></table>';
+                }
+            }catch(\Throwable $error){
+                error_log('[Delnavazan finance] evidence correction read failed: '.get_class($error));
+                echo '<div class="notice notice-error inline"><p>Financial evidence correction data is unavailable right now; no action can be taken.</p></div>';
+            }
         }
 
         $runId=(int)($wpdb->get_var("SELECT id FROM {$p}finance_reconciliation_runs ORDER BY id DESC LIMIT 1")?:0);

@@ -360,10 +360,10 @@ dzn_dt_assert($twoSecond !== null && (string) $twoSecond->due_at !== '', 'the su
 dzn_dt_assert(strtotime((string) $twoSecond->due_at . ' UTC') === strtotime($secondLesson7Start . ' UTC') - 604800, 'successor second-instalment due date must be exactly 168h before the successor Term Lesson 7');
 $twoOfferPolicyVersion = (int) $wpdb->get_var($wpdb->prepare("SELECT policy_version FROM {$p}commercial_offer_policies WHERE offer_id=%d AND policy_key='INSTALMENT_DUE_DATE_POLICY' LIMIT 1", $twoOfferId));
 dzn_dt_assert($twoOfferPolicyVersion === $instalmentPolicyVersion, 'the successor offer must freeze the active policy version');
-// Synthetic notices for another Term prove offer/legacy id namespaces cannot collide.
+// A legacy notice for another Term whose Term id numerically equals this Term's previous offer id
+// must not be expired by offer-scoped supersession under the separate direct_term_offer namespace.
 $legacyCollisionId = PortalNotificationRecorder::student($studentId, 'direct_term.payment_link.student', 'direct_term', $twoOfferId, array('term_reference' => 'OTHER-LEGACY', 'amount' => '1.00', 'portal_url' => 'https://example.test/student-portal/'), 'https://example.test/student-portal/', true);
-$offerCollisionId = PortalNotificationRecorder::student($studentId, 'direct_term.payment_link.student', 'direct_term_offer', $secondTermId, array('term_reference' => 'OTHER-OFFER', 'amount' => '1.00', 'portal_url' => 'https://example.test/student-portal/'), 'https://example.test/student-portal/', true);
-dzn_dt_assert($legacyCollisionId !== null && $offerCollisionId !== null, 'cross-Term namespace fixtures must persist');
+dzn_dt_assert($legacyCollisionId !== null, 'cross-Term legacy namespace fixture must persist');
 $wpdb->query("DROP TRIGGER IF EXISTS dzn_dt_fail_supersede");
 $wpdb->query("CREATE TRIGGER dzn_dt_fail_supersede BEFORE UPDATE ON {$p}portal_notifications FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='injected_supersede_failure'");
 $sent2 = (new DirectTermContinuationService())->sendPaymentLink($secondTermId, $actor, array('plan_kind' => 'full', 'note' => 'runtime successor send', 'request_key' => dzn_dt_key('successor-full')));
@@ -373,9 +373,7 @@ dzn_dt_assert(($sent2['delivery']['portal']['state'] ?? '') === 'generated' && (
 dzn_dt_assert(str_contains(DirectTermPaymentLinkDeliveryService::operatorSummary($sent2['delivery']), 'earlier notices could not be superseded'), 'operator summary must disclose a failed supersede instead of claiming a clean portal state');
 dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}portal_notifications WHERE event_key='direct_term.payment_link.student' AND audience='student' AND recipient_id=%d AND source_kind='direct_term_offer' AND source_id=%d AND (expires_at IS NULL OR expires_at>%s)", $studentId, (int) $sent2['offer_id'], gmdate('Y-m-d H:i:s'))) === 1, 'the current offer notice must remain generated even when supersede fails');
 $legacyCollision = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}portal_notifications WHERE id=%d", (int) $legacyCollisionId));
-$offerCollision = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}portal_notifications WHERE id=%d", (int) $offerCollisionId));
 dzn_dt_assert($legacyCollision !== null && ($legacyCollision->expires_at === null || (string) $legacyCollision->expires_at > gmdate('Y-m-d H:i:s')), 'another Term legacy notice colliding with an offer id must remain active');
-dzn_dt_assert($offerCollision !== null && ($offerCollision->expires_at === null || (string) $offerCollision->expires_at > gmdate('Y-m-d H:i:s')), 'another Term offer notice colliding with a Term id must remain active');
 // Retire the prior notice through the canonical recorder so downstream assertions reflect the
 // successful-supersede state; the failed-supersede delivery/audit state remains captured above.
 PortalNotificationRecorder::expireStudentEventSources('direct_term.payment_link.student',$studentId,'direct_term_offer',array($twoOfferId));
@@ -437,5 +435,15 @@ $wpdb->query($wpdb->prepare(
 (new CanonicalLessonAuthorityService())->cancel($cancelLessonId, 'authorised', dzn_dt_evidence('runtime-cancel'), dzn_dt_key('cancel-lesson'));
 $afterCancel = count($schedules->applicableVersionsForTerm($secondTermId));
 dzn_dt_assert($beforeCancel === 12 && $afterCancel === 11, 'a cancelled lesson must drop out of the fundable session count');
+
+// A new-kind offer notice whose source id equals another Term id must survive legacy Term-id
+// supersession: the two namespaces are independent even when numeric ids coincide.
+$namespaceTermId = 777777;
+$namespaceOfferId = 888888;
+$namespaceOfferNoticeId = PortalNotificationRecorder::student($studentId, 'direct_term.payment_link.student', 'direct_term_offer', $namespaceTermId, array('term_reference' => 'OTHER-OFFER', 'amount' => '1.00', 'portal_url' => 'https://example.test/student-portal/'), 'https://example.test/student-portal/', true);
+dzn_dt_assert($namespaceOfferNoticeId !== null, 'other-Term offer notice collision fixture must persist');
+$namespaceDelivery = (new DirectTermPaymentLinkDeliveryService())->deliver($studentId, (object) array('id' => $namespaceTermId, 'reference_code' => 'DZN-TRM-NAMESPACE'), array('amount_due_minor' => 1000, 'currency' => 'AUD'), $namespaceOfferId, 'https://example.test/student-portal/', gmdate('Y-m-d H:i:s'), dzn_dt_key('namespace-separation'));
+$namespaceOfferRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}portal_notifications WHERE id=%d", (int) $namespaceOfferNoticeId));
+dzn_dt_assert(($namespaceDelivery['portal']['state'] ?? '') === 'generated' && $namespaceOfferRow !== null && ($namespaceOfferRow->expires_at === null || (string) $namespaceOfferRow->expires_at > gmdate('Y-m-d H:i:s')), 'another Term new-kind notice colliding with a Term id must remain active');
 
 echo "Direct-term runtime: PASS\n";

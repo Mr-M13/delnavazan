@@ -682,6 +682,35 @@ $offerE = $finE['offer'];
 $obligationEId = (int) $finE['obligation']['obligation_id'];
 $chargeE = 'ch_' . bin2hex(random_bytes(12));
 $linkObject($obligationEId, 'charge', $chargeE, 'worker-retry');
+// P. Deferred evidence whose mapping was detached before settlement must not post against the
+//    old obligation or open a review case; the visible attribution exception remains.
+$detachedChargeE = 'ch_' . bin2hex(random_bytes(12));
+$detachedRefundE = 're_' . bin2hex(random_bytes(12));
+$detachedRefundEBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 22, 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $detachedRefundE, 'object' => 'refund', 'amount' => 6000, 'currency' => strtolower((string) $offerE['currency']),
+        'status' => 'succeeded', 'created' => time() - 23, 'charge' => $detachedChargeE,
+        'metadata' => array('provider_account_reference' => $accountReference),
+    )),
+));
+$intake->receive('stripe', $selector, $detachedRefundEBody, $headersFor($detachedRefundEBody));
+$unmatchedDetachedE = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE provider_key='stripe' AND evidence_kind='refund' AND evidence_reference_digest=%s", \Delnavazan\Platform\Core\Application\CommercialIdempotency::providerReference('stripe', $detachedRefundE)));
+dzn_checkout_e2e_assert($unmatchedDetachedE !== null && (string) $unmatchedDetachedE->processing_state === 'unmatched', 'The detached-mapping fixture refund must first be retained unmatched');
+wp_set_current_user(1);
+$detachLinkE = (new PaymentProviderObjectService())->link(array(
+    'provider_account_id' => $accountId, 'object_kind' => 'charge', 'canonical_kind' => 'obligation', 'canonical_id' => $obligationEId,
+    'object_reference' => $detachedChargeE, 'evidence_channel' => 'staff_record',
+    'evidence_reference' => 'fin002-detached-link-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_checkout_e2e_key('fin002-detached-link'));
+$deferredDetachedE = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $unmatchedDetachedE->id));
+dzn_checkout_e2e_assert($deferredDetachedE !== null && (string) $deferredDetachedE->processing_state === 'deferred' && (int) $deferredDetachedE->obligation_id === $obligationEId, 'The mapped refund before settlement must become deferred with its mapping proof');
+$deferredDetailE = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_exceptions WHERE evidence_id=%d AND reason_code='refund_evidence_received' ORDER BY id DESC LIMIT 1", (int) $unmatchedDetachedE->id));
+$deferredMetaE = $deferredDetailE ? json_decode((string) $deferredDetailE->safe_detail, true) : null;
+dzn_checkout_e2e_assert(is_array($deferredMetaE) && in_array((int) $detachLinkE['provider_object_id'], array_map('intval', (array) ($deferredMetaE['attribution_mapping_ids'] ?? array())), true), 'The deferred exception must persist the exact mapping identity that provisionally attributed it');
+wp_set_current_user(1);
+$detachedE = (new PaymentProviderObjectService())->detach((int) $detachLinkE['provider_object_id'], dzn_checkout_e2e_evidence('fin002-detached-mapping'), dzn_checkout_e2e_key('fin002-detached-mapping'));
+dzn_checkout_e2e_assert((string) ($detachedE['state'] ?? '') === 'detached', 'The provisional mapping must detach before settlement');
 $refundE = 're_' . bin2hex(random_bytes(12));
 $refundEObject = array('id' => $refundE, 'object' => 'refund', 'amount' => 4000, 'currency' => strtolower((string) $offerE['currency']), 'status' => 'succeeded', 'created' => time() - 18, 'charge' => $chargeE);
 $refundEBody = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 17, 'livemode' => false, 'data' => array('object' => $refundEObject)));
@@ -700,6 +729,11 @@ dzn_checkout_e2e_assert($recoveredE !== null && (string) $recoveredE->processing
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d", (int) $deferredE->id)) === 1, 'Retry recovery must open the review case exactly once');
 $balanceE = (new ManualRefundService())->refundBalance($obligationEId);
 dzn_checkout_e2e_assert((int) $balanceE['refunded_minor'] === 4000 && (int) $balanceE['remaining_minor'] === 21000, 'Retry recovery must count the refund exactly once');
+$afterDetachE = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $unmatchedDetachedE->id));
+dzn_checkout_e2e_assert($afterDetachE !== null && (string) $afterDetachE->processing_state === 'deferred', 'A deferred fact whose mapping was detached before settlement must not post as accepted');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d", (int) $unmatchedDetachedE->id)) === 0, 'A detached-mapping deferred fact must not open a review case');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='ambiguous_obligation_attribution' AND evidence_id=%d AND state='open'", (int) $unmatchedDetachedE->id)) >= 1, 'A detached-mapping deferred fact must remain visibly blocked for attribution review');
+dzn_checkout_e2e_assert((int) $balanceE['refunded_minor'] === 4000 && (int) $balanceE['remaining_minor'] === 21000, 'The detached-mapping deferred fact must not consume the old obligation balance');
 
 // F. Foreign-account mapping cannot attribute evidence from the verified account; delayed linkage
 //    after settlement is recovered by the mapping hook/maintenance path.
@@ -989,11 +1023,26 @@ $conflictBodyI = (string) wp_json_encode(array(
         'metadata' => array('provider_account_reference' => $accountReference),
     )),
 ));
-$conflictResultI = $intake->receive('stripe', $selector, $conflictBodyI, $headersFor($conflictBodyI));
-dzn_checkout_e2e_assert(($conflictResultI['verification_state'] ?? null) === 'verified' && (int) ($conflictResultI['status'] ?? 0) === 200, 'A materially conflicting verified delivery must be acknowledged and recorded as conflict');
+$shouldThrowDecision = true;
+add_action('dzn_phase_2a2t_before_provider_event_decision_append', $decisionLossHook, 10, 2);
+$conflictCaughtI = '';
+try { $intake->receive('stripe', $selector, $conflictBodyI, $headersFor($conflictBodyI)); } catch (\Throwable $error) { $conflictCaughtI = $error->getMessage(); }
+remove_action('dzn_phase_2a2t_before_provider_event_decision_append', $decisionLossHook, 10);
+dzn_checkout_e2e_assert($conflictCaughtI === 'simulated_decision_append_loss', 'The terminal conflict decision append must stop at the simulated loss boundary');
 $conflictEventI = (int) $wpdb->get_var("SELECT id FROM {$p}payment_provider_events ORDER BY id DESC LIMIT 1");
-$conflictDecisionI = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d ORDER BY decision_sequence DESC,id DESC LIMIT 1", $conflictEventI));
-dzn_checkout_e2e_assert($conflictDecisionI !== null && (string) $conflictDecisionI->decision_state === 'conflicted' && (string) $conflictDecisionI->reason_code === 'conflicting_provider_evidence' && (string) $conflictDecisionI->r2_consequence_state === 'not_applicable', 'A conflicting delivery must record an explicit conflicted decision with no normal consequence, got: ' . (string) ($conflictDecisionI->decision_state ?? '') . '/' . (string) ($conflictDecisionI->reason_code ?? ''));
+$conflictEventRowI = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}payment_provider_events WHERE id=%d", $conflictEventI));
+dzn_checkout_e2e_assert($conflictEventRowI !== null && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d", $conflictEventI)) === 0, 'The interrupted terminal-conflict event must have no decision yet');
+$conflictLinkI = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_commands WHERE command_key_digest=%s AND operation='record_event_evidence_link'", \Delnavazan\Platform\Core\Application\CommercialIdempotency::key('dzn_financial_event_link:' . (string) $conflictEventRowI->uid)));
+dzn_checkout_e2e_assert($conflictLinkI !== null && (string) $conflictLinkI->result_state === 'conflicted' && (int) $conflictLinkI->result_id === (int) $acceptedI->id, 'The terminal conflict delivery link must persist its conflicted outcome and evidence identity');
+DeferredFinancialReconciliationHook::runMaintenance();
+$conflictDecisionI = $latestDecisionForEvent($conflictEventI);
+dzn_checkout_e2e_assert($conflictDecisionI !== null && (string) $conflictDecisionI->decision_state === 'conflicted' && (string) $conflictDecisionI->reason_code === 'conflicting_provider_evidence' && (string) $conflictDecisionI->r2_consequence_state === 'not_applicable', 'A conflicting delivery must record an explicit terminal conflicted decision with no normal consequence, got: ' . (string) ($conflictDecisionI->decision_state ?? '') . '/' . (string) ($conflictDecisionI->reason_code ?? ''));
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d", $conflictEventI)) === 1, 'The terminal conflict delivery must have exactly one decision row');
+DeferredFinancialReconciliationHook::runMaintenance();
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d", $conflictEventI)) === 1, 'A completed terminal conflict must never be reclassified as an orphan or append again');
+$conflictReplayI = $intake->receive('stripe', $selector, $conflictBodyI, $headersFor($conflictBodyI));
+dzn_checkout_e2e_assert(($conflictReplayI['verification_state'] ?? null) === 'verified', 'Replaying an identical terminal conflict delivery must be acknowledged');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d", $conflictEventI)) === 1, 'Replaying an identical terminal conflict must converge on the single terminal decision');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund'", $obligationIId)) === $evidenceIBeforeConflict, 'A conflicting delivery must not create or rewrite commercial evidence');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE obligation_id=%d AND kind='refund'", $obligationIId)) === $reviewIBeforeConflict, 'A conflicting delivery must not open a review case consequence');
 $evidenceAfterConflictI = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $acceptedI->id));
@@ -1006,7 +1055,6 @@ dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FRO
 $finL = $newFinancialOffer('bounded-backlog');
 $offerL = $finL['offer'];
 $obligationLId = (int) $finL['obligation']['obligation_id'];
-dzn_r1_fix_settle($offerL, 1, 'fin002-bounded-settle');
 $dummyNow = gmdate('Y-m-d H:i:s');
 for ($dummyIndex = 0; $dummyIndex < 510; $dummyIndex++) {
     $wpdb->insert($p . 'commercial_payment_evidence', array(
@@ -1256,6 +1304,7 @@ dzn_checkout_e2e_assert((string) ($distinctSuspended['state'] ?? '') === 'suspen
 
 // O. Unequal-amount commercial loss/reversal contradictions retain identical refundable exposure
 //    in both delivery orders (distinct transition times exercise the marker amount-mismatch path).
+//    Reuses settled obligations C and I, which each have the same accepted 7,000 refund.
 $unequalCommBase = time() - 300;
 $commLossObj = $unequalCommBase - 20;
 $commLossEvent = $unequalCommBase - 10;
@@ -1263,15 +1312,12 @@ $commRevObj = $unequalCommBase - 5;
 $commRevEvent = $unequalCommBase - 1;
 $unequalCommercialBalances = array();
 foreach (array(
-    'rev-first' => array('first' => 'won', 'firstAmount' => 3000, 'firstObj' => $commRevObj, 'firstEvent' => $commRevEvent, 'second' => 'lost', 'secondAmount' => 6000, 'secondObj' => $commLossObj, 'secondEvent' => $commLossEvent),
-    'loss-first' => array('first' => 'lost', 'firstAmount' => 6000, 'firstObj' => $commLossObj, 'firstEvent' => $commLossEvent, 'second' => 'won', 'secondAmount' => 3000, 'secondObj' => $commRevObj, 'secondEvent' => $commRevEvent),
+    'rev-first' => array('offer' => $offerI, 'obligationId' => $obligationIId, 'charge' => $chargeI, 'first' => 'won', 'firstAmount' => 3000, 'firstObj' => $commRevObj, 'firstEvent' => $commRevEvent, 'second' => 'lost', 'secondAmount' => 6000, 'secondObj' => $commLossObj, 'secondEvent' => $commLossEvent),
+    'loss-first' => array('offer' => $offerC, 'obligationId' => $obligationCId, 'charge' => $chargeC, 'first' => 'lost', 'firstAmount' => 6000, 'firstObj' => $commLossObj, 'firstEvent' => $commLossEvent, 'second' => 'won', 'secondAmount' => 3000, 'secondObj' => $commRevObj, 'secondEvent' => $commRevEvent),
 ) as $commOrder => $commPlan) {
-    $finO = $newFinancialOffer('unequal-commercial-' . $commOrder);
-    $offerO = $finO['offer'];
-    $obligationOId = (int) $finO['obligation']['obligation_id'];
-    $chargeO = 'ch_' . bin2hex(random_bytes(12));
-    $linkObject($obligationOId, 'charge', $chargeO, 'unequal-commercial-' . $commOrder);
-    dzn_r1_fix_settle($offerO, 1, 'fin002-unequal-commercial-' . $commOrder);
+    $offerO = $commPlan['offer'];
+    $obligationOId = (int) $commPlan['obligationId'];
+    $chargeO = (string) $commPlan['charge'];
     $disputeO = 'dp_' . bin2hex(random_bytes(12));
     $sendCommDispute = static function (string $status, int $amount, int $objCreated, int $eventCreated) use ($intake, $selector, $headersFor, $disputeO, $chargeO, $offerO, $accountReference): array {
         $body = (string) wp_json_encode(array(
@@ -1288,140 +1334,51 @@ foreach (array(
     $commSecond = $sendCommDispute((string) $commPlan['second'], (int) $commPlan['secondAmount'], (int) $commPlan['secondObj'], (int) $commPlan['secondEvent']);
     dzn_checkout_e2e_assert(($commFirst['verification_state'] ?? null) === 'verified' && ($commSecond['verification_state'] ?? null) === 'verified', 'Both unequal-amount commercial dispute deliveries must be acknowledged: ' . $commOrder);
     $balanceO = (new ManualRefundService())->refundBalance($obligationOId);
-    dzn_checkout_e2e_assert((int) $balanceO['chargeback_minor'] === 6000 && (int) $balanceO['remaining_minor'] === 19000, 'Commercial unequal-amount loss/reversal must expose the 6000 loss independent of delivery order: ' . $commOrder . ' got ' . (int) $balanceO['chargeback_minor'] . '/' . (int) $balanceO['remaining_minor']);
+    dzn_checkout_e2e_assert((int) $balanceO['chargeback_minor'] === 6000 && (int) $balanceO['remaining_minor'] === 12000, 'Commercial unequal-amount loss/reversal must expose the 6000 loss independent of delivery order: ' . $commOrder . ' got ' . (int) $balanceO['chargeback_minor'] . '/' . (int) $balanceO['remaining_minor']);
     $commManualRefusal = '';
-    try { (new ManualRefundService())->record(array('offer_uid' => (string) $offerO['offer_uid'], 'obligation_sequence' => 1, 'amount' => '190.01', 'evidence_reference' => 'FIN002-COMM-UNEQUAL-' . strtoupper($commOrder), 'refunded_on' => gmdate('Y-m-d')), dzn_checkout_e2e_key('fin002-comm-unequal-' . $commOrder)); } catch (\InvalidArgumentException $error) { $commManualRefusal = $error->getMessage(); }
+    try { (new ManualRefundService())->record(array('offer_uid' => (string) $offerO['offer_uid'], 'obligation_sequence' => 1, 'amount' => '120.01', 'evidence_reference' => 'FIN002-COMM-UNEQUAL-' . strtoupper($commOrder), 'refunded_on' => gmdate('Y-m-d')), dzn_checkout_e2e_key('fin002-comm-unequal-' . $commOrder)); } catch (\InvalidArgumentException $error) { $commManualRefusal = $error->getMessage(); }
     dzn_checkout_e2e_assert($commManualRefusal === 'manual_refund_exceeds_remaining', 'The unresolved unequal-amount commercial exposure must refuse a manual refund above the reduced balance: ' . $commOrder);
     dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='conflicting_payment_evidence' AND obligation_id=%d AND state='open'", $obligationOId)) >= 1, 'The unequal-amount commercial contradiction must remain visibly in conflict review: ' . $commOrder);
     $unequalCommercialBalances[$commOrder] = array((int) $balanceO['chargeback_minor'], (int) $balanceO['remaining_minor']);
 }
 dzn_checkout_e2e_assert($unequalCommercialBalances['rev-first'] === $unequalCommercialBalances['loss-first'], 'Commercial refund eligibility must be identical for unequal-amount loss/reversal in both delivery orders');
 
-// P. Deferred evidence whose mapping was detached before settlement must not post against the
-//    old obligation or open a review case; the visible attribution exception remains.
-$finP = $newFinancialOffer('detached-mapping-before-settle');
-$offerP = $finP['offer'];
-$obligationPId = (int) $finP['obligation']['obligation_id'];
-$chargeP = 'ch_' . bin2hex(random_bytes(12));
-$refundP = 're_' . bin2hex(random_bytes(12));
-$refundPBody = (string) wp_json_encode(array(
-    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 22, 'livemode' => false,
-    'data' => array('object' => array(
-        'id' => $refundP, 'object' => 'refund', 'amount' => 6000, 'currency' => strtolower((string) $offerP['currency']),
-        'status' => 'succeeded', 'created' => time() - 23, 'charge' => $chargeP,
-        'metadata' => array('provider_account_reference' => $accountReference),
-    )),
-));
-$intake->receive('stripe', $selector, $refundPBody, $headersFor($refundPBody));
-$unmatchedP = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE provider_key='stripe' AND evidence_kind='refund' AND evidence_reference_digest=%s", \Delnavazan\Platform\Core\Application\CommercialIdempotency::providerReference('stripe', $refundP)));
-dzn_checkout_e2e_assert($unmatchedP !== null && (string) $unmatchedP->processing_state === 'unmatched', 'The detached-mapping fixture refund must first be retained unmatched');
-wp_set_current_user(1);
-$detachLinkP = (new PaymentProviderObjectService())->link(array(
-    'provider_account_id' => $accountId, 'object_kind' => 'charge', 'canonical_kind' => 'obligation', 'canonical_id' => $obligationPId,
-    'object_reference' => $chargeP, 'evidence_channel' => 'staff_record',
-    'evidence_reference' => 'fin002-detached-link-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
-), dzn_checkout_e2e_key('fin002-detached-link'));
-$deferredP = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $unmatchedP->id));
-dzn_checkout_e2e_assert($deferredP !== null && (string) $deferredP->processing_state === 'deferred' && (int) $deferredP->obligation_id === $obligationPId, 'The mapped refund before settlement must become deferred with its mapping proof');
-$deferredDetailP = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_exceptions WHERE evidence_id=%d AND reason_code='refund_evidence_received' ORDER BY id DESC LIMIT 1", (int) $unmatchedP->id));
-$deferredMetaP = $deferredDetailP ? json_decode((string) $deferredDetailP->safe_detail, true) : null;
-dzn_checkout_e2e_assert(is_array($deferredMetaP) && in_array((int) $detachLinkP['provider_object_id'], array_map('intval', (array) ($deferredMetaP['attribution_mapping_ids'] ?? array())), true), 'The deferred exception must persist the exact mapping identity that provisionally attributed it');
-wp_set_current_user(1);
-$detachedP = (new PaymentProviderObjectService())->detach((int) $detachLinkP['provider_object_id'], dzn_checkout_e2e_evidence('fin002-detached-mapping'), dzn_checkout_e2e_key('fin002-detached-mapping'));
-dzn_checkout_e2e_assert((string) ($detachedP['state'] ?? '') === 'detached', 'The provisional mapping must detach before settlement');
-dzn_r1_fix_settle($offerP, 1, 'fin002-detached-mapping-settle');
-$afterDetachP = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $unmatchedP->id));
-dzn_checkout_e2e_assert($afterDetachP !== null && (string) $afterDetachP->processing_state === 'deferred', 'A deferred fact whose mapping was detached before settlement must not post as accepted');
-dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d", (int) $unmatchedP->id)) === 0, 'A detached-mapping deferred fact must not open a review case');
-dzn_checkout_e2e_assert((int) (new ManualRefundService())->refundBalance($obligationPId)['remaining_minor'] === 25000, 'A detached-mapping deferred fact must not consume the old obligation balance');
-dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_exceptions WHERE reason_code='ambiguous_obligation_attribution' AND evidence_id=%d AND state='open'", (int) $unmatchedP->id)) >= 1, 'A detached-mapping deferred fact must remain visibly blocked for attribution review');
-
-// Q1. A delivery's own terminal conflict is a final decision: interrupting its append recovers
-//     through maintenance, replay converges without a second decision or consequence, and no
-//     normal review/evidence mutation occurs.
-$finQ1 = $newFinancialOffer('terminal-conflict-refund');
-$offerQ1 = $finQ1['offer'];
-$obligationQ1Id = (int) $finQ1['obligation']['obligation_id'];
-$chargeQ1 = 'ch_' . bin2hex(random_bytes(12));
-$linkObject($obligationQ1Id, 'charge', $chargeQ1, 'terminal-conflict-refund');
-dzn_r1_fix_settle($offerQ1, 1, 'fin002-terminal-conflict-refund-settle');
-$refundQ1 = 're_' . bin2hex(random_bytes(12));
-$refundQ1Obj = array(
-    'id' => $refundQ1, 'object' => 'refund', 'amount' => 5000, 'currency' => strtolower((string) $offerQ1['currency']),
-    'status' => 'succeeded', 'created' => time() - 30, 'charge' => $chargeQ1,
-    'metadata' => array('obligation_reference' => (string) $offerQ1['offer_uid'] . ':1', 'provider_account_reference' => $accountReference),
+// Q. An interrupted reversal conflict replays its stored conflicted command through the shared
+//    outcome decoder and must never publish a false observed reversal. Reuses obligation B.
+$revConflictLossQ = 'dp_' . bin2hex(random_bytes(12));
+$revConflictBaseQ = array(
+    'id' => $revConflictLossQ, 'object' => 'dispute', 'amount' => 3000, 'currency' => strtolower((string) $offerB['currency']),
+    'created' => time() - 180, 'charge' => $chargeB,
+    'metadata' => array('obligation_reference' => (string) $offerB['offer_uid'] . ':1', 'provider_account_reference' => $accountReference),
 );
-$originalRefundQ1Body = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 29, 'livemode' => false, 'data' => array('object' => $refundQ1Obj)));
-$intake->receive('stripe', $selector, $originalRefundQ1Body, $headersFor($originalRefundQ1Body));
-$originalEvidenceQ1 = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE provider_key='stripe' AND evidence_kind='refund' AND evidence_reference_digest=%s", \Delnavazan\Platform\Core\Application\CommercialIdempotency::providerReference('stripe', $refundQ1)));
-dzn_checkout_e2e_assert($originalEvidenceQ1 !== null && (string) $originalEvidenceQ1->processing_state === 'accepted' && (int) $originalEvidenceQ1->amount_minor === 5000, 'The terminal-conflict fixture must first record accepted refund evidence');
-$reviewCountQ1 = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d AND kind='refund'", (int) $originalEvidenceQ1->id));
-$conflictRefundQ1Body = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 28, 'livemode' => false, 'data' => array('object' => array_merge($refundQ1Obj, array('amount' => 6000)))));
+$lossQBody = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => time() - 175, 'livemode' => false, 'data' => array('object' => array_merge($revConflictBaseQ, array('status' => 'lost')))));
+$intake->receive('stripe', $selector, $lossQBody, $headersFor($lossQBody));
+$lossEvidenceQ = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE provider_key='stripe' AND evidence_kind='chargeback' AND evidence_reference_digest=%s", \Delnavazan\Platform\Core\Application\CommercialIdempotency::providerReference('stripe', $revConflictLossQ)));
+dzn_checkout_e2e_assert($lossEvidenceQ !== null && (string) $lossEvidenceQ->processing_state === 'accepted' && (int) $lossEvidenceQ->amount_minor === 3000, 'The reversal-conflict fixture loss must be accepted');
+$balanceBeforeQ = (new ManualRefundService())->refundBalance($obligationBId);
+dzn_checkout_e2e_assert((int) $balanceBeforeQ['chargeback_minor'] === 9000 && (int) $balanceBeforeQ['remaining_minor'] === 15000, 'The reversal-conflict fixture loss must add to the existing accepted chargeback exposure');
+$conflictWonQBody = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => time() - 160, 'livemode' => false, 'data' => array('object' => array_merge($revConflictBaseQ, array('amount' => 4000, 'created' => time() - 165, 'status' => 'won')))));
 $shouldThrowDecision = true;
 add_action('dzn_phase_2a2t_before_provider_event_decision_append', $decisionLossHook, 10, 2);
-$conflictCaughtQ1 = '';
-try { $intake->receive('stripe', $selector, $conflictRefundQ1Body, $headersFor($conflictRefundQ1Body)); } catch (\Throwable $error) { $conflictCaughtQ1 = $error->getMessage(); }
+$conflictReversalCaughtQ = '';
+try { $intake->receive('stripe', $selector, $conflictWonQBody, $headersFor($conflictWonQBody)); } catch (\Throwable $error) { $conflictReversalCaughtQ = $error->getMessage(); }
 remove_action('dzn_phase_2a2t_before_provider_event_decision_append', $decisionLossHook, 10);
-dzn_checkout_e2e_assert($conflictCaughtQ1 === 'simulated_decision_append_loss', 'The terminal conflict decision append must stop at the simulated loss boundary');
-$conflictEventQ1 = (int) $wpdb->get_var("SELECT id FROM {$p}payment_provider_events ORDER BY id DESC LIMIT 1");
-$conflictEventRowQ1 = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}payment_provider_events WHERE id=%d", $conflictEventQ1));
-dzn_checkout_e2e_assert($conflictEventRowQ1 !== null && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d", $conflictEventQ1)) === 0, 'The interrupted terminal-conflict event must have no decision yet');
-$conflictLinkQ1 = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_commands WHERE command_key_digest=%s AND operation='record_event_evidence_link'", \Delnavazan\Platform\Core\Application\CommercialIdempotency::key('dzn_financial_event_link:' . (string) $conflictEventRowQ1->uid)));
-dzn_checkout_e2e_assert($conflictLinkQ1 !== null && (string) $conflictLinkQ1->result_state === 'conflicted' && (int) $conflictLinkQ1->result_id === (int) $originalEvidenceQ1->id, 'The terminal conflict delivery link must persist its conflicted outcome and evidence identity');
-DeferredFinancialReconciliationHook::runMaintenance();
-$recoveredConflictQ1 = $latestDecisionForEvent($conflictEventQ1);
-dzn_checkout_e2e_assert($recoveredConflictQ1 !== null && (string) $recoveredConflictQ1->decision_state === 'conflicted' && (string) $recoveredConflictQ1->reason_code === 'conflicting_provider_evidence' && (string) $recoveredConflictQ1->r2_consequence_state === 'not_applicable', 'Maintenance must publish exactly the terminal conflict decision without normal consequence');
-dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d", $conflictEventQ1)) === 1, 'The terminal conflict delivery must have exactly one decision row');
-DeferredFinancialReconciliationHook::runMaintenance();
-dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d", $conflictEventQ1)) === 1, 'A completed terminal conflict must never be reclassified as an orphan or append again');
-$conflictReplayQ1 = $intake->receive('stripe', $selector, $conflictRefundQ1Body, $headersFor($conflictRefundQ1Body));
-dzn_checkout_e2e_assert(($conflictReplayQ1['verification_state'] ?? null) === 'verified', 'Replaying an identical terminal conflict delivery must be acknowledged');
-dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d", $conflictEventQ1)) === 1, 'Replaying an identical terminal conflict must converge on the single terminal decision');
-dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d AND kind='refund'", (int) $originalEvidenceQ1->id)) === $reviewCountQ1, 'A terminal conflict replay must not duplicate review consequences');
-$evidenceAfterQ1 = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $originalEvidenceQ1->id));
-dzn_checkout_e2e_assert($evidenceAfterQ1 !== null && (string) $evidenceAfterQ1->processing_state === 'accepted' && (int) $evidenceAfterQ1->amount_minor === 5000, 'A terminal conflict must leave the recorded evidence unchanged');
-dzn_checkout_e2e_assert((int) (new ManualRefundService())->refundBalance($obligationQ1Id)['remaining_minor'] === 20000, 'A terminal conflict must leave the recorded exposure unchanged');
-
-// Q2. An interrupted reversal conflict replays its stored conflicted command through the shared
-//     outcome decoder and must never publish a false observed reversal.
-$finQ2 = $newFinancialOffer('terminal-conflict-reversal');
-$offerQ2 = $finQ2['offer'];
-$obligationQ2Id = (int) $finQ2['obligation']['obligation_id'];
-$chargeQ2 = 'ch_' . bin2hex(random_bytes(12));
-$linkObject($obligationQ2Id, 'charge', $chargeQ2, 'terminal-conflict-reversal');
-dzn_r1_fix_settle($offerQ2, 1, 'fin002-terminal-conflict-reversal-settle');
-$disputeQ2 = 'dp_' . bin2hex(random_bytes(12));
-$disputeQ2Base = array(
-    'id' => $disputeQ2, 'object' => 'dispute', 'amount' => 3000, 'currency' => strtolower((string) $offerQ2['currency']),
-    'created' => time() - 50, 'charge' => $chargeQ2,
-    'metadata' => array('obligation_reference' => (string) $offerQ2['offer_uid'] . ':1', 'provider_account_reference' => $accountReference),
-);
-$lossQ2Body = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => time() - 45, 'livemode' => false, 'data' => array('object' => array_merge($disputeQ2Base, array('status' => 'lost')))));
-$intake->receive('stripe', $selector, $lossQ2Body, $headersFor($lossQ2Body));
-$lossEvidenceQ2 = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE provider_key='stripe' AND evidence_kind='chargeback' AND evidence_reference_digest=%s", \Delnavazan\Platform\Core\Application\CommercialIdempotency::providerReference('stripe', $disputeQ2)));
-dzn_checkout_e2e_assert($lossEvidenceQ2 !== null && (string) $lossEvidenceQ2->processing_state === 'accepted' && (int) $lossEvidenceQ2->amount_minor === 3000, 'The reversal-conflict fixture loss must be accepted');
-$conflictWonQ2Body = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'charge.dispute.closed', 'created' => time() - 20, 'livemode' => false, 'data' => array('object' => array_merge($disputeQ2Base, array('amount' => 4000, 'created' => time() - 25, 'status' => 'won')))));
-$shouldThrowDecision = true;
-add_action('dzn_phase_2a2t_before_provider_event_decision_append', $decisionLossHook, 10, 2);
-$conflictReversalCaughtQ2 = '';
-try { $intake->receive('stripe', $selector, $conflictWonQ2Body, $headersFor($conflictWonQ2Body)); } catch (\Throwable $error) { $conflictReversalCaughtQ2 = $error->getMessage(); }
-remove_action('dzn_phase_2a2t_before_provider_event_decision_append', $decisionLossHook, 10);
-dzn_checkout_e2e_assert($conflictReversalCaughtQ2 === 'simulated_decision_append_loss', 'The reversal-conflict decision append must stop at the simulated loss boundary');
-$conflictReversalEventQ2 = (int) $wpdb->get_var("SELECT id FROM {$p}payment_provider_events ORDER BY id DESC LIMIT 1");
-$conflictReversalCommandQ2 = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_commands WHERE command_key_digest=%s AND operation='apply_chargeback_reversal'", \Delnavazan\Platform\Core\Application\CommercialIdempotency::key('dzn_phase_2a2t_chargeback_reversal:' . $conflictReversalEventQ2)));
-dzn_checkout_e2e_assert($conflictReversalCommandQ2 !== null && (string) $conflictReversalCommandQ2->result_state === 'conflicted', 'The conflicting reversal must persist its conflicted command outcome');
-dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d", $conflictReversalEventQ2)) === 0, 'The interrupted reversal-conflict event must have no decision yet');
-dzn_checkout_e2e_assert((int) (new ManualRefundService())->refundBalance($obligationQ2Id)['remaining_minor'] === 22000, 'The interrupted conflicting reversal must not clear the accepted loss exposure');
-$replayReversalQ2 = $intake->receive('stripe', $selector, $conflictWonQ2Body, $headersFor($conflictWonQ2Body));
-dzn_checkout_e2e_assert(($replayReversalQ2['verification_state'] ?? null) === 'verified', 'Replaying the interrupted reversal-conflict delivery must converge');
-$decisionReversalQ2 = $latestDecisionForEvent($conflictReversalEventQ2);
-dzn_checkout_e2e_assert($decisionReversalQ2 !== null && (string) $decisionReversalQ2->decision_state === 'conflicted' && (string) $decisionReversalQ2->reason_code === 'conflicting_provider_evidence', 'Replaying a persisted conflicted reversal must publish a terminal conflict, never an observed reversal');
-dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d", $conflictReversalEventQ2)) === 1, 'The replayed reversal conflict must have exactly one terminal decision');
-dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d AND reason_code='chargeback_reversed'", $conflictReversalEventQ2)) === 0, 'A conflicted reversal command replay must never publish observed chargeback_reversed');
-$lossEvidenceAfterQ2 = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $lossEvidenceQ2->id));
-dzn_checkout_e2e_assert($lossEvidenceAfterQ2 !== null && (string) $lossEvidenceAfterQ2->processing_state === 'accepted' && (int) $lossEvidenceAfterQ2->amount_minor === 3000, 'The accepted loss must stay counted after the conflicting reversal replay');
-dzn_checkout_e2e_assert((int) (new ManualRefundService())->refundBalance($obligationQ2Id)['remaining_minor'] === 22000, 'The conflicting reversal replay must not clear the accepted loss exposure');
-dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d AND kind='chargeback'", (int) $lossEvidenceQ2->id)) === 1, 'The conflicting reversal replay must not duplicate the loss review case');
+dzn_checkout_e2e_assert($conflictReversalCaughtQ === 'simulated_decision_append_loss', 'The reversal-conflict decision append must stop at the simulated loss boundary');
+$conflictReversalEventQ = (int) $wpdb->get_var("SELECT id FROM {$p}payment_provider_events ORDER BY id DESC LIMIT 1");
+$conflictReversalCommandQ = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_commands WHERE command_key_digest=%s AND operation='apply_chargeback_reversal'", \Delnavazan\Platform\Core\Application\CommercialIdempotency::key('dzn_phase_2a2t_chargeback_reversal:' . $conflictReversalEventQ)));
+dzn_checkout_e2e_assert($conflictReversalCommandQ !== null && (string) $conflictReversalCommandQ->result_state === 'conflicted', 'The conflicting reversal must persist its conflicted command outcome');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d", $conflictReversalEventQ)) === 0, 'The interrupted reversal-conflict event must have no decision yet');
+dzn_checkout_e2e_assert((int) (new ManualRefundService())->refundBalance($obligationBId)['remaining_minor'] === 15000, 'The interrupted conflicting reversal must not clear the accepted loss exposure');
+$replayReversalQ = $intake->receive('stripe', $selector, $conflictWonQBody, $headersFor($conflictWonQBody));
+dzn_checkout_e2e_assert(($replayReversalQ['verification_state'] ?? null) === 'verified', 'Replaying the interrupted reversal-conflict delivery must converge');
+$decisionReversalQ = $latestDecisionForEvent($conflictReversalEventQ);
+dzn_checkout_e2e_assert($decisionReversalQ !== null && (string) $decisionReversalQ->decision_state === 'conflicted' && (string) $decisionReversalQ->reason_code === 'conflicting_provider_evidence', 'Replaying a persisted conflicted reversal must publish a terminal conflict, never an observed reversal');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d", $conflictReversalEventQ)) === 1, 'The replayed reversal conflict must have exactly one terminal decision');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_event_decisions WHERE provider_event_id=%d AND reason_code='chargeback_reversed'", $conflictReversalEventQ)) === 0, 'A conflicted reversal command replay must never publish observed chargeback_reversed');
+$lossEvidenceAfterQ = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $lossEvidenceQ->id));
+dzn_checkout_e2e_assert($lossEvidenceAfterQ !== null && (string) $lossEvidenceAfterQ->processing_state === 'accepted' && (int) $lossEvidenceAfterQ->amount_minor === 3000, 'The accepted loss must stay counted after the conflicting reversal replay');
+dzn_checkout_e2e_assert((int) (new ManualRefundService())->refundBalance($obligationBId)['remaining_minor'] === 15000, 'The conflicting reversal replay must not clear the accepted loss exposure');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d AND kind='chargeback'", (int) $lossEvidenceQ->id)) === 1, 'The conflicting reversal replay must not duplicate the loss review case');
 
 // An identical duplicate verified webhook must converge on the existing event and settlement.
 $eventsBeforeReplay = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_events");

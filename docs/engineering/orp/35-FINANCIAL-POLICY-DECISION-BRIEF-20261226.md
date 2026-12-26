@@ -1,8 +1,8 @@
 # DZN-ORP-001 — Financial Policy Decision Brief: Residual Q-1, Q-2, Q-7 and Q-8
 
 **Date:** 2026-12-26
-**Status:** Administrator decisions requested. This brief extracts the residual ambiguities recorded in
-[`34-FINANCIAL-POLICY-MAPPING-AND-FIN-002-003-IMPLEMENTATION-20261226.md`](34-FINANCIAL-POLICY-MAPPING-AND-FIN-002-003-IMPLEMENTATION-20261226.md) §2 and presents options; it does **not** infer, assume or record any new approval. All findings remain OPEN/unwaived.
+**Status:** **Administrator decisions recorded 2026-12-26 (A-16.1–A-16.4, Option A for Q-1/Q-2/Q-7/Q-8)** in [`38-ADMINISTRATOR-DECISIONS-AND-CONSOLIDATED-OPERATOR-PACKAGE-20261226.md`](38-ADMINISTRATOR-DECISIONS-AND-CONSOLIDATED-OPERATOR-PACKAGE-20261226.md). This brief originally extracted the residual ambiguities recorded in
+[`34-FINANCIAL-POLICY-MAPPING-AND-FIN-002-003-IMPLEMENTATION-20261226.md`](34-FINANCIAL-POLICY-MAPPING-AND-FIN-002-003-IMPLEMENTATION-20261226.md) §2 and presented options; the approved decisions below are policy direction only. All findings remain OPEN/unwaived.
 
 ## 1. Previously approved financial integrity principles (not reopened here)
 
@@ -90,13 +90,13 @@ The questions below are **commercial/operational policy choices** left open by t
 
 ## 6. Decision record template (Administrator)
 
-No option below is approved until the Administrator records the decision (for example in `PROGRAMME-STATUS.md` §7 or a new decision row):
+Administrator decisions recorded below (approved 2026-12-26; historic recommendation text above was not approval):
 
 | Question | Administrator decision | Date | Scope/notes |
 |---|---|---|---|
-| Q-1 closure disposition/role/SLA | | | |
-| Q-2 fees/rounding/instalments/credit | | | |
-| Q-7 accounting/fee/credit treatment | | | |
-| Q-8 operator workflow/SLA | | | |
+| Q-1 closure disposition/role/SLA | **APPROVED Option A (A-16.1)** | 2026-12-26 | Staff-initiated full refund to original payment method as default for verified closure payments; no automatic reactivation/alternative enrolment/credit/waiver; authorised refund decision, reason/note, audit & financial evidence; SLA 5 business days (1 business day duplicate/incorrect charge); exceptions separately approved. Implemented operational policy in record `38` §1; technical safeguards remain and findings OPEN. |
+| Q-2 fees/rounding/instalments/credit | **APPROVED Option A (A-16.2)** | 2026-12-26 | Gross paid-amount refunds in original obligation currency/integer minor units; platform absorbs provider fees; count discounts/completed refunds/accepted chargebacks/previously reimbursed; refund each paid instalment only within remaining refundable amount; cancel unpaid future instalments where refund terminates enrolment; no currency conversion/cross-course allocation/customer-credit ledger; future currency rules require explicit configuration. |
+| Q-7 accounting/fee/credit treatment | **APPROVED Option A (A-16.3)** | 2026-12-26 | Technical set-off in existing authoritative ledger; no customer-credit ledger or chargeback-fee pass-through; Finance owns external provider statement/cashbook reconciliation; diagnostic aggregates triage-only. |
+| Q-8 operator workflow/SLA | **APPROVED Option A with safeguards (A-16.4)** | 2026-12-26 | Narrow capability-gated corrective Finance workflow reusing existing reconciliation/financial authority; sanitized evidence, explicit mapping, validation, idempotency, complete audit; no money movement; secondary independent authorisation for mappings that may alter refundable balances/entitlements/obligations, single authority for purely informational corrections; SLAs triage 1 business day, escalation 3 business days, conflict/over-exposure 1 business day; scoped ORP corrective exception not general accounting platform; maintain triage-only monitoring until deployed and verified. |
 
-Until recorded, the existing technical safeguards and visible-exception/no-auto-refund behavior remain in force, and Q-1/Q-2/Q-7/Q-8 remain escalated, not assumed approved.
+Q-1/Q-2/Q-7/Q-8 decisions are recorded; existing technical safeguards and visible-exception/no-auto-refund behavior remain in force. Q-3/Q-4/Q-5/Q-6 remain open. Findings remain OPEN/unwaived.

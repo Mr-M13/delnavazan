@@ -367,4 +367,9 @@ $check('the Teacher is always an invitee so a class opens without the organizer'
 $check('the Student is not invited unless the operator opts in', str_contains($classroomService, 'calendarAttendees()?$this->attendanceEmails($facts)'));
 $check('attendance convergence keeps the Teacher instead of stripping everyone', str_contains($classroomService, "'calendar_attendees_teacher_only'") && str_contains($classroomService, 'array(\'teacher_email\'=>$this->teacherEmailForClassroom($classroom))'));
 
+$check('capture convergence verifies current provider OFF before the already-disabled short-circuit', str_contains($classroomService, 'readProviderCapturePolicy') && str_contains($classroomService, '$current=$this->readProviderCapturePolicy($references,$classroom)') && str_contains($classroomService, "if(\$current['off'])") && str_contains($classroomService, "'provider_verified'=>true"));
+$check('capture convergence refreshes the hourly guard only after provider verification', str_contains($classroomService, "if(\$current['off']){" ) && strpos($classroomService, "if(\$current['off']){") < strpos($classroomService, "\$this->repository->updateClassroom(\$classroomId,array('recording_consent_at'"));
+$check('withdrawal forces a fresh provider capture recheck', str_contains($classroomService, 'function syncRecordingConfiguration(int $classroomId,bool $forceProviderRecheck=false)') && str_contains($classroomService, 'syncRecordingConfiguration((int)$id,true)'));
+$check('capture convergence verifies provider read-back after a 2xx OFF patch', str_contains($classroomService, '$applied=$this->currentProviderCapturePolicy($space)') && str_contains($classroomService, "if(\$applied['verified']&&!\$applied['off'])") && str_contains($classroomService, 'provider_config_not_applied'));
+
 echo "Google Meet classroom contract passed\n";

@@ -13,6 +13,11 @@ if (is_object($wpdb) && method_exists($wpdb, 'suppress_errors')) {
     // read_status fields and null values report the failure instead.
     $wpdb->suppress_errors(true);
 }
+if (function_exists('remove_action')) {
+    // Defense in depth for the process-local WP-Cron suppression already installed by the runner.
+    remove_action('init', 'wp_cron');
+    remove_action('shutdown', '_wp_cron');
+}
 // Isolated read-only bootstrap: this payload runs under WP-CLI with --skip-plugins --skip-themes.
 // It never includes delnavazan-platform.php (whose plugins_loaded hook can run Migrator/GodMode
 // writes). Only plugin definitions are loaded on demand from src/ for read-only probes, and the
@@ -1137,6 +1142,7 @@ $out = array(
         'plugin_bootstrap_executed' => false,
         'runtime_hooks_observed' => false,
         'runtime_hooks_status' => 'unavailable_isolated_bootstrap',
+        'wp_cron_execution_suppressed' => true,
     ),
     'migration_readiness' => $migrationReadiness,
     'financial_operational' => $financialOperational,

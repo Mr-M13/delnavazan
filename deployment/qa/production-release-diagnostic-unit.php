@@ -9,6 +9,7 @@ namespace {
     $GLOBALS['dzn_diag_mode'] = getenv('DZN_DIAG_UNIT_MODE') ?: 'default';
     $GLOBALS['dzn_diag_wp_salt_calls'] = 0;
     $GLOBALS['dzn_diag_wp_cron_array_calls'] = 0;
+    $GLOBALS['dzn_diag_removed_actions'] = array();
     $GLOBALS['dzn_diag_recovery_organizer_health_arg'] = null;
     $GLOBALS['dzn_diag_decrypt_calls'] = array(
         'google_workspace_oauth_service_configured' => 0,
@@ -230,6 +231,9 @@ namespace {
     function wp_salt(string $scheme = 'auth'): string {
         $GLOBALS['dzn_diag_wp_salt_calls']++;
         return 'unit-salt-' . $scheme;
+    }
+    function remove_action(string $hook, string $callback): void {
+        $GLOBALS['dzn_diag_removed_actions'][] = $hook . ':' . $callback;
     }
     function user_can(int|object $user, string $capability): bool { return false; }
     function get_current_user_id(): int { return 0; }
@@ -847,11 +851,13 @@ namespace {
         $assert(($isolated['plugin_root_found'] ?? true) === false && ($isolated['plugin_bootstrap_file_read'] ?? true) === false, 'Unit fixture has no plugin root; bootstrap must not be read.');
     }
     $assert(($isolated['runtime_hooks_observed'] ?? true) === false && ($isolated['runtime_hooks_status'] ?? '') === 'unavailable_isolated_bootstrap', 'Runtime hooks must be unavailable regardless of plugin-root discovery.');
+    $assert(($isolated['wp_cron_execution_suppressed'] ?? false) === true, 'WP-Cron execution suppression must be declared.');
     $assert(($meet['worker']['hook_registration_status'] ?? '') === 'unavailable_isolated_bootstrap', 'Worker hook status must be unavailable.');
     $assert(($notification['provider_readiness']['notification_runtime_status'] ?? '') === 'unavailable_isolated_bootstrap', 'Notification runtime status must be unavailable.');
     $assert($wpdb->suppress === true, 'Diagnostic must suppress raw database error output.');
     $assert($GLOBALS['dzn_diag_wp_salt_calls'] === 0, 'Diagnostic must never call wp_salt().');
     $assert($GLOBALS['dzn_diag_wp_cron_array_calls'] === 0, 'Diagnostic must never call WordPress _get_cron_array().');
+    $assert(in_array('init:wp_cron', $GLOBALS['dzn_diag_removed_actions'], true) && in_array('shutdown:_wp_cron', $GLOBALS['dzn_diag_removed_actions'], true), 'Diagnostic must remove process-local WP-Cron hooks.');
     foreach ($GLOBALS['dzn_diag_decrypt_calls'] as $callName => $callCount) {
         $assert($callCount === 0, 'Diagnostic must never invoke credential/reference decryption path: ' . $callName);
     }

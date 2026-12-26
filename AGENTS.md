@@ -1038,8 +1038,10 @@ is optional strict parity. Docker is required only for the runtime suites.
   integration settings and an active Meet reference with fallback salt options removed never invoke
   the credential/reference decryption paths or write salts, an inconsistent booking confirmation is
   assessed with organizer OAuth health disabled rather than decrypting the Google secret, a
-  versionless legacy cron option is reported unparsed and left byte-for-byte unchanged, and a
-  missing plugin root still reports hook observability unavailable.
+  versionless legacy cron option is reported unparsed and left byte-for-byte unchanged (the runner
+  installs a process-local WP-CLI `--exec` guard removing core WP-Cron hooks before WordPress loads
+  without changing `DISABLE_WP_CRON`), and a missing plugin root still reports hook observability
+  unavailable.
   Running these suites inside the already-required
   `Post-intro runtime lifecycle` check makes it enforceable without changing the `Protect main`
   ruleset. No owner settings action is required, and no administrator bypass is used or needed.

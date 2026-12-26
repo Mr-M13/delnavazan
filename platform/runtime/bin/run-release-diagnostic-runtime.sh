@@ -12,14 +12,17 @@ payload="$DZN_PLUGIN_SOURCE/deployment/qa/production-release-diagnostic.php"
 [[ -f "$helper" && -f "$payload" ]] || { echo 'Release diagnostic runtime sources are missing.' >&2; exit 1; }
 state_dir="$DZN_RUNTIME_STATE_DIR/release-diagnostic"
 mkdir -p "$state_dir"
+# Match the production runner: remove core WP-Cron hooks for this process before load so a
+# versionless legacy cron option is never upgraded by WordPress bootstrap/shutdown.
+cron_guard="--exec=WP_CLI::add_wp_hook('muplugins_loaded', static function () { remove_action('init', 'wp_cron'); remove_action('shutdown', '_wp_cron'); });"
 
 helper_run() {
   local mode="$1" output="$2"
-  dzn_wp_env DZN_RELEASE_DIAGNOSTIC_RUNTIME="$mode" -- --skip-plugins --skip-themes eval-file "$helper" > "$output"
+  dzn_wp_env DZN_RELEASE_DIAGNOSTIC_RUNTIME="$mode" -- --skip-plugins --skip-themes "$cron_guard" eval-file "$helper" > "$output"
 }
 
 warmup() {
-  dzn_wp_env -- --skip-plugins --skip-themes eval 'echo "warmup\n";' >/dev/null
+  dzn_wp_env -- --skip-plugins --skip-themes "$cron_guard" eval 'echo "warmup\n";' >/dev/null
 }
 
 code="$(tail -n +2 "$payload" | base64 | tr -d '\n')"
@@ -29,7 +32,7 @@ run_diagnostic() {
   local label="$1"
   local out="$state_dir/$label.json"
   local err="$state_dir/$label.err"
-  if ! dzn_wp_env -- --skip-plugins --skip-themes eval "eval(base64_decode('$code'));" >"$out" 2>"$err"; then
+  if ! dzn_wp_env -- --skip-plugins --skip-themes "$cron_guard" eval "eval(base64_decode('$code'));" >"$out" 2>"$err"; then
     cat "$out" "$err" >&2
     echo "Release diagnostic $label failed." >&2
     exit 1
@@ -137,6 +140,7 @@ def isolated_checks(data, label, expected_schema='58', expected_plugin_root=True
     check(bootstrap.get('plugin_bootstrap_executed') is False, label + ': plugin bootstrap must not execute')
     check(bootstrap.get('runtime_hooks_observed') is False, label + ': runtime hooks must be unavailable')
     check(bootstrap.get('runtime_hooks_status') == 'unavailable_isolated_bootstrap', label + ': isolated bootstrap status')
+    check(bootstrap.get('wp_cron_execution_suppressed') is True, label + ': WP-Cron execution suppression must be declared')
     check(data.get('plugin_active') is True, label + ': active_plugins option must remain visible')
     meet = data.get('meet_operational') or {}
     check(meet.get('worker', {}).get('hook_registered') is None, label + ': meet hook must be null')

@@ -26,12 +26,15 @@ root="$HOME/$root_rel"
 [[ -f "$root/wp-load.php" ]] || { echo 'FAIL expected WordPress root is unavailable' >&2; exit 1; }
 command -v wp >/dev/null || { echo 'FAIL WP-CLI is required' >&2; exit 1; }
 
+# WP-Cron is a core init hook and its shutdown callback can upgrade a versionless legacy cron
+# option. Remove that process-local hook before WordPress loads without changing DISABLE_WP_CRON.
+cron_guard="--exec=WP_CLI::add_wp_hook('muplugins_loaded', static function () { remove_action('init', 'wp_cron'); remove_action('shutdown', '_wp_cron'); });"
 maintenance="inactive"
-if wp --path="$root" --skip-plugins --skip-themes maintenance-mode is-active >/dev/null 2>&1; then
+if wp --path="$root" --skip-plugins --skip-themes "$cron_guard" maintenance-mode is-active >/dev/null 2>&1; then
   maintenance="active"
 fi
 printf 'MAINTENANCE_MODE=%s\n' "$maintenance"
-state="$(wp --path="$root" --skip-plugins --skip-themes eval "eval(base64_decode('$code'));")"
+state="$(wp --path="$root" --skip-plugins --skip-themes "$cron_guard" eval "eval(base64_decode('$code'));")"
 printf 'RELEASE_DIAGNOSTIC=%s\n' "$state"
 
 # BEGIN_RUNTIME_PROBE

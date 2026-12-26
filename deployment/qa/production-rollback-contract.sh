@@ -175,6 +175,120 @@ tar -C "$extract_test_dir/stage/wp-content" -xzf "$extract_test_dir/backup/appli
   || fail 'rollback extraction regression: archive must not extract outside wp-content'
 rm -rf "$extract_test_dir"; trap - EXIT
 
+
+# Lock-before-validation and pre-swap revalidation regression. A fake ssh runs the
+# actual remote script locally against a disposable production-shaped tree and a
+# fake wp that injects a concurrent DB/build change between the first validation
+# and the file swap.
+lock_line="$(grep -nF 'if ! mkdir -m 700 "$lock"' "$rollback" | head -1 | cut -d: -f1)"
+first_live_build_line="$(grep -nF 'check_live_failed_deployment || exit 1' "$rollback" | head -1 | cut -d: -f1)"
+first_live_db_line="$(grep -nF 'check_live_database_unchanged || exit 1' "$rollback" | head -1 | cut -d: -f1)"
+[[ -n "$lock_line" && -n "$first_live_build_line" && -n "$first_live_db_line" && "$lock_line" -lt "$first_live_build_line" && "$lock_line" -lt "$first_live_db_line" ]] || fail 'rollback must acquire the host lock before reading live build/database markers'
+staged_line="$(grep -nF 'staged_build=' "$rollback" | head -1 | cut -d: -f1)"
+recheck_build_line="$(grep -nF 'check_live_failed_deployment || exit 1' "$rollback" | tail -1 | cut -d: -f1)"
+recheck_db_line="$(grep -nF 'check_live_database_unchanged || exit 1' "$rollback" | tail -1 | cut -d: -f1)"
+maintenance_line="$(grep -nF 'maintenance-mode activate' "$rollback" | head -1 | cut -d: -f1)"
+[[ -n "$staged_line" && -n "$recheck_build_line" && -n "$recheck_db_line" && -n "$maintenance_line" && "$staged_line" -lt "$recheck_build_line" && "$staged_line" -lt "$recheck_db_line" && "$recheck_build_line" -lt "$maintenance_line" && "$recheck_db_line" -lt "$maintenance_line" ]] || fail 'rollback must revalidate live build and database markers after staging and before maintenance/swap'
+
+race_dir="$(mktemp -d)"
+trap 'rm -rf "$race_dir"' EXIT
+race_sha='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+race_build="main-${race_sha:0:12}"
+race_previous='main-bbbbbbbbbbbb'
+race_home="$race_dir/home"
+race_root="$race_home/domains/delnavazan.com/public_html"
+race_plugin="$race_root/wp-content/plugins/delnavazan-platform"
+race_theme="$race_root/wp-content/themes/delnavazan-theme"
+race_backup_root="$race_home/backups"
+race_backup="$race_backup_root/20261226T000000Z-1-$race_sha"
+race_prev="$race_dir/prev"
+mkdir -p "$race_dir/bin" "$race_plugin" "$race_theme" "$race_backup" \
+  "$race_prev/wp-content/plugins/delnavazan-platform" "$race_prev/wp-content/themes/delnavazan-theme"
+printf '%s\n' '<?php // WordPress bootstrap' > "$race_root/wp-load.php"
+printf '%s\n' "<?php define( 'DZN_PLATFORM_BUILD_ID', '$race_build' );" > "$race_plugin/delnavazan-platform.php"
+printf '%s\n' '/* Theme */' > "$race_theme/style.css"
+printf '%s\n' "<?php define( 'DZN_PLATFORM_BUILD_ID', '$race_previous' );" > "$race_prev/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
+printf '%s\n' '/* Theme */' > "$race_prev/wp-content/themes/delnavazan-theme/style.css"
+tar -C "$race_prev/wp-content" -czf "$race_backup/application-files.tar.gz" plugins/delnavazan-platform themes/delnavazan-theme
+printf '%s\n' '{"schema":"66","migrations":["001_initial_core_schema"],"build":"main-bbbbbbbbbbbb"}' > "$race_backup/before.json"
+printf '%s\n' "{\"sha\":\"$race_sha\",\"build\":\"$race_build\",\"status\":\"deployed\",\"db_compatibility\":\"unchanged\"}" > "$race_backup/deployment.json"
+cat > "$race_dir/bin/ssh" <<'FAKESSH'
+#!/usr/bin/env bash
+shift 2
+exec "$@"
+FAKESSH
+cat > "$race_dir/bin/realpath" <<'FAKEREAL'
+#!/usr/bin/env bash
+p="${@: -1}"
+printf '%s/%s\n' "$(cd "$(dirname "$p")" 2>/dev/null && pwd -P)" "$(basename "$p")"
+FAKEREAL
+cat > "$race_dir/bin/wp" <<'FAKEWP'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$DZN_TEST_WP_LOG"
+args="$*"
+if [[ "$args" == *" eval "* ]]; then
+  count=0
+  [[ -f "$DZN_TEST_WP_COUNT" ]] && count="$(cat "$DZN_TEST_WP_COUNT")"
+  count=$((count + 1))
+  printf '%s' "$count" > "$DZN_TEST_WP_COUNT"
+  if [[ "${DZN_TEST_WP_MODE:-match}" == 'race_db' && "$count" -eq 2 ]]; then
+    printf '%s\n' '{"schema":"67","migrations":["001_initial_core_schema","067_concurrent"]}'
+  elif [[ "${DZN_TEST_WP_MODE:-match}" == 'race_build' && "$count" -eq 1 && -n "${DZN_TEST_PLUGIN_FILE:-}" ]]; then
+    printf '%s\n' "<?php define( 'DZN_PLATFORM_BUILD_ID', 'main-cccccccccccc' );" > "$DZN_TEST_PLUGIN_FILE"
+    printf '%s\n' '{"schema":"66","migrations":["001_initial_core_schema"]}'
+  else
+    printf '%s\n' '{"schema":"66","migrations":["001_initial_core_schema"]}'
+  fi
+  exit 0
+fi
+if [[ "$args" == *'maintenance-mode is-active'* ]]; then exit 1; fi
+exit 0
+FAKEWP
+chmod 755 "$race_dir/bin/ssh" "$race_dir/bin/realpath" "$race_dir/bin/wp"
+race_log="$race_dir/wp.log"
+race_count="$race_dir/wp.count"
+
+# 1. A held lock refuses before any live DB marker read.
+mkdir -m 700 "$race_backup_root/.deployment.lock"
+printf '%s\n' 'other-deployment' > "$race_backup_root/.deployment.lock/owner"
+if env HOME="$race_home" PATH="$race_dir/bin:$PATH" PRODUCTION_SSH_USER='dzn-test' \
+  DZN_TEST_WP_LOG="$race_log" DZN_TEST_WP_COUNT="$race_count" DZN_TEST_WP_MODE='match' \
+  bash "$rollback" "$race_sha" "$race_backup" > "$race_dir/lock.out" 2>&1; then
+  fail 'rollback must refuse when the host lock is held'
+fi
+grep -Fq 'another deployment/rollback holds the host lock' "$race_dir/lock.out" || fail 'held-lock refusal message missing'
+[[ ! -e "$race_log" ]] || fail 'held-lock refusal must happen before any live build/database marker read'
+[[ -f "$race_backup_root/.deployment.lock/owner" ]] || fail 'held lock must be preserved'
+rm -f "$race_backup_root/.deployment.lock/owner"; rmdir "$race_backup_root/.deployment.lock"
+
+# 2. A DB migration committed after the first check is caught by the pre-swap revalidation.
+if env HOME="$race_home" PATH="$race_dir/bin:$PATH" PRODUCTION_SSH_USER='dzn-test' \
+  DZN_TEST_WP_LOG="$race_log" DZN_TEST_WP_COUNT="$race_count" DZN_TEST_WP_MODE='race_db' \
+  bash "$rollback" "$race_sha" "$race_backup" > "$race_dir/race_db.out" 2>&1; then
+  fail 'rollback must refuse when the database changes between validation and swap'
+fi
+grep -Fq 'database schema/migrations changed since pre-deploy snapshot' "$race_dir/race_db.out" || fail 'pre-swap database revalidation failure message missing'
+[[ "$(grep -c ' eval ' "$race_log")" == 2 ]] || fail 'rollback must run the live database check twice (before staging and before swap)'
+if grep -Fq 'maintenance-mode activate' "$race_log"; then fail 'pre-swap revalidation failure must not activate maintenance mode'; fi
+[[ ! -e "$race_backup_root/.deployment.lock" ]] || fail 'race failure must release the host lock'
+[[ "$(sed -n "s/.*DZN_PLATFORM_BUILD_ID', '\([^']*\)'.*/\1/p" "$race_plugin/delnavazan-platform.php")" == "$race_build" ]] || fail 'race failure must leave the live failed-deployment files untouched'
+[[ ! -e "$race_backup_root/deployment-history.jsonl" ]] || fail 'race failure must not append a rollback history record'
+[[ ! -e "$race_dir"/home/.dzn-auto-rollback-* ]] || fail 'race failure must remove the staging directory'
+
+# 3. A live build changed while staging ran is caught by the pre-swap build revalidation.
+rm -f "$race_log" "$race_count"
+if env HOME="$race_home" PATH="$race_dir/bin:$PATH" PRODUCTION_SSH_USER='dzn-test' \
+  DZN_TEST_WP_LOG="$race_log" DZN_TEST_WP_COUNT="$race_count" DZN_TEST_WP_MODE='race_build' \
+  DZN_TEST_PLUGIN_FILE="$race_plugin/delnavazan-platform.php" \
+  bash "$rollback" "$race_sha" "$race_backup" > "$race_dir/race_build.out" 2>&1; then
+  fail 'rollback must refuse when the live build changes while staging runs'
+fi
+grep -Fq 'is not the failed deployment' "$race_dir/race_build.out" || fail 'pre-swap build revalidation failure message missing'
+if grep -Fq 'maintenance-mode activate' "$race_log"; then fail 'pre-swap build revalidation failure must not activate maintenance mode'; fi
+[[ ! -e "$race_backup_root/.deployment.lock" ]] || fail 'build-race failure must release the host lock'
+[[ ! -e "$race_backup_root/deployment-history.jsonl" ]] || fail 'build-race failure must not append a rollback history record'
+rm -rf "$race_dir"; trap - EXIT
+
 # Workflow wires the guarded rollback only after a confirmed smoke failure and
 # preserves readable deployment/rollback records; failure creates a notification.
 need "$workflow" 'environment: production'

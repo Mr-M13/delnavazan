@@ -32,25 +32,9 @@ root_real="$(realpath -m "$root")"; backup_real="$(realpath -m "$backup")"
 [[ -d "$backup" && -s "$backup/application-files.tar.gz" && -s "$backup/before.json" && -s "$backup/deployment.json" ]] || { echo 'FAIL deployment backup is incomplete; refusing automatic rollback' >&2; exit 1; }
 command -v wp >/dev/null && command -v tar >/dev/null && command -v realpath >/dev/null || { echo 'FAIL WP-CLI, tar, and realpath are required' >&2; exit 1; }
 
-previous_build="$(php -r '$j=json_decode(file_get_contents($argv[1]),true); echo (string)($j["build"]??"");' "$backup/before.json")"
-[[ "$previous_build" =~ ^main-[0-9a-f]{12}$ ]] || { echo 'FAIL previous build identity is unavailable in before.json' >&2; exit 1; }
-if ! php -r '$j=json_decode(file_get_contents($argv[1]),true); exit((($j["status"]??"")==="deployed" && ($j["sha"]??"")===$argv[2] && ($j["db_compatibility"]??"")==="unchanged")?0:1);' "$backup/deployment.json" "$sha"; then
-  echo 'FAIL deployment record does not prove an unchanged-database committed deployment; refusing automatic app rollback' >&2
-  exit 1
-fi
-live_plugin="$(cat "$plugin/delnavazan-platform.php")"
-live_build="$(sed -n "s/.*DZN_PLATFORM_BUILD_ID', '\([^']*\)'.*/\1/p" <<<"$live_plugin")"
-deployed_build="main-${sha:0:12}"
-[[ "$live_build" == "$deployed_build" ]] || { echo "FAIL live build ($live_build) is not the failed deployment ($deployed_build); refusing rollback" >&2; exit 1; }
-
-# Re-prove database compatibility at rollback time: schema and the complete
-# completed-migrations list must equal the pre-deploy snapshot.
-live_db="$(wp --path="$root" --skip-plugins --skip-themes eval 'echo json_encode(["schema" => (string) get_option("dzn_platform_schema_version", "not-installed"), "migrations" => array_values((array) get_option("dzn_platform_completed_migrations", []))]);')"
-if ! php -r '$b=json_decode(file_get_contents($argv[1]),true); $l=json_decode($argv[2],true); $same=(($b["schema"]??"")===($l["schema"]??"")) && (($b["migrations"]??[])===($l["migrations"]??[])); exit($same?0:1);' "$backup/before.json" "$live_db"; then
-  echo 'FAIL database schema/migrations changed since pre-deploy snapshot; automatic app rollback refused (operator restore required)' >&2
-  exit 1
-fi
-
+# Acquire the host lock before reading any live build/database marker, and keep it
+# until cleanup, so a concurrent deployment cannot change the deployment while the
+# rollback is validating or staging files.
 lock="$backup_root/.deployment.lock"
 lock_owner_token="$$-${RANDOM}-$(date +%s)"
 if ! mkdir -m 700 "$lock" 2>/dev/null; then
@@ -91,6 +75,29 @@ cleanup(){
 }
 trap cleanup EXIT
 
+previous_build="$(php -r '$j=json_decode(file_get_contents($argv[1]),true); echo (string)($j["build"]??"");' "$backup/before.json")"
+[[ "$previous_build" =~ ^main-[0-9a-f]{12}$ ]] || { echo 'FAIL previous build identity is unavailable in before.json' >&2; exit 1; }
+if ! php -r '$j=json_decode(file_get_contents($argv[1]),true); exit((($j["status"]??"")==="deployed" && ($j["sha"]??"")===$argv[2] && ($j["db_compatibility"]??"")==="unchanged")?0:1);' "$backup/deployment.json" "$sha"; then
+  echo 'FAIL deployment record does not prove an unchanged-database committed deployment; refusing automatic app rollback' >&2
+  exit 1
+fi
+deployed_build="main-${sha:0:12}"
+check_live_failed_deployment(){
+  local live_plugin live_build
+  live_plugin="$(cat "$plugin/delnavazan-platform.php")"
+  live_build="$(sed -n "s/.*DZN_PLATFORM_BUILD_ID', '\([^']*\)'.*/\1/p" <<<"$live_plugin")"
+  [[ "$live_build" == "$deployed_build" ]] || { echo "FAIL live build ($live_build) is not the failed deployment ($deployed_build); refusing rollback" >&2; return 1; }
+}
+check_live_database_unchanged(){
+  local live_db
+  live_db="$(wp --path="$root" --skip-plugins --skip-themes eval 'echo json_encode(["schema" => (string) get_option("dzn_platform_schema_version", "not-installed"), "migrations" => array_values((array) get_option("dzn_platform_completed_migrations", []))]);')"
+  php -r '$b=json_decode(file_get_contents($argv[1]),true); $l=json_decode($argv[2],true); $same=(($b["schema"]??"")===($l["schema"]??"")) && (($b["migrations"]??[])===($l["migrations"]??[])); exit($same?0:1);' "$backup/before.json" "$live_db" || { echo 'FAIL database schema/migrations changed since pre-deploy snapshot; automatic app rollback refused (operator restore required)' >&2; return 1; }
+}
+check_live_failed_deployment || exit 1
+# Re-prove database compatibility at rollback time: schema and the complete
+# completed-migrations list must equal the pre-deploy snapshot.
+check_live_database_unchanged || exit 1
+
 install -d -m 700 "$stage"
 install -d -m 700 "$stage/wp-content"
 # The preflight backup archive stores paths relative to wp-content
@@ -107,6 +114,12 @@ if ! find "$staged_plugin" "$staged_theme" -type f -name '*.php' -print0 | xargs
   echo 'FAIL previous backup application contains PHP syntax errors; refusing rollback' >&2
   exit 1
 fi
+# Revalidate the live build and database markers after staging, immediately before
+# any live mutation. The lock excludes compliant deployments, but this second check
+# also catches an out-of-band or non-locking change made while staging ran.
+check_live_failed_deployment || exit 1
+check_live_database_unchanged || exit 1
+
 if wp --path="$root" --skip-plugins --skip-themes maintenance-mode is-active >/dev/null 2>&1; then
   :
 else

@@ -1056,6 +1056,7 @@ dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FRO
 $finL = $newFinancialOffer('bounded-backlog');
 $offerL = $finL['offer'];
 $obligationLId = (int) $finL['obligation']['obligation_id'];
+dzn_r1_fix_settle($offerL, 1, 'fin002-bounded-settle');
 $dummyNow = gmdate('Y-m-d H:i:s');
 for ($dummyIndex = 0; $dummyIndex < 510; $dummyIndex++) {
     $wpdb->insert($p . 'commercial_payment_evidence', array(

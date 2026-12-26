@@ -74,11 +74,11 @@ $fail( ! str_contains( $guard, 'portal_support_view_active' ) && ! str_contains(
 $requestGuard = $read( 'src/Portals/SupportViewRequestGuard.php' );
 $fail( str_contains( $requestGuard, 'class SupportViewRequestGuard' ), 'The read-only boundary must be its own request guard' );
 $fail( str_contains( $requestGuard, "add_action('init', array(__CLASS__, 'enforce'), 0)" ), 'The guard must run before routing' );
-$fail( str_contains( $requestGuard, "!in_array(\$method, array('GET', 'HEAD', 'OPTIONS'), true)" ) && str_contains( $requestGuard, 'SupportViewSessionService::recordBlocked(' ), 'Every state-changing request must be refused and audited' );
+$fail( str_contains( $requestGuard, "\$safeMethods = array('GET', 'HEAD', 'OPTIONS')" ) && str_contains( $requestGuard, '!in_array($actualMethod, $safeMethods, true)' ) && str_contains( $requestGuard, '!in_array($method, $safeMethods, true)' ) && str_contains( $requestGuard, 'SupportViewSessionService::recordBlocked(' ), 'Every state-changing request must be refused and audited; actual and effective methods both gate it' );
 $fail( str_contains( $requestGuard, "str_starts_with(\$path, '/wp-admin')" ) && str_contains( $requestGuard, 'SupportViewSessionService::recover()' ), 'The guard must keep the operator out of wp-admin and restore them when the view is gone' );
 $fail( str_contains( $requestGuard, 'SupportViewSessionService::hasTargetSessionMarker()' ) && str_contains( $requestGuard, 'self::toLogin()' ), 'The guard must contain a stale target session without a switch cookie and require reauthentication' );
 $fail( str_contains( $requestGuard, 'SupportViewController::START' ) && str_contains( $requestGuard, 'SupportViewController::END' ), 'The view\'s own start and end commands must always reach their handlers, so a replayed start cannot dead-end' );
-$fail( str_contains( $requestGuard, "\$_POST['action']" ) && ! str_contains( $requestGuard, "\$_REQUEST['action']" ) && str_contains( $requestGuard, "\$method === 'POST' && self::isAdminPostPath(\$path)" ), 'Support View command exemption must be scoped to POST admin-post.php handler requests only' );
+$fail( str_contains( $requestGuard, "\$_POST['action']" ) && ! str_contains( $requestGuard, "\$_REQUEST['action']" ) && str_contains( $requestGuard, "\$actualMethod === 'POST' && self::isAdminPostPath(\$path)" ), 'Support View command exemption must be scoped to POST admin-post.php handler requests only' );
 $fail( str_contains( $requestGuard, 'SupportViewController::exitForm(' ), 'A refusal page must offer a way back to the portal and an Exit command' );
 $fail( str_contains( $requestGuard, 'SupportViewController::MODE' ) && str_contains( $requestGuard, 'SupportViewSessionService::recordWrite(' ), 'Full access must be an explicit, audited mode and its own command must reach its handler' );
 $fail( str_contains( $requestGuard, 'isAdminPostPath(' ), 'Full access must keep the portal\'s admin-post forms reachable' );
@@ -175,13 +175,14 @@ $fail( str_contains( $teacherDoc, '## Support View' ), 'The Teacher workspace mu
 $fail( str_contains( $principalDoc, 'Support View' ) && str_contains( $principalDoc, 'SupportViewRequestGuard' ), 'The principal contract must scope the Support View to a refused-write sign-in' );
 $fail( str_contains( $registryDoc, 'bounded, owner-only, read-only sign-in' ), 'The authorization registry must distinguish the Support View from impersonation' );
 
-echo "Support view contract passed\n";
-
 $fail( str_contains( $session, 'presentedSessionTokens' ) && str_contains( $session, 'wp_parse_auth_cookie' ), 'Support View binding must consider authenticated auth/logged-in cookie credentials as well as wp_get_session_token' );
 $fail( str_contains( $session, 'pruneExpiredDurableMarkers' ) && str_contains( $session, 'WHERE option_name LIKE %s LIMIT 25' ), 'Abandoned durable target markers must have bounded expiry cleanup' );
 $fail( str_contains( $session, 'isCurrentUserBoundTarget' ) && str_contains( $session, 'clearCurrentAuthentication' ) && str_contains( $requestGuard, 'isCurrentUserBoundTarget()' ), 'A bound target session must be contained even when exact revocation cannot be proven' );
 $fail( str_contains( $session, 'A noncurrent durable-only marker is intentionally preserved' ), 'Unproven revocation must preserve the durable deny barrier' );
 $fail( str_contains( $requestGuard, 'effectiveMethod' ) && str_contains( $requestGuard, "|| self::isAdminPostPath(\$path)" ), 'The audit gate must cover effective REST method overrides and admin-post GET state changes' );
-$fail( str_contains( $session, "if (\$mode === self::MODE_FULL && !\$audited)" ) && str_contains( $session, "if (\$mode === self::MODE_READ_ONLY)" ), 'Elevation must require durable audit while safe demotion remains possible' );
+$fail( str_contains( $requestGuard, '$actualMethod = self::actualMethod()' ) && str_contains( $requestGuard, '$actualMethod === \'POST\'' ) && str_contains( $requestGuard, '!in_array($actualMethod' ), 'Method overrides must not downgrade a real POST to a safe method or fake a POST command request' );
+$fail( str_contains( $session, "if (\$mode === self::MODE_FULL && !\$audited)" ) && str_contains( $session, "if (\$mode === self::MODE_READ_ONLY)" ) && str_contains( $session, 'support_view.mode_persist_failed' ), 'Elevation must require durable audit, safe demotion must remain possible and failed persistence must be disclosed in the trail' );
 $fail( str_contains( $session, 'bin2hex(random_bytes(16))' ) && str_contains( $session, "'seq' => self::occurrenceId()" ) && str_contains( $session, "'mode_seq' => \$sequence" ), 'Mandatory audit occurrences must use strong unique identities' );
-$fail( str_contains( $controller, 'support_view_mode_failed' ) && str_contains( $controller, "array('response' => 503)" ), 'Mode update failures must be visible to the operator' );
+$fail( str_contains( $controller, 'support_view_mode_failed' ) && str_contains( $controller, "array('response' => 503)" ) && str_contains( $controller, "match (\$failure)" ) && str_contains( $controller, 'could not be persisted' ), 'Mode update failures must be visible to the operator with an accurate audit-versus-storage message' );
+
+echo "Support view contract passed\n";

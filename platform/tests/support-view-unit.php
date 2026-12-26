@@ -101,7 +101,7 @@ namespace {
     function status_header($code) { $GLOBALS['dzn_status_header'] = (int) $code; }
     function nocache_headers() {}
     function wp_safe_redirect($url) { $GLOBALS['dzn_redirect'] = (string) $url; throw new RuntimeException('wp_safe_redirect'); }
-    function wp_die($message = '', $title = '', $args = array()) { $GLOBALS['dzn_wp_die_args'] = is_array($args) ? $args : array(); throw new RuntimeException('wp_die'); }
+    function wp_die($message = '', $title = '', $args = array()) { $GLOBALS['dzn_wp_die_args'] = array_merge(is_array($args) ? $args : array(), array('message' => (string) $message)); throw new RuntimeException('wp_die'); }
 
     /** Minimal server-side WP session store used to prove token creation/verification/revocation. */
     final class WP_Session_Tokens {
@@ -915,11 +915,72 @@ namespace Delnavazan\Platform\Portals {
     SupportViewSessionService::setMode(SupportViewSessionService::MODE_FULL);
     $targetToken = (string) $GLOBALS['dzn_current_token'];
     $GLOBALS['dzn_fail_switch_store'] = true;
-    $failedDowngrade = SupportViewSessionService::setMode(SupportViewSessionService::MODE_READ_ONLY);
-    $assert($failedDowngrade === null, 'A downgrade whose transient cannot be saved must fail closed.');
+    $downgradeFailure = null;
+    $failedDowngrade = SupportViewSessionService::setMode(SupportViewSessionService::MODE_READ_ONLY, null, $downgradeFailure);
+    $assert($failedDowngrade === null && $downgradeFailure === 'storage_failed', 'A downgrade whose transient cannot be saved must fail closed.');
     $assert(SupportViewSessionService::context() === null, 'A downgrade storage failure must close the view instead of leaving full access live.');
     $assert(!isset($GLOBALS['dzn_session_tokens'][42][$targetToken]), 'A downgrade storage failure must destroy the target session token.');
     $GLOBALS['dzn_fail_switch_store'] = false;
+
+    /* Elevation audit success followed by persistence failure is disclosed, not reported as live full access. */
+    $reset();
+    SupportViewSessionService::start('student', 42);
+    $GLOBALS['dzn_fail_switch_store'] = true;
+    $elevationFailure = null;
+    $failedElevation = SupportViewSessionService::setMode(SupportViewSessionService::MODE_FULL, null, $elevationFailure);
+    $assert($failedElevation === null && $elevationFailure === 'storage_failed', 'Elevation storage failure must report storage_failed.');
+    $assert(SupportViewSessionService::mode(SupportViewSessionService::context()) === SupportViewSessionService::MODE_READ_ONLY, 'Failed elevation storage must keep read-only mode.');
+    $persistFailureRows = array_values(array_filter($GLOBALS['wpdb']->inserts, static fn(array $row): bool => $row['data']['event_type'] === 'support_view.mode_persist_failed'));
+    $assert(count($persistFailureRows) === 1, 'Failed elevation storage must append a mode_persist_failed audit event.');
+    $GLOBALS['dzn_fail_switch_store'] = false;
+
+    /* Real POST with a GET method override is still state-changing (no downgrade bypass). */
+    $reset();
+    SupportViewSessionService::start('student', 42);
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_SERVER['REQUEST_URI'] = '/wp-json/delnavazan-platform/v1/portal/absence/confirm';
+    $_REQUEST['_method'] = 'GET';
+    $_POST['_method'] = 'GET';
+    $denied = false;
+    try { SupportViewRequestGuard::enforce(); } catch (\RuntimeException $error) { $denied = $error->getMessage() === 'wp_die'; }
+    $assert($denied && ($GLOBALS['dzn_status_header'] ?? 0) === 403, 'Read-only POST with body _method=GET must be refused as state-changing.');
+    $assert(!empty(array_filter($GLOBALS['wpdb']->inserts, static fn(array $row): bool => $row['data']['event_type'] === 'support_view.blocked')), 'Refused override downgrade must be audited as blocked.');
+    $reset();
+    $context = SupportViewSessionService::start('student', 42);
+    SupportViewSessionService::setMode(SupportViewSessionService::MODE_FULL);
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_SERVER['REQUEST_URI'] = '/wp-json/delnavazan-platform/v1/portal/absence/confirm';
+    $_REQUEST['_method'] = 'GET';
+    $_POST['_method'] = 'GET';
+    SupportViewRequestGuard::enforce();
+    $assert(count(array_filter($GLOBALS['wpdb']->inserts, static fn(array $row): bool => $row['data']['event_type'] === 'support_view.write')) === 1, 'Full-access POST with body _method=GET must still be audited once as a write.');
+    $reset();
+    SupportViewSessionService::start('student', 42);
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_SERVER['REQUEST_URI'] = '/wp-admin/admin-ajax.php';
+    $_SERVER['HTTP_X_HTTP_METHOD_OVERRIDE'] = 'GET';
+    $denied = false;
+    try { SupportViewRequestGuard::enforce(); } catch (\RuntimeException $error) { $denied = $error->getMessage() === 'wp_die'; }
+    $assert($denied && ($GLOBALS['dzn_status_header'] ?? 0) === 403, 'Read-only POST with GET header override on admin-ajax must be refused.');
+    unset($_SERVER['HTTP_X_HTTP_METHOD_OVERRIDE']);
+    $reset();
+    $context = SupportViewSessionService::start('student', 42);
+    SupportViewSessionService::setMode(SupportViewSessionService::MODE_FULL);
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_SERVER['REQUEST_URI'] = '/student-portal/';
+    $_SERVER['HTTP_X_HTTP_METHOD_OVERRIDE'] = 'GET';
+    SupportViewRequestGuard::enforce();
+    $assert(count(array_filter($GLOBALS['wpdb']->inserts, static fn(array $row): bool => $row['data']['event_type'] === 'support_view.write')) === 1, 'Full-access POST with GET header override on the portal must still be audited once.');
+    unset($_SERVER['HTTP_X_HTTP_METHOD_OVERRIDE']);
+    $reset();
+    SupportViewSessionService::start('student', 42);
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_SERVER['REQUEST_URI'] = '/wp-admin/admin-post.php';
+    $_REQUEST['_method'] = 'POST';
+    $_POST['action'] = \Delnavazan\Platform\Admin\Controller\SupportViewController::START;
+    $denied = false;
+    try { SupportViewRequestGuard::enforce(); } catch (\RuntimeException $error) { $denied = $error->getMessage() === 'wp_die'; }
+    $assert($denied && ($GLOBALS['dzn_status_header'] ?? 0) === 403, 'A GET request with a POST method override must not qualify for the POST-only view command exemption.');
 
     /* Failed elevation from the controller must be visible (503), not a silent redirect. */
     $reset();
@@ -931,6 +992,18 @@ namespace Delnavazan\Platform\Portals {
     catch (\RuntimeException $error) { $died = $error->getMessage() === 'wp_die'; }
     $assert($died && (int) ($GLOBALS['dzn_wp_die_args']['response'] ?? 0) === 503, 'Failed elevation must show a visible 503 failure instead of silently redirecting.');
     $GLOBALS['dzn_fail_audit_insert'] = false;
+
+    /* Failed elevation storage must report the save failure rather than blaming audit. */
+    $reset();
+    SupportViewSessionService::start('student', 42);
+    $GLOBALS['dzn_fail_switch_store'] = true;
+    $_POST['mode'] = SupportViewSessionService::MODE_FULL;
+    $died = false;
+    try { \Delnavazan\Platform\Admin\Controller\SupportViewController::handleMode(); }
+    catch (\RuntimeException $error) { $died = $error->getMessage() === 'wp_die'; }
+    $assert($died && (int) ($GLOBALS['dzn_wp_die_args']['response'] ?? 0) === 503, 'Failed elevation storage must show a visible 503 failure.');
+    $assert(str_contains((string) ($GLOBALS['dzn_wp_die_args']['message'] ?? ''), 'could not be persisted'), 'Failed elevation storage message must name the persistence failure.');
+    $GLOBALS['dzn_fail_switch_store'] = false;
 
     /* When exact revocation cannot be proven, the durable deny barrier is preserved and the
      * still-valid target session cannot proceed as an ordinary login. */

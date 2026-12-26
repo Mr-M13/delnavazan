@@ -415,27 +415,34 @@ final class SupportViewSessionService {
      * @param array<string,mixed>|null $context
      * @return array<string,mixed>|null
      */
-    public static function setMode(string $mode, ?array $context = null): ?array {
+    public static function setMode(string $mode, ?array $context = null, ?string &$failure = null): ?array {
+        $failure = null;
         $live = self::liveContext();
-        if (!is_array($live)) return null;
-        if (is_array($context) && !empty($context['token']) && !hash_equals((string) ($live['token'] ?? ''), (string) $context['token'])) return null;
+        if (!is_array($live)) { $failure = 'context_unavailable'; return null; }
+        if (is_array($context) && !empty($context['token']) && !hash_equals((string) ($live['token'] ?? ''), (string) $context['token'])) { $failure = 'context_unavailable'; return null; }
         $mode = $mode === self::MODE_FULL ? self::MODE_FULL : self::MODE_READ_ONLY;
         $token = (string) ($live['token'] ?? '');
-        if ($token === '') return null;
+        if ($token === '') { $failure = 'context_unavailable'; return null; }
         $sequence = self::occurrenceId();
         $event = $mode === self::MODE_FULL ? 'support_view.full_access' : 'support_view.read_only';
         $detail = array('mode_seq' => $sequence, 'requested_mode' => $mode);
         $audited = self::audit($event, $live, $detail);
         if ($mode === self::MODE_FULL && !$audited) {
             // Elevation requires durable audit before the broader mode can be persisted.
+            $failure = 'audit_failed';
             return null;
         }
         $live['mode'] = $mode;
         $stored = set_transient(self::key($token), $live, max(1, (int) ($live['expires_at'] ?? 0) - time()) + self::COOKIE_GRACE);
         if ($stored === false) {
+            $failure = 'storage_failed';
             if ($mode === self::MODE_READ_ONLY) {
                 // A downgrade that cannot be persisted must not leave the live view elevated.
                 self::end($live);
+            } else {
+                // The pre-write audit row records the attempted elevation; mark that the
+                // mode was not persisted so the trail does not imply full access became live.
+                self::audit('support_view.mode_persist_failed', $live, $detail);
             }
             return null;
         }

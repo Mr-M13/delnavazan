@@ -139,7 +139,8 @@ final class SupportViewController {
         $actor = (int) ($context['actor_id'] ?? 0);
         if ($actor < 1 || !user_can($actor, SupportViewSessionService::CAPABILITY)) wp_die('Forbidden', '', array('response' => 403));
         $mode = sanitize_key(wp_unslash((string) ($_POST['mode'] ?? '')));
-        $updated = SupportViewSessionService::setMode($mode, $context);
+        $failure = null;
+        $updated = SupportViewSessionService::setMode($mode, $context, $failure);
         if (!is_array($updated)) {
             if ($mode === SupportViewSessionService::MODE_READ_ONLY) {
                 // Demotion failure closes the view safely; send the operator to the admin
@@ -148,7 +149,12 @@ final class SupportViewController {
                 wp_safe_redirect($back);
                 exit;
             }
-            wp_die('The read-only boundary could not be lifted because the required audit event could not be recorded. The view remains read-only.', '', array('response' => 503));
+            $message = match ($failure) {
+                'storage_failed' => 'The read-only boundary could not be lifted because the saved mode could not be persisted. The view remains read-only.',
+                'audit_failed' => 'The read-only boundary could not be lifted because the required audit event could not be recorded. The view remains read-only.',
+                default => 'The read-only boundary could not be lifted because the live Support view could not be verified. The view remains read-only.',
+            };
+            wp_die($message, '', array('response' => 503));
         }
         $context = $updated;
         wp_safe_redirect(home_url('/' . (string) ($context['kind'] ?? 'student') . '-portal/'));

@@ -276,7 +276,7 @@ previous_release_reads_intro_obligation_mappings(){
 }
 intro_obligation_mapping_count(){
   local count
-  count="$(wp --path="$root" --skip-plugins --skip-themes eval "global \$wpdb; echo (int) \$wpdb->get_var(\"SELECT COUNT(*) FROM {\$wpdb->prefix}dzn_payment_provider_objects WHERE canonical_kind='intro_obligation'\");")" || return 1
+  count="$(wp --path="$root" --skip-plugins --skip-themes eval "global \$wpdb; \$wpdb->suppress_errors(true); \$wpdb->last_error=''; \$v=\$wpdb->get_var(\"SELECT COUNT(*) FROM {\$wpdb->prefix}dzn_payment_provider_objects WHERE canonical_kind='intro_obligation'\"); if(\$wpdb->last_error!==''||\$v===null||!preg_match('/^[0-9]+\$/D',(string)\$v)){echo 'read_failed';}else{echo (string)(int)\$v;}")" || return 1
   [[ "$count" =~ ^[0-9]+$ ]] || return 1
   printf '%s' "$count"
 }
@@ -313,8 +313,25 @@ on_exit(){
       else
         echo "Application files restored after failed deployment; maintenance mode remains on; file backup: $backup" >&2
       fi
+    else
+      local forward_failed=0
+      if [[ ! -d "$plugin" && -d "$staged_plugin" ]]; then
+        rm -rf "$plugin" && mv "$staged_plugin" "$plugin" || forward_failed=1
+      fi
+      if [[ ! -d "$theme" && -d "$staged_theme" ]]; then
+        rm -rf "$theme" && mv "$staged_theme" "$theme" || forward_failed=1
+      fi
+      if [[ "$forward_failed" == 1 ]]; then
+        echo "FAIL automatic application rollback refused and staged new-release files could not be completed in place; staged files/backup preserved: $backup" >&2
+      else
+        if [[ -d "$plugin" && -d "$theme" ]]; then
+          chmod 755 "$root/wp-content" "$root/wp-content/plugins" "$root/wp-content/themes" "$plugin" "$theme" 2>/dev/null || true
+        fi
+        echo "FAIL automatic application rollback refused; staged new-release files completed in place for forward-fix (maintenance mode remains on; file backup: $backup; previous directories preserved beside live paths if any)" >&2
+      fi
     fi
   fi
+  rm -f "$upload" 2>/dev/null || true
   rm -rf "$staged" || echo 'WARN could not remove staged package directory' >&2
   release_deployment_lock
   exit "$result"

@@ -83,12 +83,18 @@ for f in "$deploy" "$rollback"; do
   need "$f" 'intro_obligation_mapping_count(){'
   need "$f" "dzn_payment_provider_objects WHERE canonical_kind='intro_obligation'"
   need "$f" 'forward-fix required'
+  need "$f" 'suppress_errors(true)'
+  need "$f" 'last_error'
+  need "$f" 'read_failed'
 done
 need "$rollback" 'previous_release_reads_intro_obligation_mappings "$staged_plugin"'
 need "$deploy" 'previous_release_reads_intro_obligation_mappings "$plugin_previous"'
 rollback_intro_line="$(grep -nF 'previous_release_reads_intro_obligation_mappings "$staged_plugin"' "$rollback" | head -1 | cut -d: -f1)"
 rollback_maint_line="$(grep -nF 'maintenance-mode activate' "$rollback" | head -1 | cut -d: -f1)"
-[[ -n "$rollback_intro_line" && -n "$rollback_maint_line" && "$rollback_intro_line" -lt "$rollback_maint_line" ]] || fail 'auto-rollback must check intro_obligation mapping compatibility before maintenance/swap'
+rollback_mutation_line="$(grep -nF 'mutation=1' "$rollback" | head -1 | cut -d: -f1)"
+[[ -n "$rollback_intro_line" && -n "$rollback_maint_line" && -n "$rollback_mutation_line" && "$rollback_maint_line" -lt "$rollback_intro_line" && "$rollback_intro_line" -lt "$rollback_mutation_line" ]] || fail 'auto-rollback must activate maintenance before the intro_obligation mapping compatibility guard and only then allow mutation'
+need "$deploy" 'staged new-release files completed in place'
+need "$deploy" 'forward_failed'
 deploy_intro_line="$(grep -nF 'previous_release_reads_intro_obligation_mappings "$plugin_previous"' "$deploy" | head -1 | cut -d: -f1)"
 deploy_restore_call_line="$(grep -nF 'if ! restore_files; then' "$deploy" | head -1 | cut -d: -f1)"
 [[ -n "$deploy_intro_line" && -n "$deploy_restore_call_line" && "$deploy_intro_line" -lt "$deploy_restore_call_line" ]] || fail 'deploy failure restore must check intro_obligation mapping compatibility before restoring previous files'
@@ -270,7 +276,18 @@ if [[ "$args" == *" eval "* ]]; then
   fi
   exit 0
 fi
-if [[ "$args" == *'maintenance-mode is-active'* ]]; then exit 1; fi
+if [[ "$args" == *'maintenance-mode is-active'* ]]; then
+  [[ -n "${DZN_TEST_MAINT_FILE:-}" && -f "$DZN_TEST_MAINT_FILE" ]] && exit 0
+  exit 1
+fi
+if [[ "$args" == *'maintenance-mode activate'* ]]; then
+  [[ -n "${DZN_TEST_MAINT_FILE:-}" ]] && { mkdir -p "$(dirname "$DZN_TEST_MAINT_FILE")" 2>/dev/null || true; : > "$DZN_TEST_MAINT_FILE"; }
+  exit 0
+fi
+if [[ "$args" == *'maintenance-mode deactivate'* ]]; then
+  [[ -n "${DZN_TEST_MAINT_FILE:-}" ]] && rm -f "$DZN_TEST_MAINT_FILE"
+  exit 0
+fi
 exit 0
 FAKEWP
 chmod 755 "$race_dir/bin/ssh" "$race_dir/bin/realpath" "$race_dir/bin/wp"
@@ -332,30 +349,54 @@ printf '%s\n' '/* Theme */' > "$race_prev_old/wp-content/themes/delnavazan-theme
 tar -C "$race_prev_old/wp-content" -czf "$race_backup_old/application-files.tar.gz" plugins/delnavazan-platform themes/delnavazan-theme
 cp "$race_backup/before.json" "$race_backup_old/before.json"
 cp "$race_backup/deployment.json" "$race_backup_old/deployment.json"
-rm -f "$race_log" "$race_count"
+rm -f "$race_log" "$race_count" "$race_home/stub-state/active"
 if env HOME="$race_home" PATH="$race_dir/bin:$PATH" PRODUCTION_SSH_USER='dzn-test' \
-  DZN_TEST_WP_LOG="$race_log" DZN_TEST_WP_COUNT="$race_count" DZN_TEST_WP_MODE='match' DZN_TEST_INTRO_MODE='rows' \
+  DZN_TEST_WP_LOG="$race_log" DZN_TEST_WP_COUNT="$race_count" DZN_TEST_WP_MODE='match' DZN_TEST_INTRO_MODE='rows' DZN_TEST_MAINT_FILE="$race_home/stub-state/active" \
   bash "$rollback" "$race_sha" "$race_backup_old" > "$race_dir/intro_rows.out" 2>&1; then
   fail 'rollback must refuse when previous release cannot read existing intro_obligation mappings'
 fi
 grep -Fq 'previous release cannot read 3 intro_obligation provider mapping row(s); automatic code rollback refused; forward-fix required' "$race_dir/intro_rows.out" || fail 'intro mapping rollback refusal message missing'
-if grep -Fq 'maintenance-mode activate' "$race_log"; then fail 'intro mapping refusal must not activate maintenance mode or swap files'; fi
+grep -Fq 'maintenance-mode activate' "$race_log" || fail 'intro mapping refusal must ensure maintenance mode is activated'
+[[ -f "$race_home/stub-state/active" ]] || fail 'intro mapping refusal must leave maintenance mode active'
 [[ "$(sed -n "s/.*DZN_PLATFORM_BUILD_ID', '\([^']*\)'.*/\1/p" "$race_plugin/delnavazan-platform.php")" == "$race_build" ]] || fail 'intro mapping refusal must leave live failed deployment files untouched'
 [[ ! -e "$race_backup_root/deployment-history.jsonl" ]] || fail 'intro mapping refusal must not append rollback history'
 [[ ! -e "$race_backup_root/.deployment.lock" ]] || fail 'intro mapping refusal must release the host lock'
 [[ ! -e "$race_dir"/home/.dzn-auto-rollback-* ]] || fail 'intro mapping refusal must remove the staging directory'
 
 # 5. Unknown/unreadable mapping count fails closed for a pre-support previous release.
-rm -f "$race_log" "$race_count"
+rm -f "$race_log" "$race_count" "$race_home/stub-state/active"
 if env HOME="$race_home" PATH="$race_dir/bin:$PATH" PRODUCTION_SSH_USER='dzn-test' \
-  DZN_TEST_WP_LOG="$race_log" DZN_TEST_WP_COUNT="$race_count" DZN_TEST_WP_MODE='match' DZN_TEST_INTRO_MODE='fail' \
+  DZN_TEST_WP_LOG="$race_log" DZN_TEST_WP_COUNT="$race_count" DZN_TEST_WP_MODE='match' DZN_TEST_INTRO_MODE='fail' DZN_TEST_MAINT_FILE="$race_home/stub-state/active" \
   bash "$rollback" "$race_sha" "$race_backup_old" > "$race_dir/intro_fail.out" 2>&1; then
   fail 'rollback must fail closed when intro mapping count cannot be read'
 fi
 grep -Fq 'previous release cannot read unknown intro_obligation provider mapping row(s); automatic code rollback refused; forward-fix required' "$race_dir/intro_fail.out" || fail 'intro mapping unreadable refusal message missing'
-if grep -Fq 'maintenance-mode activate' "$race_log"; then fail 'intro mapping unreadable refusal must not activate maintenance mode'; fi
+[[ -f "$race_home/stub-state/active" ]] || fail 'intro mapping unreadable refusal must leave maintenance mode active'
 [[ "$(sed -n "s/.*DZN_PLATFORM_BUILD_ID', '\([^']*\)'.*/\1/p" "$race_plugin/delnavazan-platform.php")" == "$race_build" ]] || fail 'intro mapping unreadable refusal must leave live files untouched'
 [[ ! -e "$race_backup_root/.deployment.lock" ]] || fail 'intro mapping unreadable refusal must release the host lock'
+
+# 5b. Invalid/non-numeric mapping count also fails closed and leaves maintenance active.
+rm -f "$race_log" "$race_count" "$race_home/stub-state/active"
+if env HOME="$race_home" PATH="$race_dir/bin:$PATH" PRODUCTION_SSH_USER='dzn-test' \
+  DZN_TEST_WP_LOG="$race_log" DZN_TEST_WP_COUNT="$race_count" DZN_TEST_WP_MODE='match' DZN_TEST_INTRO_MODE='invalid' DZN_TEST_MAINT_FILE="$race_home/stub-state/active" \
+  bash "$rollback" "$race_sha" "$race_backup_old" > "$race_dir/intro_invalid.out" 2>&1; then
+  fail 'rollback must fail closed when intro mapping count is non-numeric'
+fi
+grep -Fq 'previous release cannot read unknown intro_obligation provider mapping row(s); automatic code rollback refused; forward-fix required' "$race_dir/intro_invalid.out" || fail 'intro mapping invalid-count refusal message missing'
+[[ -f "$race_home/stub-state/active" ]] || fail 'intro mapping invalid-count refusal must leave maintenance mode active'
+[[ "$(sed -n "s/.*DZN_PLATFORM_BUILD_ID', '\([^']*\)'.*/\1/p" "$race_plugin/delnavazan-platform.php")" == "$race_build" ]] || fail 'intro mapping invalid-count refusal must leave live files untouched'
+
+# 5c. Old release with zero intro_obligation rows still rolls back normally.
+rm -f "$race_log" "$race_count" "$race_home/stub-state/active"
+if ! env HOME="$race_home" PATH="$race_dir/bin:$PATH" PRODUCTION_SSH_USER='dzn-test' \
+  DZN_TEST_WP_LOG="$race_log" DZN_TEST_WP_COUNT="$race_count" DZN_TEST_WP_MODE='match' DZN_TEST_INTRO_MODE='none' DZN_TEST_MAINT_FILE="$race_home/stub-state/active" \
+  bash "$rollback" "$race_sha" "$race_backup_old" > "$race_dir/intro_zero.out" 2>&1; then
+  fail "rollback with old previous release and zero intro mappings should proceed: $(cat "$race_dir/intro_zero.out")"
+fi
+[[ "$(sed -n "s/.*DZN_PLATFORM_BUILD_ID', '\([^']*\)'.*/\1/p" "$race_plugin/delnavazan-platform.php")" == "$race_previous" ]] || fail 'zero-mapping rollback did not restore the previous release build'
+[[ ! -f "$race_home/stub-state/active" ]] || fail 'successful rollback must deactivate maintenance mode'
+[[ -f "$race_backup_root/deployment-history.jsonl" ]] || fail 'successful rollback must append rollback history'
+[[ ! -e "$race_backup_root/.deployment.lock" ]] || fail 'successful rollback must release the host lock'
 
 # 6. The extracted compatibility helpers behave correctly for old/new releases and counts.
 helper_dir="$race_dir/helpers"
@@ -366,6 +407,7 @@ cat > "$helper_dir/bin/wp" <<'FAKEWP2'
 #!/usr/bin/env bash
 [[ "${WP_STUB_MODE:-ok}" == 'ok' ]] && { printf '%s' "${WP_STUB_COUNT:-0}"; exit 0; }
 [[ "${WP_STUB_MODE:-ok}" == 'invalid' ]] && { printf 'oops'; exit 0; }
+[[ "${WP_STUB_MODE:-ok}" == 'sentinel' ]] && { printf 'read_failed'; exit 0; }
 exit 1
 FAKEWP2
 chmod 755 "$helper_dir/bin/wp"
@@ -385,8 +427,118 @@ for script in "$deploy" "$rollback"; do
     WP_STUB_MODE=ok WP_STUB_COUNT=3 intro_obligation_mapping_count | grep -qx '3' || exit 25
     if WP_STUB_MODE=fail intro_obligation_mapping_count >/dev/null 2>&1; then exit 26; fi
     if WP_STUB_MODE=invalid intro_obligation_mapping_count >/dev/null 2>&1; then exit 27; fi
+    if WP_STUB_MODE=sentinel intro_obligation_mapping_count >/dev/null 2>&1; then exit 28; fi
   ) || fail "intro mapping compatibility helper behavior failed in $(basename "$script")"
 done
+
+# 7. Behavioral test of production-deploy.sh on_exit refusal/completion semantics.
+trap_dir="$race_dir/deploy-trap"
+mkdir -p "$trap_dir"
+extract_deploy_fn(){ awk -v fn="$2" '$0 ~ "^" fn "\\(\\)\\{" {f=1} f{print} f&&/^}$/ {exit}' "$1"; }
+{
+  extract_deploy_fn "$deploy" previous_release_reads_intro_obligation_mappings
+  extract_deploy_fn "$deploy" intro_obligation_mapping_count
+  extract_deploy_fn "$deploy" restore_files
+  extract_deploy_fn "$deploy" release_deployment_lock
+  extract_deploy_fn "$deploy" on_exit
+} > "$trap_dir/functions.sh"
+[[ -s "$trap_dir/functions.sh" ]] || fail 'could not extract production-deploy.sh on_exit functions'
+run_deploy_trap_case(){
+  local name="$1" supports="$2" count_mode="$3" plugin_live_state="$4" theme_live_state="$5"
+  local case_dir="$trap_dir/$name"
+  local root="$case_dir/root"
+  local plugin="$case_dir/root/wp-content/plugins/delnavazan-platform"
+  local theme="$case_dir/root/wp-content/themes/delnavazan-theme"
+  local staged="$case_dir/staged"
+  local staged_plugin="$case_dir/staged/wp-content/plugins/delnavazan-platform"
+  local staged_theme="$case_dir/staged/wp-content/themes/delnavazan-theme"
+  local plugin_previous="${plugin}.dzn-previous-test"
+  local theme_previous="${theme}.dzn-previous-test"
+  local backup="$case_dir/backup"
+  local upload="$case_dir/upload.tar.gz"
+  local lock="$case_dir/lock"
+  local lock_owner="$lock/owner"
+  local token='token-test'
+  mkdir -p "$plugin" "$theme" "$staged_plugin/src/Core/Application/PaymentExecution" "$staged_theme" "$backup" "$lock"
+  printf '%s\n' "<?php define( 'DZN_PLATFORM_BUILD_ID', 'main-newnewnewnew' );" > "$staged_plugin/delnavazan-platform.php"
+  printf '%s\n' '/* new theme */' > "$staged_theme/style.css"
+  printf '%s\n' 'old backup archive' > "$backup/application-files.tar.gz"
+  printf '%s\n' 'upload' > "$upload"
+  printf '%s\n' 'token-test' > "$lock_owner"
+  if [[ "$plugin_live_state" == 'missing' ]]; then
+    rm -rf "$plugin"
+  else
+    mkdir -p "$plugin"
+  fi
+  mkdir -p "$plugin_previous/src/Core/Application/PaymentExecution"
+  printf '%s\n' "<?php define( 'DZN_PLATFORM_BUILD_ID', 'main-oldoldoldol' );" > "$plugin_previous/delnavazan-platform.php"
+  if [[ "$supports" == 'yes' ]]; then
+    printf '%s\n' "'intro_obligation'" > "$plugin_previous/src/Core/Application/PaymentExecution/PaymentExecutionRule.php"
+  else
+    printf '%s\n' "'obligation'" > "$plugin_previous/src/Core/Application/PaymentExecution/PaymentExecutionRule.php"
+  fi
+  if [[ "$theme_live_state" == 'missing' ]]; then
+    rm -rf "$theme"
+  else
+    mkdir -p "$theme"
+    printf '%s\n' '/* live theme */' > "$theme/style.css"
+  fi
+  mkdir -p "$theme_previous"
+  printf '%s\n' '/* old theme */' > "$theme_previous/style.css"
+  local out="$case_dir/out.txt"
+  set +e
+  (
+    export wp_log="$case_dir/wp.log"
+    export count_mode
+    root="$root"; plugin="$plugin"; theme="$theme"; staged="$staged"; staged_plugin="$staged_plugin"; staged_theme="$staged_theme"
+    plugin_previous="$plugin_previous"; theme_previous="$theme_previous"; backup="$backup"; upload="$upload"
+    deployment_lock="$lock"; deployment_lock_owner="$lock_owner"; deployment_lock_token="$token"
+    deployment_mutation_started=1; deployment_committed=0
+    wp(){
+      printf '%s\n' "$*" >> "$wp_log"
+      if [[ "$*" == *payment_provider_objects* ]]; then
+        case "$count_mode" in rows) printf '3';; fail|sentinel) printf 'read_failed';; invalid) printf 'bad';; zero) printf '0';; esac
+      fi
+      return 0
+    }
+    eval "$(cat "$trap_dir/functions.sh")"
+    false
+    on_exit
+  ) > "$out" 2>&1
+  local rc=$?
+  set -e
+  printf '%s\n' "$rc" > "$case_dir/rc"
+}
+# 7a. old release + rows + partial swap (plugin live missing): refuse, install staged new plugin, keep maintenance, lock released, upload/staging cleaned
+run_deploy_trap_case 'rows' 'no' 'rows' 'missing' 'present'
+[[ "$(cat "$trap_dir/rows/rc")" == 1 ]] || fail 'deploy on_exit refusal must preserve non-zero exit code'
+out="$(cat "$trap_dir/rows/out.txt")"
+case "$out" in *'previous release cannot read 3 intro_obligation provider mapping row(s); automatic application rollback refused; forward-fix required'*) : ;; *) fail "deploy on_exit refusal message missing: $out";; esac
+case "$out" in *'staged new-release files completed in place'*) : ;; *) fail "deploy on_exit refusal did not report staged forward completion: $out";; esac
+[[ -f "$trap_dir/rows/root/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" && -f "$trap_dir/rows/root/wp-content/themes/delnavazan-theme/style.css" ]] || fail 'deploy on_exit refusal must leave complete live plugin/theme paths for forward-fix'
+grep -Fq "main-newnewnewnew" "$trap_dir/rows/root/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" || fail 'deploy on_exit refusal must install staged new plugin into missing live path'
+[[ ! -e "$trap_dir/rows/lock" && ! -e "$trap_dir/rows/staged" && ! -e "$trap_dir/rows/upload.tar.gz" ]] || fail 'deploy on_exit refusal must release lock and clean staging/upload'
+# 7b. old release + unreadable count + both live dirs missing: fail closed and complete both staged new dirs
+run_deploy_trap_case 'fail' 'no' 'fail' 'missing' 'missing'
+[[ "$(cat "$trap_dir/fail/rc")" == 1 ]] || fail 'deploy on_exit fail-closed refusal must preserve non-zero exit code'
+out="$(cat "$trap_dir/fail/out.txt")"
+case "$out" in *'previous release cannot read unknown intro_obligation provider mapping row(s)'*) : ;; *) fail "deploy on_exit fail-closed message missing: $out";; esac
+[[ -f "$trap_dir/fail/root/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" && -f "$trap_dir/fail/root/wp-content/themes/delnavazan-theme/style.css" ]] || fail 'deploy on_exit fail-closed refusal must install both staged new plugin/theme paths'
+[[ ! -e "$trap_dir/fail/lock" && ! -e "$trap_dir/fail/staged" && ! -e "$trap_dir/fail/upload.tar.gz" ]] || fail 'deploy on_exit fail-closed refusal must release lock and clean staging/upload'
+# 7c. old release + zero rows: restore previous files normally
+run_deploy_trap_case 'zero' 'no' 'zero' 'missing' 'present'
+[[ "$(cat "$trap_dir/zero/rc")" == 1 ]] || fail 'deploy on_exit supported rollback must preserve non-zero exit code'
+grep -Fq 'Application files restored after failed deployment' "$trap_dir/zero/out.txt" || fail 'deploy on_exit compatible zero-count path must restore previous files'
+grep -Fq 'main-oldoldoldol' "$trap_dir/zero/root/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" || fail 'deploy on_exit zero-count path did not restore previous plugin'
+grep -Fq '/* old theme */' "$trap_dir/zero/root/wp-content/themes/delnavazan-theme/style.css" || fail 'deploy on_exit zero-count path did not restore previous theme'
+[[ ! -e "$trap_dir/zero/lock" && ! -e "$trap_dir/zero/staged" && ! -e "$trap_dir/zero/upload.tar.gz" ]] || fail 'deploy on_exit zero-count path must release lock and clean staging/upload'
+# 7d. previous release supports intro_obligation (regardless of rows): restore previous files without querying count
+run_deploy_trap_case 'supported' 'yes' 'rows' 'missing' 'present'
+[[ "$(cat "$trap_dir/supported/rc")" == 1 ]] || fail 'deploy on_exit supported previous release must preserve non-zero exit code'
+grep -Fq 'Application files restored after failed deployment' "$trap_dir/supported/out.txt" || fail 'deploy on_exit compatible previous release must restore previous files'
+grep -Fq 'main-oldoldoldol' "$trap_dir/supported/root/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" || fail 'deploy on_exit supported previous release did not restore previous plugin'
+if [[ -f "$trap_dir/supported/wp.log" ]] && grep -Fq 'payment_provider_objects' "$trap_dir/supported/wp.log"; then fail 'deploy on_exit compatible previous release must not query intro mapping count'; fi
+[[ ! -e "$trap_dir/supported/lock" && ! -e "$trap_dir/supported/staged" && ! -e "$trap_dir/supported/upload.tar.gz" ]] || fail 'deploy on_exit supported previous release must release lock and clean staging/upload'
 rm -rf "$race_dir"; trap - EXIT
 
 # Workflow wires the guarded rollback only after a confirmed smoke failure and

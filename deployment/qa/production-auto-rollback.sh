@@ -88,7 +88,7 @@ previous_release_reads_intro_obligation_mappings(){
 }
 intro_obligation_mapping_count(){
   local count
-  count="$(wp --path="$root" --skip-plugins --skip-themes eval "global \$wpdb; echo (int) \$wpdb->get_var(\"SELECT COUNT(*) FROM {\$wpdb->prefix}dzn_payment_provider_objects WHERE canonical_kind='intro_obligation'\");")" || return 1
+  count="$(wp --path="$root" --skip-plugins --skip-themes eval "global \$wpdb; \$wpdb->suppress_errors(true); \$wpdb->last_error=''; \$v=\$wpdb->get_var(\"SELECT COUNT(*) FROM {\$wpdb->prefix}dzn_payment_provider_objects WHERE canonical_kind='intro_obligation'\"); if(\$wpdb->last_error!==''||\$v===null||!preg_match('/^[0-9]+\$/D',(string)\$v)){echo 'read_failed';}else{echo (string)(int)\$v;}")" || return 1
   [[ "$count" =~ ^[0-9]+$ ]] || return 1
   printf '%s' "$count"
 }
@@ -124,16 +124,6 @@ if ! find "$staged_plugin" "$staged_theme" -type f -name '*.php' -print0 | xargs
   echo 'FAIL previous backup application contains PHP syntax errors; refusing rollback' >&2
   exit 1
 fi
-# Pre-#1390 releases reject `intro_obligation` provider object mappings as corrupt.
-# If the previous release cannot read them and the live database already contains
-# any, automatic code rollback is unsafe: refuse and require a forward-fix instead.
-if ! previous_release_reads_intro_obligation_mappings "$staged_plugin"; then
-  intro_mapping_count="$(intro_obligation_mapping_count)" || intro_mapping_count='unknown'
-  if [[ "$intro_mapping_count" != 0 ]]; then
-    echo "FAIL previous release cannot read $intro_mapping_count intro_obligation provider mapping row(s); automatic code rollback refused; forward-fix required (maintenance mode remains active)" >&2
-    exit 1
-  fi
-fi
 # Revalidate the live build and database markers after staging, immediately before
 # any live mutation. The lock excludes compliant deployments, but this second check
 # also catches an out-of-band or non-locking change made while staging ran.
@@ -144,6 +134,18 @@ if wp --path="$root" --skip-plugins --skip-themes maintenance-mode is-active >/d
   :
 else
   wp --path="$root" --skip-plugins --skip-themes maintenance-mode activate >/dev/null
+fi
+
+# Pre-#1390 releases reject `intro_obligation` provider object mappings as corrupt.
+# If the previous release cannot read them and the live database already contains
+# any, automatic code rollback is unsafe: refuse (leaving maintenance mode active)
+# and require a forward-fix instead.
+if ! previous_release_reads_intro_obligation_mappings "$staged_plugin"; then
+  intro_mapping_count="$(intro_obligation_mapping_count)" || intro_mapping_count='unknown'
+  if [[ "$intro_mapping_count" != 0 ]]; then
+    echo "FAIL previous release cannot read $intro_mapping_count intro_obligation provider mapping row(s); automatic code rollback refused; forward-fix required (maintenance mode remains active)" >&2
+    exit 1
+  fi
 fi
 
 mutation=1

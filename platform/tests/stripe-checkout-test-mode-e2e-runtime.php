@@ -2319,7 +2319,7 @@ $abBase = time() - 2700;
 $abIntentB = 'pi_' . bin2hex(random_bytes(12));
 wp_set_current_user(1);
 $abLinkB = (new PaymentProviderObjectService())->link(array(
-    'provider_account_id' => $accountId, 'object_kind' => 'intent', 'canonical_kind' => 'obligation', 'canonical_id' => $obligationBId,
+    'provider_account_id' => $accountId, 'object_kind' => 'intent', 'canonical_kind' => 'obligation', 'canonical_id' => $obligationIId,
     'object_reference' => $abIntentB, 'evidence_channel' => 'staff_record',
     'evidence_reference' => 'fin002-conflict-redelivery-b-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
 ), dzn_checkout_e2e_key('fin002-conflict-redelivery-b'));
@@ -2366,7 +2366,7 @@ wp_set_current_user(1);
 $ab2IntentB = 'pi_' . bin2hex(random_bytes(12));
 wp_set_current_user(1);
 $ab2LinkB = (new PaymentProviderObjectService())->link(array(
-    'provider_account_id' => $accountId, 'object_kind' => 'intent', 'canonical_kind' => 'obligation', 'canonical_id' => $obligationBId,
+    'provider_account_id' => $accountId, 'object_kind' => 'intent', 'canonical_kind' => 'obligation', 'canonical_id' => $obligationIId,
     'object_reference' => $ab2IntentB, 'evidence_channel' => 'staff_record',
     'evidence_reference' => 'fin002-conflict-redelivery2-b-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
 ), dzn_checkout_e2e_key('fin002-conflict-redelivery2-b'));

@@ -54,7 +54,14 @@ final class IntroCheckoutReconciliationService {
         if (preg_match('/^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{26}$/D', $uid) !== 1) throw new \InvalidArgumentException('checkout_reconciliation_unavailable');
         $obligation = $this->repository->obligationByUid($uid);
         if (!$obligation) throw new \InvalidArgumentException('intro_payment_obligation_required');
-        if ((string) $obligation->state === IntroPaymentService::STATE_PAID) return $this->decide($obligation, self::DECISION_ALREADY_SETTLED, null, $actor);
+        if (in_array((string) $obligation->state, array(IntroPaymentService::STATE_PAID, IntroPaymentService::STATE_REFUNDED), true)) {
+            // A failed exception write from deferred-refund reconciliation is retried on the same
+            // idempotent reconciliation request for both paid and later-refunded obligations.
+            $this->payments->retryRejectedRefundReconciliationExceptions((int) $obligation->id);
+            if ((string) $obligation->state === IntroPaymentService::STATE_PAID) {
+                return $this->decide($obligation, self::DECISION_ALREADY_SETTLED, null, $actor);
+            }
+        }
         if (!in_array((string) $obligation->state, array(IntroPaymentService::STATE_PENDING, IntroPaymentService::STATE_FAILED), true)) {
             // A closed obligation is never reopened or settled by a manual recovery. The verified
             // webhook still records the captured evidence and raises the finance review.

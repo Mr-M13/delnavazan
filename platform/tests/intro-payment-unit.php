@@ -7,6 +7,22 @@ namespace Delnavazan\Platform\Integrations {
     }
 }
 namespace Delnavazan\Platform\Core\Application {
+    final class ExceptionService {
+        public static bool $fail = false;
+        public static array $records = [];
+        public function recordTrusted(array $input): int {
+            if (self::$fail) throw new \RuntimeException('simulated_exception_persistence_failure');
+            $key = implode('|', array(
+                (string) ($input['exception_type'] ?? ''),
+                (string) ($input['entity_type'] ?? ''),
+                (string) ($input['entity_id'] ?? ''),
+                (string) ($input['fingerprint_key'] ?? ''),
+            ));
+            if (!isset(self::$records[$key])) self::$records[$key] = array('input' => $input, 'count' => 0);
+            self::$records[$key]['count']++;
+            return count(self::$records);
+        }
+    }
     final class PortalNotificationRecorder {
         public static array $alerts = array();
         public static function admin(string $eventKey, string $sourceKind, int $sourceId, array $variables = array(), ?string $linkUrl = null): ?int {
@@ -22,6 +38,7 @@ namespace {
     function current_user_can(string $capability): bool { return in_array($capability, array('dzn_manage_payment_execution','dzn_view_payment_execution_authority','dzn_ingest_commercial_payment_evidence'), true); }
     function wp_salt(string $scheme = 'auth'): string { return 'intro-payment-unit-test-key-material'; }
     function wp_json_encode($value, int $flags = 0) { return json_encode($value, $flags); }
+    function do_action(string $hook, ...$args): void { $GLOBALS['intro_unit_hooks'][] = array($hook, $args); }
 
     require_once dirname(__DIR__) . '/src/Core/Support/Identifier.php';
     require_once dirname(__DIR__) . '/src/Core/Application/PaymentProvenance.php';
@@ -56,10 +73,13 @@ namespace {
         public function eventFor(string $providerKey, string $eventReferenceDigest): ?object { foreach ($this->events as $row) if ((string) $row->provider_key === $providerKey && hash_equals((string) $row->provider_event_reference_digest, $eventReferenceDigest)) return $row; return null; }
         public function insertEvent(array $data): int { $id = $this->nextId++; $data['id'] = $id; $this->events[$id] = (object) $data; return $id; }
         public bool $failHistoryRead = false;
+        public bool $readFailed = false;
+        public function lastReadFailed(): bool { return $this->readFailed; }
         public function eventsFor(int $obligationId): array { if ($this->failHistoryRead) throw new RuntimeException('intro_payment_history_read_failed'); $rows = array(); foreach ($this->events as $row) if ((int) ($row->intro_obligation_id ?? 0) === $obligationId) $rows[] = $row; return $rows; }
         public function activeSession(int $obligationId, bool $lock = false): ?object { return null; }
         public function closeSession(int $id, string $state, string $reason, string $at): void {}
-        public function confirmation(int $id, bool $lock = false): ?object { return null; }
+        public array $confirmations = array();
+        public function confirmation(int $id, bool $lock = false): ?object { return $this->confirmations[$id] ?? null; }
     }
 
     $assert = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
@@ -626,6 +646,325 @@ namespace {
         && (int) ($repository->obligations[$historyFailureId]->refunded_amount_minor ?? 0) === 0
         && (string) $repository->obligations[$historyFailureId]->state === 'paid',
         'A failed intro event-history read must not accept a refund that would exceed the real remaining exposure.');
+
+    // FIN-007: a committed rejected capture must not hide its finance exception behind a terminal
+    // decision when the exception write fails; replay retries and creates exactly one open record.
+    $durableService = new \Delnavazan\Platform\Core\Application\Finance\Intro\IntroPaymentService($repository);
+    $lateClosure = $durableService->ensureObligation(array(
+        'booking_request_id' => 701, 'confirmation_id' => 702, 'student_id' => 33,
+        'teacher_id' => 44, 'course_id' => 55, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 4000,
+    ), 'intro-unit-durable-rejected');
+    $lateClosureId = (int) $lateClosure['obligation_id'];
+    $lateClosureRef = (string) $repository->obligations[$lateClosureId]->reference_code;
+    $repository->obligations[$lateClosureId]->state = 'expired';
+    $latePayload = array(
+        'reference' => $lateClosureRef, 'provider_key' => 'stripe',
+        'event_reference' => 'evt_IntroDurableRejected1', 'event_kind' => 'payment_succeeded',
+        'amount_minor' => 4000, 'currency' => 'AUD',
+        'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live',
+    );
+    \Delnavazan\Platform\Core\Application\ExceptionService::$fail = true;
+    \Delnavazan\Platform\Core\Application\ExceptionService::$records = array();
+    $GLOBALS['intro_unit_hooks'] = array();
+    $lateFailure = null;
+    try { $durableService->recordProviderEvent($latePayload); }
+    catch (RuntimeException $error) { $lateFailure = $error->getMessage(); }
+    $assert($lateFailure === 'intro_payment_unreconciled_exception_failed', 'A rejected capture whose finance exception write fails must fail the delivery decision.');
+    $failureHooks = array_values(array_filter($GLOBALS['intro_unit_hooks'] ?? array(), static fn(array $hook): bool => $hook[0] === 'dzn_intro_payment_unreconciled_exception_failed'));
+    $assert(count($failureHooks) === 1 && $failureHooks[0][1][0] === $lateClosureId && $failureHooks[0][1][1] === 'RuntimeException',
+        'The observation hook must fire with the obligation and the injected RuntimeException class before propagation.');
+    $rejectedEvents = array_values(array_filter($repository->events, static fn($row) => (int) ($row->intro_obligation_id ?? 0) === $lateClosureId && (string) $row->result_state === 'rejected'));
+    $assert(count($rejectedEvents) === 1 && count(\Delnavazan\Platform\Core\Application\ExceptionService::$records) === 0
+        && (string) $repository->obligations[$lateClosureId]->state === 'expired',
+        'The committed rejected fact must remain recorded without a terminal decision hiding the missing exception.');
+    \Delnavazan\Platform\Core\Application\ExceptionService::$fail = false;
+    $lateRetry = $durableService->recordProviderEvent($latePayload);
+    $assert($lateRetry['accepted'] === false && $lateRetry['reason'] === 'intro_payment_state_conflict' && ($lateRetry['idempotent'] ?? false) === true,
+        'Provider redelivery must converge on the recorded rejected fact after the exception write recovers.');
+    $assert(count(\Delnavazan\Platform\Core\Application\ExceptionService::$records) === 1
+        && count(array_filter($repository->events, static fn($row) => (int) ($row->intro_obligation_id ?? 0) === $lateClosureId)) === 1,
+        'Recovered rejected capture must create exactly one open finance exception and no duplicate payment event.');
+    $durableService->recordProviderEvent($latePayload);
+    $assert(count(\Delnavazan\Platform\Core\Application\ExceptionService::$records) === 1
+        && (int) array_values(\Delnavazan\Platform\Core\Application\ExceptionService::$records)[0]['count'] === 2,
+        'A further redelivery must reuse the same fingerprinted finance exception row.');
+
+    // FIN-007: closing/confirming around an already captured payment must not swallow the finance
+    // exception failure; retrying the closure records exactly one exception without rewriting payment history.
+    $paidClosureObligation = $durableService->ensureObligation(array(
+        'booking_request_id' => 711, 'confirmation_id' => 712, 'student_id' => 33,
+        'teacher_id' => 44, 'course_id' => 55, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 4000,
+    ), 'intro-unit-durable-paid');
+    $paidClosureId = (int) $paidClosureObligation['obligation_id'];
+    $paidClosureRef = (string) $repository->obligations[$paidClosureId]->reference_code;
+    \Delnavazan\Platform\Core\Application\ExceptionService::$records = array();
+    $paidForClosure = $durableService->recordProviderEvent(array(
+        'reference' => $paidClosureRef, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroDurablePaid1',
+        'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD',
+        'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live',
+    ));
+    $assert($paidForClosure['accepted'] === true && (string) $repository->obligations[$paidClosureId]->state === 'paid', 'Paid-before-closure fixture must capture the obligation.');
+    \Delnavazan\Platform\Core\Application\ExceptionService::$fail = true;
+    $closureFailure = null;
+    try { $durableService->closeForBookingClosureWithinTransaction(711, 'intro_booking_cancelled', gmdate('Y-m-d H:i:s')); }
+    catch (RuntimeException $error) { $closureFailure = $error->getMessage(); }
+    $assert($closureFailure === 'intro_payment_unreconciled_exception_failed' && (string) $repository->obligations[$paidClosureId]->state === 'paid'
+        && count(\Delnavazan\Platform\Core\Application\ExceptionService::$records) === 0,
+        'Paid-before-closure exception persistence failure must propagate and keep paid history intact.');
+    \Delnavazan\Platform\Core\Application\ExceptionService::$fail = false;
+    $closedPaid = $durableService->closeForBookingClosureWithinTransaction(711, 'intro_booking_cancelled', gmdate('Y-m-d H:i:s'));
+    $assert($closedPaid['paid'] === true && (string) $repository->obligations[$paidClosureId]->state === 'paid'
+        && count(\Delnavazan\Platform\Core\Application\ExceptionService::$records) === 1,
+        'Retried paid-before-closure must record exactly one finance exception without changing paid state.');
+
+    // FIN-007: a deferred refund exception write failure is retryable rather than terminal.
+    $deferredObligation = $durableService->ensureObligation(array(
+        'booking_request_id' => 721, 'confirmation_id' => 722, 'student_id' => 33,
+        'teacher_id' => 44, 'course_id' => 55, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 4000,
+    ), 'intro-unit-durable-deferred');
+    $deferredId = (int) $deferredObligation['obligation_id'];
+    $deferredRef = (string) $repository->obligations[$deferredId]->reference_code;
+    \Delnavazan\Platform\Core\Application\ExceptionService::$records = array();
+    $deferredPayload = array(
+        'reference' => $deferredRef, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroDurableDeferred1',
+        'refund_reference' => 're_IntroDurableDeferred1', 'event_kind' => 'refund_recorded',
+        'amount_minor' => 1000, 'currency' => 'AUD',
+        'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live',
+    );
+    \Delnavazan\Platform\Core\Application\ExceptionService::$fail = true;
+    $deferredFailure = null;
+    try { $durableService->recordProviderEvent($deferredPayload); }
+    catch (RuntimeException $error) { $deferredFailure = $error->getMessage(); }
+    $assert($deferredFailure === 'intro_payment_unreconciled_exception_failed' && count(\Delnavazan\Platform\Core\Application\ExceptionService::$records) === 0,
+        'Deferred refund exception failure must propagate instead of being swallowed after commit.');
+    \Delnavazan\Platform\Core\Application\ExceptionService::$fail = false;
+    $deferredRetry = $durableService->recordProviderEvent($deferredPayload);
+    $assert(($deferredRetry['idempotent'] ?? false) === true && $deferredRetry['reason'] === 'refund_awaiting_settlement'
+        && count(\Delnavazan\Platform\Core\Application\ExceptionService::$records) === 1,
+        'Deferred refund redelivery must retry and create exactly one finance exception.');
+
+    // FIN-007 follow-up: a payment success that rejects multiple deferred refunds leaves every
+    // rejected reconciliation row committed; a failed exception write must retry all of them on
+    // redelivery instead of permanently skipping later rows.
+    $multiObligation = $durableService->ensureObligation(array(
+        'booking_request_id' => 731, 'confirmation_id' => 732, 'student_id' => 33,
+        'teacher_id' => 44, 'course_id' => 55, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 4000,
+    ), 'intro-unit-durable-multi-reconcile');
+    $multiId = (int) $multiObligation['obligation_id'];
+    $multiRef = (string) $repository->obligations[$multiId]->reference_code;
+    \Delnavazan\Platform\Core\Application\ExceptionService::$records = array();
+    \Delnavazan\Platform\Core\Application\ExceptionService::$fail = false;
+    foreach (array(1, 2, 3) as $index) {
+        $deferredResult = $durableService->recordProviderEvent(array(
+            'reference' => $multiRef, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroDurableMultiRefund' . $index,
+            'refund_reference' => 're_IntroDurableMultiRefund' . $index, 'event_kind' => 'refund_recorded',
+            'amount_minor' => 3000, 'currency' => 'AUD',
+            'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live',
+        ));
+        $assert($deferredResult['accepted'] === true && $deferredResult['reason'] === 'refund_awaiting_settlement',
+            'Each pre-settlement refund must be stored as a deferred fact.');
+    }
+    \Delnavazan\Platform\Core\Application\ExceptionService::$records = array();
+    \Delnavazan\Platform\Core\Application\ExceptionService::$fail = true;
+    $multiPaidPayload = array(
+        'reference' => $multiRef, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroDurableMultiPaid1',
+        'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD',
+        'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live',
+    );
+    $multiFailure = null;
+    try { $durableService->recordProviderEvent($multiPaidPayload); }
+    catch (RuntimeException $error) { $multiFailure = $error->getMessage(); }
+    $assert($multiFailure === 'intro_payment_unreconciled_exception_failed', 'A failed reconciliation exception write must fail the payment delivery decision.');
+    $multiRejected = array_values(array_filter($repository->events, static fn($row) => (int) ($row->intro_obligation_id ?? 0) === $multiId && (string) $row->result_state === 'rejected' && (string) $row->event_kind === 'refund_recorded'));
+    $assert(count($multiRejected) === 2 && (string) $repository->obligations[$multiId]->state === 'paid'
+        && (int) $repository->obligations[$multiId]->refunded_amount_minor === 3000
+        && count(\Delnavazan\Platform\Core\Application\ExceptionService::$records) === 0,
+        'The accepted payment and both rejected reconciliation rows must remain committed without hiding the missing exception.');
+    $multiEventsBeforeRetry = count($repository->events);
+    \Delnavazan\Platform\Core\Application\ExceptionService::$fail = false;
+    $multiRetry = $durableService->recordProviderEvent($multiPaidPayload);
+    $assert(($multiRetry['idempotent'] ?? false) === true && count($repository->events) === $multiEventsBeforeRetry,
+        'Redelivery must retry rejected reconciliation exceptions without appending another payment event.');
+    $multiRecord = array_values(\Delnavazan\Platform\Core\Application\ExceptionService::$records);
+    $assert(count($multiRecord) === 1 && (int) $multiRecord[0]['count'] === 2,
+        'Redelivery must attempt every rejected reconciliation row and converge on one fingerprinted exception.');
+    $repository->readFailed = true;
+    $readFailure = null;
+    try { $durableService->retryRejectedRefundReconciliationExceptions($multiId); }
+    catch (RuntimeException $error) { $readFailure = $error->getMessage(); }
+    finally { $repository->readFailed = false; }
+    $assert($readFailure === 'intro_payment_unreconciled_exception_failed', 'A failed obligation read during reconciliation exception retry must fail closed.');
+    $repository->failHistoryRead = true;
+    $historyFailure = null;
+    try { $durableService->retryRejectedRefundReconciliationExceptions($multiId); }
+    catch (RuntimeException $error) { $historyFailure = $error->getMessage(); }
+    finally { $repository->failHistoryRead = false; }
+    $assert($historyFailure === 'intro_payment_unreconciled_exception_failed', 'A failed event-history read during reconciliation exception retry must fail closed.');
+
+    // A later accepted full refund moves the obligation to `refunded`; payment redelivery must
+    // still retry the rejected reconciliation exception instead of silently skipping it.
+    $refundedObligation = $durableService->ensureObligation(array(
+        'booking_request_id' => 761, 'confirmation_id' => 762, 'student_id' => 33,
+        'teacher_id' => 44, 'course_id' => 55, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 4000,
+    ), 'intro-unit-durable-refunded-retry');
+    $refundedId = (int) $refundedObligation['obligation_id'];
+    $refundedRef = (string) $repository->obligations[$refundedId]->reference_code;
+    \Delnavazan\Platform\Core\Application\ExceptionService::$records = array();
+    \Delnavazan\Platform\Core\Application\ExceptionService::$fail = false;
+    foreach (array(1, 2) as $index) {
+        $deferredRefunded = $durableService->recordProviderEvent(array(
+            'reference' => $refundedRef, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroDurableRefundedDeferred' . $index,
+            'refund_reference' => 're_IntroDurableRefundedDeferred' . $index, 'event_kind' => 'refund_recorded',
+            'amount_minor' => 3000, 'currency' => 'AUD',
+            'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live',
+        ));
+        $assert($deferredRefunded['accepted'] === true && $deferredRefunded['reason'] === 'refund_awaiting_settlement',
+            'The refunded-redelivery fixture must defer both pre-settlement refunds.');
+    }
+    \Delnavazan\Platform\Core\Application\ExceptionService::$records = array();
+    \Delnavazan\Platform\Core\Application\ExceptionService::$fail = true;
+    $refundedPaidPayload = array(
+        'reference' => $refundedRef, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroDurableRefundedPaid1',
+        'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD',
+        'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live',
+    );
+    $refundedFailure = null;
+    try { $durableService->recordProviderEvent($refundedPaidPayload); }
+    catch (RuntimeException $error) { $refundedFailure = $error->getMessage(); }
+    $assert($refundedFailure === 'intro_payment_unreconciled_exception_failed'
+        && (string) $repository->obligations[$refundedId]->state === 'paid'
+        && (int) $repository->obligations[$refundedId]->refunded_amount_minor === 3000,
+        'The payment with one rejected deferred refund must commit before its exception failure.');
+    \Delnavazan\Platform\Core\Application\ExceptionService::$fail = false;
+    \Delnavazan\Platform\Core\Application\ExceptionService::$records = array();
+    $remainingRefund = $durableService->recordProviderEvent(array(
+        'reference' => $refundedRef, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroDurableRefundedRemaining1',
+        'refund_reference' => 're_IntroDurableRefundedRemaining1', 'event_kind' => 'refund_recorded',
+        'amount_minor' => 1000, 'currency' => 'AUD',
+        'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live',
+    ));
+    $assert($remainingRefund['accepted'] === true && (string) $repository->obligations[$refundedId]->state === 'refunded'
+        && (int) $repository->obligations[$refundedId]->refunded_amount_minor === 4000,
+        'The remaining accepted refund must move the obligation to refunded before payment redelivery.');
+    $refundedEventsBefore = count($repository->events);
+    \Delnavazan\Platform\Core\Application\ExceptionService::$fail = true;
+    $refundedRetryFailure = null;
+    try { $durableService->recordProviderEvent($refundedPaidPayload); }
+    catch (RuntimeException $error) { $refundedRetryFailure = $error->getMessage(); }
+    $assert($refundedRetryFailure === 'intro_payment_unreconciled_exception_failed' && count($repository->events) === $refundedEventsBefore,
+        'Payment redelivery in refunded state must retry the rejected reconciliation exception and fail closed on write failure.');
+    \Delnavazan\Platform\Core\Application\ExceptionService::$fail = false;
+    $refundedRetry = $durableService->recordProviderEvent($refundedPaidPayload);
+    $refundedRecord = array_values(\Delnavazan\Platform\Core\Application\ExceptionService::$records);
+    $assert(($refundedRetry['idempotent'] ?? false) === true && (string) $repository->obligations[$refundedId]->state === 'refunded'
+        && count($repository->events) === $refundedEventsBefore && count($refundedRecord) === 1 && (int) $refundedRecord[0]['count'] === 1,
+        'Recovered payment redelivery in refunded state must record exactly one rejected-reconciliation exception without new events.');
+
+    // FIN-007 follow-up: manual settlement on an already-cancelled confirmation records the
+    // captured-payment exception atomically; a failed exception write is retryable and converges.
+    $manualClosedObligation = $durableService->ensureObligation(array(
+        'booking_request_id' => 741, 'confirmation_id' => 742, 'student_id' => 33,
+        'teacher_id' => 44, 'course_id' => 55, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 4000,
+    ), 'intro-unit-manual-closed');
+    $manualClosedId = (int) $manualClosedObligation['obligation_id'];
+    $repository->confirmations[742] = (object) array('id' => 742, 'booking_request_id' => 741, 'state' => 'cancelled', 'version' => 1);
+    \Delnavazan\Platform\Core\Application\ExceptionService::$records = array();
+    \Delnavazan\Platform\Core\Application\ExceptionService::$fail = false;
+    $manualClosed = $durableService->recordManualSettlement((string) $repository->obligations[$manualClosedId]->uid, array(
+        'evidence_reference' => 'manual-cancelled-synthetic-1', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'),
+    ), 'intro-unit-manual-cancelled-success');
+    $manualClosedRecord = array_values(\Delnavazan\Platform\Core\Application\ExceptionService::$records);
+    $assert(($manualClosed['accepted'] ?? false) === true && ($manualClosed['projection_pending'] ?? true) === false
+        && (string) $repository->obligations[$manualClosedId]->state === 'paid'
+        && count($manualClosedRecord) === 1 && ($manualClosedRecord[0]['input']['error_code'] ?? '') === 'intro_payment_state_conflict'
+        && (int) $manualClosedRecord[0]['count'] === 1,
+        'Manual settlement on a cancelled confirmation must record exactly one captured-payment exception without projection.');
+
+    $manualRetryObligation = $durableService->ensureObligation(array(
+        'booking_request_id' => 751, 'confirmation_id' => 752, 'student_id' => 33,
+        'teacher_id' => 44, 'course_id' => 55, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 4000,
+    ), 'intro-unit-manual-closed-retry');
+    $manualRetryId = (int) $manualRetryObligation['obligation_id'];
+    $manualRetryUid = (string) $repository->obligations[$manualRetryId]->uid;
+    $repository->confirmations[752] = (object) array('id' => 752, 'booking_request_id' => 751, 'state' => 'cancelled', 'version' => 1);
+    \Delnavazan\Platform\Core\Application\ExceptionService::$records = array();
+    \Delnavazan\Platform\Core\Application\ExceptionService::$fail = true;
+    $manualFailure = null;
+    try {
+        $durableService->recordManualSettlement($manualRetryUid, array(
+            'evidence_reference' => 'manual-cancelled-synthetic-2', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'),
+        ), 'intro-unit-manual-cancelled-failure');
+    } catch (RuntimeException $error) { $manualFailure = $error->getMessage(); }
+    $assert($manualFailure === 'intro_payment_unreconciled_exception_failed'
+        && count(\Delnavazan\Platform\Core\Application\ExceptionService::$records) === 0,
+        'A failed captured-on-closed-booking exception write must propagate from manual settlement.');
+    $manualReplayFailure = null;
+    try {
+        $durableService->recordManualSettlement($manualRetryUid, array(
+            'evidence_reference' => 'manual-cancelled-synthetic-2', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'),
+        ), 'intro-unit-manual-cancelled-failure');
+    } catch (RuntimeException $error) { $manualReplayFailure = $error->getMessage(); }
+    $assert($manualReplayFailure === 'intro_payment_unreconciled_exception_failed'
+        && count(\Delnavazan\Platform\Core\Application\ExceptionService::$records) === 0,
+        'Replaying a committed manual settlement while the closed-confirmation exception still fails must propagate the controlled error.');
+    \Delnavazan\Platform\Core\Application\ExceptionService::$fail = false;
+    $manualReplay = $durableService->recordManualSettlement($manualRetryUid, array(
+        'evidence_reference' => 'manual-cancelled-synthetic-2', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'),
+    ), 'intro-unit-manual-cancelled-failure');
+    $manualRetryRecord = array_values(\Delnavazan\Platform\Core\Application\ExceptionService::$records);
+    $assert(($manualReplay['idempotent'] ?? false) === true && ($manualReplay['accepted'] ?? false) === true
+        && count($manualRetryRecord) === 1 && (int) $manualRetryRecord[0]['count'] === 1,
+        'Replaying a failed manual settlement must retry and record exactly one captured-payment exception.');
+
+    // FIN-007 follow-up: checkout reconciliation retries rejected refund-reconciliation exceptions
+    // for paid and refunded obligations instead of hiding them behind already-settled/unresolved.
+    $reconcileRetryUid = '01ARZ3NDEKTSV4RRFFQ69G5FAY';
+    $reconcileRetryRef = 'DZN-INTRO-' . $reconcileRetryUid;
+    $recoveryRepository->obligations[4] = (object) array(
+        'id' => 4, 'uid' => $reconcileRetryUid, 'reference_code' => $reconcileRetryRef,
+        'reference_digest' => $recoveryPayments->referenceDigest($reconcileRetryRef),
+        'booking_request_id' => 24, 'confirmation_id' => 34, 'student_id' => 36, 'teacher_id' => 47, 'course_id' => 58,
+        'amount_minor' => 4000, 'currency' => 'AUD', 'state' => 'paid', 'version' => 1,
+        'refunded_amount_minor' => 3000, 'payment_due_at' => '2099-01-01 00:00:00',
+    );
+    $reconcileDeferredUid = '01ARZ3NDEKTSV4RRFFQ69G5FAZ';
+    $reconcileDigest = \Delnavazan\Platform\Core\Application\PaymentExecution\PaymentExecutionIdempotency::eventReference('intro_refund_reconcile:' . $reconcileDeferredUid);
+    $recoveryRepository->events[] = (object) array(
+        'id' => 9101, 'uid' => $reconcileDeferredUid, 'intro_obligation_id' => 4,
+        'provider_key' => 'stripe', 'provider_mode' => 'test', 'event_kind' => 'refund_recorded',
+        'result_state' => 'deferred', 'reason_code' => 'refund_awaiting_settlement',
+        'amount_minor' => 3000, 'currency' => 'AUD', 'provider_event_reference_digest' => 'deferred-digest',
+    );
+    $recoveryRepository->events[] = (object) array(
+        'id' => 9102, 'uid' => '01ARZ3NDEKTSV4RRFFQ69G5FB0', 'intro_obligation_id' => 4,
+        'provider_key' => 'stripe', 'provider_mode' => 'test', 'event_kind' => 'refund_recorded',
+        'result_state' => 'rejected', 'reason_code' => 'intro_payment_refund_exceeds_amount',
+        'amount_minor' => 3000, 'currency' => 'AUD', 'provider_event_reference_digest' => $reconcileDigest,
+    );
+    $reconcileRetryPayments = new \Delnavazan\Platform\Core\Application\Finance\Intro\IntroPaymentService($recoveryRepository);
+    $reconcileRetryReconciler = new \Delnavazan\Platform\Core\Application\Finance\Intro\IntroCheckoutReconciliationService(
+        $recoveryRepository, $recoveryStripe, $vault, $recoveryReferences, $reconcileRetryPayments
+    );
+    \Delnavazan\Platform\Core\Application\ExceptionService::$records = array();
+    \Delnavazan\Platform\Core\Application\ExceptionService::$fail = true;
+    $reconcilePaidFailure = null;
+    try { $reconcileRetryReconciler->reconcile(array('intro_obligation_uid' => $reconcileRetryUid)); }
+    catch (RuntimeException $error) { $reconcilePaidFailure = $error->getMessage(); }
+    $assert($reconcilePaidFailure === 'intro_payment_unreconciled_exception_failed'
+        && count(\Delnavazan\Platform\Core\Application\ExceptionService::$records) === 0,
+        'Already-settled checkout reconciliation must retry the rejected-reconciliation exception fail closed.');
+    \Delnavazan\Platform\Core\Application\ExceptionService::$fail = false;
+    $reconcilePaidRetry = $reconcileRetryReconciler->reconcile(array('intro_obligation_uid' => $reconcileRetryUid));
+    $reconcilePaidRecords = array_values(\Delnavazan\Platform\Core\Application\ExceptionService::$records);
+    $assert($reconcilePaidRetry['state'] === 'already_settled' && count($reconcilePaidRecords) === 1
+        && (int) $reconcilePaidRecords[0]['count'] === 1,
+        'Retried checkout reconciliation on a paid obligation must record the exception and report already_settled.');
+    $recoveryRepository->obligations[4]->state = 'refunded';
+    $reconcileRefundedRetry = $reconcileRetryReconciler->reconcile(array('intro_obligation_uid' => $reconcileRetryUid));
+    $reconcileRefundedRecords = array_values(\Delnavazan\Platform\Core\Application\ExceptionService::$records);
+    $assert($reconcileRefundedRetry['state'] === 'unresolved' && $reconcileRefundedRetry['reason_code'] === 'intro_payment_state_conflict'
+        && count($reconcileRefundedRecords) === 1 && (int) $reconcileRefundedRecords[0]['count'] === 2,
+        'Checkout reconciliation on a refunded obligation must retry the rejected-reconciliation exception before reporting state conflict.');
 
     echo "intro-payment-unit: OK\n";
 }

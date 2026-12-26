@@ -29,17 +29,44 @@ if($mode==='prepare-race'||$mode==='prepare-stale'){
     exit(0);
 }
 
-if(in_array($mode,array('worker-race','worker-stale','worker-unremovable'),true)){
+if($mode==='expire-active'){
+    $held=get_option($lock,false);
+    dzn_mlw_assert(is_array($held)&&($held['token']??'')!=='','an active migration lock row must exist to expire');
+    $held['at']=time()-901;
+    update_option($lock,$held,false);
+    $after=get_option($lock,array());
+    dzn_mlw_assert(is_array($after)&&($after['token']??'')===$held['token']&&(int)($after['at']??0)===(int)$held['at'],'lease-expiry fixture must preserve the active token while expiring the timestamp');
+    echo wp_json_encode(array('result'=>'expired','token'=>$held['token']))."\n";
+    exit(0);
+}
+
+if(in_array($mode,array('worker-race','worker-stale','worker-unremovable','worker-stolen-token'),true)){
     $wpdb->suppress_errors(true);
     $wpdb->last_error='';
     if($mode==='worker-unremovable'){
         $filter=static function(string $query):string{
             return (str_contains($query,'DELETE FROM')&&str_contains($query,'dzn_platform_migration_lock'))?'THIS IS NOT VALID SQL FOR THE MIGRATOR LOCK WORKER':$query;
         };
+    }elseif($mode==='worker-stolen-token'){
+        $tampered=false;
+        $filter=static function(string $query)use(&$tampered):string{
+            if(!$tampered&&str_contains($query,'booking_request_waiting_entries')){
+                $tampered=true;
+                global $wpdb;
+                $stolen=maybe_serialize(array('token'=>'stolen-runner','at'=>time()));
+                $wpdb->query($wpdb->prepare("UPDATE {$wpdb->options} SET option_value=%s WHERE option_name=%s",$stolen,'dzn_platform_migration_lock'));
+            }
+            return $query;
+        };
     }else{
         $delayed=false;
-        $filter=static function(string $query)use(&$delayed):string{
-            if(!$delayed&&str_contains($query,'booking_request_waiting_entries')){$delayed=true;usleep(12000000);}
+        $signal=(string)getenv('DZN_MIGRATOR_LOCK_RACE_SIGNAL');
+        $filter=static function(string $query)use(&$delayed,$signal):string{
+            if(!$delayed&&str_contains($query,'booking_request_waiting_entries')){
+                $delayed=true;
+                if($signal!==''){@file_put_contents($signal,'delayed');}
+                usleep(12000000);
+            }
             return $query;
         };
     }
@@ -48,6 +75,17 @@ if(in_array($mode,array('worker-race','worker-stale','worker-unremovable'),true)
     try{Migrator::maybe_upgrade();}catch(Throwable$e){$result='failed';$error=$e->getMessage();}
     $elapsed=microtime(true)-$started;
     echo wp_json_encode(array('result'=>$result,'error'=>$error,'elapsed'=>round($elapsed,3),'schema'=>(string)get_option($option)),JSON_UNESCAPED_UNICODE)."\n";
+    exit(0);
+}
+
+if($mode==='verify-stolen'){
+    $done=(array)get_option($completedOption,array());
+    $held=(array)get_option($lock,array());
+    dzn_mlw_assert((string)get_option($option)==='65','a stolen lock token must fence schema option advancement');
+    dzn_mlw_assert(!in_array('099_booking_waiting_list',$done,true),'a stolen lock token must fence completed-marker publication');
+    dzn_mlw_assert(is_array($held)&&($held['token']??'')==='stolen-runner','fenced progress must preserve the foreign lock row instead of deleting it');
+    delete_option($lock);
+    echo "lock_progress_fence_verify=pass\n";
     exit(0);
 }
 

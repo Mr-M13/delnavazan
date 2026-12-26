@@ -19,9 +19,13 @@ $assert(!str_contains($migrator,'delete_option( self::LOCK )')&&!str_contains($m
 $assert(!str_contains($migrator,'add_option( self::LOCK'),'migration lock acquisition must use the atomic conditional insert helper');
 $assert(str_contains($migrator,'LOCK_WAIT_SECONDS = 5')&&str_contains($migrator,'LOCK_TTL_SECONDS = 900'),'migration lock must declare bounded wait and lease TTL constants');
 $assert(str_contains($migrator,'Migration lock unavailable; schema upgrade did not complete'),'migration lock contention must fail closed after a bounded wait');
-foreach(array('invalidate_migration_lock_cache','migration_lock_value','read_migration_lock_raw','try_acquire_migration_lock','delete_migration_lock_if_raw','acquire_migration_lock','refresh_migration_lock','release_migration_lock')as$helper){
+foreach(array('invalidate_migration_lock_cache','migration_lock_value','read_migration_lock_raw','try_acquire_migration_lock','delete_migration_lock_if_raw','acquire_migration_lock','refresh_migration_lock','release_migration_lock','migration_session_lock_name','try_acquire_migration_session_lock','session_holds_migration_lock','release_migration_session_lock','assert_migration_lock_owned','record_completed_migration')as$helper){
     $assert(str_contains($migrator,'private static function '.$helper.'('),'migration lock helper missing: '.$helper);
 }
+$assert(str_contains($migrator,'SELECT GET_LOCK(%s, 0)')&&str_contains($migrator,'SELECT IS_USED_LOCK(%s) = CONNECTION_ID()')&&str_contains($migrator,'SELECT RELEASE_LOCK(%s)'),'migration exclusion must use a database session advisory lock with active-session proof');
+$assert(str_contains($migrator,"if ( ! self::session_holds_migration_lock() )")&&str_contains($migrator,'self::release_migration_session_lock();'),'migration lease refresh and failure cleanup must require/release session proof');
+$assert(substr_count($migrator,'update_option(self::COMPLETED,$done,false)')===0&&substr_count($migrator,'record_completed_migration($token,$done)')>=60,'every completed-marker publication must pass through the lock-fenced helper');
+$assert(str_contains($migrator,'self::assert_migration_lock_owned($token); update_option( self::OPTION, DZN_PLATFORM_SCHEMA_VERSION, false );'),'schema option advancement must be fenced by current lock ownership');
 $assert(str_contains($migrator,'INSERT IGNORE INTO {$wpdb->options}')&&str_contains($migrator,'option_name = %s AND option_value = %s'),'lock acquisition and compare-and-delete must use database single-winner/value-matched SQL');
 $assert(str_contains($migrator,'UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s'),'lock lease refresh must be ownership/value matched');
 $assert(substr_count($migrator,'self::refresh_migration_lock($token);')>=60,'migration progress must refresh the lease for each migration step and final verification');
@@ -43,6 +47,9 @@ $runner=$root.'/runtime/bin/run-migrator-readiness-runtime.sh';
 $runnerSource=(string)file_get_contents($runner);
 $assert(is_file($runner)&&str_contains($runnerSource,'migrator-readiness-runtime.php'),'the migration readiness runtime needs its disposable runner');
 $assert(str_contains($runnerSource,'migrator-readiness-lock-worker.php')&&str_contains($runnerSource,'unremovable'),'the migration readiness runtime must execute the two-process lock race and bounded stale-lock failure proof');
+$assert(str_contains($runnerSource,'expire-active')&&str_contains($runnerSource,'DZN_MIGRATOR_LOCK_RACE_SIGNAL')&&str_contains($runnerSource,'worker-stolen-token')&&str_contains($runnerSource,'verify-stolen'),'the migration readiness runtime must prove active-runner lease expiry exclusion and fenced progress publication');
+$lockWorker=(string)file_get_contents($root.'/tests/migrator-readiness-lock-worker.php');
+$assert(str_contains($lockWorker,'expire-active')&&str_contains($lockWorker,'worker-stolen-token')&&str_contains($lockWorker,'stolen-runner')&&str_contains($lockWorker,'verify-stolen'),'the lock worker fixture must support active-runner lease expiry and stolen-token fencing scenarios');
 $assert(is_file($root.'/tests/migrator-readiness-runtime.php'),'the migration readiness runtime fixture is missing');
 $assert(is_file($root.'/tests/migrator-readiness-lock-worker.php'),'the migration lock race worker fixture is missing');
 $gate=(string)file_get_contents($root.'/../.github/workflows/pr-runtime-gate.yml');

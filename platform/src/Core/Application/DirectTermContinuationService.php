@@ -351,23 +351,8 @@ final class DirectTermContinuationService {
     /** @param array<string,mixed> $delivery */
     private function recordPaymentLinkDeliveryAudit(object $term, int $enrolmentId, array $offer, array $delivery, string $digest, int $administratorUserId, string $now): bool {
         global $wpdb;
-        $safeDelivery = array(
-            'state' => (string) ($delivery['state'] ?? 'failed'),
-            'generated' => (array) ($delivery['generated'] ?? array()),
-            'queued' => (array) ($delivery['queued'] ?? array()),
-            'dispatched' => (array) ($delivery['dispatched'] ?? array()),
-            'confirmed' => (array) ($delivery['confirmed'] ?? array()),
-            'portal' => array(
-                'state' => (string) ($delivery['portal']['state'] ?? 'failed'),
-                'notification_id' => isset($delivery['portal']['notification_id']) ? (int) $delivery['portal']['notification_id'] : null,
-            ),
-            'email' => array(
-                'state' => (string) ($delivery['email']['state'] ?? 'failed'),
-                'handoff_accepted' => !empty($delivery['email']['handoff_accepted']),
-                'provider' => (string) ($delivery['email']['provider'] ?? 'wordpress_mail'),
-            ),
-            'recorded' => !empty($delivery['recorded']),
-        );
+        // The delivery service returns only channel states/ids (never a recipient address or
+        // provider payload); storing it verbatim makes an exact request replay identical.
         $inserted = $wpdb->insert($wpdb->prefix . 'dzn_platform_audit_events', array(
             'aggregate_type' => 'enrolment',
             'aggregate_id' => $enrolmentId,
@@ -380,7 +365,7 @@ final class DirectTermContinuationService {
                 'offer_uid' => (string) ($offer['offer_uid'] ?? ''),
                 'offer_id' => (int) ($offer['offer_id'] ?? 0),
                 'plan_kind' => (string) ($offer['plan_kind'] ?? ''),
-                'delivery' => $safeDelivery,
+                'delivery' => $delivery,
             )),
             'idempotency_key' => $digest,
             'occurred_at' => $now,

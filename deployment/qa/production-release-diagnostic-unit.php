@@ -238,6 +238,14 @@ namespace {
             }
         }
         $GLOBALS['dzn_diag_options']['cron'] = $dznUnknownCron;
+    } elseif ($dznCronMode === 'third_party_cron') {
+        $dznThirdPartyCron = array('version' => 2) + $GLOBALS['dzn_diag_cron'];
+        $dznThirdPartyCron[time() + 420] = array(
+            'ThirdParty/Plugin:Hook@v2' => array(
+                'third-party-event' => array('schedule' => 'third_party_custom_interval', 'args' => array()),
+            ),
+        );
+        $GLOBALS['dzn_diag_options']['cron'] = $dznThirdPartyCron;
     } elseif ($dznCronMode === 'malformed_cron') {
         $GLOBALS['dzn_diag_options']['cron'] = array(
             'version' => 2,
@@ -727,8 +735,22 @@ namespace {
         $assert(($worker['schedule_read_status'] ?? '') === $expectedStatus, 'Unavailable cron status must be explicit.');
         $assert(array_key_exists('scheduled', $worker) && $worker['scheduled'] === null && array_key_exists('occurrences', $worker) && $worker['occurrences'] === null && $worker['recurrence'] === null && $worker['next_run_utc'] === null, 'Unavailable cron must not be reported as unscheduled/clean.');
         $assert(($out['cron_read_status'] ?? '') === $expectedStatus && ($out['cron_hooks'] ?? null) === array(), 'Top-level unavailable cron status/hooks must be explicit.');
+        $diag = $out['cron_diagnostics'] ?? array();
+        $assert(($diag['details_withheld'] ?? false) === true, 'Cron diagnostics must declare details withheld.');
+        if ($mode === 'malformed_cron') {
+            $malformedCategories = $diag['malformed_categories'] ?? array();
+            $assert(($diag['malformed_event_count'] ?? 0) >= 2 && ($malformedCategories['invalid_timestamp'] ?? 0) >= 2, 'Malformed cron must classify structural failure categories without exposing stored text.');
+            $assert(($diag['valid_event_count'] ?? 0) === 1, 'Valid cron entries must remain countable alongside malformed categories.');
+        }
     } else {
         $assert(($out['cron_read_status'] ?? '') === 'ok', 'Supported cron shape must report ok.');
+        $diag = $out['cron_diagnostics'] ?? array();
+        $assert(($diag['details_withheld'] ?? false) === true && ($diag['malformed_event_count'] ?? -1) === 0, 'Supported valid cron shape must report zero malformed entries.');
+        if ($mode === 'third_party_cron') {
+            $assert(($out['cron_recurrence_sanitized'] ?? false) === true, 'Third-party custom recurrence must be sanitized as other.');
+            $assert(($diag['valid_event_count'] ?? 0) === 5 && ($diag['other_hook_count'] ?? 0) === 1 && ($diag['custom_recurrence_count'] ?? 0) === 1, 'Valid third-party hooks/custom recurrences must be classified separately from malformed cron data.');
+            $assert(!str_contains($json, 'ThirdParty/Plugin:Hook@v2') && !str_contains($json, 'third_party_custom_interval'), 'Third-party hook/recurrence names must never be emitted.');
+        }
         $assert(($worker['schedule_read_status'] ?? '') === 'ok', 'Supported cron worker status must report ok.');
         $assert(($worker['scheduled'] ?? false) === true, 'Worker scheduling is missing.');
         $assert(($worker['occurrences'] ?? 0) === 1, 'Worker occurrence count is wrong.');

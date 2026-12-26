@@ -142,6 +142,32 @@ $cronReadStatus = 'absent';
 $cronSupported = false;
 $cronSanitizedRecurrence = false;
 $cron = array();
+$cronTrackedHooks = array(
+    'dzn_post_intro_activation_dispatch',
+    'dzn_lesson_completion_automation_dispatch',
+    'dzn_lesson_reschedule_dispatch',
+    'dzn_google_calendar_projection_dispatch',
+    $meetHook,
+    'dzn_notification_dispatch',
+    'dzn_notification_rule_dispatch',
+);
+$cronDiagnostics = array(
+    'valid_event_count' => 0,
+    'malformed_event_count' => 0,
+    'malformed_categories' => array(
+        'invalid_root' => 0,
+        'invalid_timestamp' => 0,
+        'invalid_event_bucket' => 0,
+        'invalid_hook_name' => 0,
+        'invalid_event_shape' => 0,
+        'invalid_schedule' => 0,
+    ),
+    'other_hook_count' => 0,
+    'custom_recurrence_count' => 0,
+    'details_withheld' => true,
+);
+$cronOtherHooks = array();
+$cronCustomRecurrences = array();
 $cronOptionRaw = get_option('cron', null);
 if (is_array($cronOptionRaw)) {
     if (!array_key_exists('version', $cronOptionRaw)) {
@@ -155,6 +181,7 @@ if (is_array($cronOptionRaw)) {
     }
 } elseif ($cronOptionRaw !== null && $cronOptionRaw !== false) {
     $cronReadStatus = 'malformed';
+    $cronDiagnostics['malformed_categories']['invalid_root'] = 1;
 }
 $cronKnownRecurrences = array(
     'hourly','twicedaily','daily','weekly','five_minutes','dzn_five_minutes','dzn_two_minutes',
@@ -163,14 +190,33 @@ $cronParsedEntries = array();
 if ($cronReadStatus === 'ok') {
     $cronMalformedEntries = false;
     foreach ($cron as $timestamp => $events) {
-        if (!is_int($timestamp) || $timestamp <= 0 || !is_array($events) || $events === array()) {
+        if (!is_int($timestamp) || $timestamp <= 0) {
+            $cronDiagnostics['malformed_categories']['invalid_timestamp']++;
+            $cronMalformedEntries = true;
+            continue;
+        }
+        if (!is_array($events) || $events === array()) {
+            $cronDiagnostics['malformed_categories']['invalid_event_bucket']++;
             $cronMalformedEntries = true;
             continue;
         }
         foreach ($events as $hook => $eventList) {
-            if (!is_string($hook) || $hook === '' || strlen($hook) > 191
-                || preg_match('/^[A-Za-z0-9_.:-]{1,191}$/D', $hook) !== 1
-                || !is_array($eventList) || $eventList === array()) {
+            // WordPress hook names are plugin-defined and may contain characters such as '/',
+            // '@' or Unicode; only non-printable/overlong/empty names are structurally invalid.
+            // The actual hook name is never emitted for untracked hooks.
+            $hookValid = is_string($hook)
+                && $hook !== ''
+                && trim($hook) !== ''
+                && strlen($hook) <= 191
+                && preg_match('/[\x00-\x1F\x7F]/', $hook) !== 1
+                && preg_match('//u', $hook) === 1;
+            if (!$hookValid) {
+                $cronDiagnostics['malformed_categories']['invalid_hook_name']++;
+                $cronMalformedEntries = true;
+                continue;
+            }
+            if (!is_array($eventList) || $eventList === array()) {
+                $cronDiagnostics['malformed_categories']['invalid_event_shape']++;
                 $cronMalformedEntries = true;
                 continue;
             }
@@ -179,6 +225,7 @@ if ($cronReadStatus === 'ok') {
                     || !array_key_exists('schedule', $event)
                     || !array_key_exists('args', $event)
                     || !is_array($event['args'])) {
+                    $cronDiagnostics['malformed_categories']['invalid_event_shape']++;
                     $cronMalformedEntries = true;
                     continue;
                 }
@@ -191,8 +238,10 @@ if ($cronReadStatus === 'ok') {
                     } else {
                         $safeSchedule = 'other';
                         $cronSanitizedRecurrence = true;
+                        $cronCustomRecurrences[(string) $schedule] = true;
                     }
                 } else {
+                    $cronDiagnostics['malformed_categories']['invalid_schedule']++;
                     $cronMalformedEntries = true;
                     continue;
                 }
@@ -201,6 +250,10 @@ if ($cronReadStatus === 'ok') {
                     'hook' => $hook,
                     'schedule' => $safeSchedule,
                 );
+                $cronDiagnostics['valid_event_count']++;
+                if (!in_array($hook, $cronTrackedHooks, true)) {
+                    $cronOtherHooks[(string) $hook] = true;
+                }
             }
         }
     }
@@ -209,6 +262,9 @@ if ($cronReadStatus === 'ok') {
         $cronParsedEntries = array();
     }
 }
+$cronDiagnostics['other_hook_count'] = count($cronOtherHooks);
+$cronDiagnostics['custom_recurrence_count'] = count($cronCustomRecurrences);
+$cronDiagnostics['malformed_event_count'] = array_sum($cronDiagnostics['malformed_categories']);
 $cronSupported = $cronReadStatus === 'ok' || $cronReadStatus === 'absent';
 $hooks = array();
 foreach ($cronParsedEntries as $entry) {
@@ -220,7 +276,7 @@ foreach ($cronParsedEntries as $entry) {
         if ($meetNextRun === null || $timestamp < $meetNextRun) $meetNextRun = $timestamp;
         if (is_string($schedule) && $schedule !== '') $meetRecurrences[$schedule] = true;
     }
-    if (in_array($hook, array('dzn_post_intro_activation_dispatch', 'dzn_lesson_completion_automation_dispatch', 'dzn_lesson_reschedule_dispatch', 'dzn_google_calendar_projection_dispatch', $meetHook), true)) {
+    if (in_array($hook, $cronTrackedHooks, true)) {
         $hooks[$hook] = gmdate('Y-m-d H:i:s', $timestamp);
     }
 }
@@ -1305,6 +1361,7 @@ $out = array(
     'cron_disabled' => defined('DISABLE_WP_CRON') ? (bool) DISABLE_WP_CRON : false,
     'cron_read_status' => $cronReadStatus,
     'cron_recurrence_sanitized' => $cronSanitizedRecurrence,
+    'cron_diagnostics' => $cronDiagnostics,
     'cron_hooks' => $hooks,
     'activation_jobs' => $group('post_intro_activation_jobs', 'state'),
     'failed_jobs' => $failedJobs,

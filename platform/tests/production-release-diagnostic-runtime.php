@@ -344,6 +344,19 @@ if ($mode === 'setup') {
     dzn_release_diagnostic_runtime_assert(unlink($pluginLink), 'could not remove prior plugin link');
     dzn_release_diagnostic_runtime_assert(rename($candidateLink, $pluginLink), 'could not restore candidate plugin link');
     echo json_encode(array('candidate_plugin_restored' => true)), "\n";
+} elseif ($mode === 'third_party_cron_fixture') {
+    update_option('cron', array(
+        'version' => 2,
+        time() + 240 => array(
+            'dzn_google_meet_classroom_worker' => array(
+                'diagnostic-meet' => array('schedule' => 'dzn_five_minutes', 'args' => array()),
+            ),
+            'ThirdParty/Plugin:Hook@v2' => array(
+                'diagnostic-third-party' => array('schedule' => 'third_party_custom_interval', 'args' => array()),
+            ),
+        ),
+    ), false);
+    echo json_encode(array('third_party_cron_fixture' => true)), "\n";
 } elseif ($mode === 'malformed_cron_fixture') {
     update_option('cron', array(
         'version' => 2,

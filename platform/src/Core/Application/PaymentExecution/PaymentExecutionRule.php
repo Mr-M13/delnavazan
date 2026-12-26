@@ -23,7 +23,7 @@ final class PaymentExecutionRule {
     public const CREDENTIAL_STATES=array('unconfigured','configured','invalid');
 
     public const OBJECT_KINDS=array('customer','payment_method','intent','charge','subscription','mandate');
-    public const CANONICAL_KINDS=array('student','purchase','obligation','collection_intent','recurring_enrolment');
+    public const CANONICAL_KINDS=array('student','purchase','obligation','intro_obligation','collection_intent','recurring_enrolment');
     public const OBJECT_STATES=array('linked','superseded','detached');
 
     /** Execution commands this phase can record. The derived state a command reports is either

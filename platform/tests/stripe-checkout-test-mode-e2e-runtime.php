@@ -2807,11 +2807,13 @@ $introRows = $introAttempts();
 dzn_checkout_e2e_assert(($introExpired['checkout_state'] ?? null) === 'open' && count($introRows) === 3, 'A lapsed open attempt must be replaced with one new payable attempt');
 dzn_checkout_e2e_assert((string) $introRows[1]->state === 'expired' && (string) $introRows[1]->close_reason === 'provider_session_expired', 'An open attempt must keep expiring on the existing provider-session window');
 dzn_checkout_e2e_assert((string) $introRows[2]->state === 'open' && (string) $introRows[2]->uid === $introAttempt && $introAttempt !== (string) $introRows[1]->uid, 'The replacement attempt must own the new provider session');
+$introIntentReference = 'pi_' . bin2hex(random_bytes(12));
+$introChargeReference = 'ch_' . bin2hex(random_bytes(12));
 $introBody = (string) wp_json_encode(array(
     'id' => 'evt_IntroWebhook' . bin2hex(random_bytes(6)), 'type' => 'checkout.session.completed', 'created' => time(),
     'data' => array('object' => array(
         'object' => 'checkout.session', 'id' => $introSessionReference, 'livemode' => false, 'status' => 'complete', 'mode' => 'payment', 'payment_status' => 'paid',
-        'amount_total' => 1000, 'currency' => 'aud',
+        'amount_total' => 1000, 'currency' => 'aud', 'payment_intent' => $introIntentReference, 'charge' => $introChargeReference,
         'metadata' => array('obligation_reference' => (string) $introObligation['reference'], 'checkout_attempt_uid' => $introAttempt, 'provider_account_reference' => $accountReference),
     )),
 ));
@@ -2824,6 +2826,129 @@ $introReplay = $intake->receive('stripe', $selector, $introBody, $headersFor($in
 dzn_checkout_e2e_assert(($introReplay['verification_state'] ?? null) === 'verified', 'Duplicate intro webhook must be acknowledged');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $introObligation['obligation_id'])) === $introEvents && $introEvents === 1, 'Duplicate intro webhook must not create duplicate payment evidence');
 dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}commercial_offers") === $offersBeforeIntro, 'Intro webhook must not create a commercial offer');
+$introMappings = $wpdb->get_results($wpdb->prepare("SELECT * FROM {$p}payment_provider_objects WHERE payment_provider_account_id=%d AND canonical_kind='intro_obligation' AND canonical_id=%d AND state='linked' AND active_slot=1 ORDER BY id", $accountId, (int) $introObligation['obligation_id']));
+dzn_checkout_e2e_assert(count($introMappings) === 2, 'A verified introductory payment must map its related PaymentIntent and Charge to the introductory obligation');
+$introRelatedRefund = 're_' . bin2hex(random_bytes(12));
+$introRelatedRefundBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time() - 4, 'livemode' => false,
+    'data' => array('object' => array(
+        'id' => $introRelatedRefund, 'object' => 'refund', 'amount' => 400, 'currency' => 'aud', 'status' => 'succeeded',
+        'created' => time() - 5, 'charge' => $introChargeReference, 'payment_intent' => $introIntentReference,
+        'metadata' => array(),
+    )),
+));
+$introRelatedRefundResult = $intake->receive('stripe', $selector, $introRelatedRefundBody, $headersFor($introRelatedRefundBody));
+dzn_checkout_e2e_assert(($introRelatedRefundResult['verification_state'] ?? null) === 'verified' && (int) ($introRelatedRefundResult['status'] ?? 0) === 200, 'A related-object-only refund for an introductory payment must be acknowledged');
+$introRefundRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}intro_payment_obligations WHERE id=%d", (int) $introObligation['obligation_id']));
+dzn_checkout_e2e_assert($introRefundRow !== null && (int) $introRefundRow->refunded_amount_minor === 400 && (string) $introRefundRow->state === 'paid', 'Related-object-only intro refund must reduce only the mapped introductory obligation');
+$introRefundEvent = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}intro_payment_events WHERE intro_obligation_id=%d ORDER BY id DESC LIMIT 1", (int) $introObligation['obligation_id']));
+dzn_checkout_e2e_assert($introRefundEvent !== null && (string) $introRefundEvent->event_kind === 'refund_recorded' && (string) $introRefundEvent->result_state === 'accepted', 'Related-object-only intro refund must be recorded on the introductory event history');
+$introEventsAfterRefund = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $introObligation['obligation_id']));
+$intake->receive('stripe', $selector, $introRelatedRefundBody, $headersFor($introRelatedRefundBody));
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $introObligation['obligation_id'])) === $introEventsAfterRefund, 'Replayed related-object-only intro refund must remain idempotent');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE provider_key='stripe' AND evidence_reference_digest=%s", \Delnavazan\Platform\Core\Application\CommercialIdempotency::providerReference('stripe', $introRelatedRefund))) === 0, 'Intro-related refund must never create commercial payment evidence');
+
+// Related-object-only intro dispute, reversal and replay, plus conflict/ambiguity refusals.
+$makeUnpaidIntroForMapping = static function (string $label, int $amount = 10000) use ($wpdb, $p, $studentId, $introCourseId, $fixture, $introNow): array {
+    $suffix = bin2hex(random_bytes(5));
+    $wpdb->insert($p . 'booking_requests', array('uid' => Identifier::uid(), 'reference_code' => null, 'student_id' => $studentId, 'requested_instrument_id' => (int) $wpdb->get_var($wpdb->prepare("SELECT instrument_id FROM {$p}courses WHERE id=%d", $introCourseId)), 'selected_intro_course_id' => $introCourseId, 'lifecycle_status' => 'submitted', 'resolution_state' => 'unresolved', 'retention_due_at' => gmdate('Y-m-d H:i:s', time() + 86400), 'version' => 1, 'created_at' => $introNow, 'updated_at' => $introNow, 'created_by' => 1, 'updated_by' => 1));
+    $requestId = (int) $wpdb->insert_id;
+    $wpdb->insert($p . 'booking_request_contact_snapshots', array('booking_request_id' => $requestId, 'snapshot_sequence' => 1, 'full_name' => 'Stripe intro mapping student', 'email' => 'stripe-intro-map-' . $suffix . '@example.invalid', 'mobile' => '+61400000000', 'country' => 'AU', 'city' => 'Sydney', 'timezone' => 'Australia/Sydney', 'communication_language' => 'en', 'whatsapp_same_as_mobile' => 1, 'whatsapp_number' => '+61400000000', 'privacy_notice_version' => '1', 'privacy_notice_accepted' => 1, 'privacy_notice_accepted_at' => $introNow, 'submission_source' => 'runtime', 'created_at' => $introNow));
+    $wpdb->insert($p . 'booking_request_teacher_deliveries', array('uid' => Identifier::uid(), 'booking_request_id' => $requestId, 'requested_time_id' => 0, 'teacher_id' => (int) ($fixture['teachers'][0] ?? 1), 'state' => 'accepting', 'match_strength' => 'strong', 'created_at' => $introNow, 'updated_at' => $introNow));
+    $deliveryId = (int) $wpdb->insert_id;
+    $wpdb->insert($p . 'booking_request_confirmations', array('uid' => Identifier::uid(), 'delivery_id' => $deliveryId, 'booking_request_id' => $requestId, 'requested_time_id' => 0, 'teacher_id' => (int) ($fixture['teachers'][0] ?? 1), 'connection_id' => 0, 'state' => 'awaiting_payment', 'version' => 1, 'starts_at_utc' => gmdate('Y-m-d H:i:s', time() + 86400), 'ends_at_utc' => gmdate('Y-m-d H:i:s', time() + 88200), 'schedule_timezone' => 'Australia/Sydney', 'local_wall_date' => gmdate('Y-m-d', time() + 86400), 'local_wall_time' => '10:00:00', 'provider_code' => 'google_calendar', 'provider_event_digest' => null, 'failure_reason_code' => null, 'attempt_count' => 0, 'next_attempt_at' => $introNow, 'confirmed_at' => null, 'created_at' => $introNow, 'created_by' => 1, 'updated_at' => $introNow, 'updated_by' => 1));
+    $confirmationId = (int) $wpdb->insert_id;
+    $obligation = (new IntroPaymentService())->ensureObligation(array('booking_request_id' => $requestId, 'confirmation_id' => $confirmationId, 'student_id' => $studentId, 'teacher_id' => (int) ($fixture['teachers'][0] ?? 1), 'course_id' => $introCourseId, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => $amount), 'stripe-intro-map-' . $label . '-' . $suffix);
+    return array('obligation_id' => (int) $obligation['obligation_id'], 'reference' => (string) $obligation['reference'], 'amount' => $amount);
+};
+$sendMappedIntroPayment = static function (array $obligation, string $intent, string $charge) use ($intake, $selector, $headersFor, $accountReference): array {
+    $attempt = 'intro' . bin2hex(random_bytes(10));
+    $session = 'cs_test_' . $attempt;
+    $body = (string) wp_json_encode(array(
+        'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'checkout.session.completed', 'created' => time(), 'livemode' => false,
+        'data' => array('object' => array(
+            'object' => 'checkout.session', 'id' => $session, 'livemode' => false, 'status' => 'complete', 'mode' => 'payment', 'payment_status' => 'paid',
+            'amount_total' => (int) $obligation['amount'], 'currency' => 'aud',
+            'payment_intent' => $intent, 'charge' => $charge,
+            'metadata' => array('obligation_reference' => (string) $obligation['reference'], 'checkout_attempt_uid' => $attempt, 'provider_account_reference' => $accountReference),
+        )),
+    ));
+    return $intake->receive('stripe', $selector, $body, $headersFor($body));
+};
+$sendRelatedIntroEvent = static function (string $type, array $object, int $created) use ($intake, $selector, $headersFor): array {
+    $body = (string) wp_json_encode(array('id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => $type, 'created' => $created, 'livemode' => false, 'data' => array('object' => $object)));
+    return $intake->receive('stripe', $selector, $body, $headersFor($body));
+};
+$mappedIntroA = $makeUnpaidIntroForMapping('mapped-a', 10000);
+$intentA = 'pi_' . bin2hex(random_bytes(12));
+$chargeA = 'ch_' . bin2hex(random_bytes(12));
+$mappedPaymentA = $sendMappedIntroPayment($mappedIntroA, $intentA, $chargeA);
+dzn_checkout_e2e_assert(($mappedPaymentA['verification_state'] ?? null) === 'verified', 'Mapped intro A payment must verify');
+$mappingRowsA = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}payment_provider_objects WHERE payment_provider_account_id=%d AND canonical_kind='intro_obligation' AND canonical_id=%d AND state='linked' AND active_slot=1", $accountId, (int) $mappedIntroA['obligation_id']));
+dzn_checkout_e2e_assert($mappingRowsA === 2, 'Mapped intro A must own active PaymentIntent and Charge mappings');
+$disputeRelated = 'dp_' . bin2hex(random_bytes(12));
+$relatedLossAt = gmdate('Y-m-d H:i:s', time() - 80);
+$relatedLoss = $sendRelatedIntroEvent('charge.dispute.closed', array('id' => $disputeRelated, 'object' => 'dispute', 'amount' => 3000, 'currency' => 'aud', 'status' => 'lost', 'created' => time() - 90, 'charge' => $chargeA, 'payment_intent' => $intentA, 'metadata' => array()), time() - 85);
+dzn_checkout_e2e_assert(($relatedLoss['verification_state'] ?? null) === 'verified' && (int) ($relatedLoss['status'] ?? 0) === 200, 'Related-object-only intro dispute must be acknowledged');
+$mappedLossEvent = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}intro_payment_events WHERE intro_obligation_id=%d ORDER BY id DESC LIMIT 1", (int) $mappedIntroA['obligation_id']));
+dzn_checkout_e2e_assert($mappedLossEvent !== null && (string) $mappedLossEvent->event_kind === 'chargeback_recorded' && (string) $mappedLossEvent->result_state === 'accepted', 'Related-object-only lost dispute must record on the intro obligation');
+$mappedEventsAfterLoss = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $mappedIntroA['obligation_id']));
+$sendRelatedIntroEvent('charge.dispute.closed', array('id' => $disputeRelated, 'object' => 'dispute', 'amount' => 3000, 'currency' => 'aud', 'status' => 'lost', 'created' => time() - 90, 'charge' => $chargeA, 'payment_intent' => $intentA, 'metadata' => array()), time() - 80);
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $mappedIntroA['obligation_id'])) === $mappedEventsAfterLoss, 'Replayed related-object-only lost dispute must be idempotent');
+$relatedWon = $sendRelatedIntroEvent('charge.dispute.closed', array('id' => $disputeRelated, 'object' => 'dispute', 'amount' => 3000, 'currency' => 'aud', 'status' => 'won', 'created' => time() - 90, 'charge' => $chargeA, 'payment_intent' => $intentA, 'metadata' => array()), time() - 70);
+dzn_checkout_e2e_assert(($relatedWon['verification_state'] ?? null) === 'verified' && (int) ($relatedWon['status'] ?? 0) === 200, 'Related-object-only intro reversal must be acknowledged');
+$mappedReversalEvent = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}intro_payment_events WHERE intro_obligation_id=%d ORDER BY id DESC LIMIT 1", (int) $mappedIntroA['obligation_id']));
+dzn_checkout_e2e_assert($mappedReversalEvent !== null && (string) $mappedReversalEvent->event_kind === 'chargeback_reversed' && (string) $mappedReversalEvent->result_state === 'accepted', 'Related-object-only dispute reversal must record on the intro obligation');
+$relatedRefundFull = 're_' . bin2hex(random_bytes(12));
+$relatedRefundFullResult = $sendRelatedIntroEvent('refund.created', array('id' => $relatedRefundFull, 'object' => 'refund', 'amount' => 10000, 'currency' => 'aud', 'status' => 'succeeded', 'created' => time() - 60, 'charge' => $chargeA, 'payment_intent' => $intentA, 'metadata' => array()), time() - 55);
+dzn_checkout_e2e_assert(($relatedRefundFullResult['verification_state'] ?? null) === 'verified', 'Related-object-only full refund after reversal must verify');
+$mappedAfterRefund = $wpdb->get_row($wpdb->prepare("SELECT state,refunded_amount_minor FROM {$p}intro_payment_obligations WHERE id=%d", (int) $mappedIntroA['obligation_id']));
+dzn_checkout_e2e_assert($mappedAfterRefund !== null && (string) $mappedAfterRefund->state === 'refunded' && (int) $mappedAfterRefund->refunded_amount_minor === 10000, 'A reversal clearing dispute exposure must allow the related-only full refund on the intro obligation');
+$mappedEventsAfterRefund = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $mappedIntroA['obligation_id']));
+$sendRelatedIntroEvent('refund.created', array('id' => $relatedRefundFull, 'object' => 'refund', 'amount' => 10000, 'currency' => 'aud', 'status' => 'succeeded', 'created' => time() - 60, 'charge' => $chargeA, 'payment_intent' => $intentA, 'metadata' => array()), time() - 55);
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $mappedIntroA['obligation_id'])) === $mappedEventsAfterRefund, 'Replayed related-only full refund must remain idempotent');
+
+// Ambiguous related objects mapped to two different introductory obligations must refuse without moving either.
+$mappedIntroB = $makeUnpaidIntroForMapping('mapped-b', 10000);
+$intentB = 'pi_' . bin2hex(random_bytes(12));
+wp_set_current_user(1);
+(new PaymentProviderObjectService())->link(array(
+    'provider_account_id' => $accountId, 'object_kind' => 'intent', 'canonical_kind' => 'intro_obligation', 'canonical_id' => (int) $mappedIntroB['obligation_id'],
+    'object_reference' => $intentB, 'evidence_channel' => 'staff_record',
+    'evidence_reference' => 'intro-map-b-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_checkout_e2e_key('intro-map-b'));
+$ambiguousRefund = 're_' . bin2hex(random_bytes(12));
+$ambiguousResult = $sendRelatedIntroEvent('refund.created', array('id' => $ambiguousRefund, 'object' => 'refund', 'amount' => 1000, 'currency' => 'aud', 'status' => 'succeeded', 'created' => time() - 30, 'charge' => $chargeA, 'payment_intent' => $intentB, 'metadata' => array()), time() - 25);
+dzn_checkout_e2e_assert(($ambiguousResult['verification_state'] ?? null) === 'verified' && (int) ($ambiguousResult['status'] ?? 0) === 200, 'Ambiguous related-object refund must be acknowledged safely');
+$ambiguousDecision = $wpdb->get_row("SELECT * FROM {$p}payment_provider_event_decisions ORDER BY id DESC LIMIT 1");
+dzn_checkout_e2e_assert($ambiguousDecision !== null && (string) $ambiguousDecision->reason_code === 'ambiguous_obligation_attribution', 'Conflicting intro mappings across related objects must refuse as ambiguous');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id IN (%d,%d)", (int) $mappedIntroA['obligation_id'], (int) $mappedIntroB['obligation_id'])) === $mappedEventsAfterRefund, 'Ambiguous intro refund must not append events to either obligation');
+
+// A related intro mapping on another provider account must refuse rather than fall into commercial unmatched intake.
+wp_set_current_user(1);
+$foreignIntroRef = 'ch_foreign_intro_' . bin2hex(random_bytes(8));
+(new PaymentProviderObjectService())->link(array(
+    'provider_account_id' => $foreignAccountId, 'object_kind' => 'charge', 'canonical_kind' => 'intro_obligation', 'canonical_id' => (int) $mappedIntroB['obligation_id'],
+    'object_reference' => $foreignIntroRef, 'evidence_channel' => 'staff_record',
+    'evidence_reference' => 'intro-foreign-map-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_checkout_e2e_key('intro-foreign-map'));
+$foreignIntroRefund = 're_' . bin2hex(random_bytes(12));
+$foreignIntroResult = $sendRelatedIntroEvent('refund.created', array('id' => $foreignIntroRefund, 'object' => 'refund', 'amount' => 500, 'currency' => 'aud', 'status' => 'succeeded', 'created' => time() - 20, 'charge' => $foreignIntroRef, 'metadata' => array()), time() - 15);
+$foreignIntroDecision = $wpdb->get_row("SELECT * FROM {$p}payment_provider_event_decisions ORDER BY id DESC LIMIT 1");
+dzn_checkout_e2e_assert(($foreignIntroResult['verification_state'] ?? null) === 'verified' && $foreignIntroDecision !== null && (string) $foreignIntroDecision->reason_code === 'ambiguous_obligation_attribution', 'A foreign-account intro mapping must refuse attribution rather than fall into commercial intake');
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_payment_evidence WHERE provider_key='stripe' AND evidence_reference_digest=%s", \Delnavazan\Platform\Core\Application\CommercialIdempotency::providerReference('stripe', $foreignIntroRefund))) === 0, 'Foreign-account intro mapping refusal must not create commercial evidence');
+
+// A wrong livemode/mode event must never append to the intro obligation even with valid related mappings.
+$mappedEventsBeforeMode = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $mappedIntroA['obligation_id']));
+$wrongModeBody = (string) wp_json_encode(array(
+    'id' => 'evt_' . bin2hex(random_bytes(12)), 'type' => 'refund.created', 'created' => time(), 'livemode' => true,
+    'data' => array('object' => array(
+        'id' => 're_' . bin2hex(random_bytes(12)), 'object' => 'refund', 'amount' => 100, 'currency' => 'aud', 'status' => 'succeeded',
+        'created' => time() - 2, 'charge' => $chargeA, 'payment_intent' => $intentA,
+    )),
+));
+$wrongModeResult = $intake->receive('stripe', $selector, $wrongModeBody, $headersFor($wrongModeBody));
+dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $mappedIntroA['obligation_id'])) === $mappedEventsBeforeMode, 'A wrong-mode related-object refund must not append to the intro obligation');
 
 // Signed intro dispute lifecycle: wrong-currency reversal before a valid loss, and contradictory
 // same-timestamp terminal transitions in both delivery orders, keep exposure deterministic.

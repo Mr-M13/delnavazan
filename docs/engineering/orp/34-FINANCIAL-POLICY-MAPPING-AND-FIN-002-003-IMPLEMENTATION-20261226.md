@@ -2,12 +2,20 @@
 
 **Status:** records the Academy Administrator's 2026-12-26 financial policy direction and the
 controlled technical remediation implemented for `ORP-FIN-002` and `ORP-FIN-003` on branch
-`fix/orp-fin-002-003-financial-reconciliation-20261226` (baseline `origin/main` `799d78d1`). This record
+`fix/orp-fin-002-003-financial-reconciliation-20261226` (baseline `origin/main` `799d78d1`).
+On 2026-12-26 the remediation merged through PR #1372 (reviewed head `4c065f2a4b7839fefdbf15d6bbe066ae6ee48b72`,
+merge `6e25a02ce8e9e03e6ccd8fd30225e52c041a589c`) and deployed through canonical Deploy production run
+`51897244844` (build `main-6e25a02ce8e9`, schema 66 unchanged, `db_compatibility=unchanged`, primary
+smoke `RESULT: PASS`, maintenance inactive; read-only diagnostic run `51897579079` confirmed build,
+schema, maintenance and recording containment). Independent review: primary GPT-6.2 Sol cycles 1–12
+returned `BLOCKED`/`CHANGES_REQUIRED`; cycle 13 on the final head failed with `ChatGPT usage limit
+reached` (no usable GPT verdict; not approval); the Administrator-authorised temporary DeepSeek
+independent-session review (`deepseek/deepseek-flash#max`, child `ses_d4f6ba04affeM27I1kI2lunlnc`)
+returned **APPROVED** exact `4c065f2a4b7839fefdbf15d6bbe066ae6ee48b72`, labelled **DeepSeek
+independent-session review (temporary substitution)** and never GPT-6.2 Sol approval. This record
 does **not** close, waive or downgrade any finding. All findings remain **OPEN/unwaived** pending
-exact-head CI, independent review (GPT-6.2 Sol if access is restored, otherwise the authorised
-temporary DeepSeek independent-session reviewer), merge, canonical deployment (if required) and
-formal/cross-model verification. Freeze remains ACTIVE; no production mutation, secret read,
-direct production shell or branch-protection bypass was performed.
+formal/cross-model verification. Freeze remains ACTIVE; no direct production database/config write,
+secret read, direct production shell or branch-protection bypass was performed.
 
 ## 1. Administrator direction (2026-12-26)
 
@@ -55,7 +63,7 @@ the extent stated; residual items below are **escalated, not assumed approved**.
 | **Q-1** — "Exact policy for a payment that arrives after booking/intro closure (auto-refund, credit, manual review, waiver) in each scenario." | **Policy direction received, not the full per-scenario matrix.** Payments after closure must be recorded accurately, never reactivate the booking or create entitlement, and produce a visible financial exception. Refund/credit/alternative enrolment requires an authorised decision consistent with policy; automatic refund/credit is prohibited. This aligns with deployed `ORP-FIN-001` containment (`payment_after_booking_closure` / `booking_closed_after_payment` exceptions). | Exact authorised role/workflow for each disposition (refund vs credit vs waiver vs alternative enrolment), customer-communication expectations, approval/SLA and treatment per closure scenario (cancel/no-show/expiry/rebook) remain unconfirmed; no automatic disposition is implemented. |
 | **Q-2** — "Refund rules for partial payments, instalments, discounts and fees; rounding/currency rules per region." | **Partially answered.** Completed/partial refunds count once; pending and failed refunds are distinguished and excluded until succeeded; refund currency must exactly equal the settled obligation currency; mismatched currency is rejected and preserved with a visible exception (no conversion/assumed rate); inconsistent/over-exposure records are escalated. Partial refunds are accepted up to remaining exposure and accumulate once per provider refund reference. | Fee treatment (Stripe fees/refunds of fees), multi-currency/regional rounding rules, interaction with instalments/discounts/future credit allocation, and whether any post-closure alternative enrolment credit is allowed remain open; technical implementation does not convert currency or auto-credit. |
 | **Q-7** — "Whether accepted chargebacks reduce the refundable captured balance or are handled as a separate manual finance decision (and how chargeback + refund totals reconcile)." | **Answered for technical balance set-off.** Accepted chargebacks and completed refunds both reduce remaining refundable exposure; pending disputes are not counted; reversed disputes restore the balance via evidence state `reversed`; rejected/failed/deferred facts never count; manual refunds, refund assessment and operator remaining-balance reads use the combined exposure; over-exposure facts are preserved/rejected with a visible exception. | Finance/accounting treatment of disputes/reversals beyond the captured obligation ledger (fee treatment, customer-account credits, any policy-specific manual disposition) remains an operational/finance decision; no automatic money movement or customer credit is implemented. |
-| **Q-8** — "Whether verified pre-settlement refund/chargeback evidence is re-evaluated/applied automatically after later settlement or held as an open finance exception for manual resolution (without choosing Q-1/Q-2)." | **Answered for exact, safe automatic re-evaluation.** Verified refund/chargeback facts are retained as `deferred` evidence before settlement or `unmatched` evidence before mapping; when the exact relationship and settlement are available they are deterministically re-evaluated into accepted/rejected evidence and exactly one routed review case (no automatic refund/credit money movement). When attribution/mapping/settlement is ambiguous, absent, inconsistent or automatic reconciliation fails, the fact remains preserved with a visible unresolved exception and pending/refused decision state for retry/operator review. | Operator UI/procedure for permanently ambiguous/unmapped facts, manual repair path for unmatched financial evidence if mapping never resolves, and review SLA remain operational decisions; current implementation never guesses an attribution. Intro-obligation pre-payment refund remains a recorded rejected/exception fact rather than auto-applied (residual noted for reviewer/Administrator direction). |
+| **Q-8** — "Whether verified pre-settlement refund/chargeback evidence is re-evaluated/applied automatically after later settlement or held as an open finance exception for manual resolution (without choosing Q-1/Q-2)." | **Answered for exact, safe automatic re-evaluation.** Verified refund/chargeback facts are retained as `deferred` evidence before settlement or `unmatched` evidence before mapping; when the exact relationship and settlement are available they are deterministically re-evaluated into accepted/rejected evidence and exactly one routed review case (no automatic refund/credit money movement). When attribution/mapping/settlement is ambiguous, absent, inconsistent or automatic reconciliation fails, the fact remains preserved with a visible unresolved exception and pending/refused decision state for retry/operator review. | Operator UI/procedure for permanently ambiguous/unmapped facts, manual repair path for unmatched financial evidence if mapping never resolves, and review SLA remain operational decisions; current implementation never guesses an attribution. Intro-obligation pre-payment refunds are deferred (`refund_awaiting_settlement`) and re-evaluated on later verified payment success (record §7); this does not choose Q-1/Q-2 disposition for other closure/fee cases. |
 
 ## 3. ORP-FIN-002 implementation (existing event/reconciliation architecture)
 
@@ -150,10 +158,10 @@ reconciliation.
   verification) complete.
 - Q-1/Q-2/Q-7/Q-8 residual policy points in §2 require Administrator confirmation; this implementation
   does not choose auto-refund/credit/waiver or fee/rounding/accounting policy.
-- Pre-payment refunds on the separate introductory-payment obligation path remain recorded
-  rejected/visible-exception facts (not auto-re-evaluated after a later intro payment success);
-  commercial payment obligations are auto-reconciled. If direction requires the same automatic
-  re-evaluation for intro obligations, that is a separate follow-up.
+- Pre-payment refunds on the separate introductory-payment obligation path are retained in
+  deferred/visible-exception state (`refund_awaiting_settlement`) and re-evaluated on a later
+  verified payment success, consistent with §7; commercial payment obligations use the same
+  deterministic re-evaluation architecture.
 - Permanent ambiguous/unmapped financial evidence remains visible with an open exception; an
   operator-guided manual repair workflow for financial unmatched evidence (beyond existing success
   evidence repair) is not yet provided.
@@ -583,13 +591,16 @@ addresses them:
    page of newer reversal observations. Signed E2E AC inserts 120 newer matching reversal
    observations between suppression and contradiction and proves the original 1,500 loss still
    restores with exact exposure and one routed review.
-2. **Original unmatched-loss facts for reversal authority:** `chargebackLossFacts` accepts the
-   obligation proven under lock and reads the original verified account/transition facts from the
-   retained non-observation proof even when the evidence row has no stored obligation id or metadata
-   obligation constraint at that point. Signed E2E AD delivers an unmatched older loss, a matching
-   newer reversal bound to the obligation (kept visibly conflicted while the loss is unattributed),
-   then the obligation mapping; reconciliation proves attribution and rejects the loss with no
-   exposure and no review case.
+2. **Original unmatched-loss facts for reversal authority:** the retained non-observation proof
+   reader returns the unmatched loss's original verified account/transition facts.
+   `reconcileFinancialEvidence` passes the mapping-proven target obligation to
+   `chargebackMarkerDecision`, which reconstructs loss facts and compares the complete reversal
+   history; `chargebackLossFacts` retains an optional target parameter for callers holding a
+   stored/proven obligation, while the reversal path deliberately omits it for an unmatched row so
+   reversal metadata alone cannot suppress an unattributed loss. Signed E2E AD delivers an
+   unmatched older loss, a matching newer reversal bound to the obligation (kept visibly conflicted
+   while the loss is unattributed), then the obligation mapping; reconciliation proves attribution
+   and rejects the loss with no exposure and no review case.
 3. **Mapping provenance persisted on immediate unmatched acceptance:** the direct
    `unmatched -> accepted` reconciliation path now captures the active mapping ids/source and
    persists them with the loss proof, and `lossAttributionStillValid` requires the saved mapping
@@ -610,3 +621,41 @@ Local checks at this correction head: all 372 PR PHP source-contract commands, m
 lint pass on native PHP 8.3.35; exact-head CI and next independent review remain required. All
 findings remain OPEN/unwaived pending exact-head verification, review, merge/deploy and
 formal/cross-model verification.
+
+## 17. Cycle 13 review, merge, deployment and diagnostic evidence (2026-12-26)
+
+- **Exact reviewed head:** `4c065f2a4b7839fefdbf15d6bbe066ae6ee48b72` (`fix(orp): defer
+  unmatched-loss suppression until mapping proof`), PR #1372, `45` files, `+6447/-173` vs
+  `origin/main`.
+- **Primary GPT-6.2 reviewer:** cycle 13 attempt `ORP-REV-20261226-FIN002003-13` on the exact head
+  (child `ses_d5078288effe2B7JFJa76tuDS5`) returned execution failure `ChatGPT usage limit
+  reached. Check ChatGPT Settings → Usage for details.` No retry was appropriate while the usage
+  limit was active; the attempt is closed with **no usable verdict; not approval**.
+- **Temporary independent review:** Administrator-authorised fresh read-only `deepseek-reviewer`
+  session `ses_d4f6ba04affeM27I1kI2lunlnc` (`deepseek/deepseek-flash#max`), attempt
+  `ORP-REV-20261226-FIN002003-13-TEMP`, returned **APPROVED** on exact head `4c065f2a...`, recorded
+  only as **DeepSeek independent-session review (temporary substitution)**, never GPT-6.2 Sol
+  approval. No blocking findings; all four cycle-12 findings verified fixed; three non-blocking
+  advisories recorded (align `chargebackLossFacts`/record wording, align stale §2/§5 intro wording,
+  optional unused `$detail`/`$afLink` cleanup) and not changed in the reviewed revision.
+- **Exact-head CI:** PR runtime gate run `51895005737` SUCCESS 22/22 jobs (including `Stripe runtime
+  E2E` scenarios AC–AF, `Finance runtime`, `Post-intro runtime lifecycle`), RCA trusted guard
+  `51895003411` SUCCESS, Stripe Live Mode Guards `51895005749` SUCCESS, 28/28 PR checks; local
+  native PHP 8.3.35: 372 contract commands, method-call check (26831 resolved) and lint clean.
+- **Merge and post-merge main gate:** normal GitHub merge commit
+  `6e25a02ce8e9e03e6ccd8fd30225e52c041a589c`; post-merge main `PR runtime gate` run `51896500188`
+  SUCCESS 22/22; `Stripe Live Mode Guards` `51896500190` SUCCESS; `CodeQL` push `51896498839` SUCCESS.
+- **Canonical deployment:** Deploy production run `51897244844` (dispatch from `main`, exact merge
+  SHA) SUCCESS; before `main-fa3dc3aa8cc7`, after `main-6e25a02ce8e9`, schema 66 unchanged,
+  migrations identical, `db_compatibility=unchanged`, primary smoke `RESULT: PASS`; backup
+  `/home/delnavaz/backups/delnavazan-production-cutover/20261226T043448Z-4155592-6e25a02ce8e9e03e6ccd8fd30225e52c041a589c`;
+  artifacts `production-deployment-6e25a02ce8e9e03e6ccd8fd30225e52c041a589c` and
+  `production-release-6e25a02ce8e9e03e6ccd8fd30225e52c041a589c`.
+- **Read-only diagnostic:** run `51897579079` SUCCESS; artifact
+  `production-release-diagnostic-6e25a02ce8e9e03e6ccd8fd30225e52c041a589c` reports build
+  `main-6e25a02ce8e9`, schema 66, maintenance inactive, plugin active, notification rule-engine
+  cutover disabled/empty, recording containment unchanged (`policy=consent_first`,
+  `provider_control_verified=false`, upcoming recordings disabled).
+- **Status:** `ORP-FIN-002` and `ORP-FIN-003` remain **OPEN/unwaived** pending formal/cross-model
+  verification; all 41 ORP findings remain OPEN/unwaived; freeze remains ACTIVE. Operational
+  escalations in §6 and Q-1/Q-2/Q-7/Q-8 residuals in §2 remain open.

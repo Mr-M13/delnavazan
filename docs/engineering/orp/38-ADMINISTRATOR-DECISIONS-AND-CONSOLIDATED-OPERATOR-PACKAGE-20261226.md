@@ -114,9 +114,10 @@ separately evidenced in the programme record.
 4. **ORP-CLS-001 attendance actors (after PR #1386 deploy):**
    1. Run read-only `wp dzn-meet status`; record only `Provider evidence actor: ready|unconfigured`,
       `Settlement actor: ready|unconfigured`, `Pending settlements: <n>`.
-   2. Confirm provider-evidence actor is `ready`. If it is not ready, stop and use the full
-      idempotent command `wp dzn-meet provision_attendance_actor --user=<administrator_id>` only
-      after noting the unexpected state.
+   2. Confirm provider-evidence actor is `ready`. If it is not ready, do **not** run
+      `--settlement-only`; record the unexpected state, then run the full idempotent command
+      `wp dzn-meet provision_attendance_actor --user=<administrator_id>` which provisions/repairs
+      both actors.
    3. Provision only the missing settlement actor with
       `wp dzn-meet provision_attendance_actor --settlement-only --user=<administrator_id>`
       (fails closed without mutating anything if provider-evidence actor is unconfigured; does not
@@ -184,7 +185,7 @@ Requested authorisation: select an isolated hosting approach (e.g., disposable c
 project or dedicated staging host) with an explicit monthly/hourly budget ceiling, provision
 least-privilege test credentials and a temporary domain/TLS if browser verification is needed, and
 authorise transfer of one operator-controlled verified backup point into the isolated environment
-only. The session must not purchase resources or request/secrets outside approved tooling. A
+only. The session must not purchase resources or request credentials/secrets outside approved tooling. A
 minimal disposable compose/VM using repository images is preferable to a paid production clone if
 representative enough; proposed ceiling: keep cost to the smallest available on-demand instance for
 a short rehearsal window, with exact quote/approval before launch. No production environment change
@@ -196,9 +197,28 @@ is required for the rehearsal.
    into chat). Verify archive checksums/manifest/build identity/schema option before transfer.
 2. Provision isolated stack with no production provider credentials and outbound notifications/
    payments disabled; record exact image/plugin build SHA.
-3. Transfer/decrypt only into isolated host; run `deployment/qa/restore-point.sh --confirm RESTORE`
-   there (documented operator-only restore; never from CI, never production). Keep maintenance mode
-   active during restore.
+3. Transfer/decrypt only into isolated host; prepare the isolated backup root
+   `DZN_BACKUP_ROOT/points/<point>/` with verified manifest/sidecars/archives and an isolated
+   WordPress root (`DZN_BACKUP_WP_ROOT`) with `wp`, `php`, `gzip`, `tar` and `curl` available. The
+   script requires `wp_get_environment_type()` to return `production`; set
+   `WP_ENVIRONMENT_TYPE=production` **only inside the disposable isolated target**, never on the
+   production host. Safe drill invocation (run `--dry-run` first; never default the smoke URL to
+   production):
+
+   ```bash
+   # Inside the isolated target only — never on production.
+   export WP_ENVIRONMENT_TYPE=production
+   export DZN_BACKUP_ROOT=/srv/dzn-isolated/backups
+   export DZN_BACKUP_WP_ROOT=/srv/dzn-isolated/wordpress
+   export DZN_RESTORE_SMOKE_URL=http://127.0.0.1:8080
+   bash deployment/qa/restore-point.sh --dry-run --allow-alt-root --confirm RESTORE
+   bash deployment/qa/restore-point.sh --allow-alt-root --confirm RESTORE
+   ```
+
+   `--allow-alt-root` is mandatory for the non-canonical isolated root; `DZN_RESTORE_SMOKE_URL`
+   must point at the isolated host only (never the default `https://delnavazan.com`); the script
+   logs to the isolated `DZN_BACKUP_ROOT/restore.log`. Never point it at production or run restore
+   from CI. Keep maintenance mode active during restore.
 4. Verify app/schema version, WP load, login/identity, representative admin/teacher/student read
    paths, payment/webhook refusal boundaries with provider doubles, no external email/SMS/WhatsApp/
    Stripe/Calendar/Meet call, and smoke-equivalent checks; measure RPO/RTO and record sanitized

@@ -530,3 +530,44 @@ Local checks at this correction head: all 372 PR PHP source-contract commands, m
 lint pass on native PHP 8.3.35; exact-head CI and next independent review remain required. All
 findings remain OPEN/unwaived pending exact-head verification, review, merge/deploy and
 formal/cross-model verification.
+
+## 15. Independent review cycle 11 corrections (primary GPT-6.2 reviewer)
+
+Cycle 11 returned `CHANGES_REQUIRED` on `12ef2f50` with five findings; this correction round
+addresses them:
+1. **Dedicated loss-proof reader:** `retainedAttributionProofMetadata` scans bounded exception rows
+   for the immutable loss attribution proof carrying the obligation id/digest, independent of newer
+   reversal-observation rows; loss facts, verification and restoration all use this reader. Signed
+   E2E V3 now includes an intervening second matching reversal before the contradiction and proves
+   the suppressed 1,500 loss still restores with one review case.
+2. **Loss-mapping revalidation before restoration:** `lossAttributionStillValid` re-locks the saved
+   loss mapping ids and current related-object mapping set/account binding before restoration may
+   post exposure; accepted financial evidence now also persists related-object digests, attribution
+   source and captured mapping ids. Signed E2E Y1 detaches the suppressed loss mapping before a
+   contradictory reversal and Y2 adds a contradictory mapping for another named loss object; both
+   prove the loss remains rejected/uncounted with visible conflict and no review case.
+3. **Unmatched reversal safety:** restoration accepts nullable offer/obligation objects and leaves
+   unmatched evidence untouched without guessing an obligation; conflict observation/command are
+   still persisted and the decision is recorded. Signed E2E Z delivers a reversal against existing
+   unmatched evidence and proves verified acknowledgement, terminal conflict, persisted conflicted
+   command linked to the evidence id, unchanged unmatched state and unchanged exposure.
+4. **Durable restored-review retry:** `ensureChargebackReviewByEvidence` is called for every
+   accepted chargeback outcome (fresh, conflict or command replay), persists a deterministic
+   `financial_reconciliation_pending` marker with `restored_chargeback_review:true` and
+   evidence/offer/obligation/purchase ids on failure, and resolves it on success. Bounded maintenance
+   step 6 retries open markers, and reversal maintenance recovery also ensures the review. Signed
+   E2E AA injects a routed-review failure after restoration commit, proves counted exposure with no
+   review case plus an open pending marker, then proves maintenance creates exactly one review and
+   resolves the marker.
+5. **Committed reversal outcome replay:** `replayChargebackReversalCommand` loads the deterministic
+   event command before intake recalculates mutable attribution; reversal intake replays a committed
+   conflicted/reversed outcome (including static attribution conflicts and after-loss conflicts) so
+   redelivery after mapping correction records the terminal conflict rather than throwing an
+   idempotency conflict. Signed E2E AB/AB2 interrupt attribution-conflict appends before and after an
+   accepted loss, correct the mapping, and redeliver before maintenance; both replay one terminal
+   conflict with unchanged exposure and no duplicate command/decision.
+
+Local checks at this correction head: all 372 PR PHP source-contract commands, method-call check and
+lint pass on native PHP 8.3.35; exact-head CI and next independent review remain required. All
+findings remain OPEN/unwaived pending exact-head verification, review, merge/deploy and
+formal/cross-model verification.

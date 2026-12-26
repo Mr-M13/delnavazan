@@ -175,6 +175,32 @@ final class CommercialCapacityRepository {
         if(!$complete)$rows=array_slice($rows,0,$limit);
         return array('rows'=>array_values($rows),'complete'=>$complete,'ok'=>true);
     }
+    /** Bounded exception rows for one evidence id (oldest/newest by id desc) for proof readers. */
+    public function exceptionsForEvidence(int $evidenceId,int $limit=100):array{
+        global $wpdb;
+        if($evidenceId<1)return array();
+        $limit=max(1,min(200,$limit));
+        return $wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$this->p}commercial_exceptions WHERE evidence_id=%d ORDER BY id DESC LIMIT %d",
+            $evidenceId,$limit
+        ))?:array();
+    }
+    /** Open durable retry marker for a restored chargeback review on one evidence row. */
+    public function openRestoredReviewExceptionForEvidence(int $evidenceId):?object{
+        return $this->one(
+            "SELECT * FROM {$this->p}commercial_exceptions WHERE evidence_id=%d AND reason_code='financial_reconciliation_pending' AND state='open' AND INSTR(safe_detail,'\"restored_chargeback_review\":true')>0 ORDER BY id DESC LIMIT 1 FOR UPDATE",
+            $evidenceId
+        );
+    }
+    /** Bounded page of open restored-chargeback review retry markers. */
+    public function pendingRestoredReviewExceptions(int $afterId=0,int $limit=25):array{
+        global $wpdb;
+        $afterId=max(0,$afterId);$limit=max(1,min(200,$limit));
+        return $wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$this->p}commercial_exceptions WHERE id>%d AND reason_code='financial_reconciliation_pending' AND state='open' AND safe_detail IS NOT NULL AND INSTR(safe_detail,'\"restored_chargeback_review\":true')>0 ORDER BY id ASC LIMIT %d",
+            $afterId,$limit
+        ))?:array();
+    }
     /** Serialize dispute/financial lifecycle transitions by a keyed advisory lock; release in finally. */
     public function acquireNamedLock(string $key,int $timeout=5):string{
         global $wpdb;

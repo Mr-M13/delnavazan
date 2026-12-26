@@ -801,6 +801,13 @@ final class PaymentEventIntakeService {
                     $obligationId=$obligationReference===null?null:$this->obligationFor((string)$obligationReference);
                     $resolved=$obligationId;
                     if($eventType==='chargeback_reversed'){
+                        $replayedReversal=$this->payments->replayChargebackReversalCommand((int)$event->id);
+                        if($replayedReversal!==null){
+                            if(CommercialPaymentService::chargebackReversalOutcome($replayedReversal)==='conflicted'){
+                                return $this->conflictDecisionFor('chargeback',$replayedReversal['offer_id']??null,$replayedReversal['obligation_id']??null,$replayedReversal['purchase_id']??null,$replayedReversal['evidence_id']??null);
+                            }
+                            return $this->observedDecision($event,$eventType,$replayedReversal['obligation_id']??null,$replayedReversal);
+                        }
                         $reversalAttribution=$this->attributionFor($event,$envelope,$resolved);
                         if(($reversalAttribution['refusal']??null)==='ambiguous_obligation_attribution'){
                             return $this->reversalAttributionConflict($event,$envelope,$resolved??($reversalAttribution['obligation_id']!==null?(int)$reversalAttribution['obligation_id']:null));
@@ -1465,6 +1472,26 @@ final class PaymentEventIntakeService {
         }
         $cursors['unmatched']=count($unmatchedBatch)<$unmatchedLimit?0:(int)$unmatchedBatch[count($unmatchedBatch)-1]->id;
 
+        // 6. Bounded page of durable restored-chargeback review retry markers.
+        $restoredLimit=25;
+        $restoredBatch=$capacity->pendingRestoredReviewExceptions((int)($cursors['restored_review']??0),$restoredLimit);
+        foreach($restoredBatch as $restoredException){
+            $detail=is_string($restoredException->safe_detail??null)?json_decode((string)$restoredException->safe_detail,true):null;
+            if(!is_array($detail))continue;
+            $evidenceId=isset($detail['evidence_id'])?(int)$detail['evidence_id']:0;
+            if($evidenceId<1)continue;
+            try{
+                $this->payments->ensureChargebackReviewByEvidence(
+                    $evidenceId,
+                    isset($detail['offer_id'])&&$detail['offer_id']!==null?(int)$detail['offer_id']:null,
+                    isset($detail['obligation_id'])&&$detail['obligation_id']!==null?(int)$detail['obligation_id']:null,
+                    isset($detail['purchase_id'])&&$detail['purchase_id']!==null?(int)$detail['purchase_id']:null,
+                    isset($detail['occurred_at'])&&is_string($detail['occurred_at'])?$detail['occurred_at']:null
+                );
+            }catch(\Throwable){}
+        }
+        $cursors['restored_review']=count($restoredBatch)<$restoredLimit?0:(int)$restoredBatch[count($restoredBatch)-1]->id;
+
         $this->saveFinancialReconciliationCursors($cursors);
         $results=array();
         foreach(array_keys($obligations) as $obligationId){
@@ -1503,6 +1530,9 @@ final class PaymentEventIntakeService {
                 'r2_consequence_state'=>'not_applicable','r2_reason_code'=>null,'execution_command_id'=>null,'recorded_by'=>$this->recordedBy());
         }
         $this->completeDecision($event,static fn():array=>$decision,'maintenance_reversal_recovery');
+        if($evidenceId!==null&&$evidenceId>0){
+            try{$this->payments->ensureChargebackReviewByEvidence($evidenceId,$offerId,$obligationId,$purchaseId);}catch(\Throwable){}
+        }
     }
 
     /** Publish the terminal conflict decision for an event whose own delivery conflicted and lost its append. */

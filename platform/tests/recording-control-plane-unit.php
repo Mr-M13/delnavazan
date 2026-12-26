@@ -142,5 +142,7 @@ try { $control->withdrawForLessonWithinTransaction(114, 1, 'recording_consent_wi
 catch (RuntimeException $error) { $threw = $error; }
 $fail($threw instanceof RuntimeException && $threw->getMessage() === 'recording_persistence_failed', 'A failed lesson recording disposition lookup must raise recording_persistence_failed');
 $db->fail_get_results = false;
+$zero = $control->withdrawForLessonWithinTransaction(114, 1, 'recording_consent_withdrawn');
+$fail($zero === array('lesson_id' => 114, 'recordings' => array()), 'A successful zero-row lesson disposition lookup must return an empty recording list without throwing');
 
 echo "Recording control plane arity/timestamp/transaction unit passed\n";

@@ -19,7 +19,7 @@ final class DznConsentWorkerFakeWpdb {
     public ?object $lock_row_override = null;
     private ?array $snapshot = null;
 
-    public function query(string $sql): bool {
+    public function query(string $sql): int|bool {
         $sql = trim($sql);
         $this->last_error = '';
         if (strcasecmp($sql, 'START TRANSACTION') === 0) {
@@ -72,15 +72,6 @@ final class DznConsentWorkerFakeWpdb {
             }
         }
         return null;
-    }
-
-    public function get_results(string $sql) {
-        $this->last_error = '';
-        if (str_contains($sql, 'recordings') && $this->fail_recording_query) {
-            $this->last_error = 'db_error';
-            return false;
-        }
-        return array();
     }
 
     public function update(string $table, array $data, array $where): int|false {
@@ -304,6 +295,12 @@ $db->fail_recording_query = true;
 $lookupFailed = $runWorker->run(1);
 $fail(($lookupFailed['processed'] ?? 0) === 1 && ($lookupFailed['retried'] ?? 0) === 1 && ($lookupFailed['completed'] ?? 0) === 0, 'A recording disposition lookup failure must retry instead of completing');
 $fail($db->jobById(16)->state === 'pending' && $db->jobById(16)->last_error_code === 'recording_persistence_failed' && $db->jobById(16)->result_code === null && count($db->events) === 1 && $db->events[0]->event_type === 'retry_scheduled', 'A failed lesson disposition lookup must record a retry, never no_capture_assets completion');
+
+/* A successful zero-row recording disposition lookup must complete truthfully as no_capture_assets. */
+$db->reset(array(array_merge($base, array('id' => 17, 'job_type' => 'recording_disposition', 'source_kind' => 'lesson', 'source_id' => 114))));
+$zeroRows = $runWorker->run(1);
+$fail(($zeroRows['processed'] ?? 0) === 1 && ($zeroRows['completed'] ?? 0) === 1 && ($zeroRows['retried'] ?? 0) === 0, 'A successful zero-row lesson disposition lookup must complete, not retry');
+$fail($db->jobById(17)->state === 'completed' && $db->jobById(17)->result_code === 'no_capture_assets' && $db->jobById(17)->last_error_code === null && count($db->events) === 1 && $db->events[0]->event_type === 'completed', 'Successful zero-row lesson examination must record completed/no_capture_assets with no retry event');
 
 require __DIR__ . '/recording-notice-publication-unit.php';
 

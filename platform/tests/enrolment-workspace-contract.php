@@ -401,6 +401,6 @@ $contains($repositoryForAdmin, array(
     '"SELECT * FROM {$this->p}commercial_purchases WHERE offer_id=%d ORDER BY id DESC LIMIT 1" . ($lock ? \' FOR UPDATE\' : \'\'),',
     'public function purchaseForOfferChecked(',
 ), 'The shared purchaseForOffer read must keep its original body/caller scope; notification uses the checked lookup.');
-$contains($notificationService, array('purchaseForOfferChecked((int) $prep->offer_id, $lock)'), 'Post-intro notification administration must use the checked paid-offer lookup.');
+$contains($postIntro, array('purchaseForOfferChecked((int) $prep->offer_id, $lock)'), 'Post-intro notification administration must use the checked paid-offer lookup.');
 
 echo "Enrolment administration workspace contract passed\n";

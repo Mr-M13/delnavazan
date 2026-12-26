@@ -54,9 +54,15 @@ update_option($lock,array('token'=>'foreign-token','at'=>time()-30),false);
 $releaseLock=new ReflectionMethod(Migrator::class,'release_migration_lock');$releaseLock->setAccessible(true);$releaseLock->invoke(null,'own-token');
 $held=get_option($lock,array());
 dzn_mr_assert(is_array($held)&&($held['token']??'')==='foreign-token','compare-and-delete must preserve a lock owned by another token');
-$refreshLock=new ReflectionMethod(Migrator::class,'refresh_migration_lock');$refreshLock->setAccessible(true);$refreshLock->invoke(null,'foreign-token');
+$refreshLock=new ReflectionMethod(Migrator::class,'refresh_migration_lock');$refreshLock->setAccessible(true);
+dzn_mr_rejected(fn()=>$refreshLock->invoke(null,'foreign-token'),'Migration lock unavailable; schema upgrade did not complete','lock lease refresh without the session advisory lock must fail closed');
+$sessionNameMethod=new ReflectionMethod(Migrator::class,'migration_session_lock_name');$sessionNameMethod->setAccessible(true);
+$sessionName=(string)$sessionNameMethod->invoke(null);
+dzn_mr_assert((string)$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s,0)',$sessionName))==='1','session advisory lock must be acquirable for the lease helper fixture');
+$refreshLock->invoke(null,'foreign-token');
 $held=get_option($lock,array());
 dzn_mr_assert(is_array($held)&&($held['token']??'')==='foreign-token'&&(int)($held['at']??0)>=time()-1,'lock lease refresh must preserve the token and update its timestamp');
+dzn_mr_assert((string)$wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$sessionName))==='1','session advisory lock must release after the lease helper fixture');
 delete_option($lock);
 dzn_mr_assert(!get_option($lock,false),'lock helper fixture cleanup must remove the lock option');
 

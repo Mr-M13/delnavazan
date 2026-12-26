@@ -666,32 +666,85 @@ final class Migrator {
 		}
 		return false;
 	}
+	private static function migration_session_lock_name(): string {
+		global $wpdb;
+		$database = defined( 'DB_NAME' ) ? (string) constant( 'DB_NAME' ) : '';
+		$optionsTable = isset( $wpdb->options ) ? (string) $wpdb->options : ( string ) ( $wpdb->prefix . 'options' );
+		return 'dzn_mig_' . substr( hash( 'sha256', $database . '|' . $optionsTable ), 0, 48 );
+	}
+	private static function try_acquire_migration_session_lock(): bool {
+		global $wpdb;
+		$result = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', self::migration_session_lock_name() ) );
+		if ( (string) $wpdb->last_error !== '' ) {
+			throw new \RuntimeException( 'Migration lock unavailable; schema upgrade did not complete: '.$wpdb->last_error );
+		}
+		return (string) $result === '1';
+	}
+	private static function session_holds_migration_lock(): bool {
+		global $wpdb;
+		$result = $wpdb->get_var( $wpdb->prepare( 'SELECT IS_USED_LOCK(%s) = CONNECTION_ID()', self::migration_session_lock_name() ) );
+		if ( (string) $wpdb->last_error !== '' ) {
+			throw new \RuntimeException( 'Migration lock unavailable; schema upgrade did not complete: '.$wpdb->last_error );
+		}
+		return (string) $result === '1';
+	}
+	private static function release_migration_session_lock(): void {
+		global $wpdb;
+		try {
+			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', self::migration_session_lock_name() ) );
+		} catch ( \Throwable $exception ) {
+			// The database also releases a session lock when its connection ends.
+		}
+	}
 	private static function acquire_migration_lock( string $token ): void {
 		$deadline = microtime( true ) + self::LOCK_WAIT_SECONDS;
-		while ( true ) {
-			if ( self::try_acquire_migration_lock( $token ) ) {
-				$raw = self::read_migration_lock_raw();
-				$lock = $raw !== null ? maybe_unserialize( $raw ) : null;
-				if ( is_array( $lock ) && ( $lock['token'] ?? '' ) === $token ) {
-					return;
+		$sessionAcquired = false;
+		try {
+			while ( true ) {
+				if ( ! $sessionAcquired ) {
+					$sessionAcquired = self::try_acquire_migration_session_lock();
 				}
-				throw new \RuntimeException( 'Migration lock unavailable; schema upgrade did not complete' );
-			}
-			$reclaimed = false;
-			$raw = self::read_migration_lock_raw();
-			if ( $raw !== null ) {
-				$lock = maybe_unserialize( $raw );
-				if ( is_array( $lock ) && isset( $lock['at'] ) && time() - (int) $lock['at'] >= self::LOCK_TTL_SECONDS ) {
-					$reclaimed = self::delete_migration_lock_if_raw( $raw );
+				if ( $sessionAcquired ) {
+					if ( self::try_acquire_migration_lock( $token ) ) {
+						$raw = self::read_migration_lock_raw();
+						$lock = $raw !== null ? maybe_unserialize( $raw ) : null;
+						if ( is_array( $lock ) && ( $lock['token'] ?? '' ) === $token ) {
+							return;
+						}
+						throw new \RuntimeException( 'Migration lock unavailable; schema upgrade did not complete' );
+					}
+					$reclaimed = false;
+					$raw = self::read_migration_lock_raw();
+					if ( $raw !== null ) {
+						$lock = maybe_unserialize( $raw );
+						// The named session lock proves the previous owner is not active; the
+						// value-matched delete also preserves a row replaced by a concurrent writer.
+						if ( is_array( $lock ) && isset( $lock['at'] ) && time() - (int) $lock['at'] >= self::LOCK_TTL_SECONDS ) {
+							$reclaimed = self::delete_migration_lock_if_raw( $raw );
+						}
+					}
+					if ( microtime( true ) >= $deadline ) {
+						throw new \RuntimeException( 'Migration lock unavailable; schema upgrade did not complete' );
+					}
+					usleep( $reclaimed ? 50000 : 250000 );
+				} else {
+					if ( microtime( true ) >= $deadline ) {
+						throw new \RuntimeException( 'Migration lock unavailable; schema upgrade did not complete' );
+					}
+					usleep( 250000 );
 				}
 			}
-			if ( microtime( true ) >= $deadline ) {
-				throw new \RuntimeException( 'Migration lock unavailable; schema upgrade did not complete' );
+		} catch ( \Throwable $exception ) {
+			if ( $sessionAcquired ) {
+				self::release_migration_session_lock();
 			}
-			usleep( $reclaimed ? 50000 : 250000 );
+			throw $exception;
 		}
 	}
 	private static function refresh_migration_lock( string $token ): void {
+		if ( ! self::session_holds_migration_lock() ) {
+			throw new \RuntimeException( 'Migration lock unavailable; schema upgrade did not complete' );
+		}
 		$raw = self::read_migration_lock_raw();
 		if ( $raw === null ) {
 			throw new \RuntimeException( 'Migration lock unavailable; schema upgrade did not complete' );
@@ -711,19 +764,34 @@ final class Migrator {
 		}
 		self::invalidate_migration_lock_cache();
 	}
+	private static function assert_migration_lock_owned( string $token ): void {
+		// Session proof plus value-matched lease ownership must still hold before any
+		// progress marker or schema advancement is published.
+		self::refresh_migration_lock( $token );
+	}
+	private static function record_completed_migration( string $token, array $done ): void {
+		self::assert_migration_lock_owned( $token );
+		$saved = update_option( self::COMPLETED, $done, false );
+		if ( $saved === false ) {
+			$stored = (array) get_option( self::COMPLETED, array() );
+			if ( $stored !== $done ) {
+				throw new \RuntimeException( 'Migration verification failed: completed migration marker could not be saved' );
+			}
+		}
+	}
 	private static function release_migration_lock( string $token ): void {
 		try {
 			$raw = self::read_migration_lock_raw();
-			if ( $raw === null ) {
-				return;
-			}
-			$lock = maybe_unserialize( $raw );
-			if ( is_array( $lock ) && ( $lock['token'] ?? '' ) === $token ) {
-				self::delete_migration_lock_if_raw( $raw );
+			if ( $raw !== null ) {
+				$lock = maybe_unserialize( $raw );
+				if ( is_array( $lock ) && ( $lock['token'] ?? '' ) === $token ) {
+					self::delete_migration_lock_if_raw( $raw );
+				}
 			}
 		} catch ( \Throwable $exception ) {
 			// Best-effort release must never mask an upgrade failure already in flight.
 		}
+		self::release_migration_session_lock();
 	}
 	public static function on_activation(): void { self::ensure_capabilities(); self::maybe_upgrade(); }
 	public static function maybe_upgrade(): void {
@@ -763,7 +831,7 @@ final class Migrator {
 		self::ensure_capabilities();
 		$token = wp_generate_uuid4();
 		self::acquire_migration_lock( $token );
-		self::refresh_migration_lock( $token );
+		try { self::refresh_migration_lock( $token ); } catch ( \Throwable $exception ) { self::release_migration_lock( $token ); throw $exception; }
 		// Schema-40 installs may hold a canonical link with a stale compatibility
 		// projection. Fresh installs have no principal data to repair.
 		try {
@@ -771,13 +839,13 @@ final class Migrator {
 			if ( (string) get_option( self::OPTION ) === '40' && ! in_array( '041_teacher_principal_projection_repair', $completed, true ) ) {
 				self::install_teacher_principal_projection_repair();
 				$completed[] = '041_teacher_principal_projection_repair';
-				update_option( self::COMPLETED, $completed, false );
+				self::record_completed_migration( $token, $completed );
 			}
 		} catch ( \Throwable $exception ) {
 			self::release_migration_lock( $token );
 			throw $exception;
 		}
-		try { foreach(array('001_initial_core_schema'=>array(__CLASS__,'install'),'002_principal_invitation_foundation'=>array(__CLASS__,'install_principal_invitation_foundation'),'003_invitation_recipient_snapshot'=>array(__CLASS__,'install_invitation_recipient_snapshot'),'004_teaching_eligibility_foundation'=>array(__CLASS__,'install_teaching_eligibility_foundation'),'005_teacher_availability_foundation'=>array(__CLASS__,'install_teacher_availability_foundation'),'006_booking_request_core'=>array(__CLASS__,'install_booking_request_core'),'007_booking_request_intake_privacy'=>array(__CLASS__,'install_booking_request_intake_privacy'),'008_coordination_candidate_foundation'=>array(__CLASS__,'install_coordination_candidate_foundation'),'009_teacher_availability_assent'=>array(__CLASS__,'install_teacher_availability_assent'),'010_proposal_foundation'=>array(__CLASS__,'install_proposal_foundation'),'011_provisional_acceptance_evidence'=>array(__CLASS__,'install_provisional_acceptance_evidence'),'012_student_identity_acceptance_authority'=>array(__CLASS__,'install_student_identity_acceptance_authority'),'013_final_acceptance_arrangement_foundation'=>array(__CLASS__,'install_final_acceptance_arrangement_foundation'),'014_canonical_enrolment_foundation'=>array(__CLASS__,'install_canonical_enrolment_foundation'),'015_enrolment_conversion_authority'=>array(__CLASS__,'install_enrolment_conversion_authority'),'016_teacher_assignment_foundation'=>array(__CLASS__,'install_teacher_assignment_foundation'),'017_canonical_term_foundation'=>array(__CLASS__,'install_canonical_term_foundation'),'018_canonical_term_authority'=>array(__CLASS__,'install_canonical_term_authority'),'019_canonical_enrolment_lifecycle_authority'=>array(__CLASS__,'install_canonical_enrolment_lifecycle_authority'),'020_canonical_lesson_authority'=>array(__CLASS__,'install_canonical_lesson_authority'),'021_canonical_lesson_schedule_authority'=>array(__CLASS__,'install_canonical_lesson_schedule_authority'),'022_canonical_lesson_delivery_attendance_authority'=>array(__CLASS__,'install_canonical_lesson_delivery_attendance_authority'),'023_canonical_attendance_intake_authority'=>array(__CLASS__,'install_canonical_attendance_intake_authority'),'024_post_intro_continuation_slot_reservation_authority'=>array(__CLASS__,'install_canonical_continuation_authority'),'025_commercial_purchase_funding_authority'=>array(__CLASS__,'install_commercial_purchase_authority'),'026_renewal_recurring_enrolment_authority'=>array(__CLASS__,'install_renewal_recurring_enrolment_authority'),'027_google_calendar_meet_provider_integration'=>array(__CLASS__,'install_google_calendar_meet_provider_integration'),'028_payment_execution_seam_provider_adapter'=>array(__CLASS__,'install_payment_execution_seam'),'029_payment_event_decision_claim_authority'=>array(__CLASS__,'install_payment_event_decision_claim_authority'),'030_finance_payability_rate_statement_authority'=>array(__CLASS__,'install_finance_payability_rate_statement_authority'),'031_portal_facing_services_principal_authorization'=>array(__CLASS__,'install_portal_facing_services_principal_authorization'),'032_notification_communications_authority'=>array(__CLASS__,'install_notification_communications_authority'),'033_core_dataset_technical_prerequisites'=>array(__CLASS__,'install_core_dataset_technical_prerequisites'),'034_teacher_onboarding_lifecycle'=>array(__CLASS__,'install_teacher_onboarding_lifecycle'),'035_provider_reference_vault'=>array(__CLASS__,'install_provider_reference_vault'),'036_checkout_session_authority'=>array(__CLASS__,'install_checkout_session_authority'),'037_student_account_claim_invitation_authority'=>array(__CLASS__,'install_student_account_claim_invitation_authority'),'038_operational_cashbook_authority'=>array(__CLASS__,'install_operational_cashbook_authority'),'039_payment_secret_cipher_version_width'=>array(__CLASS__,'install_payment_secret_cipher_version_width'),'040_notification_cipher_version_width'=>array(__CLASS__,'install_notification_cipher_version_width'),'042_booking_teacher_delivery'=>array(__CLASS__,'install_booking_teacher_delivery')) as $id=>$migration){$done=(array)get_option(self::COMPLETED,array());if(in_array($id,$done,true))continue;self::refresh_migration_lock($token);call_user_func($migration);self::verify_schema();if($id==='002_principal_invitation_foundation'||$id==='003_invitation_recipient_snapshot'){self::verify_principal_invitation_schema();self::verify_delivery_preparation_schema();}if($id==='004_teaching_eligibility_foundation')self::verify_teaching_eligibility_schema();if($id==='005_teacher_availability_foundation')self::verify_teacher_availability_schema();if($id==='006_booking_request_core')self::verify_booking_request_schema();if($id==='007_booking_request_intake_privacy')self::verify_booking_request_intake_privacy_schema();if($id==='008_coordination_candidate_foundation')self::verify_coordination_candidate_schema();if($id==='009_teacher_availability_assent')self::verify_teacher_availability_assent_schema();if($id==='010_proposal_foundation')self::verify_proposal_schema();if($id==='011_provisional_acceptance_evidence')self::verify_provisional_acceptance_schema();if($id==='012_student_identity_acceptance_authority')self::verify_student_identity_acceptance_authority_schema();if($id==='013_final_acceptance_arrangement_foundation')self::verify_final_acceptance_arrangement_schema();if($id==='014_canonical_enrolment_foundation')self::verify_canonical_enrolment_schema();if($id==='015_enrolment_conversion_authority')self::verify_enrolment_conversion_schema();if($id==='016_teacher_assignment_foundation')self::verify_teacher_assignment_schema();if($id==='017_canonical_term_foundation')self::verify_canonical_term_schema();if($id==='018_canonical_term_authority')self::verify_canonical_term_authority_schema();if($id==='019_canonical_enrolment_lifecycle_authority')self::verify_canonical_enrolment_lifecycle_authority_schema();if($id==='020_canonical_lesson_authority')self::verify_canonical_lesson_authority_schema();if($id==='021_canonical_lesson_schedule_authority')self::verify_canonical_lesson_schedule_authority_schema();if($id==='022_canonical_lesson_delivery_attendance_authority')self::verify_canonical_lesson_delivery_authority_schema();if($id==='023_canonical_attendance_intake_authority')self::verify_canonical_attendance_intake_schema();if($id==='024_post_intro_continuation_slot_reservation_authority')self::verify_canonical_continuation_schema();if($id==='025_commercial_purchase_funding_authority')self::verify_commercial_purchase_schema();if($id==='026_renewal_recurring_enrolment_authority')self::verify_renewal_recurring_enrolment_schema();if($id==='027_google_calendar_meet_provider_integration')self::verify_google_calendar_meet_provider_integration_schema();if($id==='028_payment_execution_seam_provider_adapter')self::verify_payment_execution_schema();if($id==='029_payment_event_decision_claim_authority')self::verify_payment_event_decision_claim_schema();if($id==='030_finance_payability_rate_statement_authority')self::verify_finance_payability_rate_statement_schema();if($id==='031_portal_facing_services_principal_authorization')self::verify_portal_facing_services_schema();if($id==='032_notification_communications_authority')self::verify_notification_communications_schema();if($id==='033_core_dataset_technical_prerequisites')self::verify_core_dataset_technical_prerequisites_schema();if($id==='034_teacher_onboarding_lifecycle')self::verify_teacher_onboarding_lifecycle_schema();if($id==='035_provider_reference_vault')self::verify_provider_reference_vault_schema();if($id==='036_checkout_session_authority')self::verify_checkout_session_authority_schema();if($id==='037_student_account_claim_invitation_authority')self::verify_student_account_claim_invitation_schema();if($id==='038_operational_cashbook_authority')self::verify_operational_cashbook_schema();if($id==='039_payment_secret_cipher_version_width')self::verify_payment_secret_cipher_version_width();if($id==='040_notification_cipher_version_width')self::verify_notification_cipher_version_width();if($id==='042_booking_teacher_delivery')self::verify_booking_teacher_delivery_schema();$done[]=$id;update_option(self::COMPLETED,$done,false);} self::refresh_migration_lock($token); self::verify_canonical_lesson_schedule_authority_schema();self::verify_portal_facing_services_schema();self::verify_teacher_onboarding_lifecycle_schema();self::verify_booking_teacher_delivery_schema(); }
+		try { foreach(array('001_initial_core_schema'=>array(__CLASS__,'install'),'002_principal_invitation_foundation'=>array(__CLASS__,'install_principal_invitation_foundation'),'003_invitation_recipient_snapshot'=>array(__CLASS__,'install_invitation_recipient_snapshot'),'004_teaching_eligibility_foundation'=>array(__CLASS__,'install_teaching_eligibility_foundation'),'005_teacher_availability_foundation'=>array(__CLASS__,'install_teacher_availability_foundation'),'006_booking_request_core'=>array(__CLASS__,'install_booking_request_core'),'007_booking_request_intake_privacy'=>array(__CLASS__,'install_booking_request_intake_privacy'),'008_coordination_candidate_foundation'=>array(__CLASS__,'install_coordination_candidate_foundation'),'009_teacher_availability_assent'=>array(__CLASS__,'install_teacher_availability_assent'),'010_proposal_foundation'=>array(__CLASS__,'install_proposal_foundation'),'011_provisional_acceptance_evidence'=>array(__CLASS__,'install_provisional_acceptance_evidence'),'012_student_identity_acceptance_authority'=>array(__CLASS__,'install_student_identity_acceptance_authority'),'013_final_acceptance_arrangement_foundation'=>array(__CLASS__,'install_final_acceptance_arrangement_foundation'),'014_canonical_enrolment_foundation'=>array(__CLASS__,'install_canonical_enrolment_foundation'),'015_enrolment_conversion_authority'=>array(__CLASS__,'install_enrolment_conversion_authority'),'016_teacher_assignment_foundation'=>array(__CLASS__,'install_teacher_assignment_foundation'),'017_canonical_term_foundation'=>array(__CLASS__,'install_canonical_term_foundation'),'018_canonical_term_authority'=>array(__CLASS__,'install_canonical_term_authority'),'019_canonical_enrolment_lifecycle_authority'=>array(__CLASS__,'install_canonical_enrolment_lifecycle_authority'),'020_canonical_lesson_authority'=>array(__CLASS__,'install_canonical_lesson_authority'),'021_canonical_lesson_schedule_authority'=>array(__CLASS__,'install_canonical_lesson_schedule_authority'),'022_canonical_lesson_delivery_attendance_authority'=>array(__CLASS__,'install_canonical_lesson_delivery_attendance_authority'),'023_canonical_attendance_intake_authority'=>array(__CLASS__,'install_canonical_attendance_intake_authority'),'024_post_intro_continuation_slot_reservation_authority'=>array(__CLASS__,'install_canonical_continuation_authority'),'025_commercial_purchase_funding_authority'=>array(__CLASS__,'install_commercial_purchase_authority'),'026_renewal_recurring_enrolment_authority'=>array(__CLASS__,'install_renewal_recurring_enrolment_authority'),'027_google_calendar_meet_provider_integration'=>array(__CLASS__,'install_google_calendar_meet_provider_integration'),'028_payment_execution_seam_provider_adapter'=>array(__CLASS__,'install_payment_execution_seam'),'029_payment_event_decision_claim_authority'=>array(__CLASS__,'install_payment_event_decision_claim_authority'),'030_finance_payability_rate_statement_authority'=>array(__CLASS__,'install_finance_payability_rate_statement_authority'),'031_portal_facing_services_principal_authorization'=>array(__CLASS__,'install_portal_facing_services_principal_authorization'),'032_notification_communications_authority'=>array(__CLASS__,'install_notification_communications_authority'),'033_core_dataset_technical_prerequisites'=>array(__CLASS__,'install_core_dataset_technical_prerequisites'),'034_teacher_onboarding_lifecycle'=>array(__CLASS__,'install_teacher_onboarding_lifecycle'),'035_provider_reference_vault'=>array(__CLASS__,'install_provider_reference_vault'),'036_checkout_session_authority'=>array(__CLASS__,'install_checkout_session_authority'),'037_student_account_claim_invitation_authority'=>array(__CLASS__,'install_student_account_claim_invitation_authority'),'038_operational_cashbook_authority'=>array(__CLASS__,'install_operational_cashbook_authority'),'039_payment_secret_cipher_version_width'=>array(__CLASS__,'install_payment_secret_cipher_version_width'),'040_notification_cipher_version_width'=>array(__CLASS__,'install_notification_cipher_version_width'),'042_booking_teacher_delivery'=>array(__CLASS__,'install_booking_teacher_delivery')) as $id=>$migration){$done=(array)get_option(self::COMPLETED,array());if(in_array($id,$done,true))continue;self::refresh_migration_lock($token);call_user_func($migration);self::verify_schema();if($id==='002_principal_invitation_foundation'||$id==='003_invitation_recipient_snapshot'){self::verify_principal_invitation_schema();self::verify_delivery_preparation_schema();}if($id==='004_teaching_eligibility_foundation')self::verify_teaching_eligibility_schema();if($id==='005_teacher_availability_foundation')self::verify_teacher_availability_schema();if($id==='006_booking_request_core')self::verify_booking_request_schema();if($id==='007_booking_request_intake_privacy')self::verify_booking_request_intake_privacy_schema();if($id==='008_coordination_candidate_foundation')self::verify_coordination_candidate_schema();if($id==='009_teacher_availability_assent')self::verify_teacher_availability_assent_schema();if($id==='010_proposal_foundation')self::verify_proposal_schema();if($id==='011_provisional_acceptance_evidence')self::verify_provisional_acceptance_schema();if($id==='012_student_identity_acceptance_authority')self::verify_student_identity_acceptance_authority_schema();if($id==='013_final_acceptance_arrangement_foundation')self::verify_final_acceptance_arrangement_schema();if($id==='014_canonical_enrolment_foundation')self::verify_canonical_enrolment_schema();if($id==='015_enrolment_conversion_authority')self::verify_enrolment_conversion_schema();if($id==='016_teacher_assignment_foundation')self::verify_teacher_assignment_schema();if($id==='017_canonical_term_foundation')self::verify_canonical_term_schema();if($id==='018_canonical_term_authority')self::verify_canonical_term_authority_schema();if($id==='019_canonical_enrolment_lifecycle_authority')self::verify_canonical_enrolment_lifecycle_authority_schema();if($id==='020_canonical_lesson_authority')self::verify_canonical_lesson_authority_schema();if($id==='021_canonical_lesson_schedule_authority')self::verify_canonical_lesson_schedule_authority_schema();if($id==='022_canonical_lesson_delivery_attendance_authority')self::verify_canonical_lesson_delivery_authority_schema();if($id==='023_canonical_attendance_intake_authority')self::verify_canonical_attendance_intake_schema();if($id==='024_post_intro_continuation_slot_reservation_authority')self::verify_canonical_continuation_schema();if($id==='025_commercial_purchase_funding_authority')self::verify_commercial_purchase_schema();if($id==='026_renewal_recurring_enrolment_authority')self::verify_renewal_recurring_enrolment_schema();if($id==='027_google_calendar_meet_provider_integration')self::verify_google_calendar_meet_provider_integration_schema();if($id==='028_payment_execution_seam_provider_adapter')self::verify_payment_execution_schema();if($id==='029_payment_event_decision_claim_authority')self::verify_payment_event_decision_claim_schema();if($id==='030_finance_payability_rate_statement_authority')self::verify_finance_payability_rate_statement_schema();if($id==='031_portal_facing_services_principal_authorization')self::verify_portal_facing_services_schema();if($id==='032_notification_communications_authority')self::verify_notification_communications_schema();if($id==='033_core_dataset_technical_prerequisites')self::verify_core_dataset_technical_prerequisites_schema();if($id==='034_teacher_onboarding_lifecycle')self::verify_teacher_onboarding_lifecycle_schema();if($id==='035_provider_reference_vault')self::verify_provider_reference_vault_schema();if($id==='036_checkout_session_authority')self::verify_checkout_session_authority_schema();if($id==='037_student_account_claim_invitation_authority')self::verify_student_account_claim_invitation_schema();if($id==='038_operational_cashbook_authority')self::verify_operational_cashbook_schema();if($id==='039_payment_secret_cipher_version_width')self::verify_payment_secret_cipher_version_width();if($id==='040_notification_cipher_version_width')self::verify_notification_cipher_version_width();if($id==='042_booking_teacher_delivery')self::verify_booking_teacher_delivery_schema();$done[]=$id;self::record_completed_migration($token,$done);} self::refresh_migration_lock($token); self::verify_canonical_lesson_schedule_authority_schema();self::verify_portal_facing_services_schema();self::verify_teacher_onboarding_lifecycle_schema();self::verify_booking_teacher_delivery_schema(); }
 		catch ( \Throwable $exception ) {
 			self::release_migration_lock( $token );
 			throw $exception;
@@ -787,232 +855,232 @@ final class Migrator {
 			self::refresh_migration_lock($token);
 			if(!in_array('043_booking_teacher_response',$done,true)){self::refresh_migration_lock($token);
 				self::install_booking_teacher_response();self::verify_schema();self::verify_booking_teacher_response_schema();
-				$done[]='043_booking_teacher_response';update_option(self::COMPLETED,$done,false);
+				$done[]='043_booking_teacher_response';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('044_booking_notification_recovery',$done,true)){self::refresh_migration_lock($token);
 				self::install_booking_notification_recovery();self::verify_booking_teacher_response_schema();self::verify_google_oauth_scope_policy();
-				$done[]='044_booking_notification_recovery';update_option(self::COMPLETED,$done,false);
+				$done[]='044_booking_notification_recovery';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('045_renewal_cycle_automatic_charge_at',$done,true)){self::refresh_migration_lock($token);
 				self::install_renewal_cycle_automatic_charge_at();self::verify_renewal_recurring_enrolment_schema();
-				$done[]='045_renewal_cycle_automatic_charge_at';update_option(self::COMPLETED,$done,false);
+				$done[]='045_renewal_cycle_automatic_charge_at';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('046_google_oauth_openid_subject',$done,true)){self::refresh_migration_lock($token);
 				self::install_google_oauth_openid_subject();self::verify_google_oauth_scope_policy();
-				$done[]='046_google_oauth_openid_subject';update_option(self::COMPLETED,$done,false);
+				$done[]='046_google_oauth_openid_subject';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('047_stripe_canonical_account_reference',$done,true)){self::refresh_migration_lock($token);
 				self::install_stripe_canonical_account_reference();self::verify_stripe_canonical_account_reference();
-				$done[]='047_stripe_canonical_account_reference';update_option(self::COMPLETED,$done,false);
+				$done[]='047_stripe_canonical_account_reference';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('048_post_intro_enrolment_automation',$done,true)){self::refresh_migration_lock($token);
 				self::install_post_intro_enrolment_automation();self::verify_post_intro_enrolment_automation_schema();
-				$done[]='048_post_intro_enrolment_automation';update_option(self::COMPLETED,$done,false);
+				$done[]='048_post_intro_enrolment_automation';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('049_finance_administration',$done,true)){self::refresh_migration_lock($token);
 				self::install_finance_administration();self::verify_finance_administration_schema();
-				$done[]='049_finance_administration';update_option(self::COMPLETED,$done,false);
+				$done[]='049_finance_administration';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('050_intro_payment_authority',$done,true)){self::refresh_migration_lock($token);
 				self::install_intro_payment_authority();self::verify_intro_payment_authority_schema();
-				$done[]='050_intro_payment_authority';update_option(self::COMPLETED,$done,false);
+				$done[]='050_intro_payment_authority';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('051_teacher_rate_origin',$done,true)){self::refresh_migration_lock($token);
 				self::install_teacher_rate_origin();self::verify_teacher_rate_origin_schema();self::verify_finance_payability_rate_statement_schema();
-				$done[]='051_teacher_rate_origin';update_option(self::COMPLETED,$done,false);
+				$done[]='051_teacher_rate_origin';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('052_payment_plan_choice',$done,true)){self::refresh_migration_lock($token);
 				self::install_payment_plan_choice();self::verify_payment_plan_choice_schema();
-				$done[]='052_payment_plan_choice';update_option(self::COMPLETED,$done,false);
+				$done[]='052_payment_plan_choice';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('054_lesson_reschedule_authority',$done,true)){self::refresh_migration_lock($token);
 				self::install_lesson_reschedule_authority();self::verify_lesson_reschedule_authority_schema();
-				$done[]='054_lesson_reschedule_authority';update_option(self::COMPLETED,$done,false);
+				$done[]='054_lesson_reschedule_authority';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('055_recording_decision_authority',$done,true)){self::refresh_migration_lock($token);
 				self::install_recording_decision_authority();self::verify_recording_decision_authority_schema();
-				$done[]='055_recording_decision_authority';update_option(self::COMPLETED,$done,false);
+				$done[]='055_recording_decision_authority';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('056_notification_management',$done,true)){self::refresh_migration_lock($token);
 				self::install_notification_management();self::verify_notification_management_schema();
-				$done[]='056_notification_management';update_option(self::COMPLETED,$done,false);
+				$done[]='056_notification_management';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('057_telnyx_provider_events',$done,true)){self::refresh_migration_lock($token);
 				self::install_telnyx_provider_events();self::verify_telnyx_provider_events_schema();
-				$done[]='057_telnyx_provider_events';update_option(self::COMPLETED,$done,false);
+				$done[]='057_telnyx_provider_events';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('058_golden_hour_pay_snapshot_details',$done,true)){self::refresh_migration_lock($token);
 				self::install_golden_hour_pay_snapshot_details();self::verify_golden_hour_pay_snapshot_details_schema();
-				$done[]='058_golden_hour_pay_snapshot_details';update_option(self::COMPLETED,$done,false);
+				$done[]='058_golden_hour_pay_snapshot_details';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('059_golden_hour_iran_global',$done,true)){self::refresh_migration_lock($token);
 				self::install_golden_hour_iran_global();self::verify_golden_hour_iran_global_schema();
-				$done[]='059_golden_hour_iran_global';update_option(self::COMPLETED,$done,false);
+				$done[]='059_golden_hour_iran_global';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('060_manual_refund_reservations',$done,true)){self::refresh_migration_lock($token);
 				self::install_manual_refund_reservations();self::verify_manual_refund_reservations_schema();
-				$done[]='060_manual_refund_reservations';update_option(self::COMPLETED,$done,false);
+				$done[]='060_manual_refund_reservations';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('061_statement_email_outbox',$done,true)){self::refresh_migration_lock($token);
 				self::install_statement_email_outbox();self::verify_statement_email_outbox_schema();
-				$done[]='061_statement_email_outbox';update_option(self::COMPLETED,$done,false);
+				$done[]='061_statement_email_outbox';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('062_statement_batch_runs',$done,true)){self::refresh_migration_lock($token);
 				self::install_statement_batch_runs();self::verify_statement_batch_runs_schema();
-				$done[]='062_statement_batch_runs';update_option(self::COMPLETED,$done,false);
+				$done[]='062_statement_batch_runs';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('063_finance_notification_outbox',$done,true)){self::refresh_migration_lock($token);
 				self::install_finance_notification_outbox();self::verify_finance_notification_outbox_schema();
-				$done[]='063_finance_notification_outbox';update_option(self::COMPLETED,$done,false);
+				$done[]='063_finance_notification_outbox';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('064_teacher_induction_progress',$done,true)){self::refresh_migration_lock($token);
 				self::install_teacher_induction_progress();self::verify_teacher_induction_progress_schema();
-				$done[]='064_teacher_induction_progress';update_option(self::COMPLETED,$done,false);
+				$done[]='064_teacher_induction_progress';self::record_completed_migration($token,$done);
 			}
 
 			if(!in_array('065_confirmed_intro_cancellation',$done,true)){self::refresh_migration_lock($token);
 				self::install_confirmed_intro_cancellation();self::verify_confirmed_intro_cancellation_schema();
-				$done[]='065_confirmed_intro_cancellation';update_option(self::COMPLETED,$done,false);
+				$done[]='065_confirmed_intro_cancellation';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('066_consent_lifecycle_authority',$done,true)){self::refresh_migration_lock($token);
 				self::install_consent_lifecycle_authority();self::verify_consent_lifecycle_authority_schema();
-				$done[]='066_consent_lifecycle_authority';update_option(self::COMPLETED,$done,false);
+				$done[]='066_consent_lifecycle_authority';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('067_recording_archive_authority',$done,true)){self::refresh_migration_lock($token);
 				self::install_recording_archive_authority();self::verify_recording_archive_authority_schema();
-				$done[]='067_recording_archive_authority';update_option(self::COMPLETED,$done,false);
+				$done[]='067_recording_archive_authority';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('068_google_meet_classroom_authority',$done,true)){self::refresh_migration_lock($token);
 				self::install_google_meet_classroom_authority();self::verify_google_meet_classroom_authority_schema();
-				$done[]='068_google_meet_classroom_authority';update_option(self::COMPLETED,$done,false);
+				$done[]='068_google_meet_classroom_authority';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('069_booking_allocation',$done,true)){self::refresh_migration_lock($token);
 				self::install_booking_allocation();self::verify_booking_allocation_schema();
-				$done[]='069_booking_allocation';update_option(self::COMPLETED,$done,false);
+				$done[]='069_booking_allocation';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('070_stripe_live_mode',$done,true)){self::refresh_migration_lock($token);
 				self::install_stripe_live_mode();self::verify_stripe_live_mode_schema();
-				$done[]='070_stripe_live_mode';update_option(self::COMPLETED,$done,false);
+				$done[]='070_stripe_live_mode';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('071_post_intro_feedback',$done,true)){self::refresh_migration_lock($token);
 				self::install_post_intro_feedback();self::verify_post_intro_feedback_schema();
-				$done[]='071_post_intro_feedback';update_option(self::COMPLETED,$done,false);
+				$done[]='071_post_intro_feedback';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('072_intro_recurring_slot_override',$done,true)){self::refresh_migration_lock($token);
 				self::install_intro_recurring_slot_override();self::verify_intro_recurring_slot_override_schema();
-				$done[]='072_intro_recurring_slot_override';update_option(self::COMPLETED,$done,false);
+				$done[]='072_intro_recurring_slot_override';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('073_teacher_lesson_notes',$done,true)){self::refresh_migration_lock($token);
 				self::install_teacher_lesson_notes();self::verify_teacher_lesson_notes_schema();
-				$done[]='073_teacher_lesson_notes';update_option(self::COMPLETED,$done,false);
+				$done[]='073_teacher_lesson_notes';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('074_god_mode_super_tester',$done,true)){self::refresh_migration_lock($token);
 				self::install_god_mode_super_tester();self::verify_god_mode_super_tester_schema();
-				$done[]='074_god_mode_super_tester';update_option(self::COMPLETED,$done,false);
+				$done[]='074_god_mode_super_tester';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('075_teacher_booking_declines',$done,true)){self::refresh_migration_lock($token);
 				self::install_teacher_booking_declines();self::verify_teacher_booking_declines_schema();
-				$done[]='075_teacher_booking_declines';update_option(self::COMPLETED,$done,false);
+				$done[]='075_teacher_booking_declines';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('076_instrument_aware_availability',$done,true)){self::refresh_migration_lock($token);
 				self::install_instrument_aware_availability();self::verify_instrument_aware_availability();
-				$done[]='076_instrument_aware_availability';update_option(self::COMPLETED,$done,false);
+				$done[]='076_instrument_aware_availability';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('077_notification_manual_send',$done,true)){self::refresh_migration_lock($token);
 				self::install_notification_manual_send();self::verify_notification_manual_send_schema();
-				$done[]='077_notification_manual_send';update_option(self::COMPLETED,$done,false);
+				$done[]='077_notification_manual_send';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('078_people_directory_contacts',$done,true)){self::refresh_migration_lock($token);
 				self::install_people_directory_contacts();self::verify_people_directory_contacts_schema();
-				$done[]='078_people_directory_contacts';update_option(self::COMPLETED,$done,false);
+				$done[]='078_people_directory_contacts';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('079_telnyx_template_text',$done,true)){self::refresh_migration_lock($token);
 				self::install_telnyx_template_text();self::verify_telnyx_template_text_schema();
-				$done[]='079_telnyx_template_text';update_option(self::COMPLETED,$done,false);
+				$done[]='079_telnyx_template_text';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('080_intro_payment_expiry',$done,true)){self::refresh_migration_lock($token);
 				self::install_intro_payment_expiry();self::verify_intro_payment_expiry_schema();
-				$done[]='080_intro_payment_expiry';update_option(self::COMPLETED,$done,false);
+				$done[]='080_intro_payment_expiry';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('081_teacher_booking_priorities',$done,true)){self::refresh_migration_lock($token);
 				self::install_teacher_booking_priorities();self::verify_teacher_booking_priorities_schema();
-				$done[]='081_teacher_booking_priorities';update_option(self::COMPLETED,$done,false);
+				$done[]='081_teacher_booking_priorities';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('082_booking_reoffer_lift',$done,true)||self::booking_reoffer_lift_needs_repair()){
 				self::install_booking_reoffer_lift();self::verify_booking_reoffer_lift_schema();
-				if(!in_array('082_booking_reoffer_lift',$done,true)){self::refresh_migration_lock($token);$done[]='082_booking_reoffer_lift';update_option(self::COMPLETED,$done,false);}
+				if(!in_array('082_booking_reoffer_lift',$done,true)){self::refresh_migration_lock($token);$done[]='082_booking_reoffer_lift';self::record_completed_migration($token,$done);}
 			}
 			if(!in_array('083_telnyx_receipt_evidence',$done,true)){self::refresh_migration_lock($token);
 				self::install_telnyx_receipt_evidence();self::verify_telnyx_receipt_evidence_schema();
-				$done[]='083_telnyx_receipt_evidence';update_option(self::COMPLETED,$done,false);
+				$done[]='083_telnyx_receipt_evidence';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('084_telnyx_correlation_scope',$done,true)){self::refresh_migration_lock($token);
 				self::install_telnyx_correlation_scope();self::verify_telnyx_correlation_scope_schema();
-				$done[]='084_telnyx_correlation_scope';update_option(self::COMPLETED,$done,false);
+				$done[]='084_telnyx_correlation_scope';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('085_teacher_statement_disbursements',$done,true)){self::refresh_migration_lock($token);
 				self::install_teacher_statement_disbursements();self::verify_teacher_statement_disbursements_schema();
-				$done[]='085_teacher_statement_disbursements';update_option(self::COMPLETED,$done,false);
+				$done[]='085_teacher_statement_disbursements';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('086_intro_payment_reconciliation',$done,true)){self::refresh_migration_lock($token);
 				self::install_intro_payment_reconciliation();self::verify_intro_payment_reconciliation_schema();
-				$done[]='086_intro_payment_reconciliation';update_option(self::COMPLETED,$done,false);
+				$done[]='086_intro_payment_reconciliation';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('087_finance_exception_dedupe',$done,true)){self::refresh_migration_lock($token);
 				self::install_finance_exception_dedupe();self::verify_finance_exception_dedupe_schema();
-				$done[]='087_finance_exception_dedupe';update_option(self::COMPLETED,$done,false);
+				$done[]='087_finance_exception_dedupe';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('088_golden_hour_window_definition_repair',$done,true)){self::refresh_migration_lock($token);
 				self::install_golden_hour_window_definition_repair();self::verify_golden_hour_iran_global_schema();
-				$done[]='088_golden_hour_window_definition_repair';update_option(self::COMPLETED,$done,false);
+				$done[]='088_golden_hour_window_definition_repair';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('089_test_mode_settlement_marker',$done,true)){self::refresh_migration_lock($token);
 				self::install_test_mode_settlement_marker();self::verify_test_mode_settlement_marker_schema();
-				$done[]='089_test_mode_settlement_marker';update_option(self::COMPLETED,$done,false);
+				$done[]='089_test_mode_settlement_marker';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('090_finance_cashbook_automation',$done,true)){self::refresh_migration_lock($token);
 				self::install_finance_cashbook_automation();self::verify_finance_cashbook_automation_schema();
-				$done[]='090_finance_cashbook_automation';update_option(self::COMPLETED,$done,false);
+				$done[]='090_finance_cashbook_automation';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('091_whatsapp_booking_groups',$done,true)){self::refresh_migration_lock($token);
 				self::install_whatsapp_booking_groups();self::verify_whatsapp_booking_groups_schema();
-				$done[]='091_whatsapp_booking_groups';update_option(self::COMPLETED,$done,false);
+				$done[]='091_whatsapp_booking_groups';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('092_canonical_continuation_five_week_window',$done,true)){self::refresh_migration_lock($token);
 				self::install_canonical_continuation_five_week_window();self::verify_canonical_continuation_five_week_window();
-				$done[]='092_canonical_continuation_five_week_window';update_option(self::COMPLETED,$done,false);
+				$done[]='092_canonical_continuation_five_week_window';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('093_teacher_principal_role_backfill',$done,true)){self::refresh_migration_lock($token);
 				self::install_teacher_principal_role_backfill();
-				$done[]='093_teacher_principal_role_backfill';update_option(self::COMPLETED,$done,false);
+				$done[]='093_teacher_principal_role_backfill';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('094_direct_term_renewal_authority',$done,true)){self::refresh_migration_lock($token);
 				self::install_direct_term_renewal_authority();
-				$done[]='094_direct_term_renewal_authority';update_option(self::COMPLETED,$done,false);
+				$done[]='094_direct_term_renewal_authority';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('095_direct_enrolment_authority',$done,true)){self::refresh_migration_lock($token);
 				self::install_direct_enrolment_authority();
-				$done[]='095_direct_enrolment_authority';update_option(self::COMPLETED,$done,false);
+				$done[]='095_direct_enrolment_authority';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('096_direct_term_activation',$done,true)){self::refresh_migration_lock($token);
 				self::install_direct_term_activation();
-				$done[]='096_direct_term_activation';update_option(self::COMPLETED,$done,false);
+				$done[]='096_direct_term_activation';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('097_meet_conference_occurrence_binding',$done,true)){self::refresh_migration_lock($token);
 				self::install_meet_conference_occurrence_binding();self::verify_meet_conference_occurrence_binding();
-				$done[]='097_meet_conference_occurrence_binding';update_option(self::COMPLETED,$done,false);
+				$done[]='097_meet_conference_occurrence_binding';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('098_post_intro_slot_conflict',$done,true)){self::refresh_migration_lock($token);
 				self::install_post_intro_slot_conflict();self::verify_post_intro_slot_conflict();
-				$done[]='098_post_intro_slot_conflict';update_option(self::COMPLETED,$done,false);
+				$done[]='098_post_intro_slot_conflict';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('099_booking_waiting_list',$done,true)){self::refresh_migration_lock($token);
 				self::install_booking_waiting_list();
-				$done[]='099_booking_waiting_list';update_option(self::COMPLETED,$done,false);
+				$done[]='099_booking_waiting_list';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('099_post_intro_recovery_diagnostics',$done,true)){self::refresh_migration_lock($token);
 				self::install_post_intro_recovery_diagnostics();self::verify_post_intro_recovery_diagnostics();
-				$done[]='099_post_intro_recovery_diagnostics';update_option(self::COMPLETED,$done,false);
+				$done[]='099_post_intro_recovery_diagnostics';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('100_portal_notification_buttons',$done,true)){self::refresh_migration_lock($token);
 				global $wpdb;
@@ -1021,21 +1089,21 @@ final class Migrator {
 					$wpdb->query("ALTER TABLE {$table} ADD COLUMN button_parts MEDIUMTEXT NULL");
 				}
 				self::verify_portal_notification_buttons();
-				$done[]='100_portal_notification_buttons';update_option(self::COMPLETED,$done,false);
+				$done[]='100_portal_notification_buttons';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('101_configuration_centre',$done,true)){self::refresh_migration_lock($token);
 				self::install_configuration_centre();self::verify_configuration_centre_schema();
-				$done[]='101_configuration_centre';update_option(self::COMPLETED,$done,false);
+				$done[]='101_configuration_centre';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('102_meet_recording_retention',$done,true)){self::refresh_migration_lock($token);
 				self::install_meet_recording_retention();self::verify_meet_recording_retention_schema();
-				$done[]='102_meet_recording_retention';update_option(self::COMPLETED,$done,false);
+				$done[]='102_meet_recording_retention';self::record_completed_migration($token,$done);
 			}
 			if(!in_array('103_notification_rule_engine',$done,true)){self::refresh_migration_lock($token);
 				self::install_notification_rule_engine();self::verify_notification_rule_engine();
-				$done[]='103_notification_rule_engine';update_option(self::COMPLETED,$done,false);
+				$done[]='103_notification_rule_engine';self::record_completed_migration($token,$done);
 			}
-			self::refresh_migration_lock($token);self::verify_teacher_rate_origin_schema();self::verify_intro_payment_authority_schema();self::verify_finance_administration_schema();self::verify_post_intro_enrolment_automation_schema();self::verify_payment_plan_choice_schema();self::verify_stripe_canonical_account_reference();self::verify_booking_teacher_response_schema();self::verify_google_oauth_scope_policy();self::verify_renewal_recurring_enrolment_schema();self::verify_lesson_reschedule_authority_schema();self::verify_recording_decision_authority_schema();self::verify_notification_management_schema();self::verify_telnyx_provider_events_schema();self::verify_telnyx_template_text_schema();self::verify_golden_hour_pay_snapshot_details_schema();self::verify_golden_hour_iran_global_schema();self::verify_test_mode_settlement_marker_schema();self::verify_manual_refund_reservations_schema();self::verify_statement_email_outbox_schema();self::verify_statement_batch_runs_schema();self::verify_finance_notification_outbox_schema();self::verify_teacher_induction_progress_schema();self::verify_confirmed_intro_cancellation_schema();self::verify_recording_archive_authority_schema();self::verify_google_meet_classroom_authority_schema();self::verify_booking_allocation_schema();self::verify_stripe_live_mode_schema();self::verify_post_intro_feedback_schema();self::verify_intro_recurring_slot_override_schema();self::verify_teacher_lesson_notes_schema();self::verify_god_mode_super_tester_schema();self::verify_teacher_booking_declines_schema();self::verify_notification_manual_send_schema();self::verify_people_directory_contacts_schema();self::verify_booking_reoffer_lift_schema();self::verify_telnyx_receipt_evidence_schema();self::verify_telnyx_correlation_scope_schema();self::verify_teacher_statement_disbursements_schema();self::verify_intro_payment_reconciliation_schema();self::verify_finance_exception_dedupe_schema();self::verify_finance_cashbook_automation_schema();self::verify_whatsapp_booking_groups_schema();self::verify_direct_term_renewal_authority_schema();self::verify_direct_enrolment_authority_schema();self::verify_direct_term_activation_schema();self::verify_meet_conference_occurrence_binding();self::verify_post_intro_slot_conflict();self::verify_booking_waiting_list_schema();self::verify_post_intro_recovery_diagnostics();self::verify_configuration_centre_schema();self::verify_meet_recording_retention_schema();self::verify_teacher_principal_role_backfill();self::verify_notification_rule_engine(); update_option( self::OPTION, DZN_PLATFORM_SCHEMA_VERSION, false );
+			self::refresh_migration_lock($token);self::verify_teacher_rate_origin_schema();self::verify_intro_payment_authority_schema();self::verify_finance_administration_schema();self::verify_post_intro_enrolment_automation_schema();self::verify_payment_plan_choice_schema();self::verify_stripe_canonical_account_reference();self::verify_booking_teacher_response_schema();self::verify_google_oauth_scope_policy();self::verify_renewal_recurring_enrolment_schema();self::verify_lesson_reschedule_authority_schema();self::verify_recording_decision_authority_schema();self::verify_notification_management_schema();self::verify_telnyx_provider_events_schema();self::verify_telnyx_template_text_schema();self::verify_golden_hour_pay_snapshot_details_schema();self::verify_golden_hour_iran_global_schema();self::verify_test_mode_settlement_marker_schema();self::verify_manual_refund_reservations_schema();self::verify_statement_email_outbox_schema();self::verify_statement_batch_runs_schema();self::verify_finance_notification_outbox_schema();self::verify_teacher_induction_progress_schema();self::verify_confirmed_intro_cancellation_schema();self::verify_recording_archive_authority_schema();self::verify_google_meet_classroom_authority_schema();self::verify_booking_allocation_schema();self::verify_stripe_live_mode_schema();self::verify_post_intro_feedback_schema();self::verify_intro_recurring_slot_override_schema();self::verify_teacher_lesson_notes_schema();self::verify_god_mode_super_tester_schema();self::verify_teacher_booking_declines_schema();self::verify_notification_manual_send_schema();self::verify_people_directory_contacts_schema();self::verify_booking_reoffer_lift_schema();self::verify_telnyx_receipt_evidence_schema();self::verify_telnyx_correlation_scope_schema();self::verify_teacher_statement_disbursements_schema();self::verify_intro_payment_reconciliation_schema();self::verify_finance_exception_dedupe_schema();self::verify_finance_cashbook_automation_schema();self::verify_whatsapp_booking_groups_schema();self::verify_direct_term_renewal_authority_schema();self::verify_direct_enrolment_authority_schema();self::verify_direct_term_activation_schema();self::verify_meet_conference_occurrence_binding();self::verify_post_intro_slot_conflict();self::verify_booking_waiting_list_schema();self::verify_post_intro_recovery_diagnostics();self::verify_configuration_centre_schema();self::verify_meet_recording_retention_schema();self::verify_teacher_principal_role_backfill();self::verify_notification_rule_engine(); self::assert_migration_lock_owned($token); update_option( self::OPTION, DZN_PLATFORM_SCHEMA_VERSION, false );
 		} finally { self::release_migration_lock( $token ); }
 	}
 	/**

@@ -201,6 +201,7 @@ final class OperatorRefusalCopy {
         'notification_action_duplicate_command'        => 'This notification action was already recorded; no duplicate notification was queued.',
         'post_intro_transaction_start_failed'          => 'The notification action could not start a safe transaction, so nothing was changed. Retry in a moment.',
         'post_intro_transaction_commit_failed'         => 'The notification action could not be confirmed as saved. Reload the record and check the notification state before trying again.',
+        'post_intro_purchase_lookup_failed'            => 'The paid-offer check could not be read safely, so no payment prompt was sent. Retry in a moment.',
         'archive_key_invalid' => 'The recording archive key is not valid. Check the recording processing details and retry.',
         'archive_key_outside_instrument_root' => 'The recording archive path is outside the instrument folder. Check the archive root and retry.',
         'archive_lesson_number_invalid' => 'The lesson number is missing from the recording archive. Complete the lesson details first.',

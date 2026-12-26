@@ -280,7 +280,7 @@ $contains($postIntro, array(
     "notificationForBookingKind(\$bookingRequestId, 'post_intro_invitation', true)",
     "notificationForBookingKind(\$bookingRequestId, 'post_intro_reminder', true)",
     'confirmationByBooking($bookingRequestId, true)',
-    'purchaseForOffer((int) $prep->offer_id, $lock)',
+    'purchaseForOfferChecked((int) $prep->offer_id, $lock)',
 ), 'Post-intro admin commands must lock preparation, notification, purchase and confirmation rows inside the transaction.');
 $repositoryForAdmin = $read('src/Core/Infrastructure/Repository/PostIntroRepository.php');
 $contains($repositoryForAdmin, array(
@@ -290,7 +290,11 @@ $contains($repositoryForAdmin, array(
     'function confirmationByBooking(int $bookingRequestId, bool $lock = false)',
     'function notificationForBookingKind(int $bookingRequestId, string $kind, bool $lock = false)',
     'function purchaseForOffer(int $offerId, bool $lock = false)',
+    'function purchaseForOfferChecked(int $offerId, bool $lock = false)',
     "(\$lock ? ' FOR UPDATE' : '')",
+    "\$result = \$wpdb->query(\$prepared);",
+    "if (\$result === false || (string) \$wpdb->last_error !== '')",
+    "post_intro_purchase_lookup_failed",
     'preparationByBooking(int $bookingRequestId, bool $lock = false)',
 ), 'Post-intro repository reads used by admin commands must support checked READ COMMITTED transactions and row locks.');
 $operatorCopy = $read('src/Admin/OperatorRefusalCopy.php');
@@ -299,6 +303,7 @@ $contains($operatorCopy, array(
     "'notification_action_idempotency_conflict'",
     "'post_intro_transaction_start_failed'",
     "'post_intro_transaction_commit_failed'",
+    "'post_intro_purchase_lookup_failed'",
 ), 'New post-intro command refusal codes must have operator sentences.');
 $contains($worker, array("post_intro_reminder", 'Reminder: complete your Delnavazan enrolment'), 'The notification worker must understand the distinct reminder kind.');
 $contains($readService, array('pendingDelivery(', "d.state='pending_request'", "'Awaiting teacher response'", "'Monitor the Teacher response'", "'Awaiting coordination'"), 'The workspace must show the pending Teacher delivery as a real match, not as an unselected Teacher.');
@@ -389,5 +394,13 @@ $contains($view, array('historicalRetirementForm(', 'name="enrolment_id"', 'reti
 $workspaceRead = $read('src/Core/Application/EnrolmentWorkspaceReadService.php');
 $contains($workspaceRead, array('public function historicalEnrolmentOptions(', "e.record_model='legacy_phase1' AND e.archived_at IS NULL"), 'The retirement list must read historical rows directly, not through the class-allocation filters.');
 $contains($view, array('$read->historicalEnrolmentOptions()'), 'The retirement control must list the historical enrolments the allocation list hides.');
+
+$contains($repositoryForAdmin, array(
+    'public function purchaseForOffer(int $offerId, bool $lock = false): ?object {',
+    'return $wpdb->get_row($wpdb->prepare(',
+    '"SELECT * FROM {$this->p}commercial_purchases WHERE offer_id=%d ORDER BY id DESC LIMIT 1" . ($lock ? \' FOR UPDATE\' : \'\'),',
+    'public function purchaseForOfferChecked(',
+), 'The shared purchaseForOffer read must keep its original body/caller scope; notification uses the checked lookup.');
+$contains($postIntro, array('purchaseForOfferChecked((int) $prep->offer_id, $lock)'), 'Post-intro notification administration must use the checked paid-offer lookup.');
 
 echo "Enrolment administration workspace contract passed\n";

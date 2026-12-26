@@ -445,3 +445,43 @@ Operator refusal coverage maps the new controlled input refusal
 source-contract commands, method-call check and lint pass on native PHP 8.3.35; exact-head CI and
 the next independent review remain required. All findings remain OPEN/unwaived pending exact-head
 verification, review, merge/deploy and formal/cross-model verification.
+
+## 13. Independent review cycle 9 corrections (primary GPT-6.2 reviewer)
+
+Cycle 9 returned `CHANGES_REQUIRED` on `72282c99` with three findings; this correction round
+addresses them:
+1. **Reversal attribution contradictions:** reversal intake now applies the same attribution rules
+   as losses even when obligation metadata resolves: `attributionFor` runs under the worker with
+   the metadata obligation, and any `ambiguous_obligation_attribution` refusal (metadata A with an
+   object mapped to B, or conflicting object mappings without metadata) records a visible
+   `conflicting_payment_evidence` exception and terminal `conflicting_provider_evidence` decision
+   without invoking the reversal authority or creating a marker. Unresolved relationships without
+   contradiction still bind the marker only to resolved metadata/mapping attribution or remain
+   unbound. Signed E2E S1-S4 cover metadata-target vs mapped-object contradiction and conflicting
+   object mappings, both before and after an accepted loss, asserting no marker, unchanged/later
+   accepted exposure, and visible conflict.
+2. **Immediate posting mapping revalidation:** commercial ingest now locks and reproves every active
+   mapping over the event's `related_object_digests` inside the posting transaction for refund and
+   chargeback evidence (rejecting with preserved rejected evidence, terminal conflict and visible
+   `ambiguous_obligation_attribution` when a mapping was detached after intake attribution). A new
+   ids-only seam `dzn_phase_2a2t_after_attribution_before_posting` lets the signed E2E runtime run a
+   real second-connection child (`stripe-checkout-mapping-detach-helper.php`) that commits the
+   provider-object detach between intake attribution and posting; signed E2E U proves the raced
+   refund is acknowledged, recorded rejected/conflicted, opens no review case and consumes no
+   balance.
+3. **Multiple reversal observations:** reversal observations are retained as append-only digest-only
+   exception records (`reversal_observation`, provider reference digest, amount, currency, account,
+   obligation, transition) under the existing audit authorities; `chargebackMarkerDecision` and
+   reversal application resolve exposure from the complete observation set and provider ordering,
+   not the first marker. Any conflicting observation (amount/currency/account/obligation) prevents
+   reversal/suppression, restores previously reversed/rejected evidence to its prior state/reason
+   with a visible conflict, and leaves a later loss conservatively counted. Lost/conflicting
+   observations remain replay-idempotent. Signed E2E T replays a 6,000 loss with later 3,000 and
+   6,000 reversal observations in four delivery orders and asserts identical conservative 6,000
+   chargeback delta, identical remaining-balance delta, visible conflict, one evidence row and one
+   review case.
+
+Local checks at this correction head: all 372 PR PHP source-contract commands, method-call check and
+lint pass on native PHP 8.3.35; exact-head CI and the next independent review remain required. All
+findings remain OPEN/unwaived pending exact-head verification, review, merge/deploy and
+formal/cross-model verification.

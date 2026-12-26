@@ -801,10 +801,11 @@ final class PaymentEventIntakeService {
                     $obligationId=$obligationReference===null?null:$this->obligationFor((string)$obligationReference);
                     $resolved=$obligationId;
                     if($eventType==='chargeback_reversed'){
-                        if($resolved===null){
-                            $reversalAttribution=$this->attributionFor($event,$envelope,null);
-                            if($reversalAttribution['refusal']===null&&$reversalAttribution['obligation_id']!==null)$resolved=(int)$reversalAttribution['obligation_id'];
+                        $reversalAttribution=$this->attributionFor($event,$envelope,$resolved);
+                        if(($reversalAttribution['refusal']??null)==='ambiguous_obligation_attribution'){
+                            return $this->reversalAttributionConflict($event,$envelope,$resolved??($reversalAttribution['obligation_id']!==null?(int)$reversalAttribution['obligation_id']:null));
                         }
+                        if($reversalAttribution['refusal']===null&&$reversalAttribution['obligation_id']!==null)$resolved=(int)$reversalAttribution['obligation_id'];
                         $evidenceReference=$envelope->evidenceReference()??(string)$envelope->eventReference();
                         $reversal=$this->decisionWorkUnit('r2_chargeback_reversal',fn():array=>$this->payments->applyChargebackReversal(
                             (string)$envelope->providerKey(),$evidenceReference,(int)($envelope->amountMinor()??0),
@@ -884,12 +885,47 @@ final class PaymentEventIntakeService {
                 if($resolved!==null
                     &&in_array((string)$envelope->eventType(),array('payment_succeeded','payment_failed','payment_requires_action'),true)
                     &&$this->isStale($resolved,$envelope->providerOccurredAt()))return $this->refusal('stale_provider_event','ignored');
+                if(in_array((string)$envelope->eventType(),array('refund_recorded','chargeback_recorded'),true)){
+                    PaymentExecutionSupport::hook('dzn_phase_2a2t_after_attribution_before_posting',(int)$event->id,$resolved===null?null:(int)$resolved);
+                }
                 return $this->translate($event,$envelope,$resolved);
             });
         }catch(\RuntimeException $e){
             if($e->getMessage()==='payment_worker_principal_required')return $this->refusal('payment_worker_principal_required');
             throw $e;
         }
+    }
+
+    /** Keep a contradictory-attribution reversal from changing exposure or creating an authoritative marker. */
+    private function reversalAttributionConflict(object $event,ProviderEventEnvelope $envelope,?int $obligationId):array{
+        $providerKey=(string)$envelope->providerKey();
+        $reference=$envelope->evidenceReference()??(string)$envelope->eventReference();
+        $providerDigest=CommercialIdempotency::providerReference($providerKey,(string)$reference);
+        $payments=new CommercialPaymentRepository();
+        $existing=$payments->evidenceByProviderReference($providerKey,$providerDigest);
+        $evidenceId=$existing?($existing->id===null?null:(int)$existing->id):null;
+        $resolvedObligation=$obligationId??($existing&&$existing->obligation_id!==null?(int)$existing->obligation_id:null);
+        if($existing&&$existing->obligation_id!==null)$resolvedObligation=(int)$existing->obligation_id;
+        $offerId=$existing&&$existing->offer_id!==null?(int)$existing->offer_id:null;
+        $purchaseId=$existing&&$existing->purchase_id!==null?(int)$existing->purchase_id:null;
+        $teacherId=null;$studentId=null;
+        if($resolvedObligation!==null&&$resolvedObligation>0){
+            $context=$this->execution->obligationContext($resolvedObligation);
+            if($context){
+                if($offerId===null)$offerId=(int)$context->offer_id;
+                if($purchaseId===null&&$context->purchase_id!==null)$purchaseId=(int)$context->purchase_id;
+                $teacherId=(int)$context->teacher_id;$studentId=(int)$context->student_id;
+            }
+        }
+        $encoded=function_exists('wp_json_encode')?wp_json_encode(array('provider_reference_digest'=>$providerDigest,'conflict_reason'=>'ambiguous_obligation_attribution')):json_encode(array('provider_reference_digest'=>$providerDigest,'conflict_reason'=>'ambiguous_obligation_attribution'));
+        $this->exceptions->recordAfterFailure(array(
+            'reason_code'=>'conflicting_payment_evidence','severity'=>'error',
+            'summary'=>'A reversal\'s provider-object attribution conflicts with the obligation it names; exposure and reversal markers were not changed',
+            'safe_detail'=>is_string($encoded)?$encoded:null,
+            'student_id'=>$studentId,'teacher_id'=>$teacherId,'offer_id'=>$offerId,'purchase_id'=>$purchaseId,
+            'obligation_id'=>$resolvedObligation,'evidence_id'=>$evidenceId,'fingerprint_value'=>$providerKey.':'.$providerDigest,
+        ));
+        return $this->conflictDecisionFor('chargeback',$offerId,$resolvedObligation,$purchaseId,$evidenceId);
     }
 
     /** The durable, non-money observed decision for a verified refund/chargeback lifecycle fact. */

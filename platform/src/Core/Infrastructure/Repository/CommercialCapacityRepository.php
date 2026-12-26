@@ -152,6 +152,17 @@ final class CommercialCapacityRepository {
     public function exception(int $exceptionId,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}commercial_exceptions WHERE id=%d".($lock?' FOR UPDATE':''),$exceptionId);}
     public function openExceptionForEvidence(int $evidenceId):?object{return $this->one("SELECT * FROM {$this->p}commercial_exceptions WHERE evidence_id=%d AND state='open' ORDER BY id DESC LIMIT 1 FOR UPDATE",$evidenceId);}
     public function latestExceptionForEvidenceReason(int $evidenceId,string $reason,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}commercial_exceptions WHERE evidence_id=%d AND reason_code=%s ORDER BY id DESC LIMIT 1".($lock?' FOR UPDATE':''),$evidenceId,$reason);}
+    /** Digest-only reversal observations for one provider reference (bounded, oldest first). */
+    public function reversalObservationsFor(string $providerDigest,int $limit=200):array{
+        global $wpdb;
+        if(preg_match('/^[0-9a-f]{64}$/D',$providerDigest)!==1)return array();
+        $limit=max(1,min(500,$limit));
+        $needle='"provider_reference_digest":"'.$providerDigest.'"';
+        return $wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$this->p}commercial_exceptions WHERE safe_detail IS NOT NULL AND INSTR(safe_detail,%s)>0 AND (reason_code='chargeback_reversed' OR (reason_code='conflicting_payment_evidence' AND INSTR(safe_detail,'\"reversal_observation\":true')>0)) ORDER BY id ASC LIMIT %d",
+            $needle,$limit
+        ))?:array();
+    }
     /** Serialize dispute/financial lifecycle transitions by a keyed advisory lock; release in finally. */
     public function acquireNamedLock(string $key,int $timeout=5):string{
         global $wpdb;

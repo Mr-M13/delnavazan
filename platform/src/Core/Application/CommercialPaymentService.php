@@ -177,9 +177,12 @@ final class CommercialPaymentService {
             // before any redemption, adjustment consumption, evidence acceptance, settlement,
             // purchase, entitlement or funding truth is created.
             CommercialLineageValidator::assertForOffer($offer,true,$this->repository);
+            if(in_array($kind,array('refund','chargeback'),true)&&$relatedDigests!==array()&&$providerAccountId>0&&!$this->mappingDigestsMatchObligation($relatedDigests,$providerAccountId,(int)$obligation->id)){
+                return $this->reject($offer,$obligation,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,(string)$obligation->obligation_reference_digest,$accountDigest,$evidence,$actor,$now,'ambiguous_obligation_attribution',$providerMode,$eventUid,true);
+            }
             if($kind!=='success'){
                 $outcome=$this->recordNonSettlement($offer,$obligation,$kind,$providerKey,$providerDigest,$factDigest,$amount,$currency,$occurredAt,$accountDigest,$evidence,$digest,$payload,$actor,$now,$providerMode,$providerAccountId,$transitionAt,$eventUid,$verifiedAccountDigest,$relatedDigests,$deferredConstraints);
-                if($eventUid!==null&&!empty($outcome['evidence_id'])&&empty($outcome['conflicting']))$this->recordFinancialEventEvidenceLink($eventUid,(int)$outcome['evidence_id'],$offer,$obligation,null,$actor);
+                if($eventUid!==null&&!empty($outcome['evidence_id']))$this->recordFinancialEventEvidenceLink($eventUid,(int)$outcome['evidence_id'],$offer,$obligation,null,$actor,($outcome['conflicting']??false)===true);
                 return $outcome;
             }
             // A continuation closed by booking cancellation, decline or another terminal decision
@@ -1003,22 +1006,70 @@ final class CommercialPaymentService {
         $capacity=new \Delnavazan\Platform\Core\Infrastructure\Repository\CommercialCapacityRepository();
         return $capacity->exceptionByFingerprint($this->chargebackReversalFingerprint($providerKey,$providerDigest));
     }
+    /** Normalize one reversal observation's digest-only facts. */
+    private function makeReversalObservation(int $amountMinor,string $currency,?int $providerAccountId,?int $obligationId,?string $transitionAt):array{
+        return array(
+            'amount_minor'=>$amountMinor,'currency'=>strtoupper(trim($currency)),
+            'provider_account_id'=>$providerAccountId,'obligation_id'=>$obligationId,
+            'transition_at'=>$transitionAt,'evidence_id'=>null,
+            'prior_processing_state'=>null,'prior_reason_code'=>null,
+        );
+    }
+    private function reversalObservationFromDetail(array $detail):array{
+        return array(
+            'amount_minor'=>isset($detail['amount_minor'])&&is_numeric($detail['amount_minor'])?(int)$detail['amount_minor']:null,
+            'currency'=>isset($detail['currency'])&&is_string($detail['currency'])?strtoupper(trim($detail['currency'])):null,
+            'provider_account_id'=>isset($detail['provider_account_id'])&&is_numeric($detail['provider_account_id'])?(int)$detail['provider_account_id']:null,
+            'obligation_id'=>isset($detail['obligation_id'])&&is_numeric($detail['obligation_id'])?(int)$detail['obligation_id']:null,
+            'transition_at'=>isset($detail['transition_at'])&&is_string($detail['transition_at'])&&trim($detail['transition_at'])!==''?trim($detail['transition_at']):null,
+            'evidence_id'=>isset($detail['evidence_id'])&&is_numeric($detail['evidence_id'])?(int)$detail['evidence_id']:null,
+            'prior_processing_state'=>isset($detail['prior_processing_state'])&&is_string($detail['prior_processing_state'])?$detail['prior_processing_state']:null,
+            'prior_reason_code'=>array_key_exists('prior_reason_code',$detail)&&is_string($detail['prior_reason_code'])?$detail['prior_reason_code']:null,
+        );
+    }
+    private function reversalObservations(string $providerDigest):array{
+        $capacity=new \Delnavazan\Platform\Core\Infrastructure\Repository\CommercialCapacityRepository();
+        $rows=$capacity->reversalObservationsFor($providerDigest);
+        $out=array();
+        foreach($rows as $row){
+            $detail=is_string($row->safe_detail??null)?json_decode((string)$row->safe_detail,true):null;
+            if(!is_array($detail))return array(array('invalid'=>true));
+            $out[]=$this->reversalObservationFromDetail($detail);
+        }
+        return $out;
+    }
+    private function reversalObservationsConflict(array $observations):bool{
+        if(count($observations)<=1)return false;
+        $base=null;
+        foreach($observations as $obs){
+            if(!is_array($obs)||!empty($obs['invalid']))return true;
+            if(!array_key_exists('amount_minor',$obs)||!array_key_exists('currency',$obs)||!array_key_exists('provider_account_id',$obs)||!array_key_exists('obligation_id',$obs))return true;
+            if($obs['amount_minor']===null||$obs['currency']===null)return true;
+            $facts=array($obs['amount_minor'],$obs['currency'],$obs['provider_account_id'],$obs['obligation_id']);
+            if($base===null)$base=$facts;elseif($facts!==$base)return true;
+        }
+        return false;
+    }
     /**
-     * Decide a later chargeback against an authoritative reversal marker.
+     * Decide a later chargeback against all retained reversal observations and provider ordering.
      * Returns none/reversed/ambiguous_chargeback_conflict.
      */
     private function chargebackMarkerDecision(string $providerKey,string $providerDigest,int $providerAccountId,int $amount,string $currency,?string $transitionAt,?int $obligationId=null):string{
-        $marker=$this->chargebackReversalMarker($providerKey,$providerDigest);
-        if(!$marker)return 'none';
-        $detail=is_string($marker->safe_detail??null)?json_decode((string)$marker->safe_detail,true):null;
-        if(!is_array($detail))return 'ambiguous_chargeback_conflict';
-        if(isset($detail['provider_account_id'])&&$providerAccountId>0&&(int)$detail['provider_account_id']!==$providerAccountId)return 'ambiguous_chargeback_conflict';
-        $markerObligation=isset($detail['obligation_id'])&&is_numeric($detail['obligation_id'])?(int)$detail['obligation_id']:0;
-        if($markerObligation>0&&($obligationId===null||$obligationId<1||$markerObligation!==$obligationId))return 'ambiguous_chargeback_conflict';
-        if(!isset($detail['amount_minor'])||(int)$detail['amount_minor']!==$amount)return 'ambiguous_chargeback_conflict';
-        if(!isset($detail['currency'])||strtoupper((string)$detail['currency'])!==strtoupper($currency))return 'ambiguous_chargeback_conflict';
-        $markerAt=isset($detail['transition_at'])&&is_string($detail['transition_at'])?$detail['transition_at']:null;
-        if($markerAt!==null&&$transitionAt!==null&&$transitionAt<$markerAt)return 'chargeback_reversed';
+        $observations=$this->reversalObservations($providerDigest);
+        if($observations===array())return 'none';
+        foreach($observations as $obs)if(!is_array($obs)||!empty($obs['invalid']))return 'ambiguous_chargeback_conflict';
+        if($this->reversalObservationsConflict($observations))return 'ambiguous_chargeback_conflict';
+        $base=$observations[0];
+        if($base['amount_minor']===null||$base['currency']===null)return 'ambiguous_chargeback_conflict';
+        if($providerAccountId>0&&($base['provider_account_id']===null||$base['provider_account_id']!==$providerAccountId))return 'ambiguous_chargeback_conflict';
+        if($obligationId!==null&&$obligationId>0&&($base['obligation_id']===null||$base['obligation_id']!==$obligationId))return 'ambiguous_chargeback_conflict';
+        if($base['amount_minor']!==$amount||strtoupper((string)$base['currency'])!==strtoupper($currency))return 'ambiguous_chargeback_conflict';
+        $maxTransition=null;
+        foreach($observations as $obs){
+            if(empty($obs['transition_at'])||!is_string($obs['transition_at']))return 'ambiguous_chargeback_conflict';
+            if($maxTransition===null||strcmp($obs['transition_at'],$maxTransition)>0)$maxTransition=$obs['transition_at'];
+        }
+        if($transitionAt!==null&&$maxTransition!==null&&$transitionAt<$maxTransition)return 'chargeback_reversed';
         return 'ambiguous_chargeback_conflict';
     }
 
@@ -1197,6 +1248,28 @@ final class CommercialPaymentService {
         $ids=array();
         foreach($objects as $mapping)$ids[]=(int)$mapping->id;
         return array('related_object_digests'=>$digests,'attribution_mapping_ids'=>array_values(array_unique($ids)));
+    }
+
+    /** Lock and prove every active mapping naming the event's objects resolves to one target obligation. */
+    private function mappingDigestsMatchObligation(array $digests,int $accountId,int $obligationId):bool{
+        $digests=array_values(array_unique(array_filter($digests,static fn($value):bool=>is_string($value)&&preg_match('/^[0-9a-f]{64}$/D',$value)===1)));
+        if($digests===array()||$accountId<1||$obligationId<1)return false;
+        $providers=new \Delnavazan\Platform\Core\Infrastructure\Repository\PaymentProviderRepository();
+        $objects=$providers->activeObjectsByReferenceDigests($digests,$accountId,true);
+        if($objects===array())return false;
+        $proven=array();
+        foreach($objects as $mapping){
+            try{\Delnavazan\Platform\Core\Application\PaymentExecution\PaymentExecutionIntegrity::mapping($mapping);}catch(\Throwable){return false;}
+            if((int)$mapping->payment_provider_account_id!==$accountId)return false;
+            $mappedKind=(string)$mapping->canonical_kind;
+            if($mappedKind==='obligation')$proven[(int)$mapping->canonical_id]=true;
+            elseif($mappedKind==='collection_intent'){
+                $mappedObligation=$providers->obligationForCollectionIntent((int)$mapping->canonical_id);
+                if($mappedObligation===null)return false;
+                $proven[$mappedObligation]=true;
+            }else{return false;}
+        }
+        return count($proven)===1&&isset($proven[$obligationId]);
     }
 
     /** Capture the exact active mapping ids that provisionally attributed unmatched evidence. */
@@ -1540,16 +1613,42 @@ final class CommercialPaymentService {
                 $this->repository->commit();
                 return array('state'=>self::chargebackReversalOutcome(array('state'=>(string)$winner->result_state)),'evidence_id'=>$winner->result_id===null?null:(int)$winner->result_id,'obligation_id'=>$winner->obligation_id===null?null:(int)$winner->obligation_id,'purchase_id'=>$winner->purchase_id===null?null:(int)$winner->purchase_id,'offer_id'=>$winner->offer_id===null?null:(int)$winner->offer_id,'idempotent'=>true);
             }
-            $markerDetail=array('provider_account_id'=>$providerAccountId,'obligation_id'=>$obligationId,'amount_minor'=>$amountMinor,'currency'=>strtoupper(trim($currency)),'transition_at'=>$transitionAt,'provider_reference_digest'=>$providerDigest);
             $existing=$this->payments->evidenceByProviderReference($providerKey,$providerDigest);
             $capacity=new \Delnavazan\Platform\Core\Infrastructure\Repository\CommercialCapacityRepository();
-            $markerFingerprint=$this->chargebackReversalFingerprint($providerKey,$providerDigest);
             if(!$existing){
-                $this->recordChargebackReversalException($capacity,$markerFingerprint,$providerKey,$providerDigest,null,null,null,$actor,$now,0,$markerDetail);
+                $offerContext=null;$obligationContext=null;$purchaseContext=null;
+                if($obligationId!==null&&$obligationId>0){
+                    $obligationContext=$this->repository->obligation($obligationId);
+                    if($obligationContext){
+                        $offerContext=$this->repository->offer((int)$obligationContext->offer_id);
+                        if($offerContext)$purchaseContext=$this->repository->purchaseByOffer((int)$offerContext->id);
+                    }
+                }
+                $priorObservations=$this->reversalObservations($providerDigest);
+                $incoming=$this->makeReversalObservation($amountMinor,strtoupper(trim($currency)),$providerAccountId,$obligationId,$transitionAt);
+                $observationsConflict=$this->reversalObservationsConflict(array_merge($priorObservations,array($incoming)));
+                if($observationsConflict){
+                    $this->recordReversalObservation($capacity,$providerKey,$providerDigest,$incoming,$digest,$offerContext,$obligationContext,$purchaseContext,$actor,$now,0,true,null,null);
+                    $this->repository->insertCommand(array(
+                        'uid'=>Identifier::uid(),'command_domain'=>CommercialRule::DOMAIN,'operation'=>'apply_chargeback_reversal',
+                        'command_key_digest'=>$digest,'command_payload_digest'=>$payload,
+                        'student_id'=>$offerContext?(int)$offerContext->beneficiary_student_id:null,
+                        'teacher_id'=>$offerContext?(int)$offerContext->teacher_id:null,
+                        'offer_id'=>$offerContext?(int)$offerContext->id:null,'obligation_id'=>$obligationId,
+                        'purchase_id'=>$purchaseContext?(int)$purchaseContext->id:null,'result_state'=>'conflicted','result_id'=>null,
+                        'created_at'=>$now,'created_by'=>$actor,
+                    ));
+                    $this->repository->commit();
+                    return array('state'=>'conflicted','evidence_id'=>null,'obligation_id'=>$obligationId,'purchase_id'=>null,'offer_id'=>null);
+                }
+                $this->recordReversalObservation($capacity,$providerKey,$providerDigest,$incoming,$digest,$offerContext,$obligationContext,$purchaseContext,$actor,$now,0,false,null,null);
                 $this->repository->insertCommand(array(
                     'uid'=>Identifier::uid(),'command_domain'=>CommercialRule::DOMAIN,'operation'=>'apply_chargeback_reversal',
-                    'command_key_digest'=>$digest,'command_payload_digest'=>$payload,'student_id'=>null,'teacher_id'=>null,
-                    'offer_id'=>null,'obligation_id'=>$obligationId,'purchase_id'=>null,'result_state'=>'reversed','result_id'=>null,
+                    'command_key_digest'=>$digest,'command_payload_digest'=>$payload,
+                    'student_id'=>$offerContext?(int)$offerContext->beneficiary_student_id:null,
+                    'teacher_id'=>$offerContext?(int)$offerContext->teacher_id:null,
+                    'offer_id'=>$offerContext?(int)$offerContext->id:null,'obligation_id'=>$obligationId,
+                    'purchase_id'=>$purchaseContext?(int)$purchaseContext->id:null,'result_state'=>'reversed','result_id'=>null,
                     'created_at'=>$now,'created_by'=>$actor,
                 ));
                 $this->repository->commit();
@@ -1563,11 +1662,19 @@ final class CommercialPaymentService {
             $offer=$evidence->offer_id===null?null:$this->repository->offer((int)$evidence->offer_id,true);
             $obligation=$evidence->obligation_id===null?null:$this->repository->obligation((int)$evidence->obligation_id,true);
             $purchase=$offer?$this->repository->purchaseByOffer((int)$offer->id,true):null;
+            $priorState=(string)$evidence->processing_state;
+            $priorReason=$evidence->reason_code===null?null:(string)$evidence->reason_code;
             $acceptedMetadata=$this->latestRetainedMetadataDetail((int)$evidence->id);
             $acceptedAccount=isset($acceptedMetadata['provider_account_id'])?(int)$acceptedMetadata['provider_account_id']:0;
             $acceptedTransition=isset($acceptedMetadata['transition_at'])?(string)$acceptedMetadata['transition_at']:null;
+            $effectiveObligation=$obligationId??($evidence->obligation_id===null?null:(int)$evidence->obligation_id);
+            $effectiveAccount=$providerAccountId??($acceptedAccount>0?$acceptedAccount:null);
+            $priorObservations=$this->reversalObservations($providerDigest);
+            $incoming=$this->makeReversalObservation($amountMinor,strtoupper(trim($currency)),$effectiveAccount,$effectiveObligation,$transitionAt);
+            $observationsConflict=$this->reversalObservationsConflict(array_merge($priorObservations,array($incoming)));
             $legacyProofMissing=$this->isLegacyAcceptedChargeback($evidence)&&($acceptedAccount<1||$acceptedTransition===null);
-            $conflict=(string)$evidence->evidence_kind!=='chargeback'
+            $conflict=$observationsConflict
+                ||(string)$evidence->evidence_kind!=='chargeback'
                 ||($evidence->amount_minor!==null&&(int)$evidence->amount_minor!==$amountMinor)
                 ||($evidence->currency!==null&&strtoupper(trim((string)$evidence->currency))!==strtoupper(trim($currency)))
                 ||($obligationId!==null&&$evidence->obligation_id!==null&&(int)$evidence->obligation_id!==$obligationId)
@@ -1576,14 +1683,21 @@ final class CommercialPaymentService {
                 ||($transitionAt!==null&&$acceptedTransition!==null&&$transitionAt<=$acceptedTransition)
                 ||((string)$evidence->processing_state==='rejected'&&(string)$evidence->reason_code!=='chargeback_reversed');
             if($conflict){
-                $this->exceptions->recordWithinTransaction(array(
-                    'reason_code'=>'conflicting_payment_evidence','severity'=>'error',
-                    'summary'=>'A reversed dispute disagreed with the recorded chargeback facts; finance review is required',
-                    'student_id'=>$offer?(int)$offer->beneficiary_student_id:null,'offer_id'=>$offer?(int)$offer->id:null,
-                    'purchase_id'=>$purchase?(int)$purchase->id:null,'obligation_id'=>$obligation?(int)$obligation->id:null,
-                    'evidence_id'=>(int)$evidence->id,'teacher_id'=>$offer?(int)$offer->teacher_id:null,
-                    'fingerprint_value'=>$providerKey.':'.$providerDigest,
-                ));
+                $this->recordReversalObservation($capacity,$providerKey,$providerDigest,$incoming,$digest,$offer,$obligation,$purchase,$actor,$now,(int)$evidence->id,true,null,null);
+                if($priorState==='reversed'||($priorState==='rejected'&&$priorReason==='chargeback_reversed')){
+                    $restore=null;
+                    for($i=count($priorObservations)-1;$i>=0;$i--){
+                        $obs=$priorObservations[$i];
+                        if(($obs['evidence_id']??null)===(int)$evidence->id&&!empty($obs['prior_processing_state'])){$restore=$obs;break;}
+                    }
+                    if($restore!==null){
+                        $this->payments->updateEvidenceAttribution((int)$evidence->id,array('processing_state'=>(string)$restore['prior_processing_state'],'reason_code'=>$restore['prior_reason_code']));
+                    }elseif($priorState==='reversed'){
+                        $this->payments->updateEvidenceAttribution((int)$evidence->id,array('processing_state'=>'accepted','reason_code'=>RefundEvidencePolicy::CHARGEBACK_ACCEPTED_REASON));
+                    }else{
+                        $this->payments->updateEvidenceAttribution((int)$evidence->id,array('processing_state'=>'deferred','reason_code'=>'awaiting_settlement'));
+                    }
+                }
                 $this->repository->insertCommand(array(
                     'uid'=>Identifier::uid(),'command_domain'=>CommercialRule::DOMAIN,'operation'=>'apply_chargeback_reversal',
                     'command_key_digest'=>$digest,'command_payload_digest'=>$payload,'student_id'=>$offer?(int)$offer->beneficiary_student_id:null,
@@ -1594,23 +1708,22 @@ final class CommercialPaymentService {
                 $this->repository->commit();
                 return array('state'=>'conflicted','evidence_id'=>(int)$evidence->id,'obligation_id'=>$obligation?(int)$obligation->id:null,'purchase_id'=>$purchase?(int)$purchase->id:null,'offer_id'=>$offer?(int)$offer->id:null);
             }
-            $state=(string)$evidence->processing_state;
-            if($state==='accepted'){
+            if($priorState==='accepted'){
                 $this->payments->updateEvidenceAttribution((int)$evidence->id,array('processing_state'=>'reversed','reason_code'=>'chargeback_reversed'));
                 $open=$capacity->openExceptionForEvidence((int)$evidence->id);
                 if($open&&(string)$open->reason_code==='chargeback_evidence_received'){
                     $capacity->resolveException((int)$open->id,'open','resolved',$now,$actor,'Chargeback reversed by provider evidence');
                 }
-            }elseif($state==='deferred'||$state==='unmatched'){
+            }elseif($priorState==='deferred'||$priorState==='unmatched'){
                 $this->payments->updateEvidenceAttribution((int)$evidence->id,array('processing_state'=>'rejected','reason_code'=>'chargeback_reversed'));
-                if($state==='unmatched'){
+                if($priorState==='unmatched'){
                     $open=$capacity->openExceptionForEvidence((int)$evidence->id);
                     if($open&&(string)$open->reason_code==='unmatched_payment_evidence'){
                         $capacity->resolveException((int)$open->id,'open','resolved',$now,$actor,'Dispute reversed before settlement');
                     }
                 }
             }
-            $this->recordChargebackReversalException($capacity,$markerFingerprint,$providerKey,$providerDigest,$offer,$obligation,$purchase,$actor,$now,(int)$evidence->id,$markerDetail);
+            $this->recordReversalObservation($capacity,$providerKey,$providerDigest,$incoming,$digest,$offer,$obligation,$purchase,$actor,$now,(int)$evidence->id,false,$priorState,$priorReason);
             $this->resolveOpenLifecycleException('chargeback_pending',$providerKey.':'.$providerDigest,'Dispute reversed/closed by provider; pending state superseded',$actor,$now);
             $this->repository->insertCommand(array(
                 'uid'=>Identifier::uid(),'command_domain'=>CommercialRule::DOMAIN,'operation'=>'apply_chargeback_reversal',
@@ -1631,30 +1744,47 @@ final class CommercialPaymentService {
         }
     }
 
-    /** Record the one durable chargeback-reversed exception/marker for a dispute digest. */
-    private function recordChargebackReversalException(object $capacity,string $fingerprint,string $providerKey,string $providerDigest,?object $offer,?object $obligation,?object $purchase,int $actor,string $now,int $evidenceId=0,array $safeDetail=array()):void{
-        if($capacity->exceptionByFingerprint($fingerprint)!==null)return;
-        $encoded=null;
-        if($safeDetail!==array()){
-            $json=function_exists('wp_json_encode')?wp_json_encode($safeDetail):json_encode($safeDetail);
-            $encoded=is_string($json)?$json:null;
+    /** Retain one digest-only reversal observation and its visible conflict/state authority. */
+    private function recordReversalObservation(object $capacity,string $providerKey,string $providerDigest,array $observation,string $observationKey,?object $offer,?object $obligation,?object $purchase,int $actor,string $now,int $evidenceId,bool $conflict,?string $priorState=null,?string $priorReason=null):void{
+        $detail=array(
+            'provider_reference_digest'=>$providerDigest,'reversal_observation'=>true,
+            'amount_minor'=>$observation['amount_minor'],'currency'=>$observation['currency'],
+            'provider_account_id'=>$observation['provider_account_id'],'obligation_id'=>$observation['obligation_id'],
+            'transition_at'=>$observation['transition_at'],
+        );
+        if($evidenceId>0){$detail['evidence_id']=$evidenceId;$detail['prior_processing_state']=$priorState;$detail['prior_reason_code']=$priorReason;}
+        if($conflict)$detail['observation_conflict']=true;
+        $json=function_exists('wp_json_encode')?wp_json_encode($detail):json_encode($detail);
+        $encoded=is_string($json)?$json:null;
+        if($conflict){
+            $this->exceptions->recordWithinTransaction(array(
+                'reason_code'=>'conflicting_payment_evidence','severity'=>'error',
+                'summary'=>'A provider reversal observation conflicts with recorded attribution or another reversal; chargeback exposure is retained pending finance review',
+                'safe_detail'=>$encoded,
+                'student_id'=>$offer?(int)$offer->beneficiary_student_id:null,'offer_id'=>$offer?(int)$offer->id:null,
+                'purchase_id'=>$purchase?(int)$purchase->id:null,'obligation_id'=>$obligation?(int)$obligation->id:null,
+                'evidence_id'=>$evidenceId>0?$evidenceId:null,'teacher_id'=>$offer?(int)$offer->teacher_id:null,
+                'fingerprint_value'=>$providerKey.':'.$providerDigest.':'.$observationKey.':conflict',
+            ));
+            return;
         }
+        $canonical=$capacity->exceptionByFingerprint($this->chargebackReversalFingerprint($providerKey,$providerDigest));
+        $fingerprintValue=$canonical===null?$providerKey.':'.$providerDigest:$providerKey.':'.$providerDigest.':'.$observationKey;
         $this->exceptions->recordWithinTransaction(array(
             'reason_code'=>'chargeback_reversed','severity'=>'warning',
-            'summary'=>'A provider dispute was reversed or closed without an accepted chargeback or an accepted chargeback was reversed; the refundable balance reflects the authoritative state',
+            'summary'=>$canonical===null
+                ?'A provider dispute was reversed or closed without an accepted chargeback or an accepted chargeback was reversed; the refundable balance reflects the authoritative state'
+                :'A further consistent provider reversal observation was retained for the dispute',
             'safe_detail'=>$encoded,
-            'student_id'=>$offer?(int)$offer->beneficiary_student_id:null,
-            'offer_id'=>$offer?(int)$offer->id:null,
-            'purchase_id'=>$purchase?(int)$purchase->id:null,
-            'obligation_id'=>$obligation?(int)$obligation->id:null,
-            'evidence_id'=>$evidenceId>0?$evidenceId:null,
-            'teacher_id'=>$offer?(int)$offer->teacher_id:null,
-            'fingerprint_value'=>$providerKey.':'.$providerDigest,
+            'student_id'=>$offer?(int)$offer->beneficiary_student_id:null,'offer_id'=>$offer?(int)$offer->id:null,
+            'purchase_id'=>$purchase?(int)$purchase->id:null,'obligation_id'=>$obligation?(int)$obligation->id:null,
+            'evidence_id'=>$evidenceId>0?$evidenceId:null,'teacher_id'=>$offer?(int)$offer->teacher_id:null,
+            'fingerprint_value'=>$fingerprintValue,
         ));
     }
 
     /** Refuse evidence that cannot be accepted, and keep the evidence plus its reason durable. */
-    private function reject(object $offer,object $obligation,string $providerKey,string $providerDigest,string $factDigest,string $kind,?int $amount,?string $currency,?string $occurredAt,?string $obligationDigest,?string $accountDigest,array $evidence,int $actor,string $now,string $reason,string $providerMode,?string $eventUid=null):array{
+    private function reject(object $offer,object $obligation,string $providerKey,string $providerDigest,string $factDigest,string $kind,?int $amount,?string $currency,?string $occurredAt,?string $obligationDigest,?string $accountDigest,array $evidence,int $actor,string $now,string $reason,string $providerMode,?string $eventUid=null,bool $conflicting=false):array{
         $purchase=$this->repository->purchaseByOffer((int)$offer->id);
         $evidenceId=$this->payments->insertEvidence(array(
             'uid'=>Identifier::uid(),'reference_code'=>null,'provider_key'=>$providerKey,'provider_account_digest'=>$accountDigest,'provider_mode'=>$providerMode,
@@ -1670,20 +1800,22 @@ final class CommercialPaymentService {
             'financial_evidence_amount_required'=>'Provider financial evidence arrived without an exact amount and currency; it is preserved as evidence for finance review',
             'chargeback_reversed'=>'An accepted chargeback is already superseded by an authoritative reversal; the later evidence is preserved for review',
             'payment_after_booking_closure'=>'A verified payment arrived after its continuation was closed; it is preserved as evidence for finance review and never reactivates the booking',
+            'ambiguous_obligation_attribution'=>'Provider object mappings for this financial evidence no longer prove one obligation; the fact is preserved for review without posting',
             default=>'Verified provider evidence could not be accepted for this obligation',
         };
         $this->exceptions->recordWithinTransaction(array(
-            'reason_code'=>$reason,'severity'=>in_array($reason,array('amount_mismatch','currency_mismatch','conflicting_payment_evidence','late_payment_after_offer_window','payment_after_booking_closure',RefundEvidencePolicy::OVER_REFUND_REASON,RefundEvidencePolicy::OVER_CHARGEBACK_REASON,'financial_evidence_amount_required','chargeback_reversed'),true)?'error':'warning',
+            'reason_code'=>$reason,'severity'=>in_array($reason,array('amount_mismatch','currency_mismatch','conflicting_payment_evidence','ambiguous_obligation_attribution','late_payment_after_offer_window','payment_after_booking_closure',RefundEvidencePolicy::OVER_REFUND_REASON,RefundEvidencePolicy::OVER_CHARGEBACK_REASON,'financial_evidence_amount_required','chargeback_reversed'),true)?'error':'warning',
             'summary'=>$summary,
             'student_id'=>(int)$offer->beneficiary_student_id,'offer_id'=>(int)$offer->id,
             'obligation_id'=>(int)$obligation->id,'evidence_id'=>$evidenceId,'teacher_id'=>(int)$offer->teacher_id,
             'fingerprint_value'=>$providerKey.':'.$providerDigest,
         ));
-        if($eventUid!==null)$this->recordFinancialEventEvidenceLink($eventUid,$evidenceId,$offer,$obligation,$purchase,$actor);
+        if($eventUid!==null)$this->recordFinancialEventEvidenceLink($eventUid,$evidenceId,$offer,$obligation,$purchase,$actor,$conflicting);
         $this->repository->commit();
         $row=$this->payments->evidence($evidenceId);
         $outcome=$this->evidenceOutcome($row);
         $outcome['rejected']=true;
+        if($conflicting){$outcome['conflicting']=true;$outcome['conflict_reason']='ambiguous_obligation_attribution';}
         return $outcome;
     }
 

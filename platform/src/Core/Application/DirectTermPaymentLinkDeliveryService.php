@@ -20,7 +20,8 @@ use Delnavazan\Platform\Integrations\Notifications\NotificationCopyResolver;
  */
 final class DirectTermPaymentLinkDeliveryService {
     public const EVENT_KEY='direct_term.payment_link.student';
-    public const SOURCE_KIND='direct_term';
+    public const SOURCE_KIND='direct_term_offer';
+    public const LEGACY_SOURCE_KIND='direct_term';
     /** @var callable(string,string,string,array):bool */
     private $mailer;
     /** @var callable(string,string):bool */
@@ -56,15 +57,29 @@ final class DirectTermPaymentLinkDeliveryService {
                 $portalId=PortalNotificationRecorder::student($studentId,self::EVENT_KEY,self::SOURCE_KIND,$offerId,$variables,$portalUrl,true);
                 if($portalId!==null){
                     $portalState='generated';
-                    $priorSources=$this->priorNoticeSources((int)($term->id??0),$offerId);
-                    if($priorSources!==array()){
-                        try{
-                            $superseded=PortalNotificationRecorder::expireStudentEventSources(self::EVENT_KEY,$studentId,self::SOURCE_KIND,$priorSources,true);
-                            $supersedeState='superseded';
-                        }catch(\Throwable){
-                            $supersedeState='failed';
-                            $superseded=null;
+                    $termId=(int)($term->id??0);
+                    $priorSources=$this->priorNoticeSources($termId,$offerId);
+                    try{
+                        $attempted=false;
+                        $supersededCount=0;
+                        if($priorSources!==array()){
+                            $attempted=true;
+                            $supersededCount+=PortalNotificationRecorder::expireStudentEventSources(self::EVENT_KEY,$studentId,self::SOURCE_KIND,$priorSources,true);
                         }
+                        if($termId>0&&$termId!==$offerId){
+                            // Pre-deploy notices used source_kind=direct_term with the Term id. They
+                            // live in a separate namespace from offer-scoped notices, so an offer id
+                            // can never collide with another Term's legacy Term-id source.
+                            $attempted=true;
+                            $supersededCount+=PortalNotificationRecorder::expireStudentEventSources(self::EVENT_KEY,$studentId,self::LEGACY_SOURCE_KIND,array($termId),true);
+                        }
+                        if($attempted){
+                            $superseded=$supersededCount;
+                            $supersedeState='superseded';
+                        }
+                    }catch(\Throwable){
+                        $supersedeState='failed';
+                        $superseded=null;
                     }
                 }
             }else{
@@ -149,7 +164,11 @@ final class DirectTermPaymentLinkDeliveryService {
     }
 
     /**
-     * Earlier offers for this Term plus the legacy Term-id source used before offer-scoped notices.
+     * Earlier offer-scoped notices for this Term (new source_kind namespace).
+     *
+     * Legacy direct_term source ids are Term ids and are expired separately under
+     * LEGACY_SOURCE_KIND so numeric id collisions between offers and other Terms cannot hide an
+     * unrelated Term's active notice.
      *
      * @return int[]
      */
@@ -160,7 +179,6 @@ final class DirectTermPaymentLinkDeliveryService {
             "SELECT id FROM {$wpdb->prefix}dzn_commercial_offers WHERE anchor_term_id=%d",
             $termId
         )));
-        $ids[]=$termId;
         $ids=array_values(array_unique(array_filter($ids,static fn(int $id):bool=>$id>0&&$id!==$keepOfferId)));
         return $ids;
     }

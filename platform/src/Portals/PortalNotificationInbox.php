@@ -65,10 +65,12 @@ final class PortalNotificationInbox {
             // surfaces the renewed notice unread in the inbox.
             $now=gmdate('Y-m-d H:i:s');
             $fields=array(
+                'wp_user_id'=>(int)$recipient['wp_user_id'],
                 'title'=>mb_substr($title,0,191),'body'=>mb_substr($body,0,4000),'link_url'=>$link,
                 'read_at'=>null,'created_at'=>$now,
                 'expires_at'=>gmdate('Y-m-d H:i:s',time()+self::RETENTION_DAYS*86400),
-            )+(isset($rendered['button_parts'])?array('button_parts'=>json_encode($rendered['button_parts'],JSON_INVALID_UTF8_SUBSTITUTE)):array());
+                'button_parts'=>isset($rendered['button_parts'])?json_encode($rendered['button_parts'],JSON_INVALID_UTF8_SUBSTITUTE):null,
+            );
             $changed=$wpdb->update($table,$fields,array('dedupe_key'=>$dedupe));
             if($changed===false)return null;
             return (int)$existing;

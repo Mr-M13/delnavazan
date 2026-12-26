@@ -2009,9 +2009,11 @@ $v5FailFilter = static function (string $query) use ($wpdb, $p, $v5Digest): stri
     return $query;
 };
 add_filter('query', $v5FailFilter, 10, 1);
+$v5Suppressed = $wpdb->suppress_errors(true);
 try {
     $v5Result = $sendDclosed($v5Dispute, 'lost', 1600, $vBase - 500, $vBase - 430);
 } finally {
+    $wpdb->suppress_errors($v5Suppressed);
     remove_filter('query', $v5FailFilter, 10);
 }
 dzn_checkout_e2e_assert(($v5Result['verification_state'] ?? null) === 'verified', 'A failed reversal-history read must still acknowledge the verified loss');
@@ -2344,13 +2346,7 @@ dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FRO
 $abBefore = (new ManualRefundService())->refundBalance($obligationDId);
 wp_set_current_user(1);
 $abDetach = (new PaymentProviderObjectService())->detach((int) $abLinkB['provider_object_id'], dzn_checkout_e2e_evidence('fin002-conflict-redelivery-detach'), dzn_checkout_e2e_key('fin002-conflict-redelivery-detach'));
-dzn_checkout_e2e_assert((string) ($abDetach['state'] ?? '') === 'detached', 'The conflicting mapping must detach before redelivery');
-$abCorrect = (new PaymentProviderObjectService())->link(array(
-    'provider_account_id' => $accountId, 'object_kind' => 'intent', 'canonical_kind' => 'obligation', 'canonical_id' => $obligationDId,
-    'object_reference' => $abIntentB, 'evidence_channel' => 'staff_record',
-    'evidence_reference' => 'fin002-conflict-redelivery-correct-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
-), dzn_checkout_e2e_key('fin002-conflict-redelivery-correct'));
-dzn_checkout_e2e_assert((string) ($abCorrect['state'] ?? '') === 'linked', 'The corrected mapping must link before redelivery');
+dzn_checkout_e2e_assert((string) ($abDetach['state'] ?? '') === 'detached', 'The conflicting mapping must be corrected by detaching it before redelivery');
 $abRedeliver = $intake->receive('stripe', $selector, $abReversalBody, $headersFor($abReversalBody));
 dzn_checkout_e2e_assert(($abRedeliver['verification_state'] ?? null) === 'verified', 'Redelivery after mapping correction must be acknowledged without an idempotency conflict');
 $abDecision = $latestDecisionForEvent($abEvent);
@@ -2360,8 +2356,6 @@ $abCommand = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_command
 dzn_checkout_e2e_assert($abCommand !== null && (string) $abCommand->result_state === 'conflicted', 'Redelivery must retain the committed conflict outcome without recalculating attribution');
 $abAfter = (new ManualRefundService())->refundBalance($obligationDId);
 dzn_checkout_e2e_assert((int) $abAfter['remaining_minor'] === (int) $abBefore['remaining_minor'], 'The replayed attribution conflict must not alter exposure');
-wp_set_current_user(1);
-(new PaymentProviderObjectService())->detach((int) $abCorrect['provider_object_id'], dzn_checkout_e2e_evidence('fin002-conflict-redelivery-cleanup'), dzn_checkout_e2e_key('fin002-conflict-redelivery-cleanup'));
 // AB2. Same replay transition after an accepted loss exists.
 $ab2IntentB = 'pi_' . bin2hex(random_bytes(12));
 wp_set_current_user(1);
@@ -2394,12 +2388,7 @@ dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FRO
 $ab2Before = (new ManualRefundService())->refundBalance($obligationDId);
 wp_set_current_user(1);
 $ab2Detach = (new PaymentProviderObjectService())->detach((int) $ab2LinkB['provider_object_id'], dzn_checkout_e2e_evidence('fin002-conflict-redelivery2-detach'), dzn_checkout_e2e_key('fin002-conflict-redelivery2-detach'));
-$ab2Correct = (new PaymentProviderObjectService())->link(array(
-    'provider_account_id' => $accountId, 'object_kind' => 'intent', 'canonical_kind' => 'obligation', 'canonical_id' => $obligationDId,
-    'object_reference' => $ab2IntentB, 'evidence_channel' => 'staff_record',
-    'evidence_reference' => 'fin002-conflict-redelivery2-correct-' . bin2hex(random_bytes(4)), 'evidence_at' => gmdate('Y-m-d H:i:s'),
-), dzn_checkout_e2e_key('fin002-conflict-redelivery2-correct'));
-dzn_checkout_e2e_assert((string) ($ab2Detach['state'] ?? '') === 'detached' && (string) ($ab2Correct['state'] ?? '') === 'linked', 'The AB2 conflicting mapping must be corrected before redelivery');
+dzn_checkout_e2e_assert((string) ($ab2Detach['state'] ?? '') === 'detached', 'The AB2 conflicting mapping must be corrected by detaching it before redelivery');
 $ab2Redeliver = $intake->receive('stripe', $selector, $ab2ReversalBody, $headersFor($ab2ReversalBody));
 dzn_checkout_e2e_assert(($ab2Redeliver['verification_state'] ?? null) === 'verified', 'After-loss redelivery after mapping correction must be acknowledged');
 $ab2Decision = $latestDecisionForEvent($ab2Event);

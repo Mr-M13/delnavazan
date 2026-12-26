@@ -568,8 +568,16 @@ final class GoogleWorkspaceClassroomService {
         return array('cancelled'=>true,'classroom_id'=>(int)$classroom->id);
     }
 
-    /** Re-evaluate recording configuration for one upcoming classroom (lesson or booking). */
-    public function syncRecordingConfiguration(int $classroomId):array{
+    /**
+     * Re-evaluate recording configuration for one upcoming classroom (lesson or booking).
+     *
+     * Capture convergence uses its own identity/capture lookup and writes only capture state:
+     * a provider read, identity or PATCH failure must never mutate classroom provisioning,
+     * active-slot or co-host fields. The stored disabled state is accepted only after a current
+     * provider read-back bound to the exact space reports both capture fields explicitly OFF;
+     * withdrawal forces a fresh provider PATCH.
+     */
+    public function syncRecordingConfiguration(int $classroomId,bool $forceProviderRecheck=false):array{
         $classroom=$this->repository->classroom($classroomId);
         if(!$classroom||((int)$classroom->lesson_id<1&&(int)($classroom->booking_confirmation_id??0)<1))return array('updated'=>false,'reason'=>'classroom_not_found');
         if(in_array((string)($classroom->classroom_state??''),array('cancelled','retired'),true))return array('updated'=>false,'reason'=>'classroom_inactive');
@@ -585,12 +593,8 @@ final class GoogleWorkspaceClassroomService {
         // and retry classification while capture convergence runs on a non-ready classroom.
         $priorFailure=(string)($classroom->failure_reason_code??'');
         $keepPriorFailure=$priorFailure!==''&&!str_starts_with($priorFailure,'meet_recording_')&&!str_starts_with($priorFailure,'recording_');
-        if((string)($classroom->recording_state??'')==='disabled'&&hash_equals((string)($classroom->recording_consent_digest??''),$digest)){
-            // Refresh only the recording guard (hourly skip), never classroom updated_at, so the
-            // booking join-policy guard is not starved. No provider call or audit row is emitted.
-            $this->repository->updateClassroom($classroomId,array('recording_consent_at'=>gmdate('Y-m-d H:i:s')),array('id'=>$classroomId));
-            return array('updated'=>false,'reason'=>'already_disabled','recording_state'=>'disabled','eligibility'=>$eligibility);
-        }
+        $alreadyDisabled=(string)($classroom->recording_state??'')==='disabled'
+            &&hash_equals((string)($classroom->recording_consent_digest??''),$digest);
         $references=$this->openReferences($classroom);
         if($references===null){
             // A sealed app-owned space can exist while its Calendar event reference is still
@@ -605,7 +609,27 @@ final class GoogleWorkspaceClassroomService {
             }
             return array('updated'=>false,'reason'=>'reference_unavailable');
         }
-        $space=$this->spaceFor($references,$classroom);
+        $lookup=$this->readProviderCapturePolicy($references,null);
+        if($lookup['status']<200||$lookup['status']>=300||!$lookup['identity_ok']||$lookup['space']===null){
+            $now=gmdate('Y-m-d H:i:s');
+            $errorClass=$lookup['error_class']!==''?$lookup['error_class']:($lookup['identity_ok']?'provider_space_identity_unavailable':'provider_space_identity_mismatch');
+            $detail=$lookup['identity_ok']?$this->providerDetail($lookup['response']):'Provider capture read could not be bound to the exact space.';
+            $this->repository->updateClassroom($classroomId,array(
+                'recording_state'=>'reconciliation_failed',
+                'failure_reason_code'=>$keepPriorFailure?$priorFailure:'meet_recording_config_failed',
+                'updated_at'=>$now,'updated_by'=>0,
+            ),array('id'=>$classroomId));
+            $this->audit($classroomId,'sync_recording','failed','meet_recording_config_failed',$lookup['response']);
+            $this->raiseClassroomAlert($classroomId,'recording_config_failed','meet_recording_config_failed',$detail);
+            return array('updated'=>false,'reason'=>'meet_recording_config_failed','response_status'=>$lookup['status'],'error_class'=>$errorClass,'detail'=>$detail);
+        }
+        $space=(string)$lookup['space'];
+        if($alreadyDisabled&&!$forceProviderRecheck&&$lookup['verified']&&$lookup['off']&&!$lookup['contradictory']){
+            // Refresh only the recording guard (hourly skip) after current provider OFF is
+            // proven for the exact space. No provisioning or co-host field is touched.
+            $this->repository->updateClassroom($classroomId,array('recording_consent_at'=>gmdate('Y-m-d H:i:s')),array('id'=>$classroomId));
+            return array('updated'=>false,'reason'=>'already_disabled','recording_state'=>'disabled','eligibility'=>$eligibility,'provider_verified'=>true);
+        }
         // The explicit mask is not optional: without it Google accepted the PATCH and left
         // config.moderation untouched, so converged spaces kept their waiting room.
         $response=$this->api->patchSpace($space,array('config'=>array(
@@ -628,6 +652,40 @@ final class GoogleWorkspaceClassroomService {
             $this->raiseClassroomAlert($classroomId,'recording_config_failed','meet_recording_config_failed',$detail);
             return array('updated'=>false,'reason'=>'meet_recording_config_failed','response_status'=>$response['status'],'error_class'=>$response['error_class']??null,'detail'=>$detail);
         }
+        // A 2xx PATCH is accepted only after a current read-back of the SAME space proves both
+        // capture fields explicitly OFF. Explicit non-OFF values, missing fields, identity
+        // mismatch or an unavailable read-back are never recorded as verified disabled.
+        $applied=$this->readProviderCapturePolicy(array(),$space);
+        if($applied['status']<200||$applied['status']>=300||!$applied['identity_ok']||$applied['space']===null){
+            $this->repository->updateClassroom($classroomId,array(
+                'recording_state'=>'reconciliation_failed',
+                'failure_reason_code'=>$keepPriorFailure?$priorFailure:'meet_recording_config_failed',
+                'updated_at'=>$now,'updated_by'=>0,
+            ),array('id'=>$classroomId));
+            $this->audit($classroomId,'sync_recording','failed','meet_recording_config_failed',$applied['response']);
+            $this->raiseClassroomAlert($classroomId,'recording_config_failed','meet_recording_config_failed','Provider read-back after the OFF patch could not be verified for the exact space.');
+            return array('updated'=>false,'reason'=>'meet_recording_config_failed','response_status'=>$response['status'],'error_class'=>'provider_readback_unverified','detail'=>'provider_readback_unverified');
+        }
+        if($applied['contradictory']||($applied['verified']&&!$applied['off'])){
+            $this->repository->updateClassroom($classroomId,array(
+                'recording_state'=>'reconciliation_failed',
+                'failure_reason_code'=>$keepPriorFailure?$priorFailure:'meet_recording_config_failed',
+                'updated_at'=>$now,'updated_by'=>0,
+            ),array('id'=>$classroomId));
+            $this->audit($classroomId,'sync_recording','failed','meet_recording_config_failed',$applied['response']);
+            $this->raiseClassroomAlert($classroomId,'recording_config_failed','meet_recording_config_failed','Provider read-back reports capture not verifiably OFF after the OFF patch.');
+            return array('updated'=>false,'reason'=>'meet_recording_config_failed','response_status'=>$response['status'],'error_class'=>'provider_config_not_applied','detail'=>'provider_readback_capture_enabled');
+        }
+        if(!$applied['verified']||!$applied['off']){
+            $this->repository->updateClassroom($classroomId,array(
+                'recording_state'=>'reconciliation_failed',
+                'failure_reason_code'=>$keepPriorFailure?$priorFailure:'meet_recording_config_failed',
+                'updated_at'=>$now,'updated_by'=>0,
+            ),array('id'=>$classroomId));
+            $this->audit($classroomId,'sync_recording','failed','meet_recording_config_failed',$applied['response']);
+            $this->raiseClassroomAlert($classroomId,'recording_config_failed','meet_recording_config_failed','Provider read-back omitted capture configuration after the OFF patch.');
+            return array('updated'=>false,'reason'=>'meet_recording_config_failed','response_status'=>$response['status'],'error_class'=>'provider_readback_unverified','detail'=>'provider_readback_unverified');
+        }
         $this->repository->updateClassroom($classroomId,array(
             'recording_state'=>'disabled',
             'recording_consent_digest'=>$digest,
@@ -636,7 +694,64 @@ final class GoogleWorkspaceClassroomService {
             'updated_by'=>0,
         ),array('id'=>$classroomId));
         $this->audit($classroomId,'update','recording_disabled',$eligibility['reason']??null,$response);
-        return array('updated'=>true,'recording_state'=>'disabled','eligibility'=>$eligibility);
+        return array('updated'=>true,'recording_state'=>'disabled','eligibility'=>$eligibility,'provider_verified'=>true);
+    }
+
+    /**
+     * Read capture configuration and identity from one provider response.
+     *
+     * This helper has no provisioning/co-host side effects. A provider read-back is accepted
+     * only when its response names the exact expected space; explicit non-OFF capture values are
+     * tracked independently per field so one ON field cannot be hidden by an omitted field.
+     *
+     * @param array<string,mixed> $references
+     * @return array{status:int,error_class:string,identity_ok:bool,verified:bool,off:bool,contradictory:bool,recording:string,transcription:string,space:?string,response:array<string,mixed>}
+     */
+    private function readProviderCapturePolicy(array $references,?string $exactSpace):array{
+        $response=array('status'=>0,'body'=>array(),'error_class'=>'');
+        $base=array(
+            'status'=>0,'error_class'=>'','identity_ok'=>false,'verified'=>false,'off'=>false,
+            'contradictory'=>false,'recording'=>'','transcription'=>'','space'=>null,'response'=>$response,
+        );
+        if($exactSpace!==null){
+            $lookup=$exactSpace;
+            $expected=$exactSpace;
+        }else{
+            $organizer=trim((string)($references['space_organizer']??''));
+            if($organizer!==''&&!hash_equals(GoogleWorkspaceClassroomRule::organizerEmail(),$organizer)){
+                $base['error_class']='space_identity_mismatch';
+                return $base;
+            }
+            $code=GoogleWorkspaceClassroomRule::meetingCode((string)($references['join_uri_reference']??''));
+            $expected=trim((string)($references['space_name']??''));
+            $lookup=$expected!==''?GoogleWorkspaceClassroomRule::spaceName($expected):$code;
+        }
+        $response=$this->api->getSpace($lookup);
+        $status=(int)($response['status']??0);
+        $base['status']=$status;
+        $base['response']=$response;
+        $base['error_class']=trim((string)($response['error_class']??''));
+        if($status<200||$status>=300)return $base;
+        $name=trim((string)($response['body']['name']??''));
+        if($name==='')return $base;
+        try{$resolved=GoogleWorkspaceClassroomRule::spaceName($name);}
+        catch(\Throwable){return $base;}
+        if($expected!==''&&!hash_equals(GoogleWorkspaceClassroomRule::spaceName($expected),$resolved)){
+            $base['error_class']='space_identity_mismatch';
+            return $base;
+        }
+        $artifact=(array)($response['body']['config']['artifactConfig']??array());
+        $recording=(string)($artifact['recordingConfig']['autoRecordingGeneration']??'');
+        $transcription=(string)($artifact['transcriptionConfig']['autoTranscriptionGeneration']??'');
+        $contradictory=($recording!==''&&$recording!=='OFF')||($transcription!==''&&$transcription!=='OFF');
+        $base['identity_ok']=true;
+        $base['space']=$resolved;
+        $base['recording']=$recording;
+        $base['transcription']=$transcription;
+        $base['verified']=$recording!==''&&$transcription!=='';
+        $base['off']=$recording==='OFF'&&$transcription==='OFF';
+        $base['contradictory']=$contradictory;
+        return $base;
     }
 
     /**
@@ -656,8 +771,9 @@ final class GoogleWorkspaceClassroomService {
         $updated=0;$failed=0;$rows=array();
         foreach($ids as $id){
             try{
-                $result=$this->syncRecordingConfiguration((int)$id);
+                $result=$this->syncRecordingConfiguration((int)$id,true);
                 if(!empty($result['updated']))$updated++;
+                elseif(in_array((string)($result['reason']??''),array('meet_recording_config_failed','reference_unavailable'),true))$failed++;
                 $rows[]=array('classroom_id'=>(int)$id,'updated'=>!empty($result['updated']),'reason'=>(string)($result['reason']??''));
             }catch(\Throwable $error){$failed++;$rows[]=array('classroom_id'=>(int)$id,'updated'=>false,'reason'=>'meet_recording_disable_failed');}
         }

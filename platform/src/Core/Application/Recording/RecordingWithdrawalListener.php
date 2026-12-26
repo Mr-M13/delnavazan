@@ -25,7 +25,10 @@ final class RecordingWithdrawalListener {
         // already fail-closed globally; this closes a legacy/manual space without waiting for cron.
         if(class_exists('\\Delnavazan\\Platform\\Integrations\\GoogleWorkspace\\GoogleWorkspaceClassroomService')){
             try{
-                (new \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceClassroomService())->disableCaptureForSubject($subjectType,$subjectId,'recording_consent_withdrawn');
+                $capture=(new \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceClassroomService())->disableCaptureForSubject($subjectType,$subjectId,'recording_consent_withdrawn');
+                if((int)($capture['failed']??0)>0){
+                    do_action('dzn_recording_withdrawal_failed',$subjectType,$subjectId,$decisionId,'meet_capture_withdrawal_failed');
+                }
             }catch(\Throwable $error){
                 do_action('dzn_recording_withdrawal_failed',$subjectType,$subjectId,$decisionId,get_class($error));
             }

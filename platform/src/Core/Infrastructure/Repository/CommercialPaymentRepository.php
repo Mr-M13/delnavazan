@@ -39,11 +39,10 @@ final class CommercialPaymentRepository {
      * ledger without ever reducing the refundable total.
      */
     public function acceptedRefundTotalForObligation(int $obligationId): int {
-        global $wpdb;
-        return (int)$wpdb->get_var($wpdb->prepare(
+        return $this->exposureSum(
             "SELECT COALESCE(SUM(amount_minor),0) FROM {$this->p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund' AND processing_state='accepted'",
             $obligationId
-        ));
+        );
     }
     /**
      * Accepted chargebacks already counted against one obligation.
@@ -52,19 +51,17 @@ final class CommercialPaymentRepository {
      * chargeback reduces the remaining refundable captured amount.
      */
     public function acceptedChargebackTotalForObligation(int $obligationId): int {
-        global $wpdb;
-        return (int)$wpdb->get_var($wpdb->prepare(
+        return $this->exposureSum(
             "SELECT COALESCE(SUM(amount_minor),0) FROM {$this->p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='chargeback' AND processing_state='accepted' AND reason_code IN ('".RefundEvidencePolicy::CHARGEBACK_ACCEPTED_REASON."','".RefundEvidencePolicy::OVER_CHARGEBACK_REASON."')",
             $obligationId
-        ));
+        );
     }
     /** Pre-lifecycle accepted chargeback rows whose authoritative state is unresolved (legacy snapshots). */
     public function legacyChargebackTotalForObligation(int $obligationId): int {
-        global $wpdb;
-        return (int)$wpdb->get_var($wpdb->prepare(
+        return $this->exposureSum(
             "SELECT COALESCE(SUM(amount_minor),0) FROM {$this->p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='chargeback' AND processing_state='accepted' AND (reason_code IS NULL OR reason_code='')",
             $obligationId
-        ));
+        );
     }
     /** Pre-lifecycle accepted chargeback rows with no authoritative lifecycle marker. */
     public function legacyAcceptedChargebackEvidence(int $afterId = 0, int $limit = 500): array {
@@ -197,6 +194,22 @@ final class CommercialPaymentRepository {
         return in_array($key,array('uid','reference_code','provider_reference','evidence_id','obligation_id'),true)?$key:null;
     }
 
+    /**
+     * Read one accepted-exposure aggregate fail-closed.
+     *
+     * A failed SELECT (false/null/error) must never look like zero accepted refunds or chargebacks:
+     * callers evaluate settlement ceilings and manual-refund limits under locks and would otherwise
+     * overstate the remaining refundable balance and accept over-exposure evidence.
+     */
+    private function exposureSum(string $sql,int $obligationId):int{
+        global $wpdb;
+        $wpdb->last_error='';
+        $value=$wpdb->get_var($wpdb->prepare($sql,$obligationId));
+        if((string)($wpdb->last_error??'')!==''||$value===null||$value===false||!is_numeric($value)){
+            throw new \RuntimeException('financial_exposure_read_failed');
+        }
+        return (int)$value;
+    }
     private function one(string $sql,...$args):?object{global $wpdb;return $wpdb->get_row($wpdb->prepare($sql,...$args));}
     private function insert(string $table,array $data,string $message):int{
         global $wpdb;

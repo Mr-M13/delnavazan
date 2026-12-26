@@ -204,12 +204,7 @@ final class ManualRefundService {
 
     /** Sum of accepted refund evidence for one obligation. */
     public function refundedMinor(int $obligationId): int {
-        global $wpdb;
-        $p = $wpdb->prefix . 'dzn_';
-        return (int) $wpdb->get_var($wpdb->prepare(
-            "SELECT COALESCE(SUM(amount_minor),0) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='refund' AND processing_state='accepted'",
-            $obligationId
-        ));
+        return $this->payments->acceptedRefundTotalForObligation($obligationId);
     }
 
     private function recordUnresolvedChargebackException(object $offer, object $obligation, object $purchase, array $balance): void {
@@ -231,22 +226,12 @@ final class ManualRefundService {
 
     /** Sum of accepted chargeback evidence for one obligation. */
     public function chargebackMinor(int $obligationId): int {
-        global $wpdb;
-        $p = $wpdb->prefix . 'dzn_';
-        return (int) $wpdb->get_var($wpdb->prepare(
-            "SELECT COALESCE(SUM(amount_minor),0) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='chargeback' AND processing_state='accepted' AND reason_code IN ('".RefundEvidencePolicy::CHARGEBACK_ACCEPTED_REASON."','".RefundEvidencePolicy::OVER_CHARGEBACK_REASON."')",
-            $obligationId
-        ));
+        return $this->payments->acceptedChargebackTotalForObligation($obligationId);
     }
 
     /** Legacy accepted chargeback rows without authoritative lifecycle marker (blocked for review). */
     public function legacyChargebackMinor(int $obligationId): int {
-        global $wpdb;
-        $p = $wpdb->prefix . 'dzn_';
-        return (int) $wpdb->get_var($wpdb->prepare(
-            "SELECT COALESCE(SUM(amount_minor),0) FROM {$p}commercial_payment_evidence WHERE obligation_id=%d AND evidence_kind='chargeback' AND processing_state='accepted' AND (reason_code IS NULL OR reason_code='')",
-            $obligationId
-        ));
+        return $this->payments->legacyChargebackTotalForObligation($obligationId);
     }
 
     /** Completed refunds plus accepted/legacy chargebacks: the consumed refundable exposure. */

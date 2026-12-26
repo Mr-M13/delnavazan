@@ -55,7 +55,8 @@ namespace {
         public function insertCommand(array $data): int { $this->commands[$data['command_key_digest']] = (object) $data; return count($this->commands); }
         public function eventFor(string $providerKey, string $eventReferenceDigest): ?object { foreach ($this->events as $row) if ((string) $row->provider_key === $providerKey && hash_equals((string) $row->provider_event_reference_digest, $eventReferenceDigest)) return $row; return null; }
         public function insertEvent(array $data): int { $id = $this->nextId++; $data['id'] = $id; $this->events[$id] = (object) $data; return $id; }
-        public function eventsFor(int $obligationId): array { $rows = array(); foreach ($this->events as $row) if ((int) ($row->intro_obligation_id ?? 0) === $obligationId) $rows[] = $row; return $rows; }
+        public bool $failHistoryRead = false;
+        public function eventsFor(int $obligationId): array { if ($this->failHistoryRead) throw new RuntimeException('intro_payment_history_read_failed'); $rows = array(); foreach ($this->events as $row) if ((int) ($row->intro_obligation_id ?? 0) === $obligationId) $rows[] = $row; return $rows; }
         public function activeSession(int $obligationId, bool $lock = false): ?object { return null; }
         public function closeSession(int $id, string $state, string $reason, string $at): void {}
         public function confirmation(int $id, bool $lock = false): ?object { return null; }
@@ -580,6 +581,51 @@ namespace {
     $assert(end($closureOperatorRecords)['reason'] === 'intro_payment_state_conflict'
         && str_contains((string) end($closureOperatorRecords)['detail'], 'closure=booking_closed_after_payment'),
         'Closing a booking with a captured payment must record the operator-visible closure conflict.');
+
+    // A failed intro event-history read must fail closed: it cannot look like zero chargeback
+    // exposure while deciding whether the next refund exceeds the captured amount.
+    $historyFailure = $service->ensureObligation(array(
+        'booking_request_id' => 313, 'confirmation_id' => 323, 'student_id' => 33,
+        'teacher_id' => 44, 'course_id' => 55, 'region_code' => 'AU', 'currency' => 'AUD', 'amount_minor' => 4000,
+    ), 'intro-unit-history-failure');
+    $historyFailureId = (int) $historyFailure['obligation_id'];
+    $historyFailureRef = (string) $repository->obligations[$historyFailureId]->reference_code;
+    $historyPaid = $service->recordProviderEvent(array(
+        'reference' => $historyFailureRef, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroHistoryFailurePaid',
+        'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD',
+        'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live',
+    ));
+    $assert($historyPaid['accepted'] === true && (string) $repository->obligations[$historyFailureId]->state === 'paid',
+        'The intro history failure fixture must first record a paid obligation.');
+    $historyLossAt = gmdate('Y-m-d H:i:s', time() - 30);
+    $historyLoss = $service->recordProviderEvent(array(
+        'reference' => $historyFailureRef, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroHistoryFailureLoss',
+        'refund_reference' => 'dp_IntroHistoryFailure', 'event_kind' => 'chargeback_recorded',
+        'amount_minor' => 3000, 'currency' => 'AUD',
+        'provider_occurred_at' => $historyLossAt, 'provider_transition_at' => $historyLossAt, 'provider_mode' => 'live',
+    ));
+    $assert($historyLoss['accepted'] === true, 'The intro history failure fixture must record accepted chargeback exposure.');
+    $eventsBeforeFailure = count($repository->events);
+    $repository->failHistoryRead = true;
+    $historyFailureReason = null;
+    try {
+        $service->recordProviderEvent(array(
+            'reference' => $historyFailureRef, 'provider_key' => 'stripe', 'event_reference' => 'evt_IntroHistoryFailureOverRefund',
+            'refund_reference' => 're_IntroHistoryFailureOverRefund', 'event_kind' => 'refund_recorded',
+            'amount_minor' => 2000, 'currency' => 'AUD',
+            'provider_occurred_at' => gmdate('Y-m-d H:i:s'), 'provider_mode' => 'live',
+        ));
+    } catch (RuntimeException $error) {
+        $historyFailureReason = $error->getMessage();
+    } finally {
+        $repository->failHistoryRead = false;
+    }
+    $assert($historyFailureReason === 'intro_payment_history_read_failed',
+        'A failed intro event-history read must throw the controlled read failure instead of assuming zero exposure.');
+    $assert(count($repository->events) === $eventsBeforeFailure
+        && (int) ($repository->obligations[$historyFailureId]->refunded_amount_minor ?? 0) === 0
+        && (string) $repository->obligations[$historyFailureId]->state === 'paid',
+        'A failed intro event-history read must not accept a refund that would exceed the real remaining exposure.');
 
     echo "intro-payment-unit: OK\n";
 }

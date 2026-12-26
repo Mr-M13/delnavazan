@@ -97,6 +97,10 @@ $contains($commercialPayment, array(
 $contains($commercialPaymentRepository, array(
     'acceptedRefundTotalForObligation', 'acceptedChargebackTotalForObligation', "evidence_kind='refund'", "evidence_kind='chargeback'", "processing_state='accepted'",
 ), 'Accepted refund and chargeback totals must count only their accepted evidence');
+$contains($commercialPaymentRepository, array('exposureSum', 'financial_exposure_read_failed', 'get_var', "(string)(\$wpdb->last_error??'')!==''"), 'Accepted exposure aggregates must fail closed on failed database reads instead of coercing to zero');
+$contains($read('src/Core/Infrastructure/Repository/IntroPaymentRepository.php'), array('intro_payment_history_read_failed', "!is_array(\$rows)"), 'Intro event-history reads must fail closed instead of coercing to an empty array');
+$contains($read('src/Core/Infrastructure/Repository/ManualRefundReservationRepository.php'), array('sumReserved', 'financial_exposure_read_failed', '!is_numeric($value)'), 'Reserved manual-refund balance reads must fail closed instead of coercing to zero');
+$assert(str_contains($read('src/Core/Application/Finance/ManualRefundService.php'), 'return $this->payments->acceptedRefundTotalForObligation($obligationId);'), 'Manual refund balance reads must reuse the checked payment repository aggregates');
 $contains($commercialRule, array("'refund_exceeds_settlement'"), 'An over-refund must use the controlled commercial exception vocabulary');
 $contains($refund, array(
     'refundBalance(', 'over_refund_minor', 'recordOverRefundException', "'manual_refund_over_refund_detected'",

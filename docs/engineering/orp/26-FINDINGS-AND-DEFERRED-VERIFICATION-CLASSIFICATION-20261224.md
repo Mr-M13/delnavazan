@@ -6,6 +6,8 @@
 
 **Legend (historical table):** `Gate blocker` = the pre-A-14 classification marker for an unresolved material source/control/legal/policy item requiring Stage B remediation or explicit Administrator disposition under the superseded register 18 §4.1 wording; it no longer defines Phase 1 PASSED after A-14; `No` = tracked for subsequent phase/verification (still OPEN/unwaived); `Containment` = immediate operator/Administrator containment action; `Stage B` = remediation under A-13/Phase 6; `Ext` = external/production verification (WP-M1/Phase 3/4/7/8/9); `Admin` = Academy Administrator decision/approval required. No finding is closed or waived by this table.
 
+**2026-12-26 current classification update (preserve historical A-14 table below):** following the consolidated GPT-6.2 controls review (8 findings) and consolidated GPT-6.2 finance review (4 findings), the current register contains **56 OPEN/unwaived findings**: 25 confirmed source/defect findings / 31 potential risks; severity 17 P1 / 33 P2 / 6 P3. New findings are `ORP-SEC-008/009/010`, `ORP-REC-005`, `ORP-CLS-003`, `ORP-NOT-004`, `ORP-DEP-002`, `ORP-DATA-003`, `ORP-FIN-004/005/006/007` (see `08-AUDIT-FINDINGS.md`, `10-REMEDIATION-REGISTER.md` and record `38`). The A-14 table following is preserved as the historical 38-finding Phase 1 record; none of the 38 is closed/waived and the six findings added after A-14 (`ORP-FIN-001/002/003`, `ORP-ENR-004/005/006`) plus the twelve new findings remain OPEN.
+
 ## 1. All 38 open findings
 
 | Finding | Sev/type | Gate blocker? | Containment | Route / owner / exact next action |

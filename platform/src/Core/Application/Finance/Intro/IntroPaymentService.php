@@ -807,6 +807,9 @@ final class IntroPaymentService {
             ));
         } catch (\Throwable $error) {
             if (function_exists('do_action')) do_action('dzn_intro_payment_unreconciled_exception_failed', (int) $obligation->id, get_class($error));
+            // The deferred refund fact is already committed; failing the delivery/decision instead
+            // of swallowing the exception makes provider redelivery retry this idempotent record.
+            throw new \RuntimeException('intro_payment_unreconciled_exception_failed', 0, $error);
         }
     }
 
@@ -1013,6 +1016,10 @@ final class IntroPaymentService {
             ));
         } catch (\Throwable $error) {
             if (function_exists('do_action')) do_action('dzn_intro_payment_unreconciled_exception_failed', (int) $obligation->id, get_class($error));
+            // Never close or confirm around captured money without the required finance exception:
+            // propagate so a closure transaction rolls back or the paid event decision remains owed
+            // and can be retried idempotently.
+            throw new \RuntimeException('intro_payment_unreconciled_exception_failed', 0, $error);
         }
     }
 
@@ -1103,9 +1110,11 @@ final class IntroPaymentService {
                 'retry_available' => false,
             ));
         } catch (\Throwable $error) {
-            // The obligation and its rejected evidence are already committed; a failed
-            // operator record must be observable without discarding the payment decision.
+            // The rejected obligation/evidence fact is committed. Do not let the caller append a
+            // terminal decision: failing delivery leaves the event owed so redelivery retries this
+            // idempotent finance exception record instead of hiding captured money permanently.
             if (function_exists('do_action')) do_action('dzn_intro_payment_unreconciled_exception_failed', (int) $obligation->id, get_class($error));
+            throw new \RuntimeException('intro_payment_unreconciled_exception_failed', 0, $error);
         }
     }
 

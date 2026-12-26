@@ -1986,7 +1986,10 @@ final class CommercialPaymentService {
             $priorReason=$evidence->reason_code===null?null:(string)$evidence->reason_code;
             $lossMetadata=$this->retainedAttributionProofMetadata((int)$evidence->id);
             $effectiveObligation=$obligationId??($evidence->obligation_id===null?null:(int)$evidence->obligation_id);
-            $lossFacts=$this->chargebackLossFacts($evidence,$lossMetadata,$effectiveObligation);
+            // The loss's own stored obligation proves reversal authority directly. An unmatched loss has
+            // no such attribution yet: its authority is resolved only after a mapping proves the
+            // obligation under lock during reconciliation, never from reversal metadata alone.
+            $lossFacts=$this->chargebackLossFacts($evidence,$lossMetadata);
             $effectiveAccount=$providerAccountId??(isset($lossMetadata['provider_account_id'])&&is_numeric($lossMetadata['provider_account_id'])?(int)$lossMetadata['provider_account_id']:null);
             $incoming=$this->makeReversalObservation($amountMinor,strtoupper(trim($currency)),$effectiveAccount,$effectiveObligation,$transitionAt);
             $combined=array_merge($history['observations'],array($incoming));

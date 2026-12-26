@@ -586,9 +586,10 @@ addresses them:
 2. **Original unmatched-loss facts for reversal authority:** `chargebackLossFacts` accepts the
    obligation proven under lock and reads the original verified account/transition facts from the
    retained non-observation proof even when the evidence row has no stored obligation id or metadata
-   obligation constraint. Signed E2E AD delivers an unmatched older loss, a matching newer reversal
-   bound to the obligation, then the obligation mapping; the loss stays rejected/uncounted with no
-   review case.
+   obligation constraint at that point. Signed E2E AD delivers an unmatched older loss, a matching
+   newer reversal bound to the obligation (kept visibly conflicted while the loss is unattributed),
+   then the obligation mapping; reconciliation proves attribution and rejects the loss with no
+   exposure and no review case.
 3. **Mapping provenance persisted on immediate unmatched acceptance:** the direct
    `unmatched -> accepted` reconciliation path now captures the active mapping ids/source and
    persists them with the loss proof, and `lossAttributionStillValid` requires the saved mapping

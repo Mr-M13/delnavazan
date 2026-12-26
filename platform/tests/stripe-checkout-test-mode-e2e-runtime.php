@@ -2491,10 +2491,12 @@ $adReversalAck = $intake->receive('stripe', $selector, $adReversalBody, $headers
 dzn_checkout_e2e_assert(($adReversalAck['verification_state'] ?? null) === 'verified', 'AD matching newer reversal must be acknowledged');
 $adReversalEvent = (int) $wpdb->get_var("SELECT id FROM {$p}payment_provider_events ORDER BY id DESC LIMIT 1");
 $adReversalDecision = $latestDecisionForEvent($adReversalEvent);
-dzn_checkout_e2e_assert($adReversalDecision !== null && (string) $adReversalDecision->reason_code === 'chargeback_reversed', 'AD matching newer reversal bound to the obligation must observe reversed');
+dzn_checkout_e2e_assert($adReversalDecision !== null && (string) $adReversalDecision->decision_state === 'conflicted' && (string) $adReversalDecision->reason_code === 'conflicting_provider_evidence', 'AD reversal against an unattributed older loss must stay visibly conflicted until the mapping proves attribution');
+$adStillUnmatched = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $adUnmatched->id));
+dzn_checkout_e2e_assert($adStillUnmatched !== null && (string) $adStillUnmatched->processing_state === 'unmatched' && $adStillUnmatched->obligation_id === null, 'AD older loss must remain unmatched until the mapping proves the obligation');
 $linkObject($adObligationId, 'intent', $adIntent, 'unmatched-later-reversal');
 $adEvidence = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_payment_evidence WHERE id=%d", (int) $adUnmatched->id));
-dzn_checkout_e2e_assert($adEvidence !== null && (string) $adEvidence->processing_state === 'rejected' && (string) $adEvidence->reason_code === 'chargeback_reversed', 'AD older unmatched loss must stay suppressed after the obligation mapping appears');
+dzn_checkout_e2e_assert($adEvidence !== null && (string) $adEvidence->processing_state === 'rejected' && (string) $adEvidence->reason_code === 'chargeback_reversed' && (int) $adEvidence->obligation_id === $adObligationId, 'AD reconciliation after the obligation mapping proves attribution must reject the older unmatched loss');
 $adAfter = (new ManualRefundService())->refundBalance($adObligationId);
 dzn_checkout_e2e_assert((int) $adAfter['chargeback_minor'] === (int) $adBefore['chargeback_minor'] && (int) $adAfter['remaining_minor'] === (int) $adBefore['remaining_minor'], 'AD older unmatched loss must never count against the mapped obligation');
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}refund_review_cases WHERE evidence_id=%d", (int) $adUnmatched->id)) === 0, 'AD suppressed unmatched loss must not open a review case');

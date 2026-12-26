@@ -221,12 +221,14 @@ final class IntroPaymentService {
                 $recordedMode = (string) ($existing->provider_mode ?? PaymentProvenance::UNKNOWN);
                 if ($recordedMode !== PaymentProvenance::UNKNOWN && $recordedMode !== $providerMode) throw new \InvalidArgumentException('intro_payment_conflict');
                 $retryDispatch = ($kind === 'payment_succeeded' && (string) $existing->result_state === 'accepted' && (string) $obligation->state === self::STATE_PAID) ? (int) $obligation->confirmation_id : null;
+                $retryRejectedRefunds = ($kind === 'payment_succeeded' && (string) $existing->result_state === 'accepted');
                 $this->repository->commit();
-                if ($retryDispatch !== null) {
-                    $this->confirmPaidBooking($retryDispatch);
+                if ($retryDispatch !== null) $this->confirmPaidBooking($retryDispatch);
+                if ($retryRejectedRefunds) {
                     // A deferred refund rejected during reconciliation is committed beside the
                     // payment event; if its exception write failed, provider redelivery retries
-                    // every rejected reconciliation row, not only the first one.
+                    // every rejected reconciliation row and not only the first one, even after a
+                    // later accepted refund has moved the obligation from paid to refunded.
                     $this->retryRejectedRefundReconciliationExceptions((int) $obligation->id);
                 }
                 if ($lifecycle && in_array((string) $existing->result_state, array('observed', 'accepted'), true)) $this->recordLifecycleProviderEvent($obligation, $kind);
@@ -808,8 +810,14 @@ final class IntroPaymentService {
      */
     public function retryRejectedRefundReconciliationExceptions(int $obligationId): void {
         $obligation = $this->repository->obligation($obligationId);
+        if ($this->repository->lastReadFailed()) $this->failIntroExceptionDurability($obligationId);
         if (!$obligation) return;
-        $events = $this->repository->eventsFor((int) $obligation->id);
+        try {
+            $events = $this->repository->eventsFor((int) $obligation->id);
+        } catch (\Throwable $error) {
+            $this->failIntroExceptionDurability((int) $obligation->id, $error);
+        }
+        if ($this->repository->lastReadFailed() || !is_array($events)) $this->failIntroExceptionDurability((int) $obligation->id);
         $deferredDigests = array();
         foreach ($events as $event) {
             if ((string) $event->event_kind === 'refund_recorded' && (string) $event->result_state === 'deferred') {
@@ -829,6 +837,12 @@ final class IntroPaymentService {
                 $event->currency === null ? null : (string) $event->currency
             );
         }
+    }
+
+    /** Fail closed when the rejected-reconciliation retry cannot read its obligation or event history. */
+    private function failIntroExceptionDurability(int $obligationId, ?\Throwable $previous = null): void {
+        if (function_exists('do_action')) do_action('dzn_intro_payment_unreconciled_exception_failed', $obligationId, $previous === null ? 'RuntimeException' : get_class($previous));
+        throw new \RuntimeException('intro_payment_unreconciled_exception_failed', 0, $previous);
     }
 
     /** Project the already-committed manual payment without swallowing an exception-durability failure. */

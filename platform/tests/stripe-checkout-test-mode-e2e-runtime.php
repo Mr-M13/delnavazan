@@ -3400,6 +3400,51 @@ dzn_checkout_e2e_assert(($fin007MultiRetry['idempotent'] ?? false) === true
     && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}operational_exceptions WHERE entity_type='booking_request' AND entity_id=%d AND error_code='intro_payment_refund_exceeds_amount' AND status='open'", (int) $fin007Multi['request_id'])) === 1,
     'Payment redelivery must retry every rejected reconciliation row and converge on one open exception');
 
+// FIN-007 follow-up: if the obligation becomes refunded before payment redelivery, redelivery
+// must still retry the committed rejected reconciliation exception instead of skipping it.
+$fin007Refunded = $makeFin007Intro('deferred-reconcile-refunded', 4000);
+$wpdb->update($p . 'booking_request_confirmations', array('state' => 'confirmed'), array('id' => (int) $fin007Refunded['confirmation_id']));
+foreach (array(1, 2) as $refundedIndex) {
+    $refundedDeferred = (new IntroPaymentService())->recordProviderEvent(array(
+        'reference' => (string) $fin007Refunded['reference'], 'provider_key' => 'stripe',
+        'event_reference' => 'evt_Fin007RefundedDeferred' . $refundedIndex . bin2hex(random_bytes(6)),
+        'refund_reference' => 're_Fin007RefundedDeferred' . $refundedIndex . bin2hex(random_bytes(6)),
+        'event_kind' => 'refund_recorded', 'amount_minor' => 3000, 'currency' => 'AUD',
+        'provider_occurred_at' => $fin007Now, 'provider_mode' => 'test',
+    ));
+    dzn_checkout_e2e_assert(($refundedDeferred['accepted'] ?? false) === true && ($refundedDeferred['reason'] ?? null) === 'refund_awaiting_settlement',
+        'Each refunded-state FIN-007 pre-settlement refund must remain deferred');
+}
+$fin007RefundedPaidPayload = array(
+    'reference' => (string) $fin007Refunded['reference'], 'provider_key' => 'stripe',
+    'event_reference' => 'evt_Fin007RefundedPaid' . bin2hex(random_bytes(8)),
+    'event_kind' => 'payment_succeeded', 'amount_minor' => 4000, 'currency' => 'AUD',
+    'provider_occurred_at' => $fin007Now, 'provider_mode' => 'test',
+);
+$fin007Trigger();
+$fin007RefundedFailure = null;
+$fin007Suppress = $wpdb->suppress_errors(true);
+try { (new IntroPaymentService())->recordProviderEvent($fin007RefundedPaidPayload); }
+catch (\RuntimeException $error) { $fin007RefundedFailure = $error->getMessage(); }
+finally { $wpdb->suppress_errors($fin007Suppress); $fin007DropTrigger(); }
+dzn_checkout_e2e_assert($fin007RefundedFailure === 'intro_payment_unreconciled_exception_failed', 'The refunded-state reconciliation fixture must fail its exception write after commit');
+$fin007Remaining = (new IntroPaymentService())->recordProviderEvent(array(
+    'reference' => (string) $fin007Refunded['reference'], 'provider_key' => 'stripe',
+    'event_reference' => 'evt_Fin007RefundedRemaining' . bin2hex(random_bytes(8)),
+    'refund_reference' => 're_Fin007RefundedRemaining' . bin2hex(random_bytes(8)),
+    'event_kind' => 'refund_recorded', 'amount_minor' => 1000, 'currency' => 'AUD',
+    'provider_occurred_at' => $fin007Now, 'provider_mode' => 'test',
+));
+dzn_checkout_e2e_assert(($fin007Remaining['accepted'] ?? false) === true
+    && (string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}intro_payment_obligations WHERE id=%d", (int) $fin007Refunded['obligation_id'])) === 'refunded',
+    'The remaining accepted refund must move the obligation to refunded before payment redelivery');
+$fin007RefundedEventsBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $fin007Refunded['obligation_id']));
+$fin007RefundedRetry = (new IntroPaymentService())->recordProviderEvent($fin007RefundedPaidPayload);
+dzn_checkout_e2e_assert(($fin007RefundedRetry['idempotent'] ?? false) === true
+    && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $fin007Refunded['obligation_id'])) === $fin007RefundedEventsBefore
+    && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}operational_exceptions WHERE entity_type='booking_request' AND entity_id=%d AND error_code='intro_payment_refund_exceeds_amount' AND status='open'", (int) $fin007Refunded['request_id'])) === 1,
+    'Payment redelivery in refunded state must retry the rejected reconciliation exception with no new events');
+
 // FIN-007 follow-up: manual settlement on a cancelled confirmation records the captured-payment
 // exception atomically; a failed exception write rolls back payment/command so retry converges.
 $fin007Manual = $makeFin007Intro('manual-closed', 4000);

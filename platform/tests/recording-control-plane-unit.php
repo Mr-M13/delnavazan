@@ -1,5 +1,6 @@
 <?php
 /** RecordingControlPlane: event arity, timestamp normalization, transaction failure and replay guards. */
+require_once dirname(__DIR__) . '/src/Core/Application/Recording/RecordingLifecycle.php';
 require_once dirname(__DIR__) . '/src/Core/Application/Recording/RecordingControlPlane.php';
 
 use Delnavazan\Platform\Core\Application\Recording\RecordingControlPlane;
@@ -78,7 +79,20 @@ final class DznRecordingUnitFakeWpdb {
     public string $prefix = 'wp_';
     public array $queryResults = array();
     public array $queries = array();
-    public function query(string $sql) { $this->queries[] = $sql; return array_key_exists($sql, $this->queryResults) ? $this->queryResults[$sql] : true; }
+    public string $last_error = '';
+    public bool $fail_get_results = false;
+    public array $last_result = array();
+    public function prepare(string $sql, ...$args): string { return $sql; }
+    public function query(string $sql) {
+        $this->queries[] = $sql;
+        if (array_key_exists($sql, $this->queryResults)) return $this->queryResults[$sql];
+        if (str_contains($sql, 'FROM wp_dzn_recordings')) {
+            $this->last_error = '';
+            $this->last_result = array();
+            return $this->fail_get_results ? false : 0;
+        }
+        return true;
+    }
 }
 $GLOBALS['wpdb'] = new DznRecordingUnitFakeWpdb();
 $db = $GLOBALS['wpdb'];
@@ -119,5 +133,16 @@ $db->queryResults = array('START TRANSACTION' => true, 'COMMIT' => false, 'ROLLB
 $threw = null;
 try { $transactional->invoke($control, static fn(): array => array('result' => 'ok')); } catch (RuntimeException $error) { $threw = $error; }
 $fail($threw instanceof RuntimeException && $threw->getMessage() === 'recording_persistence_failed', 'A failed commit must roll back and surface the controlled persistence failure');
+
+/* A disposition lookup read failure must surface, never masquerade as zero recordings. */
+$fail(str_contains($source, 'private function recordingRowsOrFail') && str_contains($source, '$result=$wpdb->query($preparedSql);') && str_contains($source, "if(\$result===false||(string)\$wpdb->last_error!=='')throw new \\RuntimeException('recording_persistence_failed')") && str_contains($source, "if(!is_array(\$rows))throw new \\RuntimeException('recording_persistence_failed')"), 'Recording disposition lookups must prove the SELECT succeeded before accepting rows');
+$db->fail_get_results = true;
+$threw = null;
+try { $control->withdrawForLessonWithinTransaction(114, 1, 'recording_consent_withdrawn'); }
+catch (RuntimeException $error) { $threw = $error; }
+$fail($threw instanceof RuntimeException && $threw->getMessage() === 'recording_persistence_failed', 'A failed lesson recording disposition lookup must raise recording_persistence_failed');
+$db->fail_get_results = false;
+$zero = $control->withdrawForLessonWithinTransaction(114, 1, 'recording_consent_withdrawn');
+$fail($zero === array('lesson_id' => 114, 'recordings' => array()), 'A successful zero-row lesson disposition lookup must return an empty recording list without throwing');
 
 echo "Recording control plane arity/timestamp/transaction unit passed\n";

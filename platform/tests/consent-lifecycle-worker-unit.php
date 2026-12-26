@@ -11,13 +11,15 @@ final class DznConsentWorkerFakeWpdb {
     public bool $fail_event_once = false;
     public int $event_insert_calls = 0;
     public bool $fail_get_row = false;
+    public bool $fail_recording_query = false;
+    public array $last_result = array();
     public bool $fail_update = false;
     public int $fail_commit_at = 0;
     public int $commit_calls = 0;
     public ?object $lock_row_override = null;
     private ?array $snapshot = null;
 
-    public function query(string $sql): bool {
+    public function query(string $sql): int|bool {
         $sql = trim($sql);
         $this->last_error = '';
         if (strcasecmp($sql, 'START TRANSACTION') === 0) {
@@ -35,6 +37,11 @@ final class DznConsentWorkerFakeWpdb {
             return true;
         }
         if (strcasecmp($sql, 'ROLLBACK') === 0) { if ($this->snapshot !== null) { [$this->jobs, $this->events] = $this->snapshot; $this->snapshot = null; } return true; }
+        if (str_contains($sql, 'FROM wp_dzn_recordings')) {
+            $this->last_result = array();
+            if ($this->fail_recording_query) return false; // failed query with empty last_error
+            return 0;
+        }
         return false;
     }
 
@@ -106,6 +113,7 @@ final class DznConsentWorkerFakeWpdb {
         $this->fail_event_once = false;
         $this->event_insert_calls = 0;
         $this->fail_get_row = false;
+        $this->fail_recording_query = false;
         $this->fail_update = false;
         $this->fail_commit_at = 0;
         $this->commit_calls = 0;
@@ -133,6 +141,11 @@ $GLOBALS['wpdb'] = new DznConsentWorkerFakeWpdb();
 function sanitize_key(string $key): string { return strtolower((string) preg_replace('/[^a-z0-9_\-]/i', '', $key)); }
 require_once dirname(__DIR__) . '/src/Core/Support/Identifier.php';
 require_once dirname(__DIR__) . '/src/Core/Application/ConsentLifecycleWorker.php';
+require_once dirname(__DIR__) . '/src/Core/Application/RecordingConsentPolicy.php';
+require_once dirname(__DIR__) . '/src/Core/Application/RecordingAuthorisationGate.php';
+require_once dirname(__DIR__) . '/src/Core/Application/Recording/RecordingLifecycle.php';
+require_once dirname(__DIR__) . '/src/Core/Application/Recording/RecordingMediaEvidencePolicy.php';
+require_once dirname(__DIR__) . '/src/Core/Application/Recording/RecordingControlPlane.php';
 
 use Delnavazan\Platform\Core\Application\ConsentLifecycleWorker;
 
@@ -275,6 +288,19 @@ $db->reset(array(array_merge($base, array('id' => 15, 'job_type' => 'unsupported
 $retried = $runWorker->run(1);
 $fail(($retried['processed'] ?? 0) === 1 && ($retried['retried'] ?? 0) === 1 && ($retried['failed'] ?? 0) === 0, 'An execution failure within retry budget must record a retry');
 $fail($db->jobById(15)->state === 'pending' && $db->jobById(15)->last_error_code === 'consent_processing_job_type_unknown' && count($db->events) === 1, 'An execution failure must roll back work effects and record one retry event');
+
+/* A failed recording disposition query (query() false with empty last_error) must retry, never commit completed/no_capture_assets. */
+$db->reset(array(array_merge($base, array('id' => 16, 'job_type' => 'recording_disposition', 'source_kind' => 'lesson', 'source_id' => 114))));
+$db->fail_recording_query = true;
+$lookupFailed = $runWorker->run(1);
+$fail(($lookupFailed['processed'] ?? 0) === 1 && ($lookupFailed['retried'] ?? 0) === 1 && ($lookupFailed['completed'] ?? 0) === 0, 'A recording disposition lookup failure must retry instead of completing');
+$fail($db->jobById(16)->state === 'pending' && $db->jobById(16)->last_error_code === 'recording_persistence_failed' && $db->jobById(16)->result_code === null && count($db->events) === 1 && $db->events[0]->event_type === 'retry_scheduled', 'A failed lesson disposition lookup must record a retry, never no_capture_assets completion');
+
+/* A successful zero-row recording disposition lookup must complete truthfully as no_capture_assets. */
+$db->reset(array(array_merge($base, array('id' => 17, 'job_type' => 'recording_disposition', 'source_kind' => 'lesson', 'source_id' => 114))));
+$zeroRows = $runWorker->run(1);
+$fail(($zeroRows['processed'] ?? 0) === 1 && ($zeroRows['completed'] ?? 0) === 1 && ($zeroRows['retried'] ?? 0) === 0, 'A successful zero-row lesson disposition lookup must complete, not retry');
+$fail($db->jobById(17)->state === 'completed' && $db->jobById(17)->result_code === 'no_capture_assets' && $db->jobById(17)->last_error_code === null && count($db->events) === 1 && $db->events[0]->event_type === 'completed', 'Successful zero-row lesson examination must record completed/no_capture_assets with no retry event');
 
 require __DIR__ . '/recording-notice-publication-unit.php';
 

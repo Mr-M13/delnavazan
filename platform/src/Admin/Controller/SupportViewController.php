@@ -139,7 +139,24 @@ final class SupportViewController {
         $actor = (int) ($context['actor_id'] ?? 0);
         if ($actor < 1 || !user_can($actor, SupportViewSessionService::CAPABILITY)) wp_die('Forbidden', '', array('response' => 403));
         $mode = sanitize_key(wp_unslash((string) ($_POST['mode'] ?? '')));
-        $context = SupportViewSessionService::setMode($mode, $context) ?? $context;
+        $failure = null;
+        $updated = SupportViewSessionService::setMode($mode, $context, $failure);
+        if (!is_array($updated)) {
+            if ($mode === SupportViewSessionService::MODE_READ_ONLY) {
+                // Demotion failure closes the view safely; send the operator to the admin
+                // surface where the visible notice reports the mode failure.
+                $back = admin_url('admin.php?page=dzn-student&dzn_support_view_error=support_view_mode_failed');
+                wp_safe_redirect($back);
+                exit;
+            }
+            $message = match ($failure) {
+                'storage_failed' => 'The read-only boundary could not be lifted because the saved mode could not be persisted. The view remains read-only.',
+                'audit_failed' => 'The read-only boundary could not be lifted because the required audit event could not be recorded. The view remains read-only.',
+                default => 'The read-only boundary could not be lifted because the live Support view could not be verified. The view remains read-only.',
+            };
+            wp_die($message, '', array('response' => 503));
+        }
+        $context = $updated;
         wp_safe_redirect(home_url('/' . (string) ($context['kind'] ?? 'student') . '-portal/'));
         exit;
     }
@@ -155,6 +172,7 @@ final class SupportViewController {
             'support_view_target_ambiguous' => 'This person has more than one active portal account; resolve the link before opening a Support view.',
             'support_view_self' => 'You are already signed in as this person, so a Support view would add nothing.',
             'support_view_unavailable' => 'The Support view could not be opened. Try again from the record.',
+            'support_view_mode_failed' => 'The Support view mode could not be saved or audited. A downgrade that could not be persisted closed the view safely.',
         );
         echo '<div class="notice notice-error"><p>' . esc_html($messages[$code] ?? 'The Support view could not be opened.') . '</p></div>';
     }

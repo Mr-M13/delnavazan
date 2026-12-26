@@ -23,16 +23,17 @@ final class SupportViewRequestGuard {
         if (defined('WP_CLI') && WP_CLI) return;
         if (function_exists('wp_doing_cron') && wp_doing_cron()) return;
 
-        $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        $actualMethod = self::actualMethod();
+        $method = self::effectiveMethod($actualMethod);
         $path = self::path();
         $action = isset($_POST['action']) && is_scalar($_POST['action'])
             ? sanitize_key(wp_unslash((string) $_POST['action'])) : '';
 
         // The view's own start, end and mode commands always run, but only as the exact
-        // POST admin-post.php handler requests they are registered for. An unrelated
-        // route or method carrying one of these action names must not bypass read-only
+        // POST admin-post.php handler requests they are registered for. An override or
+        // unrelated route carrying one of these action names must not bypass read-only
         // refusal and path containment.
-        if ($method === 'POST' && self::isAdminPostPath($path)
+        if ($actualMethod === 'POST' && self::isAdminPostPath($path)
             && in_array($action, array(
                 \Delnavazan\Platform\Admin\Controller\SupportViewController::END,
                 \Delnavazan\Platform\Admin\Controller\SupportViewController::START,
@@ -46,6 +47,12 @@ final class SupportViewRequestGuard {
             // session is destroyed and reauthentication is required.
             if (SupportViewSessionService::hasSwitchCookie() || SupportViewSessionService::hasTargetSessionMarker()) {
                 if (SupportViewSessionService::recover()) self::toAdmin();
+                // A still-bound target session must never fall through as an ordinary login,
+                // even if session-store revocation could not be proven.
+                if (SupportViewSessionService::isCurrentUserBoundTarget()) {
+                    SupportViewSessionService::clearCurrentAuthentication();
+                    self::toLogin();
+                }
                 // A preserved unrelated logged-in user remains authenticated; only
                 // a cleared/never-authenticated browser is sent to login.
                 if (function_exists('get_current_user_id') && (int) get_current_user_id() > 0) return;
@@ -55,14 +62,23 @@ final class SupportViewRequestGuard {
         }
 
         $full = SupportViewSessionService::isFull($context);
-        if (!in_array($method, array('GET', 'HEAD', 'OPTIONS'), true)) {
+        // State-changing includes any non-safe actual or effective method (a request
+        // override may escalate, never downgrade a real POST to GET) and the admin-post
+        // endpoint, whose registered handlers can mutate state even on GET.
+        $safeMethods = array('GET', 'HEAD', 'OPTIONS');
+        $stateChanging = !in_array($actualMethod, $safeMethods, true)
+            || !in_array($method, $safeMethods, true)
+            || self::isAdminPostPath($path);
+        if ($stateChanging) {
             if (!$full) {
                 SupportViewSessionService::recordBlocked($action !== '' ? 'action:' . $action : 'method:' . strtolower($method));
                 self::deny('این نما فقط خواندنی است. برای انجام این کار، از خودِ ' . self::personLabel($context) . ' بخواهید آن را انجام دهد.', $context);
             }
-            // Full access is deliberate and bounded: every state-changing request
-            // is recorded first, then allowed through as the person's own action.
-            SupportViewSessionService::recordWrite($action !== '' ? 'action:' . $action : 'method:' . strtolower($method));
+            // Full access is deliberate and bounded: every potentially mutating request
+            // must be durably recorded before it can proceed as the person's action.
+            if (!SupportViewSessionService::recordWrite($action !== '' ? 'action:' . $action : 'method:' . strtolower($method))) {
+                self::deny('ثبت رویداد ممیزی ممکن نشد؛ این عملیات انجام نشد. دوباره تلاش کنید.', $context);
+            }
         }
 
         if (self::isAdminPath($path) && !self::isAjaxPath($path) && !($full && self::isAdminPostPath($path))) {
@@ -88,6 +104,20 @@ final class SupportViewRequestGuard {
             if ($path === $prefix || str_starts_with($path, $prefix)) return true;
         }
         return false;
+    }
+
+    private static function actualMethod(): string {
+        return strtoupper(trim((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')));
+    }
+
+    private static function effectiveMethod(?string $actual = null): string {
+        $method = $actual ?? self::actualMethod();
+        $override = $_SERVER['HTTP_X_HTTP_METHOD_OVERRIDE'] ?? ($_REQUEST['_method'] ?? '');
+        if (is_string($override) && trim($override) !== '') {
+            $candidate = strtoupper(trim($override));
+            if (preg_match('/^[A-Z]{3,10}$/D', $candidate) === 1) $method = $candidate;
+        }
+        return $method;
     }
 
     private static function path(): string {

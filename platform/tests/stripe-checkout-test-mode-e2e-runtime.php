@@ -2969,12 +2969,20 @@ $openExceptionFor = static function (string $refundReference) use ($wpdb, $p): i
         $digest
     ));
 };
-$assertRefusedFact = static function (string $label, array $result, string $refundReference, string $expectedReason) use ($wpdb, $p, $commercialEvidenceFor, $openExceptionFor): void {
+$assertRefusedFact = static function (string $label, array $result, string $refundReference, string $expectedReason, array $rawReferences = array()) use ($wpdb, $p, $commercialEvidenceFor, $openExceptionFor): void {
     dzn_checkout_e2e_assert(($result['verification_state'] ?? null) === 'verified' && (int) ($result['status'] ?? 0) === 200, $label . ' must be acknowledged safely');
     $decision = $wpdb->get_row("SELECT * FROM {$p}payment_provider_event_decisions ORDER BY id DESC LIMIT 1");
     dzn_checkout_e2e_assert($decision !== null && (string) $decision->decision_state === 'refused' && (string) $decision->reason_code === $expectedReason, $label . ' must refuse with ' . $expectedReason);
     dzn_checkout_e2e_assert($commercialEvidenceFor($refundReference) === 0, $label . ' must not create commercial payment evidence');
     dzn_checkout_e2e_assert($openExceptionFor($refundReference) === 1, $label . ' must leave exactly one fingerprint-keyed open operator exception');
+    $digest = \Delnavazan\Platform\Core\Application\CommercialIdempotency::providerReference('stripe', $refundReference);
+    $safeDetail = (string) $wpdb->get_var($wpdb->prepare(
+        "SELECT safe_detail FROM {$p}commercial_exceptions WHERE reason_code='ambiguous_obligation_attribution' AND state='open' AND INSTR(safe_detail,%s)>0 ORDER BY id DESC LIMIT 1",
+        $digest
+    ));
+    dzn_checkout_e2e_assert($safeDetail !== '' && str_contains($safeDetail, $digest) && !str_contains($safeDetail, $refundReference), $label . ' exception must keep the digest and omit the raw refund reference');
+    dzn_checkout_e2e_assert(preg_match('/(?:re|ch|pi|cs)_[A-Za-z0-9]/', $safeDetail) !== 1, $label . ' exception safe_detail must omit raw provider object references');
+    foreach ($rawReferences as $rawReference) dzn_checkout_e2e_assert(!str_contains($safeDetail, (string) $rawReference), $label . ' exception safe_detail must omit raw provider/account references');
 };
 $mixedIntent = 'pi_' . bin2hex(random_bytes(12));
 wp_set_current_user(1);
@@ -2986,11 +2994,11 @@ wp_set_current_user(1);
 $introEventCountBeforeRefusals = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}intro_payment_events");
 $mixedRefund = 're_' . bin2hex(random_bytes(12));
 $mixedResult = $sendRelatedIntroEvent('refund.created', array('id' => $mixedRefund, 'object' => 'refund', 'amount' => 1000, 'currency' => 'aud', 'status' => 'succeeded', 'created' => time() - 18, 'charge' => $chargeA, 'payment_intent' => $mixedIntent, 'metadata' => array()), time() - 17);
-$assertRefusedFact('Mixed intro/commercial same-account refund', $mixedResult, $mixedRefund, 'ambiguous_obligation_attribution');
+$assertRefusedFact('Mixed intro/commercial same-account refund', $mixedResult, $mixedRefund, 'ambiguous_obligation_attribution', array($mixedRefund, $chargeA, $mixedIntent, $accountReference));
 
 $metaConflictRefund = 're_' . bin2hex(random_bytes(12));
 $metaConflictResult = $sendRelatedIntroEvent('refund.created', array('id' => $metaConflictRefund, 'object' => 'refund', 'amount' => 900, 'currency' => 'aud', 'status' => 'succeeded', 'created' => time() - 16, 'charge' => $chargeA, 'payment_intent' => $intentA, 'metadata' => array('obligation_reference' => 'commercial-metadata-other')), time() - 15);
-$assertRefusedFact('Metadata-conflicting intro refund', $metaConflictResult, $metaConflictRefund, 'ambiguous_obligation_attribution');
+$assertRefusedFact('Metadata-conflicting intro refund', $metaConflictResult, $metaConflictRefund, 'ambiguous_obligation_attribution', array($metaConflictRefund, $chargeA, $intentA, $accountReference));
 
 $mappedIntroC = $makeUnpaidIntroForMapping('mapped-c', 10000);
 $chargeC = 'ch_' . bin2hex(random_bytes(12));
@@ -3002,12 +3010,25 @@ wp_set_current_user(1);
 ), dzn_checkout_e2e_key('intro-historyless-map'));
 $historylessRefund = 're_' . bin2hex(random_bytes(12));
 $historylessResult = $sendRelatedIntroEvent('refund.created', array('id' => $historylessRefund, 'object' => 'refund', 'amount' => 800, 'currency' => 'aud', 'status' => 'succeeded', 'created' => time() - 14, 'charge' => $chargeC, 'metadata' => array()), time() - 13);
-$assertRefusedFact('Intro mapping without accepted payment history', $historylessResult, $historylessRefund, 'unmapped_provider_account');
+$assertRefusedFact('Intro mapping without accepted payment history', $historylessResult, $historylessRefund, 'unmapped_provider_account', array($historylessRefund, $chargeC, $accountReference));
 dzn_checkout_e2e_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}intro_payment_events WHERE intro_obligation_id=%d", (int) $mappedIntroC['obligation_id'])) === 0, 'Historyless intro mapping refusal must not append intro events');
 
 $mixedLifecycleRefund = 're_' . bin2hex(random_bytes(12));
 $mixedLifecycleResult = $sendRelatedIntroEvent('refund.updated', array('id' => $mixedLifecycleRefund, 'object' => 'refund', 'amount' => 1000, 'currency' => 'aud', 'status' => 'failed', 'created' => time() - 12, 'charge' => $chargeA, 'payment_intent' => $mixedIntent, 'metadata' => array()), time() - 11);
-$assertRefusedFact('Mixed intro/commercial lifecycle refusal', $mixedLifecycleResult, $mixedLifecycleRefund, 'ambiguous_obligation_attribution');
+$assertRefusedFact('Mixed intro/commercial lifecycle refusal', $mixedLifecycleResult, $mixedLifecycleRefund, 'ambiguous_obligation_attribution', array($mixedLifecycleRefund, $chargeA, $mixedIntent, $accountReference));
+
+// The public webhook path has no logged-in WordPress user. Refusal exceptions must still be written
+// under the bounded worker principal, for both verified financial and lifecycle facts.
+wp_set_current_user(0);
+$anonymousFinancialRefund = 're_' . bin2hex(random_bytes(12));
+$anonymousFinancialResult = $sendRelatedIntroEvent('refund.created', array('id' => $anonymousFinancialRefund, 'object' => 'refund', 'amount' => 600, 'currency' => 'aud', 'status' => 'succeeded', 'created' => time() - 9, 'charge' => $chargeA, 'payment_intent' => $mixedIntent, 'metadata' => array()), time() - 8);
+dzn_checkout_e2e_assert(get_current_user_id() === 0, 'Anonymous financial refusal must restore the unauthenticated webhook context');
+$assertRefusedFact('Anonymous verified intro financial refusal', $anonymousFinancialResult, $anonymousFinancialRefund, 'ambiguous_obligation_attribution', array($anonymousFinancialRefund, $chargeA, $mixedIntent, $accountReference));
+$anonymousLifecycleRefund = 're_' . bin2hex(random_bytes(12));
+$anonymousLifecycleResult = $sendRelatedIntroEvent('refund.updated', array('id' => $anonymousLifecycleRefund, 'object' => 'refund', 'amount' => 600, 'currency' => 'aud', 'status' => 'failed', 'created' => time() - 8, 'charge' => $chargeA, 'payment_intent' => $mixedIntent, 'metadata' => array()), time() - 7);
+dzn_checkout_e2e_assert(get_current_user_id() === 0, 'Anonymous lifecycle refusal must restore the unauthenticated webhook context');
+$assertRefusedFact('Anonymous verified intro lifecycle refusal', $anonymousLifecycleResult, $anonymousLifecycleRefund, 'ambiguous_obligation_attribution', array($anonymousLifecycleRefund, $chargeA, $mixedIntent, $accountReference));
+wp_set_current_user(1);
 
 dzn_checkout_e2e_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}intro_payment_events") === $introEventCountBeforeRefusals, 'Refused verified intro facts must not append any intro payment event');
 

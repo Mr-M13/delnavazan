@@ -795,12 +795,12 @@ final class PaymentEventIntakeService {
         $lifecycle=in_array($eventType,array('refund_pending','refund_failed','chargeback_pending','chargeback_reversed'),true);
         if(($isFinancial||$lifecycle)){
             $introMapped=$this->introMappingAttribution($event,$envelope);
-            if($introMapped['refusal']!==null)return $this->refuseIntroAttributedFact($event,$envelope,(string)$introMapped['refusal']);
+            if($introMapped['refusal']!==null)return $this->refuseIntroAttributedFactUnderWorker($event,$envelope,(string)$introMapped['refusal']);
             if($introMapped['reference']!==null){
-                if($envelope->providerAccountReference()!==null&&!hash_equals($this->accountDigest((int)$event->payment_provider_account_id),PaymentExecutionIdempotency::reference((string)$envelope->providerAccountReference())))return $this->refuseIntroAttributedFact($event,$envelope,'unmapped_provider_account');
+                if($envelope->providerAccountReference()!==null&&!hash_equals($this->accountDigest((int)$event->payment_provider_account_id),PaymentExecutionIdempotency::reference((string)$envelope->providerAccountReference())))return $this->refuseIntroAttributedFactUnderWorker($event,$envelope,'unmapped_provider_account');
                 if(PaymentExecutionSupport::workerPrincipalId()<1)return $this->refusal('payment_worker_principal_required');
                 $introMode=$this->providerModeForEvent($event);
-                if($introMode===null)return $this->refuseIntroAttributedFact($event,$envelope,'unmapped_provider_account');
+                if($introMode===null)return $this->refuseIntroAttributedFactUnderWorker($event,$envelope,'unmapped_provider_account');
                 try{return $this->worker->run(fn():array=>$this->translateIntro($event,$envelope,(string)$introMapped['reference'],$introMode));}
                 catch(\RuntimeException $e){if($e->getMessage()==='payment_worker_principal_required')return $this->refusal('payment_worker_principal_required');throw $e;}
             }
@@ -1787,6 +1787,17 @@ final class PaymentEventIntakeService {
         if(str_starts_with($reference,'ch_'))return 'charge';
         return null;
     }
+    /** Run the refusal exception write under the bounded worker principal, including unauthenticated webhooks. */
+    private function refuseIntroAttributedFactUnderWorker(object $event,ProviderEventEnvelope $envelope,string $reason):array{
+        if(PaymentExecutionSupport::workerPrincipalId()<1)return $this->refusal('payment_worker_principal_required');
+        try{
+            return $this->worker->run(fn():array=>$this->refuseIntroAttributedFact($event,$envelope,$reason));
+        }catch(\RuntimeException $e){
+            if($e->getMessage()==='payment_worker_principal_required')return $this->refusal('payment_worker_principal_required');
+            throw $e;
+        }
+    }
+
     /**
      * Refuse a verified introductory refund/dispute/lifecycle fact without discarding its only
      * operator-visible trace. The event carries no canonical obligation/evidence row in this branch,

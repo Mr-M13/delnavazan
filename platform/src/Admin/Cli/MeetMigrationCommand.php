@@ -53,11 +53,22 @@ final class MeetMigrationCommand {
         };
     }
 
-    /** Provision the narrow actors used to ingest verified Meet evidence and settle admitted cases. */
+    /**
+     * Provision the narrow actors used to ingest verified Meet evidence and settle admitted cases.
+     *
+     * ## OPTIONS
+     * [--settlement-only]
+     * : Do not touch the provider-evidence actor; require it already configured and provision only
+     * the missing dedicated settlement actor.
+     */
     public function provision_attendance_actor(array $args,array $assoc):void{
         self::requireOperator();
+        $settlementOnly=!empty($assoc['settlement-only']);
+        if($settlementOnly&&!ProviderEvidenceSystemActor::isConfigured()){
+            \WP_CLI::error('Provider evidence actor is not configured; run wp dzn-meet provision_attendance_actor --user=<administrator_id> without --settlement-only.');
+        }
         try{
-            $providerId=ProviderEvidenceSystemActor::provision();
+            $providerId=$settlementOnly?null:ProviderEvidenceSystemActor::provision();
             $settlementId=CanonicalAttendanceSettlementSystemActor::provision();
         }catch(\Throwable $error){
             $message=$error->getMessage();
@@ -65,6 +76,10 @@ final class MeetMigrationCommand {
             if($message==='attendance_settlement_system_actor_conflict')\WP_CLI::error('The settlement actor login is already owned by another account; resolve the account conflict before provisioning.');
             if(in_array($message,array('attendance_settlement_system_actor_role_unavailable','attendance_settlement_system_actor_user_unavailable'),true))\WP_CLI::error('The settlement actor could not be provisioned; check WordPress role and user creation, then retry.');
             throw $error;
+        }
+        if($settlementOnly){
+            \WP_CLI::success('Provider evidence actor remains ready. Settlement actor ready: '.$settlementId.'.');
+            return;
         }
         \WP_CLI::success('Provider evidence actor ready: '.$providerId.'. Settlement actor ready: '.$settlementId.'.');
     }

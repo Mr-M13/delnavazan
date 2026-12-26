@@ -26,12 +26,15 @@ root="$HOME/$root_rel"
 [[ -f "$root/wp-load.php" ]] || { echo 'FAIL expected WordPress root is unavailable' >&2; exit 1; }
 command -v wp >/dev/null || { echo 'FAIL WP-CLI is required' >&2; exit 1; }
 
+# WP-Cron is a core init hook and its shutdown callback can upgrade a versionless legacy cron
+# option. Remove that process-local hook before WordPress loads without changing DISABLE_WP_CRON.
+cron_guard="--exec=WP_CLI::add_wp_hook('pre_get_scheduled_event', static function (\$pre) { return \$pre !== null ? \$pre : (object) array('hook' => 'dzn_diagnostic_suppressed', 'timestamp' => PHP_INT_MAX, 'schedule' => false, 'args' => array()); }, 10, 1); WP_CLI::add_wp_hook('pre_get_ready_cron_jobs', static function (\$pre) { return \$pre !== null ? \$pre : array(); }, 10, 1); WP_CLI::add_wp_hook('muplugins_loaded', static function () { foreach (array('wp_cron', 'wp_schedule_update_checks', 'wp_schedule_delete_old_privacy_export_files', 'wp_schedule_personal_data_cleanup_requests') as \$callback) { remove_action('init', \$callback); } remove_action('shutdown', '_wp_cron'); });"
 maintenance="inactive"
-if wp --path="$root" --skip-plugins --skip-themes maintenance-mode is-active >/dev/null 2>&1; then
+if wp --path="$root" --skip-plugins --skip-themes "$cron_guard" maintenance-mode is-active >/dev/null 2>&1; then
   maintenance="active"
 fi
 printf 'MAINTENANCE_MODE=%s\n' "$maintenance"
-state="$(wp --path="$root" --skip-themes eval "eval(base64_decode('$code'));")"
+state="$(wp --path="$root" --skip-plugins --skip-themes "$cron_guard" eval "eval(base64_decode('$code'));")"
 printf 'RELEASE_DIAGNOSTIC=%s\n' "$state"
 
 # BEGIN_RUNTIME_PROBE

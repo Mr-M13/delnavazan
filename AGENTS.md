@@ -1022,8 +1022,30 @@ is optional strict parity. Docker is required only for the runtime suites.
   lease, and reclaims stale locks; `platform/tests/migrator-readiness-lock-worker.php` runs
   two-process single-winner acquisition and stale-reclaim races plus bounded failure for an
   unremovable stale lock; `platform/tests/migrator-readiness-contract.php` guards the source
-  ordering, atomic lock helpers and required-check wiring in `PHP source contracts`. Running
-  these suites inside the already-required
+  ordering, atomic lock helpers and required-check wiring in `PHP source contracts`. The read-only
+  production release diagnostic runtime proof is covered by
+  `platform/runtime/bin/run-release-diagnostic-runtime.sh`, which provisions a fresh disposable stack
+  and executes `platform/tests/production-release-diagnostic-runtime.php` inside the same required
+  `Post-intro runtime lifecycle` check (`DZN_RUNTIME_STATE_DIR=/tmp/dzn-release-diagnostic-runtime`,
+  `DZN_COMPOSE_PROJECT=dzn-release-diagnostic-runtime`, `DZN_WP_PORT=18107`): it runs the diagnostic
+  payload under `wp --skip-plugins --skip-themes` against a stale schema option and partial markers,
+  verifies the schema/bootstrap is not repaired or executed, compares database table checksums before
+  and after each run to prove no writes, verifies empty option rows are reported present, proves
+  missing finance/migration/attendance tables produce null/`read_failed` states with no raw database
+  error text on stdout/stderr, and verifies configured and tampered attendance actors. It also proves
+  malformed schema text is rejected as null/invalid, a stored `deferred` reconciliation command stays
+  canonical, a failed WordPress role lookup is distinguished from zero drift, valid-shaped encrypted
+  integration settings and an active Meet reference with fallback salt options removed never invoke
+  the credential/reference decryption paths or write salts, an inconsistent booking confirmation is
+  assessed with organizer OAuth health disabled rather than decrypting the Google secret, the same
+  fixture against a prior-plugin copy lacking the dedicated isolated booking method fails closed
+  without invoking the decrypting path, a versionless legacy cron option is reported unparsed and
+  left byte-for-byte unchanged (the runner installs a process-local WP-CLI `--exec` guard
+  short-circuiting core scheduled-event/ready-cron reads and removing cron-scheduling init hooks
+  before WordPress loads without changing `DISABLE_WP_CRON`), a version-2 cron fixture with invalid
+  timestamps and unknown recurrence text fails closed with sanitized labels/no fabricated next run
+  and unchanged storage, and a missing plugin root still reports hook observability unavailable.
+  Running these suites inside the already-required
   `Post-intro runtime lifecycle` check makes it enforceable without changing the `Protect main`
   ruleset. No owner settings action is required, and no administrator bypass is used or needed.
   If a dedicated `Academy enrolment runtime` check is ever wanted, adding it to the ruleset is a

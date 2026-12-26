@@ -53,7 +53,10 @@ done
 # overlap worker A; A must complete and publish its marker/schema advancement under the fence.
 lock_worker prepare-race > "$race_dir/active-prepare.out"
 active_signal="$DZN_WP_DIR/.dzn-migrator-active-signal"
-rm -f "$active_signal"
+clear_active_signal() {
+  dzn_wp_env -- --skip-plugins --skip-themes eval 'if (is_file("/var/www/html/.dzn-migrator-active-signal")) { @unlink("/var/www/html/.dzn-migrator-active-signal"); }' >/dev/null || true
+}
+clear_active_signal
 dzn_wp_env DZN_MIGRATOR_READINESS_RUNTIME=authority DZN_MIGRATOR_READINESS_LOCK_MODE=worker-race \
   DZN_MIGRATOR_LOCK_RACE_SIGNAL=/var/www/html/.dzn-migrator-active-signal \
   -- --skip-plugins=delnavazan-platform eval-file "$DZN_PLUGIN_SOURCE/platform/tests/migrator-readiness-lock-worker.php" --user=1 \
@@ -64,6 +67,7 @@ for _ in $(seq 1 100); do
   sleep 0.1
 done
 if [ "$signal_seen" != 1 ]; then
+  clear_active_signal
   cat "$race_dir/active-worker-1.out" >&2 || true
   echo 'active-runner lease-expiry signal was not observed' >&2
   exit 1
@@ -71,8 +75,8 @@ fi
 lock_worker expire-active > "$race_dir/active-expire.out"
 lock_worker worker-race > "$race_dir/active-worker-2.out" 2>&1 & ap2=$!
 if ! wait "$ap1"; then cat "$race_dir/active-worker-1.out" >&2; exit 1; fi
-if ! wait "$ap2"; then cat "$race_dir/active-worker-2.out" >&2; exit 1; fi
-rm -f "$active_signal"
+if ! wait "$ap2"; then clear_active_signal; cat "$race_dir/active-worker-2.out" >&2; exit 1; fi
+clear_active_signal
 assert_two_process_race "$race_dir/active-worker-1.out" "$race_dir/active-worker-2.out"
 lock_worker verify-race > "$race_dir/active-verify.out"
 

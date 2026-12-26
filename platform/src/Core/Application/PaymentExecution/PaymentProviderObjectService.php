@@ -236,7 +236,7 @@ final class PaymentProviderObjectService {
     private function canonicalExists(string $canonicalKind,int $canonicalId):bool{
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         $table=match($canonicalKind){
-            'student'=>'students','purchase'=>'commercial_purchases','obligation'=>'commercial_offer_obligations',
+            'student'=>'students','purchase'=>'commercial_purchases','obligation'=>'commercial_offer_obligations','intro_obligation'=>'intro_payment_obligations',
             'collection_intent'=>'collection_intents','recurring_enrolment'=>'recurring_enrolments',
             default=>null,
         };

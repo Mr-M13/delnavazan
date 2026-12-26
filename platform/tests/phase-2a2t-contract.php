@@ -103,7 +103,7 @@ foreach(array(
     "PROVIDERS=array('stripe')","MODES=array('test','live')","ACCOUNT_STATES=array('active','suspended','closed')",
     "EXECUTION_STATES=array('disabled','enabled')","CREDENTIAL_STATES=array('unconfigured','configured','invalid')",
     "OBJECT_KINDS=array('customer','payment_method','intent','charge','subscription','mandate')",
-    "CANONICAL_KINDS=array('student','purchase','obligation','collection_intent','recurring_enrolment')",
+    "CANONICAL_KINDS=array('student','purchase','obligation','intro_obligation','collection_intent','recurring_enrolment')",
     "OPERATIONS=array('submit_collection','cancel_collection','reconcile_collection')",
     "COMMAND_STATES=array('authorised','dispatching','completed','refused','conflicted','declined','requires_action','invalid_request')",
     "DISPATCH_STATES=array('claimed','in_flight','settled','released')",
@@ -237,6 +237,7 @@ foreach(array('refund_pending','refund_failed','chargeback_pending','chargeback_
 if(!str_contains($translator,'charge.dispute.created')||!str_contains($translator,'charge.dispute.updated')||!str_contains($translator,'charge.dispute.closed'))throw new RuntimeException('Stripe dispute events must translate into the controlled chargeback fact');
 if(!str_contains($translator,'evidenceReference')||!str_contains($translator,'relatedObjectReferences'))throw new RuntimeException('A refund/dispute evidence reference and its related PaymentIntent/Charge must survive translation');
 if(!str_contains($objectService,'linkVerifiedEvent')||!str_contains($intake,'linkVerifiedObjects'))throw new RuntimeException('A verified event must be the production writer of PaymentIntent/Charge mappings');
+if(!str_contains($intake,'introMappingAttribution')||!str_contains($intake,"'intro_obligation'")||!str_contains($objectService,"'intro_obligation'=>'intro_payment_obligations'"))throw new RuntimeException('Introductory refund/dispute attribution must use exact related provider-object mappings and verify the introductory payment mode');
 if(!str_contains($intake,'$envelope->evidenceReference()')||!str_contains($intake,"'chargeback_recorded','chargeback_pending','chargeback_reversed'=>'chargeback'"))throw new RuntimeException('Refund identity and chargeback evidence must reach R1');
 foreach(array('reconcileDeferredFinancialEvidence','evidence_deferred','financial_evidence_deferred','related_object_digests') as $needle)
     if(!str_contains($intake,$needle))throw new RuntimeException('Retained out-of-order financial evidence reconciliation is incomplete: '.$needle);

@@ -793,6 +793,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   `wp-admin/admin-post.php` becomes reachable so the portal's own forms can run.
   `support_view.started`, `support_view.screen`, `support_view.blocked`, `support_view.ended` and
   `support_view.expired` are audited, and the Student's or Teacher's own sessions are unaffected.
+  Teacher-role integrity is covered by `php platform/tests/teacher-role-integrity-contract.php` in
+  the `PHP source contracts` job: WordPress password recovery and account hooks never mutate roles,
+  every `dzn_teacher` removal writer is allowlisted and audited (without replacing unrelated roles),
+  the read-only release diagnostic reports the aggregate `teacher_role_integrity` section, and the
+  Support View diagnostics surface aggregate Teacher-role drift with failure honesty, explicit
+  audit-coverage limits and no names or contact data.
   The Overview is exactly two sections — the Needs Attention
   inbox and the Coverage Clock — and that shape is covered by
   `php platform/tests/admin-overview-completion-contract.php` (which also executes the

@@ -91,6 +91,7 @@ final class DiagnosticsReadService {
         $rows[] = $this->googleRow($settings, $platform, $now);
         $rows[] = $this->stripeRow($now);
         $rows[] = $this->classroomRow($now);
+        $rows[] = $this->teacherRoleRow($now);
         $rows[] = $this->exceptionRow($now);
 
         $errorResult = $this->exceptionErrors($window);
@@ -264,6 +265,46 @@ final class DiagnosticsReadService {
             return $this->row('Classroom', 'Classroom provisioning', 'unavailable', 'Calendar projection evidence could not be read. This is unavailable, not an empty classroom state.', $now, 'Provider calendar projection', '', '', admin_url('admin.php?page=dzn-system-health&component=classroom'), 'error', 'diagnostic_query_failed');
         }
         return $this->row('Classroom', 'Classroom provisioning', 'healthy', 'No classroom provider is active in this build; calendar projection evidence is ' . count($states) . ' state group(s).', $now, 'Provider calendar projection', '', '', admin_url('admin.php?page=dzn-system-health&component=classroom'), 'info', 'classroom_not_active');
+    }
+
+    /** Aggregate Teacher-role consistency and platform role-lifecycle event counts; no names. */
+    private function teacherRoleRow(string $now): array {
+        global $wpdb;
+        if (!is_object($wpdb) || !method_exists($wpdb, 'get_var')) {
+            return $this->row('Teacher access', 'Teacher role integrity', 'unavailable', 'Teacher role state is not readable. This is unavailable, not an empty teacher roster.', $now, 'teacher_principal_links + usermeta + platform_audit_events', '', '', admin_url('admin.php?page=dzn-system-health&component=teacher-access'), 'error', 'diagnostic_query_failed');
+        }
+        try {
+            $links = $wpdb->prefix . 'dzn_teacher_principal_links';
+            $teachers = $wpdb->prefix . 'dzn_teachers';
+            $auditTable = $wpdb->prefix . 'dzn_platform_audit_events';
+            $base = "FROM {$links} l INNER JOIN {$teachers} t ON t.id=l.teacher_id WHERE l.wordpress_user_id IS NOT NULL AND l.status='active' AND l.revoked_at IS NULL AND t.status='active' AND t.archived_at IS NULL";
+            $activeRaw = $wpdb->get_var("SELECT COUNT(DISTINCT l.wordpress_user_id) {$base}");
+            if ($activeRaw === null || (isset($wpdb->last_error) && (string) $wpdb->last_error !== '')) throw new \RuntimeException('diagnostic_query_failed');
+            $missingRaw = $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(DISTINCT l.wordpress_user_id) {$base} AND NOT EXISTS (SELECT 1 FROM {$wpdb->usermeta} um WHERE um.user_id=l.wordpress_user_id AND um.meta_key=%s AND um.meta_value LIKE %s)",
+                $wpdb->prefix . 'capabilities', '%"dzn_teacher"%'
+            ));
+            if ($missingRaw === null || (isset($wpdb->last_error) && (string) $wpdb->last_error !== '')) throw new \RuntimeException('diagnostic_query_failed');
+            $roleEvents = array(
+                'teacher.archived', 'teacher.restored', 'teacher_principal.offboarded',
+                'teacher_principal.admin_linked', 'teacher_principal.claim_finalized',
+                'teacher_onboarding.reset', 'teacher_onboarding.access_unlinked',
+                'teacher_onboarding.exclusive_user_deleted', 'teacher_invitation.removed',
+            );
+            $placeholders = implode(',', array_fill(0, count($roleEvents), '%s'));
+            $eventsRaw = $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$auditTable} WHERE occurred_at>=UTC_TIMESTAMP() - INTERVAL 30 DAY AND event_type IN ({$placeholders})",
+                ...$roleEvents
+            ));
+            if ($eventsRaw === null || (isset($wpdb->last_error) && (string) $wpdb->last_error !== '')) throw new \RuntimeException('diagnostic_query_failed');
+            $active = (int) $activeRaw;
+            $missing = (int) $missingRaw;
+            $events = (int) $eventsRaw;
+        } catch (\Throwable) {
+            return $this->row('Teacher access', 'Teacher role integrity', 'unavailable', 'Teacher role state could not be read. This is unavailable, not a consistent roster.', $now, 'teacher_principal_links + usermeta + platform_audit_events', '', '', admin_url('admin.php?page=dzn-system-health&component=teacher-access'), 'error', 'diagnostic_query_failed');
+        }
+        $detail = $active . ' active teacher principal(s); ' . $missing . ' missing the dzn_teacher role; ' . $events . ' role lifecycle audit event(s) in the last 30 days. Native WordPress role edits are not audited.';
+        return $this->row('Teacher access', 'Teacher role integrity', $missing > 0 ? 'attention' : 'healthy', $detail, $now, 'teacher_principal_links + usermeta + platform_audit_events', '', '', admin_url('admin.php?page=dzn-system-health&component=teacher-access'), $missing > 0 ? 'warning' : 'info', $missing > 0 ? 'teacher_role_missing' : 'teacher_roles_consistent');
     }
 
     private function exceptionRow(string $now): array {

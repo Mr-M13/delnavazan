@@ -7,17 +7,20 @@
  */
 final class DznDiagReadFakeWpdb {
     public string $prefix = 'wp_';
+    public string $usermeta = 'wp_usermeta';
     public string $last_error = '';
     public bool $fail_all = false;
     public bool $list_failure_as_false = false;
     public array $fail_patterns = array();
     public array $queries = array();
+    public array $var_results = array();
 
     public function reset(): void {
         $this->fail_all = false;
         $this->list_failure_as_false = false;
         $this->fail_patterns = array();
         $this->queries = array();
+        $this->var_results = array();
         $this->last_error = '';
     }
 
@@ -59,6 +62,9 @@ final class DznDiagReadFakeWpdb {
         $this->last_error = '';
         if ($this->matches($sql)) { $this->last_error = 'diagnostic_query_failed'; return null; }
         if (str_contains($sql, 'SHOW TABLES LIKE') && preg_match("/SHOW TABLES LIKE '([^']+)'/", $sql, $m) === 1) return $m[1];
+        foreach ($this->var_results as $pattern => $value) {
+            if ($pattern !== '' && str_contains($sql, $pattern)) return $value;
+        }
         return '0';
     }
 
@@ -187,6 +193,7 @@ $fail($unavailable($byKey, 'Portal|Portal'), 'Failed portal diagnostics must be 
 $fail($unavailable($byKey, 'Platform|site-build-schema'), 'Failed platform status must be unavailable, not attention-only');
 $fail($unavailable($byKey, 'Providers|Google'), 'Failed Google projection read must be unavailable');
 $fail($unavailable($byKey, 'Classroom|Classroom provisioning'), 'Failed classroom projection read must be unavailable');
+$fail($unavailable($byKey, 'Teacher access|Teacher role integrity'), 'Failed teacher role read must be unavailable, not a consistent roster');
 $fail(($report['errors_available'] ?? true) === false, 'Failed structured-error query must mark errors_available=false');
 $fail(($report['errors'] ?? array()) === array(), 'Failed structured-error query must not fabricate rows');
 $fail(array_key_exists('errors', (array) $report['summary']) && $report['summary']['errors'] === null, 'Failed structured-error count must be unknown/null, not zero');
@@ -210,9 +217,31 @@ $fail(($okByKey['Portal|Portal']['state'] ?? '') === 'healthy', 'Successful empt
 $fail(($okByKey['Notifications|notification-queues']['state'] ?? '') === 'healthy', 'Successful empty notification read must remain healthy');
 $fail(($okByKey['Scheduled jobs|scheduled-jobs']['state'] ?? '') === 'healthy', 'Successful empty outbox read must remain healthy');
 $fail(($okByKey['Platform|site-build-schema']['state'] ?? '') === 'healthy', 'Successful platform status read must remain healthy');
+$fail(($okByKey['Teacher access|Teacher role integrity']['state'] ?? '') === 'healthy' && str_contains((string) ($okByKey['Teacher access|Teacher role integrity']['detail'] ?? ''), '0 missing the dzn_teacher role'), 'Successful empty teacher role read must remain healthy with genuine zero drift');
 $fail(str_contains((new DiagnosticsReadService())->supportSummary($okReport), 'Errors: 0'), 'Support summary must show zero for a successful empty error read');
 $okBundle = (new SupportBundleService())->build($okReport);
 $fail(($okBundle['summary']['errors'] ?? 'x') === 0, 'Support bundle must keep zero for a successful empty error read');
+
+/* 2b. Teacher role drift is surfaced as attention using aggregate counts only, and its failure is isolated. */
+$wpdb->reset();
+$wpdb->var_results = array(
+    'NOT EXISTS' => '2',
+    'FROM wp_dzn_teacher_principal_links l' => '3',
+    'FROM wp_dzn_platform_audit_events WHERE occurred_at' => '7',
+);
+$roleReport = (new DiagnosticsReadService())->report('24h');
+$roleByKey = $indexRows($roleReport);
+$roleRow = $roleByKey['Teacher access|Teacher role integrity'] ?? array();
+$fail(($roleRow['state'] ?? '') === 'attention' && ($roleRow['technical_code'] ?? '') === 'teacher_role_missing' && ($roleRow['severity'] ?? '') === 'warning', 'Teacher role drift must be surfaced as attention with teacher_role_missing');
+$fail(str_contains((string) ($roleRow['detail'] ?? ''), '3 active teacher principal(s); 2 missing the dzn_teacher role; 7 role lifecycle audit event(s)') && str_contains((string) ($roleRow['detail'] ?? ''), 'Native WordPress role edits are not audited'), 'Teacher role detail must expose aggregate counts and audit limits only');
+$roleSummary = (new DiagnosticsReadService())->supportSummary($roleReport);
+$fail(str_contains($roleSummary, 'Teacher access | attention | 3 active teacher principal(s); 2 missing'), 'Support summary must include teacher role integrity state');
+$wpdb->reset();
+$wpdb->failOn('NOT EXISTS');
+$isolatedRoleReport = (new DiagnosticsReadService())->report('24h');
+$isolatedRoleRows = $indexRows($isolatedRoleReport);
+$fail($unavailable($isolatedRoleRows, 'Teacher access|Teacher role integrity'), 'A failed teacher role query must be unavailable even while neighbouring reads succeed');
+$fail(($isolatedRoleRows['Platform|site-build-schema']['state'] ?? '') === 'healthy', 'A failed teacher role query must not mask platform health');
 
 /* 3. An isolated core-table count failure is unavailable and keeps the diagnostic reader fail-closed. */
 $wpdb->failOn('COUNT(*) FROM wp_dzn_teachers');

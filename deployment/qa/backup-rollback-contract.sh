@@ -782,7 +782,7 @@ grep -Fq 'wp db export ' "$export_fb_home/stub.log" || fail 'restore export fall
 grep -Fq 'config get DB_PASSWORD' "$export_fb_home/stub.log" || fail 'restore export fallback did not read the WordPress database config'
 grep -Fq -- '--add-drop-table --single-transaction --quick --default-character-set=utf8mb4 --host=db.example --port=3307 --user=wp_user wptest_db' "$export_fb_home/mariadb-dump.log" \
   || fail "restore export fallback arguments are wrong: $(cat "$export_fb_home/mariadb-dump.log")"
-if grep -Fq 'super-secret-pass' "$export_fb_home/mariadb-dump.log" "$export_fb_home/stub.log" <<<"$export_fb_out"; then
+if grep -Fq 'super-secret-pass' "$export_fb_home/mariadb-dump.log" "$export_fb_home/stub.log" || grep -Fq 'super-secret-pass' <<<"$export_fb_out"; then
   fail 'restore export fallback leaked the database password'
 fi
 pre_file="$(find "$export_fb_home/backups/pre-restore" -maxdepth 1 -type f -name '*.sql.gz' -print -quit 2>/dev/null || true)"
@@ -815,7 +815,7 @@ grep -Fq 'wp db import -' "$import_fb_home/stub.log" || fail 'restore import fal
 grep -Fq 'wp db export ' "$import_fb_home/stub.log" || fail 'restore import fallback bypassed the WP-CLI pre-restore export'
 grep -Fq -- '--default-character-set=utf8mb4 --host=db.example --port=3307 --user=wp_user wptest_db' "$import_fb_home/mariadb-import.log" \
   || fail "restore import fallback arguments are wrong: $(cat "$import_fb_home/mariadb-import.log")"
-if grep -Fq 'super-secret-pass' "$import_fb_home/mariadb-import.log" "$import_fb_home/stub.log" <<<"$import_fb_out"; then
+if grep -Fq 'super-secret-pass' "$import_fb_home/mariadb-import.log" "$import_fb_home/stub.log" || grep -Fq 'super-secret-pass' <<<"$import_fb_out"; then
   fail 'restore import fallback leaked the database password'
 fi
 [[ "$(grep -c '^ARGS=' "$import_fb_home/mariadb-import.log")" == '1' ]] || fail 'restore import fallback invoked the direct client more than once'

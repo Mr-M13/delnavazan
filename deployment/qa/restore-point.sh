@@ -222,11 +222,10 @@ direct_database_export(){
   if [[ -n "$DZN_DB_HOST" && "$DZN_DB_HOST" != 'localhost' ]]; then args+=(--host="$DZN_DB_HOST"); fi
   if [[ -n "$DZN_DB_PORT" ]]; then args+=(--port="$DZN_DB_PORT"); fi
   if [[ -n "$DZN_DB_SOCKET" ]]; then args+=(--socket="$DZN_DB_SOCKET"); fi
-  if ! MYSQL_PWD="$DZN_DB_PASS" "$dump" "${args[@]}" --user="$DZN_DB_USER" "$DZN_DB_NAME" > "$target" 2>/dev/null; then
-    rm -f "$target"
-    return 1
-  fi
-  if [[ ! -s "$target" ]]; then
+  local rc=0
+  MYSQL_PWD="$DZN_DB_PASS" "$dump" "${args[@]}" --user="$DZN_DB_USER" "$DZN_DB_NAME" > "$target" 2>/dev/null || rc=$?
+  DZN_DB_PASS=''
+  if (( rc != 0 )) || [[ ! -s "$target" ]]; then
     rm -f "$target"
     return 1
   fi
@@ -247,10 +246,10 @@ direct_database_import(){
   if [[ -n "$DZN_DB_HOST" && "$DZN_DB_HOST" != 'localhost' ]]; then args+=(--host="$DZN_DB_HOST"); fi
   if [[ -n "$DZN_DB_PORT" ]]; then args+=(--port="$DZN_DB_PORT"); fi
   if [[ -n "$DZN_DB_SOCKET" ]]; then args+=(--socket="$DZN_DB_SOCKET"); fi
-  if ! gzip -dc "$archive" | MYSQL_PWD="$DZN_DB_PASS" "$client" "${args[@]}" --user="$DZN_DB_USER" "$DZN_DB_NAME" >/dev/null 2>&1; then
-    return 1
-  fi
-  return 0
+  local rc=0
+  gzip -dc "$archive" | MYSQL_PWD="$DZN_DB_PASS" "$client" "${args[@]}" --user="$DZN_DB_USER" "$DZN_DB_NAME" >/dev/null 2>&1 || rc=$?
+  DZN_DB_PASS=''
+  [[ "$rc" == '0' ]]
 }
 
 restore_database(){

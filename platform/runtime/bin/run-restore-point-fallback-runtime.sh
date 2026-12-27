@@ -19,8 +19,8 @@ export DZN_DB_PASSWORD='restore-fallback-secret'
 
 "$bin/run-fresh-install.sh"
 
-restore_sh="$DZN_SHARED_CHECKOUT/deployment/qa/restore-point.sh"
-[[ -f "$restore_sh" ]] || { echo 'restore-point.sh is missing.' >&2; exit 1; }
+restore_sh="$DZN_PLUGIN_SOURCE/deployment/qa/restore-point.sh"
+[[ -f "$restore_sh" ]] || { echo 'restore-point.sh is missing in the candidate worktree.' >&2; exit 1; }
 
 work="$DZN_RUNTIME_STATE_DIR/restore-fallback"
 dzn_assert_runtime_paths
@@ -40,7 +40,6 @@ db_user="$DZN_DB_USER"
 cat > "$work/bin/wp" <<STUB
 #!/usr/bin/env bash
 set -u
-printf '%s\n' "\$*" >> "$work/wp.log"
 cmd=""
 for a in "\$@"; do
   case "\$a" in
@@ -49,6 +48,7 @@ for a in "\$@"; do
   cmd="\$cmd \$a"
 done
 cmd="\${cmd# }"
+printf 'wp %s\n' "\$cmd" >> "$work/wp.log"
 case "\$cmd" in
   'config get DB_NAME') printf '%s' '$db_name' ;;
   'config get DB_USER') printf '%s' '$db_user' ;;
@@ -114,8 +114,8 @@ grep -Fq 'DB_EXPORT=direct-fallback' "$work/pre-restore.out" \
   || { echo 'pre-restore export did not use the direct dump fallback.' >&2; cat "$work/pre-restore.out" >&2; exit 1; }
 grep -Fq 'wp db export ' "$work/wp.log" \
   || { echo 'pre-restore export did not attempt WP-CLI db export first.' >&2; exit 1; }
-grep -Fq 'mariadb-dump ' "$work/client.log" \
-  || { echo 'pre-restore export did not invoke the real mariadb-dump client.' >&2; exit 1; }
+grep -Fq 'mariadb-dump --add-drop-table --single-transaction --quick --default-character-set=utf8mb4 --host=db --port=3306 --user=wordpress wordpress' "$work/client.log" \
+  || { echo 'pre-restore export did not invoke the real mariadb-dump client with the WP database settings.' >&2; exit 1; }
 grep -Fq 'config get DB_PASSWORD' "$work/wp.log" \
   || { echo 'pre-restore export did not read WordPress database settings.' >&2; exit 1; }
 
@@ -147,8 +147,8 @@ grep -Fq 'DB_IMPORT=direct-fallback' "$work/import.out" \
   || { echo 'database restore did not use the direct import fallback.' >&2; cat "$work/import.out" >&2; exit 1; }
 grep -Fq 'db import -' "$work/wp.log" \
   || { echo 'database restore did not attempt WP-CLI db import first.' >&2; exit 1; }
-grep -Fq 'mariadb ' "$work/client.log" \
-  || { echo 'database restore did not invoke the real mariadb client.' >&2; exit 1; }
+grep -Fq 'mariadb --default-character-set=utf8mb4 --host=db --port=3306 --user=wordpress wordpress' "$work/client.log" \
+  || { echo 'database restore did not invoke the real mariadb client with the WP database settings.' >&2; exit 1; }
 
 restored_rows="$(dzn_wp eval 'global $wpdb; echo (string) $wpdb->get_var("SELECT COUNT(*) FROM wp_dzn_restore_probe");')"
 [[ "$restored_rows" == '2' ]] || { echo "restored probe row count is $restored_rows, expected 2." >&2; exit 1; }

@@ -75,12 +75,12 @@ fully verified under ORP yet.
 
 Record [`41`](41-ADMINISTRATOR-TESTING-AND-FEEDBACK-REGISTER-20261227.md) maps ATF-001–058 to
 existing invariants; **no invariant count or verification percentage increases** (still 0/30
-independently verified). ATF-053 is externally assigned/in progress (session
+independently verified). ATF-053 is operationally verified/closed (implemented by session
 `ses_d4960ff8fffddWW9su8zO7TqEK` / PR #1409 and #1412, deployed `main-6ba8f804`, post-deploy
-diagnostic `52111516570` SUCCESS, read-only report `52112144011` 0 candidates, template test
-`52111898517` still rejected by SMS.ir code 104 despite NAME-only/no-DATE payload, ATF-053 NOT
-CLOSED) and ATF-054–058 notification admin gaps are recorded in coordination record `43` (see
-record `44`).
+diagnostic `52111516570` SUCCESS, final protected test `52118646285` provider-accepted both
+templates with `provider_code: 0`/no 104/114, Administrator confirmed both SMS received,
+post-success report `52118743085` 0 candidates; record `44`) and ATF-054–058 notification admin
+gaps are recorded in coordination record `43`.
 
 - **INV-003/011/024/030:** ORP-FIN-008 (ATF-002/003) — Finance exception evidence must retain
   affected entity context and safe next action; statement-draft snapshot failure must not create a
@@ -103,7 +103,7 @@ record `44`).
   handoff/acceptance is not confirmed delivery; approved Persian templates only via canonical
   catalogue/transport; idempotent/audited sends; Q-5 residual thresholds/recipient remain.
 - **INV-017/018/027:** ATF-053/054–058 notification reliability and administrative management —
-  SMS template parameters must match provider limits (ATF-053 externally owned/in progress; deployed `main-6ba8f804`, post-deploy diagnostic `52111516570` SUCCESS, report `52112144011` 0 candidates, provider template test `52111898517` still rejected code 104 despite NAME-only/no-DATE payload, NOT CLOSED; record `44`); template/event
+  SMS template parameters must match provider limits (ATF-053 operationally verified/closed; deployed `main-6ba8f804`, post-deploy diagnostic `52111516570` SUCCESS, final protected test `52118646285` provider-accepted both templates with `provider_code: 0`/no 104/114, Administrator confirmed both SMS received, post-success report `52118743085` 0 candidates; record `44`); template/event
   administration must be concurrency-safe and auditable, test delivery must not silently use
   personal fallbacks or overclaim canonical-provider semantics, SMS template readiness/limits must
   be visible, and exact retry must revalidate recipient/consent/template/window with idempotent

@@ -6,9 +6,9 @@ required CI 27/27 and temporary DeepSeek independent-session review APPROVED exa
 GPT-6.2 approval; consolidated GPT-6.2 cross-model review queued). ATF-029/043/044 remain **not
 operationally verified or closed** pending operator O-1/O-2 evidence, verification of actual completed
 Lessons end-to-end and formal/cross-model verification; all 57 findings remain OPEN/unwaived and all
-ATF items remain 0/58 operationally verified/closed (ATF-053 externally assigned and ATF-054–058 notification admin gaps registered subsequently; see coordination record [`43`](43-ATF-054-058-NOTIFICATION-ADMIN-GAPS-20261227.md)). No direct production database edit, interactive
+ATF items are 1/58 operationally verified/closed (ATF-053 verified/closed; ATF-054–058 notification admin gaps registered subsequently; see coordination record [`43`](43-ATF-054-058-NOTIFICATION-ADMIN-GAPS-20261227.md)). No direct production database edit, interactive
 production shell, secret access or blind historical settlement was performed by this session;
-production changes were only the reviewed canonical deployment. **Post-deploy verification update (record [`44`](44-ATF-053-VERIFICATION-AND-OPERATOR-HANDOFF-20261227.md)):** production serves `main-6ba8f804` via external deploy run `52106420796` (PR #1412 recovery SSH-argument fix). Post-deploy read-only diagnostic run `52111516570` **SUCCESS** on 2026-12-27 (artifact `production-release-diagnostic-c99f95dcfc1df7eb0c026d77526c7774752dfd8c`, ID `17977196794`; payload build `main-6ba8f8042b59`) reports schema 66 valid, maintenance inactive, provider-evidence attendance actor true / settlement actor false / pending 0, attendance cases `adjudicated: 2`, `ready_for_review: 1`, `settled: 5`, conflicts 0, canonical Lessons `authorised: 55`, `completed: 23`, payability pending 0 / presumed 0, 7 open Finance exceptions, and recording containment active (upcoming 65 all disabled; active classrooms 25 configured / 69 disabled / 16 other / 0 reconciliation_failed; 12 recent blocked `meet_calendar_conference_mismatch`). No per-Lesson completion or selector usage is verified by the aggregate diagnostic; operator O-1/O-2 and actual completed-Lesson verification remain pending.
+production changes were only the reviewed canonical deployment. **Post-deploy verification update (record [`44`](44-ATF-053-VERIFICATION-AND-OPERATOR-HANDOFF-20261227.md)):** production serves `main-6ba8f804` via external deploy run `52106420796` (PR #1412 recovery SSH-argument fix). Post-deploy read-only diagnostic run `52111516570` **SUCCESS** on 2026-12-27 (artifact `production-release-diagnostic-c99f95dcfc1df7eb0c026d77526c7774752dfd8c`, ID `17977196794`; payload build `main-6ba8f8042b59`) reports schema 66 valid, maintenance inactive, provider-evidence attendance actor true / settlement actor false / pending 0, attendance cases `adjudicated: 2`, `ready_for_review: 1`, `settled: 5`, conflicts 0, canonical Lessons `authorised: 55`, `completed: 23`, payability pending 0 / presumed 0, 7 open Finance exceptions, and recording containment active (upcoming 65 all disabled; active classrooms 25 configured / 69 disabled / 16 other / 0 reconciliation_failed; 12 recent blocked `meet_calendar_conference_mismatch`). No per-Lesson completion or selector usage is verified by the aggregate diagnostic; operator O-1/O-2 and actual completed-Lesson verification remain pending. **ATF-053 final verification (record `44`):** protected test `52118646285` passed provider acceptance for both SMS templates (`provider_code: 0`, no 104/114) after the approved Iranian test recipient was configured through the authorised Notifications admin form and the Administrator confirmed both SMS received; post-success report `52118743085` found 0 candidates; ATF-053 is operationally verified/closed (ATF 1/58), while all 57 ORP findings remain OPEN/unwaived.
 
 **Companion records:** [`41-ADMINISTRATOR-TESTING-AND-FEEDBACK-REGISTER-20261227.md`](41-ADMINISTRATOR-TESTING-AND-FEEDBACK-REGISTER-20261227.md)
 §5.8/§6.2, [`39-OPERATOR-ACTIONS-ASSURANCE-AND-PHASE2-BRIEF-20261227.md`](39-OPERATOR-ACTIONS-ASSURANCE-AND-PHASE2-BRIEF-20261227.md)
@@ -92,10 +92,12 @@ state directly). A zero value is compatible with all of the following:
    provider-evidence actor was historically unconfigured; participant sessions remained open or
    below the v3 two-participant/1200-second threshold; or the occurrence predates the applicable
    cutover policy.
-3. **A case exists but is not pending settlement.** The production distribution is 4 `settled`,
-   2 `adjudicated`, 1 `ready_for_review`, 0 `settlement_pending`. The one `ready_for_review` case
-   and two adjudicated cases require review/verification (and may correspond to reported
-   incomplete classes or to historical exceptions), not blind settlement.
+3. **A case exists but is not pending settlement.** At diagnostic `52098069788` the production
+   distribution was 4 `settled`, 2 `adjudicated`, 1 `ready_for_review`, 0 `settlement_pending`;
+   latest diagnostic `52111516570` reports 5 `settled`, 2 `adjudicated`, 1 `ready_for_review`,
+   0 `settlement_pending`. The one `ready_for_review` case and two adjudicated cases require
+   review/verification (and may correspond to reported incomplete classes or to historical
+   exceptions), not blind settlement.
 4. **Evidence exists on a superseded/historical schedule version.** A case bound to a revised
    schedule version is historical and excluded from the current-applicable pending counter.
 5. **Settlement/finalisation happened partially or outside attendance.** Completed Lessons may

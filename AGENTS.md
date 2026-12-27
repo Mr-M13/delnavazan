@@ -650,7 +650,17 @@ is optional strict parity. Docker is required only for the runtime suites.
   was taken and what the Student can do next. Every attempt is appended to an immutable
   `post_intro_recovery_attempts` history (actor, time, step, stable reason code, safe explanation,
   affected references, recovery action and correlation id) shown on the Academy case and on the
-  protected diagnostics page. A delivered introduction is history: intro-reschedule commands refuse
+  protected diagnostics page. ORP-FIN-006 partial-activation cancellation reconciliation is covered
+  by `php platform/tests/orp-fin-006-partial-activation-contract.php` and the interruption,
+  second-connection lock-release and ambiguous-Term scenarios in
+  `platform/tests/post-intro-enrolment-automation-runtime.php` (required
+  `Post-intro runtime lifecycle`): cancellation closes a provably partial `current` Enrolment (no
+  Terms/Assignments/Lessons) through `CanonicalEnrolmentLifecycleService::closeWithinTransaction`
+  and releases an unbound active capacity claim through
+  `CommercialCapacityService::releaseClaimWithinTransaction` under the system actor inside the
+  cancellation transaction while retaining the `booking_closed_after_payment` exception; ambiguous
+  academic/capacity state is never silently closed and is surfaced in
+  `partial_activation_reconciliation_required`. A delivered introduction is history: intro-reschedule commands refuse
   it with `intro_occurrence_history_locked`, the first regular class moves through its own
   "Move first class" action (explicit date, time and timezone; pre-activation it relocates the
   continuation hold with the agreed conflict policy, post-activation it revises the first canonical

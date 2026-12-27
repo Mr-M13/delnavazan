@@ -317,6 +317,19 @@ final class CommercialCapacityService {
      * Lessons, Terms, delivery history and payment history are never touched.
      */
     public function releaseClaim(int $claimId,array $input,string $key):array{
+        return $this->releaseClaimInternal($claimId,$input,$key,false);
+    }
+
+    /**
+     * Release protected capacity inside a caller-owned transaction. The caller owns
+     * begin/commit/rollback and holds the same account/relationship locks; validation,
+     * idempotency and command evidence are identical to releaseClaim().
+     */
+    public function releaseClaimWithinTransaction(int $claimId,array $input,string $key):array{
+        return $this->releaseClaimInternal($claimId,$input,$key,true);
+    }
+
+    private function releaseClaimInternal(int $claimId,array $input,string $key,bool $withinCallerTransaction):array{
         CommercialSupport::requireCapability(self::CAPABILITY);
         $actor=CommercialSupport::actor();
         $reason=CommercialSupport::reason($input,'release_reason_code');
@@ -324,9 +337,8 @@ final class CommercialCapacityService {
         $evidence=CommercialSupport::evidence($input);
         $digest=CommercialSupport::keyString($key);
         $payload=CommercialIdempotency::payload(array('operation'=>'release_protected_capacity','claim_id'=>$claimId,'release_reason_code'=>$reason,'evidence_reference_digest'=>$evidence['digest']));
-        $this->authority->begin();
-        try{
-            if($winner=$this->authority->command($digest)){$result=$this->replay($winner,$payload);$this->authority->commit();return $result;}
+        $work=function() use ($claimId,$reason,$digest,$payload,$actor):array{
+            if($winner=$this->authority->command($digest))return $this->replay($winner,$payload);
             $hint=$this->capacity->claim($claimId);
             if(!$hint)throw new \InvalidArgumentException('commercial_capacity_claim_required');
             $this->authority->lockAccountRoot((int)$hint->student_id,$actor);
@@ -346,9 +358,15 @@ final class CommercialCapacityService {
             // A release is anchored on the claim, not on an offer identity: the offer is proved through
             // the commitment chain, so the command records no offer of its own.
             $this->writeCommand($digest,$payload,'release_protected_capacity',(int)$claim->student_id,(int)$claim->teacher_id,$claim->purchase_id===null?null:(int)$claim->purchase_id,null,$claim->entitlement_id===null?null:(int)$claim->entitlement_id,$claimId,0,'released',$now,$actor);
-            $this->authority->commit();
             return array('claim_id'=>$claimId,'state'=>'released','released_intervals'=>count($intervals),'created'=>true);
-        }catch(\Throwable$e){
+        };
+        if($withinCallerTransaction)return $work();
+        $this->authority->begin();
+        try{
+            $result=$work();
+            $this->authority->commit();
+            return $result;
+        }catch(\Throwable $e){
             $this->authority->rollback();
             $duplicate=$this->authority->duplicate($e)??$this->capacity->duplicate($e);
             if($duplicate==='command_key_digest'&&($winner=$this->authority->command($digest)))return $this->replayAfterRollback($winner,$payload);

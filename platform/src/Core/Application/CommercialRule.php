@@ -68,6 +68,7 @@ final class CommercialRule {
         'chargeback_evidence_received','refund_exceeds_settlement','chargeback_exceeds_settlement',
         'financial_evidence_amount_required','refund_failed','chargeback_pending','chargeback_reversed',
         'financial_reconciliation_pending','financial_evidence_unresolvable','legacy_chargeback_state_unresolved','payment_after_booking_closure','booking_closed_after_payment',
+        'partial_activation_reconciliation_required',
     );
 
     /** Informational reconciliation signal; never a payment failure. */

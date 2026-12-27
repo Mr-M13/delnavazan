@@ -25,13 +25,15 @@ final class PostIntroCancellationService {
         private ?CommercialAuthorityRepository $commercial = null,
         private ?PostIntroRepository $postIntro = null,
         private ?CommercialOfferService $offers = null,
-        private ?CommercialExceptionService $exceptions = null
+        private ?CommercialExceptionService $exceptions = null,
+        private ?PostIntroPartialActivationReconciler $partialActivation = null
     ) {
         $this->continuations ??= new CanonicalContinuationRepository();
         $this->commercial ??= new CommercialAuthorityRepository();
         $this->postIntro ??= new PostIntroRepository();
         $this->offers ??= new CommercialOfferService();
         $this->exceptions ??= new CommercialExceptionService();
+        $this->partialActivation ??= new PostIntroPartialActivationReconciler();
     }
 
     /**
@@ -146,18 +148,30 @@ final class PostIntroCancellationService {
             $this->postIntro->cancelQueuedInvitation($bookingRequestId, $reason, $now);
         }
 
-        // Money already accepted before the closure is not silently discarded or expired. Record
-        // one operator-visible exception unless the enrolment had already activated its classes.
+        // Money already accepted before the closure is not silently discarded or expired. When
+        // activation was interrupted after a committed Enrolment activation (ORP-FIN-006), first
+        // reconcile only a provably partial Enrolment inside this transaction; ambiguous academic
+        // or capacity state is left intact and surfaced in a second operator-visible exception.
+        $partialActivation = array('state' => 'not_evaluated', 'enrolment_id' => 0, 'enrolment_state' => 'none');
+        if ($case && ($acceptedOffers !== array() || $purchases !== array())
+            && $preparationState !== 'activated' && $preparation) {
+            $partialActivation = $this->partialActivation->reconcileWithinCancellationTransaction(
+                $preparation,
+                $reason,
+                $now
+            );
+        }
         if ($case && ($acceptedOffers !== array() || $purchases !== array())
             && $preparationState !== 'activated') {
             $offerId = $acceptedOffers !== array() ? (int) $acceptedOffers[0] : (int) end($expiredOffers);
             $purchaseId = $purchases !== array() ? (int) $purchases[0] : null;
-            $recordException = function () use ($case, $reason, $actorType, $offerId, $purchaseId, $bookingRequestId): int {
+            $partialDetail = $this->partialActivationDetail($partialActivation);
+            $recordException = function () use ($case, $reason, $actorType, $offerId, $purchaseId, $bookingRequestId, $partialDetail): int {
                 return $this->exceptions->recordWithinTransaction(array(
                     'reason_code' => 'booking_closed_after_payment',
                     'severity' => 'error',
                     'summary' => 'The introductory booking was closed after a commercial payment was already accepted; activation is blocked pending finance review',
-                    'safe_detail' => 'reason=' . $reason . ';actor_type=' . $actorType . ';purchase_id=' . (int) $purchaseId,
+                    'safe_detail' => 'reason=' . $reason . ';actor_type=' . $actorType . ';purchase_id=' . (int) $purchaseId . ';' . $partialDetail,
                     'student_id' => (int) $case->student_id,
                     'teacher_id' => (int) $case->teacher_id,
                     'offer_id' => $offerId > 0 ? $offerId : null,
@@ -169,6 +183,26 @@ final class PostIntroCancellationService {
                 $recordException();
             } else {
                 PostIntroSystemActor::run(fn(int $actorId): int => $recordException());
+            }
+            if ((string) ($partialActivation['state'] ?? '') === 'ambiguous') {
+                $recordAmbiguity = function () use ($case, $reason, $offerId, $purchaseId, $bookingRequestId, $partialActivation, $partialDetail): int {
+                    return $this->exceptions->recordWithinTransaction(array(
+                        'reason_code' => 'partial_activation_reconciliation_required',
+                        'severity' => 'error',
+                        'summary' => 'Cancellation found a partially activated Enrolment with ambiguous academic or capacity state; manual reconciliation is required',
+                        'safe_detail' => $partialDetail . ';booking_request_id=' . (int) $bookingRequestId,
+                        'student_id' => (int) $case->student_id,
+                        'teacher_id' => (int) $case->teacher_id,
+                        'offer_id' => $offerId > 0 ? $offerId : null,
+                        'purchase_id' => $purchaseId,
+                        'fingerprint_value' => 'continuation_case:' . (int) $case->id . ':partial_activation:' . $reason . ':' . $bookingRequestId,
+                    ));
+                };
+                if ((int) get_current_user_id() > 0) {
+                    $recordAmbiguity();
+                } else {
+                    PostIntroSystemActor::run(fn(int $actorId): int => $recordAmbiguity());
+                }
             }
         }
 
@@ -182,5 +216,20 @@ final class PostIntroCancellationService {
             'preparation_closed' => $preparationClosed,
             'reason' => $reason,
         );
+    }
+
+    /** @param array<string,mixed> $result */
+    private function partialActivationDetail(array $result): string {
+        $clean = static fn($value): string => preg_replace('/[^a-z0-9_]/', '', strtolower((string) $value)) ?: 'unknown';
+        $parts = array('partial_activation=' . $clean($result['state'] ?? 'unknown'));
+        if (!empty($result['enrolment_id'])) $parts[] = 'enrolment_id=' . (int) $result['enrolment_id'];
+        if (!empty($result['enrolment_state'])) $parts[] = 'enrolment_state=' . $clean($result['enrolment_state']);
+        if (!empty($result['reason_code'])) $parts[] = 'reason_code=' . $clean($result['reason_code']);
+        if (isset($result['terms'])) $parts[] = 'terms=' . (int) $result['terms'];
+        if (isset($result['lessons'])) $parts[] = 'lessons=' . (int) $result['lessons'];
+        if (isset($result['assignments'])) $parts[] = 'assignments=' . (int) $result['assignments'];
+        if (!empty($result['claim_id'])) $parts[] = 'claim_id=' . (int) $result['claim_id'];
+        if (!empty($result['capacity_claim'])) $parts[] = 'capacity_claim=' . $clean($result['capacity_claim']);
+        return implode(';', $parts);
     }
 }

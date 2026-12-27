@@ -2884,7 +2884,7 @@ $fin006WaitHook = function (array $child, string $file, string $label) use ($fin
 // lock; when the worker connection dies the lock releases and cancellation must reconcile the
 // provably partial Enrolment (current with no Term/Assignment/Lesson) through the canonical
 // authority while preserving the Finance exception.
-$z1 = $fin006Fixture('fin006-enrolment', 170, '23:05:00');
+$z1 = $fin006Fixture('fin006-enrolment', 130, '08:30:00');
 $z1EnrolmentId = (int) $z1['prep']->enrolment_id;
 $z1Dir = rtrim(sys_get_temp_dir(), '/') . '/dzn-fin006-z1-' . bin2hex(random_bytes(5));
 if (!mkdir($z1Dir, 0700, true) && !is_dir($z1Dir)) throw new RuntimeException('FIN-006 Z1 temp directory unavailable');
@@ -2952,7 +2952,7 @@ dzn_pia_assert($z1PrepAfter !== null && (string) $z1PrepAfter->state === 'except
 // Z2: interruption after the capacity handoff commit (active protected claim, no Term yet).
 // Cancellation must release the claim through the canonical capacity authority and close the
 // partially activated Enrolment in the same transaction.
-$z2 = $fin006Fixture('fin006-handoff', 174, '05:05:00');
+$z2 = $fin006Fixture('fin006-handoff', 138, '10:05:00');
 $z2EnrolmentId = (int) $z2['prep']->enrolment_id;
 $z2EntitlementId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial_entitlements WHERE purchase_id=%d", (int) $z2['purchase_id']));
 dzn_pia_assert($z2EntitlementId > 0, 'FIN-006 Z2: entitlement fixture required');
@@ -2997,7 +2997,7 @@ dzn_pia_assert(count($z2Finance) === 1 && str_contains($z2Finance[0]['detail'], 
 // Z3: partial activation already produced a canonical Term before interruption. Academic
 // consequences are ambiguous, so cancellation must NOT silently close the Enrolment; it records
 // a visible reconciliation exception and preserves the financial exception.
-$z3 = $fin006Fixture('fin006-term', 178, '06:15:00');
+$z3 = $fin006Fixture('fin006-term', 142, '12:15:00');
 $z3EnrolmentId = (int) $z3['prep']->enrolment_id;
 $z3Dir = rtrim(sys_get_temp_dir(), '/') . '/dzn-fin006-z3-' . bin2hex(random_bytes(5));
 if (!mkdir($z3Dir, 0700, true) && !is_dir($z3Dir)) throw new RuntimeException('FIN-006 Z3 temp directory unavailable');

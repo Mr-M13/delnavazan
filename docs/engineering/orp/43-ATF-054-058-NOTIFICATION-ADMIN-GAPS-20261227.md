@@ -25,15 +25,34 @@ investigation, implementation or deployment.
 - **Monitoring snapshot (2026-12-27):** PR #1409 merged at 2026-12-27T11:33:22Z as
   `c61a3905b20e1f038318d21741c77acdd342a8cc` from reviewed head
   `da0f0861b20a87bc872c54c5d682fff1ca8bba79`; exact-head PR runtime gate run `52101454454` was
-  **27/27 SUCCESS**. Earlier review cycles and fixes are recorded on PR #1409 (temporary DeepSeek
-  substitution only; never GPT-6.2 approval; required checks remained the merge gate). First
-  canonical deploy attempt run `52102273302` failed at the pre-deploy
-  `Require successful PR runtime gate for exact SHA` step while post-merge main gate run
-  `52102251282` was still queued; the deploy job was skipped and **no remote mutation occurred**.
-  Production remains `main-fb578857dc1d`; successful canonical deploy, guarded production
-  report/test/recover dispatch and live provider/operational verification remain pending and are
-  monitored without duplication by this session. Final ATF-053 evidence will be incorporated into
-  the ORP registers when available; no ATF-053 deployment or operational closure is claimed here.
+  **27/27 SUCCESS** and post-merge main gate run `52102251282` succeeded. Earlier review cycles/fixes
+  are recorded on PR #1409 (temporary DeepSeek substitution only; never GPT-6.2 approval; required
+  checks remained the merge gate). First deploy attempt run `52102273302` failed at the pre-deploy
+  `Require successful PR runtime gate for exact SHA` step while post-merge gate was queued; the
+  deploy job was skipped and **no remote mutation occurred**.
+- **Deployment (2026-12-27):** canonical `Deploy production` retry run `52103390171` **SUCCESS** for
+  exact `c61a3905b20e1f038318d21741c77acdd342a8cc`: before `main-fb578857dc1d`, after
+  **`main-c61a3905b20e`**, schema 66 unchanged, migrations 103 unchanged,
+  `db_compatibility=unchanged`, primary smoke PASS, confirmation skipped, maintenance
+  `not_required`/inactive; deployment artifact `production-deployment-c61a3905b20e1f038318d21741c77acdd342a8cc`
+  (ID `17972729726`), release artifact `production-release-c61a3905b20e1f038318d21741c77acdd342a8cc`
+  (ID `17972609919`), archive SHA-256
+  `e01dcfdb1183f4bca1a225ffc760e30f8f961fdd002671de109b463a622885b8`, backup
+  `/home/delnavaz/backups/delnavazan-production-cutover/20261227T114539Z-1419092-c61a3905b20e1f038318d21741c77acdd342a8cc`.
+- **Guarded recovery/verification status:** external session dispatched recovery workflow run
+  `52103759031`; it **failed at the read-only `Run report` step** with
+  `ssh: connect to host cp119.hosting-cloud.net port 22: Connection timed out` (pre-remote transport
+  timeout, exit 255); a re-dispatch `52103888354` also **failed at `Run report`** in the runner shell
+  with `bash: line 2: $7: unbound variable` (exit 1, before any remote mutation). In both runs
+  template-verification (`Send template verification SMS`) and `Recover relevant notifications` steps
+  were **skipped**, evidence was uploaded (`production-sms-error-114-c61a3905b20e1f038318d21741c77acdd342a8cc`,
+  ID `17972984679`, 152 bytes for the first attempt), and no template test or notification recovery
+  occurred. The external session owns workflow fix/re-dispatch and closure; post-deploy read-only
+  production diagnostic for `main-c61a3905b20e`, guarded report/template-test/recovery,
+  template-ID/provider approval evidence and live provider/operational verification remain pending
+  and are monitored without duplication. Production serves `main-c61a3905b20e`; no ATF-053
+  operational closure or finding closure is claimed here. Final evidence will be incorporated when
+  available.
 - **No duplication:** this docs session has not edited notification source, controllers, workers,
   adapters, tests, recovery scripts, workflows, `AGENTS.md`, `platform/docs/NOTIFICATION-TEMPLATE-INVENTORY.*`
   or `platform/docs/SMS-IR-PROVIDER-READINESS.md`. It only records the external assignment and
@@ -75,10 +94,11 @@ operational closure.
   `.github/workflows/recover-sms-provider-error-114.yml`, `.github/workflows/pr-runtime-gate.yml`,
   `AGENTS.md`, `platform/docs/NOTIFICATION-TEMPLATE-INVENTORY.{json,md}`,
   `platform/docs/SMS-IR-PROVIDER-READINESS.md`, and workflow safety docs.
-- **Sequencing:** no ORP docs deployment is dispatched. ATF-053 implementation remains owned by
-  session `ses_d4960ff8fffddWW9su8zO7TqEK`; observe its final review/CI/deploy/report-test-recovery
-  evidence and record it in ORP registers after it is available. Do not run a parallel production
-  deployment or duplicate the hotfix recovery.
+- **Sequencing:** no ORP docs deployment is dispatched. ATF-053 implementation/deployment remains
+  owned by session `ses_d4960ff8fffddWW9su8zO7TqEK`; observe its final review/CI/deploy/report-test-recovery
+  and post-deploy diagnostic/operational evidence and record it in ORP registers after it is
+  available. Production now serves `main-c61a3905b20e` from deploy `52103390171`; do not run a
+  parallel production deployment or duplicate the hotfix recovery or SSH-timeout retry.
 
 ## 4. Verification layers and closure boundary
 

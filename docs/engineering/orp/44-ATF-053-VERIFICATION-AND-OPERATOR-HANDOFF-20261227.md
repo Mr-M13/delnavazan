@@ -18,7 +18,7 @@
 
 ## 2. Authorised test-recipient configuration change
 
-- The production test destination previously resolved to the Australian default recipient (`+61481122452`) shown in the Notifications admin form. The Administrator approved the Iranian test number `+989101401910` (domestic `09101401910`) and instructed its use for the protected SMS tests.
+- The production test destination previously resolved to the Australian default fallback shown in the Notifications admin form. The Administrator approved an Iranian test number (masked suffix `1910`) for the protected SMS tests; the full destination is not repeated in this ORP record to preserve data minimisation.
 - The change was made **only** through the authenticated Notifications → **Test external channels** admin form (`admin_post_dzn_notification_test_save`, capability and nonce protected), using the approved international/destination form. The form saved the destination option and displayed the normalised E.164 value; the final test artifact confirms the masked destination suffix `1910`. No phone number was added to application source code, hardcoded defaults, workflow inputs or configuration files.
 - No application code, workflow, schema or production deployment change was required. The test run alone performed provider sends; the workflow reported `mutation_performed: false` for the payload state (the test SMS sends are provider side effects, not notification-row mutations).
 

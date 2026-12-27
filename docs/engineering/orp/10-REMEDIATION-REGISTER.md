@@ -143,7 +143,7 @@ only, not GPT-6.2 approval; exact verdict/advisory records are in the PR bodies,
 | ATF-WP08 | ATF-036–042 | ORP-ENR-002; Q-9; BR-018 draft | B / Phase 2+6 | Registered; Q-9 blocks rescheduling semantics change |
 | ATF-WP09 | Cross-cutting interface standards ATF-008–039 | WP-D2/WP-B1; existing UI contracts | D / Phase 2+6 | Registered; apply when touching affected interfaces; no platform-wide rewrite |
 | ATF-WP10 | ATF-005–007 | WP-D3; public acquisition contracts | D / Phase 2+6 | Registered; source gap analysis; usability corrective candidate |
-| ATF-WP11 | ATF-054–058 | ORP-NOT-001–004, ORP-REM-015; Q-5/O-8; BR-030/034; WF-NOT; WP-C2 notification admin | B / Phase 2+6/7 | Registered; notification engine administrative management gaps source-evidenced in record [`43`](43-ATF-054-058-NOTIFICATION-ADMIN-GAPS-20261227.md); no source/deploy change by registration; coordinate shared notification files and deployment sequencing with ATF-053 hotfix session |
+| ATF-WP11 | ATF-054–058 | ORP-NOT-001–004, ORP-REM-015; Q-5/O-8; BR-030/034; WF-NOT; WP-C2 notification admin | B / Phase 2+6/7 | Registered; notification engine administrative management gaps source-evidenced in record [`43`](43-ATF-054-058-NOTIFICATION-ADMIN-GAPS-20261227.md); no source/deploy change by registration; ATF-053 hotfix operationally verified/closed (record `44`); coordinate notification-admin gaps under WP11 without duplicating ATF-053 evidence |
 
 ## 5. Emergency containment log
 

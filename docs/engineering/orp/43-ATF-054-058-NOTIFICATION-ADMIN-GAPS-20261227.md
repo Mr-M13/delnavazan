@@ -18,12 +18,13 @@ complete (record `44`): protected test `52118646285` provider-accepted both temp
 
 ## 1. ATF-053 external assignment and coordination
 
-- **ATF-053 — urgent SMS Provider Error 114 hotfix:** externally assigned to OpenCode session
+- **ATF-053 — urgent SMS Provider Error 114 hotfix (assignment-period snapshot):** externally assigned to OpenCode session
   `ses_d4960ff8fffddWW9su8zO7TqEK`, branch `fix/sms-provider-error-114-20261227`, PR #1409
-  (“Hotfix: SMS provider error 114 parameter limit and SMS recovery”). Status: **EXTERNALLY ASSIGNED —
-  IN PROGRESS**; owned by that session through implementation, independent review, exact-head CI,
-  canonical deployment, guarded production report/test/recovery dispatch and operational/provider
-  verification.
+  (“Hotfix: SMS provider error 114 parameter limit and SMS recovery”). Status at assignment:
+  **EXTERNALLY ASSIGNED — IN PROGRESS**; ownership covered implementation, independent review,
+  exact-head CI, canonical deployment, guarded production report/test/recovery dispatch and
+  operational/provider verification. **Current status: OPERATIONALLY VERIFIED — CLOSED (record
+  `44`; see final closure update below).**
 - **Earlier monitoring snapshot (before post-deploy verification; current status in record `44`):** implementation and review completed on PR #1409
   (`c61a3905b20e1f038318d21741c77acdd342a8cc`, reviewed head
   `da0f0861b20a87bc872c54c5d682fff1ca8bba79`; fifth temporary DeepSeek independent-session review

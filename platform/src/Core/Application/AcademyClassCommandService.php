@@ -40,10 +40,12 @@ final class AcademyClassCommandService {
     }
 
     /**
-     * Record that the Student did not attend the class.
+     * Record that the Student did not attend the class through the unified canonical status path.
      *
-     * This writes the canonical delivery outcome `student_no_show`; it does not complete,
-     * cancel or reschedule the lesson, and it never moves money.
+     * This no longer writes a disconnected delivery outcome: it applies the canonical
+     * `student_no_show` status (outcome + Lesson completion + Finance orchestration + audit)
+     * through {@see applyAttendanceStatus()}. A caller must supply the evidence reference/note that
+     * becomes the correction reason; no blank or synthesised reference is accepted.
      *
      * @return array<string,mixed>
      */
@@ -51,21 +53,12 @@ final class AcademyClassCommandService {
         if (!current_user_can(self::ABSENT_CAP)) throw new \RuntimeException('Unauthorized');
         if ($lessonId < 1) throw new \InvalidArgumentException('Choose a class first.');
         $note = trim($note);
-        $result = (new CanonicalLessonDeliveryService())->record(
-            $lessonId,
-            $lessonState !== '' ? $lessonState : 'authorised',
-            array(
-                'outcome_code' => 'student_no_show',
-                'reason_code' => 'administrator_attendance_review',
-                'evidence_channel' => 'staff_record',
-                'evidence_reference' => $note !== '' ? $note : 'academy-absent:' . $lessonId,
-                'evidence_at' => gmdate('Y-m-d H:i:s'),
-            ),
-            'academy-absent:' . $lessonId . ':' . (int) get_current_user_id()
-        );
-        return $result + array(
-            'message' => 'The class was recorded as absent for the Student. The lesson state, the replacement allowance and the financial history were not changed.',
-        );
+        if ($note === '') throw new \InvalidArgumentException('attendance_evidence_reference_required');
+        $version = (new CanonicalLessonScheduleRepository())->applicableVersion($lessonId);
+        if (!$version) throw new \InvalidArgumentException('canonical_occurrence_required');
+        $result = $this->applyAttendanceStatus($lessonId, (int) $version->id, 'student_no_show', $note, $note);
+        $result['message'] = 'The class was recorded as a Student no-show through the canonical attendance authority. Lesson completion and Finance follow the canonical rules; the replacement allowance is not consumed by this action.';
+        return $result;
     }
 
     /**
@@ -94,6 +87,34 @@ final class AcademyClassCommandService {
         return $result + array(
             'message' => 'The class attendance was confirmed through the attendance-review authority. The attendance case, decision and audit evidence are preserved.',
         );
+    }
+
+    /**
+     * Apply one selected canonical attendance status through the existing attendance authority.
+     *
+     * The selector is not a second attendance authority: delivered uses the canonical staff claim +
+     * settle_delivered path, other statuses use the canonical administrative adjudication/reassess
+     * commands, and a missing case is opened through the canonical staff claim path. A correction
+     * reason and evidence reference are mandatory and audited; the idempotency key covers the full
+     * action so a retry replays instead of creating a duplicate case, settlement or obligation.
+     */
+    public function applyAttendanceStatus(int $lessonId, int $scheduleVersionId, string $status, string $reference, string $reason): array {
+        if (!current_user_can(self::ATTENDANCE_CAP)) throw new \RuntimeException('Unauthorized');
+        if ($lessonId < 1 || $scheduleVersionId < 1) throw new \InvalidArgumentException('canonical_occurrence_required');
+        $status = sanitize_key($status);
+        if (!in_array($status, AdminAttendanceConfirmationService::STATUSES, true)) throw new \InvalidArgumentException('attendance_status_invalid');
+        $reference = trim($reference);
+        if ($reference === '') throw new \InvalidArgumentException('attendance_evidence_reference_required');
+        $reason = trim($reason);
+        if ($reason === '') throw new \InvalidArgumentException('attendance_correction_reason_required');
+        $key = 'academy-class-attendance-status:' . $lessonId . ':' . $scheduleVersionId . ':' . (int) get_current_user_id()
+            . ':' . hash('sha256', $status . '|' . $reference . '|' . $reason);
+        return (new AdminAttendanceConfirmationService())->applyStatus($lessonId, $scheduleVersionId, array(
+            'attendance_status' => $status,
+            'evidence_reference' => $reference,
+            'correction_reason' => $reason,
+            'evidence_channel' => 'staff_record',
+        ), $key);
     }
 
     /**

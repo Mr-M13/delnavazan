@@ -233,7 +233,7 @@
             } else if (operation === 'class-cancel') {
                 target.textContent = `Release and cancel ${classLabel}.`;
             } else if (operation === 'class-attendance') {
-                target.textContent = `Record the attendance for ${classLabel} through the attendance-review authority.`;
+                target.textContent = `Apply a canonical attendance status for ${classLabel} through the attendance-review authority.`;
             } else {
                 target.textContent = operation === 'allocate'
                     ? `Reallocate the confirmed introduction for ${student} to another Teacher.`
@@ -241,6 +241,18 @@
             }
         }
 
+        if (operation === 'class-attendance') {
+            const status = opener.getAttribute('data-attendance-status') || 'not recorded';
+            const current = dialog.querySelector('[data-dzn-academy-current-attendance]');
+            if (current) current.textContent = status;
+            const select = dialog.querySelector('select[name="attendance_status"]');
+            if (select) {
+                const preset = opener.getAttribute('data-default-attendance-status');
+                const options = select.options;
+                const fallback = options && options.length ? String(options[0].value || '') : '';
+                select.value = preset || fallback || 'delivered';
+            }
+        }
         if (operation === 'match') {
             const select = dialog.querySelector('[data-dzn-academy-requested-time]');
             if (select) {

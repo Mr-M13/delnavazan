@@ -2107,9 +2107,37 @@ final class EnrolmentWorkspaceReadService {
     private function attendanceState(object $row): array {
         $caseState = (string) ($row->attendance_case_state ?? '');
         $outcomeState = (string) ($row->attendance_state ?? '');
-        if ($caseState === 'review_required') return array('key' => 'review', 'label' => 'Review required', 'detail' => 'Evidence conflict or missing identity needs a decision.');
-        if ($outcomeState !== '') return array('key' => $outcomeState, 'label' => ucfirst(str_replace('_', ' ', $outcomeState)), 'detail' => (string) ($row->attendance_source ?? '') === 'intro_outcome' ? 'Recorded by the introductory outcome.' : 'From the canonical delivery outcome.');
-        if ($caseState !== '') return array('key' => $caseState, 'label' => ucfirst(str_replace('_', ' ', $caseState)), 'detail' => 'Canonical attendance case.');
+        $outcomeCode = (string) ($row->outcome_code ?? '');
+        if ((string) ($row->attendance_source ?? '') === 'intro_outcome') {
+            return array('key' => 'delivered', 'label' => 'Delivered — introductory outcome', 'detail' => 'Recorded by the introductory outcome.');
+        }
+        if ($outcomeCode !== '') {
+            $labels = array(
+                'delivered' => array('delivered', 'Delivered — attended', 'Canonical delivery outcome: delivered; Lesson completion and Finance follow the canonical authorities.'),
+                'student_no_show' => array('no_show', 'Student no-show', 'Canonical delivery outcome: student no-show; the occurrence is consumed and no replacement remedy is created.'),
+                'interruption' => array('interruption', 'Interrupted', 'Canonical delivery outcome: interrupted; Finance follows the interruption compensation policy.'),
+                'teacher_non_delivery' => array('non_delivery', 'Teacher / academy non-delivery', 'Canonical delivery outcome: teacher/academy non-delivery; the academy owes the occurrence and replacement allowance is not consumed as a Student remedy.'),
+                'review_required' => array('review', 'Review required', 'Canonical delivery outcome: review required; Lesson completion and payability are blocked pending review.'),
+            );
+            if (isset($labels[$outcomeCode])) {
+                return array('key' => $labels[$outcomeCode][0], 'label' => $labels[$outcomeCode][1], 'detail' => $labels[$outcomeCode][2]);
+            }
+            if ((string) ($row->attendance_source ?? '') === 'intro_outcome') return array('key' => 'delivered', 'label' => 'Delivered — introductory outcome', 'detail' => 'Recorded by the introductory outcome.');
+            return array('key' => $outcomeCode, 'label' => 'Outcome: ' . str_replace('_', ' ', $outcomeCode), 'detail' => 'From the canonical delivery outcome.');
+        }
+        if ($caseState !== '') {
+            $labels = array(
+                'closed_no_change' => array('no_change', 'Closed — no attendance change', 'The attendance case closed without changing the canonical Lesson or Finance truth.'),
+                'settlement_pending' => array('pending_settlement', 'Settlement pending', 'Eligible evidence is awaiting canonical settlement under the dedicated settlement actor.'),
+                'ready_for_review' => array('review', 'Review required', 'Evidence conflict or missing identity needs an administrator decision.'),
+                'review_required' => array('review', 'Review required', 'Evidence conflict or missing identity needs an administrator decision.'),
+                'settled' => array('delivered', 'Attendance settled', 'The canonical attendance case is settled.'),
+                'adjudicated' => array('adjudicated', 'Attendance adjudicated', 'An administrator recorded the canonical attendance decision.'),
+            );
+            if (isset($labels[$caseState])) return array('key' => $labels[$caseState][0], 'label' => $labels[$caseState][1], 'detail' => $labels[$caseState][2]);
+            return array('key' => $caseState, 'label' => ucfirst(str_replace('_', ' ', $caseState)), 'detail' => 'Canonical attendance case.');
+        }
+        if ($outcomeState !== '') return array('key' => $outcomeState, 'label' => ucfirst(str_replace('_', ' ', $outcomeState)), 'detail' => 'From the canonical delivery outcome.');
         if ((string) ($row->ends_at_utc ?? '') < gmdate('Y-m-d H:i:s')) return array('key' => 'missing', 'label' => 'No evidence', 'detail' => 'A clicked link or administrator presence is not attendance evidence.');
         return array('key' => 'pending', 'label' => 'Pending', 'detail' => 'Attendance is decided after the class ends.');
     }

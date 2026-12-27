@@ -1132,7 +1132,6 @@ final class EnrolmentWorkspaceView {
             if (current_user_can('dzn_manage_teacher_assignments') && $class['enrolment_id'] > 0 && $class['assignment_id'] > 0) self::teacherChangeForm($class);
             if (current_user_can('dzn_manage_canonical_lessons') && $class['state'] === 'authorised') self::cancelForm($class);
             if (current_user_can('dzn_manage_canonical_lessons') && $class['state'] === 'authorised') self::completeForm($class);
-            if (current_user_can('dzn_manage_canonical_lesson_delivery')) self::deliveryForm($class);
         } else {
             if (current_user_can('dzn_manage_lessons')) self::legacyRescheduleForm($class);
             echo '<p class="dzn-inline-note">This is a historical/legacy class. Completion, cancellation and attendance remain on its protected <a href="' . esc_url(admin_url('admin.php?page=dzn-lesson&id=' . (int) $class['id'])) . '">class record</a>.</p>';
@@ -1192,47 +1191,64 @@ final class EnrolmentWorkspaceView {
         echo '<button class="button button-primary">Mark completed</button></form></div></details>';
     }
 
-    private static function deliveryForm(array $class): void {
-        echo '<details class="dzn-action-panel"><summary><strong>Attendance outcome</strong><br><small>Reviewed evidence only. A clicked link or administrator presence is not proof.</small></summary><div class="dzn-action-panel__body">';
-        self::formStart('class_delivery', array('class_id' => (int) $class['id']));
-        echo '<input type="hidden" name="lesson_state" value="' . esc_attr((string) ($class['state'] ?: 'authorised')) . '">';
-        echo '<p><label>Decision<select name="outcome_code"><option value="delivered">Attended / delivered</option><option value="student_no_show">Student did not attend</option><option value="interruption">Interrupted</option><option value="review_required">Refer for review</option></select></label></p>';
-        self::input('reason_code', 'Reason code', 'text', 'administrator_attendance_review');
-        self::input('evidence_reference', 'Evidence reference', 'text', '');
-        echo '<button class="button button-primary">Record attendance decision</button></form><p class="description">Replacement and Teacher-pay consequences follow the existing canonical rules.</p></div></details>';
-    }
-
     private static function attendanceEvidence(array $class): void {
         echo '<section class="dzn-enrolment__section"><div class="dzn-enrolment__section-head"><div><p class="dzn-eyebrow">Evidence</p><h2>Attendance evidence</h2></div></div>';
         $attendance = $class['attendance_evidence'] ?? array('case' => null, 'evidence' => array(), 'decisions' => array(), 'anomalies' => array());
-        if (empty($attendance['case'])) {
-            echo '<div class="dzn-empty-state dzn-empty-state--compact"><p><strong>No canonical attendance case.</strong> ' . esc_html((string) $class['attendance']['detail']) . '</p></div>';
-            if (current_user_can('dzn_manage_canonical_attendance_review')) echo '<p><a class="button" href="' . esc_url(admin_url('admin.php?page=dzn-attendance-review')) . '">Open protected attendance review</a></p>';
-            return;
-        }
-        $case = $attendance['case'];
-        echo '<dl class="dzn-facts"><dt>Case state</dt><dd><strong>' . esc_html((string) $case->state) . '</strong> · version ' . esc_html((string) $case->case_version) . '</dd><dt>Occurrence</dt><dd>' . esc_html((string) $case->occurrence_start_utc . ' – ' . $case->occurrence_end_utc) . '</dd><dt>Review window</dt><dd>' . esc_html((string) $case->window_end_utc) . '</dd></dl>';
-        if ($attendance['evidence']) {
-            echo '<div class="dzn-table-scroll"><table class="widefat striped"><thead><tr><th>Evidence</th><th>Participant</th><th>Identity</th><th>Verification</th><th>Join / leave</th><th>Missing / disputed</th></tr></thead><tbody>';
-            foreach ($attendance['evidence'] as $evidence) {
-                echo '<tr><td>' . esc_html((string) $evidence['evidence_kind']) . '<br><small>' . esc_html((string) $evidence['source_kind']) . '</small></td><td>' . esc_html((string) $evidence['participant_role']) . '</td><td>' . esc_html((string) $evidence['identity_state']) . '</td><td>' . esc_html((string) $evidence['verification_state']) . '</td><td>' . esc_html((string) ($evidence['join_at_utc'] ?: '—') . ' / ' . ($evidence['leave_at_utc'] ?: '—')) . '</td><td>' . (($evidence['missing'] ?? false) ? '<strong>Missing or unverified</strong>' : esc_html((string) $evidence['reason_code'])) . '</td></tr>';
-            }
-            echo '</tbody></table></div>';
+        $current = (array) ($class['attendance'] ?? array('key' => 'pending', 'label' => 'Pending', 'detail' => ''));
+        echo '<dl class="dzn-facts"><dt>Current canonical attendance state</dt><dd><strong>' . esc_html((string) ($current['label'] ?? 'Not recorded')) . '</strong>' . (!empty($current['detail']) ? ' · ' . esc_html((string) $current['detail']) : '') . '</dd></dl>';
+        $case = $attendance['case'] ?? null;
+        if (!$case) {
+            echo '<div class="dzn-empty-state dzn-empty-state--compact"><p><strong>No canonical attendance case.</strong> Delivered, review-required and non-delivery decisions open one through the attendance-review authority when applied.</p></div>';
         } else {
-            echo '<p>No participant evidence exists. Missing evidence is not attendance.</p>';
+            echo '<dl class="dzn-facts"><dt>Case state</dt><dd><strong>' . esc_html((string) $case->state) . '</strong> · version ' . esc_html((string) $case->case_version) . '</dd><dt>Occurrence</dt><dd>' . esc_html((string) $case->occurrence_start_utc . ' – ' . $case->occurrence_end_utc) . '</dd><dt>Review window</dt><dd>' . esc_html((string) $case->window_end_utc) . '</dd></dl>';
+            if ($attendance['evidence']) {
+                echo '<div class="dzn-table-scroll"><table class="widefat striped"><thead><tr><th>Evidence</th><th>Participant</th><th>Identity</th><th>Verification</th><th>Join / leave</th><th>Missing / disputed</th></tr></thead><tbody>';
+                foreach ($attendance['evidence'] as $evidence) {
+                    echo '<tr><td>' . esc_html((string) $evidence['evidence_kind']) . '<br><small>' . esc_html((string) $evidence['source_kind']) . '</small></td><td>' . esc_html((string) $evidence['participant_role']) . '</td><td>' . esc_html((string) $evidence['identity_state']) . '</td><td>' . esc_html((string) $evidence['verification_state']) . '</td><td>' . esc_html((string) ($evidence['join_at_utc'] ?: '—') . ' / ' . ($evidence['leave_at_utc'] ?: '—')) . '</td><td>' . (($evidence['missing'] ?? false) ? '<strong>Missing or unverified</strong>' : esc_html((string) $evidence['reason_code'])) . '</td></tr>';
+                }
+                echo '</tbody></table></div>';
+            } else {
+                echo '<p>No participant evidence exists. Missing evidence is not attendance.</p>';
+            }
+            if ($attendance['anomalies']) {
+                echo '<p class="dzn-warning-list">Anomalies: ';
+                echo esc_html(implode(', ', array_map(static fn(object $row): string => (string) $row->code, $attendance['anomalies'])));
+                echo '</p>';
+            }
+            if (!empty($attendance['decisions'])) {
+                echo '<details class="dzn-action-panel"><summary><strong>Decision history</strong></summary><div class="dzn-action-panel__body"><ul>';
+                foreach ($attendance['decisions'] as $decision) echo '<li>' . esc_html((string) $decision->decision_kind . ' · ' . (string) $decision->state_after . ' · ' . (string) $decision->created_at . ' UTC') . '</li>';
+                echo '</ul></div></details>';
+            }
         }
-        if ($attendance['anomalies']) {
-            echo '<p class="dzn-warning-list">Anomalies: ';
-            echo esc_html(implode(', ', array_map(static fn(object $row): string => (string) $row->code, $attendance['anomalies'])));
-            echo '</p>';
+        $canonical = (string) ($class['record_model'] ?? '') === 'canonical_term_lesson_v1';
+        $scheduleVersionId = (int) ($class['schedule_version_id'] ?? 0);
+        $ended = (string) ($class['ends_at_utc'] ?? '') !== '' && (string) $class['ends_at_utc'] <= gmdate('Y-m-d H:i:s');
+        $eligible = $canonical && $ended && $scheduleVersionId > 0
+            && in_array((string) ($class['state'] ?? ''), array('authorised', 'completed'), true);
+        if ($eligible && current_user_can('dzn_manage_canonical_attendance_review')) {
+            echo '<details class="dzn-action-panel"><summary><strong>Canonical attendance status</strong><br><small>Record the reviewed outcome with a correction reason and evidence. Uses the existing attendance, delivery, Lesson and Finance authorities.</small></summary><div class="dzn-action-panel__body">';
+            self::formStart('class_attendance_status', array('class_id' => (int) $class['id'], 'schedule_version_id' => $scheduleVersionId));
+            echo '<p><label>Attendance status<select name="attendance_status" required>'
+                . '<option value="delivered">Confirm attended / delivered — settle, complete Lesson and Finance</option>'
+                . '<option value="student_no_show">Student no-show — consume occurrence, complete Lesson and apply Finance policy</option>'
+                . '<option value="interruption">Interrupted — delivered occurrence, complete Lesson and apply compensation policy</option>'
+                . '<option value="teacher_non_delivery">Teacher or academy non-delivery — record canonical obligation / reconciliation</option>'
+                . '<option value="review_required">Review required — block completion and payability pending review</option>'
+                . ($case ? '<option value="record_no_change">No attendance change — close the open attendance case without canonical change</option><option value="reassess">Reassess current evidence through the attendance authority</option>' : '')
+                . '</select></label></p>';
+            echo '<p><label>Correction reason<textarea name="correction_reason" rows="2" required minlength="3" maxlength="500" placeholder="Why is this attendance state being confirmed or corrected?"></textarea></label></p>';
+            self::input('evidence_reference', 'Evidence reference', 'text', '', true, 'Required. The raw reference is not stored; the administrator audit records a digest and the correction reason.');
+            echo '<button class="button button-primary" onclick="return confirm(\'Apply this canonical attendance status through the existing authorities?\')">Apply canonical attendance status</button></form>';
+            echo '<p class="description">Duplicate settlement, remuneration, snapshot or entitlement consumption is refused by canonical idempotency. Teacher/academy non-delivery creates an academy obligation; review required blocks completion and payability; no-show consumes the occurrence without a Student remedy.</p></div></details>';
+        } elseif (!$canonical) {
+            echo '<p class="description">This is a historical/legacy class; canonical attendance status controls live on its protected class record.</p>';
+        } elseif (!$ended) {
+            echo '<p class="description">Canonical attendance status can be applied only after the scheduled class has ended.</p>';
+        } elseif ($scheduleVersionId < 1) {
+            echo '<p class="description">This class has no applicable canonical schedule version, so attendance cannot be applied here.</p>';
         }
-        if (current_user_can('dzn_manage_canonical_attendance_review')) {
-            echo '<details class="dzn-action-panel"><summary><strong>Make reviewed attendance decision</strong></summary><div class="dzn-action-panel__body">';
-            self::formStart('class_attendance', array('class_id' => (int) $class['id'], 'case_id' => (int) $case->id));
-            echo '<input type="hidden" name="expected_case_version" value="' . esc_attr((string) $case->case_version) . '">';
-            echo '<p><label>Decision<select name="adjudication"><option value="settle_delivered">Confirm attended and settle delivered</option><option value="record_no_change">Record absence / no canonical change</option><option value="review_required">Refer for review</option><option value="teacher_non_delivery">Teacher/academy non-delivery</option><option value="reassess">Reassess evidence</option></select></label></p>';
-            echo '<button class="button button-primary" onclick="return confirm(\'Apply this attendance decision against the reviewed case version?\')">Apply reviewed decision</button></form><p class="description">Duplicate or conflicting settlement is refused by the canonical idempotency and case-version checks.</p></div></details>';
-        }
+        if (current_user_can('dzn_manage_canonical_attendance_review')) echo '<p><a class="button" href="' . esc_url(admin_url('admin.php?page=dzn-attendance-review')) . '">Open protected attendance review</a></p>';
         echo '</section>';
     }
 

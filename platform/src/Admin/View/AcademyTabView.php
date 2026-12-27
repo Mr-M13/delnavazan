@@ -1595,14 +1595,25 @@ TXT;
             echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-dialog__form">';
             echo '<h2 id="dzn-academy-class-attendance-title">Change the class attendance</h2>';
             echo '<p class="dzn-academy-dialog__target" data-dzn-academy-target>Record the attendance through the attendance-review authority.</p>';
+            echo '<p class="dzn-academy-dialog__hint"><strong>Current canonical status:</strong> <span data-dzn-academy-current-attendance>Not recorded</span></p>';
             echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
             echo '<input type="hidden" name="operation" value="class_attendance">';
             echo '<input type="hidden" name="class_id" value="">';
             echo '<input type="hidden" name="schedule_version_id" value="">';
             echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
-            echo '<label class="dzn-academy-field"><span>Evidence reference</span><input type="text" name="evidence_reference" required autocomplete="off"><small class="dzn-academy-field__hint">Required. The staff evidence reference is recorded with the attendance decision.</small></label>';
-            echo '<p class="dzn-academy-dialog__hint">This uses the existing attendance-review command: the case keeps its evidence, the decision chain is append-only, and the action never changes the schedule or the money history.</p>';
-            echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary dzn-academy-button--positive">Confirm attendance</button></div>';
+            echo '<label class="dzn-academy-field"><span>Attendance status</span><select name="attendance_status" required>'
+                . '<option value="delivered">Confirm attended / delivered — settle, complete Lesson and Finance</option>'
+                . '<option value="student_no_show">Student no-show — consume occurrence, complete Lesson and apply Finance policy</option>'
+                . '<option value="interruption">Interrupted — delivered occurrence, complete Lesson and apply compensation policy</option>'
+                . '<option value="teacher_non_delivery">Teacher or academy non-delivery — record canonical obligation / reconciliation</option>'
+                . '<option value="review_required">Review required — block completion and payability pending review</option>'
+                . '<option value="record_no_change">No attendance change — close an open attendance case without canonical change</option>'
+                . '<option value="reassess">Reassess current evidence through the attendance authority</option>'
+                . '</select><small class="dzn-academy-field__hint">Each choice uses the existing canonical attendance/delivery authority and idempotency checks; duplicate settlement, remuneration, snapshot or entitlement consumption is refused. No change and reassess require an existing attendance case.</small></label>';
+            echo '<label class="dzn-academy-field"><span>Correction reason</span><textarea name="correction_reason" rows="2" required minlength="3" maxlength="500" placeholder="Why is this attendance state being confirmed or corrected?"></textarea><small class="dzn-academy-field__hint">Required (3 to 500 characters). Recorded in the append-only administrator audit evidence.</small></label>';
+            echo '<label class="dzn-academy-field"><span>Evidence reference</span><input type="text" name="evidence_reference" required autocomplete="off"><small class="dzn-academy-field__hint">Required. The staff evidence reference is represented by a digest in the administrator audit event.</small></label>';
+            echo '<p class="dzn-academy-dialog__hint">This uses the existing attendance-review authority: the case keeps its evidence, decisions are append-only, and the canonical Lesson/Finance authorities apply the resulting completion and payability consequences.</p>';
+            echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary dzn-academy-button--positive">Apply attendance status</button></div>';
             echo '</form></dialog>';
         }
         if (!empty($actions['reschedule'])) {
@@ -2099,20 +2110,22 @@ TXT;
     private static function classActions(array $class, array $actions, string $label, int $id, int $versionId, int $assignmentId, string $state): string {
         $html = '';
         if (!empty($actions['absent']) && !empty($class['can_absent'])) {
-            $html .= '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-action">';
-            $html .= '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
-            $html .= '<input type="hidden" name="operation" value="class_absent">';
-            $html .= '<input type="hidden" name="class_id" value="' . esc_attr((string) $id) . '">';
-            $html .= '<input type="hidden" name="lesson_state" value="' . esc_attr($state) . '">';
-            $html .= wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
-            $html .= '<button type="submit" class="button button-small dzn-academy-button--warning" aria-label="' . esc_attr('Mark ' . $label . ' absent for the Student') . '">Absent</button>';
-            $html .= '</form>';
+            if (!empty($actions['attendance']) && !empty($class['can_change_attendance'])) {
+                $html .= '<button type="button" class="button button-small dzn-academy-button--warning" aria-haspopup="dialog" data-dzn-academy-open="class-attendance"'
+                    . ' data-class-id="' . esc_attr((string) $id) . '"'
+                    . ' data-schedule-version-id="' . esc_attr((string) $versionId) . '"'
+                    . ' data-class-label="' . esc_attr($label) . '"'
+                    . ' data-attendance-status="' . esc_attr((string) ($class['attendance_status_text'] ?? 'not recorded')) . '"'
+                    . ' data-default-attendance-status="student_no_show"'
+                    . ' aria-label="' . esc_attr('Mark ' . $label . ' absent for the Student through the canonical attendance status selector') . '">Absent</button>';
+            }
         }
         if (!empty($actions['attendance']) && !empty($class['can_change_attendance'])) {
             $html .= '<button type="button" class="button button-small dzn-academy-button--neutral" aria-haspopup="dialog" data-dzn-academy-open="class-attendance"'
                 . ' data-class-id="' . esc_attr((string) $id) . '"'
                 . ' data-schedule-version-id="' . esc_attr((string) $versionId) . '"'
                 . ' data-class-label="' . esc_attr($label) . '"'
+                . ' data-attendance-status="' . esc_attr((string) ($class['attendance_status_text'] ?? 'not recorded')) . '"'
                 . ' aria-label="' . esc_attr('Change the attendance of ' . $label) . '">Change attendance</button>';
         }
         if (!empty($actions['reschedule']) && !empty($class['can_reschedule'])) {

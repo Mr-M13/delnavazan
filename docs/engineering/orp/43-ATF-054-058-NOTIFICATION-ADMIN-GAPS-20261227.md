@@ -1,11 +1,13 @@
 # DZN-ORP-001 — ATF-053–058 Notification Administration Registration and Coordination (2026-12-27)
 
 **Status:** Working ORP coordination and source-evidence record under the active feature freeze. All
-57 ORP findings remain **OPEN/unwaived**; ATF items remain registered only and **0 / 58 operationally
-verified or closed** after this registration. No notification source, workflow, deployment, provider
+57 ORP findings remain **OPEN/unwaived**; ATF items are **1 / 58 operationally verified or closed** after final ATF-053 verification (ATF-053 verified/closed; remaining 57 ATF items registered/open). No notification source, workflow, deployment, provider
 call, production mutation, secret access or direct production database edit was performed by this
-docs session. ATF-053 is owned by a separate OpenCode session; this record does not duplicate its
-investigation, implementation or deployment.
+docs session. ATF-053 implementation was owned by a separate OpenCode session; this record does not duplicate
+its investigation, implementation or deployment. ATF-053 final operational verification is
+complete (record `44`): protected test `52118646285` provider-accepted both templates
+(`provider_code: 0`, no 104/114), Administrator confirmed both SMS received, and post-success report
+`52118743085` found 0 candidates.
 
 **Companion records:** [`41-ADMINISTRATOR-TESTING-AND-FEEDBACK-REGISTER-20261227.md`](41-ADMINISTRATOR-TESTING-AND-FEEDBACK-REGISTER-20261227.md),
 [`39-OPERATOR-ACTIONS-ASSURANCE-AND-PHASE2-BRIEF-20261227.md`](39-OPERATOR-ACTIONS-ASSURANCE-AND-PHASE2-BRIEF-20261227.md),
@@ -16,12 +18,13 @@ investigation, implementation or deployment.
 
 ## 1. ATF-053 external assignment and coordination
 
-- **ATF-053 — urgent SMS Provider Error 114 hotfix:** externally assigned to OpenCode session
+- **ATF-053 — urgent SMS Provider Error 114 hotfix (assignment-period snapshot):** externally assigned to OpenCode session
   `ses_d4960ff8fffddWW9su8zO7TqEK`, branch `fix/sms-provider-error-114-20261227`, PR #1409
-  (“Hotfix: SMS provider error 114 parameter limit and SMS recovery”). Status: **EXTERNALLY ASSIGNED —
-  IN PROGRESS**; owned by that session through implementation, independent review, exact-head CI,
-  canonical deployment, guarded production report/test/recovery dispatch and operational/provider
-  verification.
+  (“Hotfix: SMS provider error 114 parameter limit and SMS recovery”). Status at assignment:
+  **EXTERNALLY ASSIGNED — IN PROGRESS**; ownership covered implementation, independent review,
+  exact-head CI, canonical deployment, guarded production report/test/recovery dispatch and
+  operational/provider verification. **Current status: OPERATIONALLY VERIFIED — CLOSED (record
+  `44`; see final closure update below).**
 - **Earlier monitoring snapshot (before post-deploy verification; current status in record `44`):** implementation and review completed on PR #1409
   (`c61a3905b20e1f038318d21741c77acdd342a8cc`, reviewed head
   `da0f0861b20a87bc872c54c5d682fff1ca8bba79`; fifth temporary DeepSeek independent-session review
@@ -61,8 +64,9 @@ investigation, implementation or deployment.
   administrator SMS.ir template correction/re-approval remains the external blocker. The latest
   read-only production diagnostic remains run `52098069788` on previous build `main-fb578857dc1d`;
   no post-deploy diagnostic for `main-6ba8f804` was observed at this snapshot. Production serves
-  `main-6ba8f804`; ATF-053 remains externally owned/in progress and **0/58** ATF items are
-  operationally verified/closed. No ATF-053 operational closure or finding closure is claimed here.
+  `main-6ba8f804`; at this earlier snapshot ATF-053 remained externally owned/in progress and
+  **0/58** ATF items were operationally verified/closed. No ATF-053 operational closure or finding
+  closure was claimed at that snapshot; see the final closure update below.
 - **Post-deploy verification update (record [`44`](44-ATF-053-VERIFICATION-AND-OPERATOR-HANDOFF-20261227.md)):**
   post-deploy read-only diagnostic run `52111516570` SUCCESS on current build `main-6ba8f804`
   (schema 66 valid, maintenance inactive, 7 Finance exceptions, attendance settlement actor false/
@@ -73,9 +77,15 @@ investigation, implementation or deployment.
   payload and error 114 was not returned. Read-only report run `52112144011` SUCCESS found 0
   failed/retryable candidates (fingerprint
   `4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945`), so recovery was not
-  dispatched and no obsolete notification was resent. ATF-053 remains externally owned/in progress,
-  not closed, with provider acceptance/actual delivery blocked pending SMS.ir template/account
-  correction; closure assessment is **NOT CLOSED**.
+  dispatched and no obsolete notification was resent. At that snapshot ATF-053 remained externally
+  owned/in progress and not closed, with provider acceptance/actual delivery blocked pending SMS.ir
+  template/account correction; this is superseded by the final closure update. **Final closure update (record `44`):** after the approved Iranian
+  test recipient was saved through the authorised Notifications admin form, final protected test run
+  `52118646285` SUCCESS at 2026-12-27T13:54:14Z returned `provider_accepted=true` / `provider_code=0`
+  for both templates `225445`/`249290` (no 104/114; only NAME/no DATE), and the Administrator
+  confirmed both test SMS received on the approved handset; post-success report `52118743085`
+  SUCCESS at 13:55:05Z found 0 candidates; **ATF-053 is operationally verified/closed (ATF 1/58)**
+  while all 57 ORP findings remain OPEN/unwaived pending formal finding-closure review.
 - **No duplication:** this docs session has not edited notification source, controllers, workers,
   adapters, tests, recovery scripts, workflows, `AGENTS.md`, `platform/docs/NOTIFICATION-TEMPLATE-INVENTORY.*`
   or `platform/docs/SMS-IR-PROVIDER-READINESS.md`. It only records the external assignment and
@@ -119,17 +129,18 @@ operational closure.
   `platform/docs/SMS-IR-PROVIDER-READINESS.md`, and workflow safety docs.
 - **Sequencing:** no ORP docs deployment is dispatched. ATF-053 implementation/deployment remains
   owned by session `ses_d4960ff8fffddWW9su8zO7TqEK`; observe its final review/CI/deploy/report-test-recovery
-  and post-deploy diagnostic/operational evidence and record it in ORP registers after it is
-  available. Production now serves `main-6ba8f804` from deploy `52106420796`; the read-only report
-  and template-test outcome are recorded above, and the SMS.ir code 104 template rejection remains
-  with the external session/administrator. Do not run a parallel production deployment or duplicate
-  the hotfix recovery or provider verification.
+  and post-deploy diagnostic/operational evidence; final verification is now recorded in record
+  `44` and the ORP registers. Production serves `main-6ba8f804` from deploy `52106420796`; the final
+  protected test `52118646285` provider-accepted both templates (`provider_code: 0`, no 104/114),
+  the Administrator confirmed both SMS received, and the post-success report found 0 candidates.
+  No further SMS hotfix session action is required; do not run a parallel production deployment or
+  duplicate provider verification.
 
 ## 4. Verification layers and closure boundary
 
 Registration and source evidence are not operational verification. ATF-054–058 remain
 `REGISTERED`; all five need implementation/decision where applicable, independent review,
-exact-head CI, deployment where code changes, and operational verification. ATF-053 remains
-externally owned and in progress; its registration/evidence do not close it or any ORP finding. All
-57 findings remain OPEN/unwaived; ATF remains **0 / 58** operationally verified or closed; freeze
+exact-head CI, deployment where code changes, and operational verification. ATF-053 is now
+operationally verified/closed (record `44`); its verification does not close associated ORP
+findings by itself. All 57 findings remain OPEN/unwaived; ATF is **1 / 58** operationally verified or closed (ATF-053 verified/closed); freeze
 remains ACTIVE; recording containment remains active; notification rule-engine cutover remains off.

@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Admin\Controller;
 
 use Delnavazan\Platform\Admin\View\EnrolmentWorkspaceView;
+use Delnavazan\Platform\Core\Application\AcademyClassCommandService;
 use Delnavazan\Platform\Core\Application\AdministratorAgreementService;
 use Delnavazan\Platform\Core\Application\AdministratorBookingMatchService;
 use Delnavazan\Platform\Core\Application\AdministratorIntroBookingService;
@@ -38,6 +39,7 @@ use Delnavazan\Platform\Core\Application\StudentService;
 use Delnavazan\Platform\Core\Application\SkipIntroBookingService;
 use Delnavazan\Platform\Core\Application\TeacherAssignmentService;
 use Delnavazan\Platform\Core\Application\TeacherAvailabilityAssentService;
+use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonScheduleRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\PostIntroRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\BookingRequestIntakeRepository;
 use Delnavazan\Platform\Integrations\BookingCalendarProjectionService;
@@ -557,28 +559,35 @@ final class EnrolmentWorkspaceController {
                 ), $idempotency);
                 try { (new \Delnavazan\Platform\Core\Application\Finance\LessonFinanceOrchestrationService())->captureAfterCompletion((int) $result['lesson_id'], 'administrator_completion'); } catch (\Throwable) {}
                 return 'Class completed. Finance remains pending if its own authority has not settled.';
+            case 'class_attendance_status':
+                self::requireCap('dzn_manage_canonical_attendance_review');
+                $status = sanitize_key((string) ($post['attendance_status'] ?? ''));
+                if ($status === '') throw new \InvalidArgumentException('attendance_status_invalid');
+                return self::applyAttendanceStatusFromPost($classId, $status, $post);
             case 'class_delivery':
-                self::requireCap('dzn_manage_canonical_lesson_delivery');
-                $outcome = sanitize_key((string) ($post['outcome_code'] ?? 'delivered'));
-                if (!in_array($outcome, array('delivered', 'student_no_show', 'interruption', 'review_required'), true)) throw new \InvalidArgumentException('Controlled attendance outcome required');
-                (new CanonicalLessonDeliveryService())->record($classId, sanitize_key((string) ($post['lesson_state'] ?? 'completed')), array(
-                    'outcome_code' => $outcome,
-                    'reason_code' => sanitize_key((string) ($post['reason_code'] ?? 'administrator_attendance_review')),
-                    'evidence_channel' => 'staff_record',
-                    'evidence_reference' => sanitize_text_field((string) ($post['evidence_reference'] ?? '')),
-                    'evidence_at' => gmdate('Y-m-d H:i:s'),
-                ), $idempotency);
-                return 'Attendance outcome recorded from reviewed staff evidence. Administrator presence alone was not used as proof.';
+                // Kept as a compatibility entry point, but it must not bypass the unified
+                // attendance authority, reason/evidence requirement, completion or Finance path.
+                self::requireCap('dzn_manage_canonical_attendance_review');
+                $outcome = sanitize_key((string) ($post['outcome_code'] ?? ''));
+                $statusMap = array('delivered' => 'delivered', 'student_no_show' => 'student_no_show', 'interruption' => 'interruption', 'review_required' => 'review_required');
+                if (!isset($statusMap[$outcome])) throw new \InvalidArgumentException('attendance_status_invalid');
+                return self::applyAttendanceStatusFromPost($classId, $statusMap[$outcome], $post);
             case 'class_attendance':
                 self::requireCap('dzn_manage_canonical_attendance_review');
-                $adjudication = sanitize_key((string) ($post['adjudication'] ?? ''));
-                if (!in_array($adjudication, array('settle_delivered', 'record_no_change', 'review_required', 'teacher_non_delivery', 'reassess'), true)) throw new \InvalidArgumentException('Choose a reviewed attendance decision');
-                $service = new CanonicalAttendanceIntakeService();
-                $caseId = absint($post['case_id'] ?? 0);
-                $version = absint($post['expected_case_version'] ?? 0);
-                if ($adjudication === 'reassess') $service->reassess($caseId, array('expected_case_version' => $version), $idempotency);
-                else $service->adjudicate($caseId, array('expected_case_version' => $version, 'adjudication' => $adjudication), $idempotency);
-                return 'Attendance decision recorded against the reviewed case version.';
+                $status = sanitize_key((string) ($post['attendance_status'] ?? ''));
+                if ($status === '') {
+                    $adjudication = sanitize_key((string) ($post['adjudication'] ?? ''));
+                    $statusMap = array(
+                        'settle_delivered' => 'delivered',
+                        'record_no_change' => 'record_no_change',
+                        'review_required' => 'review_required',
+                        'teacher_non_delivery' => 'teacher_non_delivery',
+                        'reassess' => 'reassess',
+                    );
+                    if (!isset($statusMap[$adjudication])) throw new \InvalidArgumentException('attendance_status_invalid');
+                    $status = $statusMap[$adjudication];
+                }
+                return self::applyAttendanceStatusFromPost($classId, $status, $post);
             case 'import_commit':
                 self::requireCap('dzn_manage_enrolments');
                 self::requireCap('dzn_manage_terms');
@@ -838,6 +847,36 @@ final class EnrolmentWorkspaceController {
         return match ($message) {
             'allocation_busy','teacher_busy' => 'Another booking change is being committed for this Teacher. Nothing was changed; retry in a moment.',
             'Unauthorized' => 'You no longer have permission for this action.',
+            'attendance_status_invalid' => 'Choose one of the available canonical attendance statuses.',
+            'attendance_correction_reason_required' => 'Record a short correction reason (3 to 500 characters) for this attendance action.',
+            'attendance_evidence_reference_required' => 'Record the evidence reference for this attendance action.',
+            'attendance_evidence_channel_invalid' => 'That attendance evidence channel is not allowed.',
+            'attendance_command_key_required' => 'The attendance form expired. Reload the class and try again.',
+            'attendance_observed_at_invalid' => 'The attendance observation time is not a valid UTC instant.',
+            'canonical_occurrence_required' => 'This class has no scheduled applicable occurrence, so its attendance cannot be changed.',
+            'occurrence_not_started' => 'The class has not started yet, so attendance cannot be recorded.',
+            'occurrence_not_ended' => 'The class has not ended yet, so attendance cannot be recorded.',
+            'canonical_lesson_cancelled' => 'The class was cancelled, so attendance cannot be confirmed.',
+            'canonical_delivery_integrity_conflict' => 'The attendance and delivery evidence for this class is inconsistent, so nothing was changed.',
+            'canonical_attendance_case_required' => 'This action needs an existing attendance case for the class.',
+            'canonical_attendance_integrity_conflict' => 'The attendance evidence for this class is incomplete or inconsistent, so nothing was changed.',
+            'attendance_case_not_confirmable' => 'This attendance case is already final or is not in a state that allows that decision.',
+            'academy_obligation_cannot_be_removed' => 'An academy obligation already exists for this class; it cannot be removed through the attendance selector.',
+            'completion_reconciliation_cannot_be_undone' => 'This non-delivery reconciliation cannot be undone through the attendance selector.',
+            'lesson_delivery_review_required' => 'The class has an unresolved attendance review, so it cannot be completed until that review is resolved.',
+            'lesson_not_delivered' => 'The class is recorded as not delivered, so it cannot be completed.',
+            'canonical_truth_conflict' => 'The recorded delivery truth conflicts with that attendance status. Review the class delivery record before changing it.',
+            'delivery_outcome_exists' => 'This class already has a recorded attendance outcome; change it through the canonical correction path.',
+            'attendance_settlement_not_pending' => 'This attendance case is not waiting for settlement, so it cannot be settled again.',
+            'expected_case_version_required' => 'The attendance case version is missing. Reload the class and try again.',
+            'stale_case_version' => 'The attendance case changed while you were reviewing it. Reload the class and try again; nothing was changed.',
+            'occurrence_before_cutover' => 'This class occurred before the attendance policy cutover, so it cannot be changed here.',
+            'cutover_policy_required' => 'No attendance cutover policy covers this class yet, so its attendance cannot be changed here.',
+            'attendance_rule_version_unknown' => 'This attendance case uses an unsupported policy version. Review it in the protected attendance queue.',
+            'schedule_required_for_delivery_outcome' => 'This class has no scheduled occurrence to record attendance against.',
+            'lesson_not_delivery_recordable' => 'The class cannot take that attendance outcome in its current state.',
+            'stale_lesson_state' => 'The class changed while you were looking at it. Reload the class and try again.',
+            'lesson_completed_reconciliation_required' => 'The class is already completed; use the canonical reconciliation path for that outcome.',
             'teacher_slot_conflict' => 'The Teacher already has a class at that time. Choose another slot; nothing was double-booked.',
             'student_slot_conflict' => 'The Student already has an overlapping booking or class. Choose another time; nothing was duplicated.',
             'student_instrument_already_enrolled' => 'This Student already has an active enrolment for this instrument. An introductory lesson was not created.',
@@ -945,6 +984,25 @@ final class EnrolmentWorkspaceController {
                     ? ucfirst(str_replace('_', ' ', $message)) . '.'
                     : 'The action could not be completed; no change was saved.' . ($failureReference !== '' ? ' Reference: ' . $failureReference . '.' : ''))),
         };
+    }
+
+    /** Apply one selected canonical attendance status from any class form on the workspace. */
+    private static function applyAttendanceStatusFromPost(int $classId, string $status, array $post): string {
+        if ($classId < 1) throw new \InvalidArgumentException('Choose a class first.');
+        $scheduleVersionId = absint($post['schedule_version_id'] ?? 0);
+        if ($scheduleVersionId < 1) {
+            $version = (new CanonicalLessonScheduleRepository())->applicableVersion($classId);
+            if (!$version) throw new \InvalidArgumentException('canonical_occurrence_required');
+            $scheduleVersionId = (int) $version->id;
+        }
+        $result = (new AcademyClassCommandService())->applyAttendanceStatus(
+            $classId,
+            $scheduleVersionId,
+            $status,
+            sanitize_text_field((string) ($post['evidence_reference'] ?? '')),
+            sanitize_textarea_field((string) ($post['correction_reason'] ?? ''))
+        );
+        return (string) ($result['message'] ?? 'Canonical attendance status applied.');
     }
 
     private static function requireCap(string $capability): void {

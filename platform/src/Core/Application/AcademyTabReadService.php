@@ -1657,7 +1657,7 @@ final class AcademyTabReadService {
                     latest.id latest_schedule_version_id,latest.starts_at_utc latest_starts_at_utc,latest.ends_at_utc latest_ends_at_utc,
                     latest.local_wall_date latest_local_wall_date,latest.local_wall_time latest_local_wall_time,latest.schedule_timezone latest_schedule_timezone,
                     o.outcome_code,o.attendance_state,
-                    ac.state attendance_case_state,ac.case_version attendance_case_version
+                    ac.id attendance_case_id,ac.state attendance_case_state,ac.case_version attendance_case_version
                FROM {$p}lessons l
                LEFT JOIN {$p}terms t ON t.id=l.term_id
                LEFT JOIN {$p}canonical_lesson_schedule_versions sv
@@ -1787,8 +1787,10 @@ final class AcademyTabReadService {
                 'authorised' => $authorised,
                 'attendance_state' => $attendance,
                 'outcome_code' => $outcome,
+                'attendance_case_id' => (int) ($row->attendance_case_id ?? 0),
                 'attendance_case_state' => (string) ($row->attendance_case_state ?? ''),
                 'attendance_case_version' => (int) ($row->attendance_case_version ?? 0),
+                'attendance_status_text' => self::attendanceStatusText($outcome, $attendance, (string) ($row->attendance_case_state ?? ''), self::classStatusLabel($statusKey)),
                 'status_key' => $statusKey,
                 'status_label' => self::classStatusLabel($statusKey),
                 'can_absent' => $actions['absent'] && $occurrenceEnded,
@@ -1829,6 +1831,31 @@ final class AcademyTabReadService {
             'cancel' => $authorised && $scheduleVersionId > 0,
             'reschedule' => $authorised && !$started && $scheduleVersionId > 0,
         );
+    }
+
+    /** Human-readable current canonical attendance/delivery state for the class row and dialog. */
+    private static function attendanceStatusText(string $outcome, string $attendance, string $caseState, string $fallback): string {
+        if ($outcome !== '') {
+            return match ($outcome) {
+                'delivered' => 'Delivered — attended',
+                'student_no_show' => 'Student no-show',
+                'interruption' => 'Interrupted',
+                'teacher_non_delivery' => 'Teacher/academy non-delivery',
+                'review_required' => 'Review required',
+                default => ucfirst(str_replace('_', ' ', $outcome)) . ($attendance !== '' ? ' (' . str_replace('_', ' ', $attendance) . ')' : ''),
+            };
+        }
+        if ($caseState !== '') {
+            return match ($caseState) {
+                'closed_no_change' => 'Closed — no attendance change',
+                'settlement_pending' => 'Settlement pending',
+                'ready_for_review', 'review_required' => 'Review required',
+                'settled' => 'Attendance settled',
+                'adjudicated' => 'Attendance adjudicated',
+                default => 'Attendance case ' . str_replace('_', ' ', $caseState),
+            };
+        }
+        return $fallback;
     }
 
     /** One class status key, shared by the label and the row styling. */

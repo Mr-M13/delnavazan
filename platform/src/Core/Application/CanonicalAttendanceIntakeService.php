@@ -720,6 +720,16 @@ final class CanonicalAttendanceIntakeService {
             else $delivery->dispute((int)$case->lesson_id,$input,$key);
             return;
         }
+        // An attendance adjudication can correct an existing non-blocking/blocking outcome on an
+        // authorised Lesson (for example review_required -> teacher_non_delivery). Appending the
+        // correction through the delivery authority preserves history and its obligation rules;
+        // recording a second outcome would be refused as delivery_outcome_exists.
+        $effective=(new CanonicalLessonDeliveryGuard())->effective((int)$case->lesson_id);
+        if($effective!==null){
+            if((string)$effective->outcome_code===$outcomeCode)throw new \InvalidArgumentException('delivery_outcome_exists');
+            $delivery->correct((int)$case->lesson_id,(int)$effective->id,$input,$key);
+            return;
+        }
         $delivery->record((int)$case->lesson_id,$state,$input,$key);
     }
 

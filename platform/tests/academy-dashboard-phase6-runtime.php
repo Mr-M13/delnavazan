@@ -28,8 +28,12 @@ use Delnavazan\Platform\Core\Application\AcademyIntroCommandService;
 use Delnavazan\Platform\Core\Application\AcademyQuickActionService;
 use Delnavazan\Platform\Core\Application\AcademySnapshotReadService;
 use Delnavazan\Platform\Core\Application\AcademyTabReadService;
+use Delnavazan\Platform\Core\Application\CanonicalAttendanceIntakeService;
 use Delnavazan\Platform\Core\Application\CanonicalAttendanceRule;
 use Delnavazan\Platform\Core\Application\CatalogueService;
+use Delnavazan\Platform\Core\Application\Finance\FinancePolicyService;
+use Delnavazan\Platform\Core\Application\Finance\TeacherRateService;
+use Delnavazan\Platform\Core\Application\Finance\TeacherStatementService;
 use Delnavazan\Platform\Core\Application\CommercialCatalogueService;
 use Delnavazan\Platform\Core\Application\CommercialPaymentService;
 use Delnavazan\Platform\Core\Application\Diagnostics\RecordDiagnosticsReadService;
@@ -95,7 +99,8 @@ foreach (array(
     'dzn_bind_commercial_term_funding', 'dzn_view_commercial_authority', 'dzn_manage_commercial_policies',
     'dzn_manage_commercial_promotions',
     'dzn_manage_canonical_enrolment_lifecycle', 'dzn_manage_teacher_assignments', 'dzn_view_recording_operations',
-    'dzn_view_provider_integrations',
+    'dzn_view_provider_integrations', 'dzn_manage_finance_policies', 'dzn_manage_teacher_rates',
+    'dzn_manage_finance_statements', 'dzn_manage_lesson_payability',
 ) as $capability) {
     if (!$admin->has_cap($capability)) $admin->add_cap($capability);
 }
@@ -378,6 +383,28 @@ dzn_p6_assert((int) ($snapshot['intros']['conversion']['numerator'] ?? 0) === 1 
 dzn_p6_assert((int) ($snapshot['terms']['active'] ?? 0) === 1, 'The active Term count must be one');
 
 // ---------------------------------------------------------------------------
+// 7b. Finance policy/rate fixture so attendance settlement captures a real snapshot and payability.
+// ---------------------------------------------------------------------------
+$financeEffective = gmdate('Y-m-d H:i:s', time() - 30 * 86400);
+foreach (array(
+    'FINANCE_STATEMENT_TIMEZONE' => array('UTC', 'timezone'),
+    'STUDENT_NO_SHOW_COMPENSATION_POLICY' => array('payable', 'policy_reference'),
+    'INTERRUPTION_COMPENSATION_POLICY' => array('payable', 'policy_reference'),
+) as $policyKey => $policyDef) {
+    (new FinancePolicyService())->record($policyKey, array(
+        'policy_value' => $policyDef[0], 'value_type' => $policyDef[1], 'effective_from' => $financeEffective,
+        'evidence_channel' => 'staff_record', 'evidence_reference' => 'phase6-policy-' . $suffix, 'evidence_at' => $now,
+    ), dzn_p6_key('policy-' . $policyKey));
+}
+$assignedTeacherId = (int) $wpdb->get_var($wpdb->prepare("SELECT teacher_id FROM {$p}lessons WHERE term_id=%d ORDER BY canonical_sequence,id LIMIT 1", $termId));
+dzn_p6_assert($assignedTeacherId > 0, 'Activation must assign the Term Teacher before attendance Finance tests');
+(new TeacherRateService())->record($assignedTeacherId, array(
+    'scope_kind' => 'teacher', 'course_scope_id' => 0, 'amount_minor' => 5000, 'currency' => 'AUD',
+    'effective_from' => $financeEffective, 'compensation_basis' => 'per_session', 'rate_origin' => 'explicit',
+    'evidence_channel' => 'staff_record', 'evidence_reference' => 'phase6-rate-' . $suffix, 'evidence_at' => $now,
+), dzn_p6_key('rate'));
+
+// ---------------------------------------------------------------------------
 // 8. Attendance: an ended class is not attendance until staff confirmation; replay is idempotent.
 // ---------------------------------------------------------------------------
 $attendanceClass = $wpdb->get_row($wpdb->prepare(
@@ -442,6 +469,7 @@ $afterDetail = (array) ($afterAttendance[0]['classes'][0]['detail'] ?? array());
 dzn_p6_assert(!empty($afterDetail['attendance']['available']) && (string) ($afterDetail['attendance']['status'] ?? '') === 'settled', 'The class detail must carry the settled attendance evidence');
 dzn_p6_assert(!empty($afterDetail['delivery']['available']) && (string) ($afterDetail['delivery']['outcome'] ?? '') === 'delivered', 'The class detail must carry the canonical delivered outcome');
 dzn_p6_assert(dzn_p6_count('lessons', 'term_id=%d', $termId) === 12, 'Attendance must not duplicate or delete Lessons');
+dzn_p6_assert(dzn_p6_count('finance_lesson_snapshots', 'lesson_id=%d', $classLessonId) === 1 && dzn_p6_count('finance_payability_evaluations', "lesson_id=%d AND applicable_slot=1 AND disposition='payable' AND basis_code='delivered_occurrence'", $classLessonId) === 1, 'Delivered attendance settlement must capture one immutable Finance snapshot and derive payable delivered_occurrence');
 
 // ---------------------------------------------------------------------------
 // 9. Renewal: establish the recurring enrolment and collect one renewal cycle.
@@ -487,6 +515,205 @@ dzn_p6_assert(dzn_p6_count('renewal_cycles', 'recurring_enrolment_id=%d', $recur
 dzn_p6_assert(dzn_p6_count('collection_intents', 'renewal_cycle_id=%d', $cycleId) === 1, 'Renewal must keep exactly one collection intent');
 
 // ---------------------------------------------------------------------------
+// 9b. Canonical attendance status selector: statuses, transitions, audit, idempotency, Finance
+// snapshot/statement and replacement/obligation consequences.
+// ---------------------------------------------------------------------------
+$statusRows = $wpdb->get_results($wpdb->prepare(
+    "SELECT l.id lesson_id,v.id schedule_version_id,v.duration_minutes,v.buffer_minutes
+       FROM {$p}lessons l
+       INNER JOIN {$p}canonical_lesson_schedule_versions v ON v.lesson_id=l.id AND v.applicable_slot=1 AND v.superseded_at IS NULL
+      WHERE l.term_id=%d AND l.lesson_type='standard'
+      ORDER BY l.canonical_sequence,l.id LIMIT 8",
+    $termId
+));
+dzn_p6_assert(count($statusRows) === 8, 'The activated Term must provide the status-selector fixture classes');
+$dayOneTs = strtotime(gmdate('Y-m-d', time() - 10 * 86400) . ' 09:00:00 UTC');
+$dayTwoTs = strtotime(gmdate('Y-m-d', time() - 9 * 86400) . ' 09:00:00 UTC');
+$statusTimes = array(
+    1 => $dayOneTs,
+    2 => $dayOneTs + 3600,
+    3 => $dayTwoTs,
+    4 => $dayTwoTs + 3600,
+    5 => $dayTwoTs + 2 * 3600,
+    6 => $dayOneTs + 2 * 3600,
+    7 => $dayOneTs + 3 * 3600,
+);
+$statusFixture = array();
+foreach ($statusTimes as $index => $startTs) {
+    $row = $statusRows[$index];
+    $start = gmdate('Y-m-d H:i:s', $startTs);
+    $end = gmdate('Y-m-d H:i:s', $startTs + (int) $row->duration_minutes * 60);
+    $occupied = gmdate('Y-m-d H:i:s', $startTs + ((int) $row->duration_minutes + (int) $row->buffer_minutes) * 60);
+    $updated = $wpdb->update($p . 'canonical_lesson_schedule_versions', array(
+        'starts_at_utc' => $start, 'ends_at_utc' => $end, 'occupied_ends_at_utc' => $occupied,
+        'schedule_timezone' => 'UTC', 'local_wall_date' => gmdate('Y-m-d', $startTs), 'local_wall_time' => gmdate('H:i:s', $startTs),
+    ), array('id' => (int) $row->schedule_version_id));
+    dzn_p6_assert($updated === 1, 'The status fixture schedule must move to the deterministic past instant');
+    $statusFixture[$index] = array('lesson_id' => (int) $row->lesson_id, 'schedule_version_id' => (int) $row->schedule_version_id, 'start' => $start, 'end' => $end);
+}
+$statusOutcome = static function (int $lessonId) use ($wpdb, $p): ?object {
+    return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d AND applicable_slot=1", $lessonId));
+};
+$statusLessonState = static function (int $lessonId) use ($wpdb, $p): string {
+    return (string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}lessons WHERE id=%d", $lessonId));
+};
+$statusSnapshots = static function (int $lessonId) use ($wpdb, $p): int {
+    return (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d", $lessonId));
+};
+$statusPayability = static function (int $lessonId) use ($wpdb, $p): ?object {
+    return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_payability_evaluations WHERE lesson_id=%d AND applicable_slot=1", $lessonId));
+};
+$statusAuditCount = static function (int $lessonId) use ($wpdb, $p): int {
+    return (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='lesson' AND aggregate_id=%d AND event_type='admin_classroom.attendance_status_applied'", $lessonId));
+};
+$statusCommandCount = static function (int $lessonId) use ($wpdb, $p): array {
+    return array(
+        'outcomes' => (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d", $lessonId)),
+        'delivery_commands' => (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_commands WHERE lesson_id=%d", $lessonId)),
+        'completions' => (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_lifecycle_events WHERE lesson_id=%d AND to_state='completed'", $lessonId)),
+        'snapshots' => (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d", $lessonId)),
+    );
+};
+
+// Validation and authority refusals leave the class untouched.
+$noShowFixture = $statusFixture[1];
+$missingReason = null;
+try { $attendanceCommands->applyAttendanceStatus($noShowFixture['lesson_id'], $noShowFixture['schedule_version_id'], 'student_no_show', 'phase6-status-missing-reason-' . $suffix, '   '); }
+catch (Throwable $error) { $missingReason = $error->getMessage(); }
+dzn_p6_assert($missingReason === 'attendance_correction_reason_required', 'A blank correction reason must be refused before any write');
+$missingReference = null;
+try { $attendanceCommands->applyAttendanceStatus($noShowFixture['lesson_id'], $noShowFixture['schedule_version_id'], 'student_no_show', '   ', 'Student did not attend'); }
+catch (Throwable $error) { $missingReference = $error->getMessage(); }
+dzn_p6_assert($missingReference === 'attendance_evidence_reference_required', 'A blank evidence reference must be refused before any write');
+$noChangeMissingCase = null;
+try { $attendanceCommands->applyAttendanceStatus($noShowFixture['lesson_id'], $noShowFixture['schedule_version_id'], 'record_no_change', 'phase6-status-no-case-' . $suffix, 'No attendance change requested'); }
+catch (Throwable $error) { $noChangeMissingCase = $error->getMessage(); }
+dzn_p6_assert($noChangeMissingCase === 'canonical_attendance_case_required', 'No-change without an attendance case must be refused');
+dzn_p6_assert($statusOutcome($noShowFixture['lesson_id']) === null && $statusSnapshots($noShowFixture['lesson_id']) === 0 && $statusAuditCount($noShowFixture['lesson_id']) === 0, 'Refused status selections must leave no outcome, snapshot or audit row');
+
+// Student no-show: canonical delivery outcome + Lesson completion + Finance policy + audit.
+$noShowReference = 'phase6-status-noshow-' . $suffix;
+$noShowReason = 'Student did not attend; verified staff evidence';
+$noShowApplied = $attendanceCommands->applyAttendanceStatus($noShowFixture['lesson_id'], $noShowFixture['schedule_version_id'], 'student_no_show', $noShowReference, $noShowReason);
+$noShowOutcome = $statusOutcome($noShowFixture['lesson_id']);
+dzn_p6_assert(($noShowApplied['attendance_status'] ?? '') === 'student_no_show' && $noShowOutcome !== null && (string) $noShowOutcome->outcome_code === 'student_no_show' && (string) $noShowOutcome->attendance_state === 'student_absent', 'student_no_show must record the canonical delivery/attendance outcome');
+dzn_p6_assert($statusLessonState($noShowFixture['lesson_id']) === 'completed', 'student_no_show must complete the delivered occurrence');
+dzn_p6_assert($statusSnapshots($noShowFixture['lesson_id']) === 1, 'student_no_show must capture exactly one Finance snapshot');
+$noShowPay = $statusPayability($noShowFixture['lesson_id']);
+dzn_p6_assert($noShowPay !== null && (string) $noShowPay->disposition === 'payable' && (string) $noShowPay->basis_code === 'student_no_show', 'student_no_show must derive payability from its declared policy');
+dzn_p6_assert(dzn_p6_count('canonical_attendance_cases', 'lesson_id=%d', $noShowFixture['lesson_id']) === 0 && dzn_p6_count('canonical_academy_obligations', 'source_lesson_id=%d', $noShowFixture['lesson_id']) === 0, 'A no-show must not create a stranded attendance case or academy obligation');
+$noShowAudit = (string) $wpdb->get_var($wpdb->prepare("SELECT safe_detail FROM {$p}platform_audit_events WHERE aggregate_type='lesson' AND aggregate_id=%d AND event_type='admin_classroom.attendance_status_applied' ORDER BY id DESC LIMIT 1", $noShowFixture['lesson_id']));
+dzn_p6_assert($statusAuditCount($noShowFixture['lesson_id']) === 1 && str_contains($noShowAudit, $noShowReason) && !str_contains($noShowAudit, $noShowReference), 'The status audit must retain the correction reason and only a digest of the evidence reference');
+$noShowReplayBefore = $statusCommandCount($noShowFixture['lesson_id']);
+$noShowReplay = $attendanceCommands->applyAttendanceStatus($noShowFixture['lesson_id'], $noShowFixture['schedule_version_id'], 'student_no_show', $noShowReference, $noShowReason);
+dzn_p6_assert(!empty($noShowReplay['idempotent']) && $statusCommandCount($noShowFixture['lesson_id']) === $noShowReplayBefore && $statusAuditCount($noShowFixture['lesson_id']) === 1, 'A no-show replay must not duplicate outcomes, commands, completions, snapshots or audit rows');
+
+// Interruption: delivered occurrence, completion, interruption compensation policy.
+$interruptFixture = $statusFixture[2];
+$attendanceCommands->applyAttendanceStatus($interruptFixture['lesson_id'], $interruptFixture['schedule_version_id'], 'interruption', 'phase6-status-interrupt-' . $suffix, 'Class interrupted; reviewed staff evidence');
+$interruptOutcome = $statusOutcome($interruptFixture['lesson_id']);
+$interruptPay = $statusPayability($interruptFixture['lesson_id']);
+dzn_p6_assert($interruptOutcome !== null && (string) $interruptOutcome->outcome_code === 'interruption' && $statusLessonState($interruptFixture['lesson_id']) === 'completed' && $statusSnapshots($interruptFixture['lesson_id']) === 1, 'Interruption must record the canonical outcome, complete the Lesson and capture one snapshot');
+dzn_p6_assert($interruptPay !== null && (string) $interruptPay->disposition === 'payable' && (string) $interruptPay->basis_code === 'interruption', 'Interruption must derive payability from its declared policy');
+
+// Review required then legitimate correction to teacher/academy non-delivery (authorised Lesson).
+$reviewFixture = $statusFixture[3];
+$attendanceCommands->applyAttendanceStatus($reviewFixture['lesson_id'], $reviewFixture['schedule_version_id'], 'review_required', 'phase6-status-review-' . $suffix, 'Attendance evidence needs review');
+$reviewOutcome = $statusOutcome($reviewFixture['lesson_id']);
+$reviewCase = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_cases WHERE lesson_id=%d AND schedule_version_id=%d", $reviewFixture['lesson_id'], $reviewFixture['schedule_version_id']));
+dzn_p6_assert($reviewOutcome !== null && (string) $reviewOutcome->outcome_code === 'review_required' && $statusLessonState($reviewFixture['lesson_id']) === 'authorised' && $reviewCase !== null && (string) $reviewCase->state === 'adjudicated', 'Review required must block completion and leave the attendance case adjudicated');
+dzn_p6_assert($statusSnapshots($reviewFixture['lesson_id']) === 0 && $statusAuditCount($reviewFixture['lesson_id']) === 1, 'Review required must not capture a Finance snapshot and must record its audit');
+$attendanceCommands->applyAttendanceStatus($reviewFixture['lesson_id'], $reviewFixture['schedule_version_id'], 'teacher_non_delivery', 'phase6-status-review-to-nondelivery-' . $suffix, 'Teacher did not deliver the class');
+$reviewNonDelivery = $statusOutcome($reviewFixture['lesson_id']);
+dzn_p6_assert($reviewNonDelivery !== null && (string) $reviewNonDelivery->outcome_code === 'teacher_non_delivery' && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d", $reviewFixture['lesson_id'])) === 2, 'Correcting review_required to teacher_non_delivery must append the canonical outcome history');
+dzn_p6_assert(dzn_p6_count('canonical_academy_obligations', "source_lesson_id=%d AND state='owed'", $reviewFixture['lesson_id']) === 1 && $statusLessonState($reviewFixture['lesson_id']) === 'authorised', 'Teacher non-delivery must owe exactly one academy obligation and keep completion blocked');
+$removalAttempt = null;
+try { $attendanceCommands->applyAttendanceStatus($reviewFixture['lesson_id'], $reviewFixture['schedule_version_id'], 'delivered', 'phase6-status-remove-obligation-' . $suffix, 'Attempt to remove the obligation'); }
+catch (Throwable $error) { $removalAttempt = $error->getMessage(); }
+dzn_p6_assert($removalAttempt === 'academy_obligation_cannot_be_removed' && (string) $statusOutcome($reviewFixture['lesson_id'])->outcome_code === 'teacher_non_delivery', 'An academy obligation must not be removed by the attendance selector');
+
+// Fresh teacher non-delivery and obligation protections (no completion, no Finance snapshot).
+$nonDeliveryFixture = $statusFixture[4];
+$attendanceCommands->applyAttendanceStatus($nonDeliveryFixture['lesson_id'], $nonDeliveryFixture['schedule_version_id'], 'teacher_non_delivery', 'phase6-status-nondelivery-' . $suffix, 'Academy could not deliver the class');
+dzn_p6_assert((string) $statusOutcome($nonDeliveryFixture['lesson_id'])->outcome_code === 'teacher_non_delivery' && dzn_p6_count('canonical_academy_obligations', "source_lesson_id=%d AND state='owed'", $nonDeliveryFixture['lesson_id']) === 1 && $statusSnapshots($nonDeliveryFixture['lesson_id']) === 0, 'Teacher non-delivery must create one obligation without completing or snapshotting the Lesson');
+foreach (array('review_required', 'student_no_show') as $blockedStatus) {
+    $blockedError = null;
+    try { $attendanceCommands->applyAttendanceStatus($nonDeliveryFixture['lesson_id'], $nonDeliveryFixture['schedule_version_id'], $blockedStatus, 'phase6-status-blocked-' . $blockedStatus . '-' . $suffix, 'Attempt to remove the obligation'); }
+    catch (Throwable $error) { $blockedError = $error->getMessage(); }
+    dzn_p6_assert($blockedError === 'academy_obligation_cannot_be_removed', 'An existing academy obligation must block ' . $blockedStatus . ' removal; got ' . var_export($blockedError, true));
+}
+dzn_p6_assert($statusAuditCount($nonDeliveryFixture['lesson_id']) === 1, 'Refused obligation-removal attempts must not write status audit rows');
+
+// No attendance change closes an open case without canonical outcome/completion/Finance;
+// reassessment remains available only on an open case.
+$noChangeFixture = $statusFixture[5];
+$intake = new CanonicalAttendanceIntakeService();
+$intake->submitClaim($noChangeFixture['lesson_id'], $noChangeFixture['schedule_version_id'], array(
+    'claim_kind' => 'attendance_claim', 'observed_at' => $noChangeFixture['end'],
+    'reason_code' => 'phase6_staff_claim', 'evidence_reference' => 'phase6-status-claim-nochange-' . $suffix,
+), dzn_p6_key('status-claim-nochange'), true);
+$attendanceCommands->applyAttendanceStatus($noChangeFixture['lesson_id'], $noChangeFixture['schedule_version_id'], 'record_no_change', 'phase6-status-nochange-' . $suffix, 'No canonical attendance change is needed');
+$noChangeCase = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_cases WHERE lesson_id=%d AND schedule_version_id=%d", $noChangeFixture['lesson_id'], $noChangeFixture['schedule_version_id']));
+dzn_p6_assert($noChangeCase !== null && (string) $noChangeCase->state === 'closed_no_change', 'No attendance change must close the attendance case without canonical change');
+dzn_p6_assert($statusOutcome($noChangeFixture['lesson_id']) === null && $statusLessonState($noChangeFixture['lesson_id']) === 'authorised' && $statusSnapshots($noChangeFixture['lesson_id']) === 0, 'No attendance change must leave the Lesson, delivery outcome and Finance untouched');
+$closedReassess = null;
+try { $attendanceCommands->applyAttendanceStatus($noChangeFixture['lesson_id'], $noChangeFixture['schedule_version_id'], 'reassess', 'phase6-status-reassess-closed-' . $suffix, 'Reassess a closed case'); }
+catch (Throwable $error) { $closedReassess = $error->getMessage(); }
+dzn_p6_assert($closedReassess === 'attendance_case_not_confirmable', 'Reassess must not reopen a closed attendance case');
+
+// Reassess an open case, then settle delivered through the same selector.
+$reassessFixture = $statusFixture[6];
+$intake->submitClaim($reassessFixture['lesson_id'], $reassessFixture['schedule_version_id'], array(
+    'claim_kind' => 'attendance_claim', 'observed_at' => $reassessFixture['end'],
+    'reason_code' => 'phase6_staff_claim', 'evidence_reference' => 'phase6-status-claim-reassess-' . $suffix,
+), dzn_p6_key('status-claim-reassess'), true);
+$reassessBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions d INNER JOIN {$p}canonical_attendance_cases c ON c.id=d.case_id WHERE c.lesson_id=%d", $reassessFixture['lesson_id']));
+$reassessKey = 'phase6-status-reassess-' . $suffix;
+$reassessReason = 'Reassess the reported evidence';
+$reassessApplied = $attendanceCommands->applyAttendanceStatus($reassessFixture['lesson_id'], $reassessFixture['schedule_version_id'], 'reassess', $reassessKey, $reassessReason);
+$reassessCase = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_cases WHERE lesson_id=%d AND schedule_version_id=%d", $reassessFixture['lesson_id'], $reassessFixture['schedule_version_id']));
+$reassessAfter = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions d INNER JOIN {$p}canonical_attendance_cases c ON c.id=d.case_id WHERE c.lesson_id=%d", $reassessFixture['lesson_id']));
+dzn_p6_assert(($reassessApplied['attendance_status'] ?? '') === 'reassess' && $reassessCase !== null && (string) $reassessCase->state === 'ready_for_review' && $reassessAfter > $reassessBefore, 'Reassess must append the current evidence assessment and keep the case visible for review');
+$reassessReplayBefore = $statusCommandCount($reassessFixture['lesson_id']);
+$attendanceCommands->applyAttendanceStatus($reassessFixture['lesson_id'], $reassessFixture['schedule_version_id'], 'reassess', $reassessKey, $reassessReason);
+dzn_p6_assert($statusCommandCount($reassessFixture['lesson_id']) === $reassessReplayBefore && $statusAuditCount($reassessFixture['lesson_id']) === 1, 'A reassess replay must not duplicate commands, outcomes or audit rows');
+$attendanceCommands->applyAttendanceStatus($reassessFixture['lesson_id'], $reassessFixture['schedule_version_id'], 'delivered', 'phase6-status-delivered-' . $suffix, 'Confirmed attended after reassessment');
+$reassessCaseAfter = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_cases WHERE lesson_id=%d AND schedule_version_id=%d", $reassessFixture['lesson_id'], $reassessFixture['schedule_version_id']));
+dzn_p6_assert($reassessCaseAfter !== null && (string) $reassessCaseAfter->state === 'settled' && (string) $statusOutcome($reassessFixture['lesson_id'])->outcome_code === 'delivered' && $statusLessonState($reassessFixture['lesson_id']) === 'completed' && $statusSnapshots($reassessFixture['lesson_id']) === 1, 'Delivered after reassessment must settle the case, complete the Lesson and capture one snapshot');
+$deliveredPay = $statusPayability($reassessFixture['lesson_id']);
+dzn_p6_assert($deliveredPay !== null && (string) $deliveredPay->disposition === 'payable' && (string) $deliveredPay->basis_code === 'delivered_occurrence', 'Delivered status must derive payable delivered_occurrence');
+
+// Correct a no-show back to delivered append-only: one snapshot, one completion, updated payability.
+$correctFixture = $statusFixture[7];
+$attendanceCommands->applyAttendanceStatus($correctFixture['lesson_id'], $correctFixture['schedule_version_id'], 'student_no_show', 'phase6-status-correct-noshow-' . $suffix, 'Initial no-show record');
+dzn_p6_assert($statusSnapshots($correctFixture['lesson_id']) === 1 && (string) $statusPayability($correctFixture['lesson_id'])->basis_code === 'student_no_show', 'The corrected class must first hold the no-show snapshot and policy evaluation');
+$attendanceCommands->applyAttendanceStatus($correctFixture['lesson_id'], $correctFixture['schedule_version_id'], 'delivered', 'phase6-status-correct-delivered-' . $suffix, 'Verified attendance; correct the earlier no-show');
+$correctOutcome = $statusOutcome($correctFixture['lesson_id']);
+$correctCase = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_cases WHERE lesson_id=%d AND schedule_version_id=%d", $correctFixture['lesson_id'], $correctFixture['schedule_version_id']));
+$correctPay = $statusPayability($correctFixture['lesson_id']);
+dzn_p6_assert($correctOutcome !== null && (string) $correctOutcome->outcome_code === 'delivered' && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d", $correctFixture['lesson_id'])) === 2, 'Correcting a no-show to delivered must append the delivery outcome history');
+dzn_p6_assert($statusLessonState($correctFixture['lesson_id']) === 'completed' && dzn_p6_count('canonical_lesson_lifecycle_events', "lesson_id=%d AND to_state='completed'", $correctFixture['lesson_id']) === 1 && $statusSnapshots($correctFixture['lesson_id']) === 1, 'Correcting a no-show to delivered must keep one completion and one snapshot');
+dzn_p6_assert($correctCase !== null && (string) $correctCase->state === 'settled' && $correctPay !== null && (string) $correctPay->disposition === 'payable' && (string) $correctPay->basis_code === 'delivered_occurrence', 'Correction to delivered must settle the attendance case and re-derive payable delivered_occurrence');
+$correctReplayBefore = $statusCommandCount($correctFixture['lesson_id']);
+$correctReplay = $attendanceCommands->applyAttendanceStatus($correctFixture['lesson_id'], $correctFixture['schedule_version_id'], 'delivered', 'phase6-status-correct-delivered-' . $suffix, 'Verified attendance; correct the earlier no-show');
+dzn_p6_assert(!empty($correctReplay['idempotent']) && $statusCommandCount($correctFixture['lesson_id']) === $correctReplayBefore && $statusAuditCount($correctFixture['lesson_id']) === 2 && dzn_p6_count('canonical_attendance_cases', 'lesson_id=%d', $correctFixture['lesson_id']) === 1, 'A delivered correction replay must not duplicate outcomes, commands, completions, snapshots, cases or audit rows');
+
+// Replacement/entitlement effects: only teacher non-delivery creates academy obligations;
+// no replacement Lesson is issued automatically.
+dzn_p6_assert(dzn_p6_count('lessons', "term_id=%d AND lesson_type='replacement'", $termId) === 0, 'Attendance status application must not issue an automatic replacement Lesson');
+dzn_p6_assert(dzn_p6_count('canonical_academy_obligations', "source_lesson_id IN (%d,%d)", $reviewFixture['lesson_id'], $nonDeliveryFixture['lesson_id']) === 2 && dzn_p6_count('canonical_academy_obligations', "source_lesson_id IN (%d,%d,%d,%d,%d)", $noShowFixture['lesson_id'], $interruptFixture['lesson_id'], $reassessFixture['lesson_id'], $correctFixture['lesson_id'], $noChangeFixture['lesson_id']) === 0, 'Only teacher/academy non-delivery may owe an academy obligation');
+
+// One Finance statement over the completed status classes proves snapshot/payability/remuneration
+// consistency without duplicated lines.
+$statementStart = gmdate('Y-m-d H:i:s', $dayOneTs - 3600);
+$statementEnd = gmdate('Y-m-d H:i:s', $dayOneTs + 4 * 3600);
+$statementDraft = (new TeacherStatementService())->draft($assignedTeacherId, $statementStart, $statementEnd, dzn_p6_key('attendance-statement-draft'));
+$statementTotals = (array) ($statementDraft['totals'] ?? array());
+dzn_p6_assert(($statementDraft['state'] ?? '') === 'draft' && (int) ($statementTotals['total_line_count'] ?? 0) === 4 && (int) ($statementTotals['payable_line_count'] ?? 0) === 4 && (int) ($statementTotals['payable_amount_minor'] ?? 0) >= 20000, 'The attendance statuses must produce one payable Finance statement line per completed class without duplicates: ' . json_encode($statementDraft));
+$statementIssued = (new TeacherStatementService())->issue((int) $statementDraft['statement_id'], dzn_p6_key('attendance-statement-issue'));
+dzn_p6_assert(($statementIssued['state'] ?? '') === 'issued' && dzn_p6_count('finance_statement_lines', 'statement_id=%d', (int) $statementDraft['statement_id']) === 4, 'The completed attendance statement must issue with exactly four lines');
+
+// ---------------------------------------------------------------------------
 // 10. Permission denial and direct Inspect refusal do not mutate records.
 // ---------------------------------------------------------------------------
 $limitedId = wp_create_user(
@@ -517,6 +744,14 @@ try {
 }
 dzn_p6_assert($deniedAttendance === 'Unauthorized', 'Attendance-view-only must not confirm attendance');
 dzn_p6_assert($counts() === $firstCounts, 'A denied attendance command must not mutate attendance evidence');
+$deniedStatus = null;
+try {
+    (new AcademyClassCommandService())->applyAttendanceStatus($classLessonId, $classVersionId, 'student_no_show', 'denied-status-reference', 'Denied status selection');
+} catch (Throwable $error) {
+    $deniedStatus = $error->getMessage();
+}
+dzn_p6_assert($deniedStatus === 'Unauthorized', 'Attendance-view-only must not apply a canonical attendance status');
+dzn_p6_assert($counts() === $firstCounts, 'A denied attendance status must not mutate attendance evidence');
 $deniedTerm = null;
 try {
     (new AcademyQuickActionService())->createTerm(array('enrolment_id' => $enrolmentId, 'evidence_reference' => 'denied-term-' . $suffix, 'evidence_at' => gmdate('Y-m-d H:i:s')), dzn_p6_key('denied-term'));

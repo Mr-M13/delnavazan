@@ -88,6 +88,20 @@ final class AcademyTabController {
         'attendance_observed_at_invalid' => 'The attendance observation time is not a valid UTC instant.',
         'attendance_evidence_channel_invalid' => 'That attendance evidence channel is not allowed.',
         'attendance_command_key_required' => 'The attendance form expired. Reload the Enrolments tab and try again.',
+        'attendance_status_invalid' => 'Choose one of the available canonical attendance statuses.',
+        'attendance_correction_reason_required' => 'Record a short correction reason (3 to 500 characters) for this attendance action.',
+        'attendance_settlement_not_pending' => 'This attendance case is not waiting for settlement, so it cannot be settled again.',
+        'expected_case_version_required' => 'The attendance case version is missing. Reload the Enrolments tab and try again.',
+        'stale_case_version' => 'The attendance case changed while you were reviewing it. Reload the Enrolments tab and try again; nothing was changed.',
+        'occurrence_before_cutover' => 'This class occurred before the attendance policy cutover, so it cannot be changed through this selector.',
+        'cutover_policy_required' => 'No attendance cutover policy covers this class yet, so its attendance cannot be confirmed from here.',
+        'attendance_rule_version_unknown' => 'This attendance case uses an unsupported policy version. Review it in the protected attendance queue.',
+        'canonical_truth_conflict' => 'The recorded delivery truth conflicts with that attendance status. Review the class delivery record before changing it.',
+        'canonical_delivery_integrity_conflict' => 'The attendance and delivery evidence for this class is inconsistent, so nothing was changed.',
+        'lesson_delivery_review_required' => 'The class has an unresolved attendance review, so it cannot be completed until that review is resolved.',
+        'lesson_not_delivered' => 'The class is recorded as not delivered, so it cannot be completed.',
+        'academy_obligation_cannot_be_removed' => 'An academy obligation already exists for this class; use the canonical reconciliation authority instead of removing it from the attendance selector.',
+        'completion_reconciliation_cannot_be_undone' => 'This non-delivery reconciliation cannot be undone through the attendance selector; use the canonical correction authority.',
         'canonical_attendance_case_required' => 'No attendance case exists for this class yet, so attendance cannot be confirmed from here.',
         'canonical_attendance_integrity_conflict' => 'The attendance evidence for this class is incomplete or inconsistent, so it was not confirmed.',
         'canonical_lesson_cancelled' => 'The class was cancelled, so attendance cannot be confirmed.',
@@ -417,10 +431,14 @@ final class AcademyTabController {
                         $reference
                     );
                 } elseif ($operation === 'class_attendance') {
-                    $result = $classes->changeAttendance(
+                    $status = sanitize_key((string) ($_POST['attendance_status'] ?? ''));
+                    if ($status === '') throw new \InvalidArgumentException('attendance_status_invalid');
+                    $result = $classes->applyAttendanceStatus(
                         $classId,
                         absint($_POST['schedule_version_id'] ?? 0),
-                        $reference
+                        $status,
+                        $reference,
+                        sanitize_textarea_field((string) wp_unslash($_POST['correction_reason'] ?? ''))
                     );
                 } else {
                     $result = $classes->rescheduleClass(

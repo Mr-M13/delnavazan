@@ -82,6 +82,16 @@ if ! php -r '$j=json_decode(file_get_contents($argv[1]),true); exit((($j["status
   exit 1
 fi
 deployed_build="main-${sha:0:12}"
+previous_release_reads_intro_obligation_mappings(){
+  local rule_path="$1/src/Core/Application/PaymentExecution/PaymentExecutionRule.php"
+  [[ -f "$rule_path" ]] && grep -Fq "'intro_obligation'" "$rule_path"
+}
+intro_obligation_mapping_count(){
+  local count
+  count="$(wp --path="$root" --skip-plugins --skip-themes eval "global \$wpdb; \$wpdb->suppress_errors(true); \$wpdb->last_error=''; \$v=\$wpdb->get_var(\"SELECT COUNT(*) FROM {\$wpdb->prefix}dzn_payment_provider_objects WHERE canonical_kind='intro_obligation'\"); if(\$wpdb->last_error!==''||\$v===null||!preg_match('/^[0-9]+\$/D',(string)\$v)){echo 'read_failed';}else{echo (string)(int)\$v;}")" || return 1
+  [[ "$count" =~ ^[0-9]+$ ]] || return 1
+  printf '%s' "$count"
+}
 check_live_failed_deployment(){
   local live_plugin live_build
   live_plugin="$(cat "$plugin/delnavazan-platform.php")"
@@ -124,6 +134,18 @@ if wp --path="$root" --skip-plugins --skip-themes maintenance-mode is-active >/d
   :
 else
   wp --path="$root" --skip-plugins --skip-themes maintenance-mode activate >/dev/null
+fi
+
+# Pre-#1390 releases reject `intro_obligation` provider object mappings as corrupt.
+# If the previous release cannot read them and the live database already contains
+# any, automatic code rollback is unsafe: refuse (leaving maintenance mode active)
+# and require a forward-fix instead.
+if ! previous_release_reads_intro_obligation_mappings "$staged_plugin"; then
+  intro_mapping_count="$(intro_obligation_mapping_count)" || intro_mapping_count='unknown'
+  if [[ "$intro_mapping_count" != 0 ]]; then
+    echo "FAIL previous release cannot read $intro_mapping_count intro_obligation provider mapping row(s); automatic code rollback refused; forward-fix required (maintenance mode remains active)" >&2
+    exit 1
+  fi
 fi
 
 mutation=1

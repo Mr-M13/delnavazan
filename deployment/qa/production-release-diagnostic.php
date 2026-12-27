@@ -1139,6 +1139,90 @@ $migrationReadiness = array(
         'migration_lock_option' => $migrationLockPresent === null ? 'read_failed' : 'ok',
     ),
 );
+$wpdb->last_error = '';
+$activeTeacherPrincipalCol = $wpdb->get_col("SELECT DISTINCT l.wordpress_user_id FROM {$p}teacher_principal_links l INNER JOIN {$p}teachers t ON t.id=l.teacher_id WHERE l.wordpress_user_id IS NOT NULL AND l.status='active' AND l.revoked_at IS NULL AND t.status='active' AND t.archived_at IS NULL");
+$activeTeacherPrincipalReadOk = $wpdb->last_error === '' && is_array($activeTeacherPrincipalCol);
+$activeTeacherIds = array();
+if ($activeTeacherPrincipalReadOk) {
+    foreach ($activeTeacherPrincipalCol as $value) {
+        $value = (int) $value;
+        if ($value > 0) $activeTeacherIds[$value] = true;
+    }
+    $activeTeacherIds = array_keys($activeTeacherIds);
+}
+$teacherRoleLookupOk = $activeTeacherPrincipalReadOk;
+$teacherRolePresent = 0;
+$teacherRoleMissing = 0;
+$teacherRoleBuckets = array(
+    'teacher_role_only' => 0,
+    'teacher_plus_subscriber' => 0,
+    'teacher_plus_other_roles' => 0,
+    'missing_teacher_role_subscriber' => 0,
+    'missing_teacher_role_other' => 0,
+);
+if ($activeTeacherPrincipalReadOk) {
+    foreach ($activeTeacherIds as $teacherUserId) {
+        try {
+            $teacherRoleUser = get_user_by('id', (int) $teacherUserId);
+        } catch (\Throwable) {
+            $teacherRoleUser = false;
+        }
+        if (!$teacherRoleUser) {
+            $teacherRoleLookupOk = false;
+            continue;
+        }
+        $teacherRoles = array_values(array_unique(array_map('strval', (array) ($teacherRoleUser->roles ?? array()))));
+        if (in_array('dzn_teacher', $teacherRoles, true)) {
+            $teacherRolePresent++;
+            $otherRoles = array_values(array_diff($teacherRoles, array('dzn_teacher')));
+            if ($otherRoles === array()) $teacherRoleBuckets['teacher_role_only']++;
+            elseif ($otherRoles === array('subscriber')) $teacherRoleBuckets['teacher_plus_subscriber']++;
+            else $teacherRoleBuckets['teacher_plus_other_roles']++;
+        } else {
+            $teacherRoleMissing++;
+            if ($teacherRoles === array('subscriber')) $teacherRoleBuckets['missing_teacher_role_subscriber']++;
+            else $teacherRoleBuckets['missing_teacher_role_other']++;
+        }
+    }
+}
+$teacherRoleAuditEvents = array(
+    'teacher.archived', 'teacher.restored', 'teacher_principal.offboarded',
+    'teacher_principal.admin_linked', 'teacher_principal.claim_finalized',
+    'teacher_onboarding.reset', 'teacher_onboarding.access_unlinked',
+    'teacher_onboarding.exclusive_user_deleted', 'teacher_invitation.removed',
+);
+$teacherRoleAuditRead = $readGroupedRows(
+    "SELECT event_type,COUNT(*) total,MAX(occurred_at) newest_utc FROM {$p}platform_audit_events ".
+    "WHERE occurred_at>=UTC_TIMESTAMP() - INTERVAL 30 DAY AND event_type IN ('".implode("','", $teacherRoleAuditEvents)."') ".
+    "GROUP BY event_type ORDER BY event_type"
+);
+$teacherRoleAuditBuckets = array();
+if ($teacherRoleAuditRead['ok']) {
+    foreach ($teacherRoleAuditRead['rows'] as $row) {
+        $eventType = $safeAllowedLabel($row['event_type'] ?? null, $teacherRoleAuditEvents);
+        if ($eventType === null) continue;
+        $teacherRoleAuditBuckets[] = array(
+            'event_type' => $eventType,
+            'total' => (int) ($row['total'] ?? 0),
+            'newest_utc' => isset($row['newest_utc']) && $row['newest_utc'] !== null ? (string) $row['newest_utc'] : null,
+        );
+    }
+}
+$teacherRoleIntegrity = array(
+    'read_only' => true,
+    'active_teacher_principal_count' => $activeTeacherPrincipalReadOk ? count($activeTeacherIds) : null,
+    'teacher_role_present_count' => ($activeTeacherPrincipalReadOk && $teacherRoleLookupOk) ? $teacherRolePresent : null,
+    'teacher_role_missing_count' => ($activeTeacherPrincipalReadOk && $teacherRoleLookupOk) ? $teacherRoleMissing : null,
+    'role_state_counts' => ($activeTeacherPrincipalReadOk && $teacherRoleLookupOk) ? $teacherRoleBuckets : null,
+    'role_audit_event_counts' => $teacherRoleAuditRead['ok'] ? $teacherRoleAuditBuckets : null,
+    'role_change_origin_audit_scope' => 'platform_lifecycle_events_only_no_native_wordpress_role_edit_audit',
+    'native_wordpress_role_edit_audit' => 'unavailable',
+    'read_status' => array(
+        'role_directory' => $activeTeacherPrincipalReadOk ? 'ok' : 'read_failed',
+        'user_role_lookup' => !$activeTeacherPrincipalReadOk ? 'read_failed' : ($teacherRoleLookupOk ? 'ok' : 'user_lookup_failed'),
+        'role_audit_events' => $teacherRoleAuditRead['ok'] ? 'ok' : 'read_failed',
+    ),
+);
 $financialEvidenceRead = $readGroupedRows("SELECT evidence_kind,processing_state,COALESCE(reason_code,'') reason_code,COUNT(*) total FROM {$p}commercial_payment_evidence WHERE evidence_kind IN ('refund','chargeback') GROUP BY evidence_kind,processing_state,COALESCE(reason_code,'') ORDER BY evidence_kind,processing_state,reason_code");
 $financialEvidenceBuckets = array();
 if ($financialEvidenceRead['ok']) {
@@ -1244,6 +1328,17 @@ $attendanceActorOperational = array(
     'pending_settlements_read' => $attendancePendingSettlements === null ? 'read_failed' : 'ok',
 );
 
+$wpdb->last_error = '';
+$introObligationMappingCountRaw = $wpdb->get_var("SELECT COUNT(*) FROM {$p}payment_provider_objects WHERE canonical_kind='intro_obligation'");
+$introObligationMappingReadOk = $wpdb->last_error === '' && $introObligationMappingCountRaw !== null && preg_match('/^[0-9]+$/D', (string) $introObligationMappingCountRaw) === 1;
+$rollbackCompatibility = array(
+    'read_only' => true,
+    'intro_obligation_mapping_count' => $introObligationMappingReadOk ? (int) $introObligationMappingCountRaw : null,
+    'pre_1390_code_compatible' => $introObligationMappingReadOk ? ((int) $introObligationMappingCountRaw === 0) : null,
+    'automatic_rollback_guard' => 'refuses_previous_release_without_intro_obligation_support_when_rows_exist',
+    'read_status' => $introObligationMappingReadOk ? 'ok' : 'read_failed',
+);
+
 $out = array(
     'schema' => $schemaOptionValue,
     'schema_status' => $schemaOptionStatus,
@@ -1270,6 +1365,8 @@ $out = array(
         'wp_cron_execution_suppressed' => true,
     ),
     'migration_readiness' => $migrationReadiness,
+    'teacher_role_integrity' => $teacherRoleIntegrity,
+    'rollback_compatibility' => $rollbackCompatibility,
     'financial_operational' => $financialOperational,
     'admin_lesson_screen' => $adminLessonScreen,
     'replacement_actor' => $actorInfo($replacementActorId),

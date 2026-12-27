@@ -793,6 +793,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   `wp-admin/admin-post.php` becomes reachable so the portal's own forms can run.
   `support_view.started`, `support_view.screen`, `support_view.blocked`, `support_view.ended` and
   `support_view.expired` are audited, and the Student's or Teacher's own sessions are unaffected.
+  Teacher-role integrity is covered by `php platform/tests/teacher-role-integrity-contract.php` in
+  the `PHP source contracts` job: WordPress password recovery and account hooks never mutate roles,
+  every `dzn_teacher` removal writer is allowlisted and audited (without replacing unrelated roles),
+  the read-only release diagnostic reports the aggregate `teacher_role_integrity` section, and the
+  Support View diagnostics surface aggregate Teacher-role drift with failure honesty, explicit
+  audit-coverage limits and no names or contact data.
   The Overview is exactly two sections — the Needs Attention
   inbox and the Coverage Clock — and that shape is covered by
   `php platform/tests/admin-overview-completion-contract.php` (which also executes the
@@ -956,7 +962,11 @@ is optional strict parity. Docker is required only for the runtime suites.
   `IntegrationControlPlaneReadService`),
   `platform/tests/notification-dispatch-worker-contract.php` (which also executes
   `platform/tests/notification-dispatch-worker-recovery-unit.php`) and the regenerated
-  `platform/docs/NOTIFICATION-TEMPLATE-INVENTORY.{json,md}`. The recording/consent pure units
+  `platform/docs/NOTIFICATION-TEMPLATE-INVENTORY.{json,md}`. The provider-integration isolated
+  runtime test `php platform/tests/phase-2a2v-isolated-runtime.php` (272 assertions covering the
+  rule, digest boundary, credential sealing, the translation-only Google adapter's actual
+  `extendedProperties.private` request shape and deterministic adapters) also runs in the
+  `PHP source contracts` job. The recording/consent pure units
   `php platform/tests/consent-lifecycle-worker-unit.php`,
   `php platform/tests/recording-control-plane-unit.php` and
   `php platform/tests/recording-playback-guard-unit.php` also run directly in the `PHP source

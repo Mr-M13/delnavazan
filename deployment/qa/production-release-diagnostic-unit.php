@@ -359,6 +359,7 @@ namespace {
                     || str_contains($sql, 'finance_exceptions')
                     || str_contains($sql, 'commercial_commands')
                     || str_contains($sql, 'canonical_attendance_cases')
+                    || str_contains($sql, 'payment_provider_objects')
                     || (str_contains($sql, 'teacher_principal_links') && str_contains($sql, 't.wordpress_user_id'))
                     || str_contains($sql, 'option_name'))) {
                 $this->last_error = 'Simulated database error: raw SQL detail must never be printed';
@@ -406,6 +407,9 @@ namespace {
             if (str_contains($sql, 'commercial_exceptions') && str_contains($sql, "reason_code='financial_reconciliation_pending'")) return 6;
             if (str_contains($sql, 'canonical_attendance_cases') && str_contains($sql, "state='settlement_pending'")) return 7;
             if (str_contains($sql, 'teacher_principal_links') && str_contains($sql, 't.wordpress_user_id')) return 1;
+            if (str_contains($sql, 'payment_provider_objects') && str_contains($sql, "canonical_kind='intro_obligation'")) {
+                return ($GLOBALS['dzn_diag_mode'] ?? 'default') === 'edges' ? 4 : 0;
+            }
             return str_contains($sql, 'COUNT(*)') ? 0 : null;
         }
         public function get_row(string $sql, mixed $mode = null): ?array {
@@ -453,7 +457,7 @@ namespace {
                 $this->last_error = 'Simulated database error: raw SQL detail must never be printed';
                 return array();
             }
-            if (str_contains($sql, 'teacher_principal_links l') && str_contains($sql, 'teacher_availability_rules')) return array(101, 102);
+            if (str_contains($sql, 'teacher_principal_links l')) return array(101, 102);
             return array();
         }
         public function get_results(string $sql, mixed $mode = null): array {
@@ -462,7 +466,8 @@ namespace {
                     || str_contains($sql, 'commercial_exceptions')
                     || str_contains($sql, 'finance_exceptions')
                     || str_contains($sql, 'commercial_commands')
-                    || str_contains($sql, 'canonical_attendance_cases'))) {
+                    || str_contains($sql, 'canonical_attendance_cases')
+                    || str_contains($sql, 'platform_audit_events'))) {
                 $this->last_error = 'Simulated database error: raw SQL detail must never be printed';
                 return array();
             }
@@ -1008,6 +1013,13 @@ namespace {
     }
     $assert(($migration['completed_marker_count'] ?? 0) === 1, 'Migration readiness marker summary is wrong.');
     $assert(($migration['completed_093_teacher_principal_role_backfill'] ?? true) === false, 'Migration readiness must expose the 093 marker state.');
+    $roleIntegrity = $out['teacher_role_integrity'] ?? null;
+    $assert(is_array($roleIntegrity) && ($roleIntegrity['read_only'] ?? false) === true, 'Teacher role integrity diagnostic section must be present and read-only.');
+    $assert(($roleIntegrity['role_change_origin_audit_scope'] ?? '') === 'platform_lifecycle_events_only_no_native_wordpress_role_edit_audit' && ($roleIntegrity['native_wordpress_role_edit_audit'] ?? '') === 'unavailable', 'Teacher role integrity must state its audit coverage limits honestly.');
+
+    $rollback = $out['rollback_compatibility'] ?? null;
+    $assert(is_array($rollback) && ($rollback['read_only'] ?? false) === true, 'Rollback compatibility section must be present and read-only.');
+    $assert(($rollback['automatic_rollback_guard'] ?? '') === 'refuses_previous_release_without_intro_obligation_support_when_rows_exist', 'Rollback compatibility must state the intro mapping guard.');
 
     $financial = $out['financial_operational'] ?? null;
     $assert(is_array($financial) && ($financial['read_only'] ?? false) === true, 'Financial operational section must be present and read-only.');
@@ -1019,6 +1031,11 @@ namespace {
         $assert(($migration['teacher_principal_role_backfill_expected_count'] ?? null) === 2 && ($migration['teacher_principal_role_backfill_missing_role_count'] ?? null) === 1, 'Teacher principal role backfill drift counts are wrong.');
         $assert(($migration['migration_lock_present'] ?? true) === false, 'Absent migration lock option must be false.');
         $assert(($migration['read_status'] ?? array()) === array('role_backfill' => 'ok', 'projection' => 'ok', 'migration_lock_option' => 'ok'), 'Migration read status must be ok.');
+        $assert(($roleIntegrity['active_teacher_principal_count'] ?? null) === 2 && ($roleIntegrity['teacher_role_present_count'] ?? null) === 1 && ($roleIntegrity['teacher_role_missing_count'] ?? null) === 1, 'Teacher role integrity counts are wrong.');
+        $assert(($roleIntegrity['role_state_counts'] ?? array()) === array('teacher_role_only' => 1, 'teacher_plus_subscriber' => 0, 'teacher_plus_other_roles' => 0, 'missing_teacher_role_subscriber' => 1, 'missing_teacher_role_other' => 0), 'Teacher role state buckets are wrong.');
+        $assert(($roleIntegrity['role_audit_event_counts'] ?? null) === array(), 'Teacher role audit event aggregate must be an empty successful list when none are recorded.');
+        $assert(($roleIntegrity['read_status'] ?? array()) === array('role_directory' => 'ok', 'user_role_lookup' => 'ok', 'role_audit_events' => 'ok'), 'Teacher role integrity read status must be ok.');
+        $assert(($rollback['intro_obligation_mapping_count'] ?? null) === 0 && ($rollback['pre_1390_code_compatible'] ?? null) === true && ($rollback['read_status'] ?? '') === 'ok', 'Rollback compatibility must report zero intro mappings as compatible.');
         $assert(($financial['unmatched_evidence_count'] ?? 0) === 2 && ($financial['deferred_evidence_count'] ?? 0) === 1 && ($financial['rejected_evidence_count'] ?? 0) === 3 && ($financial['reversed_evidence_count'] ?? 0) === 5, 'Financial evidence state counts are wrong.');
         $assert(($financial['reconciliation_pending_exception_count'] ?? 0) === 6 && ($financial['legacy_unmarked_accepted_chargeback_count'] ?? 0) === 1, 'Financial exception/reconciliation counts are wrong.');
         $evidenceFirst = $financial['refund_chargeback_evidence'][0] ?? array();
@@ -1039,6 +1056,7 @@ namespace {
         $assert(($actors['actor_probe_status'] ?? '') === 'observed_structural_check' && ($actors['pending_settlements_read'] ?? '') === 'ok', 'Attendance actor probe/read status is wrong.');
     } elseif ($mode === 'edges') {
         $assert(($migration['migration_lock_present'] ?? false) === true, 'Empty migration-lock row must still report present.');
+        $assert(($rollback['intro_obligation_mapping_count'] ?? null) === 4 && ($rollback['pre_1390_code_compatible'] ?? null) === false && ($rollback['read_status'] ?? '') === 'ok', 'Present intro_obligation mappings must mark pre-1390 rollback incompatible.');
         $assert(($migration['read_status']['migration_lock_option'] ?? '') === 'ok', 'Migration lock read status must be ok.');
         $evMap = array();
         foreach (($financial['refund_chargeback_evidence'] ?? array()) as $row) {
@@ -1082,14 +1100,19 @@ namespace {
         $assert(strpos($json, '58-malformed') === false && strpos($json, '<script>') === false, 'Malformed stored schema text must never be emitted.');
         $assert(($migration['teacher_principal_role_backfill_expected_count'] ?? null) === 2 && array_key_exists('teacher_principal_role_backfill_missing_role_count', $migration) && $migration['teacher_principal_role_backfill_missing_role_count'] === null, 'Failed role lookup must make missing-role count unavailable.');
         $assert(($migration['read_status']['role_backfill'] ?? '') === 'user_lookup_failed' && ($migration['read_status']['projection'] ?? '') === 'ok', 'Failed role lookup status must be explicit and distinct from zero drift.');
+        $assert(($roleIntegrity['active_teacher_principal_count'] ?? null) === 2 && array_key_exists('teacher_role_present_count', $roleIntegrity) && $roleIntegrity['teacher_role_present_count'] === null && array_key_exists('teacher_role_missing_count', $roleIntegrity) && $roleIntegrity['teacher_role_missing_count'] === null && array_key_exists('role_state_counts', $roleIntegrity) && $roleIntegrity['role_state_counts'] === null, 'Failed teacher role lookup must not report partial/zero role counts.');
+        $assert(($roleIntegrity['read_status'] ?? array()) === array('role_directory' => 'ok', 'user_role_lookup' => 'user_lookup_failed', 'role_audit_events' => 'ok'), 'Failed teacher role lookup must fail closed in its read status.');
         $cmdMap = array();
         foreach (($financial['reconciliation_command_states'] ?? array()) as $row) $cmdMap[($row['operation'] ?? '') . '|' . ($row['result_state'] ?? '')] = $row['total'] ?? 0;
         $assert(($cmdMap['reconcile_financial_evidence|deferred'] ?? 0) === 3 && !isset($cmdMap['reconcile_financial_evidence|other']), 'Canonical deferred command state must be preserved.');
         $assert(($financial['read_status']['reconciliation_commands'] ?? '') === 'ok', 'Deferred command read must be ok.');
     } elseif ($mode === 'failed_reads') {
         $assert(array_key_exists('migration_lock_present', $migration) && $migration['migration_lock_present'] === null, 'Failed option probe must report null migration lock presence.');
+        $assert(array_key_exists('intro_obligation_mapping_count', $rollback) && $rollback['intro_obligation_mapping_count'] === null && array_key_exists('pre_1390_code_compatible', $rollback) && $rollback['pre_1390_code_compatible'] === null && ($rollback['read_status'] ?? '') === 'read_failed', 'Failed intro mapping read must be null/read_failed (fail closed).');
         $assert(array_key_exists('teacher_principal_projection_mismatch_count', $migration) && $migration['teacher_principal_projection_mismatch_count'] === null && array_key_exists('teacher_principal_role_backfill_expected_count', $migration) && $migration['teacher_principal_role_backfill_expected_count'] === null && array_key_exists('teacher_principal_role_backfill_missing_role_count', $migration) && $migration['teacher_principal_role_backfill_missing_role_count'] === null, 'Failed migration reads must be null, not zero.');
         $assert(($migration['read_status'] ?? array()) === array('role_backfill' => 'read_failed', 'projection' => 'read_failed', 'migration_lock_option' => 'read_failed'), 'Failed migration read status must be explicit.');
+        $assert(array_key_exists('active_teacher_principal_count', $roleIntegrity) && $roleIntegrity['active_teacher_principal_count'] === null && array_key_exists('teacher_role_present_count', $roleIntegrity) && $roleIntegrity['teacher_role_present_count'] === null && array_key_exists('teacher_role_missing_count', $roleIntegrity) && $roleIntegrity['teacher_role_missing_count'] === null && array_key_exists('role_state_counts', $roleIntegrity) && $roleIntegrity['role_state_counts'] === null && array_key_exists('role_audit_event_counts', $roleIntegrity) && $roleIntegrity['role_audit_event_counts'] === null, 'Failed teacher role reads must be null, not zero.');
+        $assert(($roleIntegrity['read_status'] ?? array()) === array('role_directory' => 'read_failed', 'user_role_lookup' => 'read_failed', 'role_audit_events' => 'read_failed'), 'Failed teacher role read status must be explicit.');
         foreach (array('unmatched_evidence_count', 'deferred_evidence_count', 'rejected_evidence_count', 'reversed_evidence_count', 'reconciliation_pending_exception_count', 'legacy_unmarked_accepted_chargeback_count') as $field) {
             $assert(array_key_exists($field, $financial) && $financial[$field] === null, 'Failed finance count must be null: ' . $field);
         }

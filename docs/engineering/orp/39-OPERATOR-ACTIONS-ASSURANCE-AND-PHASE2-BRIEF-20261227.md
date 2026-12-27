@@ -3,16 +3,18 @@
 **Date:** 2026-12-27
 **Status:** Working assurance record and single consolidated operator action package under the
 2026-12-27 Administrator rebalancing directive. Freeze remains **ACTIVE**; all **56 findings remain
-OPEN/unwaived** (25 confirmed / 31 potential; 17 P1 / 33 P2 / 6 P3), plus **3 non-finding advisories**
+OPEN/unwaived** (26 confirmed / 30 potential; 17 P1 / 33 P2 / 6 P3), plus **3 non-finding advisories**
 registered in `08-AUDIT-FINDINGS.md` §3.1. No finding is closed, downgraded or waived. No production
 database edits, interactive production shell, secret access, restoration, purchase or expenditure was
-performed by this work. Production serves **`main-52bedf21005e`** (SHA
+performed by this work. At the first-pass baseline below, production served **`main-52bedf21005e`** (SHA
 `52bedf21005e20b2bda87849845437a57d63305c`, schema 66, maintenance inactive) from canonical deploy
 run `52029809986`; read-only production diagnostic run `52030146768` succeeded on that exact build
 and verified the new `teacher_role_integrity` and `rollback_compatibility` sections. A transient
 runner-specific Cloudflare 403 during the first smoke attempt (run `52028821608`) triggered the
 automatic rollback (which succeeded, restoring `main-18c6e0be30a0` with maintenance deactivated);
 the clean canonical retry passed (§1.1).
+
+**2026-12-27 second directive update (record [`40`](40-DIRECTIVE-EXECUTION-ASSURANCE-AND-PHASE2-WORK-DENOMINATOR-20261227.md)):** the Administrator's Recovery Assurance and Administrator Decisions directive authorised/recorded restore-point compatibility remediation (PR #1399 direct fallback + real-MariaDB runtime proof; PR #1400 drill-only isolated config override), Option B isolated-VM restore rehearsal (≤US$25; confirmation package and no committed resources/recovery-readiness claim in record `40` §3.2), ORP-FIN-006/ORP-REM-039 remediation (PR #1401; reproduced before fix, runtime Z1/Z2/Z3 and lock-order contract green), Q-3/Q-4/Q-5/Q-6 Option A mapping with residual legal/SLA specifics escalated (record `40` §2), bounded SSH handling + single read-only diagnostic retry (PR #1402), and temporary DeepSeek independent-session reviews on exact heads (#1399/#1400/#1401 had cycle corrections then APPROVED; #1402 APPROVED cycle 1; never GPT-6.2 approval). Production now serves **`main-c5b99bd6bfa0`** (`c5b99bd6bfa0273a8c9f18b9e5d8146ee1a8f32c`), schema `66`, maintenance inactive from canonical deploy run `52054815703`; read-only diagnostic run `52055260794` (`production-release-diagnostic-c5b99bd6bfa0273a8c9f18b9e5d8146ee1a8f32c`) supplies current aggregate evidence in record `40` §1.1. All 56 findings remain OPEN/unwaived plus 3 advisories; freeze ACTIVE; isolated restore not executed; consolidated GPT-6.2 review queued.
 
 **Companion registers:** [`37-PHASE2-AUDIT-COVERAGE-REGISTER-20261226.md`](37-PHASE2-AUDIT-COVERAGE-REGISTER-20261226.md),
 [`08-AUDIT-FINDINGS.md`](08-AUDIT-FINDINGS.md), [`10-REMEDIATION-REGISTER.md`](10-REMEDIATION-REGISTER.md),
@@ -30,7 +32,7 @@ the clean canonical retry passed (§1.1).
 | Finance operational | No refund/chargeback evidence or commercial exceptions; no reconciliation-pending/legacy chargebacks; reconciliation cursor present/valid; **7 open `finance_exceptions` (`snapshot_missing_for_lesson`)** | Run `52030146768`; operator action O-2 |
 | Attendance actors | Provider-evidence actor configured **true**; settlement actor configured **false**; `settlement_pending` 0; structural actor probe/read ok | Run `52030146768`; operator action O-1 |
 | Historical operational exceptions | 3 failed post-intro activation jobs (`meet_calendar_conference_mismatch`; newest 2026-12-11); 1 failed reschedule calendar job id 28 / proposal 32 / lesson 114 (recoverable true, attempt 6, newest 2026-12-12); 13 failed reschedule notifications (historical); attendance cases `ready_for_review` 1, `adjudicated` 2, `settled` 4; reschedule proposals accepted 17 / cancelled 1 / pending 1 | Run `52030146768` (differs from old note of 2 pending proposals: current diagnostic reports **1**); operator action O-3 |
-| Notification/classroom containment | Rule-engine cutover off/absent (0 enabled events, 0 rules; 11 processed events; zero queue/outbox/attempt/delivery/suppression backlog; worker heartbeats healthy); recording containment active (`policy=consent_first`, `provider_control_verified=false`, upcoming 64 total / 0 configured / 64 disabled; active classrooms configured 25 / disabled 68 / other 16 / reconciliation_failed 0) | Run `52030146768`; verification remains open (§7) |
+| Notification/classroom containment | Current run `52055260794` (`main-c5b99bd6bfa0`): rule-engine cutover off/absent (0 enabled events, 0 rules; 12 processed events; zero queue/outbox/attempt/delivery/suppression backlog; worker heartbeats healthy); recording containment active (`policy=consent_first`, `provider_control_verified=false`, upcoming 65 total / 0 configured / 65 disabled; active classrooms configured 25 / disabled 69 / other 16 / reconciliation_failed 0). Prior run `52030146768` had 11 processed events / upcoming 64 / disabled 68 | Run `52055260794`; verification remains open (§7) |
 | Cron/runtime probe | `cron_read_status=ok`, 49 valid events, 0 malformed, 42 other hooks, 1 custom recurrence; runtime probe crontab list succeeded, 3 non-comment lines, 0 WP-CLI/0 wp-cron lines; web handler process name `lsphp` only | Run `52030146768`; host web PHP/FPM version and execution path remain unverified (operator inventory O-5) |
 | Current open findings/advisories | 56 findings OPEN/unwaived; 3 advisories OPEN in `08` §3.1 (non-finding) | Registers `08`/`10`/`37` |
 
@@ -43,6 +45,10 @@ exact-head CI required; not GPT-6.2 approval):
 | #1393 | `fix/orp-provider-runtime-fixture-20261227` / `77cb447dc6fb91ab41b64ff2aeb01b2eb4a1055a` (merge revision `ac62f4dbf458d3df3e7fd1c3cfa60c4312f402e0`) | Fix stale provider-isolated fixture to actual `extendedProperties.private` shape; run `phase-2a2v-isolated-runtime.php` (272 assertions) in `PHP source contracts`; AGENTS §2 | **Merged `8d89d734b2e005871d58921e4895a1bd7329801a`**; CI 27/27; temporary DeepSeek review **APPROVED** both `77cb447d` and clean merge `ac62f4db` (child `ses_d4b62e3f8ffexTb2cjntFk9p7K`; never GPT-6.2 approval) |
 | #1394 | `fix/orp-intro-mapping-rollback-guard-20261227` / `24d528321a05d67f071148efc3b352ebbaa90065` | Fail-closed `intro_obligation` rollback guard in both automatic rollback paths (maintenance activated/preserved before guard; staged new-release forward completion/preservation on deploy-on_exit refusal); read-only `rollback_compatibility` diagnostic; contract/behavior tests + runbook forward-fix procedure | **Merged `7fe8a7e5d35eaaedba7784ae5fc2838b605b6a13`**; CI 27/27; temporary DeepSeek review cycles 1–3 CHANGES_REQUIRED corrected (`f025fd2d`, `9c6ed331`), **APPROVED** `63176714` and clean merge `24d52832` (child `ses_d4b62e3f7ffeWUU5LoFxyEVA0w`; never GPT-6.2 approval) |
 | #1395 | `fix/orp-backup-direct-dump-verification-20261227` / `2294039d963601f65fda925f7ac00b9b64eae511` (content commit `aaa3526e`) | Executable offline verification of `wp db export` failure → `mariadb-dump` fallback byte exactness, credential safety, manifest/sidecar and restore consumption; deploy preflight fallback helper test | **Merged `52bedf21005e20b2bda87849845437a57d63305c`**; CI 27/27; temporary DeepSeek review cycle 1 CHANGES_REQUIRED (evidence/body only), cycle 2 **APPROVED** `6cd58079`, refreshed **APPROVED** clean merge `2294039d` (child `ses_d4b57b517ffelWjciziRRQ0Z45`; never GPT-6.2 approval) |
+| #1399 | `fix/orp-restore-point-fallback-20261227` / `fb24ba972f7bea48ec8f15a5a7001be9e60c197e` | Direct `mariadb-dump`/`mariadb` export/import fallback in `restore-point.sh` with `MYSQL_PWD`-only credentials; offline byte-exact/fail-closed contract + real-MariaDB 11.4 runtime proof (port 18108) in `Post-intro runtime lifecycle` | **Merged `3bbd2b8e3e6703d92993d8bb057b12a80d848b98`**; CI 27/27 SUCCESS including `Run disposable restore-point fallback runtime` (`PASS`); temporary DeepSeek review cycles 1 CHANGES_REQUIRED (runtime path/log/leak assertions) → cycle 2 **APPROVED** exact (never GPT-6.2 approval) |
+| #1400 | `fix/orp-restore-isolated-config-20261227` / `e22f593f11992d95a0e57ab86af1ea7d01dd2a54` | Drill-only `--config-override` for `restore-point.sh` (absolute regular non-symlink PHP; requires `--allow-alt-root`; refused on canonical production root or source inside canonical tree; staged mode 0600 after removing archived config); refusal/acceptance contract tests; runbook/AGENTS | **Merged `b813c15e86709e31a80ecd4c6f383ac310d84440`**; CI 27/27 SUCCESS; temporary DeepSeek review cycle 1 CHANGES_REQUIRED (P3 guard/archive symlink tests) → cycle 2 BLOCKED only stale evidence binding → refreshed evidence **APPROVED** exact `e22f593f` (never GPT-6.2 approval) |
+| #1401 | `fix/orp-fin-006-partial-activation-20261227` / `844308756b19b9daedb9c87e580cd36bda83c47e` | ORP-FIN-006/ORP-REM-039 remediation: reproduce before fix (`73d10741`, CI failure `52048504594`), canonical `closeWithinTransaction`/`releaseClaimWithinTransaction`, `PostIntroPartialActivationReconciler` (identity-root-first lock order), cancellation reconciliation/Finance visibility exception, runtime Z1/Z2/Z3 interruption/lock-release/ambiguity scenarios, contract in `PHP source contracts` | **Merged `c87195f7c7da359865ceb128df7cfb902e732953`**; exact-head CI green incl. `Post-intro runtime lifecycle` PASS; temporary DeepSeek review cycle 1 CHANGES_REQUIRED (P2 lock order) → cycle 2 **APPROVED** exact `84430875` (never GPT-6.2 approval); finding remains OPEN/unwaived pending formal verification |
+| #1402 | `fix/orp-ssh-resilience-20261227` / `5c4d21d2232a6b26cabce99151017cbc80f94abe` | All 23 production SSH workflows add `ConnectTimeout 20`/`ServerAliveInterval 15`/`ServerAliveCountMax 3`; read-only release diagnostic retries at most once only on pre-connect transport failures with buffered stdout (no partial payload) and no retry for auth/host/remote failures; contract static+behavioral tests; AGENTS §2 | **Merged `c5b99bd6bfa0273a8c9f18b9e5d8146ee1a8f32c`**; exact-head CI green; temporary DeepSeek review **APPROVED** exact (advisories non-blocking; never GPT-6.2 approval) |
 
 ### 1.1 Production deployment verification and transient runner-403 incident (2026-12-27)
 
@@ -104,11 +110,13 @@ All actions below are ordered by operational value. **Distinguish who executes:*
 | **O-3** | Confirm/dispose historical vs active operational exceptions | Administrator/operator (read-only diagnostic + Finance/Enrolment/Attendance workspaces) | Current diagnostic `52030146768`; existing workspaces | Using only read-only diagnostic/workspaces: (a) 3 failed post-intro activation jobs `meet_calendar_conference_mismatch` — historical reconciliation accepted in record `24`; confirm no new failures (newest 2026-12-11) and do not retry blindly; (b) 1 failed reschedule calendar job id 28 / proposal 32 / lesson 114 — diagnostic shows `recoverable=true`, `to_applicable=true`; use existing controlled reschedule reprojection/retry only if still active/eligible after fresh read, preserve audit; (c) 13 failed reschedule notifications — inspect notification/delivery evidence; distinguish historical terminal failures from retryable/pending; do not mass-resend without recipient/consent/eligibility; (d) 1 `ready_for_review` attendance case — review in Attendance workspace for eligibility/outcome; do not auto-settle; preserve provider/pending evidence; (e) 1 pending reschedule proposal — leave under normal workflow unless expired/cancelled. | Historical items confirmed as history with no new failures; only genuinely eligible active item retried through existing authority; no blind retries/mass resends/auto-settlement | Sanitized counts/IDs in approved operator channel; fresh read-only diagnostic shows no new failures and pending proposal/attendance states unchanged or legitimately resolved; audit rows exist for any retry | All actions are existing canonical idempotent/audited operations; no DB edits; if a retry fails, stop and report; reverting a legitimate retry follows normal cancellation/proposal workflow, never direct SQL |
 | **O-4** | Terminate/restart any active Support View session | Administrator/operator (browser; owns admin account) | PR #1378 durable Support View binding is deployed in current production; before any future production deploy close active views | If an administrator has Support View open: use the **Exit** action in the Support View banner on the same browser/account (owner must be the claiming administrator). The fixed `end()` path clears the switch cookie, target transient/marker and durable target binding, destroys the switched target session and restores the operator session (or clears authentication if restoration cannot be verified). If the banner/context is gone or expired: sign out of WordPress and sign in again as the administrator; confirm the `dzn_support_view_session` browser cookie is absent. Do not forge cookies, edit options/DB or reuse a target session as a normal login. Keep Support View closed during deployments and incident review unless specifically required and owner-controlled. | No lingering switched target session or switch cookie; operator session restored or explicit re-login; support view audit trail records `support_view.ended`/`support_view.expired` | Owner can access wp-admin normally; no `dzn_support_view_session` cookie; no target session active; optionally verify sanitized audit event presence via existing audit/diagnostic surface (no DB edits) | Exit is the intended rollback/termination path and already destroys target auth; clearing cookies/re-login is standard fallback; no data or role change involved |
 | **O-5** | Single sanitized host/Pi/service/web PHP/MariaDB/backup inventory | Administrator/operator (read-only host/Pi access) | Operator access; no production shell opened by session; never dump secrets/database exports | Collect **one sanitized report** with only status/count fields below (no values/config/keys): **5a Services/Pi:** `systemctl show -p LoadState,UnitFileState,ActiveState,SubState,Restart delnavazan-playback-gateway delnavazan-recorder-router delnavazan-recorder delnavazan-playback` (or actual unit names); confirm loopback bind `127.0.0.1:8091` boolean; read-only loopback `/health` and `/status` key presence; Pi archive forced-command/helper path/owner/mode, managed `authorized_keys` option shape/root/marker presence (never key material), mount presence/identity, log mode/rotation, disk free. **5b Web/PHP/MariaDB/cron:** web PHP/FPM version + execution path/name, PHP extensions/limits key booleans, `proc_open` available boolean (`wp --path=... --skip-plugins --skip-themes eval 'echo function_exists("proc_open") ? "proc_open=enabled" : "proc_open=disabled";'`) to confirm WP-CLI `db export` fallback cause hypothesis, DB client binary availability booleans (`command -v mariadb-dump mysqldump mysql mariadb`, names/paths only, no credentials) because `restore-point.sh` currently relies on WP-CLI `db export`/`wp db import -` with no direct fallback, MariaDB version/health/engine, active plugin/mu-plugin names-only list count/source, disk/log retention, DNS/SSL renewal automation booleans, worker launch/cron source summary counts (`crontab -l` count only; no raw secret lines). **5c Backup:** newest rollback point name/age, manifest build/schema pairing, checksum/sidecar presence booleans, local point retention count, offsite `DZN_BACKUP_REMOTE` configured/verified boolean, last restore rehearsal date (currently none). | One sanitized report proving host/Pi/service/PHP/MariaDB/cron/backup current state; resolves evidence gaps for ORP-INFRA-002/003, ORP-INFRA-001, ORP-INFRA-005, WP-M1 and `proc_open` diagnosis | Report contains only allowlisted counts/booleans/versions, no PII/secrets/raw config/dumps; operators record report date and exact host/service names; session stores summary in ORP register only | Read-only inventory: no host mutation, no rollback needed; never copy database exports/secrets/keys into report/tickets/chat |
-| **O-6** | Isolated production-representative restore rehearsal | Administrator authorisation then operator | Approval of provider/budget/access in §3.3; verified encrypted backup point transfer; isolated target only; **open restore-point blocker:** `restore-point.sh` still requires WP-CLI `db export` for its pre-restore safety copy and `wp db import -` for restore (no direct fallback); either deploy a separately reviewed restore-point fallback/override capability or prove production-parity WP-CLI path in a safe isolated target where restored production `wp-config.php`/DB/provider settings cannot reach production DB or provider endpoints. The backup contains production `wp-config.php`/salts and possibly encrypted provider settings; treat isolated target as live-secret material, restrict access, block egress to production DB/provider IPs, neutralise test settings where supported, destroy after. | Follow §3.3: provision isolated stack with the credential/network isolation controls, transfer/verify one point, run `restore-point.sh --dry-run --allow-alt-root --confirm RESTORE` then restore inside isolated target only, verify DB/app/schema/migrations/config/representative synthetic workflows/RTO/RPO, record sanitized evidence, destroy target/credentials/data. Never run against production. | Actual isolated restoration proves recovery readiness only if production-parity restore path and isolation are proven; RTO/RPO measured; no production impact; sanitized report recorded | Restore output `VERIFY=ok`/`RESTORE=ok`, schema/build match, table/CREATE TABLE checks, synthetic workflow and provider-isolation checks, timings, teardown confirmation; verify client binaries/`proc_open` parity first | Isolated target is disposable; destruction is cleanup, not rollback of production. **No recovery-readiness claim until this succeeds; restore-point WP-CLI export dependency is an open blocker (§3.1/§3.3).** |
+| **O-6** | Isolated production-representative restore rehearsal | Administrator authorisation then operator | Approval of provider/budget/access in §3.3; verified encrypted backup point transfer; isolated target only; **first-pass note:** the original restore-point WP-CLI dependency blocker is resolved at code/host-install level by PRs #1399/#1400 and host-tooling install run `52055322995` (direct dump/import fallback + drill-only config override installed; see §3.1 and record `40` §3.1); isolated rehearsal still required. The backup contains production `wp-config.php`/salts and possibly encrypted provider settings; treat isolated target as live-secret material, restrict access, block egress to production DB/provider IPs, neutralise test settings where supported, destroy after. | Follow §3.3: provision isolated stack with the credential/network isolation controls, transfer/verify one point, run `restore-point.sh --dry-run --allow-alt-root --confirm RESTORE` then restore inside isolated target only, verify DB/app/schema/migrations/config/representative synthetic workflows/RTO/RPO, record sanitized evidence, destroy target/credentials/data. Never run against production. | Actual isolated restoration proves recovery readiness only if production-parity restore path and isolation are proven; RTO/RPO measured; no production impact; sanitized report recorded | Restore output `VERIFY=ok`/`RESTORE=ok`, schema/build match, table/CREATE TABLE checks, synthetic workflow and provider-isolation checks, timings, teardown confirmation; verify client binaries/`proc_open` parity first | Isolated target is disposable; destruction is cleanup, not rollback of production. **No recovery-readiness claim until this succeeds; restore direct fallback/config override are merged/deployed/installed (§3.1), O-5 client/`proc_open` confirmation and Option B rehearsal remain required.** |
 | **O-7** | ORP-DATA-001 formal verification evidence | OpenCode workflow + Administrator/operator read-only diagnostic | Code PRs merged/deployed; fresh read-only diagnostic; independent verification | Session dispatches only authorised read-only diagnostic after deploy and records migration/lock/marker/cron counts; run existing disposable runtime suites in CI; complete independent verification of exact deployed revision (temporary review until GPT-6.2 access returns); do not run migrations or direct queries/options edits in production | Formal verification evidence for migration readiness/lock/fencing; finding remains OPEN until verified | Diagnostic JSON, CI runtime jobs, independent verdict exact SHA; no raw cron option text | No mutation; rollback none; stop if malformed cron or lock drift appears (report, do not edit production cron/options) |
 | **O-8** | Controlled provider verification for notifications/classroom recording | Administrator authorisation then operator | Rule-engine cutover remains off; recording containment active; explicit allowlist of academy-owned test recipients only (never students/teachers); no live learner recording until legal/Q-3 (see §8) | **Notifications test panel (after authorisation):** open **Notifications → test delivery** (`dzn_notification_test_save`/`dzn_notification_test`/`dzn_notification_test_retry`); save only approved academy-owned test email/phone destinations (validation rejects invalid values before any attempt/history row); send one test per channel (Email, SMS, WhatsApp) to the saved destination directly via channel adapters; confirm only the intended test destination received hand-off; record provider hand-off state/reason and `provider_reference_present` from test history; provider delivery-state confirmation must be obtained separately from provider dashboard/webhooks (test panel bypasses canonical queue/outbox/retry and creates no canonical outbox/delivery rows). **Do not** use test-panel retry as bounded canonical retry: it uses a fresh idempotency key and warns an uncertain attempt may create a second message; use only with explicit approval. **Controlled failure/retry proof** requires a separately approved canonical-pipeline/provider-double test path or approved provider sandbox rejection for an academy-owned test destination — never temporarily disable a production provider channel or use an invalid destination.  **Classroom capture:** after Q-3/legal approval and with a synthetic/approved test lesson or workspace (no real learner recording), verify current provider read-back/OFF convergence and post-PATCH read-back via existing controlled surfaces, keeping containment active until evidence passes. | Test-panel hand-off evidence for approved test destinations; separate provider delivery-state evidence; separately approved controlled failure/retry recovery evidence; classroom provider-control verification evidence; cutover/containment policy updates only if acceptance criteria met | Sanitized notification test history (`status`/`reason`/`provider_reference_present`), provider receipt/status evidence, controlled failure/retry outcome, no unintended recipients, exact build SHA; classroom read-back booleans; audit event evidence | Cutover remains off/recording stays disabled as rollback containment; any provider-side test setting reverted through existing admin settings, never direct DB; if failure recovery cannot be demonstrated through an approved path, stop and retain containment |
 | **O-9** | Teacher role incident audit evidence (Masoud Fatolahi) | Administrator/operator (read-only) | Post-deploy read-only diagnostic with PR #1392 `teacher_role_integrity`; access to platform audit/onboarding/link history and sanitized host/WP audit logs | 1) After canonical deploy, dispatch authorised read-only release diagnostic and record aggregate `teacher_role_integrity` counts (active principals, role present/missing, buckets, 30-day role lifecycle audit event counts). 2) Inspect platform audit/onboarding/link history for the affected Teacher reference/time window (sanitized): `teacher_principal.claim_finalized/admin_linked/offboarded`, `teacher_onboarding.reset/access_unlinked`, `teacher.archived/restored`; check whether any occurred around password recovery. 3) Where available, provide sanitized host/PHP/WordPress audit-log evidence of role/user-meta changes in the window (never passwords/keys/contact values). 4) Confirm restored role and account access; do not assume password reset caused the downgrade without evidence. | Evidence shows whether a platform lifecycle action explains role removal or whether native/external role change occurred; incident cause documented without speculation; role-drift diagnostics operational | Diagnostic aggregate counts + sanitized audit timeline/outcome; no names/emails in report; finding/advisory updated honestly | Read-only investigation; no DB/role change needed beyond already verified manual restore; if audit logs absent, record as unproven rather than infer cause |
-| **O-10** | Policy/legal/owner decisions | Administrator | Brief §8 and existing `28`/`30`/`35` | Decide Q-3, Q-4, Q-5, Q-6 (plain-language options in §8); confirm owner/legal review/publication for privacy/cookie drafts (`ORP-GOV-006`) and Meta CAPI/Events Manager provenance evidence (`ORP-DATA-002`) | Decisions recorded; catalogues/policies/gates updated; remaining policy-decision count reduced | Decision record/record `39`/`PROGRAMME-STATUS`; legal copy only published after approval | Policy decisions are not destructive; recording/notification containment stays active until approved/enabled through normal audited workflows |
+| **O-10** | Policy/legal/owner decisions | Administrator | Brief §8 and existing `28`/`30`/`35`; **second-directive update:** Q-3/Q-4/Q-5/Q-6 directions mapped Option A (record `40` §2) — residual Q-3 retention/age/storage region/AI scope/legal publication and Q-5 thresholds/SLA/escalation owner/cadence/O-8 test recipients escalated | Confirm/escalate residual Q-3 legal/privacy specifics and Q-5 thresholds/cadence/escalation owner/O-8 test recipients; confirm owner/legal review/publication for privacy/cookie drafts (`ORP-GOV-006`) and Meta CAPI/Events Manager provenance evidence (`ORP-DATA-002`) | Decisions recorded; catalogues/containment updated; residual ambiguity explicitly resolved, not inferred | Decision record/record `39`/`40`/`PROGRAMME-STATUS`; legal copy only published after approval; no policy direction enables recording/cutover by itself | Policy decisions are not destructive; recording/notification containment stays active until approved/enabled through normal audited workflows |
+
+**Second-directive update to O-5:** the sanitized host/Pi/service/PHP/MariaDB/backup inventory must also include sanitized Cloudflare L7/WAF/Security-Events/rate-limit logs and hosting firewall/fail2ban/IDS logs covering the observed SSH port-22 timeout window and runner-specific HTTP 403 incident timestamps/runner egress ranges (identifiers/counts only; never rule contents, secrets or raw request bodies). See record `40` §6/§7.
 
 **Minimal operator effort:** O-1/O-2/O-3/O-5/O-9 are the high-value actions; O-4 is only required if
 a Support View is open; O-6/O-8 wait on separate approval; O-7 is primarily session/CI evidence
@@ -132,7 +140,7 @@ with a read-only operator diagnostic re-check.
   host/port/socket when present, then `--user=<user> <database>`. The backup pipeline enforces
   non-empty output, gzip integrity, SHA-256 sidecar + manifest binding, compressed size floor
   (`>=1024` bytes), and at least one `CREATE TABLE` statement.
-- **Restore-point dependency gap (open blocker):** `deployment/qa/restore-point.sh` still performs its pre-restore safety export with `wp --skip-plugins --skip-themes db export "$raw" --add-drop-table` and fails closed if that command fails (`take_pre_restore_export()`), and restores via `wp --skip-plugins --skip-themes db import -`. It has **no direct-dump/import fallback**, and production deploy runs `51969220424` and `52029809986` already logged WP-CLI `db export` unavailable on the host, so `restore-point.sh` can refuse before restoring (or fail at import if `wp db import` shares the client limitation). `mariadb-dump`/`mysqldump`/`mysql`/`mariadb` client availability and `proc_open` status are requested in O-5; a separately reviewed production-parity restore-point fallback/fix (with `backup-rollback-contract.sh` tests and host tooling install) is required before claiming recovery readiness. A PHP 8.3 CI-image rehearsal alone cannot prove the production PHP 8.1 WP-CLI path works.
+- **Restore-point compatibility blocker resolved at code level (2026-12-27 second directive):** PR #1399 adds direct `mariadb-dump`/`mysqldump` export and `mariadb`/`mysql` import fallbacks to `restore-point.sh` (password only in `MYSQL_PWD`, fail-closed with no partial files, manifest/SHA/gzip/tar/schema/maintenance/smoke ordering unchanged), verified by `backup-rollback-contract.sh` offline byte-exact/fail-closed tests and a real MariaDB 11.4 runtime suite (`platform/runtime/bin/run-restore-point-fallback-runtime.sh`, port 18108) with simulated `proc_open`-disabled WP-CLI; required CI observed `Restore-point database fallback runtime: PASS`. PR #1400 adds the drill-only `--config-override` (isolated fresh DB credentials/fresh salts staged as wp-config before tree swap; requires `--allow-alt-root`; refused on canonical production root/source) so the isolated rehearsal does not put production credentials in the restored tree. Both PRs are merged/deployed per record `40` §1.1 and the revised tooling has been installed on the host by authorised run `52055322995` (artifact ID `17954690106`; `dzn-backup-point.sh` 18,145 bytes / `dzn-restore-point.sh` 29,179 bytes; first point `20261227T041441Z` used `DB_EXPORT=direct-fallback`); O-5 DB-client/`proc_open` inventory remains required to confirm exact host availability. Actual isolated restore is still not executed and recovery readiness remains **UNVERIFIED** until Option B rehearsal succeeds (record `40` §3.2).
 - **Executable verification added (PR #1395):** `deployment/qa/backup-rollback-contract.sh` now
   simulates WP-CLI `db export` failure and a deterministic `mariadb-dump` double that rejects a
   wrong `MYSQL_PWD` or password in argv. It proves for both `backup-point.sh` and extracted
@@ -183,9 +191,11 @@ with a read-only operator diagnostic re-check.
 
 ### 3.3 Isolated production-representative environment and restore rehearsal proposal
 
-**Status:** proposal ready; **no resource, credential, environment, transfer or expenditure
-committed.** Administrator approval of scope, provider, budget and access is required first. Never
-restore over production; restore stays operator-only.
+**Status (2026-12-27 second directive):** **Option B (disposable isolated VM) approved with a
+maximum proposed expenditure of US$25.** No provider, resource, credential, environment, transfer
+or expenditure has been committed yet; the provider/cost/resources/isolation/credential-removal/
+destruction confirmation package is in record `40` §3.2 and must be signed off before provisioning.
+Never restore over production; restore stays operator-only.
 
 **Resource requirements and credential/isolation reality (all options):** Linux host/container
 with production-parity PHP/WP-CLI (production CLI is PHP 8.1.34; repo images use PHP 8.3 — record
@@ -286,7 +296,7 @@ before provisioning):**
   `meet_calendar_conference_mismatch`, newest 2026-12-11 — a provider/projection failure class, not
   proof of FIN-006 stranding), 7 activated preparations and no stranded-enrolment evidence captured;
   absence of evidence does not close the path.
-- **Recommendation:** keep `ORP-FIN-006` **P1 / OPEN** (potential risk) and `ORP-REM-039`
+- **Recommendation (first-pass assessment; subsequently implemented by PR #1401 — see Remediation update below, finding reclassified CONFIRMED_DEFECT, `ORP-REM-039` MERGED_PENDING_DEPLOY_VERIFICATION):** keep `ORP-FIN-006` **P1 / OPEN** (potential risk at first-pass assessment) and `ORP-REM-039`
   **PROPOSED**; implement a scoped follow-up with a two-connection/lock-release runtime test:
   cancellation (or a recovery seam invoked on closure/retry) must detect a provably partial
   activation (`current` Enrolment with this case/preparation, no applicable Term/assignment/lessons)
@@ -295,6 +305,23 @@ before provisioning):**
   recoverable state until activation reconciliation completes. Reject any path that creates a Term
   after booking cancellation or silently drops the payment exception. Verify no stranded current
   Enrolment, no duplicate enrolment/Term/lessons, and finance exception preserved on retry.
+
+- **Remediation update (2026-12-27 second directive):** PR #1401 reproduced the failure before
+  fixing it (CI run `52048504594` failed `FIN-006 Z1` leaving Enrolment `current` with zero
+  Terms/Lessons/Assignments/close events) and implemented cancellation-time reconciliation through
+  canonical authorities (`closeWithinTransaction`, `releaseClaimWithinTransaction`, new
+  `PostIntroPartialActivationReconciler` with identity-root-first canonical lock order;
+  `IntroLessonLifecycleService` locks linked identity root before Teacher root). A provably partial
+  `current` Enrolment (zero Terms/Lessons/Assignments, matching Student/Course, committed
+  purchase/entitlement) is closed with any active unbound capacity claim released inside the
+  cancellation transaction under the system actor; Finance `booking_closed_after_payment` stays
+  visible with `partial_activation=` detail; ambiguous academic/capacity state is never silently
+  closed and adds `partial_activation_reconciliation_required`. Runtime Z1/Z2/Z3 (interruption,
+  second-connection lock release, replay/retry, handoff claim release, ambiguous Term state) and
+  contract pass exact-head CI; temporary DeepSeek review cycle 2 APPROVED `84430875` (not GPT-6.2
+  approval). **Finding remains OPEN/unwaived** pending formal/cross-model verification;
+  `ORP-REM-039` is `MERGED_PENDING_DEPLOY_VERIFICATION` with remediation deployed in
+  `main-c5b99bd6bfa0` (record `40` §4).
 
 ### 4.2 PR #1391 `ExceptionService` persistence advisories (registered, not expanded)
 
@@ -320,8 +347,7 @@ zero commercial exceptions/reconciliation-pending/legacy unmarked chargebacks, v
 cursor keys (`legacy`, `orphan`, `deferred`, `pending`, `unmatched`, `restored_review`), and the 7
 `snapshot_missing_for_lesson` Finance exceptions (operator action O-2; same aggregate counts as
 run `51970710420`). `ORP-FIN-004/005/007` remediations are deployed in `main-52bedf21005e`; findings
-remain OPEN pending formal/cross-model verification. `ORP-FIN-006` remains the only proposed finance
-remediation (`ORP-REM-039`).
+remain OPEN pending formal/cross-model verification. At the first-pass baseline `ORP-FIN-006` was the only proposed finance remediation (`ORP-REM-039`); it was subsequently remediated by PR #1401 merged/deployed per record `40` §4 (finding reclassified CONFIRMED_DEFECT, remains OPEN/unwaived pending formal verification).
 
 ## 5. Teacher role integrity investigation (Masoud Fatolahi incident)
 
@@ -409,12 +435,12 @@ timeouts; no signature/auth/known-hosts/command failures were observed in the in
 
 ## 7. Notification and classroom operational verification tracker
 
-| Area | Current evidence | Still required before verification/cutover | Status |
+| Area | Current evidence (diagnostic run `52055260794` on `main-c5b99bd6bfa0`; prior run `52030146768` values noted as historical) | Still required before verification/cutover | Status |
 |---|---|---|---|
-| Notification rule engine | Cutover option absent/off (`cutover_enabled_count=0`, 0 rule definitions/versions); 11 rule events processed; zero pending/overdue/retry/suppressed deliveries; canonical queue/outbox/attempt/delivery/suppression empty; both dispatch workers scheduled/healthy with recent successes | Controlled provider test to explicitly authorised academy test recipients only; recipient-resolution proof; actual handoff/provider receipt vs delivered-state reconciliation; terminal failure/recovery/retry scenario; inspect logs; then Administrator decision on cutover (currently off) | **CONTAINMENT ACTIVE**; healthy heartbeats/empty queues are not verification proof |
+| Notification rule engine | Cutover option absent/off (`cutover_enabled_count=0`, 0 rule definitions/versions); 12 rule events processed (prior run 11); zero pending/overdue/retry/suppressed deliveries; canonical queue/outbox/attempt/delivery/suppression empty; both dispatch workers scheduled/healthy with recent successes | Controlled provider test to explicitly authorised academy test recipients only; recipient-resolution proof; actual handoff/provider receipt vs delivered-state reconciliation; terminal failure/recovery/retry scenario; inspect logs; then Administrator decision on cutover (currently off) | **CONTAINMENT ACTIVE**; healthy heartbeats/empty queues are not verification proof |
 | Notification transports/providers | Diagnostic provider readiness is `partial_isolated_bootstrap` by design (credential decryption not executed in isolated diagnostic); configuration presence booleans true for SMS.ir/WhatsApp/Google; historic provider message/webhook aggregates only (Meta sent 11; Telnyx historic delivered/failed/sent) | O-8 controlled test with allowlisted recipients and sanitized receipt/status output; confirm no unintended student/teacher sends; failure/retry recovery | **PENDING AUTHORISATION** |
-| Provider integration isolated runtime test | PR #1393 merged `8d89d734`, deployed in `main-52bedf21005e`; fixes stale `privateExtendedProperties` assertion and runs full `phase-2a2v-isolated-runtime.php` (272 assertions) in required `PHP source contracts`; CI 27/27 | Keep CI coverage; no real provider call claimed by this test | **FIXED/DEPLOYED** |
-| Classroom recording containment | `policy=consent_first`, `provider_control_verified=false`; upcoming 64 lessons/bookings all `disabled` (0 configured); active classrooms 25 configured / 68 disabled / 16 other / 0 reconciliation_failed; recent events 12 blocked `meet_calendar_conference_mismatch`, 12 spaces created, 10 access converged | Real-provider read-back/OFF convergence verification (ORP-CLS-003) after approved test scenario; retention/legal Q-3 decision; keep containment active until verified | **CONTAINMENT ACTIVE** |
+| Provider integration isolated runtime test | PR #1393 merged `8d89d734`, deployed in `main-52bedf21005e` and now `main-c5b99bd6bfa0`; fixes stale `privateExtendedProperties` assertion and runs full `phase-2a2v-isolated-runtime.php` (272 assertions) in required `PHP source contracts`; CI 27/27 | Keep CI coverage; no real provider call claimed by this test | **FIXED/DEPLOYED** |
+| Classroom recording containment | `policy=consent_first`, `provider_control_verified=false`; upcoming 65 lessons/bookings all `disabled` (0 configured; prior run 64); active classrooms 25 configured / 69 disabled / 16 other / 0 reconciliation_failed (prior run 68 disabled); recent events 12 blocked `meet_calendar_conference_mismatch`, 12 spaces created, 10 access converged | Real-provider read-back/OFF convergence verification (ORP-CLS-003) after approved test scenario; retention/legal Q-3 decision; keep containment active until verified | **CONTAINMENT ACTIVE** |
 | Meet attendance actors | Provider-evidence actor configured true; settlement actor false; pending settlements 0; structural check observed | Operator action O-1 then read-only diagnostic re-check | **PENDING OPERATOR** |
 | Meet capture legacy failures | 3 failed activation jobs and 1 failed calendar job are historical `meet_calendar_conference_mismatch` (newest Dec 11/12); no new failures observed | O-3 confirm history vs active; controlled eligible retry only | **HISTORICAL / PENDING OPERATOR CONFIRMATION** |
 
@@ -440,9 +466,7 @@ exists.
 
 - Catalogue baseline remains **6 domains / 45 business rules / 13 workflow families / 82 workflows /
   7 state machines / 30 invariants / 15 mandatory failure scenarios**. Invariants independently
-  verified against ORP definition remain **0/30**; failure scenarios with evidence remain
-  **2/15** (FS-02 implemented pending verification; FS-15 partial; others not yet executed as
-  ORP scenarios). Findings remain **56 OPEN/unwaived**; advisories **3**.
+  verified against ORP definition remain **0/30**; failure scenarios with evidence remain **2/15** (FS-02 implemented/deployed pending formal verification; FS-15 partial; others not yet executed as ORP scenarios; FS-03 has partial runtime evidence from PR #1401). Findings remain **56 OPEN/unwaived**; advisories **3**.
 - **New Phase 2/assurance coverage added this pass:** (1) identity/account authority slice: Teacher
   role lifecycle writer inventory, password-reset immutability contract, Support View + release
   diagnostic role-drift observability (PR #1392; incident remains under investigation); (2)
@@ -464,12 +488,20 @@ exists.
   state machines (5 partial, 0 fully independently verified) and invariant executable checks;
   Q-3/Q-4/Q-5/Q-6 decisions below; formal Phase 2 gate not yet submittable.
 
+- **2026-12-27 second directive update:** restore compatibility (PR #1399/#1400), ORP-FIN-006
+  remediation+runtime evidence (PR #1401), bounded SSH/read-only retry (PR #1402), policy Q-3..Q-6
+  directions mapped Option A with residual legal/SLA specifics escalated, and the clear
+  remaining-work denominator (record `40` §8) are added. Invariants independently verified remain
+  **0/30**; failure scenarios **2/15 with evidence** (FS-02 implemented/deployed pending formal verification; FS-15 partial) + **FS-03 partial** (PR #1401 runtime evidence);
+  all 56 findings OPEN/unwaived + 3 advisories; actual isolated restore rehearsal (Option B
+  approved ≤US$25) is **not executed**; formal Phase 2 gate remains not submitted/not ready.
+
 ### 8.2 Q-3 / Q-4 / Q-5 / Q-6 plain-language decision brief (Administrator)
 
 **Q-3 — Recording consent, retention, guardian/minor consent, AI processing and international storage.**
 Plain language: What may we record/keep/analyse, for how long, where, and what consent is required
 for adults vs minors? Current technical containment keeps recording/transcription disabled
-(`provider_control_verified=false`, upcoming 64 all disabled); legal drafts are unpublished and
+(`provider_control_verified=false`, upcoming 65 all disabled in current run `52055260794`; prior run 64); legal drafts are unpublished and
 retention copy conflicts (10 vs 25 years; `ORP-GOV-004`).
 - **Option A (recommended):** Keep recording/transcription disabled until owner/legal approves a
   single retention schedule per category (recording, transcript, metadata, legal hold, backups),
@@ -488,6 +520,12 @@ retention copy conflicts (10 vs 25 years; `ORP-GOV-004`).
   but abandons planned recording functionality.
 - **Decision needed:** Choose A/B/C and provide legal-approved retention periods, minor age/guardian
   rule, AI-processing scope and storage region(s).
+- **2026-12-27 Administrator direction (mapped Option A principles, record `40` §2):** maintain
+  affirmative purpose-specific recording consent, enforceable withdrawal, current guardian
+  authority and separate optional AI/research consent; retention periods, international storage and
+  legal publication remain subject to applicable legal/privacy review; keep recording containment
+  active until provider controls are verified. Residual specifics (period durations, minor age/
+  guardian verification, storage region, AI scope, publication) are escalated, not inferred.
 
 **Q-4 — Which no-match referrals auto-retire to waiting list vs remain manual.**
 Plain language: When no Teacher can be offered, should the request automatically move to the
@@ -506,6 +544,10 @@ ledger, reactivation via fresh requested time); `no_viable_teacher`, `candidates
   control but risks missed student notice/timing unless staff SLA is guaranteed.
 - **Decision needed:** Confirm which referral reason codes (if any) should be added to/removed from
   auto-retire.
+- **2026-12-27 Administrator direction (Option A, record `40` §2):** retain the current automatic
+  retirement vs manual no-match referral split, subject to documented eligibility, auditability and
+  protection against silent loss of student requests; no additional reason code is approved for
+  auto-retirement.
 
 **Q-5 — Inbox placement and provider escalation expectations for email, WhatsApp and SMS failures.**
 Plain language: When a message fails or lands in spam, how quickly must it be noticed, who escalates
@@ -526,6 +568,12 @@ inbox not spam, WhatsApp received, SMS.ir received) plus provider webhook/delive
   provider-side complexity.
 - **Decision needed:** Choose A/B/C; define failure thresholds/SLA, escalation owner and periodic
   inbox-check cadence; authorise O-8 test recipient(s).
+- **2026-12-27 Administrator direction (mapped Option A, record `40` §2):** tiered notification
+  assurance using provider hand-off evidence, provider delivery webhooks where supported, bounded
+  retries, visible unresolved failures and periodic controlled inbox-placement testing; never
+  represent provider acceptance as confirmed delivery or inbox placement. Exact thresholds/SLA,
+  escalation owner, test cadence and approved O-8 test recipient(s) remain escalated/authorisation
+  dependent.
 
 **Q-6 — Freeze exceptions and change classes mapped to RCA-1/RCA-2/RCA-3.**
 Plain language: While the audit freeze is active, which changes are allowed without a special
@@ -545,6 +593,12 @@ presentation allowlist (trusted fast-track), RCA-3 everything else with full gat
   reduces friction for presentation/config changes but allows visible UI/config churn during audit.
 - **Decision needed:** Choose A/B/C and confirm the RCA-1/RCA-2/RCA-3 mapping and exception
   record location.
+- **2026-12-27 Administrator direction (Option A, record `40` §2):** RCA-1 permitted through
+  existing authorised Configuration Centre mechanisms; RCA-2 limited to corrective work within the
+  narrow allowlist; RCA-3 requires explicit exception recording and applicable approval; all
+  existing deployment, review and production safeguards preserved. Exceptions are recorded in the
+  ORP record/PR with risk, tests, exact-head CI and review; each RCA-3 exception still requires
+  individual approval.
 
 ### 8.3 Formal Phase 2 gate readiness
 
@@ -554,6 +608,12 @@ executable checks, and independent reviewer verification for the exact candidate
 GPT-6.2 when access returns; temporary DeepSeek substitution never labelled GPT approval).
 Remaining scope/state machines/invariants/policy decisions are listed in §8.1; no false gate pass
 is submitted.
+
+**2026-12-27 second-directive denominator update:** Q-3/Q-4/Q-5/Q-6 directions are mapped Option A
+with residual Q-3 legal/retention specifics and Q-5 thresholds/cadence/test-recipient escalated
+(record `40` §2); the clear remaining-work denominator and identification-vs-verification split is
+recorded in record `40` §8 and `37` §7 (45 rules, 13 families/82 workflows, 7 state machines,
+30 invariants with **0/30** independently verified, 15 failure scenarios with **2/15 with evidence** (FS-02 implemented/deployed pending formal verification; FS-15 partial) + **FS-03 partial**). Formal Phase 2 gate remains **not submitted / not ready**.
 
 ## 9. Independent assurance and review status
 
@@ -585,14 +645,18 @@ is submitted.
     code defect; advisories: stdin hash wording, `sha256sum`/`seq` portability, deploy WP-CLI-first
     assertion, optional failure-path/socket coverage); merged `52bedf21005e`; deployed in
     `main-52bedf21005e` and verified by diagnostic run `52030146768`.
-- All code/test PRs from this directive (#1392–#1395) are merged and deployed; production serves
-  `main-52bedf21005e` after clean canonical deploy run `52029809986`, with the earlier runner-403
-  rollback incident recorded in §1.1 and issue #1397 closed. Docs-only changes do not require a
-  production redeploy.
+  - #1399 exact `fb24ba972f7bea48ec8f15a5a7001be9e60c197e`: cycle 1 CHANGES_REQUIRED (runtime script path/log and leak assertions) corrected in `fb24ba97`; cycle 2 **APPROVED** exact (temporary DeepSeek substitution, child `ses_d4ab0499affeTijx7OvjdQMytC`; never GPT-6.2 approval); merged `3bbd2b8e`; CI 27/27 incl. real-MariaDB runtime PASS.
+  - #1400 exact `e22f593f11992d95a0e57ab86af1ea7d01dd2a54`: cycle 1 CHANGES_REQUIRED (negative guard tests/archive symlink/TOCTOU/runbook preconditions) corrected in `e22f593f`; cycle 2 BLOCKED solely on stale evidence binding (parallel evidence write race), refreshed evidence **APPROVED** exact (child `ses_d4a9eeac0ffeOoxQAXGYtwKVSd`; never GPT-6.2 approval); merged `b813c15e`.
+  - #1401 exact `844308756b19b9daedb9c87e580cd36bda83c47e`: reproduction `73d10741`/CI failure `52048504594` before fix; cycle 1 CHANGES_REQUIRED P2 canonical lock-order inversion corrected in `84430875`; cycle 2 **APPROVED** exact (child `ses_d4a76c7eeffeijjT1L2EKKgk4p`; never GPT-6.2 approval); merged `c87195f7`; finding remains OPEN/unwaived pending formal verification.
+  - #1402 exact `5c4d21d2232a6b26cabce99151017cbc80f94abe`: **APPROVED** cycle 1, no blocking findings, advisories non-blocking (child `ses_d4a61aa79ffeQwTKcZipoTfL8q`; never GPT-6.2 approval); merged `c5b99bd6`; bounded SSH options/read-only retry.
+- All 2026-12-27 second-directive code/test PRs (#1399–#1402) are merged and deployed per record `40` §1.1; production serves `main-c5b99bd6bfa0`; original provider runtime fixture failure corrected at isolated CI level (PR #1393 272 assertions), actual provider operational verification remains separate/pending O-8; consolidated GPT-6.2 review remains queued.
+- The first-pass code/test PRs #1392–#1395 were merged and deployed in `main-52bedf21005e` after clean canonical deploy run `52029809986` (earlier runner-403 rollback incident recorded in §1.1; issue #1397 closed); second-directive PRs #1399–#1402 are now merged and deployed in `main-c5b99bd6bfa0` per record `40` §1.1. Docs-only changes do not require a production redeploy.
 - Review outcomes/advisories are recorded honestly; failure/unavailability/timeout is never
   approval; exact-head required checks and resolved review threads remain mandatory merge gates.
 
 ## 10. Immediate next actions
+
+**Second directive (2026-12-27) status:** PRs #1399–#1402 merged and deployed in `main-c5b99bd6bfa0` (canonical deploy `52054815703`, read-only diagnostic `52055260794`, host-tooling install run `52055322995` SUCCESS, artifact `production-host-tooling-c5b99bd6bfa0273a8c9f18b9e5d8146ee1a8f32c` ID `17954690106`: installed `dzn-backup-point.sh` 18,145 bytes and `dzn-restore-point.sh` 29,179 bytes matching reviewed checkout, took rollback point `20261227T041441Z` for build `main-c5b99bd6bfa0` schema 66 with `DB_EXPORT=direct-fallback`, confirming the host direct-dump fallback was used/works while WP-CLI `proc_open`/client availability remains an O-5 inventory item; `OFFSITE=skipped`); Q-3/Q-4/Q-5/Q-6 mapped Option A with residual specifics escalated (record `40` §2); operator checklist prioritised O-1/O-2/O-3/O-5/O-9 in record `40` §7 / §2 above; Option B approved ≤US$25 but no provider/cost committed and restore not executed; all 56 findings remain OPEN/unwaived; formal Phase 2 gate not ready/not submitted. Historical first-pass list follows:
 
 1. **Completed:** temporary DeepSeek reviews obtained and #1392–#1395 merged sequentially after
    exact-head CI green (temporary substitution, never GPT-6.2 approval); canonical `Deploy

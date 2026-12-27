@@ -148,7 +148,7 @@ From `05` §15 and `18` §4.2/A-14 criteria for Phase 2:
   role integrity`, and `teacher-role-integrity-contract.php`; incident cause remains unconfirmed
   pending O-9.
 - **SSH reliability:** report in `39` §6 — diagnostic workflow recent 39 runs: 31 success / 8
-  pre-connect TCP timeouts (20.5%, run IDs recorded); deploy recent 36 runs: 29 success / 5 SSH
+  pre-connect TCP timeouts (20.5%, run IDs recorded); deploy recent 36 runs: 30 success / 5 SSH
   timeouts (13.9%) / 1 smoke failure; all timeout attempts failed before remote mutation and
   recovered by canonical re-dispatch; cause most consistent with network/firewall/hosting-edge
   connection limits, host logs needed to confirm; bounded `ConnectTimeout`/keepalive and limited

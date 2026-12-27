@@ -7,6 +7,11 @@ on:
         description: Exact full SHA of current main (diagnostic code identity only)
         type: string
         required: true
+      student_reference:
+        description: Optional sanitized Student reference for read-only payment/entitlement verification (for example DZN-STU-000035)
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -77,6 +82,7 @@ jobs:
         env:
           PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
           COMMIT_SHA: ${{ inputs.commit_sha }}
+          DZN_DIAGNOSTIC_STUDENT_REFERENCE: ${{ inputs.student_reference }}
         run: |
           set -Eeuo pipefail
           [[ -n "$PRODUCTION_SSH_USER" ]] || { echo 'Production SSH user is not configured.' >&2; exit 1; }

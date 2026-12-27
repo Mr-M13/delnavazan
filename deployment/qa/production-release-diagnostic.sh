@@ -6,9 +6,11 @@ readonly HOST="cp119.hosting-cloud.net"
 readonly ROOT_REL="domains/delnavazan.com/public_html"
 readonly SHA_RE='^[0-9a-f]{40}$'
 readonly PHP_FILE="$(cd "$(dirname "$BASH_SOURCE")" && pwd)/production-release-diagnostic.php"
+student_reference="${DZN_DIAGNOSTIC_STUDENT_REFERENCE:-}"
 
 fail(){ printf 'FAIL  %s\n' "$1" >&2; exit 1; }
 [[ $# == 1 && "$1" =~ $SHA_RE ]] || fail 'usage: production-release-diagnostic.sh <full-current-main-sha>'
+[[ -z "$student_reference" || "$student_reference" =~ ^DZN-STU-[0-9]{6}$ ]] || fail 'DZN_DIAGNOSTIC_STUDENT_REFERENCE must be DZN-STU- followed by six digits'
 : "${PRODUCTION_SSH_USER:?Set the protected production SSH user}"
 [[ "$PRODUCTION_SSH_USER" =~ ^[A-Za-z0-9._-]+$ ]] || fail 'SSH username contains unsupported characters'
 [[ -f "$PHP_FILE" ]] || fail 'diagnostic PHP payload is missing'
@@ -21,10 +23,12 @@ code="$(tail -n +2 "$PHP_FILE" | base64 | tr -d '\n')"
 # pre-connect transport failures (never authentication, host-key or remote
 # script failures), because this payload is strictly read-only.
 run_diagnostic_ssh(){
-ssh -T "${PRODUCTION_SSH_USER}@${HOST}" bash -s -- "$ROOT_REL" "$code" <<'REMOTE'
+ssh -T "${PRODUCTION_SSH_USER}@${HOST}" bash -s -- "$ROOT_REL" "$code" "$student_reference" <<'REMOTE'
 set -Eeuo pipefail
 root_rel="$1"
 code="$2"
+student_reference="${3:-}"
+[[ -z "$student_reference" || "$student_reference" =~ ^DZN-STU-[0-9]{6}$ ]] || { echo 'FAIL invalid student reference' >&2; exit 1; }
 [[ "$root_rel" == domains/delnavazan.com/public_html ]] || { echo 'FAIL invalid diagnostic target' >&2; exit 1; }
 root="$HOME/$root_rel"
 [[ -f "$root/wp-load.php" ]] || { echo 'FAIL expected WordPress root is unavailable' >&2; exit 1; }
@@ -38,7 +42,7 @@ if wp --path="$root" --skip-plugins --skip-themes "$cron_guard" maintenance-mode
   maintenance="active"
 fi
 printf 'MAINTENANCE_MODE=%s\n' "$maintenance"
-state="$(wp --path="$root" --skip-plugins --skip-themes "$cron_guard" eval "eval(base64_decode('$code'));")"
+state="$(DZN_DIAGNOSTIC_STUDENT_REFERENCE="$student_reference" wp --path="$root" --skip-plugins --skip-themes "$cron_guard" eval "eval(base64_decode('$code'));")"
 printf 'RELEASE_DIAGNOSTIC=%s\n' "$state"
 
 # BEGIN_RUNTIME_PROBE

@@ -12,7 +12,7 @@ function wp_json_encode($value): string { return (string) json_encode($value, JS
 
 final class Fake114Wpdb {
     public string $prefix = 'wp_';
-    public array $rows = array('booking_allocation_notifications' => array(), 'booking_request_student_notifications' => array(), 'notification_rule_deliveries' => array());
+    public array $rows = array('booking_allocation_notifications' => array(), 'booking_request_student_notifications' => array(), 'notification_rule_deliveries' => array(), 'notification_rule_attempts' => array());
     public array $audit = array();
     public int $insert_id = 0;
     public ?array $failUpdate = null;
@@ -71,6 +71,12 @@ final class Fake114Wpdb {
             if (str_contains($sql, 'SELECT safe_detail')) return $matches ? $matches[0]['safe_detail'] : '';
             return $matches ? (string) $matches[0]['id'] : '';
         }
+        if (preg_match('/SELECT COALESCE\(MAX\(attempt_sequence\),0\) FROM \S+ WHERE delivery_id=(\d+)/', $sql, $m)) {
+            $table = $this->tableFromSql($sql);
+            $max = 0;
+            foreach ($this->rows[$table] ?? array() as $row) if ((int) $row['delivery_id'] === (int) $m[1]) $max = max($max, (int) $row['attempt_sequence']);
+            return (string) $max;
+        }
         if (preg_match('/SELECT state FROM \S+ WHERE id=(\d+)/', $sql, $m)) {
             $table = $this->tableFromSql($sql);
             foreach ($this->rows[$table] as $row) if ((int) $row['id'] === (int) $m[1]) return (string) $row['state'];
@@ -121,6 +127,8 @@ function fixture114(): Fake114Wpdb {
     $db->rows['notification_rule_deliveries'][] = array('id'=>5,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'channel_failed','event_key'=>'post_intro.invitation.student','expires_at'=>'2026-12-28 00:00:00','updated_at'=>'2026-12-27 00:00:00');
     $db->rows['notification_rule_deliveries'][] = array('id'=>6,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'send_refused','event_key'=>'booking.new.teacher','expires_at'=>null,'updated_at'=>'2026-12-27 00:00:00');
     $db->rows['notification_rule_deliveries'][] = array('id'=>7,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'retry_exhausted','event_key'=>'lesson.reminder.student','expires_at'=>'2026-12-20 00:00:00','updated_at'=>'2026-12-27 00:00:00');
+    $db->rows['notification_rule_attempts'][] = array('id'=>1,'delivery_id'=>4,'attempt_sequence'=>1,'channel'=>'sms','state'=>'failed','outcome_code'=>'parameter_validation_114');
+    $db->rows['notification_rule_attempts'][] = array('id'=>2,'delivery_id'=>5,'attempt_sequence'=>1,'channel'=>'email','state'=>'failed','outcome_code'=>'send_refused');
     return $db;
 }
 
@@ -153,6 +161,12 @@ $assert('audit preserves actual previous errors without hardcoding', count($wpdb
 $details = implode("\n", array_column($wpdb->audit, 'safe_detail'));
 $assert('audit records sanitised previous failure', str_contains($details, 'previous_error=retry_exhausted') && str_contains($details, 'previous_error=mobile_send_refused') && str_contains($details, 'incident=sms_provider_error_114') && !str_contains($details, 'provider_error=114'));
 $assert('requeued rows carry safe status', (string) $wpdb->rows['booking_request_student_notifications'][0]['state'] === 'retryable' && (string) $wpdb->rows['notification_rule_deliveries'][0]['state'] === 'queued');
+$ruleDelivery = null;
+foreach ($wpdb->rows['notification_rule_deliveries'] as $row) if ((int) $row['id'] === 4) $ruleDelivery = $row;
+$attemptSequences = array_values(array_map(static fn(array $row): int => (int) $row['attempt_sequence'], array_filter($wpdb->rows['notification_rule_attempts'], static fn(array $row): bool => (int) $row['delivery_id'] === 4)));
+sort($attemptSequences);
+$assert('rule recovery never resets attempt_count below existing attempts', is_array($ruleDelivery) && (int) $ruleDelivery['attempt_count'] === 3);
+$assert('rule recovery preserves existing attempt rows and next sequence is unique', $attemptSequences === array(1) && !in_array((int) $ruleDelivery['attempt_count'] + 1, $attemptSequences, true));
 
 $wpdb = fixture114();
 $report2 = dzn_sms114_report();

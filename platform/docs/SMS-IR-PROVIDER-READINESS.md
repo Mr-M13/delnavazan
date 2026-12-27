@@ -59,8 +59,12 @@ NAME-only parameters above before template IDs are saved.
    against current provider documentation.
 2. Save the write-only API key, sender and endpoint under Integrations → SMS.ir.
 3. Update/create each reviewed body in SMS.ir for error 114 (remove the DATE parameter from
-   `teacher_new_booking` and `teacher_absence_notice`; keep only NAME), then optionally save its
-   provider template ID and a template endpoint. The settings fields are `template_<key>_id` for the nine keys above:
+   `teacher_new_booking` and `teacher_absence_notice`; keep only NAME). Before running the guarded
+   error-114 recovery workflow test mode, you must configure and approve provider template IDs for
+   **both** affected templates — `template_teacher_new_booking_id` and
+   `template_teacher_absence_notice_id` — so both test sends use the template endpoint with only the
+   NAME parameter; the workflow rejects a bulk fallback for these two tests. Other templates may
+   optionally save their provider template ID and a template endpoint. The settings fields are `template_<key>_id` for the nine keys above:
    `template_teacher_new_booking_id`, `template_teacher_coord_request_id`,
    `template_teacher_intro_cancelled_id`, `template_teacher_class_cancelled_id`,
    `template_teacher_absence_notice_id`, `template_teacher_change_rejected_id`,
@@ -68,7 +72,9 @@ NAME-only parameters above before template IDs are saved.
    `template_teacher_term_payment_id`. When an ID is present, that event's SMS uses the SMS.ir
    template endpoint with the uppercase parameters named in the body; when it is blank, the adapter
    sends the exact approved body through the bulk endpoint.
-4. Run the explicit provider test and confirm a received message on an Iranian number.
+4. Run the explicit provider test (or the guarded error-114 recovery workflow `test` mode) and
+   confirm a received message on the approved academy test number. The workflow reports provider
+   acceptance and route/template ID evidence only; provider acceptance is not confirmed delivery.
 5. Test overseas destinations through SMS.ir, provider unavailability, consent, suppression,
    retries and duplicate prevention.
 

@@ -155,7 +155,7 @@ function dzn_sms114_recover(string $confirm, string $attestation, string $finger
             'last_error_code' => 'requeued_after_sms_114_fix', 'lease_token_digest' => null, 'lease_expires_at' => null, 'updated_at' => $now,
         ), 'expected_state' => 'retryable'),
         'notification_rule_deliveries' => array('table' => $p . 'notification_rule_deliveries', 'update' => array(
-            'state' => 'queued', 'attempt_count' => 0, 'next_attempt_at' => $now, 'scheduled_for' => $now,
+            'state' => 'queued', 'next_attempt_at' => $now, 'scheduled_for' => $now,
             'last_error_code' => 'requeued_after_sms_114_fix', 'updated_at' => $now,
         ), 'expected_state' => 'queued'),
     );
@@ -170,11 +170,17 @@ function dzn_sms114_recover(string $confirm, string $attestation, string $finger
             $auditKey = hash('sha256', 'sms114-recovery:' . $table . ':' . $id . ':' . $fingerprint . ':' . $backupChecksum);
             $existing = $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}platform_audit_events WHERE idempotency_key=%s LIMIT 1", $auditKey));
             if ($existing) { $skipped[] = array('table' => $table, 'id' => $id, 'decision' => 'already_requeued_duplicate_prevented'); continue; }
-            $current = $wpdb->get_row($wpdb->prepare("SELECT id,state,last_error_code FROM {$target['table']} WHERE id=%d FOR UPDATE", $id), ARRAY_A);
+            $current = $wpdb->get_row($wpdb->prepare("SELECT id,state,attempt_count,last_error_code FROM {$target['table']} WHERE id=%d FOR UPDATE", $id), ARRAY_A);
             if (!is_array($current) || (string) ($current['state'] ?? '') !== (string) $candidate['state']
                 || dzn_sms114_clean((string) ($current['last_error_code'] ?? '')) !== (string) $candidate['error_code']) {
                 $skipped[] = array('table' => $table, 'id' => $id, 'decision' => 'state_changed_since_report');
                 continue;
+            }
+            $update = $target['update'];
+            if ($table === 'notification_rule_deliveries') {
+                $maxSequence = (int) $wpdb->get_var($wpdb->prepare("SELECT COALESCE(MAX(attempt_sequence),0) FROM {$p}notification_rule_attempts WHERE delivery_id=%d", $id));
+                $currentAttempt = (int) ($current['attempt_count'] ?? 0);
+                if ($maxSequence > $currentAttempt) $update['attempt_count'] = $maxSequence;
             }
             $safeDetail = 'table=' . $table . ';previous_state=' . $candidate['state']
                 . ';previous_error=' . $candidate['error_code'] . ';incident=sms_provider_error_114;backup_sha256=' . $backupChecksum;
@@ -192,7 +198,7 @@ function dzn_sms114_recover(string $confirm, string $attestation, string $finger
             if ($wpdb->insert($p . 'platform_audit_events', $audit) === false) throw new RuntimeException('audit_persist_failed');
             $auditId = (int) $wpdb->insert_id;
             if ($auditId < 1) throw new RuntimeException('audit_persist_failed');
-            $updated = $wpdb->update($target['table'], $target['update'], array('id' => $id, 'state' => $candidate['state']));
+            $updated = $wpdb->update($target['table'], $update, array('id' => $id, 'state' => $candidate['state']));
             if ($updated !== 1) throw new RuntimeException('requeue_update_failed');
             $requeued[] = array('table' => $table, 'id' => $id, 'audit_id' => $auditId, 'previous_error' => $candidate['error_code'], 'audit_key' => $auditKey);
         }

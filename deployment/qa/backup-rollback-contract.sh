@@ -117,8 +117,13 @@ need "$restore_sh" '--force'
 need "$restore_sh" '--config-override'
 need "$restore_sh" 'requires --allow-alt-root'
 need "$restore_sh" 'may not replace the canonical production wp-config.php'
+need "$restore_sh" '--config-override must be an absolute path'
+need "$restore_sh" 'isolated config override is missing or unreadable'
+need "$restore_sh" 'may not read from the canonical production tree'
 need "$restore_sh" 'CONFIG_OVERRIDE=staged'
+need "$restore_sh" 'rm -f -- "$stage/$base/wp-config.php"'
 need "$restore_sh" 'isolated config override is not valid PHP'
+need "$restore_sh" '-L "$file"'
 need "$restore_sh" 'pre-restore'
 need "$restore_sh" 'tar -C "$stage" -xzf'
 need "$restore_sh" 'RESTORE=ok'
@@ -885,22 +890,58 @@ if grep -qE 'maintenance-mode activate|db import' "$allow_home/stub.log"; then
   fail 'canonical-root config override refusal mutated state'
 fi
 
-bad_override="$tmp/bad-wp-config.php"
-printf '%s\n' '<?php this is not valid php' > "$bad_override"
 alt_override_home="$(fresh_home 'override-alt')"
 mkdir -p "$alt_override_home/elsewhere/public_html"
 printf '<?php // alt fixture\n' > "$alt_override_home/elsewhere/public_html/wp-config.php"
 printf '<?php // alt fixture\n' > "$alt_override_home/elsewhere/public_html/wp-load.php"
-if out="$(STUB_WP_ROOT="$alt_override_home/elsewhere/public_html" \
-  run_restore "$alt_override_home" --point 20260101T000000Z --confirm RESTORE --allow-alt-root --config-override "$bad_override" 2>&1)"; then
-  fail 'restore accepted an invalid PHP config override'
+
+expect_override_refusal(){
+  local label="$1" needle="$2" override_arg="$3"
+  local out line
+  if out="$(STUB_WP_ROOT="$alt_override_home/elsewhere/public_html" \
+    run_restore "$alt_override_home" --point 20260101T000000Z --confirm RESTORE --allow-alt-root --config-override "$override_arg" 2>&1)"; then
+    fail "restore accepted config override refusal case: $label"
+  fi
+  case "$out" in
+    *"$needle"*) : ;;
+    *) fail "config override refusal $label did not mention '$needle': $out" ;;
+  esac
+  if grep -qE 'maintenance-mode activate|db import' "$alt_override_home/stub.log"; then
+    fail "config override refusal $label mutated state"
+  fi
+  grep -Fq '<?php // alt fixture' "$alt_override_home/elsewhere/public_html/wp-config.php" \
+    || fail "config override refusal $label modified the live wp-config.php"
+}
+
+expect_override_refusal 'relative-path' '--config-override must be an absolute path' 'relative-wp-config.php'
+symlink_override="$tmp/override-link.php"
+ln -s "$override_file" "$symlink_override"
+expect_override_refusal 'symlink' 'isolated config override is missing or unreadable' "$symlink_override"
+expect_override_refusal 'missing-file' 'isolated config override is missing or unreadable' "$tmp/does-not-exist.php"
+unreadable_override="$tmp/unreadable-wp-config.php"
+printf '%s\n' '<?php // unreadable override' > "$unreadable_override"
+chmod 000 "$unreadable_override"
+if [[ ! -r "$unreadable_override" ]]; then
+  expect_override_refusal 'unreadable-file' 'isolated config override is missing or unreadable' "$unreadable_override"
 fi
-case "$out" in
-  *'isolated config override is not valid PHP'*) : ;;
-  *) fail "invalid config override refusal did not name the guard: $out" ;;
-esac
-if grep -qE 'maintenance-mode activate|db import' "$alt_override_home/stub.log"; then
-  fail 'invalid config override refusal mutated state'
+chmod 600 "$unreadable_override"
+bad_override="$tmp/bad-wp-config.php"
+printf '%s\n' '<?php this is not valid php' > "$bad_override"
+expect_override_refusal 'invalid-php' 'isolated config override is not valid PHP' "$bad_override"
+prod_config_source="$alt_override_home/domains/delnavazan.com/public_html/wp-config.php"
+expect_override_refusal 'production-source' 'may not read from the canonical production tree' "$prod_config_source"
+
+if out="$(STUB_WP_ROOT="$alt_override_home/elsewhere/public_html" \
+  run_restore "$alt_override_home" --point 20260101T000000Z --dry-run --confirm RESTORE --allow-alt-root --config-override "$override_file" 2>&1)"; then
+  case "$out" in
+    *'DRY_RUN config_override=planned'*) : ;;
+    *) fail "dry-run override did not report the planned marker: $out" ;;
+  esac
+else
+  fail "restore dry-run with a valid isolated config override failed: $out"
+fi
+if grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$alt_override_home/stub.log"; then
+  fail 'restore dry-run with config override mutated state'
 fi
 
 if ! alt_override_out="$(STUB_WP_ROOT="$alt_override_home/elsewhere/public_html" \

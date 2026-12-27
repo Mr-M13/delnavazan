@@ -1314,7 +1314,8 @@ is optional strict parity. Docker is required only for the runtime suites.
   production PHP CLI cannot run WP-CLI database commands. For isolated non-production drills only,
   `--config-override <absolute-php-file>` with `--allow-alt-root` stages an isolated `wp-config.php`
   (fresh salts/DB config) before the restored tree moves into place; it is refused without
-  `--allow-alt-root` or on the canonical production root. Its source contract is
+  `--allow-alt-root`, on the canonical production root, for relative/symlink/unreadable/invalid
+  files, or when the override resolves inside the canonical production tree. Its source contract is
   `bash deployment/qa/backup-rollback-contract.sh`, which runs in the PR gate's production
   tooling step and is offline; the real-MariaDB proof runs via
   `platform/runtime/bin/run-restore-point-fallback-runtime.sh` in the required

@@ -302,6 +302,33 @@ take_pre_restore_export(){
   printf 'PRE_RESTORE_EXPORT=%s sha256=%s bytes=%s\n' "$target" "$sha" "$bytes"
 }
 
+validate_config_override(){
+  local file="$1" resolved prod_root
+  if [[ "$file" != /* ]]; then
+    printf 'FAIL  %s\n' '--config-override must be an absolute path' >&2
+    return 1
+  fi
+  if [[ ! -f "$file" || ! -r "$file" || -L "$file" ]]; then
+    printf 'FAIL  %s\n' 'isolated config override is missing or unreadable' >&2
+    return 1
+  fi
+  resolved="$(php -r 'echo realpath($argv[1]) ?: "";' "$file" 2>/dev/null || true)"
+  if [[ -z "$resolved" ]]; then
+    printf 'FAIL  %s\n' 'isolated config override is missing or unreadable' >&2
+    return 1
+  fi
+  prod_root="$(dzn_canonical "$HOME/$ROOT_REL")"
+  if [[ "$resolved" == "$prod_root" || "$resolved" == "$prod_root"/* ]]; then
+    printf 'FAIL  %s\n' 'refusing: --config-override may not read from the canonical production tree' >&2
+    return 1
+  fi
+  if ! php -l "$file" >/dev/null 2>&1; then
+    printf 'FAIL  %s\n' 'isolated config override is not valid PHP' >&2
+    return 1
+  fi
+  return 0
+}
+
 restore_files(){
   local archive="$1" config_override="${2:-}" base parent stage prev
   base="$(basename "$DZN_ROOT")"
@@ -320,7 +347,14 @@ restore_files(){
     fail "application-file archive does not contain a complete $base tree"
   fi
   if [[ -n "$config_override" ]]; then
-    if ! cp -- "$config_override" "$stage/$base/wp-config.php" || ! chmod 600 "$stage/$base/wp-config.php"; then
+    # Re-validate right before staging and remove the archived wp-config.php first,
+    # so a symlink or read-only archive file can never be followed/overwritten outside
+    # the staging tree and a changed source is refused.
+    if ! validate_config_override "$config_override" >/dev/null 2>&1; then
+      rm -rf "$stage"
+      fail 'isolated config override could not be revalidated; the live tree is untouched'
+    fi
+    if ! rm -f -- "$stage/$base/wp-config.php" || ! cp -- "$config_override" "$stage/$base/wp-config.php" || ! chmod 600 "$stage/$base/wp-config.php"; then
       rm -rf "$stage"
       fail 'isolated config override could not be staged; the live tree is untouched'
     fi
@@ -381,10 +415,8 @@ main(){
   fi
   if [[ -n "$config_override" ]]; then
     (( allow_alt )) || fail 'refusing: --config-override requires --allow-alt-root (isolated drill only)'
-    [[ "$config_override" == /* ]] || fail '--config-override must be an absolute path'
-    [[ -f "$config_override" && -r "$config_override" && ! -L "$config_override" ]] || fail 'isolated config override is missing or unreadable'
+    validate_config_override "$config_override" || exit 1
     [[ "$DZN_ROOT" != "$(dzn_canonical "$HOME/$ROOT_REL")" ]] || fail 'refusing: --config-override may not replace the canonical production wp-config.php'
-    php -l "$config_override" >/dev/null 2>&1 || fail 'isolated config override is not valid PHP'
   fi
   [[ "$DZN_BACKUP_ROOT" == /* ]] || fail 'DZN_BACKUP_ROOT must be an absolute path'
   [[ -d "$DZN_BACKUP_ROOT/points" ]] || fail "no rollback points under $DZN_BACKUP_ROOT/points"
@@ -472,7 +504,7 @@ main(){
     printf 'DRY_RUN=ok point=%s build=%s schema=%s deployed_schema=%s\n' \
       "$point_name" "$m_build" "$m_schema" "${deployed_schema:-unknown}"
     if [[ -n "$config_override" ]]; then
-      printf 'DRY_RUN config_override=staged file=%s\n' "$(basename "$config_override")"
+      printf 'DRY_RUN config_override=planned file=%s\n' "$(basename "$config_override")"
     fi
     printf 'DRY_RUN plan: enable maintenance -> pre-restore database export -> import %s -> replace files from %s -> cache flush -> static probe -> deactivate maintenance -> homepage smoke\n' "$DB_FILE" "$FILES_FILE"
     return 0

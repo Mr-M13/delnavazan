@@ -64,7 +64,7 @@ final class BookingNotificationMobileDispatcher {
             $parameters = $this->parameters($eventKey, $variables);
             if ($parameters === null) $results['whatsapp'] = array('acknowledged' => false, 'permanent_failure' => 'variable_contract_mismatch');
             else try {$results['whatsapp'] = $this->sendWhatsApp((string) $contact['whatsapp'], (int) $row->id, $eventKey, $parameters);}
-            catch (\Throwable $error) {$this->report('whatsapp_exception', (int) $row->id, $error->getMessage());$results['whatsapp'] = array('acknowledged' => false, 'permanent_failure' => 'whatsapp_exception');}
+            catch (\Throwable $error) {$this->report('whatsapp_exception', (int) $row->id, get_class($error));$results['whatsapp'] = array('acknowledged' => false, 'permanent_failure' => 'whatsapp_exception');}
         }
         // Student SMS is a pre-send choice only when WhatsApp is absent or ineligible. A failed
         // WhatsApp attempt is never a reason to send a second copy by SMS.
@@ -74,7 +74,7 @@ final class BookingNotificationMobileDispatcher {
             $body = $this->smsBody($eventKey, $variables);
             if ($body === null) $results['sms'] = array('acknowledged' => false, 'permanent_failure' => 'sms_copy_unavailable');
             else try {$results['sms'] = $this->sendSms((string) $contact['sms'], (int) $row->id, $body, $smsProvider, $eventKey, $variables);}
-            catch (\Throwable $error) {$this->report('sms_exception', (int) $row->id, $error->getMessage());$results['sms'] = array('acknowledged' => false, 'permanent_failure' => 'sms_exception');}
+            catch (\Throwable $error) {$this->report('sms_exception', (int) $row->id, get_class($error));$results['sms'] = array('acknowledged' => false, 'permanent_failure' => 'sms_exception');}
         }
         if ($results === array()) return self::skipped('no_enabled_mobile_channel');
         foreach ($results as $result) if (!empty($result['acknowledged'])) return array('state' => 'accepted', 'channels' => $results);

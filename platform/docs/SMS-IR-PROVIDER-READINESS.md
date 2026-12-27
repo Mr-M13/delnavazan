@@ -23,11 +23,11 @@ template fails closed without sending free text or calling the provider.
 
 | Registry key | Event | Body | Parameters |
 |---|---|---|---|
-| `teacher_new_booking` | `booking.new.teacher` | `دلنوازان: #NAME# عزیز`<br>`شما یک درخواست معارفه جدید برای #DATE# دارید. `<br>`delnavazan.com` | `NAME`, `DATE` |
+| `teacher_new_booking` | `booking.new.teacher` | `دلنوازان: #NAME# عزیز`<br>`شما یک درخواست معارفه جدید دارید.`<br>`Delnavazan.com` | `NAME` |
 | `teacher_coord_request` | `booking.coordination.teacher` | `دلنوازان:درخواستی برای  دریافت شده که با برنامه هیچ یک از مدرسان همخوانی ندارد. شما می توانید با مراجعه به حساب‌ کاربری خود این‌درخواست را مشاهده و در صورت امکان قبول‌کنید. `<br>`Delnavazan.com` | none |
 | `teacher_intro_cancelled` | `booking.cancelled.teacher` | `دلنوازان: کلاس آشنایی #COURSE# با #STUDENT# در #WHEN# لغو شد.` | `COURSE`, `STUDENT`, `WHEN` |
 | `teacher_class_cancelled` | `lesson.cancelled.teacher` | `دلنوازان: کلاس «#COURSE#» شما با #STUDENT# در #WHEN# لغو شد.` | `COURSE`, `STUDENT`, `WHEN` |
-| `teacher_absence_notice` | `attendance.absence_reported.teacher` | `دلنوازان:هنرجو #NAME# برای‌کلاس #DATE# اعلام غیبت کرده است`<br>`Delnavazan.com` | `NAME`, `DATE` |
+| `teacher_absence_notice` | `attendance.absence_reported.teacher` | `دلنوازان: هنرجو #NAME# برای کلاس پیش رو اعلام غیبت کرده است.`<br>`اطلاعات بیشتر در حساب کاربری`<br>`Delnavazan.com` | `NAME` |
 | `teacher_change_rejected` | `reschedule.change.rejected.teacher` | `دلنوازان: هنرجو زمان #WHEN# را رد کرد و تغییر زمان کلاس لغو شد.` | `WHEN` |
 | `teacher_replacement_rejected` | `reschedule.replacement.rejected.teacher` | `دلنوازان: هنرجو زمان #WHEN# را رد کرد و جلسهٔ جبرانی لغو شد.` | `WHEN` |
 | `teacher_onboarding_invitation` | `teacher.onboarding_invitation.teacher` | `درود #NAME# برای تکمیل حساب کاربری خود و شروع همکاری با دلنوازان با رمز و لینک فرستاده شده به جیمیل شما حساب کاربری خود را تکمیل کنید` | `NAME` |
@@ -37,13 +37,27 @@ The Teacher onboarding invitation SMS is notification-only. The one-time invitat
 link are delivered only in the fixed invitation email and never appear in any SMS body. The
 Teacher term-payment notice is queued once after the paid term's canonical lessons are persisted.
 
+## Parameter limits and error 114
+
+SMS.ir limits each template parameter value to 25 Unicode characters. The adapter validates every
+parameter before dispatch with Unicode-aware counting. Display names longer than 25 characters are
+shortened only in the outbound SMS parameter (word-aware with an ellipsis) without changing stored
+student or teacher identity. Missing, empty, control-character or oversized non-name parameters fail
+closed locally with a safe machine diagnostic and no provider request. Provider error 114 is treated
+as a permanent parameter-validation failure (`parameter_validation`), never retried unchanged, and
+logged without parameter values or personal data. DATE is prohibited as an SMS template variable;
+recipients are directed to their account. Shared event data and email/WhatsApp/portal channels keep
+their date/time copy unaffected. Provider template approval must match the reviewed bodies and
+NAME-only parameters above before template IDs are saved.
+
 ## SMS.ir readiness
 
 1. Verify the SMS.ir account, sender/line, API endpoint, authentication and Iran delivery rules
    against current provider documentation.
 2. Save the write-only API key, sender and endpoint under Integrations → SMS.ir.
-3. Create each reviewed body in SMS.ir, then optionally save its provider template ID and a
-   template endpoint. The settings fields are `template_<key>_id` for the nine keys above:
+3. Update/create each reviewed body in SMS.ir for error 114 (remove the DATE parameter from
+   `teacher_new_booking` and `teacher_absence_notice`; keep only NAME), then optionally save its
+   provider template ID and a template endpoint. The settings fields are `template_<key>_id` for the nine keys above:
    `template_teacher_new_booking_id`, `template_teacher_coord_request_id`,
    `template_teacher_intro_cancelled_id`, `template_teacher_class_cancelled_id`,
    `template_teacher_absence_notice_id`, `template_teacher_change_rejected_id`,

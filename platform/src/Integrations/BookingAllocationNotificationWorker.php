@@ -90,6 +90,7 @@ final class BookingAllocationNotificationWorker {
             if(!$locked||$locked->state!=='sending')throw new \RuntimeException('Offer notification lease changed');
             $now=gmdate('Y-m-d H:i:s');$attempt=(int)$locked->attempt_count;
             $smsAccepted=(string)($sms['state']??'')==='accepted';
+            $smsParameterValidation=(string)($sms['state']??'')==='failed'&&str_contains((string)($sms['diagnostic']??''),'parameter_validation');
             if($accepted||$smsAccepted){
                 // One accepted transport is a hand-off. The email switch is channel authority for
                 // email only, so a suppressed or refused email must never cancel an accepted SMS,
@@ -101,7 +102,8 @@ final class BookingAllocationNotificationWorker {
                     $error=in_array((string)($sms['state']??''),array('failed','unknown','retryable'),true)?($sms['diagnostic']??null):null;
                 }elseif($emailAttempted){$error='send_refused';}
                 $data=array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$error,'next_attempt_at'=>null);
-            }elseif($suppressed){$data=array('state'=>'cancelled','last_error_code'=>'email_disabled_by_administrator','next_attempt_at'=>null);}
+            }elseif($smsParameterValidation){$data=array('state'=>'failed','last_error_code'=>($sms['diagnostic']??null)?:'sms_parameter_validation','next_attempt_at'=>null);}
+            elseif($suppressed){$data=array('state'=>'cancelled','last_error_code'=>'email_disabled_by_administrator','next_attempt_at'=>null);}
             elseif($attempt>=3){$data=array('state'=>'failed','last_error_code'=>($sms['diagnostic']??null)?:'send_refused','next_attempt_at'=>null);}
             else{$data=array('state'=>'retryable','last_error_code'=>($sms['diagnostic']??null)?:'send_refused','next_attempt_at'=>gmdate('Y-m-d H:i:s',time()+300));}
             $repo->updateNotification($id,'sending',$data+array('lease_expires_at'=>null,'updated_at'=>$now));$repo->commit();

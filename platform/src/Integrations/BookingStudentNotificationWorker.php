@@ -126,6 +126,10 @@ final class BookingStudentNotificationWorker {
             // as cancelled because email is disabled, and it must not be retried because email
             // was refused.
             $mobileAccepted=(string)($mobile['state']??'')==='accepted';
+            $mobileParameterValidation=(string)($mobile['state']??'')==='failed'&&(
+                str_contains((string)$mobileDiagnostic,'parameter_validation')
+                || array_filter((array)($mobile['channels']??array()),static fn($channel):bool=>is_array($channel)&&(int)($channel['provider_code']??0)===114)!==array()
+            );
             if($smsOnly){
                 if($mobileAccepted){$state='handed_off';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$mobileDiagnostic),$leaseDigest);}
                 elseif((string)($mobile['state']??'')==='skipped'){$state='cancelled';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'mobile_skipped'),$leaseDigest);}
@@ -135,8 +139,9 @@ final class BookingStudentNotificationWorker {
             }
             if($emailSuppressed&&!$mobileAccepted){$state='cancelled';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>'email_disabled_by_administrator'),$leaseDigest);}
             elseif($accepted||$mobileAccepted){$state='handed_off';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$mobileDiagnostic),$leaseDigest);}
-            elseif((int)$locked->attempt_count>=self::MAX_ATTEMPTS){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>'send_refused'),$leaseDigest);}
-            else{$state='retryable';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>gmdate('Y-m-d H:i:s',time()+300),'last_error_code'=>'send_refused'),$leaseDigest);}
+            elseif($mobileParameterValidation){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'send_refused'),$leaseDigest);}
+            elseif((int)$locked->attempt_count>=self::MAX_ATTEMPTS){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'send_refused'),$leaseDigest);}
+            else{$state='retryable';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>gmdate('Y-m-d H:i:s',time()+300),'last_error_code'=>$mobileDiagnostic?:'send_refused'),$leaseDigest);}
             $repository->commit();return array('notification_id'=>$notificationId,'state'=>$state,'transport_accepted'=>$accepted||$mobileAccepted,'recipient_delivery_confirmed'=>false,'mobile'=>$mobile);
         }catch(\Throwable $error){$repository->rollback();throw $error;}
     }
@@ -175,10 +180,12 @@ final class BookingStudentNotificationWorker {
         // explains why the hand-off failed instead of only that it failed.
         foreach((array)($mobile['channels']??array()) as $result){
             if(!is_array($result))continue;
+            $failure=trim((string)($result['permanent_failure']??''));
             $code=trim((string)($result['provider_code']??''));
-            if($code==='')$code=trim((string)($result['permanent_failure']??''));
-            if($code==='')continue;
-            $reason=$reason.'_'.$code;
+            $selected=$failure!==''?$failure:($code!==''?$code:'');
+            if($selected==='')continue;
+            if($code!==''&&$code!==$selected)$selected.='_'.$code;
+            $reason=$reason.'_'.$selected;
             break;
         }
         $reason=preg_replace('/[^a-z0-9_]+/','_',strtolower($reason))??'unknown';

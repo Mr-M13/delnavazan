@@ -6,9 +6,11 @@ function wp_json_encode($value): string { return json_encode($value, JSON_UNESCA
 require_once dirname(__DIR__).'/src/Integrations/Notifications/PhoneNumberNormalizer.php';
 require_once dirname(__DIR__).'/src/Integrations/Notifications/SmsIrTemplateRegistry.php';
 require_once dirname(__DIR__).'/src/Integrations/SmsIrAdapter.php';
+require_once dirname(__DIR__).'/src/Integrations/Notifications/SmsParameterValidator.php';
 
 use Delnavazan\Platform\Integrations\Notifications\SmsIrTemplateRegistry;
 use Delnavazan\Platform\Integrations\SmsIrAdapter;
+use Delnavazan\Platform\Integrations\Notifications\SmsParameterValidator;
 
 final class SmsIrSettingsFixture {
     public function __construct(private array $values, private bool $ready = true) {}
@@ -37,16 +39,16 @@ $adapter->sendBookingNotification('+989121234567', 84, 'ignored by the approved 
 ));
 $introPayload = json_decode((string)($calls[1][1]['body']??''), true);
 $introText = (string)($introPayload['MessageText']??'');
-if ($introText !== "دلنوازان: ندا عزیز\nشما یک درخواست معارفه جدید برای شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ تا ۱۸:۰۰ به وقت Asia/Tehran دارید. \ndelnavazan.com"
+if ($introText !== "دلنوازان: ندا عزیز\nشما یک درخواست معارفه جدید دارید.\nDelnavazan.com"
     || str_contains($introText, '#')
     || str_contains($introText, 'کلاس آشنایی')) {
     throw new RuntimeException('SMS.ir new-booking template mapping failed');
 }
 $adapter->sendBookingNotification('+989121234567', 87, 'ignored by the approved template', 'lesson.cancelled.teacher', array(
-    'teacher'=>'ندا','course'=>'تار','student'=>'باران','when'=>'شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰',
+    'teacher'=>'ندا','course'=>'تار','student'=>'باران','when'=>'2026-11-05 17:00',
 ));
 $classCancelledPayload = json_decode((string)($calls[2][1]['body']??''), true);
-if (($classCancelledPayload['MessageText']??'') !== 'دلنوازان: کلاس «تار» شما با باران در شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ لغو شد.') {
+if (($classCancelledPayload['MessageText']??'') !== 'دلنوازان: کلاس «تار» شما با باران در 2026-11-05 17:00 لغو شد.') {
     throw new RuntimeException('SMS.ir class-cancelled template mapping failed');
 }
 $callCountBefore = count($calls);
@@ -73,6 +75,7 @@ $templateSettings = new SmsIrSettingsFixture(array('sms_ir'=>array(
     'api_key'=>'write-only','sender_id'=>'3000xxxx',
     'template_endpoint'=>'https://sms-ir.example.test/verify',
     'template_teacher_new_booking_id'=>'12345',
+    'template_teacher_absence_notice_id'=>'55555',
     'template_teacher_onboarding_invitation_id'=>'673910',
     'template_teacher_term_payment_id'=>'771133',
 )));
@@ -90,8 +93,8 @@ if (empty($templateResult['acknowledged'])
     || ($templateCalls[0][0]??'') !== 'https://sms-ir.example.test/verify'
     || (int)($templatePayload['templateId']??0) !== 12345
     || ($templatePayload['mobile']??'') !== '+989121234567'
-    || array_column((array)($templatePayload['parameters']??array()), 'name') !== array('NAME','DATE')
-    || array_column((array)($templatePayload['parameters']??array()), 'value') !== array('ندا','2026-11-05 17:00:00')) {
+    || array_column((array)($templatePayload['parameters']??array()), 'name') !== array('NAME')
+    || array_column((array)($templatePayload['parameters']??array()), 'value') !== array('ندا')) {
     throw new RuntimeException('SMS.ir configured template mapping failed');
 }
 $onboardingResult = $templateAdapter->sendBookingNotification('+989121234567', 88, 'ignored', 'teacher.onboarding_invitation.teacher', array('name'=>'ندا'));
@@ -110,4 +113,49 @@ if (empty($termResult['acknowledged'])
     || array_column((array)($termPayload['parameters']??array()), 'value') !== array('باران')) {
     throw new RuntimeException('SMS.ir term-payment template mapping failed');
 }
+
+/* New templates require only NAME; DATE values are ignored, long Unicode names shorten safely. */
+$missingDateCalls = array();
+$missingDateAdapter = new SmsIrAdapter($templateSettings, static function(string $url, array $args) use (&$missingDateCalls): array {
+    $missingDateCalls[] = array($url, $args);
+    return array('code'=>200, 'body'=>'{"status":1}');
+});
+$missingDate = $missingDateAdapter->sendBookingNotification('+989121234567', 91, 'ignored', 'attendance.absence_reported.teacher', array('teacher'=>'ندا','student'=>'باران'));
+$missingDatePayload = json_decode((string)($missingDateCalls[0][1]['body']??''), true);
+if (empty($missingDate['acknowledged']) || array_column((array)($missingDatePayload['parameters']??array()), 'name') !== array('NAME')) {
+    throw new RuntimeException('Absence SMS must require only NAME and never require DATE');
+}
+$longPersian = $missingDateAdapter->sendBookingNotification('+989121234567', 92, 'ignored', 'attendance.absence_reported.teacher', array('student'=>'باران سادات موسوی حسینی کرمانی'));
+$longPayload = json_decode((string)($missingDateCalls[1][1]['body']??''), true);
+$longName = (string)($longPayload['parameters'][0]['value']??'');
+if (empty($longPersian['acknowledged']) || mb_strlen($longName, 'UTF-8') > 25 || !str_ends_with($longName, '…') || mb_check_encoding($longName, 'UTF-8') !== true) {
+    throw new RuntimeException('Long Persian display names must shorten to 25 Unicode characters with an ellipsis');
+}
+$longEnglish = $missingDateAdapter->sendBookingNotification('+989121234567', 93, 'ignored', 'booking.new.teacher', array('teacher'=>'Alexandria Montgomery-Wellington'));
+$longEnglishPayload = json_decode((string)($missingDateCalls[2][1]['body']??''), true);
+$longEnglishName = (string)($longEnglishPayload['parameters'][0]['value']??'');
+if (empty($longEnglish['acknowledged']) || mb_strlen($longEnglishName, 'UTF-8') > 25) {
+    throw new RuntimeException('Long English display names must shorten to 25 characters');
+}
+$callCountBeforeValidation = count($calls);
+$longCourse = $adapter->sendBookingNotification('+989121234567', 94, 'ignored', 'lesson.cancelled.teacher', array('course'=>'این نام دوره بسیار طولانی است و بیش از حد مجاز است','student'=>'باران','when'=>'2026-11-05 17:00'));
+if (($longCourse['permanent_failure']??'') !== 'parameter_validation' || count($calls) !== $callCountBeforeValidation) {
+    throw new RuntimeException('SMS parameters longer than 25 characters must fail before any provider request');
+}
+$error114 = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>400, 'body'=>'{"status":114,"message":"طول رشته مقدار پارامتر، بیش از حد مجاز (25 کاراکتر) میباشد"}'));
+$error114Result = $error114->sendBookingNotification('+989121234567', 95, 'ignored', 'booking.new.teacher', array('teacher'=>'ندا'));
+if (($error114Result['permanent_failure']??'') !== 'parameter_validation' || (int)($error114Result['provider_code']??0) !== 114 || !empty($error114Result['ambiguous']) || str_contains(json_encode($error114Result, JSON_UNESCAPED_UNICODE), 'باران')) {
+    throw new RuntimeException('Provider error 114 must be a permanent safe parameter-validation failure');
+}
+$error114HttpOk = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>200, 'body'=>'{"status":114,"message":"parameter too long"}'));
+$error114OkResult = $error114HttpOk->sendBookingNotification('+989121234567', 96, 'ignored', 'booking.new.teacher', array('teacher'=>'ندا'));
+if (($error114OkResult['permanent_failure']??'') !== 'parameter_validation' || (int)($error114OkResult['provider_code']??0) !== 114) {
+    throw new RuntimeException('Provider error 114 in a 2xx response must be a parameter-validation failure');
+}
+$unicodeBoundary = SmsParameterValidator::validateParameters(array(array('name'=>'NAME','value'=>str_repeat('ب', 25))));
+$unicodeTooLong = SmsParameterValidator::validateParameters(array(array('name'=>'NAME','value'=>str_repeat('ب', 26))));
+if (!$unicodeBoundary['ok'] || $unicodeTooLong['ok']) {
+    throw new RuntimeException('SMS parameter length must count Persian Unicode characters at the 25 character boundary');
+}
+
 echo "SMS.ir adapter unit passed\n";

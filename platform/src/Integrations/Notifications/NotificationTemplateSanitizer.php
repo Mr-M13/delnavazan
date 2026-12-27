@@ -47,6 +47,7 @@ final class NotificationTemplateSanitizer {
                 foreach($matches[1] as $code){
                     if(preg_match('/^[a-z][a-z0-9_]{0,63}$/',$code)!==1){$unknown[$code]=true;continue;}
                     if(!in_array($code,$allowed,true))$unknown[$code]=true;
+                    if($channel==='sms'&&$code==='date')$errors[]='SMS messages cannot include the date placeholder; direct recipients to their account.';
                 }
             }
             // A single brace or an unclosed placeholder is an authoring mistake, not literal text.
@@ -150,7 +151,6 @@ final class NotificationTemplateSanitizer {
             if($channel==='sms'&&in_array($code,array('claim_url','invitation_code'),true))continue;
             if(in_array($code,$variables,true))$required[]=$code;
         }
-        if($channel==='sms'&&in_array('date',$variables,true))$required[]='date';
         return array_values(array_unique($required));
     }
 

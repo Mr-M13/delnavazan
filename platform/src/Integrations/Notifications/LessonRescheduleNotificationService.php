@@ -1,6 +1,8 @@
 <?php
 namespace Delnavazan\Platform\Integrations\Notifications;
 
+require_once __DIR__.'/SmsParameterValidator.php';
+
 use Delnavazan\Platform\Core\Application\IntegrationSettingsService;
 use Delnavazan\Platform\Core\Application\LessonRescheduleStore;
 use Delnavazan\Platform\Core\Application\NotificationSupport;
@@ -83,18 +85,20 @@ final class LessonRescheduleNotificationService {
                 if($channel==='sms'&&empty($recipient['phone']))throw new \RuntimeException('reschedule_recipient_unresolved');
                 $rendered=$this->render($proposal,(string)$locked->event_type,(string)$locked->audience,(string)($recipient['name']??''),$recipient);
                 $this->recordInbox($proposal,(string)$locked->event_type,(string)$locked->audience,$rendered['variables']);
-                $ok=match($channel){
+                $delivery=match($channel){
                     'sms'=>$this->sendSms($locked,$proposal,$rendered,$recipient),
-                    default=>(bool)($this->transport)((string)$recipient['email'],$rendered['subject'],$rendered['body'],(string)$locked->audience,$rendered['button_parts']??null),
+                    default=>array('ok'=>(bool)($this->transport)((string)$recipient['email'],$rendered['subject'],$rendered['body'],(string)$locked->audience,$rendered['button_parts']??null),'terminal'=>false,'code'=>'transport_failed'),
                 };
+                $ok=(bool)($delivery['ok']??false);
                 $now=gmdate('Y-m-d H:i:s',(int)($this->clock)());
                 if($ok){
                     $this->store->updateNotification((int)$locked->id,array('state'=>'sent','attempt_count'=>(int)$locked->attempt_count+1,'sent_at'=>$now,'last_error_code'=>null,'updated_at'=>$now));
                     $sent++;
                 }else{
                     $attempt=(int)$locked->attempt_count+1;
-                    $state=$attempt>=self::MAX_ATTEMPTS?'failed':'retry';
-                    $this->store->updateNotification((int)$locked->id,array('state'=>$state,'attempt_count'=>$attempt,'next_attempt_at'=>gmdate('Y-m-d H:i:s',(int)($this->clock)()+min(3600,60*(2**min(5,$attempt)))),'last_error_code'=>'transport_failed','updated_at'=>$now));
+                    $state=!empty($delivery['terminal'])?'failed':($attempt>=self::MAX_ATTEMPTS?'failed':'retry');
+                    $code=(string)($delivery['code']??'transport_failed');
+                    $this->store->updateNotification((int)$locked->id,array('state'=>$state,'attempt_count'=>$attempt,'next_attempt_at'=>$state==='failed'?null:gmdate('Y-m-d H:i:s',(int)($this->clock)()+min(3600,60*(2**min(5,$attempt)))),'last_error_code'=>$code,'updated_at'=>$now));
                     $failed++;
                 }
                 $this->store->commit();
@@ -107,17 +111,21 @@ final class LessonRescheduleNotificationService {
     }
 
     /** Independent Teacher SMS leg for a reschedule rejected row. */
-    private function sendSms(object $locked,object $proposal,array $rendered,array $recipient):bool{
+    private function sendSms(object $locked,object $proposal,array $rendered,array $recipient):array{
         $eventKey=(string)$rendered['event_key'];
-        if(!($this->smsAllowed)($eventKey))return false;
+        if(!($this->smsAllowed)($eventKey))return array('ok'=>false,'terminal'=>false,'code'=>'transport_failed');
         $to=PhoneNumberNormalizer::toE164((string)($recipient['phone']??''),(string)($recipient['country']??'IR'));
-        if($to==='')return false;
-        if(($this->suppressed)((int)$proposal->teacher_id,$eventKey))return false;
+        if($to==='')return array('ok'=>false,'terminal'=>false,'code'=>'transport_failed');
+        if(($this->suppressed)((int)$proposal->teacher_id,$eventKey))return array('ok'=>false,'terminal'=>false,'code'=>'transport_failed');
         $parameters=(array)$rendered['variables'];
-        foreach($parameters as $value)if(is_array($value)||is_object($value))return false;
+        foreach($parameters as $value)if(is_array($value)||is_object($value))return array('ok'=>false,'terminal'=>false,'code'=>'transport_failed');
         try{$result=($this->smsSender)($to,(int)$locked->id,$eventKey,$parameters);}
-        catch(\Throwable $error){return false;}
-        return !empty($result['acknowledged']);
+        catch(\Throwable $error){return array('ok'=>false,'terminal'=>false,'code'=>'transport_failed');}
+        if(!empty($result['acknowledged']))return array('ok'=>true,'terminal'=>false,'code'=>'');
+        if(SmsParameterValidator::isParameterValidationFailure((array)$result)){
+            return array('ok'=>false,'terminal'=>true,'code'=>SmsParameterValidator::diagnostic((array)$result,''));
+        }
+        return array('ok'=>false,'terminal'=>false,'code'=>'transport_failed');
     }
 
     private function render(object $proposal,string $eventType,string $audience,string $name,array $recipient=array()):array{

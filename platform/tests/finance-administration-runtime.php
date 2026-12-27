@@ -11,6 +11,7 @@ if (getenv('DZN_FINANCE_RUNTIME_TEST') !== 'authority' || !defined('WP_CLI') || 
 use Delnavazan\Platform\Core\Application\CommercialCatalogueService;
 use Delnavazan\Platform\Core\Application\Finance\FinanceIdempotency;
 use Delnavazan\Platform\Core\Application\Finance\FinanceSettingsService;
+use Delnavazan\Platform\Core\Application\Finance\FinanceSupport;
 use Delnavazan\Platform\Core\Application\Finance\LedgerCsvImportService;
 use Delnavazan\Platform\Core\Application\Finance\Read\FinanceAdminReadService;
 use Delnavazan\Platform\Core\Application\Finance\Intro\{IntroCheckoutInitiationService,IntroCheckoutReturnReadService,IntroPaymentService};
@@ -19,6 +20,7 @@ use Delnavazan\Platform\Core\Application\Finance\TeacherRateInheritanceService;
 use Delnavazan\Platform\Core\Application\Finance\TeacherRateService;
 use Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementBatchService;
 use Delnavazan\Platform\Admin\Controller\FinanceAdminController;
+use Delnavazan\Platform\Admin\Controller\FinanceReconciliationController;
 use Delnavazan\Platform\Core\Application\TeacherService;
 use Delnavazan\Platform\Core\Infrastructure\Migration\Migrator;
 use Delnavazan\Platform\Core\Support\Identifier;
@@ -652,6 +654,33 @@ $batchPreview = (new TeacherStatementBatchService())->preview($previousMonth);
 dzn_fin_runtime_assert(isset($batchPreview['month'], $batchPreview['period_start'], $batchPreview['period_end'], $batchPreview['teachers']), 'The monthly batch preview must return its period and candidate list');
 $batchResult = (new TeacherStatementBatchService())->run($previousMonth, array('issue' => '1', 'email' => ''), 'finance-runtime-batch-' . wp_generate_uuid4());
 dzn_fin_runtime_assert(isset($batchResult['summary']['teachers']) && is_array($batchResult['teachers']), 'The monthly batch must return an isolated per-Teacher result set');
+$_GET = array();
+
+/* ORP-FIN-008: a missing-snapshot row with a Lesson exposes Retry and context; a lesson-less row explains why Retry is unavailable. */
+$orpFinTeacher = (new TeacherService())->create(array('display_name' => 'Finance ORP FIN008 Teacher ' . $suffix, 'email' => 'finance-orp-fin008-' . $suffix . '@example.com', 'country_code' => 'IR', 'timezone' => 'Asia/Tehran'));
+$orpFinLesson = (int) $wpdb->insert($p . 'lessons', array(
+    'uid' => Identifier::uid(), 'reference_code' => 'DZN-LES-RT-FIN008-' . $suffix,
+    'student_id' => $studentId, 'teacher_id' => $orpFinTeacher, 'course_id' => $courseA,
+    'enrolment_id' => null, 'term_id' => null, 'lesson_type' => 'standard', 'status' => 'authorised',
+    'sequence_number' => null, 'current_schedule_version_id' => null, 'replacement_for_lesson_id' => null,
+    'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+    'archived_at' => null, 'archived_by' => null,
+));
+dzn_fin_runtime_assert($orpFinLesson > 0, 'ORP-FIN-008 lesson fixture required');
+$orpFinScoped = FinanceSupport::exception('snapshot_missing_for_lesson', 'Synthetic ORP-FIN-008 pending snapshot', array('teacher_id' => $orpFinTeacher, 'lesson_id' => $orpFinLesson), 1, $now, 'ORP-FIN-008 synthetic retryable context');
+$orpFinMissing = FinanceSupport::exception('snapshot_missing_for_lesson', 'Synthetic ORP-FIN-008 teacher context', array('teacher_id' => $orpFinTeacher), 1, $now, 'ORP-FIN-008 synthetic missing lesson context');
+$orpFinScopedRow = $wpdb->get_row($wpdb->prepare("SELECT reference_code,lesson_id FROM {$p}finance_exceptions WHERE id=%d", $orpFinScoped));
+$orpFinMissingRow = $wpdb->get_row($wpdb->prepare("SELECT reference_code,lesson_id FROM {$p}finance_exceptions WHERE id=%d", $orpFinMissing));
+dzn_fin_runtime_assert($orpFinScopedRow !== null && (int) $orpFinScopedRow->lesson_id === $orpFinLesson && (string) $orpFinScopedRow->reference_code !== '', 'A lesson-scoped snapshot exception must retain its Lesson and public reference');
+dzn_fin_runtime_assert($orpFinMissingRow !== null && $orpFinMissingRow->lesson_id === null && (string) $orpFinMissingRow->reference_code !== '', 'A lesson-less snapshot exception must remain distinguishable');
+$_GET = array('page' => 'dzn-finance-reconciliation');
+ob_start();
+FinanceReconciliationController::render();
+$orpFinHtml = (string) ob_get_clean();
+dzn_fin_runtime_assert(str_contains($orpFinHtml, (string) $orpFinScopedRow->reference_code) && str_contains($orpFinHtml, 'ORP-FIN-008 synthetic retryable context'), 'The reconciliation screen must show the exception reference and safe detail');
+dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Retry snapshot capture') && str_contains($orpFinHtml, 'Creates the missing snapshot.'), 'A lesson-scoped pending-snapshot exception must expose Retry snapshot capture');
+dzn_fin_runtime_assert(str_contains($orpFinHtml, (string) $orpFinMissingRow->reference_code) && str_contains($orpFinHtml, 'ORP-FIN-008 synthetic missing lesson context'), 'The reconciliation screen must show context for a lesson-less exception');
+dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Retry is unavailable for') && str_contains($orpFinHtml, 'no Lesson ID is recorded') && str_contains($orpFinHtml, 'Retry needs a Lesson ID'), 'A lesson-less pending-snapshot exception must explain why Retry cannot target a Lesson');
 $_GET = array();
 
 echo 'Finance administration runtime: PASS' . PHP_EOL;

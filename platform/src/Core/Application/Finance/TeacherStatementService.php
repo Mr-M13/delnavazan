@@ -37,6 +37,21 @@ final class TeacherStatementService {
     }
 
     /**
+     * The one missing-snapshot refusal for a statement command, scoped to the exact Lesson.
+     *
+     * A period-wide missing-snapshot failure must never be recorded as a teacher-only debt: the
+     * operator Retry path needs the Lesson identity to capture the exact missing immutable snapshot,
+     * and the resulting exception fingerprint must match LessonFinanceCaptureRecoveryService::recover()
+     * so a successful capture clears this debt. A statement-issue refusal additionally names the
+     * statement it blocked. No snapshot, rate, amount or pricing is derived or fabricated here.
+     */
+    public static function snapshotMissingRefusal(int $teacherId,int $lessonId,?int $statementId=null):FinanceRefusalException{
+        $scope=array('teacher_id'=>$teacherId,'lesson_id'=>$lessonId);
+        if($statementId!==null&&$statementId>0)$scope['statement_id']=$statementId;
+        return new FinanceRefusalException('snapshot_missing_for_lesson','A Lesson of the period has no Finance snapshot',$scope);
+    }
+
+    /**
      * §10.2 `draft`: one immutable line per Lesson, recorded totals and the timezone triple.
      *
      * `$periodBinding` is the binding the caller resolved when it constructed the period
@@ -103,7 +118,7 @@ final class TeacherStatementService {
             foreach($lines as $line)$stated[(int)$line->lesson_id]=$line;
             if((int)$statement->excluded_archived_count!==count($set['archived']))throw new FinanceRefusalException('statement_derivation_mismatch','The recorded archive exclusion count no longer matches the period',$scope);
             foreach(array_keys($set['active']) as $lessonId){
-                if(!isset($stated[$lessonId]))throw new FinanceRefusalException('snapshot_missing_for_lesson','Every Lesson of the period must be stated or counted as an archive exclusion',$scope);
+                if(!isset($stated[$lessonId]))throw self::snapshotMissingRefusal((int)$statement->teacher_id,(int)$lessonId,$statementId);
             }
             // Gate 6: every stored line is compared with the *current* effective snapshot and payability
             // evaluation — correction identity, disposition, basis, rate pair, currency and the exact
@@ -213,7 +228,12 @@ final class TeacherStatementService {
         $lines=array();
         foreach($set['active'] as $lessonId=>$context){
             if(!$context['finalised'])throw new FinanceRefusalException('lesson_not_finalised_in_period','A Lesson of the period is not finalised',array('teacher_id'=>$teacherId,'lesson_id'=>(int)$lessonId));
-            $effective=FinanceSnapshotIntegrity::effective($lessonId,$this->snapshots);
+            try{
+                $effective=FinanceSnapshotIntegrity::effective($lessonId,$this->snapshots);
+            }catch(\RuntimeException $error){
+                if($error->getMessage()==='snapshot_missing_for_lesson')throw self::snapshotMissingRefusal((int)$teacherId,(int)$lessonId);
+                throw $error;
+            }
             $evaluation=FinancePayabilityIntegrity::effective($lessonId,$this->evaluations,$this->snapshots);
             if(!$evaluation)throw new FinanceRefusalException('payability_pending','A Lesson of the period has no effective payability evaluation yet',array('teacher_id'=>$teacherId,'lesson_id'=>$lessonId));
             $disposition=(string)$evaluation->disposition;

@@ -278,7 +278,21 @@ $contains($reconciliation, array(
     'Resolve without repair',
     'does not create a snapshot',
     'correct that Finance blocker',
-), 'The reconciliation surface must distinguish snapshot retry from closing an exception');
+    'reference_code',
+    'safe_detail',
+    'occurrence_count',
+    'last_seen_at',
+    'Retry needs a Lesson ID',
+    'missingSnapshotWithoutLesson',
+    'no Lesson ID is recorded',
+), 'The reconciliation surface must distinguish snapshot retry from closing an exception and show actionable exception context');
+$statementDraftSource = $read('src/Core/Application/Finance/TeacherStatementService.php');
+$contains($statementDraftSource, array(
+    'public static function snapshotMissingRefusal(int $teacherId,int $lessonId,?int $statementId=null):FinanceRefusalException',
+    "throw self::snapshotMissingRefusal((int)\$teacherId,(int)\$lessonId);",
+    "throw self::snapshotMissingRefusal((int)\$statement->teacher_id,(int)\$lessonId,\$statementId);",
+    "if(\$error->getMessage()==='snapshot_missing_for_lesson')",
+), 'Statement snapshot failures must preserve the exact Lesson scope for operator recovery');
 $assert(str_contains($finance, 'Pending Checkout attempts usually need no action'), 'The payments surface must say that pending Checkout attempts need no routine action');
 
 // Teacher payout authority is statement management plus payment execution, never one alone.
@@ -487,6 +501,16 @@ $secondException = $financeSupport::exception('snapshot_missing_for_lesson', 'Sy
 $assert($firstException !== $secondException && count($freshStore->rows) === 2, 'Different fingerprints must remain distinct open exceptions');
 $repeatedException = $financeSupport::exception('snapshot_missing_for_lesson', 'Synthetic distinct scope', array('lesson_id' => 22), 1, '2026-11-01 10:00:00', null);
 $assert($repeatedException === $firstException && $freshStore->inserts === 2, 'A repeated identical raise must reuse the existing row');
+require_once $root . '/src/Core/Application/Finance/TeacherStatementService.php';
+$statementServiceClass = 'Delnavazan\\Platform\\Core\\Application\\Finance\\TeacherStatementService';
+$draftSnapshotRefusal = $statementServiceClass::snapshotMissingRefusal(15, 12);
+$assert($draftSnapshotRefusal->reasonCode() === 'snapshot_missing_for_lesson' && ($draftSnapshotRefusal->scope()['teacher_id'] ?? 0) === 15 && ($draftSnapshotRefusal->scope()['lesson_id'] ?? 0) === 12 && !isset($draftSnapshotRefusal->scope()['statement_id']), 'A statement-draft missing-snapshot refusal must name the exact Teacher and Lesson, not only the Teacher');
+$issueSnapshotRefusal = $statementServiceClass::snapshotMissingRefusal(15, 12, 77);
+$assert(($issueSnapshotRefusal->scope()['teacher_id'] ?? 0) === 15 && ($issueSnapshotRefusal->scope()['lesson_id'] ?? 0) === 12 && ($issueSnapshotRefusal->scope()['statement_id'] ?? 0) === 77, 'A statement-issue missing-snapshot refusal must name the Teacher, Lesson and blocked Statement');
+$recoveryFingerprint = \Delnavazan\Platform\Core\Application\Finance\FinanceIdempotency::fingerprint('snapshot_missing_for_lesson', array('teacher_id' => 15, 'lesson_id' => 12, 'statement_id' => null, 'snapshot_id' => null));
+$draftScope = $draftSnapshotRefusal->scope();
+$draftRefusalFingerprint = \Delnavazan\Platform\Core\Application\Finance\FinanceIdempotency::fingerprint($draftSnapshotRefusal->reasonCode(), array('teacher_id' => $draftScope['teacher_id'] ?? null, 'lesson_id' => $draftScope['lesson_id'] ?? null, 'statement_id' => $draftScope['statement_id'] ?? null, 'snapshot_id' => $draftScope['snapshot_id'] ?? null));
+$assert($recoveryFingerprint === $draftRefusalFingerprint, 'The draft refusal scope must match the Lesson capture-recovery fingerprint');
 // ---------------------------------------------------------------------------------------------
 // Whole-bundle regional pricing: one transaction, replay-safe command, truthful audit.
 //

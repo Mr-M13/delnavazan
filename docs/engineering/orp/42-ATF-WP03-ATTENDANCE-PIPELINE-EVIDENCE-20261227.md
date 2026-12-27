@@ -1,8 +1,14 @@
 # ATF-WP03 — Attendance Pipeline Evidence and Historical Recovery Analysis (2026-12-27)
 
-**Status:** Working source and diagnostic evidence record under the active freeze. All 57 findings
-remain OPEN/unwaived, all ATF items remain 0/52 operationally verified/closed, and no production
-write, database edit, secret access or blind historical settlement was performed by this session.
+**Status:** ATF-WP03 implementation, review, deployment and post-deploy read-only diagnostic evidence
+record under the active freeze. PR #1408 is merged and deployed (`main-fb578857dc1d`) after exact-head
+required CI 27/27 and temporary DeepSeek independent-session review APPROVED exact `bd131d43` (never
+GPT-6.2 approval; consolidated GPT-6.2 cross-model review queued). ATF-029/043/044 remain **not
+operationally verified or closed** pending operator O-1/O-2 evidence, verification of actual completed
+Lessons end-to-end and formal/cross-model verification; all 57 findings remain OPEN/unwaived and all
+ATF items remain 0/52 operationally verified/closed. No direct production database edit, interactive
+production shell, secret access or blind historical settlement was performed by this session;
+production changes were only the reviewed canonical deployment.
 
 **Companion records:** [`41-ADMINISTRATOR-TESTING-AND-FEEDBACK-REGISTER-20261227.md`](41-ADMINISTRATOR-TESTING-AND-FEEDBACK-REGISTER-20261227.md)
 §5.8/§6.2, [`39-OPERATOR-ACTIONS-ASSURANCE-AND-PHASE2-BRIEF-20261227.md`](39-OPERATOR-ACTIONS-ASSURANCE-AND-PHASE2-BRIEF-20261227.md)
@@ -10,12 +16,13 @@ write, database edit, secret access or blind historical settlement was performed
 
 ## 1. Verified production facts available to the session
 
-Read-only production diagnostic run `52071429210` on deployed build **`main-353e7d5e4c98`**
-(`353e7d5e4c98c2c6d23001c76bf86866c029506f`), schema 66, maintenance inactive (artifact
-`production-release-diagnostic-353e7d5e4c98c2c6d23001c76bf86866c029506f`):
+Post-deploy read-only production diagnostic run `52098069788` (2026-12-27) on deployed build
+**`main-fb578857dc1d`** (`fb578857dc1d2d4ae3b10f169b33a66744612ccf`), schema 66, maintenance inactive
+(artifact `production-release-diagnostic-fb578857dc1d2d4ae3b10f169b33a66744612ccf`, ID `17971965974`):
 
 | Field | Observed value |
 |---|---|
+| Deployment build / runtime | `main-fb578857dc1d`; schema `66` valid; maintenance `inactive`; WP `7.2`; PHP CLI `8.1.34` |
 | Attendance provider-evidence actor | configured `true` (structural check observed) |
 | Attendance settlement actor | configured `false` |
 | `canonical_attendance_cases` state distribution | `adjudicated: 2`, `ready_for_review: 1`, `settled: 4`; **no `settlement_pending`, no `open`** (7 total) |
@@ -23,11 +30,15 @@ Read-only production diagnostic run `52071429210` on deployed build **`main-353e
 | Canonical Lessons | `authorised: 55`, `completed: 23` |
 | Payability | `pending_total: 0`, `presumed_completion_review: 0` |
 | Finance exceptions | 7 open pre-existing lesson-less `snapshot_missing_for_lesson` rows (aggregate; prior ATF evidence IDs 12–18 are not re-identified by the diagnostic) |
-| Notification/recording containment | rule-engine cutover off/absent; recording containment active (`provider_control_verified=false`) |
+| Notification/recording containment | rule-engine cutover off/absent (12 processed events, no pending/overdue/retry deliveries); recording containment active (`policy=consent_first`, `provider_control_verified=false`, upcoming 65 total / 0 configured / 65 disabled, active classrooms configured 25 / disabled 69 / other 16 / reconciliation_failed 0) |
+| Migration/rollback/cron | 103 migration markers, lock absent, projection mismatch 0; rollback compatibility 0/true; cron `read_status=ok`, 49 valid events, 0 malformed |
+| Teacher role integrity | 11 active principals / 11 present / 0 missing; native WordPress role edit audit unavailable |
 
-The diagnostic is aggregate-only and does not establish per-Lesson cause, per-Student identity,
-per-provider session mapping, or a relationship between the 7 Finance exceptions and reported
-incomplete classes. Those remain subject to O-1/O-2 read-only operator evidence.
+The prior read-only diagnostic run `52071429210` on `main-353e7d5e4c98` reported the same aggregate
+attendance/payability/Finance-exception counts. Both diagnostics are aggregate-only and do not
+establish per-Lesson cause, per-Student identity, per-provider session mapping, selector usage on
+actual classes, or a relationship between the 7 Finance exceptions and reported incomplete classes.
+Those remain subject to O-1/O-2 read-only operator evidence.
 
 ## 2. Source-backed pipeline mapping
 
@@ -56,12 +67,12 @@ incomplete classes. Those remain subject to O-1/O-2 read-only operator evidence.
    which records delivered via `CanonicalLessonDeliveryService`, completes via
    `CanonicalLessonAuthorityService`, and invokes
    `LessonFinanceOrchestrationService::captureAfterCompletion(..., 'attendance_settlement')`.
-4. **Manual states and status authority:** `AdminAttendanceConfirmationService` now exposes a
+4. **Manual states and status authority:** `AdminAttendanceConfirmationService` exposes a
    controlled status selector (`delivered`, `student_no_show`, `interruption`,
    `teacher_non_delivery`, `review_required`, `record_no_change`, `reassess`) over the existing
-   attendance/delivery/Lesson/Finance authorities (implementation under review; see §5). It does
-   not write `completed` or Finance rows directly. The legacy `markAbsent()` command delegates to
-   the same authority; the Active Enrolments split delivery form is removed in favour of the same
+   attendance/delivery/Lesson/Finance authorities (implemented/deployed in PR #1408; see §5). It
+   does not write `completed` or Finance rows directly. The legacy `markAbsent()` command delegates
+   to the same authority; the Active Enrolments split delivery form is removed in favour of the same
    selector. Duplicate settlement/completion/snapshot/obligation creation is prevented by the
    canonical idempotency keys and append-only outcome/decision chains; `teacher_non_delivery`
    creates an academy obligation and cannot be removed by the selector.
@@ -140,21 +151,46 @@ not resolve or dismiss exceptions to clear warnings; no snapshot is fabricated.
 
 ## 5. Implementation status and acceptance layers
 
-- **Source implementation (branch `fix/orp-atf-wp03-attendance-status-20261227`):** canonical
-  attendance status selector in Academy Classes and Active Enrolments class detail; correction
-  reason/evidence required; append-only administrator audit; delivered/no-show/interruption via
-  canonical delivery/completion/Finance orchestration; non-delivery/review/no-change/reassess via
-  Phase-P intake; obligation and completion-reconciliation protections; deterministic idempotent
-  replay; runtime coverage for statuses, transitions, audit, Finance snapshot/payability/statement
-  and replacement/obligation invariants. This is **implementation only** until merged, deployed,
-  independently reviewed and operationally verified.
-- **Independent review:** temporary DeepSeek independent-session review (never GPT-6.2 approval;
-  consolidated GPT-6.2 review remains queued) required before merge per AGENTS.md §1.6.
-- **CI/regression:** exact-head required GitHub checks required; local lint/contracts are not a
-  substitute.
-- **Deployment:** not yet deployed by this session; production currently serves
-  `main-353e7d5e4c98`.
+- **Source implementation (PR #1408, merged `fb578857dc1d2d4ae3b10f169b33a66744612ccf`):**
+  canonical attendance status selector in Academy Classes and Active Enrolments class detail;
+  current canonical state displayed; correction reason/evidence required; append-only
+  administrator audit with verbatim validated reason, HMAC reference digest and surfaced
+  `attendance_status_audit_failed` on insert failure; delivered/no-show/interruption via canonical
+  delivery/completion/Finance orchestration; non-delivery/review/no-change/reassess via Phase-P
+  intake; academy obligation and completion-reconciliation protections; deterministic idempotent
+  replay with prior-outcome-bound settlement keys and no-op convergence on matching outcomes;
+  bounded fresh-version retry when closing an existing attendance case with honest
+  `case_close_pending`/`dzn_attendance_case_close_pending` reporting if still stale; legacy
+  `markAbsent()`/`class_delivery`/`class_attendance` delegate to the unified authority; Classes tab
+  includes completed ended Lessons with cancelled-label precedence; dialog selector resets on open.
+  Contract, UI-unit and runtime coverage exercises statuses, transitions, audit failure/replay,
+  Finance snapshot/payability/statement, replacement/obligation invariants, role permissions and
+  concurrency. Residual reviewer advisories (non-blocking): dead final-state guard after
+  `submitClaim()`, non-stale case-close failure after canonical writes remains a partial-success
+  edge, and a ~61-second runtime fixture wait.
+- **Independent review:** temporary DeepSeek independent-session review on
+  `deepseek/deepseek-flash#max` (child `ses_d497dd48fffe58NgWcotGbzbDd`; never GPT-6.2 approval)
+  returned CHANGES_REQUIRED on cycles 1–2 (`d60f3bea`, `f19327f5`) and **APPROVED** exact head
+  `bd131d43205c9ae8638ce6deea1be9790a26e108` on cycle 3 with advisories only. Approval applies only
+  to exact `bd131d43`; consolidated GPT-6.2 cross-model review remains queued.
+- **CI/regression:** exact-head PR runtime gate run `52081151906` **27/27 SUCCESS** for `bd131d43`
+  including `PHP source contracts` and `Post-intro runtime lifecycle`; post-merge `main` PR runtime
+  gate run `52082509157` SUCCESS for `fb578857`. Local gate checks ran natively on PHP 8.3.35
+  (Docker unavailable) and are recorded in PR #1408; they do not substitute for CI.
+- **Deployment:** canonical `Deploy production` run `52097702545` SUCCESS for exact `main`
+  `fb578857dc1d2d4ae3b10f169b33a66744612ccf`: before `main-353e7d5e4c98`, after
+  **`main-fb578857dc1d`**, schema 66 unchanged, 103 migrations unchanged,
+  `db_compatibility=unchanged`, primary smoke PASS, confirmation skipped, maintenance
+  `not_required`/inactive; deployment artifact
+  `production-deployment-fb578857dc1d2d4ae3b10f169b33a66744612ccf` (ID `17971581650`) and release
+  artifact `production-release-fb578857dc1d2d4ae3b10f169b33a66744612ccf` (ID `17971192792`);
+  archive SHA-256 `fa18c53c753495e7e06ac77985df4ff76a08d400e73cbf75a2bf7628296b198b`; backup
+  `/home/delnavaz/backups/delnavazan-production-cutover/20261227T105442Z-551999-fb578857dc1d2d4ae3b10f169b33a66744612ccf`.
+- **Post-deploy read-only diagnostic:** run `52098069788` SUCCESS on exact `main-fb578857dc1d`;
+  aggregate facts in §1. It verifies build/schema/maintenance and aggregate state only; it does not
+  verify remediation/selector usage or finding closure.
 - **Operational verification / formal closure:** **not performed**; ATF-029/043/044 remain
-  registered, findings remain OPEN/unwaived, and completion requires O-1/O-2 operator evidence,
-  deployed-build read-only verification, review of actual completed Lessons end-to-end, and formal
-  verification.
+  registered/not operationally verified, ORP-CLS-001 and all 57 findings remain OPEN/unwaived, and
+  completion requires O-1 actor provisioning/readiness, O-2 Finance exception evidence, review of
+  actual completed Lessons end-to-end (delivery → completion → Finance snapshot/payability →
+  statement), and formal/cross-model verification.

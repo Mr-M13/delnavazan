@@ -478,6 +478,30 @@ real-MariaDB `platform/runtime/bin/run-restore-point-fallback-runtime.sh` (Maria
 the isolated production-parity restore rehearsal (§7 and the operator package); recovery readiness
 is not claimed until that rehearsal succeeds.
 
+**Isolated drill config override:** a restored point contains the production `wp-config.php` (live
+credentials and salts) and the database may contain encrypted provider settings. For an isolated
+drill on a non-canonical root, pass `--config-override /absolute/path/to/isolated-wp-config.php`
+together with `--allow-alt-root`: the file must be an absolute regular non-symlink readable PHP
+file, must not resolve inside the canonical production tree, is refused on the canonical production
+root and without `--allow-alt-root`, is re-validated and staged as the restored `wp-config.php`
+(mode `0600`, replacing any archived config before the tree moves) before the restored tree moves
+into place. The override must point at the isolated database, use fresh salts and isolated
+`WP_HOME`/`WP_SITEURL` and the isolated site URL, and must never contain production secrets.
+Existing encrypted provider settings then fail closed under the fresh salts; production DB
+credentials are not used by the restored tree.
+
+To run the isolated drill, export before invoking the restore tool:
+`WP_ENVIRONMENT_TYPE=production` (required by the tool and set only inside the isolated target),
+`DZN_BACKUP_ROOT=/srv/dzn-isolated/backups`, `DZN_BACKUP_WP_ROOT=/srv/dzn-isolated/wordpress`
+(a non-production path; a root at `~/domains/delnavazan.com/public_html`, even on the isolated VM,
+is treated as canonical production and refuses `--config-override`) and
+`DZN_RESTORE_SMOKE_URL=http://127.0.0.1:<isolated-port>` (never the production URL; with blocked
+egress the default production smoke would fail after the import/file swap and leave maintenance
+active). The live alt-root `wp-config.php` before the restore must target the isolated database and
+report `wp_get_environment_type() === 'production'`; the override config does the same for the
+restored tree. This is a drill-only control; the normal production restore still uses the point's
+`wp-config.php`.
+
 Expected output ends with:
 
 ```
@@ -535,6 +559,11 @@ tar -C "$DZN_WP_DIR" --strip-components=1 -xzf "$HOME/backups/delnavazan-rollbac
 The disposable stack sets `WP_ENVIRONMENT_TYPE=local` and its own database, so `restore-point.sh`
 correctly refuses there; the drill uses the artifacts directly, which is the part that needs
 proving. Finish with `platform/runtime/bin/destroy.sh YES`.
+
+For a full restore-point isolation rehearsal (disposable isolated VM, separate WordPress root,
+blocked production/provider egress, fresh isolated salts/DB config), use `--allow-alt-root` with
+`--config-override /absolute/path/to/isolated-wp-config.php` as described in §6; never run the
+rehearsal against production or without network isolation/destruction controls.
 
 Never rehearse by copying `public_html` on the host and importing into it: the copy's
 `wp-config.php` points at the **production** database. A throwaway host directory is only safe

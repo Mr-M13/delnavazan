@@ -344,4 +344,4 @@ The denominator in §8 now also carries 52 ATF items with 0/52 verified/closed. 
 production baseline, containment, freeze and Phase 2 gate status (not submitted/not ready) remain
 unchanged; the ATF urgent queue is ATF-WP02 Finance exception recoverability, ATF-WP03 attendance
 pipeline/manual correction, ATF-WP04 classroom/recording provider verification and ATF-031
-DZN-STU-000035 read-only payment verification.
+DZN-STU-000035 read-only payment verification. **Follow-up execution (2026-12-27):** PR #1405 registered and merged the ATF register (`534e36c1`); PR #1406 implemented/deployed ORP-FIN-008/ORP-REM-044 (`353e7d5e4c98`, reviewed head `89c24b5a` temporary DeepSeek cycle 4 APPROVED; never GPT-6.2 approval), deployed via run `52070238723` and verified by read-only diagnostic run `52071429210` (7 pre-existing lesson-less exceptions IDs 12–18 remain pending operator O-2 evidence; findings remain OPEN/unwaived; ATF 0/52 operationally verified/closed; no restore/provider containment removal).

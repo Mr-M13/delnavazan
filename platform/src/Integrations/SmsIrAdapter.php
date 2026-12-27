@@ -1,9 +1,12 @@
 <?php
 namespace Delnavazan\Platform\Integrations;
 
+require_once __DIR__.'/Notifications/SmsParameterValidator.php';
+
 use Delnavazan\Platform\Core\Application\IntegrationSettingsService;
 use Delnavazan\Platform\Integrations\Notifications\PhoneNumberNormalizer;
 use Delnavazan\Platform\Integrations\Notifications\SmsIrTemplateRegistry;
+use Delnavazan\Platform\Integrations\Notifications\SmsParameterValidator;
 
 /** SMS.ir adapter. It is the only SMS provider and never acts as a channel fallback. */
 final class SmsIrAdapter {
@@ -37,12 +40,17 @@ final class SmsIrAdapter {
             $text = SmsIrTemplateRegistry::renderForEvent($eventKey, $variables);
             $templateId = $this->templateId((string)$template['key']);
             if ($templateId > 0) {
-                return $this->deliverTemplate(
-                    $to,
-                    $notificationId,
-                    $templateId,
-                    SmsIrTemplateRegistry::parametersForEvent($eventKey, $variables)
-                );
+                $parameters = SmsIrTemplateRegistry::parametersForEvent($eventKey, $variables);
+                $validation = SmsParameterValidator::validateParameters($parameters);
+                if (!$validation['ok']) {
+                    return array(
+                        'acknowledged'=>false,
+                        'permanent_failure'=>'parameter_validation',
+                        'reason'=>(string)($validation['reason']??'parameter_invalid'),
+                        'parameter'=>(string)($validation['parameter']??''),
+                    );
+                }
+                return $this->deliverTemplate($to, $notificationId, $templateId, $parameters);
             }
         }
         return $this->deliver($to, $text, $notificationId);
@@ -88,9 +96,13 @@ final class SmsIrAdapter {
             : wp_remote_post($endpoint, array('timeout'=>20,'redirection'=>0,'headers'=>array('x-api-key'=>(string)$this->settings->value('sms_ir','api_key'),'Content-Type'=>'application/json'),'body'=>wp_json_encode($payload)));
         if (is_wp_error($response)) return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'transport','ambiguous'=>true);
         $status=(int)wp_remote_retrieve_response_code($response);
-        if ($status<200||$status>=300) return array('acknowledged'=>false,'permanent_failure'=>$status>=500||$status===429?null:'send_refused','http'=>$status,'ambiguous'=>$status>=500||$status===429);
         $body=wp_remote_retrieve_body($response);
         $decoded=is_string($body)?json_decode($body,true):null;
+        $providerCode=SmsParameterValidator::providerErrorCode($decoded);
+        if ($providerCode===SmsParameterValidator::PROVIDER_ERROR_PARAMETER_LENGTH) {
+            return array('acknowledged'=>false,'permanent_failure'=>'parameter_validation','provider_code'=>$providerCode,'http'=>$status,'reason'=>'provider_parameter_validation','ambiguous'=>false);
+        }
+        if ($status<200||$status>=300) return array('acknowledged'=>false,'permanent_failure'=>$status>=500||$status===429?null:'send_refused','provider_code'=>$providerCode,'http'=>$status,'ambiguous'=>$status>=500||$status===429);
         $successful=is_array($decoded)&&(
             ($decoded['IsSuccessful']??null)===true
             ||($decoded['isSuccessful']??null)===true

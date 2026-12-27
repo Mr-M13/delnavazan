@@ -1,6 +1,8 @@
 <?php
 namespace Delnavazan\Platform\Integrations\Notifications;
 
+require_once __DIR__.'/SmsParameterValidator.php';
+
 /**
  * The SMS.ir templates used for event-owned SMS to Iranian (+98) destinations.
  *
@@ -23,9 +25,9 @@ final class SmsIrTemplateRegistry {
         return array(
             'teacher_new_booking'=>array(
                 'label'=>'Teacher · new booking request',
-                'body'=>"دلنوازان: #NAME# عزیز\nشما یک درخواست معارفه جدید برای #DATE# دارید. \ndelnavazan.com",
-                'variables'=>array('name','date'),
-                'sources'=>array('name'=>'teacher','date'=>'when'),
+                'body'=>"دلنوازان: #NAME# عزیز\nشما یک درخواست معارفه جدید دارید.\nDelnavazan.com",
+                'variables'=>array('name'),
+                'sources'=>array('name'=>'teacher'),
                 'events'=>array('booking.new.teacher'),
             ),
             'teacher_coord_request'=>array(
@@ -48,9 +50,9 @@ final class SmsIrTemplateRegistry {
             ),
             'teacher_absence_notice'=>array(
                 'label'=>'Teacher · student absence notice',
-                'body'=>"دلنوازان:هنرجو #NAME# برای‌کلاس #DATE# اعلام غیبت کرده است\nDelnavazan.com",
-                'variables'=>array('name','date'),
-                'sources'=>array('name'=>'student','date'=>'when'),
+                'body'=>"دلنوازان: هنرجو #NAME# برای کلاس پیش رو اعلام غیبت کرده است.\nاطلاعات بیشتر در حساب کاربری\nDelnavazan.com",
+                'variables'=>array('name'),
+                'sources'=>array('name'=>'student'),
                 'events'=>array('attendance.absence_reported.teacher'),
             ),
             'teacher_change_rejected'=>array(
@@ -143,6 +145,7 @@ final class SmsIrTemplateRegistry {
         foreach((array)($definition['sources']??array()) as $code=>$source){
             if(isset($variables[$source])&&is_scalar($variables[$source]))$out[(string)$code]=trim((string)$variables[$source]);
         }
+        if(isset($out['name']))$out['name']=SmsParameterValidator::displayName((string)$out['name']);
         return $out;
     }
 

@@ -296,7 +296,7 @@ foreach (array('lesson.access.student', 'lesson.reminder.teacher', 'lesson.cance
     $fail('unmapped SMS events cannot render a fallback body: ' . $smsEvent, $threw);
 }
 $newBookingSms = SmsIrTemplateRegistry::renderForEvent('booking.new.teacher', array('teacher' => 'ندا', 'course' => 'تار', 'student' => 'باران', 'when' => 'شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ تا ۱۸:۰۰', 'response_window' => '۲۴ ساعت', 'teacher_portal_url' => 'https://example.invalid/teacher-portal/'));
-$fail('the new-booking SMS renders the approved NAME and DATE copy', $newBookingSms === "دلنوازان: ندا عزیز\nشما یک درخواست معارفه جدید برای شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ تا ۱۸:۰۰ دارید. \ndelnavazan.com");
+$fail('the new-booking SMS renders the approved NAME-only copy', $newBookingSms === "دلنوازان: ندا عزیز\nشما یک درخواست معارفه جدید دارید.\nDelnavazan.com");
 $fail('the rendered SMS never leaks an unrendered placeholder', !str_contains($newBookingSms, '#') && !str_contains($newBookingSms, '{{'));
 $inventory = json_decode((string) file_get_contents($root . '/docs/NOTIFICATION-TEMPLATE-INVENTORY.json'), true);
 $fail('the generated inventory records every SMS.ir template', is_array($inventory) && count((array) ($inventory['sms_registry'] ?? array())) === count(SmsIrTemplateRegistry::definitions()));
@@ -306,7 +306,14 @@ foreach ($teacherSmsTemplates as $smsEvent => $templateKey) {
     $fail('the inventory maps the Teacher event to its own template: ' . $smsEvent, (string) ($smsByEvent[$smsEvent]['sms_registry_key'] ?? '') === $templateKey);
 }
 $absenceSms = SmsIrTemplateRegistry::renderForEvent('attendance.absence_reported.teacher', array('teacher' => 'ندا', 'student' => 'باران', 'when' => 'شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰'));
-$fail('the absence SMS uses the student name and date', $absenceSms === "دلنوازان:هنرجو باران برای‌کلاس شنبه ۱۰ آبان ۱۴۰۵، ساعت ۱۷:۰۰ اعلام غیبت کرده است\nDelnavazan.com");
+$fail('the absence SMS uses only the student name and never a date', $absenceSms === "دلنوازان: هنرجو باران برای کلاس پیش رو اعلام غیبت کرده است.\nاطلاعات بیشتر در حساب کاربری\nDelnavazan.com");
+foreach ($teacherSmsTemplates as $smsEvent => $templateKey) {
+    $declared = (string) (NotificationCatalogue::exactCopy($smsEvent, 'sms', NotificationCatalogue::PRIMARY_LOCALE)['body'] ?? '');
+    $fail('SMS copy never contains a date placeholder: ' . $smsEvent, !str_contains($declared, '{{date}}') && !str_contains((string) (SmsIrTemplateRegistry::definitions()[$templateKey]['body'] ?? ''), '#DATE#'));
+    $fail('SMS required variables never require date: ' . $smsEvent, !in_array('date', NotificationTemplateSanitizer::requiredVariables($smsEvent, 'sms'), true));
+}
+$fail('SMS validation rejects DATE placeholders to prevent recurrence', !NotificationTemplateSanitizer::validate('booking.new.teacher', 'sms', '', 'دلنوازان: {{name}} {{date}}')['ok']);
+$fail('shared catalogue data still carries date for other channels', in_array('date', NotificationCatalogue::variables('booking.new.teacher'), true));
 $coordSms = SmsIrTemplateRegistry::renderForEvent('booking.coordination.teacher', array('instrument' => 'تار', 'when' => '2026-12-21 11:30 Asia/Tehran', 'teacher_portal_url' => 'https://example.invalid/teacher-portal/'));
 $fail('the coordination SMS uses the exact unmatched-request copy', $coordSms === "دلنوازان:درخواستی برای  دریافت شده که با برنامه هیچ یک از مدرسان همخوانی ندارد. شما می توانید با مراجعه به حساب‌ کاربری خود این‌درخواست را مشاهده و در صورت امکان قبول‌کنید. \nDelnavazan.com");
 $invitationNoticeSms = SmsIrTemplateRegistry::renderForEvent('teacher.onboarding_invitation.teacher', array('name' => 'ندا'));

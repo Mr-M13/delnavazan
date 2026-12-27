@@ -281,6 +281,17 @@ namespace {
     \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$retrySms);
     $assert($retrySms->row->state==='retryable'&&$retrySms->row->last_error_code==='sms_retryable'&&$retrySms->row->next_attempt_at!==null,'Two refused transports must stay retryable with the SMS diagnostic.');
     $GLOBALS['mailAccepts']=true;
+    // Permanent SMS parameter validation (provider error 114) is terminal and is not retried.
+    \Delnavazan\Platform\Integrations\SmsIrAdapter::$result=array('acknowledged'=>false,'permanent_failure'=>'parameter_validation','provider_code'=>114,'reason'=>'provider_parameter_validation');
+    $GLOBALS['mailAccepts']=false;
+    $invalidSms=$allocation();
+    \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$invalidSms);
+    $assert($invalidSms->row->state==='failed'&&$invalidSms->row->next_attempt_at===null&&str_contains((string)$invalidSms->row->last_error_code,'parameter_validation'),'Provider parameter validation must fail terminal without retry.');
+    \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'failed','channels'=>array('sms'=>array('acknowledged'=>false,'permanent_failure'=>'parameter_validation','provider_code'=>114)));
+    $invalidMobile=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
+    $invalidMobileResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$invalidMobile);
+    $assert($invalidMobileResult['state']==='failed'&&$invalidMobile->row->next_attempt_at===null&&str_contains((string)$invalidMobile->row->last_error_code,'parameter_validation')&&str_contains((string)$invalidMobile->row->last_error_code,'114'),'Mobile parameter validation 114 must be terminal and preserve the safe diagnostic.');
+    $GLOBALS['mailAccepts']=true;
 
     echo "Booking student notification unit passed\n";
 }

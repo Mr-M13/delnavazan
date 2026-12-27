@@ -13,6 +13,7 @@ use Delnavazan\Platform\Integrations\MetaWhatsAppAdapter;
 use Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry;
 use Delnavazan\Platform\Integrations\Notifications\NotificationCatalogue;
 use Delnavazan\Platform\Integrations\Notifications\SmsIrTemplateRegistry;
+use Delnavazan\Platform\Integrations\Notifications\SmsParameterValidator;
 use Delnavazan\Platform\Integrations\SmsIrAdapter;
 
 require_once __DIR__ . '/../../../Core/Application/NotificationSupport.php';
@@ -28,6 +29,7 @@ require_once __DIR__ . '/../../SmsIrAdapter.php';
 require_once __DIR__ . '/../MetaWhatsAppTemplateRegistry.php';
 require_once __DIR__ . '/../NotificationCatalogue.php';
 require_once __DIR__ . '/../SmsIrTemplateRegistry.php';
+require_once __DIR__ . '/../SmsParameterValidator.php';
 require_once __DIR__ . '/NotificationEventRegistry.php';
 require_once __DIR__ . '/NotificationConditionEvaluator.php';
 require_once __DIR__ . '/NotificationRuleScheduler.php';
@@ -302,6 +304,7 @@ final class NotificationRuleEngine {
         $attemptSequence = (int) $row->attempt_count + 1;
         $attempted = false;
         $results = array();
+        $terminalReason = null;
 
         foreach ($channels as $channel) {
             $attemptId = $this->deliveries->insertAttempt(array(
@@ -317,10 +320,15 @@ final class NotificationRuleEngine {
                 $result = $this->handOffChannel((string) $channel, $row, $version, $contact, $variables, $copyOverrides, $facts, $attemptId);
                 $attempted = $attempted || !empty($result['provider_attempted']) || !empty($result['acknowledged']);
                 $results[$channel] = $result;
-                $this->deliveries->finishAttempt($attemptId, !empty($result['acknowledged']) ? 'acknowledged' : 'failed', array('outcome_code' => (string) ($result['reason'] ?? ($result['acknowledged'] ? 'acknowledged' : 'unknown')), 'finished_at' => $now, 'updated_at' => $now));
+                $outcome = (string) ($result['reason'] ?? ($result['acknowledged'] ? 'acknowledged' : 'unknown'));
+                if (!empty($result['terminal'])) {
+                    $outcome = 'parameter_validation' . (!empty($result['provider_code']) ? '_' . (int) $result['provider_code'] : '');
+                    $terminalReason = $outcome;
+                }
+                $this->deliveries->finishAttempt($attemptId, !empty($result['acknowledged']) ? 'acknowledged' : 'failed', array('outcome_code' => mb_substr($outcome, 0, 64), 'finished_at' => $now, 'updated_at' => $now));
             } catch (\Throwable $e) {
                 $results[$channel] = array('acknowledged' => false, 'reason' => 'handoff_error');
-                $this->deliveries->finishAttempt($attemptId, 'failed', array('outcome_code' => 'handoff_error: ' . mb_substr($e->getMessage(), 0, 48), 'finished_at' => $now, 'updated_at' => $now));
+                $this->deliveries->finishAttempt($attemptId, 'failed', array('outcome_code' => 'handoff_error: ' . get_class($e), 'finished_at' => $now, 'updated_at' => $now));
             }
         }
 
@@ -329,7 +337,7 @@ final class NotificationRuleEngine {
             $this->completeDelivery($deliveryId);
             return $attempted;
         }
-        $this->failDelivery($deliveryId, 'channel_failed');
+        $this->failDelivery($deliveryId, $terminalReason ?? 'channel_failed', $terminalReason !== null);
         return $attempted;
     }
 
@@ -423,7 +431,8 @@ final class NotificationRuleEngine {
             return array('acknowledged' => true, 'provider_attempted' => !empty($result['provider_attempted']) || !empty($result['idempotent']), 'reason' => (string) ($result['reason'] ?? 'acknowledged'));
         }
         if (!empty($result['permanent_failure'])) {
-            return array('acknowledged' => false, 'reason' => (string) $result['permanent_failure']);
+            $terminal = SmsParameterValidator::isParameterValidationFailure($result);
+            return array('acknowledged' => false, 'reason' => (string) $result['permanent_failure'], 'terminal' => $terminal, 'provider_code' => (int) ($result['provider_code'] ?? 0));
         }
         return array('acknowledged' => false, 'reason' => (string) ($result['reason'] ?? 'provider_failed'));
     }
@@ -447,7 +456,7 @@ final class NotificationRuleEngine {
         }
     }
 
-    private function failDelivery(int $deliveryId, string $reason): void {
+    private function failDelivery(int $deliveryId, string $reason, bool $terminal = false): void {
         $this->deliveries->begin();
         try {
             $row = $this->deliveries->delivery($deliveryId, true);
@@ -466,7 +475,15 @@ final class NotificationRuleEngine {
                 'workflow_version' => (int) $row->version_id,
             ));
             $now = gmdate('Y-m-d H:i:s');
-            if (!empty($closure['re_arm'])) {
+            if ($terminal) {
+                $terminalReason = mb_substr($reason, 0, 64);
+                $this->deliveries->updateDeliveryState($deliveryId, (int) $row->delivery_version, 'failed', array(
+                    'attempt_count' => (int) $row->attempt_count + 1,
+                    'last_error_code' => $terminalReason,
+                    'next_attempt_at' => null,
+                ), $now);
+                $this->deliveries->insertLog(array('delivery_id' => $deliveryId, 'event_key' => (string) $row->event_key, 'level' => 'error', 'code' => 'failed', 'detail' => $terminalReason, 'created_at' => $now));
+            } elseif (!empty($closure['re_arm'])) {
                 $this->deliveries->updateDeliveryState($deliveryId, (int) $row->delivery_version, 'queued', array(
                     'attempt_count' => (int) $row->attempt_count + 1,
                     'next_attempt_at' => (string) $closure['next_available_at'],

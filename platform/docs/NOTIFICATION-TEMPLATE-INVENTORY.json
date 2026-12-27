@@ -1,6 +1,6 @@
 {
-    "generated_at": "2026-12-16T13:54:34+00:00",
-    "catalogue_version": "2026-12-16",
+    "generated_at": "2026-12-27T10:52:36+00:00",
+    "catalogue_version": "2026-12-27",
     "source": "platform/src/Integrations/Notifications/NotificationCatalogue.php + MetaWhatsAppTemplateRegistry.php",
     "scope": "Repository source of truth. Published versions, prepared drafts and Meta approval rows are live WordPress data and are listed under live_checks_outstanding.",
     "totals": {
@@ -318,10 +318,9 @@
         {
             "template_key": "teacher_new_booking",
             "label": "Teacher · new booking request",
-            "body": "دلنوازان: #NAME# عزیز\nشما یک درخواست معارفه جدید برای #DATE# دارید. \ndelnavazan.com",
+            "body": "دلنوازان: #NAME# عزیز\nشما یک درخواست معارفه جدید دارید.\nDelnavazan.com",
             "variables": [
-                "name",
-                "date"
+                "name"
             ],
             "events": [
                 "booking.new.teacher"
@@ -365,10 +364,9 @@
         {
             "template_key": "teacher_absence_notice",
             "label": "Teacher · student absence notice",
-            "body": "دلنوازان:هنرجو #NAME# برای‌کلاس #DATE# اعلام غیبت کرده است\nDelnavazan.com",
+            "body": "دلنوازان: هنرجو #NAME# برای کلاس پیش رو اعلام غیبت کرده است.\nاطلاعات بیشتر در حساب کاربری\nDelnavazan.com",
             "variables": [
-                "name",
-                "date"
+                "name"
             ],
             "events": [
                 "attendance.absence_reported.teacher"

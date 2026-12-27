@@ -47,6 +47,7 @@ final class NotificationTemplateSanitizer {
                 foreach($matches[1] as $code){
                     if(preg_match('/^[a-z][a-z0-9_]{0,63}$/',$code)!==1){$unknown[$code]=true;continue;}
                     if(!in_array($code,$allowed,true))$unknown[$code]=true;
+                    if($channel==='sms'&&$code==='date')$errors[]='SMS messages cannot include the date placeholder; direct recipients to their account.';
                 }
             }
             // A single brace or an unclosed placeholder is an authoring mistake, not literal text.
@@ -139,8 +140,8 @@ final class NotificationTemplateSanitizer {
         $required=array();
         foreach(array('when','claim_code','claim_url','invitation_code','join_url') as $code){
             if($code==='join_url'&&$channel==='sms')continue;
-            // SMS is a short notification and may use {{date}} or omit the full time. The full email and
-            // portal copy still requires the class time.
+            // SMS is a short notification and may omit the full time (and must never use {{date}}).
+            // The full email and portal copy still requires the class time.
             if($code==='when'&&$channel==='sms')continue;
             // A dedicated one-time invitation carries its secret only in the email. Its portal,
             // WhatsApp and SMS copies are notification-only, so they are never forced to re-add it.
@@ -150,7 +151,6 @@ final class NotificationTemplateSanitizer {
             if($channel==='sms'&&in_array($code,array('claim_url','invitation_code'),true))continue;
             if(in_array($code,$variables,true))$required[]=$code;
         }
-        if($channel==='sms'&&in_array('date',$variables,true))$required[]='date';
         return array_values(array_unique($required));
     }
 

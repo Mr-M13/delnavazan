@@ -27,7 +27,7 @@ require_once __DIR__ . '/../../Core/Support/BrandIdentity.php';
  *   never rendered into a message.
  */
 final class NotificationCatalogue {
-    public const VERSION='2026-12-16';
+    public const VERSION='2026-12-27';
     public const PRIMARY_LOCALE='fa-IR';
     public const SUPPORTED_LOCALES=array('fa-IR','en');
 
@@ -601,12 +601,12 @@ Delnavazan Team'),
             self::PRIMARY_LOCALE=>array(
                 'email'=>array('subject'=>'دلنوازان · اطلاع غیبت هنرجو','body'=>"درود {{teacher}}،\n\n{{student}} برای جلسهٔ «{{course}}» در {{when}} ({{timezone}}) اطلاع غیبت فرستاده است.\n\nلطفاً با هنرجو هماهنگ کنید و در صورت توافق، زمان جایگزین همین جلسه را در پرتال مدرس ثبت کنید:\n{{teacher_portal_url}}\n\nاین درخواست در «کارهای مهم» پرتال مدرس نیز نمایش داده می‌شود.\n\nبا احترام، دلنوازان"),
                 'website'=>array('subject'=>'اطلاع غیبت هنرجو','body'=>'{{student}} برای جلسهٔ «{{course}}» در {{when}} اطلاع غیبت فرستاده است.'),
-                'sms'=>array('body'=>"دلنوازان:هنرجو {{name}} برای‌کلاس {{date}} اعلام غیبت کرده است\nDelnavazan.com"),
+                'sms'=>array('body'=>"دلنوازان: هنرجو {{name}} برای کلاس پیش رو اعلام غیبت کرده است.\nاطلاعات بیشتر در حساب کاربری\nDelnavazan.com"),
             ),
             'en'=>array(
                 'email'=>array('subject'=>'Delnavazan · student absence notice','body'=>"Hello {{teacher}},\n\n{{student}} reported an absence for the {{course}} session on {{when}} ({{timezone}}).\n\nPlease coordinate with the student and, if you both agree, record the replacement time for this session in the Teacher Portal:\n{{teacher_portal_url}}\n\nThis request also appears under priority tasks in the Teacher Portal.\n\nDelnavazan"),
                 'website'=>array('subject'=>'Student absence notice','body'=>'{{student}} reported an absence for the {{course}} session on {{when}}.'),
-                'sms'=>array('body'=>"Delnavazan: student {{name}} reported an absence for the {{date}} class\nDelnavazan.com"),
+                'sms'=>array('body'=>"Delnavazan: student {{name}} reported an absence for the upcoming class.\nMore information in your account\nDelnavazan.com"),
             ),
         ));
         $out[]=self::event('booking.coordination.teacher','Intro Request Needs a Teacher','booking','teacher','BookingCoordinationNotificationService','queue',array('email','website','sms'),'operational',true,array('teacher','instrument','course','when','teacher_portal_url'),'booking.coordination.teacher',array(
@@ -626,13 +626,13 @@ Delnavazan Team'),
                 'email'=>array('subject'=>'دلنوازان · رزرو تازه برای کلاس شما','body'=>"درود {{teacher}}،\n\nرزرو تازه‌ای برای کلاس «{{course}}» با هنرجو {{student}} ثبت شد.\n\nزمان کلاس: {{when}}\n\nلطفاً حداکثر تا {{response_window}} (تا {{response_deadline}}) پاسخ دهید. اگر در این بازه پاسخی ثبت نشود، درخواست به مدرس در دسترس بعدی ارجاع می‌شود.\n\nبرای بررسی جزئیات به پرتال مدرس بروید:\n{{teacher_portal_url}}\n\nبا احترام، دلنوازان"),
                 'website'=>array('subject'=>'رزرو تازه برای کلاس شما','body'=>'رزرو تازه‌ای برای کلاس «{{course}}» با هنرجو {{student}} در {{when}} ثبت شد. لطفاً تا {{response_window}} ({{response_deadline}}) پاسخ دهید؛ در غیر این صورت درخواست به مدرس در دسترس بعدی ارجاع می‌شود.'),
                 'whatsapp'=>array('body'=>'درود {{teacher}} عزیز، رزرو تازه‌ای برای کلاس {{course}} با هنرجو {{student}} در {{when}} ثبت شد. مهلت پاسخ {{response_window}} است؛ در غیر این صورت درخواست به مدرس بعدی ارجاع می‌شود. پرتال مدرس: {{teacher_portal_url}} — دلنوازان'),
-                'sms'=>array('body'=>"دلنوازان: {{name}} عزیز\nشما یک درخواست معارفه جدید برای {{date}} دارید. \ndelnavazan.com"),
+                'sms'=>array('body'=>"دلنوازان: {{name}} عزیز\nشما یک درخواست معارفه جدید دارید.\nDelnavazan.com"),
             ),
             'en'=>array(
                 'email'=>array('subject'=>'Delnavazan · new booking for your class','body'=>"Hello {{teacher}},\n\nA new booking for your {{course}} class with the student {{student}} has been received.\n\nClass time: {{when}}\n\nPlease respond within {{response_window}} (by {{response_deadline}}). If no response is recorded in that window, the request is offered to the next available Teacher.\n\nReview the details in the Teacher Portal:\n{{teacher_portal_url}}\n\nDelnavazan"),
                 'website'=>array('subject'=>'New booking for your class','body'=>'A new booking for your {{course}} class with the student {{student}} was received for {{when}}. Please respond within {{response_window}} ({{response_deadline}}); otherwise the request is offered to the next available Teacher.'),
                 'whatsapp'=>array('body'=>'Hello {{teacher}}, a new booking for your {{course}} class with the student {{student}} was received for {{when}}. Please respond within {{response_window}}; otherwise the request is offered to the next Teacher. Teacher Portal: {{teacher_portal_url}} — Delnavazan'),
-                'sms'=>array('body'=>"Delnavazan: Dear {{name}}, you have a new introductory request for {{date}}. \ndelnavazan.com"),
+                'sms'=>array('body'=>"Delnavazan: Dear {{name}}, you have a new introductory request.\nDelnavazan.com"),
             ),
         ));
         $out[]=self::event('booking.cancelled.teacher','Intro Cancelled','booking','teacher','IntroLessonLifecycleService','queue',array('email','website'),'operational',true,array('teacher','student','course','when','teacher_portal_url'),'booking.cancelled.teacher',array(

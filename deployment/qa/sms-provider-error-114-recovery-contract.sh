@@ -59,6 +59,42 @@ must_contain "$workflow" ".post_verification.duplicate_prevented == true" "dupli
 must_contain "$pr_gate" "sms-provider-error-114-recovery-contract.sh" "PR gate wiring"
 must_contain "$pr_gate" "sms-provider-error-114-recovery-unit.php" "recovery behavioural unit gate wiring"
 must_contain "$agents" "sms-provider-error-114-recovery.sh" "AGENTS synchronization"
+# Offline SSH argument-mapping regression: the wrapper must pass exactly eight non-empty
+# Q+base64 operands after `bash -s --`, with no dummy operand shifting $1..$8.
+tmp_args="$(mktemp -d)"
+trap 'rm -rf "$tmp_args"' EXIT
+cat > "$tmp_args/ssh" <<'SHIM'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$SMS114_SSH_CAPTURE"
+cat >/dev/null || true
+exit 0
+SHIM
+chmod +x "$tmp_args/ssh"
+sha_fixture="0123456789abcdef0123456789abcdef01234567"
+PATH="$tmp_args:$PATH" PRODUCTION_SSH_USER=fixture PRODUCTION_SSH_PRIVATE_KEY_FILE=/dev/null PRODUCTION_KNOWN_HOSTS_FILE=/dev/null SMS114_SSH_CAPTURE="$tmp_args/capture-empty"   bash "$wrapper" report "$sha_fixture" >/dev/null
+PATH="$tmp_args:$PATH" PRODUCTION_SSH_USER=fixture PRODUCTION_SSH_PRIVATE_KEY_FILE=/dev/null PRODUCTION_KNOWN_HOSTS_FILE=/dev/null SMS114_SSH_CAPTURE="$tmp_args/capture-space"   bash "$wrapper" report "$sha_fixture" "a b" "c d" >/dev/null
+python3 - "$tmp_args/capture-empty" "$tmp_args/capture-space" "$sha_fixture" <<'PYCHECK'
+import base64, sys
+path, spaced, sha = sys.argv[1:4]
+def after_dashdash(file):
+    lines = open(file, encoding="utf-8").read().splitlines()
+    return lines[lines.index("--") + 1:]
+def decode(token):
+    assert token.startswith("Q") and len(token) >= 1, "missing Q prefix"
+    return base64.b64decode(token[1:] + "==="[:(-len(token[1:])) % 4]).decode("utf-8")
+args = after_dashdash(path)
+assert len(args) == 8, f"expected 8 ssh operands, got {len(args)}"
+assert all(a.startswith("Q") for a in args), "every ssh operand must be Q+base64 and non-empty"
+decoded = [decode(a) for a in args]
+assert decoded[0] == "domains/delnavazan.com/public_html", decoded[0]
+assert decoded[1] == "report" and decoded[2] == sha and decoded[3] == "" and decoded[4] == "" and decoded[5] == "none", decoded[:6]
+assert decoded[6].startswith("PD9waHA"), "payload operand missing"
+assert decoded[7].startswith("IyEvdXNyL2Jpbi"), "guard operand missing"
+space_decoded = [decode(a) for a in after_dashdash(spaced)]
+assert space_decoded[3] == "a b" and space_decoded[4] == "c d", "empty/spaced args must round-trip"
+print("SMS 114 SSH operand mapping OK")
+PYCHECK
+
 if grep -Eq '^  (push|pull_request|schedule):' "$workflow"; then echo 'SMS recovery workflow must be workflow_dispatch only.' >&2; exit 1; fi
 if grep -Eq 'environment:[[:space:]]*$' "$workflow"; then echo 'SMS recovery workflow must name production inline.' >&2; exit 1; fi
 if grep -REn --include='sms-provider-error-114-recovery.php' --include='sms-provider-error-114-recovery.sh' --include='recover-sms-provider-error-114.yml' '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' "$root/deployment" "$root/.github/workflows" >/dev/null; then echo 'SMS recovery tool must not contain raw email addresses.' >&2; exit 1; fi

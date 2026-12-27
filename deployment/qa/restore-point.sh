@@ -14,11 +14,14 @@
 #      maintenance window);
 #   2. detect an existing maintenance window and preserve it, otherwise enable
 #      one, so no Student/Teacher/provider write lands mid-restore;
-#   3. export the CURRENT database as a verified pre-restore safety copy;
-#   4. restore the database FIRST. If the import fails or the restored schema
-#      does not match the manifest, the live application files are still the
-#      previous ones, so the failure is a database-only failure with a known
-#      safety copy;
+#   3. export the CURRENT database as a verified pre-restore safety copy
+#      (WP-CLI db export first, then a direct mariadb-dump/mysqldump fallback
+#      with the credentials passed only through MYSQL_PWD);
+#   4. restore the database FIRST (WP-CLI db import first, then a direct
+#      mariadb/mysql client fallback). If the import fails or the restored
+#      schema does not match the manifest, the live application files are still
+#      the previous ones, so the failure is a database-only failure with a
+#      known safety copy;
 #   5. only then replace the files, atomically, keeping the previous tree beside
 #      the live one for the operator;
 #   6. flush caches, prove the restored code identity, run a read-only static
@@ -182,6 +185,87 @@ dzn_prune_files(){
   rm -rf "$tmp"
 }
 
+# Read the WordPress database connection from wp-config. The password stays in
+# a shell variable and is passed to client processes only through MYSQL_PWD,
+# never argv or logs. Identical parameter handling to backup-point.sh and the
+# deploy preflight so every host path selects the same host/port/socket.
+load_database_connection(){
+  local db_host rest
+  DZN_DB_NAME=''; DZN_DB_USER=''; DZN_DB_PASS=''; DZN_DB_HOST=''; DZN_DB_PORT=''; DZN_DB_SOCKET=''
+  DZN_DB_NAME="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes config get DB_NAME)" || return 1
+  DZN_DB_USER="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes config get DB_USER)" || return 1
+  DZN_DB_PASS="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes config get DB_PASSWORD)" || return 1
+  DZN_DB_HOST="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes config get DB_HOST)" || return 1
+  [[ -n "$DZN_DB_NAME" && -n "$DZN_DB_USER" ]] || return 1
+  db_host="$DZN_DB_HOST"; rest=''
+  if [[ "$db_host" == *:* ]]; then
+    DZN_DB_HOST="${db_host%%:*}"; rest="${db_host#*:}"
+    if [[ "$rest" =~ ^[0-9]+$ ]]; then DZN_DB_PORT="$rest"; else DZN_DB_SOCKET="$rest"; fi
+  fi
+  if [[ -z "$DZN_DB_SOCKET" && "$DZN_DB_HOST" == 'localhost' ]]; then
+    DZN_DB_SOCKET="$(php -r 'echo ini_get("mysqli.default_socket");' 2>/dev/null || true)"
+  fi
+  return 0
+}
+
+# Direct dump fallback when WP-CLI's db export is unavailable (for example a
+# hardened PHP CLI with proc_open disabled). Returns non-zero without leaving a
+# partial file so the caller can fail closed before maintenance opens.
+direct_database_export(){
+  local target="$1" dump='' args=()
+  if command -v mariadb-dump >/dev/null 2>&1; then dump='mariadb-dump'
+  elif command -v mysqldump >/dev/null 2>&1; then dump='mysqldump'
+  fi
+  [[ -n "$dump" ]] || return 1
+  load_database_connection || return 1
+  args=(--add-drop-table --single-transaction --quick --default-character-set=utf8mb4)
+  if [[ -n "$DZN_DB_HOST" && "$DZN_DB_HOST" != 'localhost' ]]; then args+=(--host="$DZN_DB_HOST"); fi
+  if [[ -n "$DZN_DB_PORT" ]]; then args+=(--port="$DZN_DB_PORT"); fi
+  if [[ -n "$DZN_DB_SOCKET" ]]; then args+=(--socket="$DZN_DB_SOCKET"); fi
+  if ! MYSQL_PWD="$DZN_DB_PASS" "$dump" "${args[@]}" --user="$DZN_DB_USER" "$DZN_DB_NAME" > "$target" 2>/dev/null; then
+    rm -f "$target"
+    return 1
+  fi
+  if [[ ! -s "$target" ]]; then
+    rm -f "$target"
+    return 1
+  fi
+  return 0
+}
+
+# Direct import fallback for the same WP-CLI client limitation. The dump was
+# produced with --add-drop-table, so re-applying the complete verified dump is
+# safe even if WP-CLI failed before changing any table.
+direct_database_import(){
+  local archive="$1" client='' args=()
+  if command -v mariadb >/dev/null 2>&1; then client='mariadb'
+  elif command -v mysql >/dev/null 2>&1; then client='mysql'
+  fi
+  [[ -n "$client" ]] || return 1
+  load_database_connection || return 1
+  args=(--default-character-set=utf8mb4)
+  if [[ -n "$DZN_DB_HOST" && "$DZN_DB_HOST" != 'localhost' ]]; then args+=(--host="$DZN_DB_HOST"); fi
+  if [[ -n "$DZN_DB_PORT" ]]; then args+=(--port="$DZN_DB_PORT"); fi
+  if [[ -n "$DZN_DB_SOCKET" ]]; then args+=(--socket="$DZN_DB_SOCKET"); fi
+  if ! gzip -dc "$archive" | MYSQL_PWD="$DZN_DB_PASS" "$client" "${args[@]}" --user="$DZN_DB_USER" "$DZN_DB_NAME" >/dev/null 2>&1; then
+    return 1
+  fi
+  return 0
+}
+
+restore_database(){
+  local archive="$1"
+  if gzip -dc "$archive" | wp --path="$DZN_ROOT" --skip-plugins --skip-themes db import - >/dev/null 2>&1; then
+    return 0
+  fi
+  warn 'WP-CLI db import failed; trying the direct database import fallback'
+  if direct_database_import "$archive"; then
+    printf 'DB_IMPORT=direct-fallback\n'
+    return 0
+  fi
+  return 1
+}
+
 take_pre_restore_export(){
   local dir="$DZN_BACKUP_ROOT/pre-restore" name="$DZN_STAMP"
   local target raw sha bytes
@@ -191,8 +275,15 @@ take_pre_restore_export(){
   target="$dir/$name.sql.gz"
   [[ ! -e "$target" ]] || fail 'refusing to overwrite an existing pre-restore export'
   raw="$dir/$name.sql"
-  if ! wp --path="$DZN_ROOT" --skip-plugins --skip-themes db export "$raw" --add-drop-table >/dev/null; then
-    fail 'pre-restore database export failed; nothing was restored'
+  if wp --path="$DZN_ROOT" --skip-plugins --skip-themes db export "$raw" --add-drop-table >/dev/null 2>&1 && [[ -s "$raw" ]]; then
+    :
+  else
+    rm -f "$raw"
+    if ! direct_database_export "$raw"; then
+      rm -f "$raw"
+      fail 'pre-restore database export failed (WP-CLI db export unavailable and direct dump fallback failed or missing); nothing was restored'
+    fi
+    printf 'DB_EXPORT=direct-fallback\n'
   fi
   [[ -s "$raw" ]] || fail 'pre-restore database export is empty; nothing was restored'
   gzip -9 "$raw" || fail 'pre-restore database export could not be compressed'
@@ -397,7 +488,7 @@ main(){
 
   take_pre_restore_export
 
-  if ! gzip -dc "$point_dir/$DB_FILE" | wp --path="$DZN_ROOT" --skip-plugins --skip-themes db import - >/dev/null; then
+  if ! restore_database "$point_dir/$DB_FILE"; then
     fail 'database import failed; application files were not replaced and maintenance mode remains active'
   fi
   restored_schema="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes eval 'echo (string) get_option("dzn_platform_schema_version", "");')"

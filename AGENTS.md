@@ -1055,6 +1055,15 @@ is optional strict parity. Docker is required only for the runtime suites.
   before WordPress loads without changing `DISABLE_WP_CRON`), a version-2 cron fixture with invalid
   timestamps and unknown recurrence text fails closed with sanitized labels/no fabricated next run
   and unchanged storage, and a missing plugin root still reports hook observability unavailable.
+  The restore-point database fallback proof is covered by
+  `platform/runtime/bin/run-restore-point-fallback-runtime.sh`, which provisions a fresh disposable
+  stack and drives the real `restore-point.sh` direct dump/import fallback functions inside the same
+  required `Post-intro runtime lifecycle` check (`DZN_RUNTIME_STATE_DIR=/tmp/dzn-restore-point-fallback-runtime`,
+  `DZN_COMPOSE_PROJECT=dzn-restore-point-fallback-runtime`, `DZN_WP_PORT=18108`): with a WP-CLI
+  wrapper that fails `db export`/`db import` like the hardened production CLI while returning the
+  stack's database settings, it proves real `mariadb-dump` and `mariadb` clients round-trip a probe
+  table (including utf8mb4 data) through a pre-restore safety copy and direct import into MariaDB
+  11.4, with `MYSQL_PWD`-only credentials, sidecar/gzip integrity and no password in argv/logs.
   Running these suites inside the already-required
   `Post-intro runtime lifecycle` check makes it enforceable without changing the `Protect main`
   ruleset. No owner settings action is required, and no administrator bypass is used or needed.
@@ -1299,9 +1308,14 @@ is optional strict parity. Docker is required only for the runtime suites.
   `dzn_platform_schema_version` — and keeps only the newest `DZN_BACKUP_KEEP=2`.
   `deployment/qa/restore-point.sh --confirm RESTORE` restores the newest or a named point under
   maintenance mode, refuses a corrupt archive, a missing token or a schema that does not pair with
-  the deployed code, and prints the point's build identity to redeploy. Its source contract is
+  the deployed code, and prints the point's build identity to redeploy. Both its pre-restore safety
+  export and database import keep WP-CLI as primary and fall back to direct `mariadb-dump`/
+  `mysqldump` and `mariadb`/`mysql` clients with the password only in `MYSQL_PWD` when the hardened
+  production PHP CLI cannot run WP-CLI database commands. Its source contract is
   `bash deployment/qa/backup-rollback-contract.sh`, which runs in the PR gate's production
-  tooling step and is offline.
+  tooling step and is offline; the real-MariaDB proof runs via
+  `platform/runtime/bin/run-restore-point-fallback-runtime.sh` in the required
+  `Post-intro runtime lifecycle` check.
   Installing the tooling on the host and taking the first point is dispatched only through the
   protected, workflow-dispatch-only `.github/workflows/install-production-host-tooling.yml` from
   `main`, with the exact current `main` SHA, the literal `INSTALL_HOST_TOOLING` confirm token and

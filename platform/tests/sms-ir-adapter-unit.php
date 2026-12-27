@@ -76,6 +76,7 @@ $templateSettings = new SmsIrSettingsFixture(array('sms_ir'=>array(
     'template_endpoint'=>'https://sms-ir.example.test/verify',
     'template_teacher_new_booking_id'=>'12345',
     'template_teacher_absence_notice_id'=>'55555',
+    'template_teacher_class_cancelled_id'=>'44444',
     'template_teacher_onboarding_invitation_id'=>'673910',
     'template_teacher_term_payment_id'=>'771133',
 )));
@@ -137,10 +138,31 @@ $longEnglishName = (string)($longEnglishPayload['parameters'][0]['value']??'');
 if (empty($longEnglish['acknowledged']) || mb_strlen($longEnglishName, 'UTF-8') > 25) {
     throw new RuntimeException('Long English display names must shorten to 25 characters');
 }
-$callCountBeforeValidation = count($calls);
-$longCourse = $adapter->sendBookingNotification('+989121234567', 94, 'ignored', 'lesson.cancelled.teacher', array('course'=>'این نام دوره بسیار طولانی است و بیش از حد مجاز است','student'=>'باران','when'=>'2026-11-05 17:00'));
-if (($longCourse['permanent_failure']??'') !== 'parameter_validation' || count($calls) !== $callCountBeforeValidation) {
-    throw new RuntimeException('SMS parameters longer than 25 characters must fail before any provider request');
+$callCountBeforeBulk = count($calls);
+$bulkLongCourse = $adapter->sendBookingNotification('+989121234567', 94, 'ignored', 'lesson.cancelled.teacher', array('course'=>'این نام دوره بسیار طولانی است و بیش از حد مجاز است','student'=>'باران','when'=>'2026-11-05 17:00'));
+if (empty($bulkLongCourse['acknowledged']) || count($calls) !== $callCountBeforeBulk + 1) {
+    throw new RuntimeException('Bulk-endpoint SMS must remain available for long non-template variables');
+}
+$longCourseCalls = array();
+$strictAdapter = new SmsIrAdapter($templateSettings, static function(string $url, array $args) use (&$longCourseCalls): array {
+    $longCourseCalls[] = array($url, $args);
+    return array('code'=>200, 'body'=>'{"status":1}');
+});
+$longCourse = $strictAdapter->sendBookingNotification('+989121234567', 94, 'ignored', 'lesson.cancelled.teacher', array('course'=>'این نام دوره بسیار طولانی است و بیش از حد مجاز است','student'=>'باران','when'=>'2026-11-05 17:00'));
+if (($longCourse['permanent_failure']??'') !== 'parameter_validation' || count($longCourseCalls) !== 0) {
+    throw new RuntimeException('Template-endpoint SMS parameters longer than 25 characters must fail before any provider request');
+}
+$errorCode114 = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>400, 'body'=>'{"errorCode":114,"message":"too long"}'));
+if ((int)($errorCode114->sendBookingNotification('+989121234567', 97, 'ignored', 'booking.new.teacher', array('teacher'=>'ندا'))['provider_code']??0) !== 114) {
+    throw new RuntimeException('errorCode 114 must be recognised');
+}
+$persian114 = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>400, 'body'=>'{"message":"طول رشته مقدار پارامتر، بیش از حد مجاز (25 کاراکتر) میباشد"}'));
+if (($persian114->sendBookingNotification('+989121234567', 98, 'ignored', 'booking.new.teacher', array('teacher'=>'ندا'))['permanent_failure']??'') !== 'parameter_validation') {
+    throw new RuntimeException('Persian 114 message must be recognised');
+}
+foreach (array('', '   ', "bad\nvalue", "\xFF\xFE") as $badValue) {
+    $check = SmsParameterValidator::validateParameters(array(array('name'=>'NAME','value'=>$badValue)));
+    if ($check['ok']) throw new RuntimeException('Empty, control-character and invalid UTF-8 SMS parameters must fail validation');
 }
 $error114 = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>400, 'body'=>'{"status":114,"message":"طول رشته مقدار پارامتر، بیش از حد مجاز (25 کاراکتر) میباشد"}'));
 $error114Result = $error114->sendBookingNotification('+989121234567', 95, 'ignored', 'booking.new.teacher', array('teacher'=>'ندا'));

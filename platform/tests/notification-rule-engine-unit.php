@@ -1107,6 +1107,13 @@ $GLOBALS['wpdb']->query("DELETE FROM wp_dzn_commercial_purchases WHERE offer_id=
 $GLOBALS['wpdb']->query("UPDATE wp_dzn_post_intro_preparations SET offer_id=NULL WHERE booking_request_id IN (201,202)");
 $GLOBALS['wpdb']->wpdbLastResultMode = false;
 
+$engineReflection = new \ReflectionClass(\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEngine::class);
+$engineProbe = $engineReflection->newInstanceWithoutConstructor();
+$normaliseProbe = $engineReflection->getMethod('normaliseProviderResult');
+$normaliseProbe->setAccessible(true);
+$normalised114 = $normaliseProbe->invoke($engineProbe, array('acknowledged' => false, 'permanent_failure' => 'parameter_validation', 'provider_code' => 114, 'reason' => 'provider_parameter_validation'));
+check('provider 114 normalises as terminal parameter validation with safe code', ($normalised114['terminal'] ?? false) === true && ($normalised114['provider_code'] ?? 0) === 114 && ($normalised114['reason'] ?? '') === 'parameter_validation');
+
 /* ============================== 6. Verdict ============================== */
 
 fwrite(STDOUT, "checks={$GLOBALS['dzn_checks']} failures=" . count($GLOBALS['dzn_failures']) . "\n");

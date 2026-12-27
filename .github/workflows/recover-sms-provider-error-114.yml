@@ -85,20 +85,20 @@ jobs:
         if: inputs.mode == 'test'
         env:
           PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
-          DZN_SMS114_ATTESTATION: ${{ secrets.PURGE_ATTESTATION_TOKEN }}
+          DZN_MUTATION_ATTESTATION: ${{ secrets.PURGE_ATTESTATION_TOKEN }}
         run: |
           set -Eeuo pipefail
           bash deployment/qa/sms-provider-error-114-recovery.sh test "${{ inputs.commit_sha }}" "${{ inputs.confirm }}" | tee "$RUNNER_TEMP/sms114-test.json"
-          jq -e '.ok == true and .provider_acceptance_only == true and .results["booking.new.teacher"].provider_accepted == true and .results["attendance.absence_reported.teacher"].provider_accepted == true' "$RUNNER_TEMP/sms114-test.json"
+          jq -e '.ok == true and .provider_acceptance_only == true and .results["booking.new.teacher"].provider_accepted == true and .results["attendance.absence_reported.teacher"].provider_accepted == true and .results["booking.new.teacher"].route == "template_endpoint" and .results["attendance.absence_reported.teacher"].route == "template_endpoint" and .results["booking.new.teacher"].template_id > 0 and .results["attendance.absence_reported.teacher"].template_id > 0' "$RUNNER_TEMP/sms114-test.json"
       - name: Recover relevant notifications
         if: inputs.mode == 'recover'
         env:
           PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
-          DZN_SMS114_ATTESTATION: ${{ secrets.PURGE_ATTESTATION_TOKEN }}
+          DZN_MUTATION_ATTESTATION: ${{ secrets.PURGE_ATTESTATION_TOKEN }}
         run: |
           set -Eeuo pipefail
           bash deployment/qa/sms-provider-error-114-recovery.sh recover "${{ inputs.commit_sha }}" "${{ inputs.confirm }}" "${{ inputs.fingerprint }}" | tee "$RUNNER_TEMP/sms114-recover.json"
-          jq -e '.ok == true and .post_verification.duplicate_prevented == true and .post_verification.original_failure_preserved_in_audit == true' "$RUNNER_TEMP/sms114-recover.json"
+          jq -e '.ok == true and ((.requeued | length) == 0 or (.post_verification.duplicate_prevented == true and .post_verification.original_failure_preserved_in_audit == true and .post_verification.verified_requeued == (.requeued | length)))' "$RUNNER_TEMP/sms114-recover.json"
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4

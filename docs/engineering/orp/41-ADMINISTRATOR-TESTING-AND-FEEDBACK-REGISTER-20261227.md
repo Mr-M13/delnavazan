@@ -20,7 +20,7 @@ This is the single authoritative register for the 53 Administrator testing and f
 
 **Counting summary (after this registration):**
 
-- ATF items: **52** items registered, **0 / 52** verified or closed.
+- ATF items: **53** items registered, **0 / 53** verified or closed.
 - New ORP finding from this feedback: **ORP-FIN-008** (P1, confirmed defect source-proven; ATF-002/ATF-003; remediation `ORP-REM-044`). All existing 56 findings remain OPEN/unwaived; totals become **57 findings = 27 confirmed / 30 potential; 18 P1 / 33 P2 / 6 P3**, plus 3 non-finding advisories.
 - New/amended draft rules: **BR-018** (reschedule acceptance — proposed, blocked on Q-9), **BR-045** (classroom access and recording pathways — draft, provider verification required), **BR-056** (student identity/account onboarding separation — draft). Business-rule catalogue becomes **48** rules.
 - Work packages: **ATF-WP01–ATF-WP10**, merged into existing ORP work packages without creating a parallel governance structure.
@@ -48,7 +48,7 @@ This is the single authoritative register for the 53 Administrator testing and f
 
 | Classification | ATF count | Items / notes |
 |---|---:|---|
-| Confirmed defect | **2** | ATF-002 and ATF-003 both evidence the single new source-proven defect **ORP-FIN-008** (statement-draft snapshot failure persisted as a teacher-wide, lesson-less blocking exception with no retry repair path). Deduplicated to one ORP finding, not two. |
+| Confirmed defect | **3** | ATF-002 and ATF-003 both evidence **ORP-FIN-008** (statement-draft snapshot failure); ATF-053 is the confirmed provider error 114 SMS template/parameter defect associated with existing ORP-NOT-001–004. |
 | Potential defect | **6** | ATF-004 (prior resolved exceptions repair vs closure), ATF-019 (golden-hour presentation/config), ATF-024 (Resume vs destructive Reset semantics), ATF-031 (DZN-STU-000035 payment/eligibility display and divergent read projections), ATF-043 (ORP-CLS-001 production impact), ATF-045 (classroom co-host/Pi organiser dependency; provider limitation pending evidence). |
 | Functional gap | **23** | ATF-001, 008, 009, 010, 011, 013, 014, 015, 016, 018, 022, 029, 030, 034, 037, 039, 041, 044, 046, 047, 049, 050, 051. |
 | Usability issue | **12** | ATF-005, 006, 007, 012, 017, 020, 023, 028, 032, 033, 036, 038. |
@@ -101,7 +101,7 @@ This is the single authoritative register for the 53 Administrator testing and f
 
 - **Findings:** 57 findings remain OPEN/unwaived (27 confirmed / 30 potential; 18 P1 / 33 P2 / 6 P3) plus 3 non-finding advisories; the previous 56 findings are unchanged in status. One new P1 confirmed defect (`ORP-FIN-008`) and one remediation (`ORP-REM-044`) are added.
 - **Phase/gate:** Phase gates passed remain **2 / 12** (Phase 0 verified, Phase 1 temporary independent gate approved exact `bfc8e32f`); certification criteria **0 / 26**; Phase 2 remains **IN PROGRESS**, formal Phase 2 gate **not submitted / not ready**.
-- **Denominator:** Phase 2 catalogue counts become **6 domains / 48 business rules** (45 existing + BR-018/045/056 drafts) / 13 workflow families / 82 workflows / 7 state machines / 30 invariants, still **0 / 30** independently verified; mandatory failure scenarios remain **2/15 with evidence + FS-03 partial**. ATF adds **52** registered requirements with **0 / 52** verified/closed. Registration does not increase completion percentages.
+- **Denominator:** Phase 2 catalogue counts become **6 domains / 48 business rules** (45 existing + BR-018/045/056 drafts) / 13 workflow families / 82 workflows / 7 state machines / 30 invariants, still **0 / 30** independently verified; mandatory failure scenarios remain **2/15 with evidence + FS-03 partial**. ATF adds **53** registered requirements with **0 / 53** verified/closed. Registration does not increase completion percentages.
 - **Execution impact:** Priority A corrective work (finance exception recoverability, attendance pipeline/manual correction, DZN-STU-000035 verification, classroom provider investigation) enters the active workstream under existing governance without waiting for Phase 6. Known Q-3/Q-5/Option B/O-8 blockers remain; no recovery-readiness, provider-readiness or certification claim is made.
 - **Independent review:** This register and synchronized records require independent review before merge (temporary DeepSeek independent-session review under the 2026-12-24 authorisation while primary GPT-6.2 access remains unavailable; never labelled GPT-6.2 approval). Consolidated GPT-6.2 cross-model review remains queued.
 

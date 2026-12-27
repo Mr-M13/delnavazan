@@ -526,6 +526,7 @@ jobs:
           php platform/tests/finance-clarity-redesign-contract.php
           php platform/tests/notification-transport-routing-contract.php
           php platform/tests/sms-ir-adapter-unit.php
+          php platform/tests/sms-provider-error-114-recovery-unit.php
           php platform/tests/sms-routing-policy-unit.php
           php platform/tests/notification-composite-transport-contract.php
           php platform/tests/notification-system-actor-contract.php

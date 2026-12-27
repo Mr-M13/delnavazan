@@ -39,11 +39,14 @@ Teacher term-payment notice is queued once after the paid term's canonical lesso
 
 ## Parameter limits and error 114
 
-SMS.ir limits each template parameter value to 25 Unicode characters. The adapter validates every
-parameter before dispatch with Unicode-aware counting. Display names longer than 25 characters are
-shortened only in the outbound SMS parameter (word-aware with an ellipsis) without changing stored
-student or teacher identity. Missing, empty, control-character or oversized non-name parameters fail
-closed locally with a safe machine diagnostic and no provider request. Provider error 114 is treated
+SMS.ir limits each template parameter value to 25 Unicode characters. When the configured template
+endpoint is used, the adapter validates every parameter before dispatch with Unicode-aware counting.
+The NAME display-name parameter longer than 25 characters is shortened only in the outbound SMS
+parameter (word-aware with an ellipsis) without changing stored student or teacher identity. Missing,
+empty, control-character or oversized non-name template parameters fail closed locally with a safe
+machine diagnostic and no provider request. Bulk-endpoint sends have no per-parameter limit and keep
+sending the exact approved body; no event is regressed to template validation without a configured
+template id. Provider error 114 is treated
 as a permanent parameter-validation failure (`parameter_validation`), never retried unchanged, and
 logged without parameter values or personal data. DATE is prohibited as an SMS template variable;
 recipients are directed to their account. Shared event data and email/WhatsApp/portal channels keep

@@ -37,19 +37,19 @@ final class SmsIrAdapter {
                 return array('acknowledged'=>false,'permanent_failure'=>'send_refused','reason'=>'sms_template_not_mapped');
             }
             $template = SmsIrTemplateRegistry::forEvent($eventKey);
-            $parameters = SmsIrTemplateRegistry::parametersForEvent($eventKey, $variables);
-            $validation = SmsParameterValidator::validateParameters($parameters);
-            if (!$validation['ok']) {
-                return array(
-                    'acknowledged'=>false,
-                    'permanent_failure'=>'parameter_validation',
-                    'reason'=>(string)($validation['reason']??'parameter_invalid'),
-                    'parameter'=>(string)($validation['parameter']??''),
-                );
-            }
             $text = SmsIrTemplateRegistry::renderForEvent($eventKey, $variables);
             $templateId = $this->templateId((string)$template['key']);
             if ($templateId > 0) {
+                $parameters = SmsIrTemplateRegistry::parametersForEvent($eventKey, $variables);
+                $validation = SmsParameterValidator::validateParameters($parameters);
+                if (!$validation['ok']) {
+                    return array(
+                        'acknowledged'=>false,
+                        'permanent_failure'=>'parameter_validation',
+                        'reason'=>(string)($validation['reason']??'parameter_invalid'),
+                        'parameter'=>(string)($validation['parameter']??''),
+                    );
+                }
                 return $this->deliverTemplate($to, $notificationId, $templateId, $parameters);
             }
         }

@@ -140,8 +140,8 @@ final class NotificationTemplateSanitizer {
         $required=array();
         foreach(array('when','claim_code','claim_url','invitation_code','join_url') as $code){
             if($code==='join_url'&&$channel==='sms')continue;
-            // SMS is a short notification and may use {{date}} or omit the full time. The full email and
-            // portal copy still requires the class time.
+            // SMS is a short notification and may omit the full time (and must never use {{date}}).
+            // The full email and portal copy still requires the class time.
             if($code==='when'&&$channel==='sms')continue;
             // A dedicated one-time invitation carries its secret only in the email. Its portal,
             // WhatsApp and SMS copies are notification-only, so they are never forced to re-add it.

@@ -26,8 +26,10 @@ investigation, implementation or deployment.
   `c61a3905b20e1f038318d21741c77acdd342a8cc` from reviewed head
   `da0f0861b20a87bc872c54c5d682fff1ca8bba79`; exact-head PR runtime gate run `52101454454` was
   **27/27 SUCCESS** and post-merge main gate run `52102251282` succeeded. Earlier review cycles/fixes
-  are recorded on PR #1409 (temporary DeepSeek substitution only; never GPT-6.2 approval; required
-  checks remained the merge gate). First deploy attempt run `52102273302` failed at the pre-deploy
+  are recorded on PR #1409; fifth temporary DeepSeek independent-session review
+  (`deepseek/deepseek-flash#max`, child `ses_d48da0da2ffe9K4c3lzxOEodwV`) **APPROVED** exact head
+  `da0f0861b20a87bc872c54c5d682fff1ca8bba79` (temporary substitution only; never GPT-6.2 approval;
+  required checks remained the merge gate). First deploy attempt run `52102273302` failed at the pre-deploy
   `Require successful PR runtime gate for exact SHA` step while post-merge gate was queued; the
   deploy job was skipped and **no remote mutation occurred**.
 - **Deployment (2026-12-27):** canonical `Deploy production` retry run `52103390171` **SUCCESS** for
@@ -47,12 +49,13 @@ investigation, implementation or deployment.
   template-verification (`Send template verification SMS`) and `Recover relevant notifications` steps
   were **skipped**, evidence was uploaded (`production-sms-error-114-c61a3905b20e1f038318d21741c77acdd342a8cc`,
   ID `17972984679`, 152 bytes for the first attempt), and no template test or notification recovery
-  occurred. The external session owns workflow fix/re-dispatch and closure; post-deploy read-only
-  production diagnostic for `main-c61a3905b20e`, guarded report/template-test/recovery,
-  template-ID/provider approval evidence and live provider/operational verification remain pending
-  and are monitored without duplication. Production serves `main-c61a3905b20e`; no ATF-053
-  operational closure or finding closure is claimed here. Final evidence will be incorporated when
-  available.
+  occurred. The external session owns workflow fix/re-dispatch and closure (a separate recovery
+  SSH-argument fix review/CI was in progress at observation time; temporary review of that fix was
+  not approval and is not duplicated here); post-deploy read-only production diagnostic for
+  `main-c61a3905b20e`, guarded report/template-test/recovery, template-ID/provider approval evidence
+  and live provider/operational verification remain pending and are monitored without duplication.
+  Production serves `main-c61a3905b20e`; no ATF-053 operational closure or finding closure is claimed
+  here. Final evidence will be incorporated when available.
 - **No duplication:** this docs session has not edited notification source, controllers, workers,
   adapters, tests, recovery scripts, workflows, `AGENTS.md`, `platform/docs/NOTIFICATION-TEMPLATE-INVENTORY.*`
   or `platform/docs/SMS-IR-PROVIDER-READINESS.md`. It only records the external assignment and

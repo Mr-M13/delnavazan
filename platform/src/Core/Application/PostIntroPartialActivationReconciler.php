@@ -1,7 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
-use Delnavazan\Platform\Core\Infrastructure\Repository\{CommercialCapacityRepository,PostIntroRepository};
+use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalEnrolmentLifecycleRepository,CommercialCapacityRepository,PostIntroRepository};
 
 /**
  * Reconciles a provably partial post-intro activation when the introductory booking is closed.
@@ -26,12 +26,14 @@ final class PostIntroPartialActivationReconciler {
         private ?PostIntroRepository $postIntro = null,
         private ?CanonicalEnrolmentLifecycleService $enrolments = null,
         private ?CommercialCapacityService $capacity = null,
-        private ?CommercialCapacityRepository $capacityRows = null
+        private ?CommercialCapacityRepository $capacityRows = null,
+        private ?CanonicalEnrolmentLifecycleRepository $lifecycleRows = null
     ) {
         $this->postIntro ??= new PostIntroRepository();
         $this->enrolments ??= new CanonicalEnrolmentLifecycleService();
         $this->capacity ??= new CommercialCapacityService();
         $this->capacityRows ??= new CommercialCapacityRepository();
+        $this->lifecycleRows ??= new CanonicalEnrolmentLifecycleRepository();
     }
 
     /**
@@ -43,6 +45,24 @@ final class PostIntroPartialActivationReconciler {
         if ($enrolmentId < 1) {
             return array('state' => 'not_linked', 'enrolment_id' => 0, 'enrolment_state' => 'none');
         }
+        $studentId = (int) ($preparation->student_id ?? 0);
+        $courseId = (int) ($preparation->standard_course_id ?? 0);
+        if ($studentId < 1 || $courseId < 1) {
+            return array(
+                'state' => 'ambiguous',
+                'enrolment_id' => $enrolmentId,
+                'enrolment_state' => 'unknown',
+                'reason_code' => 'enrolment_lineage_conflict',
+            );
+        }
+        // Canonical global lock order: Student–Course identity root BEFORE the Enrolment row
+        // and its Term/Lesson/Assignment subordinates. closeWithinTransaction re-locks the
+        // same row re-entrantly inside this transaction.
+        try {
+            $this->lifecycleRows->lockRoot((object) array('student_id' => $studentId, 'course_id' => $courseId));
+        } catch (\Throwable $error) {
+            throw new \RuntimeException('partial_activation_state_unreadable', 0, $error);
+        }
         $enrolment = $this->postIntro->enrolmentForUpdate($enrolmentId);
         if (!$enrolment) {
             return array('state' => 'not_found', 'enrolment_id' => $enrolmentId, 'enrolment_state' => 'missing');
@@ -52,8 +72,8 @@ final class PostIntroPartialActivationReconciler {
             return array('state' => 'not_partial', 'enrolment_id' => $enrolmentId, 'enrolment_state' => $state);
         }
         if ((string) ($enrolment->record_model ?? '') !== 'canonical_student_course_v1'
-            || (int) ($enrolment->student_id ?? 0) !== (int) ($preparation->student_id ?? 0)
-            || (int) ($enrolment->course_id ?? 0) !== (int) ($preparation->standard_course_id ?? 0)
+            || (int) ($enrolment->student_id ?? 0) !== $studentId
+            || (int) ($enrolment->course_id ?? 0) !== $courseId
             || $enrolment->archived_at !== null) {
             return array(
                 'state' => 'ambiguous',

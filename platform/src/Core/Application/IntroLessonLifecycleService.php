@@ -2,7 +2,7 @@
 namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Core\Application\Finance\Intro\IntroPaymentService;
-use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalLessonScheduleRepository,CommercialAuthorityRepository,ConfirmedIntroBookingCancellationRepository,LessonRescheduleRepository};
+use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalEnrolmentLifecycleRepository,CanonicalLessonScheduleRepository,CommercialAuthorityRepository,ConfirmedIntroBookingCancellationRepository,LessonRescheduleRepository,PostIntroRepository};
 use Delnavazan\Platform\Core\Support\PersianCalendar;
 use Delnavazan\Platform\Integrations\BookingCalendarProjectionService;
 use Delnavazan\Platform\Portals\PortalPrincipalResolver;
@@ -126,6 +126,21 @@ final class IntroLessonLifecycleService {
             if ($rootStudentId > 0) (new CommercialAuthorityRepository())->lockAccountRoot($rootStudentId, $rootActor);
             $schedules = new CanonicalLessonScheduleRepository();
             if ($rootStudentId > 0) $schedules->ensureAndLockStudentRoot($rootStudentId, $rootNow, $rootActor);
+            // A linked post-intro Enrolment chain must be locked in the documented global order:
+            // Student scheduling root → Student–Course identity root → Enrolment → Teacher root.
+            // Taking the identity root before the Teacher root also serializes the ORP-FIN-006
+            // partial-activation reconciliation inside this transaction.
+            if ($rootStudentId > 0) {
+                $postIntroPreview = new PostIntroRepository();
+                $previewPreparation = $postIntroPreview->preparationByBooking($requestId);
+                if ($postIntroPreview->lastReadFailed()) throw new \RuntimeException('intro_rebook_read_failed');
+                if ($previewPreparation && (int) ($previewPreparation->enrolment_id ?? 0) > 0 && (int) ($previewPreparation->standard_course_id ?? 0) > 0) {
+                    (new CanonicalEnrolmentLifecycleRepository())->lockRoot((object) array(
+                        'student_id' => $rootStudentId,
+                        'course_id' => (int) $previewPreparation->standard_course_id,
+                    ));
+                }
+            }
             if ($rootTeacherId > 0) $schedules->ensureAndLockTeacherRoot($rootTeacherId, $rootNow, $rootActor);
             do_action('dzn_intro_cancellation_teacher_root_held', $requestId, $rootTeacherId);
 

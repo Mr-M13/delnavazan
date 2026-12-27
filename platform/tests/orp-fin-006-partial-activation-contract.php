@@ -15,6 +15,7 @@ $lifecycle = $read('src/Core/Application/CanonicalEnrolmentLifecycleService.php'
 $capacity = $read('src/Core/Application/CommercialCapacityService.php');
 $repository = $read('src/Core/Infrastructure/Repository/PostIntroRepository.php');
 $activation = $read('src/Core/Application/PostIntroActivationService.php');
+$introLifecycle = $read('src/Core/Application/IntroLessonLifecycleService.php');
 $rule = $read('src/Core/Application/CommercialRule.php');
 $copy = $read('src/Admin/OperatorRefusalCopy.php');
 $runtime = $read('tests/post-intro-enrolment-automation-runtime.php');
@@ -39,6 +40,11 @@ $expect(str_contains($cancellation, "partial_activation=' . \$clean(\$result['st
     'Finance exception detail must carry the partial activation outcome');
 
 // 2. Reconciler uses canonical authorities under the system actor and never writes canonical tables directly.
+$identityLockAt = strpos($reconciler, '->lockRoot(');
+$enrolmentLockAt = strpos($reconciler, 'enrolmentForUpdate(');
+$artifactLockAt = strpos($reconciler, 'partialActivationArtifacts(');
+$expect($identityLockAt !== false && $enrolmentLockAt !== false && $artifactLockAt !== false && $identityLockAt < $enrolmentLockAt && $enrolmentLockAt < $artifactLockAt,
+    'Reconciler must lock the Student–Course identity root before the Enrolment row and academic artifacts (canonical lock order)');
 $expect(str_contains($reconciler, 'enrolmentForUpdate(') && str_contains($reconciler, 'partialActivationArtifacts(')
     && str_contains($reconciler, 'partialActivationArtifacts') && str_contains($reconciler, 'purchaseForOfferChecked(')
     && str_contains($reconciler, 'entitlementForPurchaseChecked(') && str_contains($reconciler, 'claimForEntitlement('),
@@ -79,6 +85,18 @@ $releaseBody = ($releaseStart !== false && $releaseEnd !== false) ? substr($capa
 $expect($releaseBody !== '' && str_contains($releaseBody, 'if($withinCallerTransaction)return $work();')
     && str_contains($releaseBody, '$this->authority->begin();') && str_contains($releaseBody, '$this->authority->rollback();'),
     'Capacity transaction ownership must be conditional on the caller flag');
+
+// 4b. Cancellation locks the linked Enrolment identity root before the Teacher scheduling root.
+$studentRootAt = strpos($introLifecycle, 'ensureAndLockStudentRoot($rootStudentId, $rootNow, $rootActor)');
+$identityCancelAt = strpos($introLifecycle, '->lockRoot((object) array(');
+$teacherRootAt = strpos($introLifecycle, 'ensureAndLockTeacherRoot($rootTeacherId, $rootNow, $rootActor)');
+$expect($studentRootAt !== false && $identityCancelAt !== false && $teacherRootAt !== false
+    && $studentRootAt < $identityCancelAt && $identityCancelAt < $teacherRootAt,
+    'Cancellation must acquire Student scheduling root → Enrolment identity root → Teacher scheduling root');
+$expect(str_contains($introLifecycle, 'preparationByBooking($requestId)')
+    && str_contains($introLifecycle, 'lastReadFailed()') && str_contains($introLifecycle, 'enrolment_id ?? 0) > 0')
+    && str_contains($introLifecycle, 'standard_course_id ?? 0) > 0'),
+    'Cancellation identity-root lookup must fail closed and require a linked Enrolment/standard Course');
 
 // 5. Repository reads fail closed and lock the exact rows used by classification.
 $expect(str_contains($repository, 'public function partialActivationArtifacts(int $enrolmentId): array')

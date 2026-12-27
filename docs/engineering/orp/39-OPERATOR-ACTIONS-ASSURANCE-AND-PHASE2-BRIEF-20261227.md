@@ -296,7 +296,7 @@ before provisioning):**
   `meet_calendar_conference_mismatch`, newest 2026-12-11 — a provider/projection failure class, not
   proof of FIN-006 stranding), 7 activated preparations and no stranded-enrolment evidence captured;
   absence of evidence does not close the path.
-- **Recommendation:** keep `ORP-FIN-006` **P1 / OPEN** (potential risk) and `ORP-REM-039`
+- **Recommendation (first-pass assessment; subsequently implemented by PR #1401 — see Remediation update below, finding reclassified CONFIRMED_DEFECT, `ORP-REM-039` MERGED_PENDING_DEPLOY_VERIFICATION):** keep `ORP-FIN-006` **P1 / OPEN** (potential risk at first-pass assessment) and `ORP-REM-039`
   **PROPOSED**; implement a scoped follow-up with a two-connection/lock-release runtime test:
   cancellation (or a recovery seam invoked on closure/retry) must detect a provably partial
   activation (`current` Enrolment with this case/preparation, no applicable Term/assignment/lessons)
@@ -347,8 +347,7 @@ zero commercial exceptions/reconciliation-pending/legacy unmarked chargebacks, v
 cursor keys (`legacy`, `orphan`, `deferred`, `pending`, `unmatched`, `restored_review`), and the 7
 `snapshot_missing_for_lesson` Finance exceptions (operator action O-2; same aggregate counts as
 run `51970710420`). `ORP-FIN-004/005/007` remediations are deployed in `main-52bedf21005e`; findings
-remain OPEN pending formal/cross-model verification. `ORP-FIN-006` remains the only proposed finance
-remediation (`ORP-REM-039`).
+remain OPEN pending formal/cross-model verification. At the first-pass baseline `ORP-FIN-006` was the only proposed finance remediation (`ORP-REM-039`); it was subsequently remediated by PR #1401 merged/deployed per record `40` §4 (finding reclassified CONFIRMED_DEFECT, remains OPEN/unwaived pending formal verification).
 
 ## 5. Teacher role integrity investigation (Masoud Fatolahi incident)
 

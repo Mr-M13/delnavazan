@@ -331,3 +331,17 @@ never GPT approval), and resolution of escalated Q-3/Q-5 residual decisions.
 3. When primary GPT-6.2 access returns, conduct the consolidated cross-model review of all
    temporary-substitution changes/decisions on exact revisions; keep all 56 findings OPEN/unwaived
    and freeze ACTIVE.
+
+## 10. Administrator Testing and Feedback registration follow-up (2026-12-27)
+
+Following this directive, the Academy Administrator supplied the Administrator Testing Feedback and
+Operational Corrective Programme. Record [`41`](41-ADMINISTRATOR-TESTING-AND-FEEDBACK-REGISTER-20261227.md)
+registers ATF-001–052 (52/52 accounted for; 0/52 verified/closed), adds confirmed P1
+**ORP-FIN-008** (ATF-002/003; remediation `ORP-REM-044` proposed) and updates findings totals to
+**57 OPEN/unwaived (27 confirmed / 30 potential; 18 P1 / 33 P2 / 6 P3)** plus 3 advisories;
+draft rules BR-018/BR-045/BR-056 (catalogue 48 rules) and open decisions Q-9/Q-10/Q-11 are added.
+The denominator in §8 now also carries 52 ATF items with 0/52 verified/closed. Existing
+production baseline, containment, freeze and Phase 2 gate status (not submitted/not ready) remain
+unchanged; the ATF urgent queue is ATF-WP02 Finance exception recoverability, ATF-WP03 attendance
+pipeline/manual correction, ATF-WP04 classroom/recording provider verification and ATF-031
+DZN-STU-000035 read-only payment verification.

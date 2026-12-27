@@ -2,8 +2,8 @@
 
 **Date:** 2026-12-27
 **Status:** Working assurance record and single consolidated operator action package under the
-2026-12-27 Administrator rebalancing directive. Freeze remains **ACTIVE**; all **56 findings remain
-OPEN/unwaived** (26 confirmed / 30 potential; 17 P1 / 33 P2 / 6 P3), plus **3 non-finding advisories**
+2026-12-27 Administrator rebalancing directive. Freeze remains **ACTIVE**; all **57 findings remain
+OPEN/unwaived** (27 confirmed / 30 potential; 18 P1 / 33 P2 / 6 P3), plus **3 non-finding advisories**
 registered in `08-AUDIT-FINDINGS.md` §3.1. No finding is closed, downgraded or waived. No production
 database edits, interactive production shell, secret access, restoration, purchase or expenditure was
 performed by this work. At the first-pass baseline below, production served **`main-52bedf21005e`** (SHA
@@ -14,7 +14,7 @@ runner-specific Cloudflare 403 during the first smoke attempt (run `52028821608`
 automatic rollback (which succeeded, restoring `main-18c6e0be30a0` with maintenance deactivated);
 the clean canonical retry passed (§1.1).
 
-**2026-12-27 second directive update (record [`40`](40-DIRECTIVE-EXECUTION-ASSURANCE-AND-PHASE2-WORK-DENOMINATOR-20261227.md)):** the Administrator's Recovery Assurance and Administrator Decisions directive authorised/recorded restore-point compatibility remediation (PR #1399 direct fallback + real-MariaDB runtime proof; PR #1400 drill-only isolated config override), Option B isolated-VM restore rehearsal (≤US$25; confirmation package and no committed resources/recovery-readiness claim in record `40` §3.2), ORP-FIN-006/ORP-REM-039 remediation (PR #1401; reproduced before fix, runtime Z1/Z2/Z3 and lock-order contract green), Q-3/Q-4/Q-5/Q-6 Option A mapping with residual legal/SLA specifics escalated (record `40` §2), bounded SSH handling + single read-only diagnostic retry (PR #1402), and temporary DeepSeek independent-session reviews on exact heads (#1399/#1400/#1401 had cycle corrections then APPROVED; #1402 APPROVED cycle 1; never GPT-6.2 approval). Production now serves **`main-c5b99bd6bfa0`** (`c5b99bd6bfa0273a8c9f18b9e5d8146ee1a8f32c`), schema `66`, maintenance inactive from canonical deploy run `52054815703`; read-only diagnostic run `52055260794` (`production-release-diagnostic-c5b99bd6bfa0273a8c9f18b9e5d8146ee1a8f32c`) supplies current aggregate evidence in record `40` §1.1. All 56 findings remain OPEN/unwaived plus 3 advisories; freeze ACTIVE; isolated restore not executed; consolidated GPT-6.2 review queued.
+**2026-12-27 second directive update (record [`40`](40-DIRECTIVE-EXECUTION-ASSURANCE-AND-PHASE2-WORK-DENOMINATOR-20261227.md)):** the Administrator's Recovery Assurance and Administrator Decisions directive authorised/recorded restore-point compatibility remediation (PR #1399 direct fallback + real-MariaDB runtime proof; PR #1400 drill-only isolated config override), Option B isolated-VM restore rehearsal (≤US$25; confirmation package and no committed resources/recovery-readiness claim in record `40` §3.2), ORP-FIN-006/ORP-REM-039 remediation (PR #1401; reproduced before fix, runtime Z1/Z2/Z3 and lock-order contract green), Q-3/Q-4/Q-5/Q-6 Option A mapping with residual legal/SLA specifics escalated (record `40` §2), bounded SSH handling + single read-only diagnostic retry (PR #1402), and temporary DeepSeek independent-session reviews on exact heads (#1399/#1400/#1401 had cycle corrections then APPROVED; #1402 APPROVED cycle 1; never GPT-6.2 approval). Production now serves **`main-c5b99bd6bfa0`** (`c5b99bd6bfa0273a8c9f18b9e5d8146ee1a8f32c`), schema `66`, maintenance inactive from canonical deploy run `52054815703`; read-only diagnostic run `52055260794` (`production-release-diagnostic-c5b99bd6bfa0273a8c9f18b9e5d8146ee1a8f32c`) supplies current aggregate evidence in record `40` §1.1. All 57 findings remain OPEN/unwaived plus 3 advisories; freeze ACTIVE; isolated restore not executed; consolidated GPT-6.2 review queued.
 
 **Companion registers:** [`37-PHASE2-AUDIT-COVERAGE-REGISTER-20261226.md`](37-PHASE2-AUDIT-COVERAGE-REGISTER-20261226.md),
 [`08-AUDIT-FINDINGS.md`](08-AUDIT-FINDINGS.md), [`10-REMEDIATION-REGISTER.md`](10-REMEDIATION-REGISTER.md),
@@ -34,7 +34,7 @@ the clean canonical retry passed (§1.1).
 | Historical operational exceptions | 3 failed post-intro activation jobs (`meet_calendar_conference_mismatch`; newest 2026-12-11); 1 failed reschedule calendar job id 28 / proposal 32 / lesson 114 (recoverable true, attempt 6, newest 2026-12-12); 13 failed reschedule notifications (historical); attendance cases `ready_for_review` 1, `adjudicated` 2, `settled` 4; reschedule proposals accepted 17 / cancelled 1 / pending 1 | Run `52030146768` (differs from old note of 2 pending proposals: current diagnostic reports **1**); operator action O-3 |
 | Notification/classroom containment | Current run `52055260794` (`main-c5b99bd6bfa0`): rule-engine cutover off/absent (0 enabled events, 0 rules; 12 processed events; zero queue/outbox/attempt/delivery/suppression backlog; worker heartbeats healthy); recording containment active (`policy=consent_first`, `provider_control_verified=false`, upcoming 65 total / 0 configured / 65 disabled; active classrooms configured 25 / disabled 69 / other 16 / reconciliation_failed 0). Prior run `52030146768` had 11 processed events / upcoming 64 / disabled 68 | Run `52055260794`; verification remains open (§7) |
 | Cron/runtime probe | `cron_read_status=ok`, 49 valid events, 0 malformed, 42 other hooks, 1 custom recurrence; runtime probe crontab list succeeded, 3 non-comment lines, 0 WP-CLI/0 wp-cron lines; web handler process name `lsphp` only | Run `52030146768`; host web PHP/FPM version and execution path remain unverified (operator inventory O-5) |
-| Current open findings/advisories | 56 findings OPEN/unwaived; 3 advisories OPEN in `08` §3.1 (non-finding) | Registers `08`/`10`/`37` |
+| Current open findings/advisories | 57 findings OPEN/unwaived; 3 advisories OPEN in `08` §3.1 (non-finding) | Registers `08`/`10`/`37` |
 
 New change PRs from this directive (independent temporary DeepSeek review required before merge;
 exact-head CI required; not GPT-6.2 approval):
@@ -117,6 +117,8 @@ All actions below are ordered by operational value. **Distinguish who executes:*
 | **O-10** | Policy/legal/owner decisions | Administrator | Brief §8 and existing `28`/`30`/`35`; **second-directive update:** Q-3/Q-4/Q-5/Q-6 directions mapped Option A (record `40` §2) — residual Q-3 retention/age/storage region/AI scope/legal publication and Q-5 thresholds/SLA/escalation owner/cadence/O-8 test recipients escalated | Confirm/escalate residual Q-3 legal/privacy specifics and Q-5 thresholds/cadence/escalation owner/O-8 test recipients; confirm owner/legal review/publication for privacy/cookie drafts (`ORP-GOV-006`) and Meta CAPI/Events Manager provenance evidence (`ORP-DATA-002`) | Decisions recorded; catalogues/containment updated; residual ambiguity explicitly resolved, not inferred | Decision record/record `39`/`40`/`PROGRAMME-STATUS`; legal copy only published after approval; no policy direction enables recording/cutover by itself | Policy decisions are not destructive; recording/notification containment stays active until approved/enabled through normal audited workflows |
 
 **Second-directive update to O-5:** the sanitized host/Pi/service/PHP/MariaDB/backup inventory must also include sanitized Cloudflare L7/WAF/Security-Events/rate-limit logs and hosting firewall/fail2ban/IDS logs covering the observed SSH port-22 timeout window and runner-specific HTTP 403 incident timestamps/runner egress ranges (identifiers/counts only; never rule contents, secrets or raw request bodies). See record `40` §6/§7.
+
+**ATF feedback updates (2026-12-27, record [`41`](41-ADMINISTRATOR-TESTING-AND-FEEDBACK-REGISTER-20261227.md)):** O-1 now explicitly covers ATF-043/029/044 attendance pipeline, settlement-only actor provisioning and the reported zero-pending-vs-incomplete-lessons investigation; O-2 expands to record exact exception detail for IDs 12–18 (reference_code, safe_detail, summary, fingerprint, dates, occurrence, teacher/lesson/statement links, resolved history) plus whether previous resolved rows had snapshot capture or only closure, affected Lessons/finalisation/snapshots, and any evidenced relation to seven paid/enrolled students — no dismissal to clear warnings; O-5/O-8 additionally cover real Google Workspace/Meet co-host/organiser/access/recording capability evidence and the mandatory operational test matrix (ATF-045–052), retaining recording containment; O-9 retains Teacher-to-Subscriber incident audit without assuming password reset caused downgrade; O-10 adds **Q-9 reschedule acceptance**, **Q-10 Overview finance summary accounting semantics** and **Q-11 waiting-list 10% first-Term discount mechanics** as open decisions before policy-dependent implementation. ATF-031 DZN-STU-000035 read-only payment verification is added to Finance operator evidence. Registration adds **ORP-FIN-008** (P1 confirmed source-proven; ATF-002/003; `ORP-REM-044` proposed), updates current totals to **57 findings OPEN/unwaived (27 confirmed/30 potential; 18 P1/33 P2/6 P3)** plus 3 advisories, adds draft rules BR-018/BR-045/BR-056 (catalogue 48 rules) and keeps ATF **0/52 verified/closed**. No new production shell/DB edit/secret read/restore/expenditure authority is granted.
 
 **Minimal operator effort:** O-1/O-2/O-3/O-5/O-9 are the high-value actions; O-4 is only required if
 a Support View is open; O-6/O-8 wait on separate approval; O-7 is primarily session/CI evidence
@@ -325,7 +327,7 @@ before provisioning):**
 
 ### 4.2 PR #1391 `ExceptionService` persistence advisories (registered, not expanded)
 
-Registered as non-finding advisories in `08-AUDIT-FINDINGS.md` §3.1 (56 findings unchanged):
+Registered as non-finding advisories in `08-AUDIT-FINDINGS.md` §3.1 (57 findings unchanged):
 
 - **`ORP-FIN-ADV-001` (P3/ADVISORY)** — `IntroPaymentService::recordLifecycleProviderEvent()` still
   swallows `ExceptionService::recordTrusted()` failure after commit. Evidence row is already
@@ -464,9 +466,9 @@ exists.
 
 ### 8.1 Measurable coverage update (detail in `37`)
 
-- Catalogue baseline remains **6 domains / 45 business rules / 13 workflow families / 82 workflows /
+- Catalogue baseline remains **6 domains / 48 business rules / 13 workflow families / 82 workflows /
   7 state machines / 30 invariants / 15 mandatory failure scenarios**. Invariants independently
-  verified against ORP definition remain **0/30**; failure scenarios with evidence remain **2/15** (FS-02 implemented/deployed pending formal verification; FS-15 partial; others not yet executed as ORP scenarios; FS-03 has partial runtime evidence from PR #1401). Findings remain **56 OPEN/unwaived**; advisories **3**.
+  verified against ORP definition remain **0/30**; failure scenarios with evidence remain **2/15** (FS-02 implemented/deployed pending formal verification; FS-15 partial; others not yet executed as ORP scenarios; FS-03 has partial runtime evidence from PR #1401). Findings remain **57 OPEN/unwaived**; advisories **3**.
 - **New Phase 2/assurance coverage added this pass:** (1) identity/account authority slice: Teacher
   role lifecycle writer inventory, password-reset immutability contract, Support View + release
   diagnostic role-drift observability (PR #1392; incident remains under investigation); (2)
@@ -493,7 +495,7 @@ exists.
   directions mapped Option A with residual legal/SLA specifics escalated, and the clear
   remaining-work denominator (record `40` §8) are added. Invariants independently verified remain
   **0/30**; failure scenarios **2/15 with evidence** (FS-02 implemented/deployed pending formal verification; FS-15 partial) + **FS-03 partial** (PR #1401 runtime evidence);
-  all 56 findings OPEN/unwaived + 3 advisories; actual isolated restore rehearsal (Option B
+  all 57 findings OPEN/unwaived + 3 advisories; actual isolated restore rehearsal (Option B
   approved ≤US$25) is **not executed**; formal Phase 2 gate remains not submitted/not ready.
 
 ### 8.2 Q-3 / Q-4 / Q-5 / Q-6 plain-language decision brief (Administrator)
@@ -612,7 +614,7 @@ is submitted.
 **2026-12-27 second-directive denominator update:** Q-3/Q-4/Q-5/Q-6 directions are mapped Option A
 with residual Q-3 legal/retention specifics and Q-5 thresholds/cadence/test-recipient escalated
 (record `40` §2); the clear remaining-work denominator and identification-vs-verification split is
-recorded in record `40` §8 and `37` §7 (45 rules, 13 families/82 workflows, 7 state machines,
+recorded in record `40` §8 and `37` §7 (48 rules, 13 families/82 workflows, 7 state machines,
 30 invariants with **0/30** independently verified, 15 failure scenarios with **2/15 with evidence** (FS-02 implemented/deployed pending formal verification; FS-15 partial) + **FS-03 partial**). Formal Phase 2 gate remains **not submitted / not ready**.
 
 ## 9. Independent assurance and review status
@@ -656,7 +658,7 @@ recorded in record `40` §8 and `37` §7 (45 rules, 13 families/82 workflows, 7 
 
 ## 10. Immediate next actions
 
-**Second directive (2026-12-27) status:** PRs #1399–#1402 merged and deployed in `main-c5b99bd6bfa0` (canonical deploy `52054815703`, read-only diagnostic `52055260794`, host-tooling install run `52055322995` SUCCESS, artifact `production-host-tooling-c5b99bd6bfa0273a8c9f18b9e5d8146ee1a8f32c` ID `17954690106`: installed `dzn-backup-point.sh` 18,145 bytes and `dzn-restore-point.sh` 29,179 bytes matching reviewed checkout, took rollback point `20261227T041441Z` for build `main-c5b99bd6bfa0` schema 66 with `DB_EXPORT=direct-fallback`, confirming the host direct-dump fallback was used/works while WP-CLI `proc_open`/client availability remains an O-5 inventory item; `OFFSITE=skipped`); Q-3/Q-4/Q-5/Q-6 mapped Option A with residual specifics escalated (record `40` §2); operator checklist prioritised O-1/O-2/O-3/O-5/O-9 in record `40` §7 / §2 above; Option B approved ≤US$25 but no provider/cost committed and restore not executed; all 56 findings remain OPEN/unwaived; formal Phase 2 gate not ready/not submitted. Historical first-pass list follows:
+**Second directive (2026-12-27) status:** PRs #1399–#1402 merged and deployed in `main-c5b99bd6bfa0` (canonical deploy `52054815703`, read-only diagnostic `52055260794`, host-tooling install run `52055322995` SUCCESS, artifact `production-host-tooling-c5b99bd6bfa0273a8c9f18b9e5d8146ee1a8f32c` ID `17954690106`: installed `dzn-backup-point.sh` 18,145 bytes and `dzn-restore-point.sh` 29,179 bytes matching reviewed checkout, took rollback point `20261227T041441Z` for build `main-c5b99bd6bfa0` schema 66 with `DB_EXPORT=direct-fallback`, confirming the host direct-dump fallback was used/works while WP-CLI `proc_open`/client availability remains an O-5 inventory item; `OFFSITE=skipped`); Q-3/Q-4/Q-5/Q-6 mapped Option A with residual specifics escalated (record `40` §2); operator checklist prioritised O-1/O-2/O-3/O-5/O-9 in record `40` §7 / §2 above; Option B approved ≤US$25 but no provider/cost committed and restore not executed; all 57 findings remain OPEN/unwaived; formal Phase 2 gate not ready/not submitted. Historical first-pass list follows:
 
 1. **Completed:** temporary DeepSeek reviews obtained and #1392–#1395 merged sequentially after
    exact-head CI green (temporary substitution, never GPT-6.2 approval); canonical `Deploy
@@ -669,7 +671,7 @@ recorded in record `40` §8 and `37` §7 (45 rules, 13 families/82 workflows, 7 
    production mutation. O-9 now has post-deploy aggregate Teacher-role evidence (11 present/0
    missing); per-record audit/host-log evidence remains requested to explain the historical incident
    without speculation.
-3. Keep registers synchronized as operator evidence arrives; keep all 56 findings OPEN/unwaived
+3. Keep registers synchronized as operator evidence arrives; keep all 57 findings OPEN/unwaived
    plus 3 advisories and freeze ACTIVE; complete consolidated GPT-6.2 cross-model review when access
    returns.
 4. Continue Phase 2 audit/coverage toward remaining domain/workflow/state-machine/invariant gaps and

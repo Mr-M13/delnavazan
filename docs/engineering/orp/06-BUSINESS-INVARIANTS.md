@@ -70,3 +70,30 @@ fully verified under ORP yet.
 - [ ] Contradictions between implemented behaviour and intended rule are recorded as findings.
 - [ ] No invariant is declared enforceable until its check fails on a synthetic violation and passes
       on valid state.
+
+## 5. Administrator Testing and Feedback traceability (2026-12-27)
+
+Record [`41`](41-ADMINISTRATOR-TESTING-AND-FEEDBACK-REGISTER-20261227.md) maps ATF-001–052 to
+existing invariants; **no invariant count or verification percentage increases** (still 0/30
+independently verified).
+
+- **INV-003/011/024/030:** ORP-FIN-008 (ATF-002/003) — Finance exception evidence must retain
+  affected entity context and safe next action; statement-draft snapshot failure must not create a
+  teacher-wide lesson-less dead end; operator recovery preserves audit/amount integrity/no
+  fabricated evidence.
+- **INV-004/008/024/027:** ATF-029/043/044 attendance settlement/manual correction — no duplicate
+  settlement/remuneration/entitlement, completion/snapshot/statement convergence, preserved
+  replacement eligibility and historical evidence binding.
+- **INV-010/024/028:** ATF-045–052 classroom/recording — non-recording independent delivery where
+  supported, recording only with verified consent/provider controls, failure must not block class
+  delivery, attendance/settlement preserved; mandatory operational tests (ATF-051) required before
+  closure. Recording containment remains active.
+- **INV-002/003/004/006/023/030:** ATF-031 DZN-STU-000035 and ATF-035 discount — one authoritative
+  payment/entitlement/funding projection; no currency conversion/invented totals; prospective
+  audited promotion authority; no entitlement mutation without verified evidence.
+- **INV-011/020/021/025:** ATF-001 identity/onboarding and ATF-040 rescheduling — least-privilege
+  account separation/role preservation, audited privileged corrections, no silent destructive reset
+  from label changes; Q-9 policy confirmation before acceptance semantics change.
+- **INV-011/017/018/019/027:** ATF-018/025–027/034/041 notification states/templates — provider
+  handoff/acceptance is not confirmed delivery; approved Persian templates only via canonical
+  catalogue/transport; idempotent/audited sends; Q-5 residual thresholds/recipient remain.

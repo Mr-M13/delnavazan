@@ -11,7 +11,7 @@
 > in `39`.
 
 **Status:** Decision record **A-16** and consolidated operator/Administrator action package. Freeze
-remains ACTIVE; **all 56 findings remain OPEN/unwaived**; no finding is closed, downgraded or
+remains ACTIVE; **all 57 findings remain OPEN/unwaived**; no finding is closed, downgraded or
 waived; production remains build `main-8f9d044a2447` (schema 66) until the merged remediation batch
 (code PRs #1377–#1386 and #1388–#1391 through `dc55c4bd`) and this docs package are deployed through the canonical
 protected workflow. This record does not itself authorise direct
@@ -261,7 +261,7 @@ is required for the rehearsal.
 
 ## 6. Current status
 
-- All 56 findings OPEN/unwaived (26 confirmed defects / 30 potential risks; 17 P1 / 33 P2 / 6 P3).
+- All 57 findings OPEN/unwaived (27 confirmed defects / 30 potential risks; 18 P1 / 33 P2 / 6 P3).
 - Decision approvals above are policy/product direction, not finding closure or gate pass.
 - Code remediation PRs #1377–#1386 and #1388–#1391 (ENR, Support View, Recording, Meta withdrawal, Meet convergence, Notification lookup, Rollback race, Migrator fencing, Cron diagnostic, Attendance settlement-only CLI, Q-8 Finance workflow, FIN-004/005/007) merged through `dc55c4bd` after exact-head CI green and temporary DeepSeek independent-session reviews APPROVED exact reviewed heads (not GPT-6.2 approval); all findings remain OPEN/unwaived pending canonical deploy and formal verification. [2026-12-26 historical snapshot; subsequently updated] ORP-FIN-006/`ORP-REM-039` was remediated by PR #1401 merged/deployed per record `40` §4 (`ORP-REM-039` MERGED_PENDING_DEPLOY_VERIFICATION; finding reclassified CONFIRMED_DEFECT, OPEN/unwaived pending formal verification).
 - Production remains `main-8f9d044a2447` (schema 66) until canonical deploy of final `main` including this docs package; no production mutation/deploy/secret read was performed by this docs package. Freeze ACTIVE; Phase 2 IN PROGRESS; Phase 2 gate not submitted; [2026-12-26 historical snapshot] Q-3/Q-4/Q-5/Q-6 were subsequently mapped Option A on 2026-12-27 in record `40` §2 with residual Q-3 legal/retention specifics and Q-5 thresholds/cadence/test-recipient escalated.

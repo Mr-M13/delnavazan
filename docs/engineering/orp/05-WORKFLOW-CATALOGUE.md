@@ -266,3 +266,25 @@ independent outcomes; cutover single-delivery guarantee; admin test only to admi
 - [ ] Every critical workflow is linked to approved business rules and testable invariants.
 - [ ] Administrator resolves policy questions in `04-BUSINESS-RULES.md` §8.
 - [ ] Independent reviewer verifies completeness and challenges assumptions.
+
+## 16. Administrator Testing and Feedback workflow notes (2026-12-27)
+
+Record [`41`](41-ADMINISTRATOR-TESTING-AND-FEEDBACK-REGISTER-20261227.md) registers ATF-001–052
+against existing workflow families; no new workflow IDs or count increase are created at
+registration (13 families / 82 workflows). Pending changes:
+
+- **WF-INT-04 / WF-LES rescheduling (ATF-040/041/042):** proposed removal of second online Student
+  acceptance is governed by open **Q-9** and draft **BR-018**; current `decideForStudent()` pending
+  semantics remain in force until Administrator confirmation. Notifications/affected parties,
+  calendar update/recovery, conflict/timezone/audit and replacement eligibility must remain.
+- **WF-CLS / WF-REC classroom pathways (ATF-045–052):** draft **BR-045** requires provider/tenant
+  evidence and mandatory operational tests; recording containment and consent safeguards remain
+  active; no workflow/capture enablement by registration.
+- **WF-ACC-01/02/04/05 onboarding (ATF-001):** draft **BR-056** separates profile, WP account,
+  portal access, booking/enrolment and financial obligations; profile-only plus account-onboarding
+  invitation/link reuse existing claim/principal authorities.
+- **WF-PAY/WF-ADM Finance exception recovery (ATF-002–004 / ORP-FIN-008):** statement-draft
+  snapshot refusal must preserve exact Lesson scope and operator repair guidance; no snapshot
+  fabrication or silent closure.
+- **WF-REN/PIC/WF-NOT waiting list (ATF-027/034/035):** Q-11 discount authority must be enforceable
+  before sending the approved invitation; Q-5 delivery assurance remains.

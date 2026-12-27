@@ -16,7 +16,7 @@ verified until a test maps to it, runs in the stated environment, and the eviden
 |---|---|---|---|---|---|---|---|
 | Phase 0 baseline | — | — | — | `PROGRAMME-STATUS.md` §3 | Repository/GitHub only | PARTIAL | Host/provider/runtime fields unverified |
 | Phase 1 inventory | — | All | — | `02-PLATFORM-INVENTORY.md`, `03-ARCHITECTURE-MAP.md` | Repository + read-only host | NOT_STARTED | Initial scaffold only |
-| Phase 2 rules/workflows/invariants | BR-* | WF-* | INV-* | `04`–`06` docs + application/tests; coverage register `37` | Repository | IN_PROGRESS | Catalogues still draft; 56 findings OPEN/unwaived (26 confirmed/30 potential; 17 P1/33 P2/6 P3); finance + direct-term + consolidated review slices deep-audited; formal Phase 2 gate not submitted |
+| Phase 2 rules/workflows/invariants | BR-* | WF-* | INV-* | `04`–`06` docs + application/tests; coverage register `37` | Repository | IN_PROGRESS | Catalogues still draft; 57 findings OPEN/unwaived (27 confirmed/30 potential; 18 P1/33 P2/6 P3; ORP-FIN-008 added from ATF-002/003); finance + direct-term + consolidated review slices deep-audited; formal Phase 2 gate not submitted |
 | Phase 3 code audit | — | All | All | Findings/evidence index | Read-only repo + isolated env | NOT_STARTED | Phase 3 not formally started (`PROGRAMME-STATUS` §1); preparatory Phase 2 source slices/findings and Stage B corrections available for later Phase 3 use — does not constitute Phase 3 execution |
 | Phase 3 database audit | — | — | — | Read-only queries/diagnostics | Read-only production or anonymised copy | NOT_STARTED | Phase 3 not formally started; preparatory read-only production diagnostic run `51915157135` (record `36` §2.2) observed schema option `66` valid, 103 markers incl. 093/099/101/103, lock absent, projection mismatch 0, 093 role backfill expected 10/missing 0 for later Phase 3 use; formal migration verifier/fault injection pending (`ORP-DATA-001` OPEN) |
 | Phase 3 financial audit | BR-020..029 | WF-PAY/REF/REN/DIR | INV-003/006/007/026 | Finance reconciliation evidence | Read-only + isolated | NOT_STARTED | Phase 3 not formally started; preparatory read-only diagnostic run `51915157135` observed no commercial refund/chargeback evidence rows, unmatched/deferred/rejected/reversed 0, reconciliation-pending 0, legacy unmarked accepted chargeback 0, open commercial exceptions `[]`, reconciliation commands `[]`, cursor present/valid, 7 open `finance_exceptions` (`snapshot_missing_for_lesson`) for Finance review; provider-side Stripe statement reconciliation pending Phase 8/9; FIN/ENR findings OPEN — preparatory evidence only, not Phase 3 execution |
@@ -99,6 +99,26 @@ details.
   resource exhaustion and time-dependent failures.
 - **Browser/device/accessibility:** desktop, mobile, installed PWA, Persian RTL, keyboard/focus/ARIA
   and accessibility checks.
+
+## 4.1 Administrator Testing and Feedback operational traceability (registered 2026-12-27)
+
+Record [`41`](41-ADMINISTRATOR-TESTING-AND-FEEDBACK-REGISTER-20261227.md) registers ATF-001–052
+with **0 / 52 verified or closed**. The following evidence is required in addition to the existing
+test inventory; source tests alone are not operational closure.
+
+| ATF requirement | Rules / invariants / workflows | Required evidence (environment) | Current status |
+|---|---|---|---|
+| ATF-WP02 Finance exception recoverability (ATF-002–004; ORP-FIN-008 / ORP-REM-044) | BR-006/024/025; INV-003/011/030; WF-PAY/REF/ADM | Reproduce NULL-lesson `snapshot_missing_for_lesson` draft refusal on isolated MariaDB/WordPress; prove lesson-scoped refusal, safe operator details, Retry eligibility/guidance, no fabricated snapshot and no double-count; O-2 read-only production evidence for IDs 12–18 and prior resolved rows; independent verification | NOT_STARTED — root cause source-proven; code fix/O-2 pending |
+| ATF-WP03 attendance + manual selector (ATF-029/043/044; ORP-CLS-001) | BR-041/042; INV-004/008/024/027; WF-CLS/LES/PAY | O-1 actor status/provisioning evidence; pipeline case-state evidence explaining pending-zero/incomplete lessons; disposable runtime end-to-end Meet evidence → attendance settlement → completion → snapshot/payability → statement; canonical selector delivered/non-delivery/no-show/review/reassess/replacement/idempotency/finance tests; operational verification of actual completed lessons; no blind replay | NOT_STARTED — O-1 pending; pipeline/selector work queued |
+| ATF-031 student payment verification | BR-003/006/021/022/024; INV-002/003/004/006; WF-PAY/PIC/DIR | Sanitized exact DZN-STU-000035 payment evidence, plan/arrangement/discounts/obligations/entitlement/Lessons across all projections; isolated tests for full/partial/zero-value/non-live/instalment/no-enrolment; corrected canonical read model; no mutation without verified evidence | NOT_STARTED — operator evidence required |
+| ATF-WP04 classroom/recording pathways (ATF-045–052) | BR-004/045 draft; INV-010/024/028; WF-CLS/REC | Real Google Workspace/Meet tenant capability evidence; mandatory operational tests T1–T5 in approved isolated/representative environment (Pi offline/organiser absent non-recording teacher start; Student join; recording-authorised start/record with consent; declined/withdrawn prevents recording; recording failure preserves teaching; attendance/Finance settlement in both pathways); reconcile stale co-host unit assertions; ATF-052 provider decision package; containment retained until verified | NOT_STARTED — provider/tenant verification and O-8 required; source-only cannot close |
+| ATF-WP01 identity/onboarding (ATF-001) | BR-050–053/056 draft; INV-011/020/021/025; WF-ACC-01/02/04/05 | Browser/runtime tests for default profile+account onboarding invitation/profile-only/claim existing account/empty portal/duplicate/unsafe email/link/role preservation/failure retry; O-9 role incident evidence; Persian RTL/mobile/a11y | NOT_STARTED — implementation queued WP01 |
+| ATF-WP05/06/07/08/09/10 UI/workflow requirements | BR-002/010–018/025/030–034/042/043/060–063; INV-008/014/017/018/023/026/030; WF-* | Desktop/mobile, Persian RTL, accessibility/error handling and state preservation tests for each accepted UI change; Q-9/Q-10/Q-11 decisions before policy-dependent implementation; authoritative read-model tests and failure honesty | NOT_STARTED — phased/work-package queue |
+
+**ATF-051 mandatory operational test gate:** no classroom/recording/attendance/financial/notification
+correction is operationally closed from contract/unit tests alone; real provider/runtime evidence
+must be recorded (with environment, exact configuration, timestamps, sanitized provider evidence and
+limitations). Temporary reviewer approval and green CI do not prove live provider behaviour.
 
 ## 5. Evidence standards
 

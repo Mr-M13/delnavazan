@@ -8,7 +8,7 @@ operationally verified or closed** pending operator O-1/O-2 evidence, verificati
 Lessons end-to-end and formal/cross-model verification; all 57 findings remain OPEN/unwaived and all
 ATF items remain 0/58 operationally verified/closed (ATF-053 externally assigned and ATF-054–058 notification admin gaps registered subsequently; see coordination record [`43`](43-ATF-054-058-NOTIFICATION-ADMIN-GAPS-20261227.md)). No direct production database edit, interactive
 production shell, secret access or blind historical settlement was performed by this session;
-production changes were only the reviewed canonical deployment. **Subsequent external update:** production changed to `main-c61a3905b20e` via ATF-053 deploy run `52103390171`; diagnostic run `52098069788` remains the WP03 aggregate evidence on previous build `main-fb578857dc1d`, and no post-deploy diagnostic for `main-c61a3905b20e` was available at this record's last sync.
+production changes were only the reviewed canonical deployment. **Subsequent external update:** production changed to `main-c61a3905b20e` via ATF-053 deploy run `52103390171` and then to `main-6ba8f804` via external deploy run `52106420796` (PR #1412 recovery SSH-argument fix); diagnostic run `52098069788` remains the WP03 aggregate evidence on previous build `main-fb578857dc1d`, and no post-deploy diagnostic for `main-6ba8f804` was available at this record's last sync.
 
 **Companion records:** [`41-ADMINISTRATOR-TESTING-AND-FEEDBACK-REGISTER-20261227.md`](41-ADMINISTRATOR-TESTING-AND-FEEDBACK-REGISTER-20261227.md)
 §5.8/§6.2, [`39-OPERATOR-ACTIONS-ASSURANCE-AND-PHASE2-BRIEF-20261227.md`](39-OPERATOR-ACTIONS-ASSURANCE-AND-PHASE2-BRIEF-20261227.md)

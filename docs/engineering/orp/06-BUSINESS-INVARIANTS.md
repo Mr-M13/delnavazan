@@ -76,8 +76,9 @@ fully verified under ORP yet.
 Record [`41`](41-ADMINISTRATOR-TESTING-AND-FEEDBACK-REGISTER-20261227.md) maps ATF-001–058 to
 existing invariants; **no invariant count or verification percentage increases** (still 0/30
 independently verified). ATF-053 is externally assigned/in progress (session
-`ses_d4960ff8fffddWW9su8zO7TqEK` / PR #1409) and ATF-054–058 notification admin gaps are recorded in
-coordination record `43`.
+`ses_d4960ff8fffddWW9su8zO7TqEK` / PR #1409 and #1412, deployed `main-6ba8f804`, read-only report 0
+candidates, template test blocked by SMS.ir code 104) and ATF-054–058 notification admin gaps are
+recorded in coordination record `43`.
 
 - **INV-003/011/024/030:** ORP-FIN-008 (ATF-002/003) — Finance exception evidence must retain
   affected entity context and safe next action; statement-draft snapshot failure must not create a
@@ -100,7 +101,7 @@ coordination record `43`.
   handoff/acceptance is not confirmed delivery; approved Persian templates only via canonical
   catalogue/transport; idempotent/audited sends; Q-5 residual thresholds/recipient remain.
 - **INV-017/018/027:** ATF-053/054–058 notification reliability and administrative management —
-  SMS template parameters must match provider limits (ATF-053 externally owned); template/event
+  SMS template parameters must match provider limits (ATF-053 externally owned; deployed `main-6ba8f804`, report 0 candidates, provider template test rejected code 104 pending correction); template/event
   administration must be concurrency-safe and auditable, test delivery must not silently use
   personal fallbacks or overclaim canonical-provider semantics, SMS template readiness/limits must
   be visible, and exact retry must revalidate recipient/consent/template/window with idempotent

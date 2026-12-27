@@ -22,40 +22,47 @@ investigation, implementation or deployment.
   IN PROGRESS**; owned by that session through implementation, independent review, exact-head CI,
   canonical deployment, guarded production report/test/recovery dispatch and operational/provider
   verification.
-- **Monitoring snapshot (2026-12-27):** PR #1409 merged at 2026-12-27T11:33:22Z as
-  `c61a3905b20e1f038318d21741c77acdd342a8cc` from reviewed head
-  `da0f0861b20a87bc872c54c5d682fff1ca8bba79`; exact-head PR runtime gate run `52101454454` was
-  **27/27 SUCCESS** and post-merge main gate run `52102251282` succeeded. Earlier review cycles/fixes
-  are recorded on PR #1409; fifth temporary DeepSeek independent-session review
-  (`deepseek/deepseek-flash#max`, child `ses_d48da0da2ffe9K4c3lzxOEodwV`) **APPROVED** exact head
-  `da0f0861b20a87bc872c54c5d682fff1ca8bba79` (temporary substitution only; never GPT-6.2 approval;
-  required checks remained the merge gate). First deploy attempt run `52102273302` failed at the pre-deploy
-  `Require successful PR runtime gate for exact SHA` step while post-merge gate was queued; the
-  deploy job was skipped and **no remote mutation occurred**.
-- **Deployment (2026-12-27):** canonical `Deploy production` retry run `52103390171` **SUCCESS** for
-  exact `c61a3905b20e1f038318d21741c77acdd342a8cc`: before `main-fb578857dc1d`, after
-  **`main-c61a3905b20e`**, schema 66 unchanged, migrations 103 unchanged,
-  `db_compatibility=unchanged`, primary smoke PASS, confirmation skipped, maintenance
-  `not_required`/inactive; deployment artifact `production-deployment-c61a3905b20e1f038318d21741c77acdd342a8cc`
-  (ID `17972729726`), release artifact `production-release-c61a3905b20e1f038318d21741c77acdd342a8cc`
-  (ID `17972609919`), archive SHA-256
-  `e01dcfdb1183f4bca1a225ffc760e30f8f961fdd002671de109b463a622885b8`, backup
-  `/home/delnavaz/backups/delnavazan-production-cutover/20261227T114539Z-1419092-c61a3905b20e1f038318d21741c77acdd342a8cc`.
-- **Guarded recovery/verification status:** external session dispatched recovery workflow run
-  `52103759031`; it **failed at the read-only `Run report` step** with
-  `ssh: connect to host cp119.hosting-cloud.net port 22: Connection timed out` (pre-remote transport
-  timeout, exit 255); a re-dispatch `52103888354` also **failed at `Run report`** in the runner shell
-  with `bash: line 2: $7: unbound variable` (exit 1, before any remote mutation). In both runs
-  template-verification (`Send template verification SMS`) and `Recover relevant notifications` steps
-  were **skipped**, evidence was uploaded (`production-sms-error-114-c61a3905b20e1f038318d21741c77acdd342a8cc`,
-  ID `17972984679`, 152 bytes for the first attempt), and no template test or notification recovery
-  occurred. The external session owns workflow fix/re-dispatch and closure (a separate recovery
-  SSH-argument fix review/CI was in progress at observation time; temporary review of that fix was
-  not approval and is not duplicated here); post-deploy read-only production diagnostic for
-  `main-c61a3905b20e`, guarded report/template-test/recovery, template-ID/provider approval evidence
-  and live provider/operational verification remain pending and are monitored without duplication.
-  Production serves `main-c61a3905b20e`; no ATF-053 operational closure or finding closure is claimed
-  here. Final evidence will be incorporated when available.
+- **Final monitoring snapshot (2026-12-27):** implementation and review completed on PR #1409
+  (`c61a3905b20e1f038318d21741c77acdd342a8cc`, reviewed head
+  `da0f0861b20a87bc872c54c5d682fff1ca8bba79`; fifth temporary DeepSeek independent-session review
+  `deepseek/deepseek-flash#max`, child `ses_d48da0da2ffe9K4c3lzxOEodwV`, **APPROVED** exact head,
+  never GPT-6.2 approval; exact-head PR runtime gate `52101454454` 27/27 SUCCESS, post-merge main
+  gate `52102251282` SUCCESS). The external session then merged PR #1412
+  (`6ba8f8042b5974a89022f192d638a4b9f32c4004`, reviewed head `2b75d0add593bfdcfc1e78d4a1f684426225bf97`;
+  exact-head CI 27/27 `52104510118`; post-merge main gate `52105409516` SUCCESS) to encode the recovery
+  workflow SSH operands after the earlier report invocations failed pre-remote.
+- **Deployment (2026-12-27):** canonical `Deploy production` run `52106420796` **SUCCESS** for exact
+  `6ba8f8042b5974a89022f192d638a4b9f32c4004`: before `main-c61a3905b20e`, after
+  **`main-6ba8f804`**, schema 66 unchanged, migrations 103 unchanged, `db_compatibility=unchanged`,
+  primary smoke `RESULT: PASS`, confirmation skipped, maintenance `not_required`/inactive; deployment
+  artifact `production-deployment-6ba8f8042b5974a89022f192d638a4b9f32c4004` (ID `17974643151`),
+  release artifact `production-release-6ba8f8042b5974a89022f192d638a4b9f32c4004` (ID `17975087547`),
+  archive SHA-256 `1bf275c54e27f5843a0f3114077a18c267fac3ad530e1073525b7a3d51cd7ae2`, backup
+  `/home/delnavaz/backups/delnavazan-production-cutover/20261227T121211Z-1823602-6ba8f8042b5974a89022f192d638a4b9f32c4004`.
+  Earlier deploy runs: `52102273302` failed at the pre-deploy `Require successful PR runtime gate for
+  exact SHA` step while the post-merge gate was queued (deploy job skipped, no remote mutation);
+  `52103390171` succeeded to `main-c61a3905b20e` (before `main-fb578857dc1d`, schema 66/migrations 103
+  unchanged, smoke PASS, maintenance inactive; backup
+  `20261227T114539Z-1419092-c61a3905b20e1f038318d21741c77acdd342a8cc`; artifacts `17972729726`/`17972609919`).
+- **Guarded report/test/recovery evidence:** early report attempts `52103759031` and `52103888354`
+  failed pre-remote (SSH port-22 timeout; runner shell `$7: unbound variable`), and `52106769245`
+  on `main-6ba8f804` failed with another pre-remote SSH timeout (exit 255); template-test and recovery
+  steps were skipped, evidence was uploaded, and no mutation occurred. After PR #1412, read-only report
+  run `52106912083` **SUCCESS** on exact `6ba8f8042b5974a89022f192d638a4b9f32c4004` (`ok=true`,
+  `mutation_performed=false`, candidates 0, relevant 0, fingerprint
+  `4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945`; artifact
+  `production-sms-error-114-6ba8f8042b5974a89022f192d638a4b9f32c4004`, ID `17975049177`, 343 bytes).
+  Recovery mode was not dispatched because zero eligible rows existed; no obsolete or historical
+  notification was resent. Template verification test run `52107009454` failed its assertion because
+  SMS.ir rejected both configured templates with `provider_code=104` at route `template_endpoint`:
+  `booking.new.teacher` template ID `225445` and `attendance.absence_reported.teacher` template ID
+  `249290`, both `provider_accepted=false`, `delivery_confirmed=false`, `permanent_failure=send_refused`
+  (artifact ID `17974348986`, 410 bytes). Provider acceptance and actual delivery are **not confirmed**;
+  administrator SMS.ir template correction/re-approval remains the external blocker. The latest
+  read-only production diagnostic remains run `52098069788` on previous build `main-fb578857dc1d`;
+  no post-deploy diagnostic for `main-6ba8f804` was observed at this snapshot. Production serves
+  `main-6ba8f804`; ATF-053 remains externally owned/in progress and **0/58** ATF items are
+  operationally verified/closed. No ATF-053 operational closure or finding closure is claimed here.
 - **No duplication:** this docs session has not edited notification source, controllers, workers,
   adapters, tests, recovery scripts, workflows, `AGENTS.md`, `platform/docs/NOTIFICATION-TEMPLATE-INVENTORY.*`
   or `platform/docs/SMS-IR-PROVIDER-READINESS.md`. It only records the external assignment and
@@ -100,8 +107,10 @@ operational closure.
 - **Sequencing:** no ORP docs deployment is dispatched. ATF-053 implementation/deployment remains
   owned by session `ses_d4960ff8fffddWW9su8zO7TqEK`; observe its final review/CI/deploy/report-test-recovery
   and post-deploy diagnostic/operational evidence and record it in ORP registers after it is
-  available. Production now serves `main-c61a3905b20e` from deploy `52103390171`; do not run a
-  parallel production deployment or duplicate the hotfix recovery or SSH-timeout retry.
+  available. Production now serves `main-6ba8f804` from deploy `52106420796`; the read-only report
+  and template-test outcome are recorded above, and the SMS.ir code 104 template rejection remains
+  with the external session/administrator. Do not run a parallel production deployment or duplicate
+  the hotfix recovery or provider verification.
 
 ## 4. Verification layers and closure boundary
 

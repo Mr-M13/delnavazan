@@ -22,7 +22,7 @@ investigation, implementation or deployment.
   IN PROGRESS**; owned by that session through implementation, independent review, exact-head CI,
   canonical deployment, guarded production report/test/recovery dispatch and operational/provider
   verification.
-- **Final monitoring snapshot (2026-12-27):** implementation and review completed on PR #1409
+- **Earlier monitoring snapshot (before post-deploy verification; current status in record `44`):** implementation and review completed on PR #1409
   (`c61a3905b20e1f038318d21741c77acdd342a8cc`, reviewed head
   `da0f0861b20a87bc872c54c5d682fff1ca8bba79`; fifth temporary DeepSeek independent-session review
   `deepseek/deepseek-flash#max`, child `ses_d48da0da2ffe9K4c3lzxOEodwV`, **APPROVED** exact head,
@@ -63,6 +63,19 @@ investigation, implementation or deployment.
   no post-deploy diagnostic for `main-6ba8f804` was observed at this snapshot. Production serves
   `main-6ba8f804`; ATF-053 remains externally owned/in progress and **0/58** ATF items are
   operationally verified/closed. No ATF-053 operational closure or finding closure is claimed here.
+- **Post-deploy verification update (record [`44`](44-ATF-053-VERIFICATION-AND-OPERATOR-HANDOFF-20261227.md)):**
+  post-deploy read-only diagnostic run `52111516570` SUCCESS on current build `main-6ba8f804`
+  (schema 66 valid, maintenance inactive, 7 Finance exceptions, attendance settlement actor false/
+  pending 0, classroom containment active). After the Administrator confirmed SMS.ir templates
+  `225445`/`249290` were corrected, protected test run `52111898517` reached production but SMS.ir
+  still returned `provider_code=104` / `provider_accepted=false` / `delivery_confirmed=false` for
+  both NAME-only template-endpoint requests; no `DATE` parameter is present in the application
+  payload and error 114 was not returned. Read-only report run `52112144011` SUCCESS found 0
+  failed/retryable candidates (fingerprint
+  `4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945`), so recovery was not
+  dispatched and no obsolete notification was resent. ATF-053 remains externally owned/in progress,
+  not closed, with provider acceptance/actual delivery blocked pending SMS.ir template/account
+  correction; closure assessment is **NOT CLOSED**.
 - **No duplication:** this docs session has not edited notification source, controllers, workers,
   adapters, tests, recovery scripts, workflows, `AGENTS.md`, `platform/docs/NOTIFICATION-TEMPLATE-INVENTORY.*`
   or `platform/docs/SMS-IR-PROVIDER-READINESS.md`. It only records the external assignment and

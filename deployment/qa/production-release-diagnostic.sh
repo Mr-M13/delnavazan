@@ -23,11 +23,11 @@ code="$(tail -n +2 "$PHP_FILE" | base64 | tr -d '\n')"
 # pre-connect transport failures (never authentication, host-key or remote
 # script failures), because this payload is strictly read-only.
 run_diagnostic_ssh(){
-ssh -T "${PRODUCTION_SSH_USER}@${HOST}" bash -s -- "$ROOT_REL" "$code" "$student_reference" <<'REMOTE'
+{
+cat <<'REMOTE_HEAD'
 set -Eeuo pipefail
 root_rel="$1"
-code="$2"
-student_reference="${3:-}"
+student_reference="${2:-}"
 [[ -z "$student_reference" || "$student_reference" =~ ^DZN-STU-[0-9]{6}$ ]] || { echo 'FAIL invalid student reference' >&2; exit 1; }
 [[ "$root_rel" == domains/delnavazan.com/public_html ]] || { echo 'FAIL invalid diagnostic target' >&2; exit 1; }
 root="$HOME/$root_rel"
@@ -42,7 +42,21 @@ if wp --path="$root" --skip-plugins --skip-themes "$cron_guard" maintenance-mode
   maintenance="active"
 fi
 printf 'MAINTENANCE_MODE=%s\n' "$maintenance"
-state="$(DZN_DIAGNOSTIC_STUDENT_REFERENCE="$student_reference" wp --path="$root" --skip-plugins --skip-themes "$cron_guard" eval "eval(base64_decode('$code'));")"
+REMOTE_HEAD
+printf "code='%s'\n" "$code"
+cat <<'REMOTE_TAIL'
+chunk_size=48000
+code_count=$(( (${#code} + chunk_size - 1) / chunk_size ))
+idx=1
+offset=0
+while (( offset < ${#code} )); do
+  export "DZN_DIAGNOSTIC_CODE_${idx}=${code:offset:chunk_size}"
+  offset=$((offset + chunk_size))
+  idx=$((idx + 1))
+done
+export DZN_DIAGNOSTIC_CODE_COUNT="$code_count"
+eval_code='eval(base64_decode(implode("", array_map(static fn($i) => getenv("DZN_DIAGNOSTIC_CODE_" . $i), range(1, (int) getenv("DZN_DIAGNOSTIC_CODE_COUNT"))))));'
+state="$(DZN_DIAGNOSTIC_STUDENT_REFERENCE="$student_reference" wp --path="$root" --skip-plugins --skip-themes "$cron_guard" eval "$eval_code")"
 printf 'RELEASE_DIAGNOSTIC=%s\n' "$state"
 
 # BEGIN_RUNTIME_PROBE
@@ -83,7 +97,8 @@ fi
 printf 'RUNTIME_PROBE={"cli_php_bin":"%s","cli_php_version":"%s","web_handler_process_names":%s,"crontab_command_available":%s,"crontab_list_succeeded":%s,"cron_noncomment_lines":%s,"cron_wp_cli_lines":%s,"cron_wp_cron_lines":%s}\n' \
   "$runtime_php_bin" "$runtime_php_version" "$handler_json" "$crontab_command_available" "$crontab_list_succeeded" "$cron_noncomment_lines" "$cron_wp_cli_lines" "$cron_wp_cron_lines"
 # END_RUNTIME_PROBE
-REMOTE
+REMOTE_TAIL
+} | ssh -T "${PRODUCTION_SSH_USER}@${HOST}" bash -s -- "$ROOT_REL" "$student_reference"
 }
 
 attempt=1

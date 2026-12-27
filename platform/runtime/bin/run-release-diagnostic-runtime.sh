@@ -29,10 +29,23 @@ code="$(tail -n +2 "$payload" | base64 | tr -d '\n')"
 [[ -n "$code" ]] || { echo 'Release diagnostic payload is empty.' >&2; exit 1; }
 
 run_diagnostic() {
-  local label="$1"
+  local label="$1" student_reference="${2:-}"
   local out="$state_dir/$label.json"
   local err="$state_dir/$label.err"
-  if ! dzn_wp_env -- --skip-plugins --skip-themes "$cron_guard" eval "eval(base64_decode('$code'));" >"$out" 2>"$err"; then
+  local chunk_size=48000
+  local code_count=$(( (${#code} + chunk_size - 1) / chunk_size ))
+  local idx=1 offset=0
+  local -a diag_env=()
+  while (( offset < ${#code} )); do
+    diag_env+=("DZN_DIAGNOSTIC_CODE_${idx}=${code:offset:chunk_size}")
+    offset=$((offset + chunk_size))
+    idx=$((idx + 1))
+  done
+  diag_env+=("DZN_DIAGNOSTIC_CODE_COUNT=$code_count")
+  if [[ -n "$student_reference" ]]; then
+    diag_env+=("DZN_DIAGNOSTIC_STUDENT_REFERENCE=$student_reference")
+  fi
+  if ! dzn_wp_env "${diag_env[@]}" -- --skip-plugins --skip-themes "$cron_guard" eval 'eval(base64_decode(implode("", array_map(static fn($i) => getenv("DZN_DIAGNOSTIC_CODE_" . $i), range(1, (int) getenv("DZN_DIAGNOSTIC_CODE_COUNT"))))));' >"$out" 2>"$err"; then
     cat "$out" "$err" >&2
     echo "Release diagnostic $label failed." >&2
     exit 1
@@ -122,6 +135,15 @@ helper_run snapshot "$state_dir/malformed_cron.before.json"
 run_diagnostic malformed_cron
 helper_run snapshot "$state_dir/malformed_cron.after.json"
 assert_snapshot_equal "$state_dir/malformed_cron.before.json" "$state_dir/malformed_cron.after.json" malformed_cron
+
+# Optional student payment/entitlement verification fixture. Runs before break_reads so every
+# new SELECT shape is parsed/executed against the real disposable schema and the snapshot proof
+# confirms the diagnostic performs no writes.
+helper_run student_verification_fixture "$state_dir/student-verification-fixture.json"
+helper_run snapshot "$state_dir/student_verification.before.json"
+run_diagnostic student_verification DZN-STU-000035
+helper_run snapshot "$state_dir/student_verification.after.json"
+assert_snapshot_equal "$state_dir/student_verification.before.json" "$state_dir/student_verification.after.json" student_verification
 
 helper_run break_reads "$state_dir/break-reads.json"
 run_scenario failed_reads
@@ -321,6 +343,23 @@ check('release_diagnostic_unknown_recurrence_marker' not in malformed_raw, 'malf
 for secret_marker in ('release_diagnostic_invalid_bucket_marker', 'release_diagnostic_control_hook_marker', 'release_diagnostic_shape_hook_marker', 'release_diagnostic_schedule_hook_marker', 'not-an-event-list'):
     check(secret_marker not in malformed_raw, 'malformed_cron: malformed stored value leaked: ' + secret_marker)
 check('1970-01-01 00:00:00' not in malformed_raw, 'malformed_cron: fabricated epoch next run leaked')
+
+student_diag = load('student_verification')
+operational = student_diag.get('operational_verification') or {}
+check(operational.get('read_only') is True, 'student_verification: operational section must be read-only')
+finance_ver = operational.get('finance_exception_verification') or {}
+attendance_ver = operational.get('attendance_delivery_verification') or {}
+student_ver = operational.get('student_payment_verification') or {}
+for section_name, section in (('finance', finance_ver), ('attendance', attendance_ver)):
+    for key, value in (section.get('read_status') or {}).items():
+        check(value == 'ok', 'student_verification: ' + section_name + ' read must be ok: ' + key)
+check(student_ver.get('requested') is True and student_ver.get('found') is True, 'student_verification: requested synthetic Student must be found')
+check(int((student_ver.get('student') or {}).get('student_id') or 0) > 0, 'student_verification: Student id missing')
+for key, value in (student_ver.get('read_status') or {}).items():
+    check(value == 'ok', 'student_verification: student read must be ok: ' + key)
+check(len(student_ver.get('enrolments') or []) == 1, 'student_verification: synthetic Enrolment must be present')
+check(len(student_ver.get('commercial_offers') or []) == 1, 'student_verification: synthetic Offer must be present')
+check((student_ver.get('summary') or {}).get('enrolment_count') == 1 and (student_ver.get('summary') or {}).get('offer_count') == 1, 'student_verification: summary counts wrong')
 
 failed = load('failed_reads')
 isolated_checks(failed, 'failed_reads', expected_schema=None)

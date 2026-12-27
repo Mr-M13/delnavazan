@@ -79,9 +79,12 @@ grep -Fq -- "WP_CLI::add_wp_hook('muplugins_loaded'" "$runtime_script" || fail '
 for core_cron_hook in wp_cron wp_schedule_update_checks wp_schedule_delete_old_privacy_export_files wp_schedule_personal_data_cleanup_requests; do
   grep -Fq "'$core_cron_hook'" "$runtime_script" || fail "release diagnostic runtime guard missing core cron hook: $core_cron_hook"
 done
-for runtime_case in 'hardening_fixture' 'snapshot_after_salt_delete' 'hide_plugin_root' 'user_lookup_failed' 'reconciliation_command_states' 'malformed schema' 'legacy_versionless' 'booking_recovery' 'release_diagnostic_cron_secret_marker' 'prepare_prior_plugin' 'use_prior_plugin' 'restore_candidate_plugin' 'legacyInconsistentWithOrganizerHealth' 'malformed_cron_fixture' 'third_party_cron_fixture' 'third_party_custom_interval' 'release_diagnostic_unknown_recurrence_marker' 'booking_recovery_isolated_read_unavailable'; do
+for runtime_case in 'hardening_fixture' 'snapshot_after_salt_delete' 'hide_plugin_root' 'user_lookup_failed' 'reconciliation_command_states' 'malformed schema' 'legacy_versionless' 'booking_recovery' 'release_diagnostic_cron_secret_marker' 'prepare_prior_plugin' 'use_prior_plugin' 'restore_candidate_plugin' 'legacyInconsistentWithOrganizerHealth' 'malformed_cron_fixture' 'third_party_cron_fixture' 'third_party_custom_interval' 'release_diagnostic_unknown_recurrence_marker' 'booking_recovery_isolated_read_unavailable' 'student_verification_fixture' 'DZN-STU-000035'; do
   grep -Fq "$runtime_case" "$runtime_script" "$root/platform/tests/production-release-diagnostic-runtime.php" || fail "release diagnostic runtime exercise missing case: $runtime_case"
 done
+grep -Fq 'DZN_DIAGNOSTIC_CODE_COUNT' "$script" || fail 'diagnostic script must use chunked payload environment values'
+grep -Fq 'DZN_DIAGNOSTIC_CODE_COUNT' "$runtime_script" || fail 'runtime diagnostic exercise must use chunked payload environment values'
+grep -Fq 'REMOTE_HEAD' "$script" || fail 'diagnostic script must stream the remote script instead of passing the payload as an argument'
 grep -Fq 'run-release-diagnostic-runtime.sh' "$workflow_gate" || fail 'release diagnostic runtime exercise must run in the required runtime check'
 php "$root/deployment/qa/production-release-diagnostic-unit.php" || fail 'diagnostic output unit failed'
 
@@ -151,6 +154,7 @@ mkdir -p "$probe_dir/ssh-bin"
 cat > "$probe_dir/ssh-bin/ssh" <<'STUB'
 #!/usr/bin/env bash
 set -u
+cat >/dev/null || true
 log="${SSH_STUB_LOG:?}"
 printf 'call\n' >> "$log"
 mode="${SSH_STUB_MODE:-ok}"

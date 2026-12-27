@@ -662,8 +662,10 @@ $_GET = array();
 
 /* ORP-FIN-008: a missing-snapshot row with a Lesson exposes Retry and context; a lesson-less row explains why Retry is unavailable. */
 $makeOrpFinLesson = static function (int $teacherId, string $tag) use ($wpdb, $p, $studentId, $courseA, $now, $suffix): int {
+    $referenceCode = 'DZN-L8-' . $tag . '-' . $suffix;
+    dzn_fin_runtime_assert(strlen($referenceCode) <= 32, 'ORP-FIN-008 lesson fixture reference_code must fit varchar(32)');
     $inserted = $wpdb->insert($p . 'lessons', array(
-        'uid' => Identifier::uid(), 'reference_code' => 'DZN-LES-RT-FIN008-' . $tag . '-' . $suffix,
+        'uid' => Identifier::uid(), 'reference_code' => $referenceCode,
         'student_id' => $studentId, 'teacher_id' => $teacherId, 'course_id' => $courseA,
         'enrolment_id' => null, 'term_id' => null, 'lesson_type' => 'standard', 'status' => 'authorised',
         'sequence_number' => null, 'current_schedule_version_id' => null, 'replacement_for_lesson_id' => null,

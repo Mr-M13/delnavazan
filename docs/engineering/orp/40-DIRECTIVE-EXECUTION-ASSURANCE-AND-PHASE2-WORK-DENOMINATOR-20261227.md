@@ -2,8 +2,8 @@
 
 **Date:** 2026-12-27
 **Status:** Execution record for the Academy Administrator's 2026-12-27 Recovery Assurance and
-Administrator Decisions directive. Freeze remains **ACTIVE**; all **57 findings remain
-OPEN/unwaived** (27 confirmed / 30 potential; 18 P1 / 33 P2 / 6 P3), plus **3 non-finding
+Administrator Decisions directive. Freeze remains **ACTIVE**; all **56 findings remain
+OPEN/unwaived** (26 confirmed / 30 potential; 17 P1 / 33 P2 / 6 P3), plus **3 non-finding
 advisories** in `08-AUDIT-FINDINGS.md` §3.1. No finding is closed, downgraded or waived. No
 production database edit, interactive production shell, secret read, production restore, purchase
 or expenditure was performed by the execution session. Production serves
@@ -190,7 +190,7 @@ sign-off recorded in the ORP record; the session does not purchase):
   lifecycle` (`Post-intro runtime: PASS`), `PHP source contracts`, `Booking release runtime`,
   `Academy rebook runtime` and `Finance runtime`.
 - **Status:** PR #1401 merged `c87195f7` and deployed as part of §1.1; FIN-006 is reclassified
-  **CONFIRMED_DEFECT** after runtime reproduction (totals now 27 confirmed / 30 potential; status
+  **CONFIRMED_DEFECT** after runtime reproduction (totals now 26 confirmed / 30 potential; status
   remains OPEN/unwaived); temporary DeepSeek review
   cycle 1 CHANGES_REQUIRED (P2 lock-order inversion) corrected, cycle 2 APPROVED exact
   `84430875` (not GPT-6.2 approval). **`ORP-FIN-006` remains OPEN/unwaived** pending formal
@@ -307,7 +307,7 @@ priority checklist with exact steps/expected outcomes:
 | State machines | **7** defined (`05` §14.1–14.7) | **0 fully independently verified**; 2 deep-audited (direct-term; offer/checkout/payment/instalment); 5 partially covered | Confirm actors/transitions/owners for all 7; execute/model-check transitions and failure states; record evidence |
 | Invariants | **30** identified (`06`) | **0 / 30** independently verified under ORP definition | Build executable invariant checks that fail on synthetic violations, run in isolated/CI, and obtain independent verification for each |
 | Mandatory failure scenarios | **15** required (`09` §2) | **2/15 with evidence** (FS-02 implemented/deployed pending formal verification; FS-15 partial/containment+policies) + **FS-03 partial** added this pass (ORP-FIN-006 interruption/lock-release runtime evidence PR #1401, pending formal verification); FS-01/04–14 not executed as ORP scenarios | Execute remaining failure scenarios in disposable/isolated environment; record reproducible evidence and findings; do not count partial/isolated evidence as complete |
-| Findings / advisories | **57** findings (27 confirmed / 30 potential; 18 P1 / 33 P2 / 6 P3) + **3** non-finding advisories (`08` §3.1) | All remain **OPEN/unwaived**; FIN-006 remediation PR #1401 merged/deployed pending formal verification; recovery/resilience tooling PRs #1399/#1400/#1402 merged/deployed | Complete formal verification/cross-model review and operator evidence; do not close findings on merge/deploy |
+| Findings / advisories | **56** findings (26 confirmed / 30 potential; 17 P1 / 33 P2 / 6 P3) + **3** non-finding advisories (`08` §3.1) | All remain **OPEN/unwaived**; FIN-006 remediation PR #1401 merged/deployed pending formal verification; recovery/resilience tooling PRs #1399/#1400/#1402 merged/deployed | Complete formal verification/cross-model review and operator evidence; do not close findings on merge/deploy |
 
 **Remaining-work discipline:** the above denominator separates *requirements identification* (the
 draft `04`–`06` catalogues and counts) from *actual verification* (independent review, executable
@@ -329,7 +329,7 @@ never GPT approval), and resolution of escalated Q-3/Q-5 residual decisions.
    state-machine actors, executable invariant checks) in parallel with policy/legal decisions;
    submit the formal Phase 2 gate only when actual approved acceptance requirements are satisfied.
 3. When primary GPT-6.2 access returns, conduct the consolidated cross-model review of all
-   temporary-substitution changes/decisions on exact revisions; keep all 57 findings OPEN/unwaived
+   temporary-substitution changes/decisions on exact revisions; keep all 56 findings OPEN/unwaived
    and freeze ACTIVE.
 
 ## 10. Administrator Testing and Feedback registration follow-up (2026-12-27)

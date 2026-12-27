@@ -114,6 +114,11 @@ need "$restore_sh" 'sha256sum'
 need "$restore_sh" 'dzn_platform_schema_version'
 need "$restore_sh" 'OLDER than the deployed code schema'
 need "$restore_sh" '--force'
+need "$restore_sh" '--config-override'
+need "$restore_sh" 'requires --allow-alt-root'
+need "$restore_sh" 'may not replace the canonical production wp-config.php'
+need "$restore_sh" 'CONFIG_OVERRIDE=staged'
+need "$restore_sh" 'isolated config override is not valid PHP'
 need "$restore_sh" 'pre-restore'
 need "$restore_sh" 'tar -C "$stage" -xzf'
 need "$restore_sh" 'RESTORE=ok'
@@ -854,6 +859,69 @@ if grep -Fq 'super-secret-pass' "$export_fail_home/mariadb-dump.log" "$export_fa
   fail 'failed pre-restore export leaked the database password'
 fi
 pass 'restore fails closed when both pre-restore export paths fail'
+
+# ----------------------------------------- isolated config override (drill) --
+# The restored archive contains production wp-config credentials/salts. A drill
+# on a non-canonical root may stage an isolated config instead, but it can never
+# touch the canonical production wp-config.php and never mutates on refusal.
+override_file="$tmp/isolated-wp-config.php"
+printf '%s\n' '<?php' '// isolated drill config override' 'define("DB_NAME", "isolated_drill");' > "$override_file"
+chmod 600 "$override_file"
+
+expect_refusal 'override-without-alt-root' 'requires --allow-alt-root' \
+  --point 20260101T000000Z --confirm RESTORE --config-override "$override_file"
+
+allow_home="$(fresh_home 'override-canonical')"
+if out="$(run_restore "$allow_home" --point 20260101T000000Z --confirm RESTORE --allow-alt-root --config-override "$override_file" 2>&1)"; then
+  fail 'restore allowed a config override on the canonical production root'
+fi
+case "$out" in
+  *'may not replace the canonical production wp-config.php'*) : ;;
+  *) fail "canonical-root config override refusal did not name the guard: $out" ;;
+esac
+grep -Fq '<?php // live fixture' "$allow_home/domains/delnavazan.com/public_html/wp-config.php" \
+  || fail 'canonical-root config override refusal modified the live wp-config.php'
+if grep -qE 'maintenance-mode activate|db import' "$allow_home/stub.log"; then
+  fail 'canonical-root config override refusal mutated state'
+fi
+
+bad_override="$tmp/bad-wp-config.php"
+printf '%s\n' '<?php this is not valid php' > "$bad_override"
+alt_override_home="$(fresh_home 'override-alt')"
+mkdir -p "$alt_override_home/elsewhere/public_html"
+printf '<?php // alt fixture\n' > "$alt_override_home/elsewhere/public_html/wp-config.php"
+printf '<?php // alt fixture\n' > "$alt_override_home/elsewhere/public_html/wp-load.php"
+if out="$(STUB_WP_ROOT="$alt_override_home/elsewhere/public_html" \
+  run_restore "$alt_override_home" --point 20260101T000000Z --confirm RESTORE --allow-alt-root --config-override "$bad_override" 2>&1)"; then
+  fail 'restore accepted an invalid PHP config override'
+fi
+case "$out" in
+  *'isolated config override is not valid PHP'*) : ;;
+  *) fail "invalid config override refusal did not name the guard: $out" ;;
+esac
+if grep -qE 'maintenance-mode activate|db import' "$alt_override_home/stub.log"; then
+  fail 'invalid config override refusal mutated state'
+fi
+
+if ! alt_override_out="$(STUB_WP_ROOT="$alt_override_home/elsewhere/public_html" \
+  run_restore "$alt_override_home" --point 20260101T000000Z --confirm RESTORE --allow-alt-root --config-override "$override_file" 2>&1)"; then
+  fail "restore with a valid isolated config override failed: $alt_override_out"
+fi
+case "$alt_override_out" in
+  *'CONFIG_OVERRIDE=staged'*'RESTORE=ok'*|*'RESTORE=ok'*'CONFIG_OVERRIDE=staged'*) : ;;
+  *) fail "config override restore did not report the expected markers: $alt_override_out" ;;
+esac
+[[ "$(cat "$alt_override_home/elsewhere/public_html/wp-config.php")" == "$(cat "$override_file")" ]] \
+  || fail 'restore did not stage the isolated config override as wp-config.php'
+[[ "$(stat -c '%a' "$alt_override_home/elsewhere/public_html/wp-config.php" 2>/dev/null || stat -f '%Lp' "$alt_override_home/elsewhere/public_html/wp-config.php")" == '600' ]] \
+  || fail 'restored isolated wp-config.php must be mode 0600'
+if grep -Fq '<?php // contract fixture' "$alt_override_home/elsewhere/public_html/wp-config.php"; then
+  fail 'restore left the archive wp-config.php in the restored tree despite the override'
+fi
+if grep -Fq 'isolated_drill' "$alt_override_home/stub.log"; then
+  fail 'config override content leaked into the command log'
+fi
+pass 'isolated config override requires --allow-alt-root, is refused on production and stages isolated wp-config.php in drills'
 
 # Force accepts the schema mismatch but still restores.
 force_home="$(fresh_home 'force')"

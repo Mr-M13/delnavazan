@@ -478,6 +478,17 @@ real-MariaDB `platform/runtime/bin/run-restore-point-fallback-runtime.sh` (Maria
 the isolated production-parity restore rehearsal (§7 and the operator package); recovery readiness
 is not claimed until that rehearsal succeeds.
 
+**Isolated drill config override:** a restored point contains the production `wp-config.php` (live
+credentials and salts) and the database may contain encrypted provider settings. For an isolated
+drill on a non-canonical root, pass `--config-override /absolute/path/to/isolated-wp-config.php`
+together with `--allow-alt-root`: the file is syntax-checked, must not be a symlink, is refused on
+the canonical production root and without `--allow-alt-root`, and is staged as the restored
+`wp-config.php` (mode `0600`) before the restored tree moves into place. The override must point at
+the isolated database, use fresh salts and isolated `WP_HOME`/`WP_SITEURL`, and must never contain
+production secrets. Existing encrypted provider settings then fail closed under the fresh salts;
+production DB credentials are not used by the restored tree. This is a drill-only control; the
+normal production restore still uses the point's `wp-config.php`.
+
 Expected output ends with:
 
 ```
@@ -535,6 +546,11 @@ tar -C "$DZN_WP_DIR" --strip-components=1 -xzf "$HOME/backups/delnavazan-rollbac
 The disposable stack sets `WP_ENVIRONMENT_TYPE=local` and its own database, so `restore-point.sh`
 correctly refuses there; the drill uses the artifacts directly, which is the part that needs
 proving. Finish with `platform/runtime/bin/destroy.sh YES`.
+
+For a full restore-point isolation rehearsal (disposable isolated VM, separate WordPress root,
+blocked production/provider egress, fresh isolated salts/DB config), use `--allow-alt-root` with
+`--config-override /absolute/path/to/isolated-wp-config.php` as described in §6; never run the
+rehearsal against production or without network isolation/destruction controls.
 
 Never rehearse by copying `public_html` on the host and importing into it: the copy's
 `wp-config.php` points at the **production** database. A throwaway host directory is only safe

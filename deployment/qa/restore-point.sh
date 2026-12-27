@@ -70,12 +70,16 @@ usage(){
   cat >&2 <<'EOF'
 usage: bash deployment/qa/restore-point.sh [--point <UTC-point>] [--force]
                                            [--dry-run] [--allow-alt-root]
+                                           [--config-override <path>]
                                            --confirm RESTORE
 
   --point <UTC-point>  rollback point to restore (default: newest complete point)
   --force              accept a database schema that differs from the deployed code
   --dry-run            verify everything and print the plan; change nothing
   --allow-alt-root     permit a non-canonical DZN_BACKUP_WP_ROOT (drill only)
+  --config-override    stage this absolute PHP file as the restored wp-config.php
+                       instead of the archive copy (isolated drills only; requires
+                       --allow-alt-root and a non-canonical root)
   --confirm RESTORE    mandatory exact confirmation token
 EOF
   exit 64
@@ -299,7 +303,7 @@ take_pre_restore_export(){
 }
 
 restore_files(){
-  local archive="$1" base parent stage prev
+  local archive="$1" config_override="${2:-}" base parent stage prev
   base="$(basename "$DZN_ROOT")"
   parent="$(dirname "$DZN_ROOT")"
   stage="$parent/.dzn-restore-$DZN_STAMP"
@@ -314,6 +318,13 @@ restore_files(){
   if [[ ! -f "$stage/$base/wp-config.php" || ! -f "$stage/$base/wp-load.php" ]]; then
     rm -rf "$stage"
     fail "application-file archive does not contain a complete $base tree"
+  fi
+  if [[ -n "$config_override" ]]; then
+    if ! cp -- "$config_override" "$stage/$base/wp-config.php" || ! chmod 600 "$stage/$base/wp-config.php"; then
+      rm -rf "$stage"
+      fail 'isolated config override could not be staged; the live tree is untouched'
+    fi
+    printf 'CONFIG_OVERRIDE=staged file=%s\n' "$(basename "$config_override")"
   fi
   DZN_LIVE_TREE_MOVED=1
   if ! mv "$DZN_ROOT" "$prev"; then
@@ -331,7 +342,7 @@ restore_files(){
 }
 
 main(){
-  local point_name='latest' force=0 dry_run=0 allow_alt=0 confirm=''
+  local point_name='latest' force=0 dry_run=0 allow_alt=0 confirm='' config_override=''
   local point_dir='' manifest_line='' file='' name='' static_rel=''
   local m_format m_point m_created m_build m_schema m_dbfile m_dbsha m_dbbytes m_filesfile m_filessha m_filesbytes
   local deployed_schema build_sha env_type live_build restored_schema db_bytes files_bytes
@@ -344,6 +355,9 @@ main(){
       --force) force=1; shift ;;
       --dry-run) dry_run=1; shift ;;
       --allow-alt-root) allow_alt=1; shift ;;
+      --config-override)
+        [[ $# -ge 2 ]] || usage
+        config_override="$2"; shift 2 ;;
       --confirm)
         [[ $# -ge 2 ]] || usage
         confirm="$2"; shift 2 ;;
@@ -364,6 +378,13 @@ main(){
   if [[ "$DZN_ROOT" != "$(dzn_canonical "$HOME/$ROOT_REL")" ]]; then
     (( allow_alt )) || fail "refusing: $DZN_ROOT is not the canonical production root; pass --allow-alt-root for a drill copy"
     warn "restoring a non-canonical root: $DZN_ROOT"
+  fi
+  if [[ -n "$config_override" ]]; then
+    (( allow_alt )) || fail 'refusing: --config-override requires --allow-alt-root (isolated drill only)'
+    [[ "$config_override" == /* ]] || fail '--config-override must be an absolute path'
+    [[ -f "$config_override" && -r "$config_override" && ! -L "$config_override" ]] || fail 'isolated config override is missing or unreadable'
+    [[ "$DZN_ROOT" != "$(dzn_canonical "$HOME/$ROOT_REL")" ]] || fail 'refusing: --config-override may not replace the canonical production wp-config.php'
+    php -l "$config_override" >/dev/null 2>&1 || fail 'isolated config override is not valid PHP'
   fi
   [[ "$DZN_BACKUP_ROOT" == /* ]] || fail 'DZN_BACKUP_ROOT must be an absolute path'
   [[ -d "$DZN_BACKUP_ROOT/points" ]] || fail "no rollback points under $DZN_BACKUP_ROOT/points"
@@ -450,6 +471,9 @@ main(){
   if (( dry_run )); then
     printf 'DRY_RUN=ok point=%s build=%s schema=%s deployed_schema=%s\n' \
       "$point_name" "$m_build" "$m_schema" "${deployed_schema:-unknown}"
+    if [[ -n "$config_override" ]]; then
+      printf 'DRY_RUN config_override=staged file=%s\n' "$(basename "$config_override")"
+    fi
     printf 'DRY_RUN plan: enable maintenance -> pre-restore database export -> import %s -> replace files from %s -> cache flush -> static probe -> deactivate maintenance -> homepage smoke\n' "$DB_FILE" "$FILES_FILE"
     return 0
   fi
@@ -497,7 +521,7 @@ main(){
   fi
   printf 'DATABASE=restored schema=%s\n' "$restored_schema"
 
-  restore_files "$point_dir/$FILES_FILE"
+  restore_files "$point_dir/$FILES_FILE" "$config_override"
 
   # The probe path comes from the restored tree: a broken deployed tree must not
   # be able to block the recovery that replaces it.

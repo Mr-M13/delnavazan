@@ -112,12 +112,14 @@ final class PostIntroActivationService {
                 } elseif ((string) $enrolment->lifecycle_state !== 'current') {
                     throw new \RuntimeException('enrolment_not_activatable');
                 }
+                do_action('dzn_post_intro_enrolment_activation_committed', (int) $enrolment->id, $uid, (int) $job->id);
 
                 (new CommercialCapacityService())->handoffFromEntitlement(
                     (int) $entitlement->id,
                     $evidence,
                     'post-intro-handoff-' . $uid
                 );
+                do_action('dzn_post_intro_capacity_handoff_committed', (int) $enrolment->id, (int) $entitlement->id, $uid, (int) $job->id);
 
                 // A Term may already have been created by an authorised operator action while the
                 // payment was unverified. Identify that exact applicable Term and fund it rather than
@@ -176,6 +178,7 @@ final class PostIntroActivationService {
                 $termId = (int) $bound['term_id'];
                 $term = $repository->term($termId);
                 if (!$term) throw new \RuntimeException('canonical_term_required');
+                do_action('dzn_post_intro_term_funding_bound', (int) $enrolment->id, $termId, $uid, (int) $job->id);
                 if ((string) $term->lifecycle_state === 'authorised') {
                     (new CanonicalTermAuthorityService())->activate($termId, 'authorised', $evidence, 'post-intro-term-activate-' . $uid);
                 } elseif ((string) $term->lifecycle_state !== 'current') {

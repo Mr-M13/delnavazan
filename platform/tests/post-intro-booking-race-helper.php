@@ -41,6 +41,45 @@ try {
         if ($jobId < 1) throw new RuntimeException('post_intro_job_not_found');
         $result = \Delnavazan\Platform\Integrations\PostIntroActivationWorker::runJob($jobId);
         echo json_encode(array('ok' => true, 'result' => $result));
+    } elseif ($action === 'activate_interrupt') {
+        $jobId = (int) getenv('DZN_BOOKING_RACE_JOB');
+        if ($jobId < 1) throw new RuntimeException('post_intro_job_not_found');
+        $hook = trim((string) getenv('DZN_BOOKING_RACE_INTERRUPT_HOOK'));
+        if (!in_array($hook, array(
+            'dzn_post_intro_enrolment_activation_committed',
+            'dzn_post_intro_capacity_handoff_committed',
+            'dzn_post_intro_term_funding_bound',
+        ), true)) throw new RuntimeException('booking_race_interrupt_hook_invalid');
+        $hookMarker = (string) getenv('DZN_BOOKING_RACE_HOOK_MARKER');
+        $release = (string) getenv('DZN_BOOKING_RACE_RELEASE');
+        add_action($hook, static function () use ($hookMarker, $release): void {
+            if ($hookMarker !== '') file_put_contents($hookMarker, 'reached');
+            if ($release !== '') {
+                $deadline = microtime(true) + 20.0;
+                while (!is_file($release) && microtime(true) < $deadline) usleep(10000);
+                if (!is_file($release)) exit(98);
+            }
+            // Abrupt worker death: exit skips finally so the request/DB connection closes,
+            // releasing the MySQL GET_LOCK while the activation job stays running/leased.
+            exit(99);
+        }, 10, 4);
+        $result = \Delnavazan\Platform\Integrations\PostIntroActivationWorker::runJob($jobId);
+        echo json_encode(array('ok' => true, 'result' => $result));
+    } elseif ($action === 'cancel') {
+        $requestId = (int) getenv('DZN_BOOKING_RACE_REQUEST');
+        if ($requestId < 1) throw new RuntimeException('intro_booking_not_found');
+        $cancelKey = trim((string) getenv('DZN_BOOKING_RACE_CANCEL_KEY'));
+        if ($cancelKey === '') throw new RuntimeException('intro_cancel_key_required');
+        $reason = trim((string) getenv('DZN_BOOKING_RACE_CANCEL_REASON')) ?: 'operational_change';
+        $result = (new \Delnavazan\Platform\Core\Application\IntroLessonLifecycleService())->cancel(
+            $requestId,
+            'admin',
+            $reason,
+            $cancelKey,
+            (int) getenv('DZN_BOOKING_RACE_CONFIRMATION_ID'),
+            (int) getenv('DZN_BOOKING_RACE_CONFIRMATION_VERSION')
+        );
+        echo json_encode(array('ok' => true, 'result' => $result));
     } elseif ($action === 'continue') {
         $uid = trim((string) getenv('DZN_BOOKING_RACE_PREPARATION'));
         $quote = trim((string) getenv('DZN_BOOKING_RACE_QUOTE'));

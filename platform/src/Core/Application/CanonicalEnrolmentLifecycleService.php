@@ -15,8 +15,15 @@ final class CanonicalEnrolmentLifecycleService {
     public function pause(int$id,string$expected,array$evidence,string$key):array{return$this->change('pause',$id,$expected,$evidence,$key);}
     public function resume(int$id,string$expected,array$evidence,string$key):array{return$this->change('resume',$id,$expected,$evidence,$key);}
     public function close(int$id,string$expected,array$evidence,string$key):array{return$this->change('close',$id,$expected,$evidence,$key);}
+    /**
+     * Close inside a caller-owned transaction. The caller owns begin/commit/rollback and
+     * every lock boundary; capability, evidence, idempotency, guard and aggregate validation
+     * are identical to close(). Any failure leaves the caller's transaction untouched for the
+     * caller to roll back.
+     */
+    public function closeWithinTransaction(int$id,string$expected,array$evidence,string$key):array{return$this->change('close',$id,$expected,$evidence,$key,true);}
 
-    private function change(string$operation,int$id,string$expected,array$evidence,string$rawKey):array{
+    private function change(string$operation,int$id,string$expected,array$evidence,string$rawKey,bool$withinCallerTransaction=false):array{
         $this->capability();$actor=$this->actor();if($id<1)throw new \InvalidArgumentException('Enrolment identity required');
         $pair=$operation==='close'&&in_array($expected,array('authorised','current','paused'),true)?array($expected,'closed'):(self::TRANSITIONS[$operation]??null);
         if(!$pair||$pair[0]!==$expected)throw new \InvalidArgumentException('transition_not_allowed');
@@ -24,10 +31,10 @@ final class CanonicalEnrolmentLifecycleService {
         $key=CanonicalEnrolmentLifecycleIdempotency::keyDigest($rawKey);$payload=CanonicalEnrolmentLifecycleIdempotency::payloadDigest(array('domain'=>self::DOMAIN,'operation'=>$operation,'enrolment_id'=>$id,'facts'=>$facts));
         if($winner=$this->repository->command($key))return$this->replay($winner,$payload,$operation,$id,$facts);
         $hint=$this->repository->enrolment($id);if(!$hint||($hint->record_model??null)!=='canonical_student_course_v1')throw new \InvalidArgumentException('canonical_enrolment_required');
-        $this->repository->begin();try{
+        if(!$withinCallerTransaction)$this->repository->begin();try{
             $this->repository->lockRoot($hint);$enrolment=$this->repository->enrolment($id,true);$events=$this->repository->events($id,true);
             do_action('dzn_phase_2a2m0_enrolment_locks_held',$operation,$id);
-            if($winner=$this->repository->command($key)){$result=$this->replay($winner,$payload,$operation,$id,$facts);$this->repository->commit();return$result;}
+            if($winner=$this->repository->command($key)){$result=$this->replay($winner,$payload,$operation,$id,$facts);if(!$withinCallerTransaction)$this->repository->commit();return$result;}
             if(!$enrolment||!CanonicalEnrolmentLifecycleValidator::valid($enrolment,$events))throw new \InvalidArgumentException('data_integrity_conflict');
             if((string)$enrolment->lifecycle_state!==$expected)throw new \InvalidArgumentException('stale_enrolment_state');
             if($operation==='close')$this->guardClosure($id);
@@ -35,8 +42,14 @@ final class CanonicalEnrolmentLifecycleService {
             $eventId=$this->repository->insertEvent(array('uid'=>Identifier::uid(),'enrolment_id'=>$id,'event_sequence'=>count($events)+1,'from_state'=>$expected,'to_state'=>$pair[1],'lineage_meaning'=>null,'reason_code'=>$proof['reason'],'evidence_channel'=>$proof['channel'],'evidence_reference'=>$proof['digest'],'occurred_at'=>$proof['at'],'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor));do_action('dzn_phase_2a2m0_after_lifecycle_event_insert',$operation,$id);
             $this->repository->insertCommand(array('uid'=>Identifier::uid(),'command_domain'=>self::DOMAIN,'operation'=>$operation,'command_key_digest'=>$key,'command_payload_digest'=>$payload,'enrolment_id'=>$id,'expected_from_state'=>$expected,'result_state'=>$pair[1],'result_event_id'=>$eventId,'created_at'=>$now,'created_by'=>$actor));do_action('dzn_phase_2a2m0_after_command_insert',$operation,$id);
             $current=$this->repository->enrolment($id);$history=$this->repository->events($id);if(!$current||!CanonicalEnrolmentLifecycleValidator::valid($current,$history))throw new \RuntimeException('Canonical Enrolment postcondition failed');
-            $this->repository->commit();return$this->result($id,$eventId,$operation,false);
-        }catch(\Throwable$e){$this->repository->rollback();if($this->repository->duplicateConstraint($e)==='command_key_digest'&&($winner=$this->repository->command($key)))return$this->replay($winner,$payload,$operation,$id,$facts);throw$e;}
+            if(!$withinCallerTransaction)$this->repository->commit();return$this->result($id,$eventId,$operation,false);
+        }catch(\Throwable$e){
+            if(!$withinCallerTransaction){
+                $this->repository->rollback();
+                if($this->repository->duplicateConstraint($e)==='command_key_digest'&&($winner=$this->repository->command($key)))return$this->replay($winner,$payload,$operation,$id,$facts);
+            }
+            throw$e;
+        }
     }
 
     private function guardClosure(int$id):void{

@@ -546,6 +546,40 @@ final class PostIntroRepository {
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}commercial_entitlements WHERE purchase_id=%d", $purchaseId));
     }
 
+    /** Locking read of the exact purchase entitlement; a read failure fails closed. */
+    public function entitlementForPurchaseChecked(int $purchaseId, bool $lock = false): ?object {
+        global $wpdb;
+        $wpdb->last_error = '';
+        $prepared = $wpdb->prepare(
+            "SELECT * FROM {$this->p}commercial_entitlements WHERE purchase_id=%d LIMIT 1" . ($lock ? ' FOR UPDATE' : ''),
+            $purchaseId
+        );
+        $result = $wpdb->query($prepared);
+        if ($result === false || (string) $wpdb->last_error !== '') {
+            throw new \RuntimeException('post_intro_entitlement_lookup_failed');
+        }
+        if (is_object($result)) {
+            $row = $wpdb->get_row($prepared);
+            if ($row === null && (string) $wpdb->last_error !== '') {
+                throw new \RuntimeException('post_intro_entitlement_lookup_failed');
+            }
+            return $row ?: null;
+        }
+        if (!is_int($result) || $result < 0) {
+            throw new \RuntimeException('post_intro_entitlement_lookup_failed');
+        }
+        if (!property_exists($wpdb, 'last_result') || !is_array($wpdb->last_result)) {
+            throw new \RuntimeException('post_intro_entitlement_lookup_failed');
+        }
+        $rows = $wpdb->last_result;
+        if ($rows === array()) {
+            if ($result > 0) throw new \RuntimeException('post_intro_entitlement_lookup_failed');
+            return null;
+        }
+        $first = reset($rows);
+        return is_object($first) ? $first : (object) $first;
+    }
+
     /** @return list<object> */
     public function obligationsForOffer(int $offerId): array {
         global $wpdb;
@@ -857,6 +891,42 @@ final class PostIntroRepository {
     public function enrolment(int $enrolmentId): ?object {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}enrolments WHERE id=%d", $enrolmentId));
+    }
+
+    /** Locking canonical Enrolment read for partial-activation reconciliation. */
+    public function enrolmentForUpdate(int $enrolmentId): ?object {
+        global $wpdb;
+        $wpdb->last_error = '';
+        $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}enrolments WHERE id=%d FOR UPDATE", $enrolmentId));
+        if ((string) $wpdb->last_error !== '') {
+            throw new \RuntimeException('partial_activation_state_unreadable');
+        }
+        return $row ?: null;
+    }
+
+    /**
+     * Lock and count every academic artifact that would make partial activation ambiguous.
+     * Any read failure throws so the caller rolls back instead of closing silently.
+     *
+     * @return array{terms:int,lessons:int,assignments:int}
+     */
+    public function partialActivationArtifacts(int $enrolmentId): array {
+        global $wpdb;
+        $counts = array();
+        $queries = array(
+            'terms' => "SELECT id FROM {$this->p}terms WHERE enrolment_id=%d FOR UPDATE",
+            'lessons' => "SELECT id FROM {$this->p}lessons WHERE enrolment_id=%d FOR UPDATE",
+            'assignments' => "SELECT id FROM {$this->p}teacher_assignments WHERE enrolment_id=%d FOR UPDATE",
+        );
+        foreach ($queries as $key => $sql) {
+            $wpdb->last_error = '';
+            $rows = $wpdb->get_col($wpdb->prepare($sql, $enrolmentId));
+            if (!is_array($rows) || (string) $wpdb->last_error !== '') {
+                throw new \RuntimeException('partial_activation_state_unreadable');
+            }
+            $counts[$key] = count($rows);
+        }
+        return $counts;
     }
 
     public function assignmentForEnrolment(int $enrolmentId): ?object {

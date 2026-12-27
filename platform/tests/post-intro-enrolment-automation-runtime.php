@@ -2792,4 +2792,250 @@ $uPrep = $repository->preparationByBooking((int) $uBooking['request']);
 dzn_pia_assert($uPrep !== null && (string) $uPrep->state === 'exception' && (string) $uPrep->exception_code === 'continuation_closed',
     'the failed activation must leave an honest continuation_closed exception');
 
+// Z. ORP-FIN-006: interrupted partial activation + cancellation on a second connection.
+$fin006StartChild = function (array $env) use ($actor): array {
+    $merged = getenv();
+    if (!is_array($merged)) $merged = array();
+    $merged = array_merge($merged, array(
+        'DZN_BOOKING_RACE' => 'authority',
+        'DZN_WP_ROOT' => ABSPATH,
+        'DZN_BOOKING_RACE_ACTOR' => (string) $actor,
+    ), $env);
+    $proc = proc_open(array(PHP_BINARY, __DIR__ . '/post-intro-booking-race-helper.php'), array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes, null, $merged);
+    dzn_pia_assert(is_resource($proc), 'FIN-006 race child must start');
+    return array('proc' => $proc, 'pipes' => $pipes);
+};
+$fin006FinishChild = function (array $child): array {
+    $stdout = (string) stream_get_contents($child['pipes'][1]);
+    $stderr = (string) stream_get_contents($child['pipes'][2]);
+    fclose($child['pipes'][1]);
+    fclose($child['pipes'][2]);
+    $exit = proc_close($child['proc']);
+    return array('exit' => $exit, 'stdout' => $stdout, 'stderr' => $stderr, 'result' => json_decode($stdout, true));
+};
+$fin006Fixture = function (string $label, int $hoursAgo, string $wallTime) use ($booking, $preparations, $repository, $awaitPreparation, $continuePrepared, $payments, $teacherUser, $teacherId, $wpdb, $p, $actor, $suffix): array {
+    $b = $booking($label, $hoursAgo, $wallTime);
+    wp_set_current_user($teacherUser);
+    $preparations->recordTeacherOutcome($b['confirmation'], $teacherId, 'delivered', 'Synthetic ' . $label . ' delivery');
+    $prep = $awaitPreparation(static fn () => $repository->preparationByBooking((int) $b['request']));
+    dzn_pia_assert($prep !== null && (string) $prep->state === 'prepared', $label . ': preparation required');
+    wp_set_current_user((int) $b['principal']);
+    $action = $continuePrepared((string) $prep->uid, (int) $b['principal']);
+    dzn_pia_assert(in_array($action['state'], array('checkout_pending', 'payment_received'), true), $label . ': continuation offer required');
+    $prep = $repository->preparationByBooking((int) $b['request']);
+    $offer = $repository->offer((int) $prep->offer_id);
+    $obligations = $repository->obligationsForOffer((int) $prep->offer_id);
+    dzn_pia_assert($offer !== null && count($obligations) === 1, $label . ': offer fixture required');
+    wp_set_current_user($actor);
+    $settled = $payments->ingest(array(
+        'provider_key' => 'synthetic_provider', 'provider_mode' => 'live',
+        'provider_reference' => 'post-intro-' . $label . '-paid-' . $suffix, 'evidence_kind' => 'success',
+        'amount_minor' => (string) $obligations[0]->amount_minor, 'currency' => (string) $obligations[0]->currency,
+        'obligation_reference' => (string) $offer->uid . ':1', 'provider_occurred_at' => gmdate('Y-m-d H:i:s'),
+        'evidence_channel' => 'provider_evidence', 'evidence_reference' => 'post-intro-' . $label . '-paid-evidence-' . $suffix, 'evidence_at' => gmdate('Y-m-d H:i:s'),
+    ), dzn_pia_key($label . '-paid'));
+    dzn_pia_assert(($settled['processing_state'] ?? '') === 'accepted' && (int) ($settled['purchase_id'] ?? 0) > 0, $label . ': settlement required');
+    $purchaseId = (int) $settled['purchase_id'];
+    $prep = $repository->preparationByBooking((int) $b['request']);
+    dzn_pia_assert($prep !== null && (string) $prep->state === 'payment_received', $label . ': preparation must be payment_received');
+    $job = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}post_intro_activation_jobs WHERE purchase_id=%d", $purchaseId));
+    dzn_pia_assert($job !== null && (string) $job->state === 'queued', $label . ': queued activation job required');
+    $confirmation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}booking_request_confirmations WHERE uid=%s", $b['confirmation']));
+    dzn_pia_assert($confirmation !== null, $label . ': confirmation row required');
+    return array('booking' => $b, 'prep' => $prep, 'offer' => $offer, 'obligations' => $obligations, 'purchase_id' => $purchaseId, 'job' => $job, 'confirmation' => $confirmation);
+};
+$fin006Counts = function (int $enrolmentId) use ($wpdb, $p): array {
+    return array(
+        'state' => (string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}enrolments WHERE id=%d", $enrolmentId)),
+        'terms' => (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}terms WHERE enrolment_id=%d", $enrolmentId)),
+        'lessons' => (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE enrolment_id=%d", $enrolmentId)),
+        'assignments' => (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}teacher_assignments WHERE enrolment_id=%d", $enrolmentId)),
+        'close_events' => (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}enrolment_lifecycle_events WHERE enrolment_id=%d AND to_state='closed'", $enrolmentId)),
+        'close_commands' => (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}enrolment_lifecycle_commands WHERE enrolment_id=%d AND operation='close'", $enrolmentId)),
+    );
+};
+$fin006OpenExceptions = function (int $offerId) use ($wpdb, $p): array {
+    $rows = $wpdb->get_results($wpdb->prepare("SELECT reason_code,safe_detail FROM {$p}commercial_exceptions WHERE offer_id=%d AND state='open' ORDER BY id", $offerId));
+    $summary = array();
+    foreach ($rows ?: array() as $row) $summary[] = array('reason' => (string) $row->reason_code, 'detail' => (string) ($row->safe_detail ?? ''));
+    return $summary;
+};
+$fin006WaitFile = function (string $file, string $label): void {
+    $deadline = microtime(true) + 15.0;
+    while (!is_file($file) && microtime(true) < $deadline) usleep(10000);
+    dzn_pia_assert(is_file($file), 'FIN-006: timed out waiting for ' . $label);
+};
+$fin006WaitHook = function (array $child, string $file, string $label) use ($fin006FinishChild): void {
+    $deadline = microtime(true) + 15.0;
+    while (microtime(true) < $deadline) {
+        if (is_file($file)) return;
+        $status = proc_get_status($child['proc']);
+        if (empty($status['running'])) {
+            $finished = $fin006FinishChild($child);
+            dzn_pia_assert(false, 'FIN-006: ' . $label . ' child exited before the hook: ' . wp_json_encode($finished));
+        }
+        usleep(10000);
+    }
+    dzn_pia_assert(false, 'FIN-006: timed out waiting for ' . $label);
+};
+
+// Z1: activation is interrupted (abrupt exit) after the Enrolment activation commit while it
+// still holds the Student booking lock. A second connection starts cancellation and blocks on the
+// lock; when the worker connection dies the lock releases and cancellation must reconcile the
+// provably partial Enrolment (current with no Term/Assignment/Lesson) through the canonical
+// authority while preserving the Finance exception.
+$z1 = $fin006Fixture('fin006-enrolment', 130, '08:30:00');
+$z1EnrolmentId = (int) $z1['prep']->enrolment_id;
+$z1Dir = rtrim(sys_get_temp_dir(), '/') . '/dzn-fin006-z1-' . bin2hex(random_bytes(5));
+if (!mkdir($z1Dir, 0700, true) && !is_dir($z1Dir)) throw new RuntimeException('FIN-006 Z1 temp directory unavailable');
+$z1Hook = $z1Dir . '/hook';
+$z1Release = $z1Dir . '/release';
+$z1CancelStarted = $z1Dir . '/cancel-started';
+$z1Worker = $fin006StartChild(array(
+    'DZN_BOOKING_RACE_ACTION' => 'activate_interrupt',
+    'DZN_BOOKING_RACE_JOB' => (string) (int) $z1['job']->id,
+    'DZN_BOOKING_RACE_INTERRUPT_HOOK' => 'dzn_post_intro_enrolment_activation_committed',
+    'DZN_BOOKING_RACE_HOOK_MARKER' => $z1Hook,
+    'DZN_BOOKING_RACE_RELEASE' => $z1Release,
+));
+$fin006WaitHook($z1Worker, $z1Hook, 'Z1 enrolment activation commit');
+$z1CancelKey = 'post-intro-z1-cancel-' . $suffix;
+$z1Cancel = $fin006StartChild(array(
+    'DZN_BOOKING_RACE_ACTION' => 'cancel',
+    'DZN_BOOKING_RACE_REQUEST' => (string) (int) $z1['booking']['request'],
+    'DZN_BOOKING_RACE_CANCEL_KEY' => $z1CancelKey,
+    'DZN_BOOKING_RACE_CANCEL_REASON' => 'operational_change',
+    'DZN_BOOKING_RACE_CONFIRMATION_ID' => (string) (int) $z1['confirmation']->id,
+    'DZN_BOOKING_RACE_CONFIRMATION_VERSION' => (string) (int) $z1['confirmation']->version,
+    'DZN_BOOKING_RACE_STARTED' => $z1CancelStarted,
+));
+$fin006WaitFile($z1CancelStarted, 'Z1 cancellation child start');
+usleep(500000);
+$z1CancelStatus = proc_get_status($z1Cancel['proc']);
+dzn_pia_assert(!empty($z1CancelStatus['running']), 'FIN-006 Z1: cancellation must wait on the Student booking lock held by the interrupted worker');
+file_put_contents($z1Release, 'release');
+$z1WorkerResult = $fin006FinishChild($z1Worker);
+dzn_pia_assert($z1WorkerResult['exit'] === 99, 'FIN-006 Z1: interrupted activation must exit abruptly after the commit; got ' . wp_json_encode($z1WorkerResult));
+$z1CancelResult = $fin006FinishChild($z1Cancel);
+dzn_pia_assert($z1CancelResult['exit'] === 0 && is_array($z1CancelResult['result']) && !empty($z1CancelResult['result']['ok'])
+    && (($z1CancelResult['result']['result']['state'] ?? '') === 'cancelled'),
+    'FIN-006 Z1: cancellation on the second connection must complete: ' . wp_json_encode($z1CancelResult));
+$z1Counts = $fin006Counts($z1EnrolmentId);
+dzn_pia_assert($z1Counts['state'] === 'closed' && $z1Counts['terms'] === 0 && $z1Counts['lessons'] === 0 && $z1Counts['assignments'] === 0,
+    'FIN-006 Z1: cancellation after interrupted activation must close the provably partial Enrolment without Terms/Lessons: ' . wp_json_encode($z1Counts));
+dzn_pia_assert($z1Counts['close_events'] === 1 && $z1Counts['close_commands'] === 1,
+    'FIN-006 Z1: the Enrolment close must be one canonical idempotent authority command: ' . wp_json_encode($z1Counts));
+$z1Exceptions = $fin006OpenExceptions((int) $z1['offer']->id);
+$z1Finance = array_values(array_filter($z1Exceptions, static fn (array $row): bool => $row['reason'] === 'booking_closed_after_payment'));
+dzn_pia_assert(count($z1Finance) === 1 && str_contains($z1Finance[0]['detail'], 'partial_activation='),
+    'FIN-006 Z1: the Finance exception must be preserved with partial-activation reconciliation evidence: ' . wp_json_encode($z1Exceptions));
+wp_set_current_user($actor);
+$z1Replay = (new \Delnavazan\Platform\Core\Application\IntroLessonLifecycleService())->cancel(
+    (int) $z1['booking']['request'], 'admin', 'operational_change', $z1CancelKey,
+    (int) $z1['confirmation']->id, (int) $z1['confirmation']->version
+);
+dzn_pia_assert(($z1Replay['state'] ?? '') === 'cancelled', 'FIN-006 Z1: cancellation replay must be idempotent');
+$z1AfterReplay = $fin006Counts($z1EnrolmentId);
+dzn_pia_assert($z1AfterReplay === $z1Counts, 'FIN-006 Z1: cancellation replay must not duplicate Enrolment close evidence');
+$wpdb->update($p . 'post_intro_activation_jobs', array('lease_expires_at' => gmdate('Y-m-d H:i:s', time() - 60)), array('id' => (int) $z1['job']->id));
+$z1Retry = PostIntroActivationWorker::runJob((int) $z1['job']->id);
+dzn_pia_assert(($z1Retry['state'] ?? '') === 'failed' && ($z1Retry['last_error_code'] ?? '') === 'continuation_closed',
+    'FIN-006 Z1: activation retry after cancellation must fail closed with continuation_closed: ' . wp_json_encode($z1Retry));
+$z1AfterRetry = $fin006Counts($z1EnrolmentId);
+dzn_pia_assert($z1AfterRetry === $z1Counts, 'FIN-006 Z1: activation retry must not duplicate or re-open the closed Enrolment: ' . wp_json_encode($z1AfterRetry));
+dzn_pia_assert(count($fin006OpenExceptions((int) $z1['offer']->id)) === count($z1Exceptions),
+    'FIN-006 Z1: retries must preserve exactly one Finance exception');
+$z1PrepAfter = $repository->preparationByBooking((int) $z1['booking']['request']);
+dzn_pia_assert($z1PrepAfter !== null && (string) $z1PrepAfter->state === 'exception' && (string) $z1PrepAfter->exception_code === 'continuation_closed',
+    'FIN-006 Z1: activation retry must leave an honest continuation_closed preparation exception');
+
+// Z2: interruption after the capacity handoff commit (active protected claim, no Term yet).
+// Cancellation must release the claim through the canonical capacity authority and close the
+// partially activated Enrolment in the same transaction.
+$z2 = $fin006Fixture('fin006-handoff', 138, '10:05:00');
+$z2EnrolmentId = (int) $z2['prep']->enrolment_id;
+$z2EntitlementId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial_entitlements WHERE purchase_id=%d", (int) $z2['purchase_id']));
+dzn_pia_assert($z2EntitlementId > 0, 'FIN-006 Z2: entitlement fixture required');
+$z2Dir = rtrim(sys_get_temp_dir(), '/') . '/dzn-fin006-z2-' . bin2hex(random_bytes(5));
+if (!mkdir($z2Dir, 0700, true) && !is_dir($z2Dir)) throw new RuntimeException('FIN-006 Z2 temp directory unavailable');
+$z2Hook = $z2Dir . '/hook';
+$z2Worker = $fin006StartChild(array(
+    'DZN_BOOKING_RACE_ACTION' => 'activate_interrupt',
+    'DZN_BOOKING_RACE_JOB' => (string) (int) $z2['job']->id,
+    'DZN_BOOKING_RACE_INTERRUPT_HOOK' => 'dzn_post_intro_capacity_handoff_committed',
+    'DZN_BOOKING_RACE_HOOK_MARKER' => $z2Hook,
+));
+$z2WorkerResult = $fin006FinishChild($z2Worker);
+dzn_pia_assert($z2WorkerResult['exit'] === 99 && is_file($z2Hook), 'FIN-006 Z2: interrupted handoff activation must exit abruptly after commit');
+$z2Mid = $fin006Counts($z2EnrolmentId);
+dzn_pia_assert($z2Mid['state'] === 'current' && $z2Mid['terms'] === 0 && $z2Mid['lessons'] === 0 && $z2Mid['assignments'] === 0,
+    'FIN-006 Z2: fixture must be a current Enrolment with no academic artifacts: ' . wp_json_encode($z2Mid));
+$z2Claim = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_capacity_claims WHERE entitlement_id=%d", $z2EntitlementId));
+dzn_pia_assert($z2Claim !== null && (string) $z2Claim->state === 'active' && $z2Claim->term_id === null,
+    'FIN-006 Z2: fixture must hold an active unbound capacity claim');
+wp_set_current_user($actor);
+$z2CancelKey = 'post-intro-z2-cancel-' . $suffix;
+$z2Cancelled = (new \Delnavazan\Platform\Core\Application\IntroLessonLifecycleService())->cancel(
+    (int) $z2['booking']['request'], 'admin', 'operational_change', $z2CancelKey,
+    (int) $z2['confirmation']->id, (int) $z2['confirmation']->version
+);
+dzn_pia_assert(($z2Cancelled['state'] ?? '') === 'cancelled', 'FIN-006 Z2: cancellation failed');
+$z2After = $fin006Counts($z2EnrolmentId);
+dzn_pia_assert($z2After['state'] === 'closed' && $z2After['terms'] === 0 && $z2After['lessons'] === 0 && $z2After['assignments'] === 0 && $z2After['close_events'] === 1,
+    'FIN-006 Z2: cancellation must close the partial Enrolment with no Terms/Lessons: ' . wp_json_encode($z2After));
+$z2ClaimAfter = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}commercial_capacity_claims WHERE entitlement_id=%d", $z2EntitlementId));
+dzn_pia_assert($z2ClaimAfter !== null && (string) $z2ClaimAfter->state === 'released' && in_array((string) $z2ClaimAfter->release_reason_code, array('commitment_cancelled', 'commercial_resolution', 'payment_opportunity_lapsed'), true),
+    'FIN-006 Z2: cancellation must release the partial active capacity claim through the canonical interval release');
+$z2Protected = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_capacity_claim_intervals WHERE claim_id=%d AND state='protected'", (int) $z2Claim->id));
+dzn_pia_assert($z2Protected === 0, 'FIN-006 Z2: released claim must leave no protected intervals');
+$z2ReleaseCommands = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}commercial_commands WHERE operation='release_protected_capacity' AND claim_id=%d", (int) $z2Claim->id));
+dzn_pia_assert($z2ReleaseCommands === 1, 'FIN-006 Z2: capacity release must be one canonical command');
+$z2Finance = array_values(array_filter($fin006OpenExceptions((int) $z2['offer']->id), static fn (array $row): bool => $row['reason'] === 'booking_closed_after_payment'));
+dzn_pia_assert(count($z2Finance) === 1 && str_contains($z2Finance[0]['detail'], 'partial_activation='),
+    'FIN-006 Z2: Finance exception must be preserved with reconciliation evidence');
+
+// Z3: partial activation already produced a canonical Term before interruption. Academic
+// consequences are ambiguous, so cancellation must NOT silently close the Enrolment; it records
+// a visible reconciliation exception and preserves the financial exception.
+$z3 = $fin006Fixture('fin006-term', 142, '12:15:00');
+$z3EnrolmentId = (int) $z3['prep']->enrolment_id;
+$z3Dir = rtrim(sys_get_temp_dir(), '/') . '/dzn-fin006-z3-' . bin2hex(random_bytes(5));
+if (!mkdir($z3Dir, 0700, true) && !is_dir($z3Dir)) throw new RuntimeException('FIN-006 Z3 temp directory unavailable');
+$z3Hook = $z3Dir . '/hook';
+$z3Worker = $fin006StartChild(array(
+    'DZN_BOOKING_RACE_ACTION' => 'activate_interrupt',
+    'DZN_BOOKING_RACE_JOB' => (string) (int) $z3['job']->id,
+    'DZN_BOOKING_RACE_INTERRUPT_HOOK' => 'dzn_post_intro_term_funding_bound',
+    'DZN_BOOKING_RACE_HOOK_MARKER' => $z3Hook,
+));
+$z3WorkerResult = $fin006FinishChild($z3Worker);
+dzn_pia_assert($z3WorkerResult['exit'] === 99 && is_file($z3Hook), 'FIN-006 Z3: interrupted term-binding activation must exit abruptly after commit');
+$z3Mid = $fin006Counts($z3EnrolmentId);
+dzn_pia_assert($z3Mid['state'] === 'current' && $z3Mid['terms'] === 1 && $z3Mid['lessons'] === 0,
+    'FIN-006 Z3: fixture must be a current Enrolment with a canonical Term and no Lessons: ' . wp_json_encode($z3Mid));
+$z3CancelKey = 'post-intro-z3-cancel-' . $suffix;
+wp_set_current_user($actor);
+$z3Cancelled = (new \Delnavazan\Platform\Core\Application\IntroLessonLifecycleService())->cancel(
+    (int) $z3['booking']['request'], 'admin', 'operational_change', $z3CancelKey,
+    (int) $z3['confirmation']->id, (int) $z3['confirmation']->version
+);
+dzn_pia_assert(($z3Cancelled['state'] ?? '') === 'cancelled', 'FIN-006 Z3: cancellation failed');
+$z3After = $fin006Counts($z3EnrolmentId);
+dzn_pia_assert($z3After['state'] === 'current' && $z3After['terms'] === 1 && $z3After['close_events'] === 0 && $z3After['close_commands'] === 0,
+    'FIN-006 Z3: cancellation must not silently close an Enrolment whose academic consequences are ambiguous: ' . wp_json_encode($z3After));
+$z3Exceptions = $fin006OpenExceptions((int) $z3['offer']->id);
+$z3Finance = array_values(array_filter($z3Exceptions, static fn (array $row): bool => $row['reason'] === 'booking_closed_after_payment'));
+$z3Ambiguous = array_values(array_filter($z3Exceptions, static fn (array $row): bool => $row['reason'] === 'partial_activation_reconciliation_required'));
+dzn_pia_assert(count($z3Finance) === 1 && count($z3Ambiguous) === 1
+    && str_contains($z3Ambiguous[0]['detail'], 'academic_records_present')
+    && str_contains($z3Ambiguous[0]['detail'], 'terms=1'),
+    'FIN-006 Z3: ambiguous partial activation must be visible in a distinct open reconciliation exception: ' . wp_json_encode($z3Exceptions));
+$wpdb->update($p . 'post_intro_activation_jobs', array('lease_expires_at' => gmdate('Y-m-d H:i:s', time() - 60)), array('id' => (int) $z3['job']->id));
+$z3Retry = PostIntroActivationWorker::runJob((int) $z3['job']->id);
+dzn_pia_assert(($z3Retry['state'] ?? '') === 'failed' && ($z3Retry['last_error_code'] ?? '') === 'continuation_closed',
+    'FIN-006 Z3: activation retry must fail closed with continuation_closed');
+$z3AfterRetry = $fin006Counts($z3EnrolmentId);
+dzn_pia_assert($z3AfterRetry === $z3After && count($fin006OpenExceptions((int) $z3['offer']->id)) === 2,
+    'FIN-006 Z3: retries must not close the ambiguous Enrolment or duplicate exceptions');
+
 echo "Post-intro enrolment automation runtime passed\n";

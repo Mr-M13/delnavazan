@@ -269,9 +269,14 @@ independent outcomes; cutover single-delivery guarantee; admin test only to admi
 
 ## 16. Administrator Testing and Feedback workflow notes (2026-12-27)
 
-Record [`41`](41-ADMINISTRATOR-TESTING-AND-FEEDBACK-REGISTER-20261227.md) registers ATF-001–052
+Record [`41`](41-ADMINISTRATOR-TESTING-AND-FEEDBACK-REGISTER-20261227.md) registers ATF-001–058
 against existing workflow families; no new workflow IDs or count increase are created at
-registration (13 families / 82 workflows). Pending changes:
+registration (13 families / 82 workflows). ATF-053 is externally assigned to session
+`ses_d4960ff8fffddWW9su8zO7TqEK` / PR #1409 and PR #1412, merged/deployed to `main-6ba8f804` via
+run `52106420796`; read-only report `52106912083` found 0 candidates and template test `52107009454`
+was rejected by SMS.ir code 104, so provider acceptance/delivery remain unconfirmed and monitored
+without duplication; ATF-054–058 notification administrative management gaps are recorded in
+coordination record `43`. Pending changes:
 
 - **WF-INT-04 / WF-LES rescheduling (ATF-040/041/042):** proposed removal of second online Student
   acceptance is governed by open **Q-9** and draft **BR-018**; current `decideForStudent()` pending
@@ -288,3 +293,9 @@ registration (13 families / 82 workflows). Pending changes:
   fabrication or silent closure.
 - **WF-REN/PIC/WF-NOT waiting list (ATF-027/034/035):** Q-11 discount authority must be enforceable
   before sending the approved invitation; Q-5 delivery assurance remains.
+- **WF-NOT notification administration (ATF-054–058 / ATF-053 coordination):** notification template
+  bulk lifecycle reachability, admin concurrency/sensitive-event guard consistency, test-delivery
+  safety, SMS.ir template readiness/contract visibility and exact notification retry revalidation
+  are registered administrative-management gaps; no provider/cutover change is authorised by
+  registration and ATF-053 remains externally owned (PR #1409/#1412, deployed `main-6ba8f804`,
+  report 0 candidates, template test blocked by SMS.ir code 104).

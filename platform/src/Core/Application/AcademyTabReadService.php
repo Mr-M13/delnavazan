@@ -1792,11 +1792,13 @@ final class AcademyTabReadService {
                 'attendance_case_version' => (int) ($row->attendance_case_version ?? 0),
                 'attendance_status_text' => self::attendanceStatusText($outcome, $attendance, (string) ($row->attendance_case_state ?? ''), self::classStatusLabel($statusKey)),
                 'status_key' => $statusKey,
-                'status_label' => self::classStatusLabel($statusKey),
+                'status_label' => ($outcome !== '' || (string) ($row->attendance_case_state ?? '') !== '')
+                    ? self::attendanceStatusText($outcome, $attendance, (string) ($row->attendance_case_state ?? ''), self::classStatusLabel($statusKey))
+                    : self::classStatusLabel($statusKey),
                 'can_absent' => $actions['absent'] && $occurrenceEnded,
                 'can_cancel' => $actions['cancel'],
                 'can_reschedule' => $actions['reschedule'],
-                'can_change_attendance' => $canAttendance && $authorised && $occurrenceEnded && $scheduleVersionId > 0,
+                'can_change_attendance' => $canAttendance && in_array($state, array('authorised', 'completed'), true) && $occurrenceEnded && $scheduleVersionId > 0,
             );
         }
         return array('classes' => $classes, 'integrity' => $integrity);

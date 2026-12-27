@@ -76,12 +76,14 @@ final class CanonicalAttendanceSettlementService {
         }elseif((string)$effective->outcome_code!=='delivered'){
             if((string)$effective->outcome_code!=='review_required')throw new \InvalidArgumentException('canonical_truth_conflict');
             // A late report may have disputed an already completed occurrence. Resolve it to
-            // verified delivery append-only instead of dead-ending the review queue.
+            // verified delivery append-only instead of dead-ending the review queue. The key binds
+            // the prior outcome so a later dispute/correction cycle cannot collide with an earlier
+            // correction command (which had the same case UID but a different prior outcome).
             $this->delivery->correct($lessonId,(int)$effective->id,array(
                 'outcome_code'=>'delivered','reason_code'=>$reason,
                 'evidence_channel'=>'authenticated_platform','evidence_reference'=>$evidenceReference,
                 'evidence_at'=>gmdate('Y-m-d H:i:s'),
-            ),'attendance-settlement-correct-'.$uid);
+            ),'attendance-settlement-correct-'.$uid.'-'.$effective->id);
         }
         do_action('dzn_phase_2a2p_after_delivery_truth',$caseId,$lessonId);
 

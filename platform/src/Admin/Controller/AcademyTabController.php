@@ -90,6 +90,7 @@ final class AcademyTabController {
         'attendance_command_key_required' => 'The attendance form expired. Reload the Enrolments tab and try again.',
         'attendance_status_invalid' => 'Choose one of the available canonical attendance statuses.',
         'attendance_correction_reason_required' => 'Record a short correction reason (3 to 500 characters) for this attendance action.',
+        'attendance_status_audit_failed' => 'The attendance change was recorded, but its audit note could not be saved. Retry the same status action to save the evidence; canonical idempotency prevents duplicate settlement or remuneration.',
         'attendance_settlement_not_pending' => 'This attendance case is not waiting for settlement, so it cannot be settled again.',
         'expected_case_version_required' => 'The attendance case version is missing. Reload the Enrolments tab and try again.',
         'stale_case_version' => 'The attendance case changed while you were reviewing it. Reload the Enrolments tab and try again; nothing was changed.',

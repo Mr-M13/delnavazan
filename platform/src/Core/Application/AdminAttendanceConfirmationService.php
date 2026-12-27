@@ -247,8 +247,25 @@ final class AdminAttendanceConfirmationService {
         }
         $this->captureFinance($lessonId);
 
-        $case = (new CanonicalAttendanceRepository())->caseFor($lessonId, $scheduleVersionId, false);
-        $this->auditStatus($lessonId, $scheduleVersionId, $case ? (int) $case->id : 0, $status, 'recorded', $reason, $reference, $channel, $key);
+        $repository = new CanonicalAttendanceRepository();
+        $case = $repository->caseFor($lessonId, $scheduleVersionId, false);
+        $caseState = $case ? (string) $case->state : 'recorded';
+        if ($case && in_array($caseState, array('open', 'ready_for_review', 'settlement_pending'), true)) {
+            $closeKey = $key . ':case-close';
+            $existingClose = $repository->command(CanonicalAttendanceIdempotency::key($closeKey));
+            if ($existingClose === null) {
+                $closed = (new CanonicalAttendanceIntakeService())->adjudicate((int) $case->id, array(
+                    'expected_case_version' => (int) $case->case_version,
+                    'adjudication' => 'record_no_change',
+                ), $closeKey);
+                $caseState = (string) ($closed['state'] ?? 'closed_no_change');
+            } else {
+                $caseState = 'closed_no_change';
+            }
+            $freshCase = $repository->caseById((int) $case->id);
+            if ($freshCase) $caseState = (string) $freshCase->state;
+        }
+        $this->auditStatus($lessonId, $scheduleVersionId, $case ? (int) $case->id : 0, $status, $caseState, $reason, $reference, $channel, $key);
         return array(
             'lesson_id' => $lessonId,
             'outcome_id' => (int) ($deliveryResult['outcome_id'] ?? ($effective ? (int) $effective->id : 0)),
@@ -273,12 +290,53 @@ final class AdminAttendanceConfirmationService {
         if ($effectiveCode === $status) {
             $case = $repository->caseFor($lessonId, $scheduleVersionId, false);
             $effective = (new CanonicalLessonDeliveryGuard())->effective($lessonId);
-            $this->auditStatus($lessonId, $scheduleVersionId, $case ? (int) $case->id : 0, $status, $case ? (string) $case->state : 'recorded', $reason, $reference, $channel, $key);
+            $caseId = $case ? (int) $case->id : 0;
+            $state = $case ? (string) $case->state : '';
+            if (!$case || $state !== 'adjudicated') {
+                $intake = new CanonicalAttendanceIntakeService();
+                if (!$case) {
+                    $intake->submitClaim($lessonId, $scheduleVersionId, array(
+                        'claim_kind' => 'attendance_claim',
+                        'observed_at' => $observedAt,
+                        'reason_code' => 'administrator_attendance_status_correction',
+                        'evidence_reference' => $reference,
+                    ), $key . ':claim', true);
+                    $case = $repository->caseFor($lessonId, $scheduleVersionId, false);
+                    if (!$case) throw new \RuntimeException('canonical_attendance_case_required');
+                    $caseId = (int) $case->id;
+                    $state = (string) $case->state;
+                }
+                if ($state !== 'adjudicated') {
+                    $convergeKey = $key . ':converge';
+                    $existingConverge = $repository->command(CanonicalAttendanceIdempotency::key($convergeKey));
+                    if ($existingConverge === null) {
+                        $result = $intake->adjudicate($caseId, array(
+                            'expected_case_version' => (int) $case->case_version,
+                            'adjudication' => $status,
+                        ), $convergeKey);
+                    } else {
+                        $result = array('case_id' => $caseId, 'state' => 'adjudicated', 'idempotent' => true);
+                    }
+                    $freshCase = $repository->caseById($caseId);
+                    $state = $freshCase ? (string) $freshCase->state : (string) ($result['state'] ?? $state);
+                    $this->auditStatus($lessonId, $scheduleVersionId, $caseId, $status, $state, $reason, $reference, $channel, $key);
+                    return array(
+                        'lesson_id' => $lessonId,
+                        'outcome_id' => $effective ? (int) $effective->id : 0,
+                        'attendance_status' => $status,
+                        'state' => $state,
+                        'idempotent' => !empty($result['idempotent']),
+                        'converged' => true,
+                        'message' => 'Attendance status converged: ' . str_replace('_', ' ', $status) . ' was already the canonical effective outcome; the attendance case was finalized without a duplicate outcome, obligation, completion or snapshot.',
+                    );
+                }
+            }
+            $this->auditStatus($lessonId, $scheduleVersionId, $caseId, $status, $state, $reason, $reference, $channel, $key);
             return array(
                 'lesson_id' => $lessonId,
                 'outcome_id' => $effective ? (int) $effective->id : 0,
                 'attendance_status' => $status,
-                'state' => $case ? (string) $case->state : 'recorded',
+                'state' => $state,
                 'idempotent' => true,
                 'message' => 'Attendance status confirmed: ' . str_replace('_', ' ', $status) . ' is already the canonical effective outcome. No duplicate outcome, obligation, completion or snapshot was created.',
             );
@@ -334,7 +392,7 @@ final class AdminAttendanceConfirmationService {
         if ($status === 'reassess') {
             $existingDecision = $repository->command(CanonicalAttendanceIdempotency::key($key . ':decision'));
             if ($existingDecision !== null) {
-                if ((string) $existingDecision->operation !== 'reassess' || (int) $existingDecision->case_id !== $caseId || (int) $existingDecision->lesson_id !== $lessonId) {
+                if ((string) $existingDecision->operation !== 'reassess' || (int) ($existingDecision->case_id ?? 0) !== $caseId) {
                     throw new \RuntimeException('canonical_attendance_integrity_conflict');
                 }
                 $this->auditStatus($lessonId, $scheduleVersionId, $caseId, $status, $state, $reason, $reference, $channel, $key);
@@ -378,7 +436,7 @@ final class AdminAttendanceConfirmationService {
         try {
             (new Finance\LessonFinanceOrchestrationService())->captureAfterCompletion($lessonId, 'attendance_settlement');
         } catch (\Throwable $error) {
-            error_log('[Delnavazan finance] attendance status Finance capture failed: ' . $error->getMessage());
+            error_log('[Delnavazan finance] attendance status Finance capture failed: ' . get_class($error));
         }
     }
 
@@ -411,9 +469,9 @@ final class AdminAttendanceConfirmationService {
         $detail = wp_json_encode(array(
             'resource' => 'lesson', 'lesson_id' => $lessonId, 'schedule_version_id' => $scheduleVersionId,
             'attendance_case_id' => $caseId, 'attendance_status' => $status, 'case_state' => $state,
-            'evidence_channel' => $channel, 'evidence_reference_digest' => hash('sha256', $reference),
-            'correction_reason' => substr($reason, 0, 500),
-        ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            'evidence_channel' => $channel, 'evidence_reference_digest' => CanonicalAttendanceIdempotency::evidence($reference),
+            'correction_reason' => $reason,
+        ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
         $ok = $wpdb->insert($table, array(
             'aggregate_type' => 'lesson', 'aggregate_id' => $lessonId,
             'event_type' => 'admin_classroom.attendance_status_applied',
@@ -422,7 +480,10 @@ final class AdminAttendanceConfirmationService {
             'safe_detail' => is_string($detail) ? $detail : null,
             'idempotency_key' => $key, 'occurred_at' => gmdate('Y-m-d H:i:s'),
         ));
-        if ($ok === false) do_action('dzn_admin_attendance_audit_failed', $lessonId, $caseId);
+        if ($ok === false) {
+            do_action('dzn_admin_attendance_audit_failed', $lessonId, $caseId);
+            throw new \RuntimeException('attendance_status_audit_failed');
+        }
     }
 
     /** Best-effort administrator audit; canonical attendance commands remain authoritative. */

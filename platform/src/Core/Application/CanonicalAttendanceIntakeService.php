@@ -712,7 +712,15 @@ final class CanonicalAttendanceIntakeService {
             'evidence_channel'=>'authenticated_platform','evidence_reference'=>'attendance-case-'.$case->uid,
             'evidence_at'=>gmdate('Y-m-d H:i:s'),
         );
-        $key='attendance-adjudication-outcome-'.$case->uid.'-'.$outcomeCode;
+        $effective=(new CanonicalLessonDeliveryGuard())->effective((int)$case->lesson_id);
+        // An already-matching effective outcome is convergence, not a new delivery transition:
+        // the caller still records its final adjudication decision, while no duplicate outcome or
+        // obligation is created (also heals a partial failure or concurrent same-status request).
+        if($effective!==null&&(string)$effective->outcome_code===$outcomeCode)return;
+        // Include the intent case version and the effective outcome it supersedes so a later
+        // legitimate correction cycle (for example review_required -> delivered -> review_required)
+        // receives a fresh delivery command key instead of colliding with the earlier transition.
+        $key='attendance-adjudication-outcome-'.$case->uid.'-'.$outcomeCode.'-v'.(int)$case->case_version.'-e'.($effective===null?0:(int)$effective->id);
         // A late report against an already completed (usually presumed) occurrence must correct the
         // completion append-only instead of attempting an ordinary record that the lifecycle refuses.
         if($state==='completed'){
@@ -724,9 +732,7 @@ final class CanonicalAttendanceIntakeService {
         // authorised Lesson (for example review_required -> teacher_non_delivery). Appending the
         // correction through the delivery authority preserves history and its obligation rules;
         // recording a second outcome would be refused as delivery_outcome_exists.
-        $effective=(new CanonicalLessonDeliveryGuard())->effective((int)$case->lesson_id);
         if($effective!==null){
-            if((string)$effective->outcome_code===$outcomeCode)throw new \InvalidArgumentException('delivery_outcome_exists');
             $delivery->correct((int)$case->lesson_id,(int)$effective->id,$input,$key);
             return;
         }

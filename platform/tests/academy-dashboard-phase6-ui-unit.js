@@ -202,7 +202,21 @@
     submitForm.querySelectorAll = (selector) => selector === 'button[type="submit"]' ? submitForm.buttons : [];
     submitForm.closest = (selector) => selector === 'dialog.dzn-academy-dialog form' ? submitForm : null;
 
-    const dialogs = [createDialog, whatsappDialog];
+    const attendanceDialog = makeDialog({
+        class_id: '',
+        schedule_version_id: '',
+    });
+    const attendanceSelect = makeElement({ name: 'attendance_status' });
+    attendanceSelect.value = '';
+    attendanceSelect.options = [
+        { value: 'delivered' },
+        { value: 'student_no_show' },
+        { value: 'review_required' },
+    ];
+    attendanceDialog.extra['select[name="attendance_status"]'] = attendanceSelect;
+    attendanceDialog.extra['[data-dzn-academy-current-attendance]'] = makeElement();
+
+    const dialogs = [createDialog, whatsappDialog, attendanceDialog];
     const documentListeners = new Map();
     let clipboardText = '';
     const timeoutQueue = [];
@@ -235,6 +249,7 @@
         getElementById(id) {
             if (id === 'dzn-academy-create') return createDialog;
             if (id === 'dzn-academy-whatsapp') return whatsappDialog;
+            if (id === 'dzn-academy-class-attendance') return attendanceDialog;
             if (id === 'enrolment-panel') return togglePanel;
             if (id === 'dzn-academy-whatsapp-template') return whatsappTemplate;
             return null;
@@ -378,6 +393,31 @@
     const blocked = { target: blockedLink, prevented: false, preventDefault() { this.prevented = true; } };
     dispatchDocument('click', blocked);
     assert(blocked.prevented === true, 'A WhatsApp link without a mobile number must be blocked');
+
+    // 6b. The attendance selector always resets on open, preserving only an explicit Absent preset.
+    const absentOpener = makeElement({
+        'data-dzn-academy-open': 'class-attendance',
+        'data-class-id': '55',
+        'data-schedule-version-id': '77',
+        'data-class-label': 'class 5',
+        'data-attendance-status': 'Awaiting outcome',
+        'data-default-attendance-status': 'student_no_show',
+    });
+    absentOpener.closest = (selector) => selector === '[data-dzn-academy-open]' ? absentOpener : null;
+    dispatchDocument('click', { target: absentOpener, preventDefault() {} });
+    assert(attendanceDialog.modal === true && attendanceSelect.value === 'student_no_show', 'The Absent action must preset the attendance selector to student_no_show');
+    assert(attendanceDialog.extra['[data-dzn-academy-current-attendance]'].textContent === 'Awaiting outcome', 'The dialog must display the current canonical status');
+    const changeOpener = makeElement({
+        'data-dzn-academy-open': 'class-attendance',
+        'data-class-id': '56',
+        'data-schedule-version-id': '78',
+        'data-class-label': 'class 6',
+        'data-attendance-status': 'Review required',
+    });
+    changeOpener.closest = (selector) => selector === '[data-dzn-academy-open]' ? changeOpener : null;
+    dispatchDocument('click', { target: changeOpener, preventDefault() {} });
+    assert(attendanceSelect.value === 'delivered', 'Opening Change attendance after Absent must reset the selector to the first canonical status');
+    assert(attendanceDialog.hidden['input[name="class_id"]'].value === '56', 'The attendance dialog must fill the selected class context');
 
     // 7. Applying an action preserves the open disclosure, open class list and scroll position.
     dispatchDocument('click', { target: toggleButton, preventDefault() {} });

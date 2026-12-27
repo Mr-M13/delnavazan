@@ -246,8 +246,12 @@
             const current = dialog.querySelector('[data-dzn-academy-current-attendance]');
             if (current) current.textContent = status;
             const select = dialog.querySelector('select[name="attendance_status"]');
-            const preset = opener.getAttribute('data-default-attendance-status');
-            if (select && preset) select.value = preset;
+            if (select) {
+                const preset = opener.getAttribute('data-default-attendance-status');
+                const options = select.options;
+                const fallback = options && options.length ? String(options[0].value || '') : '';
+                select.value = preset || fallback || 'delivered';
+            }
         }
         if (operation === 'match') {
             const select = dialog.querySelector('[data-dzn-academy-requested-time]');

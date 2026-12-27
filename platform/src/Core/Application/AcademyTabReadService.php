@@ -1792,9 +1792,11 @@ final class AcademyTabReadService {
                 'attendance_case_version' => (int) ($row->attendance_case_version ?? 0),
                 'attendance_status_text' => self::attendanceStatusText($outcome, $attendance, (string) ($row->attendance_case_state ?? ''), self::classStatusLabel($statusKey)),
                 'status_key' => $statusKey,
-                'status_label' => ($outcome !== '' || (string) ($row->attendance_case_state ?? '') !== '')
-                    ? self::attendanceStatusText($outcome, $attendance, (string) ($row->attendance_case_state ?? ''), self::classStatusLabel($statusKey))
-                    : self::classStatusLabel($statusKey),
+                'status_label' => $state === 'cancelled'
+                    ? self::classStatusLabel($statusKey)
+                    : (($outcome !== '' || (string) ($row->attendance_case_state ?? '') !== '')
+                        ? self::attendanceStatusText($outcome, $attendance, (string) ($row->attendance_case_state ?? ''), self::classStatusLabel($statusKey))
+                        : self::classStatusLabel($statusKey)),
                 'can_absent' => $actions['absent'] && $occurrenceEnded,
                 'can_cancel' => $actions['cancel'],
                 'can_reschedule' => $actions['reschedule'],

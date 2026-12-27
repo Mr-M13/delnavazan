@@ -250,28 +250,61 @@ final class AdminAttendanceConfirmationService {
         $repository = new CanonicalAttendanceRepository();
         $case = $repository->caseFor($lessonId, $scheduleVersionId, false);
         $caseState = $case ? (string) $case->state : 'recorded';
+        $caseClosePending = false;
         if ($case && in_array($caseState, array('open', 'ready_for_review', 'settlement_pending'), true)) {
             $closeKey = $key . ':case-close';
-            $existingClose = $repository->command(CanonicalAttendanceIdempotency::key($closeKey));
-            if ($existingClose === null) {
-                $closed = (new CanonicalAttendanceIntakeService())->adjudicate((int) $case->id, array(
-                    'expected_case_version' => (int) $case->case_version,
-                    'adjudication' => 'record_no_change',
-                ), $closeKey);
-                $caseState = (string) ($closed['state'] ?? 'closed_no_change');
-            } else {
-                $caseState = 'closed_no_change';
+            $closeError = null;
+            for ($attempt = 1; $attempt <= 2; $attempt++) {
+                try {
+                    $existingClose = $repository->command(CanonicalAttendanceIdempotency::key($closeKey));
+                    if ($existingClose === null) {
+                        $closed = (new CanonicalAttendanceIntakeService())->adjudicate((int) $case->id, array(
+                            'expected_case_version' => (int) $case->case_version,
+                            'adjudication' => 'record_no_change',
+                        ), $closeKey);
+                        $caseState = (string) ($closed['state'] ?? 'closed_no_change');
+                    } else {
+                        $caseState = 'closed_no_change';
+                    }
+                    $freshCase = $repository->caseById((int) $case->id);
+                    if ($freshCase) $caseState = (string) $freshCase->state;
+                    $closeError = null;
+                    break;
+                } catch (\Throwable $error) {
+                    $closeError = $error;
+                    if ($error->getMessage() === 'stale_case_version' && $attempt === 1) {
+                        $freshCase = $repository->caseFor($lessonId, $scheduleVersionId, false);
+                        if ($freshCase) {
+                            $case = $freshCase;
+                            $caseState = (string) $freshCase->state;
+                            if (!in_array($caseState, array('open', 'ready_for_review', 'settlement_pending'), true)) {
+                                $closeError = null;
+                                break;
+                            }
+                            continue;
+                        }
+                    }
+                    break;
+                }
             }
-            $freshCase = $repository->caseById((int) $case->id);
-            if ($freshCase) $caseState = (string) $freshCase->state;
+            if ($closeError !== null && $closeError->getMessage() === 'stale_case_version') {
+                // The delivery, completion and Finance writes already committed; never surface a
+                // misleading "nothing was changed" refusal for a concurrent case-version change.
+                $freshCase = $repository->caseFor($lessonId, $scheduleVersionId, false);
+                if ($freshCase) $caseState = (string) $freshCase->state;
+                $caseClosePending = true;
+                do_action('dzn_attendance_case_close_pending', $lessonId, $scheduleVersionId, $case ? (int) $case->id : 0);
+            } elseif ($closeError !== null) {
+                throw $closeError;
+            }
         }
         $this->auditStatus($lessonId, $scheduleVersionId, $case ? (int) $case->id : 0, $status, $caseState, $reason, $reference, $channel, $key);
-        return array(
+        $result = array(
             'lesson_id' => $lessonId,
             'outcome_id' => (int) ($deliveryResult['outcome_id'] ?? ($effective ? (int) $effective->id : 0)),
             'attendance_status' => $status,
             'state' => 'recorded',
-            'idempotent' => $effectiveCode === $status && $completion === null,
+            'idempotent' => $effectiveCode === $status && $completion === null && !$caseClosePending,
             'delivery' => $deliveryResult,
             'completion' => $completion,
             'message' => match ($status) {
@@ -279,6 +312,11 @@ final class AdminAttendanceConfirmationService {
                 default => 'Attendance status applied: interrupted. The occurrence remains delivered; Lesson completion and Finance follow the canonical compensation policy.',
             },
         );
+        if ($caseClosePending) {
+            $result['case_close_pending'] = true;
+            $result['message'] .= ' The attendance case changed concurrently and remains open for a fresh review/close; the delivery, completion and Finance facts above were recorded.';
+        }
+        return $result;
     }
 
     /** @return array<string,mixed> */
@@ -307,16 +345,11 @@ final class AdminAttendanceConfirmationService {
                     $state = (string) $case->state;
                 }
                 if ($state !== 'adjudicated') {
-                    $convergeKey = $key . ':converge';
-                    $existingConverge = $repository->command(CanonicalAttendanceIdempotency::key($convergeKey));
-                    if ($existingConverge === null) {
-                        $result = $intake->adjudicate($caseId, array(
-                            'expected_case_version' => (int) $case->case_version,
-                            'adjudication' => $status,
-                        ), $convergeKey);
-                    } else {
-                        $result = array('case_id' => $caseId, 'state' => 'adjudicated', 'idempotent' => true);
-                    }
+                    $convergeKey = $key . ':converge:' . (int) $case->case_version;
+                    $result = $intake->adjudicate($caseId, array(
+                        'expected_case_version' => (int) $case->case_version,
+                        'adjudication' => $status,
+                    ), $convergeKey);
                     $freshCase = $repository->caseById($caseId);
                     $state = $freshCase ? (string) $freshCase->state : (string) ($result['state'] ?? $state);
                     $this->auditStatus($lessonId, $scheduleVersionId, $caseId, $status, $state, $reason, $reference, $channel, $key);

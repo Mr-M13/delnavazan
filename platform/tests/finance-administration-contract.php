@@ -285,14 +285,24 @@ $contains($reconciliation, array(
     'Retry needs a Lesson ID',
     'missingSnapshotWithoutLesson',
     'no Lesson ID is recorded',
+    'finance_snapshot_retry_statement_scoped',
+    'Statement-scoped exception; Retry cannot clear it',
+    'exception_not_cleared',
 ), 'The reconciliation surface must distinguish snapshot retry from closing an exception and show actionable exception context');
 $statementDraftSource = $read('src/Core/Application/Finance/TeacherStatementService.php');
 $contains($statementDraftSource, array(
-    'public static function snapshotMissingRefusal(int $teacherId,int $lessonId,?int $statementId=null):FinanceRefusalException',
+    'public static function snapshotMissingRefusal(int $teacherId,int $lessonId,?int $statementId=null,?string $summary=null):FinanceRefusalException',
     "throw self::snapshotMissingRefusal((int)\$teacherId,(int)\$lessonId);",
-    "throw self::snapshotMissingRefusal((int)\$statement->teacher_id,(int)\$lessonId,\$statementId);",
+    "throw self::snapshotMissingRefusal((int)\$statement->teacher_id,(int)\$lessonId,\$statementId,'Every Lesson of the period must be stated or counted as an archive exclusion');",
     "if(\$error->getMessage()==='snapshot_missing_for_lesson')",
-), 'Statement snapshot failures must preserve the exact Lesson scope for operator recovery');
+    'replayRefusalScope($row,$reason,$operation,$context)',
+    "if(\$reason!=='snapshot_missing_for_lesson')return array();",
+    "throw new \\RuntimeException('finance refusal replay scope unavailable')",
+), 'Statement snapshot failures and rejected-command replay must preserve the exact Lesson scope for operator recovery');
+$contains($read('src/Core/Application/Finance/FinanceSupport.php'), array(
+    'public static function assertReplayState(object $row,string $operation,?callable $refusalScope=null):void',
+    '$scope=$refusalScope!==null?(array)$refusalScope($reason,$row):array();',
+), 'Refused replay may carry the originally refused scope instead of collapsing to teacher-only evidence');
 $assert(str_contains($finance, 'Pending Checkout attempts usually need no action'), 'The payments surface must say that pending Checkout attempts need no routine action');
 
 // Teacher payout authority is statement management plus payment execution, never one alone.
@@ -505,12 +515,19 @@ require_once $root . '/src/Core/Application/Finance/TeacherStatementService.php'
 $statementServiceClass = 'Delnavazan\\Platform\\Core\\Application\\Finance\\TeacherStatementService';
 $draftSnapshotRefusal = $statementServiceClass::snapshotMissingRefusal(15, 12);
 $assert($draftSnapshotRefusal->reasonCode() === 'snapshot_missing_for_lesson' && ($draftSnapshotRefusal->scope()['teacher_id'] ?? 0) === 15 && ($draftSnapshotRefusal->scope()['lesson_id'] ?? 0) === 12 && !isset($draftSnapshotRefusal->scope()['statement_id']), 'A statement-draft missing-snapshot refusal must name the exact Teacher and Lesson, not only the Teacher');
-$issueSnapshotRefusal = $statementServiceClass::snapshotMissingRefusal(15, 12, 77);
-$assert(($issueSnapshotRefusal->scope()['teacher_id'] ?? 0) === 15 && ($issueSnapshotRefusal->scope()['lesson_id'] ?? 0) === 12 && ($issueSnapshotRefusal->scope()['statement_id'] ?? 0) === 77, 'A statement-issue missing-snapshot refusal must name the Teacher, Lesson and blocked Statement');
+$issueSnapshotRefusal = $statementServiceClass::snapshotMissingRefusal(15, 12, 77, 'Every Lesson of the period must be stated or counted as an archive exclusion');
+$assert(($issueSnapshotRefusal->scope()['teacher_id'] ?? 0) === 15 && ($issueSnapshotRefusal->scope()['lesson_id'] ?? 0) === 12 && ($issueSnapshotRefusal->scope()['statement_id'] ?? 0) === 77 && $issueSnapshotRefusal->summary() === 'Every Lesson of the period must be stated or counted as an archive exclusion', 'A statement-issue refusal must name the Teacher, Lesson and blocked Statement with its truthful stale-draft summary');
 $recoveryFingerprint = \Delnavazan\Platform\Core\Application\Finance\FinanceIdempotency::fingerprint('snapshot_missing_for_lesson', array('teacher_id' => 15, 'lesson_id' => 12, 'statement_id' => null, 'snapshot_id' => null));
 $draftScope = $draftSnapshotRefusal->scope();
 $draftRefusalFingerprint = \Delnavazan\Platform\Core\Application\Finance\FinanceIdempotency::fingerprint($draftSnapshotRefusal->reasonCode(), array('teacher_id' => $draftScope['teacher_id'] ?? null, 'lesson_id' => $draftScope['lesson_id'] ?? null, 'statement_id' => $draftScope['statement_id'] ?? null, 'snapshot_id' => $draftScope['snapshot_id'] ?? null));
 $assert($recoveryFingerprint === $draftRefusalFingerprint, 'The draft refusal scope must match the Lesson capture-recovery fingerprint');
+$refusedReplayCaught = null;
+try {
+    $financeSupport::assertReplayState((object) array('result_state' => \Delnavazan\Platform\Core\Application\Finance\FinanceRule::COMMAND_REFUSAL_STATE, 'reason_code' => 'snapshot_missing_for_lesson'), 'draft', static fn(string $reason, object $row): array => array('teacher_id' => 15, 'lesson_id' => 12));
+} catch (\Delnavazan\Platform\Core\Application\Finance\FinanceRefusalException $error) {
+    $refusedReplayCaught = $error;
+}
+$assert($refusedReplayCaught !== null && $refusedReplayCaught->reasonCode() === 'snapshot_missing_for_lesson' && ($refusedReplayCaught->scope()['teacher_id'] ?? 0) === 15 && ($refusedReplayCaught->scope()['lesson_id'] ?? 0) === 12, 'A refused replay must carry the scope resolved from the original refusal instead of empty teacher-only evidence');
 // ---------------------------------------------------------------------------------------------
 // Whole-bundle regional pricing: one transaction, replay-safe command, truthful audit.
 //

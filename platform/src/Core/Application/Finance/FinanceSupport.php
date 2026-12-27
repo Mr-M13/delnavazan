@@ -368,9 +368,13 @@ final class FinanceSupport {
      * operation's declared outcome states can never be presented as that operation's successful result
      * and fails closed with `command_replay_conflict` instead of returning a recorded result id.
      */
-    public static function assertReplayState(object $row,string $operation):void{
+    public static function assertReplayState(object $row,string $operation,?callable $refusalScope=null):void{
         $state=(string)($row->result_state??'');
-        if($state===FinanceRule::COMMAND_REFUSAL_STATE)throw new FinanceRefusalException((string)$row->reason_code,'A refused command replay converges on its refusal');
+        if($state===FinanceRule::COMMAND_REFUSAL_STATE){
+            $reason=(string)$row->reason_code;
+            $scope=$refusalScope!==null?(array)$refusalScope($reason,$row):array();
+            throw new FinanceRefusalException($reason,'A refused command replay converges on its refusal',$scope);
+        }
         if(!in_array($state,FinanceRule::commandOutcomeStates($operation),true))throw new FinanceRefusalException('command_replay_conflict','A recorded command row whose state is not the operation\'s declared outcome can never replay as that result');
     }
 

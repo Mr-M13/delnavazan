@@ -13,13 +13,15 @@ for file in "$guard" "$doc" \
   "$root/deployment/qa/provision-production-legal-pages.sh" \
   "$root/deployment/qa/provision-production-projection-worker.sh" \
   "$root/deployment/qa/provision-production-replacement-actor.sh" \
+  "$root/deployment/qa/sms-provider-error-114-recovery.sh" \
   "$root/.github/workflows/recover-production-calendar-job.yml" \
   "$root/.github/workflows/dispatch-production-calendar-projections.yml" \
   "$root/.github/workflows/provision-production-legal-pages.yml" \
   "$root/.github/workflows/provision-production-projection-worker.yml" \
   "$root/.github/workflows/provision-production-replacement-actor.yml" \
   "$root/.github/workflows/publish-articles.yml" \
-  "$root/.github/workflows/deactivate-production-maintenance.yml"; do
+  "$root/.github/workflows/deactivate-production-maintenance.yml" \
+  "$root/.github/workflows/recover-sms-provider-error-114.yml"; do
   [[ -f "$file" ]] || fail "missing $file"
 done
 
@@ -42,7 +44,8 @@ for script in \
   "$root/deployment/qa/production-calendar-projection-dispatch.sh" \
   "$root/deployment/qa/provision-production-legal-pages.sh" \
   "$root/deployment/qa/provision-production-projection-worker.sh" \
-  "$root/deployment/qa/provision-production-replacement-actor.sh"; do
+  "$root/deployment/qa/provision-production-replacement-actor.sh" \
+  "$root/deployment/qa/sms-provider-error-114-recovery.sh"; do
   bash -n "$script" || fail "shell syntax failed: $script"
   need "$script" 'DZN_MUTATION_ATTESTATION:?'
   need "$script" 'production-mutation-guard.sh'
@@ -56,7 +59,8 @@ for workflow in \
   "$root/.github/workflows/dispatch-production-calendar-projections.yml" \
   "$root/.github/workflows/provision-production-legal-pages.yml" \
   "$root/.github/workflows/provision-production-projection-worker.yml" \
-  "$root/.github/workflows/provision-production-replacement-actor.yml"; do
+  "$root/.github/workflows/provision-production-replacement-actor.yml" \
+  "$root/.github/workflows/recover-sms-provider-error-114.yml"; do
   need "$workflow" 'environment: production'
   need "$workflow" 'DZN_MUTATION_ATTESTATION: ${{ secrets.PURGE_ATTESTATION_TOKEN }}'
 done
@@ -87,5 +91,6 @@ need "$doc" 'provision-production-legal-pages.yml'
 need "$doc" 'provision-production-projection-worker.yml'
 need "$doc" 'provision-production-replacement-actor.yml'
 need "$doc" 'publish-articles.yml'
+need "$doc" 'recover-sms-provider-error-114.yml'
 need "$doc" 'live GitHub environment/ruleset protection'
 echo 'production workflow safety contract: PASS'

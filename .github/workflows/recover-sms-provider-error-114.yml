@@ -1,0 +1,112 @@
+name: Recover SMS provider error 114
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Reviewed main source SHA
+        required: true
+      commit_sha:
+        description: Deployed main build SHA
+        required: true
+      mode:
+        description: Report, send verification SMS, or recover relevant failed notifications
+        type: choice
+        default: report
+        options: [report, test, recover]
+      confirm:
+        description: Token for test/recover (RECOVER_SMS_ERROR_114)
+        required: false
+        default: ''
+      fingerprint:
+        description: Report fingerprint for recover mode
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: delnavazan-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  sms-provider-error-114:
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 45
+    steps:
+      - name: Require main
+        run: test "${GITHUB_REF}" = "refs/heads/main"
+      - name: Checkout reviewed source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate inputs and source contract
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          MODE: ${{ inputs.mode }}
+          CONFIRM: ${{ inputs.confirm }}
+          FINGERPRINT: ${{ inputs.fingerprint }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]
+          case "$MODE" in report|test|recover) ;; *) exit 1;; esac
+          if [[ "$MODE" != report ]]; then test "$CONFIRM" = "RECOVER_SMS_ERROR_114"; fi
+          if [[ "$MODE" == recover ]]; then [[ "$FINGERPRINT" =~ ^[0-9a-f]{64}$ ]]; fi
+          git fetch origin main
+          git merge-base --is-ancestor "$SOURCE_SHA" origin/main
+          git merge-base --is-ancestor "$COMMIT_SHA" origin/main
+          bash deployment/qa/sms-provider-error-114-recovery-contract.sh
+      - name: Configure pinned production SSH
+        env:
+          PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
+          PRODUCTION_KNOWN_HOSTS: ${{ secrets.PRODUCTION_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$PRODUCTION_SSH_PRIVATE_KEY" > ~/.ssh/production_key
+          chmod 600 ~/.ssh/production_key
+          printf '%s\n' "$PRODUCTION_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh-keygen -y -f ~/.ssh/production_key >/dev/null
+      - name: Run report
+        if: inputs.mode == 'report'
+        env:
+          PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
+        run: |
+          set -Eeuo pipefail
+          bash deployment/qa/sms-provider-error-114-recovery.sh report "${{ inputs.commit_sha }}" | tee "$RUNNER_TEMP/sms114-report.json"
+          jq -e '.ok == true and .mutation_performed == false and (.fingerprint | test("^[0-9a-f]{64}$"))' "$RUNNER_TEMP/sms114-report.json"
+      - name: Send template verification SMS
+        if: inputs.mode == 'test'
+        env:
+          PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
+          DZN_MUTATION_ATTESTATION: ${{ secrets.PURGE_ATTESTATION_TOKEN }}
+        run: |
+          set -Eeuo pipefail
+          bash deployment/qa/sms-provider-error-114-recovery.sh test "${{ inputs.commit_sha }}" "${{ inputs.confirm }}" | tee "$RUNNER_TEMP/sms114-test.json"
+          jq -e '.ok == true and .provider_acceptance_only == true and .results["booking.new.teacher"].provider_accepted == true and .results["attendance.absence_reported.teacher"].provider_accepted == true and .results["booking.new.teacher"].route == "template_endpoint" and .results["attendance.absence_reported.teacher"].route == "template_endpoint" and .results["booking.new.teacher"].template_id > 0 and .results["attendance.absence_reported.teacher"].template_id > 0' "$RUNNER_TEMP/sms114-test.json"
+      - name: Recover relevant notifications
+        if: inputs.mode == 'recover'
+        env:
+          PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
+          DZN_MUTATION_ATTESTATION: ${{ secrets.PURGE_ATTESTATION_TOKEN }}
+        run: |
+          set -Eeuo pipefail
+          bash deployment/qa/sms-provider-error-114-recovery.sh recover "${{ inputs.commit_sha }}" "${{ inputs.confirm }}" "${{ inputs.fingerprint }}" | tee "$RUNNER_TEMP/sms114-recover.json"
+          jq -e '.ok == true and ((.requeued | length) == 0 or (.post_verification.duplicate_prevented == true and .post_verification.original_failure_preserved_in_audit == true and .post_verification.verified_requeued == (.requeued | length)))' "$RUNNER_TEMP/sms114-recover.json"
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-sms-error-114-${{ inputs.commit_sha }}
+          path: |
+            ${{ runner.temp }}/sms114-report.json
+            ${{ runner.temp }}/sms114-test.json
+            ${{ runner.temp }}/sms114-recover.json
+          if-no-files-found: ignore
+          retention-days: 90

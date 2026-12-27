@@ -107,7 +107,7 @@ final class NotificationTestDeliveryService {
                 if($binding===null){
                     $reason='sms_provider_unavailable';$message='SMS.ir is not configured and verified. Check Integrations → SMS.';
                 }else{
-                    $result=$binding['port']->handoff(array('to'=>$to,'body'=>$body));
+                    $result=(new \Delnavazan\Platform\Integrations\SmsIrAdapter($settings))->sendBookingNotification($to,1,'',$eventKey,$variables);
                     $response=is_array($result)?$result:array();
                 }
             }else{
@@ -155,6 +155,7 @@ final class NotificationTestDeliveryService {
             'acknowledged'=>$status==='handed_off',
             'permanent_failure'=>(string)($response['permanent_failure']??''),
             'reason'=>$reason,
+            'provider_code'=>(int)($response['provider_code']??0),
             'message'=>$message,
             'provider_attempted'=>!empty($response['provider_attempted']),
             'provider_reference_present'=>!empty($response['provider_reference_present']),
@@ -218,6 +219,7 @@ final class NotificationTestDeliveryService {
             'contact_unusable','test_email_invalid','test_phone_invalid'=>'The destination contact is invalid or unusable.',
             'no_route'=>'No configured production route can deliver this channel.',
             'send_refused'=>'The production provider refused the hand-off.',
+            'parameter_validation','provider_parameter_validation','sms_parameter_too_long','sms_parameter_missing','parameter_too_long','parameter_missing'=>'The SMS template parameters failed validation; no invalid payload was sent.',
             'template_not_mapped'=>'The reviewed Meta template for this event is not mapped or approved.',
             'variable_contract_mismatch'=>'The mapped provider template does not match the reviewed variable contract.',
             'meta_configuration_incomplete'=>'Meta WhatsApp sending is not configured completely.',

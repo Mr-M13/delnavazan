@@ -9,6 +9,8 @@ historical submission; items from it are listed below as **inherited seeds** to 
 revalidated and, if still open, adopted under a new `ORP-*` ID with fresh evidence. They are not
 silently closed or duplicated.
 
+**ATF-053 SMS Provider Error 114 incident association (2026-12-27):** the Administrator-authorised urgent hotfix addresses SMS.ir template parameter error 114 affecting `booking.new.teacher` and `attendance.absence_reported.teacher`; it is associated with existing notification reliability findings `ORP-NOT-001`, `ORP-NOT-002`, `ORP-NOT-003`, `ORP-NOT-004` and remediation `ORP-REM-015`. All findings remain **OPEN/unwaived** pending review, deployment, provider/template evidence and operational verification; registration and corrective implementation do not close any finding.
+
 ## 1. Classification and severity
 
 Classification:

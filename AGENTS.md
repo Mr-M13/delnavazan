@@ -1319,6 +1319,19 @@ is optional strict parity. Docker is required only for the runtime suites.
   DocumentRoot presence (never directive values, rule lines or DocumentRoot paths). Their
   workflow-dispatch-only outputs are written directly to artifacts (never teed to Actions logs)
   with explicit 7-day retention.
+- **SMS Provider error 114 recovery and verification:** `deployment/qa/sms-provider-error-114-recovery.sh`
+  (report, test, then recover with a report fingerprint and a verified full database export) identifies
+  failed SMS notification rows and safely requeues only still-relevant notifications through audited
+  queue state updates; obsolete booking requests, historical absence notices and expired records are
+  skipped, the original failure is preserved in an audit event, and duplicate requeue is refused.
+  Test mode sends both corrected affected SMS templates to the approved configured academy test number
+  and reports provider acceptance only (never delivery confirmation). Report mode writes nothing; test
+  and recover are dispatched only through the protected, workflow-dispatch-only
+  `.github/workflows/recover-sms-provider-error-114.yml` from `main`, with the reviewed source SHA,
+  deployed build SHA, `RECOVER_SMS_ERROR_114` confirm token and production-only attestation secret, plus
+  the fingerprint for recover. Its offline source contract,
+  `bash deployment/qa/sms-provider-error-114-recovery-contract.sh`, runs in the PR gate's production
+  tooling/production-contracts step. A session never runs the script directly.
 - **Backup and rollback tooling:** `deployment/qa/backup-point.sh` takes one verified production
   rollback point on the host — a gzip + SHA-256 database export, a `public_html` archive without
   `wp-content/cache`, and a manifest recording the `main-<12 SHA>` build identity and

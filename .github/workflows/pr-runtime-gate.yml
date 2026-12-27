@@ -526,6 +526,7 @@ jobs:
           php platform/tests/finance-clarity-redesign-contract.php
           php platform/tests/notification-transport-routing-contract.php
           php platform/tests/sms-ir-adapter-unit.php
+          php platform/tests/sms-provider-error-114-recovery-unit.php
           php platform/tests/sms-routing-policy-unit.php
           php platform/tests/notification-composite-transport-contract.php
           php platform/tests/notification-system-actor-contract.php
@@ -835,6 +836,8 @@ jobs:
           bash deployment/qa/enr11-repair-contract.sh
           bash -n deployment/qa/reverse-intro-no-show.sh
           bash deployment/qa/reverse-intro-no-show-contract.sh
+          bash -n deployment/qa/sms-provider-error-114-recovery.sh
+          bash deployment/qa/sms-provider-error-114-recovery-contract.sh
           bash -n deployment/qa/record-intro-continuation-override.sh
           bash deployment/qa/record-intro-continuation-override-contract.sh
           bash -n deployment/qa/intro-preflight-diagnostic.sh

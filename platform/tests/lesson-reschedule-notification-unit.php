@@ -236,5 +236,25 @@ namespace {
     $disabledService->dispatchPending(10);
     $fail('a disabled SMS channel blocks the Teacher SMS rejection', $disabledSent === 0 && $disabledStore->notifications[0]->state === 'retry');
 
+    $invalidStore = new NotificationStore();
+    $invalidStore->proposal = (object) array('id' => 17, 'uid' => 'PROPOSAL-SMS-114', 'student_id' => 9, 'teacher_id' => 5, 'schedule_timezone' => 'Asia/Tehran', 'proposed_starts_at_utc' => '2026-11-05 15:00:00');
+    $invalidStore->notifications = array(
+        (object) array('id' => 1, 'proposal_id' => 17, 'event_type' => 'rejected', 'audience' => 'teacher', 'channel' => 'sms', 'state' => 'queued', 'attempt_count' => 0),
+    );
+    $invalidCalls = 0;
+    $invalidService = new LessonRescheduleNotificationService(
+        $invalidStore,
+        static fn(): bool => true,
+        static fn(object $proposal, string $audience): array => array('name' => 'Teacher', 'email' => 'teacher@example.invalid', 'phone' => '09123456789', 'country' => 'IR'),
+        static fn(): int => time(),
+        static fn(int $teacherId, string $eventKey): bool => false,
+        static function () use (&$invalidCalls): array { $invalidCalls++; return array('acknowledged' => false, 'permanent_failure' => 'parameter_validation', 'provider_code' => 114, 'reason' => 'provider_parameter_validation'); },
+        static fn(string $eventKey): bool => true
+    );
+    $invalidService->dispatchPending(10);
+    $fail('provider error 114 fails the reschedule SMS terminal without retry', $invalidCalls === 1 && $invalidStore->notifications[0]->state === 'failed' && $invalidStore->notifications[0]->next_attempt_at === null && $invalidStore->notifications[0]->last_error_code === 'provider_parameter_validation_114');
+    $invalidService->dispatchPending(10);
+    $fail('a terminal 114 reschedule SMS is never re-sent unchanged', $invalidCalls === 1);
+
     echo "Lesson reschedule notification unit passed\n";
 }

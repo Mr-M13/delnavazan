@@ -1,6 +1,15 @@
 # DZN-ORP-001 — Administrator Decisions (2026-12-26 Follow-up), Consolidated Review Outcome and Operator Action Package
 
 **Date:** 2026-12-26
+> **Superseding note (2026-12-27):** This record preserves the A-16 decision history. The current
+> consolidated operator package, backup/restore assurance, remaining financial assessments, SSH
+> reliability report, Teacher role incident coverage, notification/classroom tracker and
+> Q-3/Q-4/Q-5/Q-6 decision brief are in
+> [`39-OPERATOR-ACTIONS-ASSURANCE-AND-PHASE2-BRIEF-20261227.md`](39-OPERATOR-ACTIONS-ASSURANCE-AND-PHASE2-BRIEF-20261227.md).
+> Production now serves `main-52bedf21005e` (run `52029809986`; diagnostic `52030146768`), not
+> `main-8f9d044a2447`; the §3/§4 items below remain historical detail and are consolidated/updated
+> in `39`.
+
 **Status:** Decision record **A-16** and consolidated operator/Administrator action package. Freeze
 remains ACTIVE; **all 56 findings remain OPEN/unwaived**; no finding is closed, downgraded or
 waived; production remains build `main-8f9d044a2447` (schema 66) until the merged remediation batch

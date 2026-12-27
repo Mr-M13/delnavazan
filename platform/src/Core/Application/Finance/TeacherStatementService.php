@@ -37,6 +37,21 @@ final class TeacherStatementService {
     }
 
     /**
+     * The one missing-snapshot refusal for a statement command, scoped to the exact Lesson.
+     *
+     * A period-wide missing-snapshot failure must never be recorded as a teacher-only debt: the
+     * operator Retry path needs the Lesson identity to capture the exact missing immutable snapshot,
+     * and the resulting exception fingerprint must match LessonFinanceCaptureRecoveryService::recover()
+     * so a successful capture clears this debt. A statement-issue refusal additionally names the
+     * statement it blocked. No snapshot, rate, amount or pricing is derived or fabricated here.
+     */
+    public static function snapshotMissingRefusal(int $teacherId,int $lessonId,?int $statementId=null,?string $summary=null):FinanceRefusalException{
+        $scope=array('teacher_id'=>$teacherId,'lesson_id'=>$lessonId);
+        if($statementId!==null&&$statementId>0)$scope['statement_id']=$statementId;
+        return new FinanceRefusalException('snapshot_missing_for_lesson',$summary??'A Lesson of the period has no Finance snapshot',$scope);
+    }
+
+    /**
      * §10.2 `draft`: one immutable line per Lesson, recorded totals and the timezone triple.
      *
      * `$periodBinding` is the binding the caller resolved when it constructed the period
@@ -56,7 +71,7 @@ final class TeacherStatementService {
         $command=array('command_domain'=>FinanceRule::DOMAIN,'operation'=>'draft','command_key_digest'=>$digest,'command_payload_digest'=>$payload,'teacher_id'=>$teacherId,'statement_id'=>null,'result_state'=>FinanceRule::commandSuccessState('draft'),'result_statement_id'=>null,'reason_code'=>null,'created_at'=>$now,'created_by'=>$actor);
         $lock=static fn()=>FinanceSupport::lockPolicyRootThenTeacher($teacherId,$actor);
         return FinanceSupport::runCommand($lock,'finance_statement_commands',$command,function()use($teacherId,$periodStartUtc,$periodEndUtc,$binding,$actor,$now,$digest,$payload,&$command){
-            if($existing=$this->statements->command($digest))return $this->replay($existing,$payload,'draft');
+            if($existing=$this->statements->command($digest))return $this->replay($existing,$payload,'draft',array('period_start'=>$periodStartUtc,'period_end'=>$periodEndUtc));
             if(!FinanceRule::periodValid($periodStartUtc,$periodEndUtc))throw new FinanceRefusalException('statement_period_too_long','A statement period is a half-open UTC range of at most '.FinanceRule::MAX_STATEMENT_PERIOD_DAYS.' days',array('teacher_id'=>$teacherId));
             $built=$this->buildDraft($teacherId,$periodStartUtc,$periodEndUtc,null,$actor,$now,$digest,$binding);
             $command['statement_id']=$built['statement_id'];$command['result_statement_id']=$built['statement_id'];
@@ -82,7 +97,7 @@ final class TeacherStatementService {
         $command=array('command_domain'=>FinanceRule::DOMAIN,'operation'=>'issue','command_key_digest'=>$digest,'command_payload_digest'=>$payload,'teacher_id'=>$teacherId,'statement_id'=>$statementId,'result_state'=>FinanceRule::commandSuccessState('issue'),'result_statement_id'=>$statementId,'reason_code'=>null,'created_at'=>$now,'created_by'=>$actor);
         $lock=static fn()=>FinanceSupport::lockPolicyRootThenTeacher($teacherId,$actor);
         return FinanceSupport::runCommand($lock,'finance_statement_commands',$command,function()use($statementId,$actor,$now,$payload,$digest,&$command){
-            if($existing=$this->statements->command($digest))return $this->replay($existing,$payload,'issue');
+            if($existing=$this->statements->command($digest))return $this->replay($existing,$payload,'issue',array('statement_id'=>$statementId));
             $statement=$this->statements->byId($statementId,true);
             if(!$statement)throw new FinanceRefusalException('finance_parent_not_live','The statement does not exist');
             $scope=array('teacher_id'=>(int)$statement->teacher_id,'statement_id'=>$statementId);
@@ -103,7 +118,7 @@ final class TeacherStatementService {
             foreach($lines as $line)$stated[(int)$line->lesson_id]=$line;
             if((int)$statement->excluded_archived_count!==count($set['archived']))throw new FinanceRefusalException('statement_derivation_mismatch','The recorded archive exclusion count no longer matches the period',$scope);
             foreach(array_keys($set['active']) as $lessonId){
-                if(!isset($stated[$lessonId]))throw new FinanceRefusalException('snapshot_missing_for_lesson','Every Lesson of the period must be stated or counted as an archive exclusion',$scope);
+                if(!isset($stated[$lessonId]))throw self::snapshotMissingRefusal((int)$statement->teacher_id,(int)$lessonId,$statementId,'Every Lesson of the period must be stated or counted as an archive exclusion');
             }
             // Gate 6: every stored line is compared with the *current* effective snapshot and payability
             // evaluation — correction identity, disposition, basis, rate pair, currency and the exact
@@ -174,7 +189,7 @@ final class TeacherStatementService {
         $command=array('command_domain'=>FinanceRule::DOMAIN,'operation'=>'supersede','command_key_digest'=>$digest,'command_payload_digest'=>$payload,'teacher_id'=>$teacherId,'statement_id'=>$statementId,'result_state'=>FinanceRule::commandSuccessState('supersede'),'result_statement_id'=>null,'reason_code'=>$reason,'created_at'=>$now,'created_by'=>$actor);
         $lock=static fn()=>FinanceSupport::lockPolicyRootThenTeacher($teacherId,$actor);
         return FinanceSupport::runCommand($lock,'finance_statement_commands',$command,function()use($statementId,$actor,$now,$digest,$payload,$reason,&$command){
-            if($existing=$this->statements->command($digest))return $this->replay($existing,$payload,'supersede');
+            if($existing=$this->statements->command($digest))return $this->replay($existing,$payload,'supersede',array('statement_id'=>$statementId));
             $predecessor=$this->statements->byId($statementId,true);
             if(!$predecessor)throw new FinanceRefusalException('finance_parent_not_live','The statement does not exist');
             $scope=array('teacher_id'=>(int)$predecessor->teacher_id,'statement_id'=>$statementId);
@@ -213,7 +228,12 @@ final class TeacherStatementService {
         $lines=array();
         foreach($set['active'] as $lessonId=>$context){
             if(!$context['finalised'])throw new FinanceRefusalException('lesson_not_finalised_in_period','A Lesson of the period is not finalised',array('teacher_id'=>$teacherId,'lesson_id'=>(int)$lessonId));
-            $effective=FinanceSnapshotIntegrity::effective($lessonId,$this->snapshots);
+            try{
+                $effective=FinanceSnapshotIntegrity::effective($lessonId,$this->snapshots);
+            }catch(\RuntimeException $error){
+                if($error->getMessage()==='snapshot_missing_for_lesson')throw self::snapshotMissingRefusal((int)$teacherId,(int)$lessonId);
+                throw $error;
+            }
             $evaluation=FinancePayabilityIntegrity::effective($lessonId,$this->evaluations,$this->snapshots);
             if(!$evaluation)throw new FinanceRefusalException('payability_pending','A Lesson of the period has no effective payability evaluation yet',array('teacher_id'=>$teacherId,'lesson_id'=>$lessonId));
             $disposition=(string)$evaluation->disposition;
@@ -455,6 +475,77 @@ final class TeacherStatementService {
         return $this->periodBinding($now);
     }
     /**
+     * Reconstruct the exact scope of a refused snapshot-missing statement command on replay.
+     *
+     * A refused draft/issue/supersede command previously replayed through an empty-scope refusal,
+     * which created a second teacher-only blocking exception no capture retry could ever clear. The
+     * original lesson-scoped exception is authoritative evidence; when absent, the period/statement
+     * is re-derived from canonical facts to identify the exact Lesson. If no Lesson can be proved,
+     * fail closed without recording a synthetic teacher-only debt.
+     *
+     * @param array<string,mixed> $context
+     * @return array<string,int>
+     */
+    private function replayRefusalScope(object $row,string $reason,string $operation,array $context=array()):array{
+        if($reason!=='snapshot_missing_for_lesson')return array();
+        $teacherId=(int)($row->teacher_id??0);
+        $statementId=isset($row->statement_id)&&$row->statement_id!==null?(int)$row->statement_id:(int)($context['statement_id']??0);
+        if($teacherId<1)throw new \RuntimeException('finance refusal replay scope unavailable');
+        $canonicalDerivable=false;
+        try{
+            if($operation==='draft'&&isset($context['period_start'],$context['period_end'])){
+                $set=$this->periodLessons($teacherId,(string)$context['period_start'],(string)$context['period_end']);
+                if($set['active']!==array()){
+                    $canonicalDerivable=true;
+                    foreach(array_keys($set['active']) as $lessonId){
+                        if($this->snapshots->byLesson((int)$lessonId)===null)return self::snapshotMissingRefusal($teacherId,(int)$lessonId)->scope();
+                    }
+                }
+            }elseif($operation==='issue'&&$statementId>0){
+                $statement=$this->statements->byId($statementId,true);
+                if($statement){
+                    $set=$this->periodLessons((int)$statement->teacher_id,(string)$statement->period_start_utc,(string)$statement->period_end_utc);
+                    if($set['active']!==array()){
+                        $canonicalDerivable=true;
+                        $stated=array();
+                        foreach($this->statements->lines($statementId,true) as $line)$stated[(int)$line->lesson_id]=true;
+                        foreach(array_keys($set['active']) as $lessonId){
+                            if(!isset($stated[$lessonId]))return self::snapshotMissingRefusal((int)$statement->teacher_id,(int)$lessonId,$statementId,'Every Lesson of the period must be stated or counted as an archive exclusion')->scope();
+                        }
+                    }
+                }
+            }elseif($operation==='supersede'&&$statementId>0){
+                $predecessor=$this->statements->byId($statementId,true);
+                if($predecessor){
+                    $set=$this->periodLessons((int)$predecessor->teacher_id,(string)$predecessor->period_start_utc,(string)$predecessor->period_end_utc);
+                    if($set['active']!==array()){
+                        $canonicalDerivable=true;
+                        foreach(array_keys($set['active']) as $lessonId){
+                            if($this->snapshots->byLesson((int)$lessonId)===null)return self::snapshotMissingRefusal((int)$predecessor->teacher_id,(int)$lessonId)->scope();
+                        }
+                    }
+                }
+            }
+        }catch(\Throwable $error){
+            // Canonical evidence unavailable: fall through only to an existing OPEN lesson-scoped debt.
+            $canonicalDerivable=false;
+        }
+        if($canonicalDerivable)throw new \RuntimeException('finance refusal replay scope unavailable');
+        global $wpdb;$p=$wpdb->prefix.'dzn_';
+        if($statementId>0){
+            $found=$wpdb->get_row($wpdb->prepare("SELECT teacher_id,lesson_id FROM {$p}finance_exceptions WHERE reason_code=%s AND teacher_id=%d AND lesson_id IS NOT NULL AND statement_id=%d AND state='open' ORDER BY id DESC LIMIT 1",'snapshot_missing_for_lesson',$teacherId,$statementId));
+            if($found)return array('teacher_id'=>(int)$found->teacher_id,'lesson_id'=>(int)$found->lesson_id,'statement_id'=>$statementId);
+        }
+        $found=$wpdb->get_row($wpdb->prepare("SELECT teacher_id,lesson_id FROM {$p}finance_exceptions WHERE reason_code=%s AND teacher_id=%d AND lesson_id IS NOT NULL AND state='open' ORDER BY id DESC LIMIT 1",'snapshot_missing_for_lesson',$teacherId));
+        if($found){
+            $scope=array('teacher_id'=>(int)$found->teacher_id,'lesson_id'=>(int)$found->lesson_id);
+            if($operation==='issue'&&$statementId>0)$scope['statement_id']=$statementId;
+            return $scope;
+        }
+        throw new \RuntimeException('finance refusal replay scope unavailable');
+    }
+
+    /**
      * §15.3/§10.3: an identical statement replay converges on the recorded statement — and only after
      * that row has been re-loaded under the held root and re-proved.
      *
@@ -468,9 +559,9 @@ final class TeacherStatementService {
      * (`statement_derivation_mismatch`/`statement_totals_mismatch` for a corrupt recorded shape,
      * `command_replay_conflict` for a result that no longer matches the command).
      */
-    private function replay(object $row,string $payload,string $operation):array{
+    private function replay(object $row,string $payload,string $operation,array $context=array()):array{
         if(!hash_equals((string)$row->command_payload_digest,$payload)||(string)$row->operation!==$operation)throw new FinanceRefusalException('command_replay_conflict','A materially different replay is refused and the original record is preserved');
-        FinanceSupport::assertReplayState($row,$operation);
+        FinanceSupport::assertReplayState($row,$operation,fn(string $reason,object $existing):array=>$this->replayRefusalScope($row,$reason,$operation,$context));
         FinanceSupport::assertReplayResultShape($row,'finance_statement_commands',$operation);
         $statement=FinanceSupport::replayResultRow((int)$row->result_statement_id,fn(int $id)=>$this->statements->byId($id,true),array('teacher_id'=>(int)$row->teacher_id),'finance_statements');
         FinanceStatementIntegrity::assertTotals((int)$statement->id,$this->statements,$this->snapshots,$this->evaluations);

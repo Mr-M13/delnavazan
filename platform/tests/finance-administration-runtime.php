@@ -10,7 +10,12 @@ if (getenv('DZN_FINANCE_RUNTIME_TEST') !== 'authority' || !defined('WP_CLI') || 
 
 use Delnavazan\Platform\Core\Application\CommercialCatalogueService;
 use Delnavazan\Platform\Core\Application\Finance\FinanceIdempotency;
+use Delnavazan\Platform\Core\Application\Finance\FinanceRefusalException;
+use Delnavazan\Platform\Core\Application\Finance\FinanceRule;
 use Delnavazan\Platform\Core\Application\Finance\FinanceSettingsService;
+use Delnavazan\Platform\Core\Application\Finance\FinanceSupport;
+use Delnavazan\Platform\Core\Application\Finance\LessonFinanceCaptureRecoveryService;
+use Delnavazan\Platform\Core\Application\Finance\TeacherStatementService;
 use Delnavazan\Platform\Core\Application\Finance\LedgerCsvImportService;
 use Delnavazan\Platform\Core\Application\Finance\Read\FinanceAdminReadService;
 use Delnavazan\Platform\Core\Application\Finance\Intro\{IntroCheckoutInitiationService,IntroCheckoutReturnReadService,IntroPaymentService};
@@ -19,6 +24,7 @@ use Delnavazan\Platform\Core\Application\Finance\TeacherRateInheritanceService;
 use Delnavazan\Platform\Core\Application\Finance\TeacherRateService;
 use Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementBatchService;
 use Delnavazan\Platform\Admin\Controller\FinanceAdminController;
+use Delnavazan\Platform\Admin\Controller\FinanceReconciliationController;
 use Delnavazan\Platform\Core\Application\TeacherService;
 use Delnavazan\Platform\Core\Infrastructure\Migration\Migrator;
 use Delnavazan\Platform\Core\Support\Identifier;
@@ -652,6 +658,142 @@ $batchPreview = (new TeacherStatementBatchService())->preview($previousMonth);
 dzn_fin_runtime_assert(isset($batchPreview['month'], $batchPreview['period_start'], $batchPreview['period_end'], $batchPreview['teachers']), 'The monthly batch preview must return its period and candidate list');
 $batchResult = (new TeacherStatementBatchService())->run($previousMonth, array('issue' => '1', 'email' => ''), 'finance-runtime-batch-' . wp_generate_uuid4());
 dzn_fin_runtime_assert(isset($batchResult['summary']['teachers']) && is_array($batchResult['teachers']), 'The monthly batch must return an isolated per-Teacher result set');
+$_GET = array();
+
+/* ORP-FIN-008: a missing-snapshot row with a Lesson exposes Retry and context; a lesson-less row explains why Retry is unavailable. */
+$makeOrpFinLesson = static function (int $teacherId, string $tag) use ($wpdb, $p, $studentId, $courseA, $now, $suffix): int {
+    $referenceCode = 'DZN-L8-' . $tag . '-' . $suffix;
+    dzn_fin_runtime_assert(strlen($referenceCode) <= 32, 'ORP-FIN-008 lesson fixture reference_code must fit varchar(32)');
+    $inserted = $wpdb->insert($p . 'lessons', array(
+        'uid' => Identifier::uid(), 'reference_code' => $referenceCode,
+        'student_id' => $studentId, 'teacher_id' => $teacherId, 'course_id' => $courseA,
+        'enrolment_id' => null, 'term_id' => null, 'lesson_type' => 'standard', 'status' => 'authorised',
+        'sequence_number' => null, 'current_schedule_version_id' => null, 'replacement_for_lesson_id' => null,
+        'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+        'archived_at' => null, 'archived_by' => null,
+    ));
+    dzn_fin_runtime_assert($inserted === 1, 'ORP-FIN-008 lesson fixture insert required');
+    $lessonId = (int) $wpdb->insert_id;
+    dzn_fin_runtime_assert($lessonId > 0, 'ORP-FIN-008 lesson fixture must bind the inserted Lesson ID');
+    return $lessonId;
+};
+$orpFinTeacher = (new TeacherService())->create(array('display_name' => 'Finance ORP FIN008 Teacher ' . $suffix, 'email' => 'finance-orp-fin008-' . $suffix . '@example.com', 'country_code' => 'IR', 'timezone' => 'Asia/Tehran'));
+$orpFinLesson = $makeOrpFinLesson($orpFinTeacher, 'base');
+$orpFinScoped = FinanceSupport::exception('snapshot_missing_for_lesson', 'Synthetic ORP-FIN-008 pending snapshot', array('teacher_id' => $orpFinTeacher, 'lesson_id' => $orpFinLesson), 1, $now, 'ORP-FIN-008 synthetic retryable context');
+$orpFinMissing = FinanceSupport::exception('snapshot_missing_for_lesson', 'Synthetic ORP-FIN-008 teacher context', array('teacher_id' => $orpFinTeacher), 1, $now, 'ORP-FIN-008 synthetic missing lesson context');
+$orpFinScopedRow = $wpdb->get_row($wpdb->prepare("SELECT reference_code,lesson_id FROM {$p}finance_exceptions WHERE id=%d", $orpFinScoped));
+$orpFinMissingRow = $wpdb->get_row($wpdb->prepare("SELECT reference_code,lesson_id FROM {$p}finance_exceptions WHERE id=%d", $orpFinMissing));
+dzn_fin_runtime_assert($orpFinScopedRow !== null && (int) $orpFinScopedRow->lesson_id === $orpFinLesson && (string) $orpFinScopedRow->reference_code !== '', 'A lesson-scoped snapshot exception must retain its Lesson and public reference');
+dzn_fin_runtime_assert($orpFinMissingRow !== null && $orpFinMissingRow->lesson_id === null && (string) $orpFinMissingRow->reference_code !== '', 'A lesson-less snapshot exception must remain distinguishable');
+$_GET = array('page' => 'dzn-finance-reconciliation');
+ob_start();
+FinanceReconciliationController::render();
+$orpFinHtml = (string) ob_get_clean();
+dzn_fin_runtime_assert(str_contains($orpFinHtml, (string) $orpFinScopedRow->reference_code) && str_contains($orpFinHtml, 'ORP-FIN-008 synthetic retryable context'), 'The reconciliation screen must show the exception reference and safe detail');
+dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Retry snapshot capture') && str_contains($orpFinHtml, 'Creates the missing snapshot.'), 'A lesson-scoped pending-snapshot exception must expose Retry snapshot capture');
+dzn_fin_runtime_assert(str_contains($orpFinHtml, (string) $orpFinMissingRow->reference_code) && str_contains($orpFinHtml, 'ORP-FIN-008 synthetic missing lesson context'), 'The reconciliation screen must show context for a lesson-less exception');
+dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Retry is unavailable for') && str_contains($orpFinHtml, 'no Lesson ID is recorded') && str_contains($orpFinHtml, 'Retry needs a Lesson ID'), 'A lesson-less pending-snapshot exception must explain why Retry cannot target a Lesson');
+dzn_fin_runtime_assert(substr_count($orpFinHtml, '>Retry snapshot capture</button>') === 1, 'Only the lesson-scoped draft exception may offer a Retry action on this page');
+$recoveryKey = FinanceSupport::key('orp-fin-008-recovery-' . $suffix);
+$recoveredId = (new LessonFinanceCaptureRecoveryService())->recover($orpFinLesson, $orpFinTeacher, 'runtime_test', $recoveryKey, 1);
+dzn_fin_runtime_assert($recoveredId === $orpFinScoped, 'Canonical capture recovery must resolve the exact lesson-scoped statement-draft exception');
+$orpFinResolved = $wpdb->get_row($wpdb->prepare("SELECT state,resolution_note FROM {$p}finance_exceptions WHERE id=%d", $orpFinScoped));
+dzn_fin_runtime_assert($orpFinResolved !== null && (string) $orpFinResolved->state === 'resolved' && str_contains((string) $orpFinResolved->resolution_note, 'Snapshot captured'), 'The lesson-scoped exception must record its recovery resolution evidence');
+dzn_fin_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='capture_recovered'", $orpFinScoped)) === 1, 'Canonical capture recovery must audit the resolved exception once');
+$remainingMissing = $wpdb->get_row($wpdb->prepare("SELECT state FROM {$p}finance_exceptions WHERE id=%d", $orpFinMissing));
+dzn_fin_runtime_assert($remainingMissing !== null && (string) $remainingMissing->state === 'open', 'Capture recovery must not clear a lesson-less row that cannot match the exact Lesson fingerprint');
+
+/* Replaying a refused same-key draft/issue command must preserve Lesson scope and never create a teacher-only duplicate. */
+$replayTeacher = (new TeacherService())->create(array('display_name' => 'Finance Replay Teacher ' . $suffix, 'email' => 'finance-replay-' . $suffix . '@example.com', 'country_code' => 'IR', 'timezone' => 'Asia/Tehran'));
+$replayLesson = $makeOrpFinLesson($replayTeacher, 'draft-replay');
+$replayDraftException = FinanceSupport::exception('snapshot_missing_for_lesson', 'Synthetic refused draft replay', array('teacher_id' => $replayTeacher, 'lesson_id' => $replayLesson), 1, $now, 'draft replay target');
+$replayKey = 'orp-fin-008-draft-replay-' . $suffix;
+$replayDigest = FinanceSupport::key($replayKey);
+$replayPayload = FinanceSupport::payload(array('teacher_id' => $replayTeacher, 'start' => '2026-01-01 00:00:00', 'end' => '2026-02-01 00:00:00', 'operation' => 'draft'));
+$refusedDraftCommand = $wpdb->insert($p . 'finance_statement_commands', array(
+    'command_domain' => FinanceRule::DOMAIN, 'operation' => 'draft', 'command_key_digest' => $replayDigest,
+    'command_payload_digest' => $replayPayload, 'teacher_id' => $replayTeacher, 'statement_id' => null,
+    'result_state' => FinanceRule::COMMAND_REFUSAL_STATE, 'result_statement_id' => null,
+    'reason_code' => 'snapshot_missing_for_lesson', 'created_at' => $now, 'created_by' => 1,
+));
+dzn_fin_runtime_assert($refusedDraftCommand === 1, 'Refused draft replay command fixture required');
+$statements = new TeacherStatementService();
+$replayCaught = null;
+try {
+    $statements->draft($replayTeacher, '2026-01-01 00:00:00', '2026-02-01 00:00:00', $replayKey);
+} catch (FinanceRefusalException $error) {
+    $replayCaught = $error;
+}
+dzn_fin_runtime_assert($replayCaught !== null && $replayCaught->reasonCode() === 'snapshot_missing_for_lesson' && ($replayCaught->scope()['lesson_id'] ?? 0) === $replayLesson, 'A refused snapshot-missing draft replay must preserve the exact Lesson scope');
+dzn_fin_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE reason_code='snapshot_missing_for_lesson' AND teacher_id=%d AND lesson_id IS NULL", $replayTeacher)) === 0, 'A refused draft replay must never create a teacher-only lesson-less snapshot exception');
+$replayRow = $wpdb->get_row($wpdb->prepare("SELECT state,occurrence_count FROM {$p}finance_exceptions WHERE id=%d", $replayDraftException));
+dzn_fin_runtime_assert($replayRow !== null && (string) $replayRow->state === 'open' && (int) $replayRow->occurrence_count === 2, 'The refused draft replay must converge on the existing lesson-scoped exception row');
+$issueTeacher = (new TeacherService())->create(array('display_name' => 'Finance Issue Replay Teacher ' . $suffix, 'email' => 'finance-issue-replay-' . $suffix . '@example.com', 'country_code' => 'IR', 'timezone' => 'Asia/Tehran'));
+$issueLesson = $makeOrpFinLesson($issueTeacher, 'issue-replay');
+$issueStatementInserted = $wpdb->insert($p . 'finance_statements', array(
+    'uid' => Identifier::uid(), 'reference_code' => 'DZN-STM-RT-FIN008-' . $suffix, 'teacher_id' => $issueTeacher,
+    'period_start_utc' => '2026-01-01 00:00:00', 'period_end_utc' => '2026-02-01 00:00:00',
+    'period_timezone' => 'UTC', 'period_label' => 'January 2026', 'currency' => 'AUD', 'state' => 'draft', 'statement_version' => 1,
+    'rule_version' => FinanceRule::STATEMENT_RULE_VERSION, 'derivation_digest' => str_repeat('a', 64),
+    'total_line_count' => 0, 'payable_line_count' => 0, 'payable_amount_minor' => 0, 'non_payable_line_count' => 0,
+    'pending_line_count' => 0, 'excluded_archived_count' => 0, 'created_at' => $now, 'created_by' => 1,
+    'updated_at' => $now, 'updated_by' => 1,
+));
+dzn_fin_runtime_assert($issueStatementInserted === 1, 'Refused issue replay statement fixture insert required');
+$issueStatementId = (int) $wpdb->insert_id;
+dzn_fin_runtime_assert($issueStatementId > 0, 'Refused issue replay statement fixture must bind the inserted statement ID');
+$issueStatementBound = $wpdb->get_row($wpdb->prepare("SELECT id,teacher_id,period_start_utc FROM {$p}finance_statements WHERE id=%d", $issueStatementId));
+dzn_fin_runtime_assert($issueStatementBound !== null && (int) $issueStatementBound->teacher_id === $issueTeacher && (string) $issueStatementBound->period_start_utc === '2026-01-01 00:00:00', 'Refused issue replay statement fixture must match the bound inserted ID');
+$replayIssueException = FinanceSupport::exception('snapshot_missing_for_lesson', 'Synthetic refused issue replay', array('teacher_id' => $issueTeacher, 'lesson_id' => $issueLesson, 'statement_id' => $issueStatementId), 1, $now, 'issue replay target');
+$issueReplayKey = 'orp-fin-008-issue-replay-' . $suffix;
+$issueReplayDigest = FinanceSupport::key($issueReplayKey);
+$issueReplayPayload = FinanceSupport::payload(array('statement_id' => $issueStatementId, 'operation' => 'issue'));
+$refusedIssueCommand = $wpdb->insert($p . 'finance_statement_commands', array(
+    'command_domain' => FinanceRule::DOMAIN, 'operation' => 'issue', 'command_key_digest' => $issueReplayDigest,
+    'command_payload_digest' => $issueReplayPayload, 'teacher_id' => $issueTeacher, 'statement_id' => $issueStatementId,
+    'result_state' => FinanceRule::COMMAND_REFUSAL_STATE, 'result_statement_id' => null,
+    'reason_code' => 'snapshot_missing_for_lesson', 'created_at' => $now, 'created_by' => 1,
+));
+dzn_fin_runtime_assert($refusedIssueCommand === 1, 'Refused issue replay command fixture required');
+$issueReplayCaught = null;
+try {
+    $statements->issue($issueStatementId, $issueReplayKey);
+} catch (FinanceRefusalException $error) {
+    $issueReplayCaught = $error;
+}
+dzn_fin_runtime_assert($issueReplayCaught !== null && $issueReplayCaught->reasonCode() === 'snapshot_missing_for_lesson' && ($issueReplayCaught->scope()['lesson_id'] ?? 0) === $issueLesson && ($issueReplayCaught->scope()['statement_id'] ?? 0) === $issueStatementId, 'A refused statement-issue replay must preserve Teacher, Lesson and Statement scope');
+dzn_fin_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE reason_code='snapshot_missing_for_lesson' AND teacher_id=%d AND lesson_id IS NULL", $issueTeacher)) === 0, 'A refused issue replay must never create a teacher-only lesson-less snapshot exception');
+$issueReplayRow = $wpdb->get_row($wpdb->prepare("SELECT state,occurrence_count,statement_id FROM {$p}finance_exceptions WHERE id=%d", $replayIssueException));
+dzn_fin_runtime_assert($issueReplayRow !== null && (string) $issueReplayRow->state === 'open' && (int) $issueReplayRow->occurrence_count === 2 && (int) $issueReplayRow->statement_id === $issueStatementId, 'The refused issue replay must converge on the existing statement-scoped exception row');
+/* A stale replay after the only lesson-scoped debt was resolved must fail closed, not reopen a resolved debt or create a teacher-only row. */
+$staleTeacher = (new TeacherService())->create(array('display_name' => 'Finance Stale Replay Teacher ' . $suffix, 'email' => 'finance-stale-replay-' . $suffix . '@example.com', 'country_code' => 'IR', 'timezone' => 'Asia/Tehran'));
+$staleLesson = $makeOrpFinLesson($staleTeacher, 'stale-replay');
+$staleException = FinanceSupport::exception('snapshot_missing_for_lesson', 'Synthetic stale resolved replay', array('teacher_id' => $staleTeacher, 'lesson_id' => $staleLesson), 1, $now, 'stale replay target');
+$staleRecoveredId = (new LessonFinanceCaptureRecoveryService())->recover($staleLesson, $staleTeacher, 'runtime_test', FinanceSupport::key('orp-fin-008-stale-recovery-' . $suffix), 1);
+dzn_fin_runtime_assert($staleRecoveredId === $staleException, 'Stale replay setup must resolve its lesson-scoped exception through canonical recovery');
+$staleReplayKey = 'orp-fin-008-stale-replay-' . $suffix;
+$staleReplayDigest = FinanceSupport::key($staleReplayKey);
+$staleReplayPayload = FinanceSupport::payload(array('teacher_id' => $staleTeacher, 'start' => '2026-03-01 00:00:00', 'end' => '2026-04-01 00:00:00', 'operation' => 'draft'));
+$refusedStaleCommand = $wpdb->insert($p . 'finance_statement_commands', array(
+    'command_domain' => FinanceRule::DOMAIN, 'operation' => 'draft', 'command_key_digest' => $staleReplayDigest,
+    'command_payload_digest' => $staleReplayPayload, 'teacher_id' => $staleTeacher, 'statement_id' => null,
+    'result_state' => FinanceRule::COMMAND_REFUSAL_STATE, 'result_statement_id' => null,
+    'reason_code' => 'snapshot_missing_for_lesson', 'created_at' => $now, 'created_by' => 1,
+));
+dzn_fin_runtime_assert($refusedStaleCommand === 1, 'Refused stale replay command fixture required');
+$staleReplayCaught = null;
+try {
+    $statements->draft($staleTeacher, '2026-03-01 00:00:00', '2026-04-01 00:00:00', $staleReplayKey);
+} catch (RuntimeException $error) {
+    $staleReplayCaught = $error;
+}
+dzn_fin_runtime_assert($staleReplayCaught !== null && $staleReplayCaught->getMessage() === 'finance refusal replay scope unavailable', 'A stale refused replay with no open lesson-scoped debt or canonical missing Lesson must fail closed without recording new exception evidence');
+dzn_fin_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE reason_code='snapshot_missing_for_lesson' AND teacher_id=%d AND state='open'", $staleTeacher)) === 0, 'A stale refused replay must not reopen a resolved debt or create a teacher-only row');
+$_GET = array('page' => 'dzn-finance-reconciliation');
+ob_start();
+FinanceReconciliationController::render();
+$orpFinHtml = (string) ob_get_clean();
+dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Statement-scoped exception; Retry cannot clear it'), 'A statement-scoped snapshot exception must not promise that Retry clears it');
 $_GET = array();
 
 echo 'Finance administration runtime: PASS' . PHP_EOL;

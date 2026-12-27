@@ -72,14 +72,17 @@ final class FinanceReconciliationController {
         try{
             if($exceptionId<1)throw new \InvalidArgumentException('finance_exception_required');
             global $wpdb;$p=$wpdb->prefix.'dzn_';
-            $row=$wpdb->get_row($wpdb->prepare("SELECT reason_code,state,lesson_id FROM {$p}finance_exceptions WHERE id=%d",$exceptionId));
+            $row=$wpdb->get_row($wpdb->prepare("SELECT reason_code,state,lesson_id,statement_id FROM {$p}finance_exceptions WHERE id=%d",$exceptionId));
             if(!$row||(string)$row->state!=='open'||(string)$row->reason_code!=='snapshot_missing_for_lesson'||(int)$row->lesson_id<1)throw new \InvalidArgumentException('finance_snapshot_retry_not_applicable');
+            if((int)($row->statement_id??0)>0)throw new \InvalidArgumentException('finance_snapshot_retry_statement_scoped');
             $result=(new LessonFinanceOrchestrationService())->retryCapture((int)$row->lesson_id);
             if((string)($result['state']??'')!=='captured'){
                 $blocker=preg_replace('/[^a-z0-9_]/','',(string)($result['reason']??'finance_pending'))?:'finance_pending';
                 error_log('[Delnavazan finance] snapshot retry still pending for lesson '.(int)$row->lesson_id.': '.$blocker);
                 throw new \RuntimeException('finance_snapshot_retry_still_pending:'.$blocker);
             }
+            $stillOpen=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE id=%d AND state='open'",$exceptionId));
+            if($stillOpen>0)throw new \RuntimeException('finance_snapshot_retry_still_pending:exception_not_cleared');
             $notice=array('ok'=>true,'message'=>'Snapshot captured and the pending evidence cleared. The retry is idempotent and never double-counts a Lesson.');
         }catch(\Throwable $error){
             error_log('[Delnavazan finance] snapshot retry refused: '.get_class($error).' '.$error->getMessage());
@@ -209,6 +212,7 @@ final class FinanceReconciliationController {
             'finance_vocabulary_member_not_allowed'=>'Record a short note that explains the resolution.',
             'snapshot_lesson_not_finalised'=>'Only a completed, finalised Lesson can have its snapshot captured. Complete or finalise the Lesson first, then retry.',
             'finance_snapshot_retry_not_applicable'=>'Only an open pending-snapshot exception that names a Lesson can be retried.',
+            'finance_snapshot_retry_statement_scoped'=>'This snapshot exception is attached to a Statement; Retry capture cannot clear it. Review or withdraw/re-draft the Statement, or resolve it through Finance reconciliation.',
             'finance_snapshot_retry_still_pending'=>'The snapshot is still pending; the underlying Finance blocker is unchanged.',
             'Unauthorized'=>'You do not have the statement-management authority.',
             default=>'The exception could not be resolved; nothing was changed.',
@@ -229,7 +233,7 @@ final class FinanceReconciliationController {
         echo '<div class="wrap"><h1>Finance reconciliation</h1>';
         $notice=self::notice();
         if(is_array($notice))echo '<div class="notice '.($notice['ok']?'notice-success':'notice-error').' inline is-dismissible"><p>'.esc_html((string)$notice['message']).'</p></div>';
-        echo '<div class="notice notice-info"><p><strong>Pending Lesson snapshots:</strong> use <em>Retry snapshot capture</em>. The retry creates the missing snapshot and clears the exception when it succeeds; it is safe to repeat and never double-counts. <strong>Resolve without repair</strong> is not a retry: it closes the exception with a note and does not create a snapshot or change an amount. If the retry says the Lesson is not finalised, complete or finalise the Lesson first.</p>'
+        echo '<div class="notice notice-info"><p><strong>Pending Lesson snapshots:</strong> where an exception names a Lesson and is not attached to a Statement, use <em>Retry snapshot capture</em>. The retry creates the missing snapshot and clears the exception when it succeeds; it is safe to repeat and never double-counts. Rows without a Lesson ID cannot be retried because no exact Lesson can be targeted. Statement-scoped exceptions cannot be cleared by Retry capture alone; review or withdraw/re-draft the Statement. <strong>Resolve without repair</strong> is not a retry: it closes the exception with a note and does not create a snapshot or change an amount. If the retry says the Lesson is not finalised, complete or finalise the Lesson first.</p>'
             .'<p>Runs and findings are read-only and repair nothing. A blocking finding keeps the Teacher\'s statement refused for the period it covers until that exception is resolved.</p></div>';
         $exceptions=(array)$wpdb->get_results("SELECT reason_code,severity,state,COUNT(*) AS total FROM {$p}finance_exceptions GROUP BY reason_code,severity,state ORDER BY reason_code");
         echo '<h2>Exceptions by reason</h2><table class="widefat"><thead><tr><th>Reason</th><th>Severity</th><th>State</th><th>Count</th></tr></thead><tbody>';
@@ -237,16 +241,26 @@ final class FinanceReconciliationController {
         echo '</tbody></table>';
 
         $canResolve=current_user_can('dzn_manage_finance_statements');
-        $open=(array)$wpdb->get_results("SELECT id,reason_code,severity,summary,teacher_id,lesson_id,statement_id,created_at FROM {$p}finance_exceptions WHERE state='open' ORDER BY id DESC LIMIT 50");
+        $open=(array)$wpdb->get_results("SELECT id,reference_code,reason_code,severity,summary,safe_detail,teacher_id,lesson_id,statement_id,last_seen_at,occurrence_count,created_at FROM {$p}finance_exceptions WHERE state='open' ORDER BY id DESC LIMIT 50");
+        $missingSnapshotWithoutLesson=0;
         echo '<h2>Open exceptions</h2>';
         if($open===array()){echo '<p>No open Finance exception.</p>';}
         else{
             echo '<table class="widefat"><thead><tr><th>#</th><th>Reason</th><th>Severity</th><th>Detail</th><th>Teacher</th><th>Lesson</th><th>Statement</th><th>Recorded</th>'.($canResolve?'<th>Resolve</th>':'').'</tr></thead><tbody>';
             foreach($open as $row){
-                echo '<tr><td>'.esc_html((string)$row->id).'</td><td>'.esc_html((string)$row->reason_code).'</td><td>'.esc_html((string)$row->severity).'</td>'
-                    .'<td>'.esc_html((string)$row->summary).'</td>'
-                    .'<td>'.esc_html((string)($row->teacher_id??'—')).'</td><td>'.esc_html((string)($row->lesson_id??'—')).'</td><td>'.esc_html((string)($row->statement_id??'—')).'</td><td>'.esc_html((string)$row->created_at).'</td>';
+                $reference=trim((string)($row->reference_code??''));
+                $safeDetail=trim((string)($row->safe_detail??''));
+                $occurrences=max(1,(int)($row->occurrence_count??1));
+                $lastSeen=trim((string)($row->last_seen_at??''));
+                echo '<tr><td>#'.esc_html((string)$row->id).($reference!==''?'<br><small>'.esc_html($reference).'</small>':'').'</td><td>'.esc_html((string)$row->reason_code).'</td><td>'.esc_html((string)$row->severity).'</td>'
+                    .'<td>'.esc_html((string)$row->summary).($safeDetail!==''?'<br><small>'.esc_html($safeDetail).'</small>':'').'</td>'
+                    .'<td>'.esc_html((string)($row->teacher_id??'—')).'</td><td>'.esc_html((string)($row->lesson_id??'—')).'</td><td>'.esc_html((string)($row->statement_id??'—')).'</td>'
+                    .'<td>'.esc_html((string)$row->created_at).'<br><small>Last seen '.esc_html($lastSeen!==''?$lastSeen:(string)$row->created_at).' · seen '.esc_html((string)$occurrences).'×</small></td>';
                 if($canResolve){
+                    $isSnapshot=(string)$row->reason_code==='snapshot_missing_for_lesson';
+                    $hasLesson=(int)($row->lesson_id??0)>0;
+                    $hasStatement=(int)($row->statement_id??0)>0;
+                    if($isSnapshot&&!$hasLesson)$missingSnapshotWithoutLesson++;
                     echo '<td><form method="post" action="'.esc_url(admin_url('admin-post.php')).'">'
                         .'<input type="hidden" name="action" value="'.esc_attr(self::RESOLVE_ACTION).'">'
                         .'<input type="hidden" name="exception_id" value="'.esc_attr((string)$row->id).'">'
@@ -254,18 +268,23 @@ final class FinanceReconciliationController {
                         .wp_nonce_field(self::RESOLVE_ACTION,'_wpnonce',true,false)
                         .'<label>Resolution note<input type="text" name="resolution_note" maxlength="190" required></label> '
                         .'<button class="button button-small">Resolve without repair</button></form>';
-                    if((string)$row->reason_code==='snapshot_missing_for_lesson'&&(int)($row->lesson_id??0)>0){
+                    if($isSnapshot&&$hasLesson&&!$hasStatement){
                         echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'" style="margin-top:6px">'
                             .'<input type="hidden" name="action" value="'.esc_attr(self::RETRY_ACTION).'">'
                             .'<input type="hidden" name="exception_id" value="'.esc_attr((string)$row->id).'">'
                             .wp_nonce_field(self::RETRY_ACTION,'_wpnonce',true,false)
                             .'<button class="button button-small">Retry snapshot capture</button><br><small>Creates the missing snapshot.</small></form>';
+                    }elseif($isSnapshot&&$hasStatement){
+                        echo '<br><small>Statement-scoped exception; Retry cannot clear it. Review or withdraw/re-draft the Statement.</small>';
+                    }elseif($isSnapshot){
+                        echo '<br><small>Retry needs a Lesson ID; this row cannot target a Lesson.</small>';
                     }
                     echo '</td>';
                 }
                 echo '</tr>';
             }
             echo '</tbody></table>';
+            if($missingSnapshotWithoutLesson>0)echo '<div class="notice notice-warning inline"><p><strong>Retry is unavailable for '.esc_html((string)$missingSnapshotWithoutLesson).' pending-snapshot exception(s) shown here:</strong> no Lesson ID is recorded, so Retry cannot target an exact Lesson. Do not use Resolve without repair unless the missing snapshot is otherwise resolved through an authoritative path; use the exception reference, detail and read-only reconciliation evidence to identify the affected Lesson first.</p></div>';
             if(!$canResolve)echo '<p class="description">Resolving an exception needs the statement-management authority.</p>';
         }
 

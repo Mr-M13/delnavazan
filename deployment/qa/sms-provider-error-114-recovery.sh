@@ -30,7 +30,7 @@ payload_b64="$(base64 < "$payload" | tr -d '\n')"
 guard_b64="$(base64 < "$guard" | tr -d '\n')"
 ssh_opts=(-F /dev/null -i "$PRODUCTION_SSH_PRIVATE_KEY_FILE" -o UserKnownHostsFile="$PRODUCTION_KNOWN_HOSTS_FILE" -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o IdentitiesOnly=yes)
 encode_arg() { printf 'Q%s' "$(printf '%s' "$1" | base64 | tr -d '\n')"; }
-ssh "${ssh_opts[@]}" "$PRODUCTION_SSH_USER@$host" bash -s -- "dzn-sms114" "$(encode_arg "$root_rel")" "$(encode_arg "$mode")" "$(encode_arg "$commit_sha")" "$(encode_arg "$confirm")" "$(encode_arg "$fingerprint")" "$(encode_arg "$attestation")" "$(encode_arg "$payload_b64")" "$(encode_arg "$guard_b64")" <<'REMOTE'
+ssh "${ssh_opts[@]}" "$PRODUCTION_SSH_USER@$host" bash -s -- "$(encode_arg "$root_rel")" "$(encode_arg "$mode")" "$(encode_arg "$commit_sha")" "$(encode_arg "$confirm")" "$(encode_arg "$fingerprint")" "$(encode_arg "$attestation")" "$(encode_arg "$payload_b64")" "$(encode_arg "$guard_b64")" <<'REMOTE'
 set -Eeuo pipefail
 decode_arg() { printf '%s' "${1#Q}" | base64 -d; }
 root_rel="$(decode_arg "$1")"; mode="$(decode_arg "$2")"; sha="$(decode_arg "$3")"; confirm="$(decode_arg "$4")"; fingerprint="$(decode_arg "$5")"; attestation="$(decode_arg "$6")"; payload_b64="$(decode_arg "$7")"; guard_b64="$(decode_arg "$8")"

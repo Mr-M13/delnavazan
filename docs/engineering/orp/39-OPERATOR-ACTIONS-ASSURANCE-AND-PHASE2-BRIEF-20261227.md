@@ -103,10 +103,10 @@ All actions below are ordered by operational value. **Distinguish who executes:*
 | **O-2** | Review/recover 7 open `snapshot_missing_for_lesson` Finance exceptions | Administrator/operator (Finance workspace) | Production diagnostic run `52030146768` (7 open; same count as `51970710420`); Finance capability | Open **Finance → Finance reconciliation** (`dzn-finance-reconciliation`); review the 7 open exceptions and each named Lesson; use **Retry snapshot capture** (existing idempotent canonical retry; never fabricates snapshot/current pricing); for any still blocked record controlled blocker sentence; do not use "Resolve without repair" unless explicitly authorised with reason/audit and Q-8 triage SLA | Recovered captures succeed without fabricating snapshots; remaining items documented with reason and Finance escalation within Q-8 triage SLA (initial 1 business day / escalate 3 business days / conflict 1 business day) | Sanitized report: original 7, recovered count, still pending count and reason codes; Finance workspace shows no unresolved silent debt; no direct SQL | Idempotent retry/audit preserves snapshot authority; no destructive rollback required; stop and escalate if retry would substitute current pricing or mutate immutable snapshots |
 | **O-3** | Confirm/dispose historical vs active operational exceptions | Administrator/operator (read-only diagnostic + Finance/Enrolment/Attendance workspaces) | Current diagnostic `52030146768`; existing workspaces | Using only read-only diagnostic/workspaces: (a) 3 failed post-intro activation jobs `meet_calendar_conference_mismatch` — historical reconciliation accepted in record `24`; confirm no new failures (newest 2026-12-11) and do not retry blindly; (b) 1 failed reschedule calendar job id 28 / proposal 32 / lesson 114 — diagnostic shows `recoverable=true`, `to_applicable=true`; use existing controlled reschedule reprojection/retry only if still active/eligible after fresh read, preserve audit; (c) 13 failed reschedule notifications — inspect notification/delivery evidence; distinguish historical terminal failures from retryable/pending; do not mass-resend without recipient/consent/eligibility; (d) 1 `ready_for_review` attendance case — review in Attendance workspace for eligibility/outcome; do not auto-settle; preserve provider/pending evidence; (e) 1 pending reschedule proposal — leave under normal workflow unless expired/cancelled. | Historical items confirmed as history with no new failures; only genuinely eligible active item retried through existing authority; no blind retries/mass resends/auto-settlement | Sanitized counts/IDs in approved operator channel; fresh read-only diagnostic shows no new failures and pending proposal/attendance states unchanged or legitimately resolved; audit rows exist for any retry | All actions are existing canonical idempotent/audited operations; no DB edits; if a retry fails, stop and report; reverting a legitimate retry follows normal cancellation/proposal workflow, never direct SQL |
 | **O-4** | Terminate/restart any active Support View session | Administrator/operator (browser; owns admin account) | PR #1378 durable Support View binding is deployed in current production; before any future production deploy close active views | If an administrator has Support View open: use the **Exit** action in the Support View banner on the same browser/account (owner must be the claiming administrator). The fixed `end()` path clears the switch cookie, target transient/marker and durable target binding, destroys the switched target session and restores the operator session (or clears authentication if restoration cannot be verified). If the banner/context is gone or expired: sign out of WordPress and sign in again as the administrator; confirm the `dzn_support_view_session` browser cookie is absent. Do not forge cookies, edit options/DB or reuse a target session as a normal login. Keep Support View closed during deployments and incident review unless specifically required and owner-controlled. | No lingering switched target session or switch cookie; operator session restored or explicit re-login; support view audit trail records `support_view.ended`/`support_view.expired` | Owner can access wp-admin normally; no `dzn_support_view_session` cookie; no target session active; optionally verify sanitized audit event presence via existing audit/diagnostic surface (no DB edits) | Exit is the intended rollback/termination path and already destroys target auth; clearing cookies/re-login is standard fallback; no data or role change involved |
-| **O-5** | Single sanitized host/Pi/service/web PHP/MariaDB/backup inventory | Administrator/operator (read-only host/Pi access) | Operator access; no production shell opened by session; never dump secrets/database exports | Collect **one sanitized report** with only status/count fields below (no values/config/keys): **5a Services/Pi:** `systemctl show -p LoadState,UnitFileState,ActiveState,SubState,Restart delnavazan-playback-gateway delnavazan-recorder-router delnavazan-recorder delnavazan-playback` (or actual unit names); confirm loopback bind `127.0.0.1:8091` boolean; read-only loopback `/health` and `/status` key presence; Pi archive forced-command/helper path/owner/mode, managed `authorized_keys` option shape/root/marker presence (never key material), mount presence/identity, log mode/rotation, disk free. **5b Web/PHP/MariaDB/cron:** web PHP/FPM version + execution path/name, PHP extensions/limits key booleans, `proc_open` available boolean (`wp --path=... --skip-plugins --skip-themes eval 'echo function_exists("proc_open") ? "proc_open=enabled" : "proc_open=disabled";'`) to confirm WP-CLI `db export` fallback cause hypothesis, MariaDB version/health/engine, active plugin/mu-plugin names-only list count/source, disk/log retention, DNS/SSL renewal automation booleans, worker launch/cron source summary counts (`crontab -l` count only; no raw secret lines). **5c Backup:** newest rollback point name/age, manifest build/schema pairing, checksum/sidecar presence booleans, local point retention count, offsite `DZN_BACKUP_REMOTE` configured/verified boolean, last restore rehearsal date (currently none). | One sanitized report proving host/Pi/service/PHP/MariaDB/cron/backup current state; resolves evidence gaps for ORP-INFRA-002/003, ORP-INFRA-001, ORP-INFRA-005, WP-M1 and `proc_open` diagnosis | Report contains only allowlisted counts/booleans/versions, no PII/secrets/raw config/dumps; operators record report date and exact host/service names; session stores summary in ORP register only | Read-only inventory: no host mutation, no rollback needed; never copy database exports/secrets/keys into report/tickets/chat |
-| **O-6** | Isolated production-representative restore rehearsal | Administrator authorisation then operator | Approval of provider/budget/access in §3.3; verified encrypted backup point transfer; isolated target only | Follow §3.3: provision isolated stack (no production credentials/provider secrets/outbound provider calls), transfer/verify one point, run `restore-point.sh --dry-run --allow-alt-root --confirm RESTORE` then restore inside isolated target only, verify DB/app/schema/migrations/config/representative synthetic workflows/RTO/RPO, record sanitized evidence, destroy target/credentials/data. Never run against production. | Actual isolated restoration proves recovery readiness; RTO/RPO measured; no production impact; sanitized report recorded | Restore output `VERIFY=ok`/`RESTORE=ok`, schema/build match, table/CREATE TABLE checks, synthetic workflow and provider-isolation checks, timings, teardown confirmation | Isolated target is disposable; destruction is cleanup, not rollback of production. **No recovery-readiness claim until this succeeds.** |
+| **O-5** | Single sanitized host/Pi/service/web PHP/MariaDB/backup inventory | Administrator/operator (read-only host/Pi access) | Operator access; no production shell opened by session; never dump secrets/database exports | Collect **one sanitized report** with only status/count fields below (no values/config/keys): **5a Services/Pi:** `systemctl show -p LoadState,UnitFileState,ActiveState,SubState,Restart delnavazan-playback-gateway delnavazan-recorder-router delnavazan-recorder delnavazan-playback` (or actual unit names); confirm loopback bind `127.0.0.1:8091` boolean; read-only loopback `/health` and `/status` key presence; Pi archive forced-command/helper path/owner/mode, managed `authorized_keys` option shape/root/marker presence (never key material), mount presence/identity, log mode/rotation, disk free. **5b Web/PHP/MariaDB/cron:** web PHP/FPM version + execution path/name, PHP extensions/limits key booleans, `proc_open` available boolean (`wp --path=... --skip-plugins --skip-themes eval 'echo function_exists("proc_open") ? "proc_open=enabled" : "proc_open=disabled";'`) to confirm WP-CLI `db export` fallback cause hypothesis, DB client binary availability booleans (`command -v mariadb-dump mysqldump mysql mariadb`, names/paths only, no credentials) because `restore-point.sh` currently relies on WP-CLI `db export`/`wp db import -` with no direct fallback, MariaDB version/health/engine, active plugin/mu-plugin names-only list count/source, disk/log retention, DNS/SSL renewal automation booleans, worker launch/cron source summary counts (`crontab -l` count only; no raw secret lines). **5c Backup:** newest rollback point name/age, manifest build/schema pairing, checksum/sidecar presence booleans, local point retention count, offsite `DZN_BACKUP_REMOTE` configured/verified boolean, last restore rehearsal date (currently none). | One sanitized report proving host/Pi/service/PHP/MariaDB/cron/backup current state; resolves evidence gaps for ORP-INFRA-002/003, ORP-INFRA-001, ORP-INFRA-005, WP-M1 and `proc_open` diagnosis | Report contains only allowlisted counts/booleans/versions, no PII/secrets/raw config/dumps; operators record report date and exact host/service names; session stores summary in ORP register only | Read-only inventory: no host mutation, no rollback needed; never copy database exports/secrets/keys into report/tickets/chat |
+| **O-6** | Isolated production-representative restore rehearsal | Administrator authorisation then operator | Approval of provider/budget/access in §3.3; verified encrypted backup point transfer; isolated target only; **open restore-point blocker:** `restore-point.sh` still requires WP-CLI `db export` for its pre-restore safety copy and `wp db import -` for restore (no direct fallback); either deploy a separately reviewed restore-point fallback/override capability or prove production-parity WP-CLI path in a safe isolated target where restored production `wp-config.php`/DB/provider settings cannot reach production DB or provider endpoints. The backup contains production `wp-config.php`/salts and possibly encrypted provider settings; treat isolated target as live-secret material, restrict access, block egress to production DB/provider IPs, neutralise test settings where supported, destroy after. | Follow §3.3: provision isolated stack with the credential/network isolation controls, transfer/verify one point, run `restore-point.sh --dry-run --allow-alt-root --confirm RESTORE` then restore inside isolated target only, verify DB/app/schema/migrations/config/representative synthetic workflows/RTO/RPO, record sanitized evidence, destroy target/credentials/data. Never run against production. | Actual isolated restoration proves recovery readiness only if production-parity restore path and isolation are proven; RTO/RPO measured; no production impact; sanitized report recorded | Restore output `VERIFY=ok`/`RESTORE=ok`, schema/build match, table/CREATE TABLE checks, synthetic workflow and provider-isolation checks, timings, teardown confirmation; verify client binaries/`proc_open` parity first | Isolated target is disposable; destruction is cleanup, not rollback of production. **No recovery-readiness claim until this succeeds; restore-point WP-CLI export dependency is an open blocker (§3.1/§3.3).** |
 | **O-7** | ORP-DATA-001 formal verification evidence | OpenCode workflow + Administrator/operator read-only diagnostic | Code PRs merged/deployed; fresh read-only diagnostic; independent verification | Session dispatches only authorised read-only diagnostic after deploy and records migration/lock/marker/cron counts; run existing disposable runtime suites in CI; complete independent verification of exact deployed revision (temporary review until GPT-6.2 access returns); do not run migrations or direct queries/options edits in production | Formal verification evidence for migration readiness/lock/fencing; finding remains OPEN until verified | Diagnostic JSON, CI runtime jobs, independent verdict exact SHA; no raw cron option text | No mutation; rollback none; stop if malformed cron or lock drift appears (report, do not edit production cron/options) |
-| **O-8** | Controlled provider verification for notifications/classroom recording | Administrator authorisation then operator | Rule-engine cutover remains off; recording containment active; explicit allowlist of academy-owned test recipients only (never students/teachers); no live learner recording until legal/Q-3 (see §8) | **Notifications (after authorisation):** open **Notifications → test delivery** (Notifications workspace, `dzn_notification_test_save`/`dzn_notification_test`/`dzn_notification_test_retry`); save only approved academy-owned test email/phone destinations; send one test per channel (Email, SMS, WhatsApp) through the production notification pipeline; confirm resolver selected the intended test destination only, record provider hand-off state, and reconcile provider webhook/delivery states (delivered/failed/unknown) in the delivery evidence list; trigger/retry one controllable failure path (e.g., temporarily invalid test destination or provider-double/unavailable route for the test only, then restore) to prove failure recording + bounded retry/recovery without duplicate sends; do not enable rule-engine cutover, do not use student/teacher recipients, do not copy message bodies/contact values into reports. **Classroom capture:** after Q-3/legal approval and with a synthetic/approved test lesson or workspace (no real learner recording), verify current provider read-back/OFF convergence and post-PATCH read-back via existing controlled surfaces, keeping containment active until evidence passes. | Evidence for recipient resolution, provider hand-off/delivery reconciliation and failure/retry recovery (not merely worker heartbeat/empty queue); classroom provider-control verification evidence; cutover/containment policy updates only if acceptance criteria met | Sanitized notification test history + provider message states, retry outcome, no unintended recipients, exact build SHA; classroom read-back booleans; audit event evidence | Cutover remains off/recording stays disabled as rollback containment; any provider-side test setting reverted through existing admin settings, never direct DB; if failure recovery cannot be demonstrated, stop and retain containment |
+| **O-8** | Controlled provider verification for notifications/classroom recording | Administrator authorisation then operator | Rule-engine cutover remains off; recording containment active; explicit allowlist of academy-owned test recipients only (never students/teachers); no live learner recording until legal/Q-3 (see §8) | **Notifications test panel (after authorisation):** open **Notifications → test delivery** (`dzn_notification_test_save`/`dzn_notification_test`/`dzn_notification_test_retry`); save only approved academy-owned test email/phone destinations (validation rejects invalid values before any attempt/history row); send one test per channel (Email, SMS, WhatsApp) to the saved destination directly via channel adapters; confirm only the intended test destination received hand-off; record provider hand-off state/reason and `provider_reference_present` from test history; provider delivery-state confirmation must be obtained separately from provider dashboard/webhooks (test panel bypasses canonical queue/outbox/retry and creates no canonical outbox/delivery rows). **Do not** use test-panel retry as bounded canonical retry: it uses a fresh idempotency key and warns an uncertain attempt may create a second message; use only with explicit approval. **Controlled failure/retry proof** requires a separately approved canonical-pipeline/provider-double test path or approved provider sandbox rejection for an academy-owned test destination — never temporarily disable a production provider channel or use an invalid destination.  **Classroom capture:** after Q-3/legal approval and with a synthetic/approved test lesson or workspace (no real learner recording), verify current provider read-back/OFF convergence and post-PATCH read-back via existing controlled surfaces, keeping containment active until evidence passes. | Test-panel hand-off evidence for approved test destinations; separate provider delivery-state evidence; separately approved controlled failure/retry recovery evidence; classroom provider-control verification evidence; cutover/containment policy updates only if acceptance criteria met | Sanitized notification test history (`state`/`outcome_code`/reason/`provider_reference_present`), provider receipt/status evidence, controlled failure/retry outcome, no unintended recipients, exact build SHA; classroom read-back booleans; audit event evidence | Cutover remains off/recording stays disabled as rollback containment; any provider-side test setting reverted through existing admin settings, never direct DB; if failure recovery cannot be demonstrated through an approved path, stop and retain containment |
 | **O-9** | Teacher role incident audit evidence (Masoud Fatolahi) | Administrator/operator (read-only) | Post-deploy read-only diagnostic with PR #1392 `teacher_role_integrity`; access to platform audit/onboarding/link history and sanitized host/WP audit logs | 1) After canonical deploy, dispatch authorised read-only release diagnostic and record aggregate `teacher_role_integrity` counts (active principals, role present/missing, buckets, 30-day role lifecycle audit event counts). 2) Inspect platform audit/onboarding/link history for the affected Teacher reference/time window (sanitized): `teacher_principal.claim_finalized/admin_linked/offboarded`, `teacher_onboarding.reset/access_unlinked`, `teacher.archived/restored`; check whether any occurred around password recovery. 3) Where available, provide sanitized host/PHP/WordPress audit-log evidence of role/user-meta changes in the window (never passwords/keys/contact values). 4) Confirm restored role and account access; do not assume password reset caused the downgrade without evidence. | Evidence shows whether a platform lifecycle action explains role removal or whether native/external role change occurred; incident cause documented without speculation; role-drift diagnostics operational | Diagnostic aggregate counts + sanitized audit timeline/outcome; no names/emails in report; finding/advisory updated honestly | Read-only investigation; no DB/role change needed beyond already verified manual restore; if audit logs absent, record as unproven rather than infer cause |
 | **O-10** | Policy/legal/owner decisions | Administrator | Brief §8 and existing `28`/`30`/`35` | Decide Q-3, Q-4, Q-5, Q-6 (plain-language options in §8); confirm owner/legal review/publication for privacy/cookie drafts (`ORP-GOV-006`) and Meta CAPI/Events Manager provenance evidence (`ORP-DATA-002`) | Decisions recorded; catalogues/policies/gates updated; remaining policy-decision count reduced | Decision record/record `39`/`PROGRAMME-STATUS`; legal copy only published after approval | Policy decisions are not destructive; recording/notification containment stays active until approved/enabled through normal audited workflows |
 
@@ -118,8 +118,8 @@ with a read-only operator diagnostic re-check.
 
 ### 3.1 WP-CLI `db export` failure and direct-dump fallback investigation
 
-- Production deploy run `51969220424` logged **`WP-CLI db export was unavailable; the preflight
-  backup used the direct dump fallback.`** The deploy script suppresses `wp db export` stderr, so
+- Production deploy runs `51969220424` and `52029809986` logged **`WP-CLI db export was
+  unavailable; the preflight backup used the direct dump fallback.`** The deploy script suppresses `wp db export` stderr, so
   the exact production host error was not captured; source/host runtime evidence points to
   WP-CLI's `db export` invoking `mysqldump` through Symfony Process, which requires `proc_open()`
   and can fail on hardened PHP CLI builds where `proc_open` is disabled. The host `proc_open`
@@ -132,6 +132,7 @@ with a read-only operator diagnostic re-check.
   host/port/socket when present, then `--user=<user> <database>`. The backup pipeline enforces
   non-empty output, gzip integrity, SHA-256 sidecar + manifest binding, compressed size floor
   (`>=1024` bytes), and at least one `CREATE TABLE` statement.
+- **Restore-point dependency gap (open blocker):** `deployment/qa/restore-point.sh` still performs its pre-restore safety export with `wp --skip-plugins --skip-themes db export "$raw" --add-drop-table` and fails closed if that command fails (`take_pre_restore_export()`), and restores via `wp --skip-plugins --skip-themes db import -`. It has **no direct-dump/import fallback**, and production deploy runs `51969220424` and `52029809986` already logged WP-CLI `db export` unavailable on the host, so `restore-point.sh` can refuse before restoring (or fail at import if `wp db import` shares the client limitation). `mariadb-dump`/`mysqldump`/`mysql`/`mariadb` client availability and `proc_open` status are requested in O-5; a separately reviewed production-parity restore-point fallback/fix (with `backup-rollback-contract.sh` tests and host tooling install) is required before claiming recovery readiness. A PHP 8.3 CI-image rehearsal alone cannot prove the production PHP 8.1 WP-CLI path works.
 - **Executable verification added (PR #1395):** `deployment/qa/backup-rollback-contract.sh` now
   simulates WP-CLI `db export` failure and a deterministic `mariadb-dump` double that rejects a
   wrong `MYSQL_PWD` or password in argv. It proves for both `backup-point.sh` and extracted
@@ -160,8 +161,7 @@ with a read-only operator diagnostic re-check.
   `'intro_obligation'`, the scripts query `COUNT(*)` in `dzn_payment_provider_objects WHERE
   canonical_kind='intro_obligation'` via `wp --skip-plugins --skip-themes eval` and refuse rollback
   with `forward-fix required` when any rows exist **or when the count cannot be read** (invalid
-  output/failed query fails closed). Refusal leaves maintenance mode active, does not swap files,
-  does not append rollback history and releases the lock.
+  output/failed query fails closed). Auto-rollback refusal leaves maintenance mode active, does not swap files, does not append rollback history and releases the lock. The deploy `on_exit` refusal never restores previous-release files; on a partial swap it completes staged new-release files into missing live paths for forward-fix (or preserves staged/upload recovery sources with an explicit failure message when completion cannot finish), keeps maintenance active, appends no rollback history and releases the lock.
 - The read-only production diagnostic adds `rollback_compatibility`
   (`intro_obligation_mapping_count`, `pre_1390_code_compatible`, guard description, fail-closed
   `read_status`) so an operator/session can inspect compatibility before choosing a rollback path.
@@ -187,16 +187,28 @@ with a read-only operator diagnostic re-check.
 committed.** Administrator approval of scope, provider, budget and access is required first. Never
 restore over production; restore stays operator-only.
 
-**Resource requirements (all options):** Linux host/container with PHP 8.3 CLI (extensions
-`mysqli`/`pdo_sqlite`/`sqlite3`/`curl`/`mbstring` as available in repo images), MariaDB 11.4,
-WordPress PHP 8.3 Apache/CLI images already referenced by repo runtime scripts, `wp`, `gzip`, `tar`,
-`curl`, PHP CLI, SHA-256 utility, ~2 vCPU / 4 GB RAM / 40 GB free disk (2× site tree + DB
-pre-restore export headroom), loopback HTTP port for smoke; optional temporary HTTPS domain only if
-browser TLS verification is needed. Isolated target must have no shared production DB user,
-production provider secrets (Stripe/Google/Meta/SMS.ir/LiveKit/Pi), or production outbound side
-effects; outbound network should be disabled except operator administration, with provider doubles
-for any workflow check. `WP_ENVIRONMENT_TYPE=production` is set **only inside the disposable target**
-because `restore-point.sh` requires it; `--allow-alt-root` is mandatory for non-canonical root;
+**Resource requirements and credential/isolation reality (all options):** Linux host/container
+with production-parity PHP/WP-CLI (production CLI is PHP 8.1.34; repo images use PHP 8.3 — record
+which is used and test the production-parity path), MariaDB 11.4, `wp`, `gzip`, `tar`, `curl`, PHP
+CLI, SHA-256 utility, DB client binaries (`mariadb`/`mysql`/`mariadb-dump`/`mysqldump` — verify
+presence because `restore-point.sh` pre-restore export/import currently relies on WP-CLI),
+~2 vCPU / 4 GB RAM / 40 GB free disk (2× site tree + DB pre-restore export headroom), loopback HTTP
+port for smoke; optional temporary HTTPS domain only if browser TLS verification is needed. **The
+rollback point's `public_html.tar.gz` contains production `wp-config.php` (live DB credentials and
+salts), and the DB dump may contain encrypted provider settings.** The isolated target must therefore
+be treated as containing live secret material: restrict operator access, never expose publicly,
+block all egress (firewall/network policy) to the production DB host and production provider
+endpoints, use provider doubles/disabled outbound for provider checks, and destroy the target and
+temporary copies after rehearsal. There is currently **no supported config-override hook in
+`restore-point.sh`**; restored `wp-config.php` is used immediately for `wp cache flush`/`wp eval`/
+maintenance-mode commands. A safe rehearsal therefore requires either (a) a separately reviewed
+restore-point isolated-config override/secret-neutralisation capability added before rehearsal, or
+(b) an Administrator/operator-approved fully network-isolated target where restored production DB
+credentials resolve only to the isolated local DB (production DB/provider IPs blocked, no route),
+no production provider calls can occur, and access is restricted/destroyed afterwards. Do **not**
+claim "no production credentials/provider secrets" are present unless such a control actually
+exists. `WP_ENVIRONMENT_TYPE=production` is set **only inside the disposable target** because
+`restore-point.sh` requires it; `--allow-alt-root` is mandatory for non-canonical root;
 `DZN_RESTORE_SMOKE_URL` must point only to the isolated loopback target (never production).
 
 **Options / cost envelope (planning estimates only; actual quote and Administrator approval required
@@ -213,9 +225,11 @@ before provisioning):**
 1. Select one verified production rollback point via operator read-only backup inventory (never copy
    raw export into chat); record point name/build/schema and verify manifest/sidecars/SHA/gzip/tar
    before transfer. Transfer encrypted archive(s) only to the isolated target.
-2. Provision isolated stack with repository/target versions, isolated DB/user, no production provider
-   credentials and outbound provider calls blocked; record exact image/build SHA and provider
-   isolation configuration.
+2. Provision isolated stack with production-parity WP/WP-CLI/DB versions, isolated DB/user, full
+   egress block to production DB/provider endpoints (or reviewed config-override capability), and
+   provider doubles/disabled outbound; record exact image/build SHAs, DB-client/`proc_open` parity,
+   credential/secret containment and provider-isolation configuration. Document that the point
+   contains production `wp-config.php`/provider settings and how access/destruction is controlled.
 3. Place the point under isolated `DZN_BACKUP_ROOT/points/<UTC>/` with manifest/sidecars/archives;
    prepare isolated `DZN_BACKUP_WP_ROOT`. Inside the isolated target only:
    ```
@@ -227,13 +241,17 @@ before provisioning):**
    bash deployment/qa/restore-point.sh --allow-alt-root --confirm RESTORE
    ```
    Never run these against the production host/root or with the production smoke URL.
-4. Verify: `VERIFY=ok`/`RESTORE=ok`; manifest build/schema equals restored app/schema option and
-   completed-migration markers; DB import succeeded with expected table count/CREATE TABLE check;
-   WordPress boots and site/portal read paths work; representative synthetic admin/teacher/student
-   accounts (or restored synthetic fixtures) can authenticate and exercise representative read/
-   workflow paths; payment/webhook/provider interactions refuse or hit provider doubles only; no
-   external email/SMS/WhatsApp/Stripe/Google/Meet/LiveKit call (verify logs/outbox/network);
-   config/secrets are isolated placeholders; recording containment/cutover defaults remain safe.
+4. Verify: `VERIFY=ok`/`RESTORE=ok` (or record the exact `restore-point.sh` failure and stop);
+   manifest build/schema equals restored app/schema option and completed-migration markers; DB
+   import succeeded with expected table count/CREATE TABLE check; WordPress boots and site/portal
+   read paths work; representative synthetic admin/teacher/student accounts (or restored synthetic
+   fixtures) can authenticate and exercise representative read/workflow paths; payment/webhook/
+   provider interactions refuse or hit provider doubles only; no external
+   email/SMS/WhatsApp/Stripe/Google/Meet/LiveKit call (verify logs/outbox/network); confirm actual
+   credential/network isolation controls (not assumed); recording containment/cutover defaults
+   remain safe. Also prove the production-parity WP-CLI `db export`/`db import` path or restore
+   fallback works — a PHP 8.3-only rehearsal that hides the production PHP 8.1/proc_open limitation
+   is not recovery-readiness evidence.
 5. Measure and record **RPO** (point creation time vs simulated incident time; newest backup age)
    and **RTO** (start of restore to verified smoke) with timestamps for pre-restore export, DB
    import, file swap, cache flush, smoke and verification.
@@ -264,7 +282,7 @@ before provisioning):**
   loss/fatal/timeout precisely between separate committed authorities. Impact if it occurs is
   **high** (captured money, an active `current` Enrolment without Term/lessons, no normal retry,
   learner/financial mismatch needing operator/finance repair). Current production diagnostic
-  (`51970710420`) shows 3 `preparation_states.exception`, 3 failed activation jobs (all
+  (`52030146768`) shows 3 `preparation_states.exception`, 3 failed activation jobs (all
   `meet_calendar_conference_mismatch`, newest 2026-12-11 — a provider/projection failure class, not
   proof of FIN-006 stranding), 7 activated preparations and no stranded-enrolment evidence captured;
   absence of evidence does not close the path.
@@ -297,12 +315,13 @@ Registered as non-finding advisories in `08-AUDIT-FINDINGS.md` §3.1 (56 finding
 
 ### 4.3 Current production financial state
 
-Diagnostic run `51970710420` (build `main-18c6e0be30a0`) observed zero refund/chargeback evidence,
+Diagnostic run `52030146768` (build `main-52bedf21005e`) observed zero refund/chargeback evidence,
 zero commercial exceptions/reconciliation-pending/legacy unmarked chargebacks, valid reconciliation
 cursor keys (`legacy`, `orphan`, `deferred`, `pending`, `unmatched`, `restored_review`), and the 7
-`snapshot_missing_for_lesson` Finance exceptions (operator action O-2). `ORP-FIN-004/005/007`
-remediations are deployed in `main-18c6e0be30a0`; findings remain OPEN pending formal/cross-model
-verification. `ORP-FIN-006` remains the only proposed finance remediation (`ORP-REM-039`).
+`snapshot_missing_for_lesson` Finance exceptions (operator action O-2; same aggregate counts as
+run `51970710420`). `ORP-FIN-004/005/007` remediations are deployed in `main-52bedf21005e`; findings
+remain OPEN pending formal/cross-model verification. `ORP-FIN-006` remains the only proposed finance
+remediation (`ORP-REM-039`).
 
 ## 5. Teacher role integrity investigation (Masoud Fatolahi incident)
 
@@ -319,10 +338,10 @@ verification. `ORP-FIN-006` remains the only proposed finance remediation (`ORP-
   (audited `teacher_principal.offboarded`) and `TeacherLifecycleService::archive()` (audited
   `teacher.archived`); all remove the role after commit and leave unrelated roles untouched
   (`subscriber` remains if present). Role grants happen post-commit in
-  `PrincipalInvitationService::linkExistingPrincipal()`, the invitation claim controller and
-  migration 093 backfill; only the link/claim/backfill events are audited, not the `add_role`
-  outcome itself, so a post-commit failure could leave an active principal link with only the
-  default `subscriber` role. Native WordPress role edits, external plugins/WP-CLI/profile hooks are
+  `PrincipalInvitationService::linkExistingPrincipal()` and the invitation claim controller (their
+  link/claim audit events exist), and in migration 093 backfill (fail-closed verification/marker
+  only, no audit event); none records the `add_role` outcome itself, so a post-commit failure could
+  leave an active principal link with only the default `subscriber` role. Native WordPress role edits, external plugins/WP-CLI/profile hooks are
   not audited by the repository.
 - **Conclusion so far:** existing platform audit evidence can show whether a lifecycle action
   (`reset`, `offboard`, `archive`, link/claim) occurred near the incident; it cannot prove the
@@ -357,7 +376,7 @@ timeouts; no signature/auth/known-hosts/command failures were observed in the in
 | Workflow | Window inspected | Runs | Failures | SSH connect-timeout failures | Rate / notes |
 |---|---|---:|---:|---:|---|
 | `diagnose-production-release.yml` | last 40 runs (2026-11-05 → 2026-12-26) | 40 | 9 | 8 recent (all Dec 24–26); 1 old run `42121227844` not categorized | Recent window (39 runs from 24 Dec): 31 SUCCESS, 8 timeouts = **20.5%**; failure run IDs `51591904381`, `51592590545`, `51594235949`, `51602686848`, `51609364548`, `51742285338`, `51969647284`, `51970061771`; each failure retried succeeded (`51970710420` success after 2 timeouts) |
-| `deploy-production.yml` | last 40 runs (2026-12-16 → 2026-12-26) | 40 | 10 | 5 recent (Dec 24) + 4 older Dec 16 uncategorized + 1 smoke failure | Recent window (36 runs from 24 Dec): 29 SUCCESS, 5 SSH timeouts (**13.9%**), 1 smoke failure (`51731193524`, recovered `51731649304`); timeout run IDs `51607375009`, `51616859500`, `51630532938`, `51653362390`, `51660385730`; every timed-out attempt later succeeded on a fresh canonical dispatch |
+| `deploy-production.yml` | last 40 runs (2026-12-16 → 2026-12-26) | 40 | 10 | SSH timeouts: 5 recent (Dec 24) + 4 older Dec 16 uncategorized; other: 1 recent smoke failure | Recent window (36 runs from 24 Dec): **30 SUCCESS**, 5 SSH timeouts (**13.9%**), 1 smoke failure (2026-12-25 incident `51731193524`: HTTP 403 runner smoke; maintenance-deactivation recovery `51731649304`; clean release retry `51734061388`); timeout run IDs `51607375009`, `51616859500`, `51630532938`, `51653362390`, `51660385730`; every timed-out attempt later succeeded on a fresh canonical dispatch |
 
 - **2026-12-27 additional occurrences (outside the 2026-12-26 window above):** deploy run
   `52028396307` failed with the same port-22 connect timeout before remote mutation (fresh canonical
@@ -400,14 +419,20 @@ timeouts; no signature/auth/known-hosts/command failures were observed in the in
 | Meet capture legacy failures | 3 failed activation jobs and 1 failed calendar job are historical `meet_calendar_conference_mismatch` (newest Dec 11/12); no new failures observed | O-3 confirm history vs active; controlled eligible retry only | **HISTORICAL / PENDING OPERATOR CONFIRMATION** |
 
 **Controlled notification verification acceptance checklist (O-8, after authorisation):** (1) saved
-destinations contain only approved academy-owned test contacts; (2) each channel test resolves to the
-intended destination (no student/teacher), provider hand-off state recorded; (3) delivery-state
-reconciliation shows provider/webhook outcome (`delivered`/`failed`/unknown) separately from
-hand-off; (4) at least one controlled failure is recorded and recovered via bounded retry without
-duplicate delivery; (5) test history/audit/log evidence is sanitized (no bodies/contact values);
-(6) rule-engine cutover remains off/default and recording containment active throughout. Passing
-tests prove provider hand-off/delivery-state behavior for those test sends; wider operational
-verification/cutover remains an explicit Administrator decision.
+destinations contain only approved academy-owned test contacts; invalid destinations are rejected
+before any test attempt/history row and cannot be used as a failure injection; (2) test-panel sends
+use the saved destination directly via channel adapters (no recipient resolver and no canonical
+outbox/delivery row), and test history records hand-off state/reason plus
+`provider_reference_present` only; (3) provider-side delivery-state evidence
+(`delivered`/`failed`/unknown) must be obtained from provider dashboard/webhooks separately from
+test-panel history; (4) controlled failure/retry recovery cannot be demonstrated by the test panel
+alone (retry uses a fresh key and may duplicate on uncertain hand-off; disabling a provider affects
+legacy sends) and requires a separately approved canonical-pipeline/provider-double test path; (5)
+test history/audit/log evidence is sanitized (no bodies/contact values); (6) rule-engine cutover
+remains off/default and recording containment active throughout. Passing test-panel sends prove only
+hand-off for those test sends; wider operational verification/cutover remains an explicit
+Administrator decision and failure-recovery proof remains blocked until an approved controlled path
+exists.
 
 ## 8. Phase 2 coverage progress and plain-language policy decisions
 
@@ -415,7 +440,7 @@ verification/cutover remains an explicit Administrator decision.
 
 - Catalogue baseline remains **6 domains / 45 business rules / 13 workflow families / 82 workflows /
   7 state machines / 30 invariants / 15 mandatory failure scenarios**. Invariants independently
-  verified against ORP definition remain **0/30**; failure scenarios with complete evidence remain
+  verified against ORP definition remain **0/30**; failure scenarios with evidence remain
   **2/15** (FS-02 implemented pending verification; FS-15 partial; others not yet executed as
   ORP scenarios). Findings remain **56 OPEN/unwaived**; advisories **3**.
 - **New Phase 2/assurance coverage added this pass:** (1) identity/account authority slice: Teacher

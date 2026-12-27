@@ -17,6 +17,10 @@ fail(){ printf 'FAIL  %s\n' "$1" >&2; exit 1; }
 code="$(tail -n +2 "$PHP_FILE" | base64 | tr -d '\n')"
 [[ -n "$code" ]] || fail 'diagnostic PHP payload is empty'
 
+# Read-only SSH invocation. A bounded retry is applied by the caller only for
+# pre-connect transport failures (never authentication, host-key or remote
+# script failures), because this payload is strictly read-only.
+run_diagnostic_ssh(){
 ssh -T "${PRODUCTION_SSH_USER}@${HOST}" bash -s -- "$ROOT_REL" "$code" <<'REMOTE'
 set -Eeuo pipefail
 root_rel="$1"
@@ -76,3 +80,32 @@ printf 'RUNTIME_PROBE={"cli_php_bin":"%s","cli_php_version":"%s","web_handler_pr
   "$runtime_php_bin" "$runtime_php_version" "$handler_json" "$crontab_command_available" "$crontab_list_succeeded" "$cron_noncomment_lines" "$cron_wp_cli_lines" "$cron_wp_cron_lines"
 # END_RUNTIME_PROBE
 REMOTE
+}
+
+attempt=1
+max_attempts=2
+while true; do
+  stdout_file="$(mktemp)" || fail 'could not create diagnostic output buffer'
+  stderr_file="$(mktemp)" || { rm -f "$stdout_file"; fail 'could not create diagnostic error buffer'; }
+  status=0
+  run_diagnostic_ssh >"$stdout_file" 2>"$stderr_file" || status=$?
+  if (( status == 0 )); then
+    cat "$stdout_file"
+    rm -f "$stdout_file" "$stderr_file"
+    break
+  fi
+  preconnect=0
+  if grep -Eqi 'Connection timed out|Operation timed out|Connection refused|No route to host|Network is unreachable|Connection reset|kex_exchange_identification|Temporary failure in name resolution' "$stderr_file"; then
+    preconnect=1
+  fi
+  if (( preconnect == 1 && attempt < max_attempts )); then
+    printf 'WARN  read-only diagnostic SSH pre-connect failure (attempt %d/%d); retrying once after a short delay\n' "$attempt" "$max_attempts" >&2
+    rm -f "$stdout_file" "$stderr_file"
+    attempt=$((attempt + 1))
+    sleep 5
+    continue
+  fi
+  cat "$stderr_file" >&2
+  rm -f "$stdout_file" "$stderr_file"
+  fail "read-only production diagnostic SSH failed after $attempt attempt(s) (exit $status)"
+done

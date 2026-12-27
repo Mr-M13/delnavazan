@@ -107,6 +107,9 @@ jobs:
             IdentityFile ~/.ssh/id_production
             IdentitiesOnly yes
             BatchMode yes
+            ConnectTimeout 20
+            ServerAliveInterval 15
+            ServerAliveCountMax 3
           CONFIG
           chmod 600 "$HOME/.ssh/config"
 

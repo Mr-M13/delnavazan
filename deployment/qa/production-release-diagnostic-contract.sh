@@ -11,6 +11,26 @@ bash -n "$script" || fail 'diagnostic script shell syntax'
 php -l "$payload" >/dev/null || fail 'diagnostic PHP syntax'
 grep -Fq 'set -Eeuo pipefail' "$script" || fail 'diagnostic script must fail closed'
 grep -Fq 'SHA_RE' "$script" || fail 'diagnostic script must require a full SHA'
+grep -Fq 'run_diagnostic_ssh(){' "$script" || fail 'diagnostic script must name its read-only SSH invocation'
+grep -Fq 'max_attempts=2' "$script" || fail 'diagnostic script must bound retry attempts to two'
+grep -Fq 'Connection timed out|Operation timed out|Connection refused|No route to host' "$script" || fail 'diagnostic script must retry only recognised pre-connect failures'
+grep -Fq 'retrying once after a short delay' "$script" || fail 'diagnostic script must disclose its single retry'
+grep -Fq 'preconnect == 1 && attempt < max_attempts' "$script" || fail 'diagnostic script must gate retry on pre-connect failure and attempt bound'
+if grep -Fq 'retry' "$workflow"; then fail 'diagnostic workflow must not add a blind SSH retry wrapper'; fi
+# Bounded SSH connection handling is required on every production SSH workflow; no
+# workflow may disable host-key checking or weaken authentication while setting it.
+for production_workflow in "$root"/.github/workflows/*.yml; do
+  if grep -Fq 'Host cp119.hosting-cloud.net' "$production_workflow"; then
+    grep -Fq 'ConnectTimeout 20' "$production_workflow" || fail "missing ConnectTimeout 20 in $production_workflow"
+    grep -Fq 'ServerAliveInterval 15' "$production_workflow" || fail "missing ServerAliveInterval 15 in $production_workflow"
+    grep -Fq 'ServerAliveCountMax 3' "$production_workflow" || fail "missing ServerAliveCountMax 3 in $production_workflow"
+    grep -Fq 'StrictHostKeyChecking yes' "$production_workflow" || fail "host-key checking weakened in $production_workflow"
+    grep -Fq 'BatchMode yes' "$production_workflow" || fail "BatchMode missing in $production_workflow"
+  fi
+done
+deploy_workflow="$root/.github/workflows/deploy-production.yml"
+grep -Fq 'ConnectTimeout 20' "$deploy_workflow" || fail 'deploy workflow missing bounded SSH connect timeout'
+if grep -Eq 'for attempt|while.*attempt' "$deploy_workflow"; then fail 'deploy workflow must not retry the mutating deployment script blindly'; fi
 grep -Fq 'base64' "$script" || fail 'diagnostic payload transport missing'
 grep -Fq 'eval(base64_decode' "$script" || fail 'diagnostic payload evaluation missing'
 grep -Fq 'wp --path="$root" --skip-plugins --skip-themes "$cron_guard" eval' "$script" || fail 'diagnostic must use isolated WP-CLI eval (skip plugins and themes) with the WP-Cron guard'
@@ -115,6 +135,77 @@ for mode in normal many no-crontab; do
     }
   ' || fail "runtime probe behavioral assertion failed in mode $mode"
 done
+
+# Behavioral retry tests for the read-only diagnostic: only a pre-connect failure may retry
+# once, a successful retry emits one clean payload, auth failures never retry, and final
+# failures emit no partial payload.
+mkdir -p "$probe_dir/ssh-bin"
+cat > "$probe_dir/ssh-bin/ssh" <<'STUB'
+#!/usr/bin/env bash
+set -u
+log="${SSH_STUB_LOG:?}"
+printf 'call\n' >> "$log"
+mode="${SSH_STUB_MODE:-ok}"
+count="$(wc -l < "$log" | tr -d ' ')"
+if [[ "$mode" == 'connect-once' && "$count" == '1' ]]; then
+  printf 'ssh: connect to host cp119.hosting-cloud.net port 22: Connection timed out\n' >&2
+  exit 255
+fi
+if [[ "$mode" == 'connect-always' ]]; then
+  printf 'ssh: connect to host cp119.hosting-cloud.net port 22: Connection timed out\n' >&2
+  exit 255
+fi
+if [[ "$mode" == 'auth-fail' ]]; then
+  printf 'Permission denied (publickey).\n' >&2
+  exit 255
+fi
+if [[ "$mode" == 'partial-then-fail' ]]; then
+  printf 'MAINTENANCE_MODE=inactive\n'
+  printf 'ssh: connect to host cp119.hosting-cloud.net port 22: Connection reset by peer\n' >&2
+  exit 255
+fi
+printf 'MAINTENANCE_MODE=inactive\nRELEASE_DIAGNOSTIC={}\n'
+STUB
+cat > "$probe_dir/ssh-bin/sleep" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+chmod 755 "$probe_dir/ssh-bin/ssh" "$probe_dir/ssh-bin/sleep"
+diagnostic_test_sha="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+run_diagnostic_stub(){
+  local mode="$1" out_prefix="$2"
+  : > "$probe_dir/ssh-$mode.log"
+  local rc=0
+  env PATH="$probe_dir/ssh-bin:$PATH" PRODUCTION_SSH_USER=stuboperator \
+    SSH_STUB_LOG="$probe_dir/ssh-$mode.log" SSH_STUB_MODE="$mode" \
+    bash "$script" "$diagnostic_test_sha" > "$out_prefix.out" 2> "$out_prefix.err" || rc=$?
+  return "$rc"
+}
+if ! run_diagnostic_stub connect-once "$probe_dir/retry-once"; then
+  fail "diagnostic did not recover from one pre-connect timeout: $(cat "$probe_dir/retry-once.err")"
+fi
+[[ "$(wc -l < "$probe_dir/ssh-connect-once.log" | tr -d ' ')" == '2' ]] || fail 'pre-connect retry must make exactly two SSH attempts'
+[[ "$(grep -c '^RELEASE_DIAGNOSTIC={}$' "$probe_dir/retry-once.out")" == '1' ]] || fail 'retried diagnostic must emit exactly one payload'
+grep -Fq 'retrying once' "$probe_dir/retry-once.err" || fail 'retried diagnostic must disclose the retry on stderr'
+
+if run_diagnostic_stub connect-always "$probe_dir/retry-always"; then
+  fail 'diagnostic succeeded despite repeated pre-connect failures'
+fi
+[[ "$(wc -l < "$probe_dir/ssh-connect-always.log" | tr -d ' ')" == '2' ]] || fail 'persistent pre-connect failures must stop at exactly two attempts'
+[[ ! -s "$probe_dir/retry-always.out" ]] || fail 'final diagnostic failure must not emit a partial payload'
+grep -Fq 'failed after 2 attempt(s)' "$probe_dir/retry-always.err" || fail 'persistent failure must report the bounded attempt count'
+
+if run_diagnostic_stub auth-fail "$probe_dir/auth-fail"; then
+  fail 'diagnostic succeeded despite an SSH authentication failure'
+fi
+[[ "$(wc -l < "$probe_dir/ssh-auth-fail.log" | tr -d ' ')" == '1' ]] || fail 'authentication failures must not be retried'
+grep -Fq 'Permission denied' "$probe_dir/auth-fail.err" || fail 'authentication failure detail must remain visible'
+
+if run_diagnostic_stub partial-then-fail "$probe_dir/partial-then-fail"; then
+  fail 'diagnostic succeeded despite a failed connection after partial output'
+fi
+[[ "$(wc -l < "$probe_dir/ssh-partial-then-fail.log" | tr -d ' ')" == '2' ]] || fail 'connection reset before completion may retry once'
+[[ ! -s "$probe_dir/partial-then-fail.out" ]] || fail 'failed diagnostic attempt must not leak partial output'
 rm -rf "$probe_dir"
 trap - EXIT
 grep -Fq 'workflow_dispatch' "$workflow" || fail 'diagnostic workflow must be manual'

@@ -3,7 +3,7 @@
 **Date:** 2026-12-27
 **Status:** Execution record for the Academy Administrator's 2026-12-27 Recovery Assurance and
 Administrator Decisions directive. Freeze remains **ACTIVE**; all **56 findings remain
-OPEN/unwaived** (25 confirmed / 31 potential; 17 P1 / 33 P2 / 6 P3), plus **3 non-finding
+OPEN/unwaived** (26 confirmed / 30 potential; 17 P1 / 33 P2 / 6 P3), plus **3 non-finding
 advisories** in `08-AUDIT-FINDINGS.md` §3.1. No finding is closed, downgraded or waived. No
 production database edit, interactive production shell, secret read, production restore, purchase
 or expenditure was performed by the execution session. Production serves
@@ -132,11 +132,12 @@ recording or notification rule-engine cutover by itself.
   inside the disposable target, `DZN_BACKUP_ROOT`, non-production `DZN_BACKUP_WP_ROOT`,
   `DZN_RESTORE_SMOKE_URL=http://127.0.0.1:<isolated-port>`, isolated DB credentials/fresh salts
   and the canonical-looking `~/domains/delnavazan.com/public_html` trap).
-- **Operational prerequisite before rehearsal:** the code must be deployed and the revised host
-  tooling installed on the production host via the authorised canonical deploy and
-  `install-production-host-tooling.yml` dispatch; these are recorded in §1.1. The host still
-  needs operator O-5 confirmation that `mariadb-dump`/`mysqldump`/`mariadb`/`mysql` exist and
-  `proc_open` state is known.
+- **Operational prerequisite status:** the code is deployed (`main-c5b99bd6bfa0`, run
+  `52054815703`) and the revised host tooling is installed (run `52055322995`, artifact ID
+  `17954690106`; `dzn-backup-point.sh` 18,145 bytes / `dzn-restore-point.sh` 29,179 bytes; first
+  point `20261227T041441Z` used `DB_EXPORT=direct-fallback`), per §1.1. The host still needs
+  operator O-5 confirmation that `mariadb-dump`/`mysqldump`/`mariadb`/`mysql` exist and
+  `proc_open` state is known; actual isolated restore remains unexecuted.
 
 ### 3.2 Isolated rehearsal confirmation package (Option B approved, ≤US$25; nothing committed)
 
@@ -189,7 +190,9 @@ sign-off recorded in the ORP record; the session does not purchase):
   lock ordering and authority guards. Required CI rerun on `84430875` passed `Post-intro runtime
   lifecycle` (`Post-intro runtime: PASS`), `PHP source contracts`, `Booking release runtime`,
   `Academy rebook runtime` and `Finance runtime`.
-- **Status:** PR #1401 merged `c87195f7` and deployed as part of §1.1; temporary DeepSeek review
+- **Status:** PR #1401 merged `c87195f7` and deployed as part of §1.1; FIN-006 is reclassified
+  **CONFIRMED_DEFECT** after runtime reproduction (totals now 26 confirmed / 30 potential; status
+  remains OPEN/unwaived); temporary DeepSeek review
   cycle 1 CHANGES_REQUIRED (P2 lock-order inversion) corrected, cycle 2 APPROVED exact
   `84430875` (not GPT-6.2 approval). **`ORP-FIN-006` remains OPEN/unwaived** pending formal
   verification/cross-model review; `ORP-REM-039` status updated to
@@ -282,7 +285,7 @@ priority checklist with exact steps/expected outcomes:
 
 | ID | Who | Exact steps (sanitized) | Expected outcome / verification |
 |---|---|---|---|
-| **O-1** | Administrator/operator (SSH `wp` only) | Read-only `wp dzn-meet status`; if provider-evidence actor `ready`, run `wp dzn-meet provision_attendance_actor --settlement-only --user=<administrator_id>`; if not ready run full full-actor provision; re-run status; only if pending >0 after eligibility review run bounded `wp dzn-meet settle_pending --limit=25 --user=<administrator_id>` | Provider-evidence actor ingest-only `ready`, dedicated settlement actor `ready`, pending `0`; post-action read-only diagnostic `settlement_configured=true`, `provider_evidence_configured=true`, `pending_settlements_count=0`, actor probe observed. No blind settlement replay. |
+| **O-1** | Administrator/operator (SSH `wp` only) | Read-only `wp dzn-meet status`; if provider-evidence actor `ready`, run `wp dzn-meet provision_attendance_actor --settlement-only --user=<administrator_id>`; if not ready run the full idempotent actor provision (without `--settlement-only`); re-run status; only if pending >0 after eligibility review run bounded `wp dzn-meet settle_pending --limit=25 --user=<administrator_id>` | Provider-evidence actor ingest-only `ready`, dedicated settlement actor `ready`, pending `0`; post-action read-only diagnostic `settlement_configured=true`, `provider_evidence_configured=true`, `pending_settlements_count=0`, actor probe observed. No blind settlement replay. |
 | **O-2** | Administrator/operator (Finance workspace) | Open Finance → Finance reconciliation; review the 7 open `snapshot_missing_for_lesson` exceptions and named Lessons; use **Retry snapshot capture**; record controlled blocker sentence for remaining; do not use "Resolve without repair" unless explicitly authorised with reason/audit | Recovered captures succeed without fabricating/current-pricing substitution; sanitized report original 7/recovered/still pending/reason codes; Finance workspace shows no silent debt; no direct SQL. |
 | **O-3** | Administrator/operator | Confirm historical 3 failed activation jobs (`meet_calendar_conference_mismatch`, newest 2026-12-11), 1 recoverable failed reschedule job id 28/proposal 32/lesson 114 (newest 2026-12-12), 13 failed reschedule notifications; review 1 `ready_for_review` attendance case and 1 pending reschedule proposal; retry only genuinely eligible active item through existing controlled authority | Sanitized counts/IDs; fresh diagnostic shows no new failures; no blind historical retries/mass resends/auto-settlement; audit rows for any retry. |
 | **O-5** | Administrator/operator (read-only host/Pi access) | Collect one sanitized report with status/count fields only: services/Pi units, loopback bind/health/status, Pi forced-command/mount/log/disk; web PHP/FPM version/name, extensions/limits booleans, `proc_open` enabled/disabled boolean, DB client binary availability (`mariadb-dump mysqldump mysql mariadb` names/paths only), MariaDB version/engine/health, plugin/mu-plugin names-only counts, disk/log retention, DNS/SSL renewal booleans, cron source counts; backup newest point age/manifest/checksum/retention/offsite/rehearsal date; **plus Cloudflare L7/WAF/rate-limit/Security Event logs and hosting firewall/fail2ban/IDS logs for the SSH timeout/403 timestamps and GitHub runner ranges** (sanitized identifiers/counts, no secret values/raw lines) | One sanitized report proves host/Pi/service/PHP/MariaDB/cron/backup state, confirms/denies `proc_open`/DB-client hypothesis, and supplies 403/SSH edge evidence; no secret/PII/raw dump in report. |
@@ -299,13 +302,13 @@ priority checklist with exact steps/expected outcomes:
 
 | Measure | Identified / baseline | Actually verified under ORP definition | Remaining work (not expanded into Phase 3+) |
 |---|---:|---:|---|
-| Business-rule domains | 6 (`04` §2–§7) | 2 domain slices deep-audited (payments/finance/enrolment incl. direct-term/instalment; operational/change partial deep slices) | Complete deep audit/traceability for booking/scheduling/intro lifecycle (offer expiry/decline/re-offer/priority/hold/waiting-list/DST), notifications provider handoff/delivery/retry/dead-letter/cutover, classroom/attendance/recording retention/legal hold/playback, account/identity Support View/session/delegated access/privileged correction/purge/delete/repair, configuration centre publish/restore/effective-date/delegates |
+| Business-rule domains | 6 (`04` §2–§7) | 1 domain deep-audited (payments/finance/enrolment incl. direct-term/instalment) + partial deep-audited slices in operational/change and identity/account-authority (see `37` §2) | Complete deep audit/traceability for booking/scheduling/intro lifecycle (offer expiry/decline/re-offer/priority/hold/waiting-list/DST), notifications provider handoff/delivery/retry/dead-letter/cutover, classroom/attendance/recording retention/legal hold/playback, account/identity Support View/session/delegated access/privileged correction/purge/delete/repair, configuration centre publish/restore/effective-date/delegates |
 | Business rules | **45** identified (`04`) | **0 fully independently verified** as approved policy+executable checks; finance/enrolment and selected controls have implementation/runtime evidence only | Pair every BR with authoritative source, owner confirmation where ambiguous, executable checks and independent verification; approve catalogues |
 | Workflow families / workflows | **13 families / 82 workflows** identified (`05`) | **0 workflow families fully verified**; several slices deep-audited (finance/refund/chargeback, direct-term renewal, post-intro/enrolment recovery) | Complete workflow-state/actor/transition traceability for remaining families; populate contradiction record; verify each workflow's failure/recovery behaviour |
 | State machines | **7** defined (`05` §14.1–14.7) | **0 fully independently verified**; 2 deep-audited (direct-term; offer/checkout/payment/instalment); 5 partially covered | Confirm actors/transitions/owners for all 7; execute/model-check transitions and failure states; record evidence |
 | Invariants | **30** identified (`06`) | **0 / 30** independently verified under ORP definition | Build executable invariant checks that fail on synthetic violations, run in isolated/CI, and obtain independent verification for each |
-| Mandatory failure scenarios | **15** required (`09` §2) | **2 / 15 complete with evidence** (FS-02 implemented/deployed pending formal verification; FS-15 partial/containment+policies) + **FS-03 partial** added this pass (ORP-FIN-006 interruption/lock-release runtime evidence PR #1401, pending formal verification); FS-01/04–14 not executed as ORP scenarios | Execute remaining failure scenarios in disposable/isolated environment; record reproducible evidence and findings; do not count partial/isolated evidence as complete |
-| Findings / advisories | **56** findings (25 confirmed / 31 potential; 17 P1 / 33 P2 / 6 P3) + **3** non-finding advisories (`08` §3.1) | All remain **OPEN/unwaived**; remediation PRs #1399–#1402 merged/deployed pending formal verification | Complete formal verification/cross-model review and operator evidence; do not close findings on merge/deploy |
+| Mandatory failure scenarios | **15** required (`09` §2) | **2/15 with evidence** (FS-02 implemented/deployed pending formal verification; FS-15 partial/containment+policies) + **FS-03 partial** added this pass (ORP-FIN-006 interruption/lock-release runtime evidence PR #1401, pending formal verification); FS-01/04–14 not executed as ORP scenarios | Execute remaining failure scenarios in disposable/isolated environment; record reproducible evidence and findings; do not count partial/isolated evidence as complete |
+| Findings / advisories | **56** findings (26 confirmed / 30 potential; 17 P1 / 33 P2 / 6 P3) + **3** non-finding advisories (`08` §3.1) | All remain **OPEN/unwaived**; FIN-006 remediation PR #1401 merged/deployed pending formal verification; recovery/resilience tooling PRs #1399/#1400/#1402 merged/deployed | Complete formal verification/cross-model review and operator evidence; do not close findings on merge/deploy |
 
 **Remaining-work discipline:** the above denominator separates *requirements identification* (the
 draft `04`–`06` catalogues and counts) from *actual verification* (independent review, executable

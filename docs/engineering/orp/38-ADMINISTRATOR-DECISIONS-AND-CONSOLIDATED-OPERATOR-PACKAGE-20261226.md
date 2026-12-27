@@ -261,7 +261,7 @@ is required for the rehearsal.
 
 ## 6. Current status
 
-- All 56 findings OPEN/unwaived (25 confirmed defects / 31 potential risks; 17 P1 / 33 P2 / 6 P3).
+- All 56 findings OPEN/unwaived (26 confirmed defects / 30 potential risks; 17 P1 / 33 P2 / 6 P3).
 - Decision approvals above are policy/product direction, not finding closure or gate pass.
 - Code remediation PRs #1377–#1386 and #1388–#1391 (ENR, Support View, Recording, Meta withdrawal, Meet convergence, Notification lookup, Rollback race, Migrator fencing, Cron diagnostic, Attendance settlement-only CLI, Q-8 Finance workflow, FIN-004/005/007) merged through `dc55c4bd` after exact-head CI green and temporary DeepSeek independent-session reviews APPROVED exact reviewed heads (not GPT-6.2 approval); all findings remain OPEN/unwaived pending canonical deploy and formal verification. ORP-FIN-006/`ORP-REM-039` remains PROPOSED.
 - Production remains `main-8f9d044a2447` (schema 66) until canonical deploy of final `main` including this docs package; no production mutation/deploy/secret read was performed by this docs package. Freeze ACTIVE; Phase 2 IN PROGRESS; Phase 2 gate not submitted; Q-3/Q-4/Q-5/Q-6 remain open.

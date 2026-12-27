@@ -298,7 +298,10 @@ $contains($statementDraftSource, array(
     'replayRefusalScope($row,$reason,$operation,$context)',
     "if(\$reason!=='snapshot_missing_for_lesson')return array();",
     "throw new \\RuntimeException('finance refusal replay scope unavailable')",
+    "AND state='open'",
+    "if(\$canonicalDerivable)throw new \\RuntimeException('finance refusal replay scope unavailable');",
 ), 'Statement snapshot failures and rejected-command replay must preserve the exact Lesson scope for operator recovery');
+$assert(strpos($statementDraftSource, "\$canonicalDerivable=true") !== false && strpos($statementDraftSource, "AND state='open'") !== false && strpos($statementDraftSource, "\$canonicalDerivable=true") < strpos($statementDraftSource, "AND state='open'"), 'Refused replay must prefer canonical period/statement facts and only fall back to an existing open Lesson-scoped debt');
 $contains($read('src/Core/Application/Finance/FinanceSupport.php'), array(
     'public static function assertReplayState(object $row,string $operation,?callable $refusalScope=null):void',
     '$scope=$refusalScope!==null?(array)$refusalScope($reason,$row):array();',

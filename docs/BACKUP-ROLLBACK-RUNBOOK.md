@@ -449,9 +449,15 @@ What it does, in order:
    they differ unless `--force`, printing the point's `main-<12 SHA>` to redeploy;
 4. preserves an existing maintenance window, or enables one;
 5. exports the **current** database to `$DZN_BACKUP_ROOT/pre-restore/` as a verified safety copy
-   (kept newest two) and prints its path and SHA-256;
-6. imports the point's database, then proves the restored `dzn_platform_schema_version` equals the
-   manifest and that WordPress is installed — **before** any file is touched;
+   (kept newest two) and prints its path and SHA-256. WP-CLI `db export` is tried first; when the
+   hardened host PHP CLI cannot run it, the script falls back to `mariadb-dump` (or `mysqldump`)
+   with the WordPress database settings and the password only in `MYSQL_PWD`, and prints
+   `DB_EXPORT=direct-fallback`. If neither path succeeds, the restore stops before touching the
+   database or files and maintenance stays active;
+6. imports the point's database (WP-CLI `db import -` first, then a direct `mariadb`/`mysql` client
+   fallback with the same `MYSQL_PWD` credential handling and `DB_IMPORT=direct-fallback`), then
+   proves the restored `dzn_platform_schema_version` equals the manifest and that WordPress is
+   installed — **before** any file is touched;
 7. extracts the file archive into a staging directory beside `public_html`, checks it is a
    complete WordPress tree, moves the live tree to `public_html.dzn-pre-restore-<UTC>` and moves
    the restored tree into place;
@@ -463,6 +469,14 @@ What it does, in order:
 Maintenance mode answers every anonymous PHP request with HTTP 503, so the homepage check can
 only run after deactivation. If it fails, maintenance is re-activated immediately, the run fails,
 and the site stays closed.
+
+The direct fallback needs `mariadb-dump` or `mysqldump` for export and `mariadb` or `mysql` for
+import on the host. Both the offline `deployment/qa/backup-rollback-contract.sh` (WP-CLI export and
+import failure, safe argv/`MYSQL_PWD`, exact bytes, sidecar/manifest, fail-closed ordering) and the
+real-MariaDB `platform/runtime/bin/run-restore-point-fallback-runtime.sh` (MariaDB 11.4 with a
+`proc_open`-disabled WP-CLI wrapper) prove the fallback paths. The offline checks do not replace
+the isolated production-parity restore rehearsal (§7 and the operator package); recovery readiness
+is not claimed until that rehearsal succeeds.
 
 Expected output ends with:
 

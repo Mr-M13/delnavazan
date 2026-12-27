@@ -102,6 +102,13 @@ need "$restore_sh" 'maintenance-mode activate'
 need "$restore_sh" 'maintenance-mode deactivate'
 need "$restore_sh" 'maintenance-mode is-active'
 need "$restore_sh" 'db import -'
+need "$restore_sh" 'mariadb-dump'
+need "$restore_sh" 'mysqldump'
+need "$restore_sh" "client='mariadb'"
+need "$restore_sh" "client='mysql'"
+need "$restore_sh" 'MYSQL_PWD'
+need "$restore_sh" 'DB_EXPORT=direct-fallback'
+need "$restore_sh" 'DB_IMPORT=direct-fallback'
 need "$restore_sh" 'gzip -t'
 need "$restore_sh" 'sha256sum'
 need "$restore_sh" 'dzn_platform_schema_version'
@@ -112,8 +119,8 @@ need "$restore_sh" 'tar -C "$stage" -xzf'
 need "$restore_sh" 'RESTORE=ok'
 # Database restore must precede the file swap: the file swap is the only step
 # that can lose the previous tree, so a failed import must never reach it.
-db_line="$(grep -n 'db import -' "$restore_sh" | head -1 | cut -d: -f1)"
-files_line="$(grep -n 'restore_files "\$point_dir' "$restore_sh" | head -1 | cut -d: -f1)"
+db_line="$(grep -nF 'restore_database "$point_dir/$DB_FILE"' "$restore_sh" | head -1 | cut -d: -f1)"
+files_line="$(grep -nF 'restore_files "$point_dir/$FILES_FILE"' "$restore_sh" | head -1 | cut -d: -f1)"
 [[ -n "$db_line" && -n "$files_line" ]] || fail 'restore order is not discoverable'
 (( db_line < files_line )) || fail 'database restore must run before the file restore'
 forbid "$restore_sh" 'wp db reset'
@@ -143,7 +150,9 @@ need "$runbook" 'DZN_BACKUP_KEEP'
 need "$runbook" 'drill'
 need "$runbook" 'Non-goals'
 need "$workflow" 'bash deployment/qa/backup-rollback-contract.sh'
+need "$workflow" 'platform/runtime/bin/run-restore-point-fallback-runtime.sh'
 need "$agents" 'deployment/qa/backup-rollback-contract.sh'
+need "$agents" 'platform/runtime/bin/run-restore-point-fallback-runtime.sh'
 readme="$ROOT/deployment/README.md"
 need "$readme" 'newest **1** complete deploy preflight directory'
 need "$readme" 'remove every older complete preflight directory **whole**'
@@ -275,6 +284,10 @@ if [[ "$*" == *"${DZN_EXPECT_PASSWORD}"* ]]; then
   printf 'stub mariadb-dump: password appeared in argv\n' >&2
   exit 4
 fi
+if [[ "${DZN_DUMP_FAIL:-0}" == '1' ]]; then
+  printf 'stub mariadb-dump: configured failure\n' >&2
+  exit 5
+fi
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 {
@@ -287,7 +300,30 @@ trap 'rm -f "$tmp"' EXIT
 printf 'DUMP_SHA=%s BYTES=%s\n' "$(sha256sum "$tmp" | awk '{print $1}')" "$(wc -c < "$tmp" | tr -d ' ')" >> "$log"
 cat "$tmp"
 STUB
-chmod +x "$stub/wp" "$stub/curl" "$stub/sleep" "$stub/mariadb-dump"
+cat > "$stub/mariadb" <<'STUB'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+log="${DZN_IMPORT_LOG:?}"
+printf 'ARGS=%s\n' "$*" >> "$log"
+if [[ "${MYSQL_PWD:-}" != "${DZN_EXPECT_PASSWORD:?}" ]]; then
+  printf 'stub mariadb: MYSQL_PWD does not match the WordPress credential\n' >&2
+  exit 3
+fi
+if [[ "$*" == *"${DZN_EXPECT_PASSWORD}"* ]]; then
+  printf 'stub mariadb: password appeared in argv\n' >&2
+  exit 4
+fi
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+cat > "$tmp"
+printf 'IMPORT_SHA=%s BYTES=%s\n' "$(sha256sum "$tmp" | awk '{print $1}')" "$(wc -c < "$tmp" | tr -d ' ')" >> "$log"
+if [[ "${DZN_IMPORT_FAIL:-0}" == '1' ]]; then
+  printf 'stub mariadb: configured import failure\n' >&2
+  exit 6
+fi
+exit 0
+STUB
+chmod +x "$stub/wp" "$stub/curl" "$stub/sleep" "$stub/mariadb-dump" "$stub/mariadb"
 
 fixture="$tmp/fixture"
 mkdir -p "$fixture/public_html/wp-content/plugins/delnavazan-platform" \
@@ -355,9 +391,11 @@ fresh_home(){
 
 stub_env(){
   local home="$1"
-  printf 'HOME=%s PATH=%s DZN_BACKUP_ROOT=%s DZN_STUB_LOG=%s DZN_STUB_STATE=%s DZN_STUB_BUILD=%s DZN_STUB_DEPLOYED_SCHEMA=%s DZN_STUB_DB_SCHEMA=%s DZN_STUB_ENV=%s' \
+  printf 'HOME=%s PATH=%s DZN_BACKUP_ROOT=%s DZN_STUB_LOG=%s DZN_STUB_STATE=%s DZN_STUB_BUILD=%s DZN_STUB_DEPLOYED_SCHEMA=%s DZN_STUB_DB_SCHEMA=%s DZN_STUB_ENV=%s DZN_STUB_DB_NAME=%s DZN_STUB_DB_USER=%s DZN_STUB_DB_PASSWORD=%s DZN_STUB_DB_HOST=%s DZN_EXPECT_PASSWORD=%s DZN_DUMP_LOG=%s DZN_IMPORT_LOG=%s' \
     "$home" "$stub:$PATH" "$home/backups" "$home/stub.log" "$home/stub-state" \
-    "${STUB_BUILD:-main-aaaaaaaaaaaa}" "${STUB_DEPLOYED_SCHEMA:-77}" "${STUB_DB_SCHEMA:-77}" "${STUB_ENV:-production}"
+    "${STUB_BUILD:-main-aaaaaaaaaaaa}" "${STUB_DEPLOYED_SCHEMA:-77}" "${STUB_DB_SCHEMA:-77}" "${STUB_ENV:-production}" \
+    "${STUB_DB_NAME:-wptest_db}" "${STUB_DB_USER:-wp_user}" "${STUB_DB_PASSWORD:-super-secret-pass}" "${STUB_DB_HOST:-db.example:3307}" \
+    "${STUB_DB_PASSWORD:-super-secret-pass}" "$home/mariadb-dump.log" "$home/mariadb-import.log"
 }
 
 run_restore(){
@@ -367,7 +405,10 @@ run_restore(){
     DZN_BACKUP_WP_ROOT="${STUB_WP_ROOT:-$home/domains/delnavazan.com/public_html}" \
     DZN_STUB_HTTP_STATIC="${STUB_HTTP_STATIC:-200}" \
     DZN_STUB_HTTP_HOME="${STUB_HTTP_HOME:-200}" \
+    DZN_STUB_FAIL_DB_EXPORT="${STUB_FAIL_DB_EXPORT:-0}" \
     DZN_STUB_FAIL_IMPORT="${STUB_FAIL_IMPORT:-0}" \
+    DZN_DUMP_FAIL="${STUB_DUMP_FAIL:-0}" \
+    DZN_IMPORT_FAIL="${STUB_IMPORT_FAIL:-0}" \
     bash "$restore_sh" "$@"
 }
 
@@ -384,6 +425,9 @@ expect_refusal(){
   esac
   if grep -q 'db import' "$home/stub.log"; then
     fail "restore refusal $label reached the database import"
+  fi
+  if [[ -f "$home/mariadb-import.log" ]] && grep -q '^ARGS=' "$home/mariadb-import.log"; then
+    fail "restore refusal $label reached the direct database import fallback"
   fi
   if grep -q 'maintenance-mode activate' "$home/stub.log"; then
     fail "restore refusal $label opened a maintenance window"
@@ -706,7 +750,7 @@ pass 'restore re-activates maintenance and fails closed on a failed smoke'
 import_home="$(fresh_home 'import-fail')"
 import_before="$(sha256_of "$import_home/domains/delnavazan.com/public_html/live-marker.txt")"
 import_rc=0
-( STUB_FAIL_IMPORT=1
+( STUB_FAIL_IMPORT=1 STUB_IMPORT_FAIL=1
   run_restore "$import_home" --point 20260101T000000Z --confirm RESTORE > "$tmp/import-fail.out" 2>&1 ) || import_rc=$?
 if (( import_rc == 0 )); then
   fail 'restore accepted a failing database import'
@@ -719,7 +763,97 @@ esac
 [[ "$(sha256_of "$import_home/domains/delnavazan.com/public_html/live-marker.txt")" == "$import_before" ]] \
   || fail 'a failed database import must leave the application files untouched'
 [[ -f "$import_home/stub-state/active" ]] || fail 'a failed database import must leave maintenance mode active'
+grep -q '^ARGS=' "$import_home/mariadb-import.log" || fail 'a WP-CLI import failure must attempt the direct import fallback'
 pass 'a failed database import leaves the application files and maintenance untouched'
+
+# ------------------------------------ restore direct dump/import fallback ---
+# WP-CLI db export unavailable (production host condition): the pre-restore
+# safety copy must fall back to the direct client dump with safe credentials.
+export_fb_home="$(fresh_home 'restore-export-fallback')"
+if ! export_fb_out="$(STUB_FAIL_DB_EXPORT=1 run_restore "$export_fb_home" --point 20260101T000000Z --confirm RESTORE 2>&1)"; then
+  fail "restore failed when only WP-CLI db export was unavailable: $export_fb_out"
+fi
+case "$export_fb_out" in
+  *'RESTORE=ok'*) : ;;
+  *) fail "restore did not report RESTORE=ok with export fallback: $export_fb_out" ;;
+esac
+grep -Fq 'DB_EXPORT=direct-fallback' <<<"$export_fb_out" || fail 'restore export fallback did not report its marker'
+grep -Fq 'wp db export ' "$export_fb_home/stub.log" || fail 'restore export fallback did not attempt WP-CLI db export first'
+grep -Fq 'config get DB_PASSWORD' "$export_fb_home/stub.log" || fail 'restore export fallback did not read the WordPress database config'
+grep -Fq -- '--add-drop-table --single-transaction --quick --default-character-set=utf8mb4 --host=db.example --port=3307 --user=wp_user wptest_db' "$export_fb_home/mariadb-dump.log" \
+  || fail "restore export fallback arguments are wrong: $(cat "$export_fb_home/mariadb-dump.log")"
+if grep -Fq 'super-secret-pass' "$export_fb_home/mariadb-dump.log" "$export_fb_home/stub.log" || grep -Fq 'super-secret-pass' <<<"$export_fb_out"; then
+  fail 'restore export fallback leaked the database password'
+fi
+pre_file="$(find "$export_fb_home/backups/pre-restore" -maxdepth 1 -type f -name '*.sql.gz' -print -quit 2>/dev/null || true)"
+[[ -n "$pre_file" && -s "$pre_file" ]] || fail 'restore export fallback did not write the pre-restore safety copy'
+gzip -t "$pre_file" || fail 'restore export fallback pre-restore copy is invalid gzip'
+pre_sha="$(sha256_of "$pre_file")"
+pre_sidecar_sha="$(awk '{print $1}' "$pre_file.sha256")"
+[[ "$pre_sha" == "$pre_sidecar_sha" ]] || fail 'restore export fallback sidecar does not match the pre-restore copy'
+gzip -dc "$pre_file" > "$tmp/pre-restore-fallback.sql"
+fb_dump_sha="$(sed -n 's/^DUMP_SHA=\([0-9a-f]*\) BYTES=.*$/\1/p' "$export_fb_home/mariadb-dump.log" | head -1)"
+fb_dump_bytes="$(sed -n 's/^DUMP_SHA=[0-9a-f]* BYTES=\([0-9]*\)$/\1/p' "$export_fb_home/mariadb-dump.log" | head -1)"
+[[ "$(sha256_of "$tmp/pre-restore-fallback.sql")" == "$fb_dump_sha" && "$(wc -c < "$tmp/pre-restore-fallback.sql" | tr -d ' ')" == "$fb_dump_bytes" ]] \
+  || fail 'pre-restore fallback archive does not reproduce the exact direct dump bytes'
+grep -Fq 'STUB_MARIADB_DUMP_MARKER' "$tmp/pre-restore-fallback.sql" || fail 'pre-restore fallback archive is missing the dump marker'
+grep -Fq 'CREATE TABLE wp_posts' "$tmp/pre-restore-fallback.sql" && grep -Fq 'synthetic-row-20000' "$tmp/pre-restore-fallback.sql" \
+  || fail 'pre-restore fallback archive is incomplete or truncated'
+pass 'restore pre-restore export falls back to direct dump with exact bytes and safe credentials'
+
+# WP-CLI db import unavailable: the verified point must import through the
+# direct client fallback and complete the same verified restore.
+import_fb_home="$(fresh_home 'restore-import-fallback')"
+if ! import_fb_out="$(STUB_FAIL_IMPORT=1 run_restore "$import_fb_home" --point 20260101T000000Z --confirm RESTORE 2>&1)"; then
+  fail "restore failed when only WP-CLI db import was unavailable: $import_fb_out"
+fi
+case "$import_fb_out" in
+  *'DB_IMPORT=direct-fallback'*'RESTORE=ok'*|*'RESTORE=ok'*'DB_IMPORT=direct-fallback'*) : ;;
+  *) fail "restore import fallback did not report the expected markers: $import_fb_out" ;;
+esac
+grep -Fq 'wp db import -' "$import_fb_home/stub.log" || fail 'restore import fallback did not attempt WP-CLI db import first'
+grep -Fq 'wp db export ' "$import_fb_home/stub.log" || fail 'restore import fallback bypassed the WP-CLI pre-restore export'
+grep -Fq -- '--default-character-set=utf8mb4 --host=db.example --port=3307 --user=wp_user wptest_db' "$import_fb_home/mariadb-import.log" \
+  || fail "restore import fallback arguments are wrong: $(cat "$import_fb_home/mariadb-import.log")"
+if grep -Fq 'super-secret-pass' "$import_fb_home/mariadb-import.log" "$import_fb_home/stub.log" || grep -Fq 'super-secret-pass' <<<"$import_fb_out"; then
+  fail 'restore import fallback leaked the database password'
+fi
+[[ "$(grep -c '^ARGS=' "$import_fb_home/mariadb-import.log")" == '1' ]] || fail 'restore import fallback invoked the direct client more than once'
+gzip -dc "$import_fb_home/backups/points/20260101T000000Z/database.sql.gz" > "$tmp/point-import.sql"
+expected_import_sha="$(sha256_of "$tmp/point-import.sql")"
+expected_import_bytes="$(wc -c < "$tmp/point-import.sql" | tr -d ' ')"
+grep -Fq "IMPORT_SHA=$expected_import_sha BYTES=$expected_import_bytes" "$import_fb_home/mariadb-import.log" \
+  || fail 'restore import fallback did not pass the exact decompressed point database bytes'
+grep -Fq 'RESTORED_MARKER=restored-old' "$import_fb_home/domains/delnavazan.com/public_html/rollback-marker.txt" \
+  || fail 'restore import fallback did not complete the application file restore'
+[[ ! -f "$import_fb_home/stub-state/active" ]] || fail 'restore import fallback left maintenance mode enabled after a healthy smoke'
+pass 'restore database import falls back to the direct client with exact bytes and safe credentials'
+
+# Total pre-restore export failure must stop before touching the database or
+# files, leave maintenance active and leave no partial archive behind.
+export_fail_home="$(fresh_home 'restore-export-fallback-fail')"
+export_fail_before="$(sha256_of "$export_fail_home/domains/delnavazan.com/public_html/live-marker.txt")"
+export_fail_rc=0
+( STUB_FAIL_DB_EXPORT=1 STUB_DUMP_FAIL=1
+  run_restore "$export_fail_home" --point 20260101T000000Z --confirm RESTORE > "$tmp/export-fallback-fail.out" 2>&1 ) || export_fail_rc=$?
+if (( export_fail_rc == 0 )); then
+  fail 'restore accepted an unavailable pre-restore export fallback'
+fi
+grep -Fq 'pre-restore database export failed' "$tmp/export-fallback-fail.out" \
+  || fail "pre-restore export failure did not name the export: $(cat "$tmp/export-fallback-fail.out")"
+if grep -q 'db import' "$export_fail_home/stub.log" || { [[ -f "$export_fail_home/mariadb-import.log" ]] && grep -q '^ARGS=' "$export_fail_home/mariadb-import.log"; }; then
+  fail 'a failed pre-restore export must stop before the database import'
+fi
+[[ "$(sha256_of "$export_fail_home/domains/delnavazan.com/public_html/live-marker.txt")" == "$export_fail_before" ]] \
+  || fail 'a failed pre-restore export must leave the application files untouched'
+[[ -f "$export_fail_home/stub-state/active" ]] || fail 'a failed pre-restore export must leave maintenance mode active'
+if find "$export_fail_home/backups/pre-restore" -maxdepth 1 -type f -print -quit 2>/dev/null | grep -q .; then
+  fail 'a failed pre-restore export left a partial archive behind'
+fi
+if grep -Fq 'super-secret-pass' "$export_fail_home/mariadb-dump.log" "$export_fail_home/stub.log" "$tmp/export-fallback-fail.out"; then
+  fail 'failed pre-restore export leaked the database password'
+fi
+pass 'restore fails closed when both pre-restore export paths fail'
 
 # Force accepts the schema mismatch but still restores.
 force_home="$(fresh_home 'force')"

@@ -1164,6 +1164,23 @@ jobs:
           DZN_COMPOSE_PROJECT: dzn-release-diagnostic-runtime
           DZN_WP_PORT: 18107
         run: platform/runtime/bin/destroy.sh YES || true
+      # The restore-point database fallback proof rides the same required runtime
+      # check. It drives the real restore-point.sh direct dump/import fallback
+      # against disposable MariaDB 11.4 with a proc_open-disabled WP-CLI wrapper.
+      - name: Run disposable restore-point fallback runtime
+        if: needs.risk-classification.outputs.rca == '3'
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-restore-point-fallback-runtime
+          DZN_COMPOSE_PROJECT: dzn-restore-point-fallback-runtime
+          DZN_WP_PORT: 18108
+        run: platform/runtime/bin/run-restore-point-fallback-runtime.sh
+      - name: Dispose restore-point fallback runtime
+        if: always() && needs.risk-classification.outputs.rca == '3'
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-restore-point-fallback-runtime
+          DZN_COMPOSE_PROJECT: dzn-restore-point-fallback-runtime
+          DZN_WP_PORT: 18108
+        run: platform/runtime/bin/destroy.sh YES || true
       - name: Dispose runtime
         if: always() && needs.risk-classification.outputs.rca == '3'
         env:

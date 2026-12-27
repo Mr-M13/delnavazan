@@ -1306,6 +1306,13 @@ is optional strict parity. Docker is required only for the runtime suites.
   never tees raw output to Actions logs. Its offline source contract,
   `bash deployment/qa/diagnose-post-intro-enrolment-contract.sh`, runs in the PR gate's
   production-tooling step and proves the payload executes SELECT statements only.
+- **Bounded SSH connection handling:** every production SSH workflow pins `StrictHostKeyChecking yes`,
+  `BatchMode yes`, `ConnectTimeout 20`, `ServerAliveInterval 15` and `ServerAliveCountMax 3`;
+  the read-only `production-release-diagnostic.sh` retries at most once only for recognised
+  pre-connect transport failures (never authentication, host-key or remote-script failures),
+  captures stdout so failed attempts emit no partial payload, and reports the attempt count;
+  mutating deploy/corrective workflows never wrap the remote operation in a blind retry. Covered
+  by `deployment/qa/production-release-diagnostic-contract.sh`.
 - **Calendar recovery and static-serving diagnostics:** `production-calendar-job-recovery.php`
   emits safe machine error codes only (no character-filtered error hint text), and
   `production-static-serving-diagnostic.sh` emits only `.htaccess` directive names and

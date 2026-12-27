@@ -6,7 +6,7 @@ required CI 27/27 and temporary DeepSeek independent-session review APPROVED exa
 GPT-6.2 approval; consolidated GPT-6.2 cross-model review queued). ATF-029/043/044 remain **not
 operationally verified or closed** pending operator O-1/O-2 evidence, verification of actual completed
 Lessons end-to-end and formal/cross-model verification; all 57 findings remain OPEN/unwaived and all
-ATF items remain 0/52 operationally verified/closed. No direct production database edit, interactive
+ATF items remain 0/58 operationally verified/closed (ATF-053 externally assigned and ATF-054–058 notification admin gaps registered subsequently; see coordination record [`43`](43-ATF-054-058-NOTIFICATION-ADMIN-GAPS-20261227.md)). No direct production database edit, interactive
 production shell, secret access or blind historical settlement was performed by this session;
 production changes were only the reviewed canonical deployment.
 

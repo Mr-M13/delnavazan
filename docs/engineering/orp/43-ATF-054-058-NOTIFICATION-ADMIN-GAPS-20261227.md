@@ -22,11 +22,18 @@ investigation, implementation or deployment.
   IN PROGRESS**; owned by that session through implementation, independent review, exact-head CI,
   canonical deployment, guarded production report/test/recovery dispatch and operational/provider
   verification.
-- **Monitoring snapshot (2026-12-27):** PR #1409 was observed open at merged-base head
-  `da0f0861b20a87bc872c54c5d682fff1ca8bba79`; fifth temporary independent review and exact-head PR
-  runtime gate were running. Earlier review cycles and fixes are recorded on PR #1409. No ATF-053
-  deployment or operational closure is claimed here; final evidence will be incorporated into the ORP
-  registers when available.
+- **Monitoring snapshot (2026-12-27):** PR #1409 merged at 2026-12-27T11:33:22Z as
+  `c61a3905b20e1f038318d21741c77acdd342a8cc` from reviewed head
+  `da0f0861b20a87bc872c54c5d682fff1ca8bba79`; exact-head PR runtime gate run `52101454454` was
+  **27/27 SUCCESS**. Earlier review cycles and fixes are recorded on PR #1409 (temporary DeepSeek
+  substitution only; never GPT-6.2 approval; required checks remained the merge gate). First
+  canonical deploy attempt run `52102273302` failed at the pre-deploy
+  `Require successful PR runtime gate for exact SHA` step while post-merge main gate run
+  `52102251282` was still queued; the deploy job was skipped and **no remote mutation occurred**.
+  Production remains `main-fb578857dc1d`; successful canonical deploy, guarded production
+  report/test/recover dispatch and live provider/operational verification remain pending and are
+  monitored without duplication by this session. Final ATF-053 evidence will be incorporated into
+  the ORP registers when available; no ATF-053 deployment or operational closure is claimed here.
 - **No duplication:** this docs session has not edited notification source, controllers, workers,
   adapters, tests, recovery scripts, workflows, `AGENTS.md`, `platform/docs/NOTIFICATION-TEMPLATE-INVENTORY.*`
   or `platform/docs/SMS-IR-PROVIDER-READINESS.md`. It only records the external assignment and

@@ -109,6 +109,13 @@ export PATH="$work/bin:$PATH"
 # shellcheck disable=SC1090
 source "$restore_sh"
 
+# Establish the same production-equivalent persistent maintenance barrier that
+# restore_database() enforces; this disposable fixture does not run main().
+write_persistent_maintenance_marker "$DZN_BACKUP_WP_ROOT" \
+  || { echo 'could not establish the persistent maintenance barrier in the scratch fixture.' >&2; exit 1; }
+restore_maintenance_barrier_exact "$DZN_BACKUP_WP_ROOT" \
+  || { echo 'persistent maintenance barrier verification failed in the scratch fixture.' >&2; exit 1; }
+
 take_pre_restore_export > "$work/pre-restore.out"
 grep -Fq 'DB_EXPORT=direct-fallback' "$work/pre-restore.out" \
   || { echo 'pre-restore export did not use the direct dump fallback.' >&2; cat "$work/pre-restore.out" >&2; exit 1; }

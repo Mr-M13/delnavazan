@@ -645,6 +645,9 @@ direct_database_import(){
   if [[ -n "$DZN_DB_HOST" && "$DZN_DB_HOST" != 'localhost' ]]; then args+=(--host="$DZN_DB_HOST"); fi
   if [[ -n "$DZN_DB_PORT" ]]; then args+=(--port="$DZN_DB_PORT"); fi
   if [[ -n "$DZN_DB_SOCKET" ]]; then args+=(--socket="$DZN_DB_SOCKET"); fi
+  if ! restore_maintenance_barrier_exact "$DZN_ROOT"; then
+    fail 'restore maintenance barrier is missing or was replaced during direct fallback connection discovery; direct import client was not started; database state may be partial and requires operator verification'
+  fi
   local rc=0
   gzip -dc "$archive" | MYSQL_PWD="$DZN_DB_PASS" "$client" "${args[@]}" --user="$DZN_DB_USER" "$DZN_DB_NAME" >/dev/null 2>&1 || rc=$?
   DZN_DB_PASS=''

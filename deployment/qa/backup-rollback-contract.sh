@@ -241,6 +241,8 @@ runtime_fallback="$ROOT/platform/runtime/bin/run-restore-point-fallback-runtime.
 [[ -f "$runtime_fallback" ]] || fail 'the real-MariaDB restore fallback runtime script is missing'
 need "$runtime_fallback" 'mariadb-dump --no-defaults --protocol=TCP'
 need "$runtime_fallback" 'mariadb --no-defaults --protocol=TCP'
+need "$runtime_fallback" 'write_persistent_maintenance_marker'
+need "$runtime_fallback" 'restore_maintenance_barrier_exact'
 readme="$ROOT/deployment/README.md"
 need "$readme" 'newest **1** complete deploy preflight directory'
 need "$readme" 'remove every older complete preflight directory **whole**'
@@ -298,6 +300,9 @@ if [[ "$cmd" == maintenance-mode* ]]; then
 else
   printf 'wp %s\n' "$cmd" >> "$log"
 fi
+if [[ "$cmd" == config\ get\ * && "${DZN_STUB_DROP_MAINTENANCE_DURING_FALLBACK_DISCOVERY:-0}" == '1' && -f "$state/fallback_discovery_pending" && -n "$path" ]]; then
+  rm -f "$path/.maintenance"
+fi
 case "$cmd" in
   'maintenance-mode is-active')
     if [[ -n "$path" && -f "$path/.maintenance" ]]; then exit 0
@@ -349,6 +354,9 @@ case "$cmd" in
     fi
     exit 0 ;;
   'db import '*)
+    if [[ "${DZN_STUB_DROP_MAINTENANCE_DURING_FALLBACK_DISCOVERY:-0}" == '1' ]]; then
+      : > "$state/fallback_discovery_pending"
+    fi
     if [[ "${DZN_STUB_DROP_MAINTENANCE_BEFORE_IMPORT:-0}" == '1' && -n "$path" ]]; then
       rm -f "$path/.maintenance"
     fi
@@ -566,6 +574,7 @@ run_restore(){
     DZN_STUB_VERIFY_PERSISTENT_MAINTENANCE="${STUB_VERIFY_PERSISTENT_MAINTENANCE:-0}" \
     DZN_STUB_DROP_MAINTENANCE_BEFORE_IMPORT="${STUB_DROP_MAINTENANCE_BEFORE_IMPORT:-0}" \
     DZN_STUB_DROP_MAINTENANCE_AFTER_EXPORT="${STUB_DROP_MAINTENANCE_AFTER_EXPORT:-0}" \
+    DZN_STUB_DROP_MAINTENANCE_DURING_FALLBACK_DISCOVERY="${STUB_DROP_MAINTENANCE_DURING_FALLBACK_DISCOVERY:-0}" \
     DZN_STUB_LIVE_ROOT="${STUB_WP_ROOT:-$home/domains/delnavazan.com/public_html}" \
     DZN_BACKUP_ROOT="${STUB_BACKUP_ROOT:-$home/backups}" \
     bash "$restore_sh" "$@"
@@ -1770,6 +1779,21 @@ fi
 [[ -f "$lost_primary_home/domains/delnavazan.com/public_html/.maintenance" ]] || fail 'post-primary barrier loss did not restore maintenance'
 grep -Fq 'PHP_INT_MAX' "$lost_primary_home/domains/delnavazan.com/public_html/.maintenance" || fail 'post-primary barrier loss did not restore the persistent maintenance barrier'
 pass 'script blocks direct fallback after barrier loss during a failed primary import and reports partial-database risk'
+
+# Barrier lost during fallback connection discovery: the final boundary check must prevent client launch.
+fallback_lost_home="$(fresh_home 'barrier-lost-during-fallback-discovery')"
+if out="$(STUB_FAIL_IMPORT=1 STUB_DROP_MAINTENANCE_DURING_FALLBACK_DISCOVERY=1 run_restore "$fallback_lost_home" --point 20260101T000000Z --confirm RESTORE 2>&1)"; then
+  fail 'restore launched direct fallback after barrier loss during connection discovery'
+fi
+case "$out" in *'during direct fallback connection discovery'*'direct import client was not started'*'database state may be partial'*) : ;; *) fail "fallback discovery barrier loss was not refused with partial-state warning: $out" ;; esac
+grep -q 'db import' "$fallback_lost_home/stub.log" || fail 'fallback discovery barrier loss test did not attempt primary import'
+grep -q 'config get DB_HOST' "$fallback_lost_home/stub.log" || fail 'fallback connection discovery did not run before the final barrier check'
+if [[ -e "$fallback_lost_home/mariadb-import.log" && -s "$fallback_lost_home/mariadb-import.log" ]]; then
+  fail 'direct import client started after barrier loss during connection discovery'
+fi
+[[ -f "$fallback_lost_home/domains/delnavazan.com/public_html/.maintenance" ]] || fail 'fallback discovery barrier loss did not restore maintenance'
+grep -Fq 'PHP_INT_MAX' "$fallback_lost_home/domains/delnavazan.com/public_html/.maintenance" || fail 'fallback discovery barrier loss did not restore the persistent maintenance barrier'
+pass 'script stops direct import when barrier is lost during fallback connection discovery and restores persistent maintenance'
 
 # Force accepts the schema mismatch but still restores.
 force_home="$(fresh_home 'force')"

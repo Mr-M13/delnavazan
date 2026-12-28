@@ -1097,7 +1097,8 @@ is optional strict parity. Docker is required only for the runtime suites.
   `--no-defaults` and an explicit `--protocol=TCP` round-trip a probe table (including utf8mb4
   data) through a pre-restore safety copy and direct import into MariaDB 11.4, preserving argument
   order and endpoint with `MYSQL_PWD`-only credentials, sidecar/gzip integrity and no password in
-  argv/logs.
+  argv/logs. The runtime fixture establishes the same persistent root maintenance marker before
+  calling the restored import path.
   Running these suites inside the already-required
   `Post-intro runtime lifecycle` check makes it enforceable without changing the `Protect main`
   ruleset. No owner settings action is required, and no administrator bypass is used or needed.
@@ -1386,8 +1387,9 @@ is optional strict parity. Docker is required only for the runtime suites.
   identity, and staged maintenance-barrier verification all complete before pre-restore
   export/import. The maintenance barrier is the WordPress root `.maintenance` file with a
   non-expiring operator-cleared `$upgrading = PHP_INT_MAX` value (matching WordPress's active
-  rule while never time-expiring; verified at staging, immediately before the primary import and
-  again before any direct fallback, before/after swap and around smoke; barrier loss stops the
+  rule while never time-expiring; verified at staging, immediately before the primary import,
+  again before any direct fallback and once more at the direct client launch boundary after
+  fallback connection discovery, before/after swap and around smoke; barrier loss stops the
   restore without retrying, reports possible partial database state, and failure recovery
   restores the persistent barrier until an operator verifies/clears it), not
   `wp-content/.maintenance`; `--dry-run` invokes no WP-CLI for drills; schema/build identity is

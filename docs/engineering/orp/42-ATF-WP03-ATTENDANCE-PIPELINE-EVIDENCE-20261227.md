@@ -20,7 +20,7 @@ production changes were only the reviewed canonical deployment. **Post-deploy ve
 
 Post-deploy read-only production diagnostic run `52098069788` (2026-12-27) on deployed build
 **`main-fb578857dc1d`** (`fb578857dc1d2d4ae3b10f169b33a66744612ccf`), schema 66, maintenance inactive
-(artifact `production-release-diagnostic-fb578857dc1d2d4ae3b10f169b33a66744612ccf`, ID `17971965974`):
+(artifact `production-release-diagnostic-fb578857dc1d2d4ae3b10f169b33a66744612ccf`, ID `17971965974`). Rows below preserve this historical 2026-12-27 baseline except the Finance-exceptions and Notification/recording containment rows, which explicitly cite post-deploy diagnostic `52212892845` (2026-12-28) on `main-5e8d111e8939`:
 
 | Field | Observed value |
 |---|---|
@@ -97,7 +97,7 @@ state directly). A zero value is compatible with all of the following:
 3. **A case exists but is not pending settlement.** At diagnostic `52098069788` the production
    distribution was 4 `settled`, 2 `adjudicated`, 1 `ready_for_review`, 0 `settlement_pending`;
    prior diagnostic `52111516570` reported 5 `settled`, 2 `adjudicated`, 1 `ready_for_review` (post-deploy `52212892845` now reports 5 `settled`, 2 `adjudicated`, 2 `ready_for_review`),
-   0 `settlement_pending`. The one `ready_for_review` case and two adjudicated cases require
+   0 `settlement_pending`. The two `ready_for_review` cases (post-deploy `52212892845`; prior `52111516570` had one) and two adjudicated cases require
    review/verification (and may correspond to reported incomplete classes or to historical
    exceptions), not blind settlement.
 4. **Evidence exists on a superseded/historical schedule version.** A case bound to a revised

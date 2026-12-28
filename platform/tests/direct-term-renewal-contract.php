@@ -15,6 +15,7 @@ $continuation=file_get_contents($root.'/src/Core/Application/DirectTermContinuat
 $policy=file_get_contents($root.'/src/Core/Application/InstalmentDeadlinePolicy.php');
 $settlementHook=file_get_contents($root.'/src/Integrations/DirectTermSettlementHook.php');
 $worker=file_get_contents($root.'/src/Integrations/DirectTermActivationWorker.php');
+$directCommand=file_get_contents($root.'/src/Admin/Cli/DirectTermCommand.php');
 $systemActor=file_get_contents($root.'/src/Core/Application/DirectTermSystemActor.php');
 $teacherAssignment=file_get_contents($root.'/src/Core/Application/TeacherAssignmentService.php');
 $payment=file_get_contents($root.'/src/Core/Application/CommercialPaymentService.php');
@@ -86,6 +87,9 @@ if(!str_contains($systemActor,'FORBIDDEN_CAPABILITIES')||!str_contains($systemAc
 // Registration: the hook, worker and CLI command are wired into the plugin bootstrap.
 if(!str_contains($plugin,'DirectTermSettlementHook::register()')||!str_contains($plugin,'DirectTermActivationWorker::register()')||!str_contains($plugin,'DirectTermCommand::register()'))throw new RuntimeException('The direct-Term hook, worker and CLI command must be registered in the plugin bootstrap');
 if(!str_contains($plugin,"defined( 'WP_CLI' )")||!str_contains($plugin,'DirectTermCommand::register()'))throw new RuntimeException('The direct-Term provisioning command must be WP-CLI only');
+if(!str_contains($directCommand,"RETRY_CONFIRM = 'RETRY_DIRECT_TERM_JOB'")||!str_contains($directCommand,'function retry_job(')||!str_contains($directCommand,'DirectTermActivationWorker::requeue($jobId)')||!str_contains($directCommand,'DirectTermActivationWorker::runJob($jobId)'))throw new RuntimeException('The direct-Term operator retry command must requeue and execute one failed job through the existing worker');
+if(!str_contains($directCommand,"current_user_can('manage_options')")||!str_contains($directCommand,'Invalid confirmation token')||!str_contains($directCommand,'No change made.')||!str_contains($directCommand,'DRY_RUN job='))throw new RuntimeException('The direct-Term retry command must be admin-only, report-first and refuse an invalid confirmation token');
+if(preg_match('/\b(UPDATE|INSERT\s+INTO|DELETE\s+FROM)\b/i',$directCommand)===1)throw new RuntimeException('The direct-Term retry command must not write SQL directly; it delegates to the worker/activation authorities');
 
 // The provisioning authority walks the full canonical chain at creation: establish enrolment →
 // create Term → activate enrolment+Term → assign teacher → createStandard+schedule the 12 sessions →

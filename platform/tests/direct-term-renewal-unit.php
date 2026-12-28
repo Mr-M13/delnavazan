@@ -13,9 +13,58 @@ namespace {
     if (!function_exists('wp_json_encode')) {
         function wp_json_encode($data, int $options = 0): string { return json_encode($data, $options); }
     }
+    $GLOBALS['dzn_dt_unit_actor_option'] = 0;
+    $GLOBALS['dzn_dt_unit_caps'] = array();
+    if (!function_exists('get_option')) {
+        function get_option(string $name, mixed $default = false): mixed {
+            return $name === 'dzn_direct_term_automation_user_id' ? (int) $GLOBALS['dzn_dt_unit_actor_option'] : $default;
+        }
+    }
+    if (!function_exists('get_current_user_id')) {
+        function get_current_user_id(): int { return 7; }
+    }
+    if (!function_exists('current_user_can')) {
+        function current_user_can(string $capability): bool { return in_array($capability, (array) $GLOBALS['dzn_dt_unit_caps'], true); }
+    }
+}
+
+namespace Delnavazan\Platform\Core\Application {
+    final class DirectTermSystemActor {
+        public const USER_OPTION = 'dzn_direct_term_automation_user_id';
+    }
+}
+
+namespace Delnavazan\Platform\Core\Infrastructure\Repository {
+    final class DirectTermActivationRepository {
+        public static array $jobs = array();
+        public function job(int $id): ?object { return self::$jobs[$id] ?? null; }
+    }
+}
+
+namespace Delnavazan\Platform\Integrations {
+    final class DirectTermActivationWorker {
+        public const HOOK = 'dzn_direct_term_activation_dispatch';
+        public static array $requeueCalls = array();
+        public static array $runCalls = array();
+        public static array $runResult = array();
+        public static ?\Throwable $runThrow = null;
+        public static function requeue(int $jobId): void { self::$requeueCalls[] = $jobId; if (self::$runThrow !== null) throw self::$runThrow; }
+        public static function runJob(int $jobId): array { self::$runCalls[] = $jobId; if (self::$runThrow !== null) throw self::$runThrow; return self::$runResult; }
+    }
 }
 
 namespace {
+    final class DznDtFakeWpCliExit extends RuntimeException {}
+    final class WP_CLI {
+        public static array $logs = array();
+        public static array $successes = array();
+        public static array $commands = array();
+        public static function add_command(string $name, mixed $callable): void { self::$commands[] = $name; }
+        public static function log(string $message): void { self::$logs[] = $message; }
+        public static function success(string $message): void { self::$successes[] = $message; }
+        public static function error(string $message): void { throw new DznDtFakeWpCliExit($message); }
+    }
+    require_once dirname(__DIR__) . '/src/Admin/Cli/DirectTermCommand.php';
     require_once dirname(__DIR__) . '/src/Core/Application/DirectEnrolmentIdempotency.php';
     require_once dirname(__DIR__) . '/src/Core/Application/Finance/Pricing/RegionalPricingRule.php';
 
@@ -168,6 +217,77 @@ namespace {
     $reject('A direct-term claim without a pattern reference', static function () use ($commitmentValidator, $directNoPattern, $entitlement, $purchase, $offer) {
         $commitmentValidator::assertClaimBelongsToCommitment($directNoPattern, $entitlement, $purchase, $offer);
     });
+
+    // Direct-Term activation retry CLI: admin-only, report-first, exact token, worker delegation,
+    // completed replay and sanitized failure reporting.
+    $workerClass = \Delnavazan\Platform\Integrations\DirectTermActivationWorker::class;
+    $repoClass = \Delnavazan\Platform\Core\Infrastructure\Repository\DirectTermActivationRepository::class;
+    $cliClass = \Delnavazan\Platform\Admin\Cli\DirectTermCommand::class;
+    $cliClass::register();
+    $assert(in_array('dzn-direct-term', WP_CLI::$commands, true), 'The direct-Term CLI must register dzn-direct-term.');
+    $command = new $cliClass();
+    $job = static fn(string $state, ?string $error = null, int $attempts = 1): object => (object) array(
+        'id' => 1, 'entitlement_id' => 11, 'term_id' => 13, 'offer_id' => 36, 'purchase_id' => 11,
+        'state' => $state, 'attempt_count' => $attempts, 'last_error_code' => $error,
+    );
+    $resetCli = static function (array $jobs) use ($repoClass, $workerClass): void {
+        $repoClass::$jobs = $jobs;
+        $workerClass::$requeueCalls = array();
+        $workerClass::$runCalls = array();
+        $workerClass::$runResult = array();
+        $workerClass::$runThrow = null;
+        WP_CLI::$logs = array();
+        WP_CLI::$successes = array();
+    };
+
+    $resetCli(array(1 => $job('failed', 'direct_term_automation_unconfigured')));
+    $GLOBALS['dzn_dt_unit_caps'] = array();
+    $caught = null;
+    try { $command->retry_job(array('1'), array()); } catch (DznDtFakeWpCliExit $error) { $caught = $error; }
+    $assert($caught !== null && str_contains($caught->getMessage(), 'Administrator authorization is required'), 'Direct-Term retry must refuse an unauthorised caller.');
+    $assert($workerClass::$requeueCalls === array() && $workerClass::$runCalls === array(), 'An unauthorised retry must not call the worker.');
+
+    $GLOBALS['dzn_dt_unit_caps'] = array('manage_options');
+    $GLOBALS['dzn_dt_unit_actor_option'] = 1;
+    $resetCli(array(1 => $job('failed', 'direct_term_automation_unconfigured')));
+    $command->retry_job(array('1'), array());
+    $assert($workerClass::$requeueCalls === array() && $workerClass::$runCalls === array(), 'Report mode must not requeue or run the job.');
+    $logsText = implode("\n", WP_CLI::$logs);
+    $assert(str_contains($logsText, 'DRY_RUN job=1') && str_contains($logsText, 'Actor configured: ready.') && str_contains($logsText, 'No change made.'), 'Report mode must print sanitized job facts, actor state and no-change guidance.');
+
+    $resetCli(array(1 => $job('failed', 'direct_term_automation_unconfigured')));
+    $caught = null;
+    try { $command->retry_job(array('1'), array('confirm' => 'WRONG')); } catch (DznDtFakeWpCliExit $error) { $caught = $error; }
+    $assert($caught !== null && str_contains($caught->getMessage(), 'Invalid confirmation token'), 'A wrong retry confirmation token must be refused.');
+    $assert($workerClass::$requeueCalls === array() && $workerClass::$runCalls === array(), 'A wrong retry token must not call the worker.');
+
+    $resetCli(array(1 => $job('queued')));
+    $caught = null;
+    try { $command->retry_job(array('1'), array('confirm' => 'RETRY_DIRECT_TERM_JOB')); } catch (DznDtFakeWpCliExit $error) { $caught = $error; }
+    $assert($caught !== null && str_contains($caught->getMessage(), 'cannot be retried'), 'A queued job must not be requeued as a failed retry.');
+    $assert($workerClass::$requeueCalls === array(), 'A non-failed job must not reach requeue.');
+
+    $resetCli(array(1 => $job('completed', null, 1)));
+    $command->retry_job(array('1'), array());
+    $assert(str_contains(implode("\n", WP_CLI::$logs), 'already completed') && $workerClass::$requeueCalls === array(), 'A completed job retry must be an idempotent no-op.');
+
+    $resetCli(array(1 => $job('failed', 'direct_term_automation_unconfigured')));
+    $workerClass::$runResult = array('state' => 'completed', 'attempt_count' => 1, 'last_error_code' => null);
+    $command->retry_job(array('1'), array('confirm' => 'RETRY_DIRECT_TERM_JOB'));
+    $assert($workerClass::$requeueCalls === array(1) && $workerClass::$runCalls === array(1), 'Confirmed retry must requeue then run the one job.');
+    $assert(str_contains(implode("\n", WP_CLI::$successes), 'Direct-Term activation job 1 completed (attempts=1).'), 'Confirmed retry must report completion.');
+
+    $resetCli(array(1 => $job('failed', 'direct_term_automation_unconfigured')));
+    $workerClass::$runResult = array('state' => 'failed', 'attempt_count' => 1, 'last_error_code' => 'direct_term_automation_unconfigured');
+    $caught = null;
+    try { $command->retry_job(array('1'), array('confirm' => 'RETRY_DIRECT_TERM_JOB')); } catch (DznDtFakeWpCliExit $error) { $caught = $error; }
+    $assert($caught !== null && str_contains($caught->getMessage(), 'did not complete (state=failed, error=direct_term_automation_unconfigured)'), 'A failed retry result must report the controlled error code.');
+
+    $resetCli(array(1 => $job('failed', 'direct_term_automation_unconfigured')));
+    $workerClass::$runThrow = new RuntimeException("provider-secret\nraw");
+    $caught = null;
+    try { $command->retry_job(array('1'), array('confirm' => 'RETRY_DIRECT_TERM_JOB')); } catch (DznDtFakeWpCliExit $error) { $caught = $error; }
+    $assert($caught !== null && $caught->getMessage() === 'direct_term_retry_failed', 'Raw worker exception text must be sanitized to a controlled code.');
 
     echo "Direct no-intro Term renewal unit passed\n";
 }

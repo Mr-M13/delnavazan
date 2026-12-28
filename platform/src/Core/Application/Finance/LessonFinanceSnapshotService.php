@@ -32,6 +32,11 @@ final class LessonFinanceSnapshotService {
         $this->policies??=new FinancePolicyService();
     }
 
+    /** The immutable snapshot id already recorded for this Lesson, or null. */
+    public function existingSnapshotId(int $lessonId): ?int {
+        $snapshot = $this->snapshots->byLesson($lessonId);
+        return $snapshot ? (int) $snapshot->id : null;
+    }
     /** §8.2 `capture`: the one immutable snapshot of a Lesson, or a recorded blocker. */
     public function capture(int $lessonId,string $rawKey,?string $auditReason=null):array{
         FinanceSupport::requireCapability(self::CAPABILITY);

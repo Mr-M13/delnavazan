@@ -48,12 +48,21 @@ final class LessonFinanceOrchestrationService {
                 $pending['reason'] = 'occurrence_anchor_missing';
                 return $this->defer($lessonId, $trigger, $pending, $actor, $rawKey);
             }
-            $baseKey = 'lesson-finance-capture:' . $lessonId . ':' . (int) $version->id;
-            // A previously refused attempt must not replay its refusal forever: while a debt is open
-            // the retry key carries the debt generation, and once capture succeeds it converges on
-            // the deterministic base key for every later call.
-            $token = $this->recovery->pendingToken($lessonId);
-            $rawKey = $token === null ? $baseKey : $baseKey . ':retry:' . $token;
+            $existingSnapshotId = $this->snapshots->existingSnapshotId($lessonId);
+            if ($existingSnapshotId !== null) {
+                // An earlier refused attempt permanently owns its refused row under the original
+                // base digest; a later convergence must not replay that refusal once the immutable
+                // snapshot exists. This dedicated key enters the existing-snapshot convergence
+                // branch while the refusal evidence stays intact under its own digest.
+                $rawKey = 'lesson-finance-capture-converged:' . $lessonId . ':' . (int) $version->id . ':' . $existingSnapshotId;
+            } else {
+                $baseKey = 'lesson-finance-capture:' . $lessonId . ':' . (int) $version->id;
+                // A previously refused attempt must not replay its refusal forever: while a debt is open
+                // the retry key carries the debt generation, and once capture succeeds it converges on
+                // the deterministic existing-snapshot key above for every later call.
+                $token = $this->recovery->pendingToken($lessonId);
+                $rawKey = $token === null ? $baseKey : $baseKey . ':retry:' . $token;
+            }
             if (current_user_can(self::CAPABILITY)) {
                 $capture = $this->snapshots->capture($lessonId, $rawKey, $trigger);
                 $teacherId = $this->teacherId($lessonId);
@@ -79,7 +88,13 @@ final class LessonFinanceOrchestrationService {
             $disposition = null;
             try {
                 $evaluation = $this->payability->evaluate($lessonId, 'lesson-payability-evaluate:' . $lessonId . ':' . $snapshotId);
-                $disposition = (string) ($evaluation['disposition'] ?? 'pending');
+                $disposition = (string) ($evaluation['disposition'] ?? '');
+                if ($disposition === '') {
+                    // A replay of the recorded evaluation returns its ids without restating the
+                    // disposition; read the effective evaluation so reporting stays truthful.
+                    $currentPayability = $this->payability->effective($lessonId);
+                    $disposition = (string) ($currentPayability['disposition'] ?? 'pending');
+                }
             } catch (\Throwable $error) {
                 $state = 'finance_pending';
                 $pending['reason'] = $this->safeReason($error);

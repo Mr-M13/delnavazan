@@ -59,6 +59,10 @@ final class FinanceRecoveryCommand {
         $model = (string) ($lesson->record_model ?? '');
         $state = (string) ($lesson->lifecycle_state ?? $lesson->status ?? '');
         $confirm = isset($assoc['confirm']) ? (string) $assoc['confirm'] : '';
+        if ($confirm !== self::CONFIRM && $confirm !== '') {
+            \WP_CLI::error('Invalid confirmation token for Finance snapshot backfill. No change was made.');
+            return;
+        }
         if ($confirm !== self::CONFIRM) {
             if ($snapshotId > 0) {
                 \WP_CLI::log('Lesson ' . $lessonId . ' already has immutable Finance snapshot #' . $snapshotId . '; no change made. Re-run with --confirm=' . self::CONFIRM . ' to converge payability through the canonical Finance retry seam.');
@@ -86,6 +90,10 @@ final class FinanceRecoveryCommand {
         }
         if ((string) ($result['state'] ?? '') !== 'captured') {
             $reason = preg_replace('/[^a-z0-9_]/', '', (string) ($result['reason'] ?? 'finance_pending')) ?: 'finance_pending';
+            $capturedSnapshotId = (int) ($result['snapshot_id'] ?? 0);
+            if ($capturedSnapshotId > 0) {
+                \WP_CLI::error('Immutable Finance snapshot #' . $capturedSnapshotId . ' exists for Lesson ' . $lessonId . ', but payability remains pending (' . $reason . '). No duplicate snapshot was created.');
+            }
             \WP_CLI::error('Finance snapshot backfill remains pending (' . $reason . '); no snapshot was asserted.');
         }
         \WP_CLI::success('Immutable Finance snapshot #' . (int) ($result['snapshot_id'] ?? 0)

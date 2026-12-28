@@ -39,7 +39,7 @@ write_plugin_identity(){
 write_contract_config(){
   local file="$1" first_line="$2" db_name="$3" db_host="${4:-db.example:3307}"
   mkdir -p "$(dirname "$file")"
-  printf '%s\n' "$first_line" "define( 'DB_NAME', '$db_name' );" "define( 'DB_USER', 'wp_user' );" "define( 'DB_PASSWORD', 'super-secret-pass' );" "define( 'DB_HOST', '$db_host' );" > "$file"
+  printf '%s\n' "$first_line" "define( 'DB_NAME', '$db_name' );" "define( 'DB_USER', 'wp_user' );" "define( 'DB_PASSWORD', 'super-secret-pass' );" "define( 'DB_HOST', '$db_host' );" "define( 'DB_CHARSET', 'utf8mb4' );" "define( 'AUTH_KEY', 'test-auth-key' );" "\$table_prefix = 'wp_';" "require_once ABSPATH . 'wp-settings.php';" > "$file"
 }
 
 reseal_point(){
@@ -70,6 +70,8 @@ mutate_point_archive(){
     ln -s /etc/passwd "$work/public_html/wp-config.php"
   elif [[ "$mode" == 'build-mismatch' ]]; then
     write_plugin_identity "$work/public_html/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" 'main-bbbbbbbbbbbb' '77'
+  elif [[ "$mode" == 'nonliteral-build' ]]; then
+    printf '%s\n' '<?php' "define( 'DZN_PLATFORM_SCHEMA_VERSION', '77' );" "define( 'DZN_PLATFORM_BUILD_ID', 'main-aaaaaaaaaaaa' . '.evil' );" > "$work/public_html/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
   fi
   tar -C "$work" -czf "$dir/public_html.tar.gz" public_html
   rm -rf "$work"
@@ -146,7 +148,7 @@ need "$restore_sh" "CONFIRM_VALUE='RESTORE'"
 need "$restore_sh" '--confirm'
 need "$restore_sh" 'maintenance-mode activate'
 need "$restore_sh" 'maintenance-mode deactivate'
-need "$restore_sh" 'maintenance-mode is-active'
+need "$restore_sh" 'maintenance_marker_active'
 need "$restore_sh" 'db import -'
 need "$restore_sh" 'mariadb-dump'
 need "$restore_sh" 'mysqldump'
@@ -186,16 +188,18 @@ need "$restore_sh" 'tar -C "$stage" -xzf'
 need "$restore_sh" 'RESTORE=ok'
 # Database restore must precede the file swap: the file swap is the only step
 # that can lose the previous tree, so a failed import must never reach it.
+stage_line="$(grep -nF 'stage_files "$point_dir/$FILES_FILE"' "$restore_sh" | head -1 | cut -d: -f1)"
 db_line="$(grep -nF 'restore_database "$point_dir/$DB_FILE"' "$restore_sh" | head -1 | cut -d: -f1)"
-files_line="$(grep -nF 'restore_files "$point_dir/$FILES_FILE"' "$restore_sh" | head -1 | cut -d: -f1)"
-[[ -n "$db_line" && -n "$files_line" ]] || fail 'restore order is not discoverable'
-(( db_line < files_line )) || fail 'database restore must run before the file restore'
+swap_line="$(grep -nF '  swap_files' "$restore_sh" | head -1 | cut -d: -f1)"
+[[ -n "$stage_line" && -n "$db_line" && -n "$swap_line" ]] || fail 'restore order is not discoverable'
+(( stage_line < db_line )) || fail 'file staging/validation must run before the database import'
+(( db_line < swap_line )) || fail 'database restore must run before the live file swap'
 forbid "$restore_sh" 'wp db reset'
 forbid "$restore_sh" 'DROP DATABASE'
 forbid "$restore_sh" 'TRUNCATE'
 forbid "$restore_sh" 'Authorization:'
 forbid "$restore_sh" 'curl -u'
-pass 'fail-closed boundaries and database-before-files order are present'
+pass 'fail-closed boundaries, pre-import staging and database-before-live-swap order are present'
 
 # ------------------------------------------------------------ secret scan --
 for file in "$backup_sh" "$restore_sh"; do
@@ -292,7 +296,9 @@ case "$cmd" in
       exit 1
     fi
     : > "$state/active"
-    if [[ -n "$path" ]]; then mkdir -p "$path/wp-content"; : > "$path/wp-content/.maintenance"; fi
+    if [[ "${DZN_STUB_ACTIVATE_NO_MARKER:-0}" != '1' ]]; then
+      if [[ -n "$path" ]]; then mkdir -p "$path/wp-content"; : > "$path/wp-content/.maintenance"; fi
+    fi
     printf 'Maintenance mode activated.\n'; exit 0 ;;
   'maintenance-mode deactivate')
     rm -f "$state/active"
@@ -503,6 +509,8 @@ run_restore(){
     WP_ENVIRONMENT_TYPE="${STUB_WP_ENV_TYPE:-production}" \
     DZN_STUB_FAIL_STAGE_ACTIVATE="${STUB_FAIL_STAGE_ACTIVATE:-0}" \
     DZN_STUB_FAIL_REACTIVATE="${STUB_FAIL_REACTIVATE:-0}" \
+    DZN_STUB_ACTIVATE_NO_MARKER="${STUB_ACTIVATE_NO_MARKER:-0}" \
+    DZN_BACKUP_ROOT="${STUB_BACKUP_ROOT:-$home/backups}" \
     bash "$restore_sh" "$@"
 }
 
@@ -1201,6 +1209,7 @@ if grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$bad_b
 fi
 pass 'restore refuses invalid required archive members and archive/manifest build mismatches before mutation'
 
+: > "$alt_override_home/stub.log"
 if out="$(STUB_WP_ROOT="$alt_override_home/elsewhere/public_html" STUB_RESTORE_SMOKE_URL='http://127.0.0.1:8080' \
   run_restore "$alt_override_home" --point 20260101T000000Z --dry-run --confirm RESTORE --allow-alt-root --config-override "$override_file" 2>&1)"; then
   case "$out" in
@@ -1209,6 +1218,9 @@ if out="$(STUB_WP_ROOT="$alt_override_home/elsewhere/public_html" STUB_RESTORE_S
   esac
 else
   fail "restore dry-run with a valid isolated config override failed: $out"
+fi
+if grep -qE '^wp ' "$alt_override_home/stub.log"; then
+  fail 'drill dry-run invoked WP-CLI before returning'
 fi
 if grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$alt_override_home/stub.log"; then
   fail 'restore dry-run with config override mutated state'
@@ -1236,20 +1248,34 @@ pass 'isolated config override requires --allow-alt-root, is refused on producti
 
 # Competing restore lock refuses before any mutation and preserves the existing lock.
 lock_home="$(fresh_home 'restore-lock')"
-mkdir -m 700 "$lock_home/backups/.restore.lock"
-printf 'other-owner\n' > "$lock_home/backups/.restore.lock/owner"
+lock_path="$lock_home/domains/delnavazan.com/.dzn-restore-public_html.lock"
+mkdir -m 700 "$lock_path"
+printf 'other-owner\n' > "$lock_path/owner"
 if out="$(run_restore "$lock_home" --point 20260101T000000Z --confirm RESTORE 2>&1)"; then
   fail 'restore ignored an existing restore lock'
 fi
 case "$out" in
-  *'another restore is already running'*) : ;;
+  *'another restore is already running for this target root'*) : ;;
   *) fail "restore lock refusal did not name the lock: $out" ;;
 esac
-[[ -f "$lock_home/backups/.restore.lock/owner" && "$(cat "$lock_home/backups/.restore.lock/owner")" == 'other-owner' ]] || fail 'restore lock refusal removed or modified another run lock'
+[[ -f "$lock_path/owner" && "$(cat "$lock_path/owner")" == 'other-owner' ]] || fail 'restore lock refusal removed or modified another run lock'
 if grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$lock_home/stub.log"; then
   fail 'restore lock refusal mutated state'
 fi
-pass 'restore refuses a competing run before any mutation and preserves its lock'
+# Same target site with a different backup root must still collide on the site lock.
+mkdir -p "$lock_home/backups-alt/points"
+cp -R "$lock_home/backups/points/20260101T000000Z" "$lock_home/backups-alt/points/"
+if out="$(STUB_BACKUP_ROOT="$lock_home/backups-alt" run_restore "$lock_home" --point 20260101T000000Z --confirm RESTORE 2>&1)"; then
+  fail 'restore with a different backup root ignored the site restore lock'
+fi
+case "$out" in
+  *'another restore is already running for this target root'*) : ;;
+  *) fail "different-backup-root lock refusal did not name the lock: $out" ;;
+esac
+if grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$lock_home/stub.log"; then
+  fail 'different-backup-root lock refusal mutated state'
+fi
+pass 'restore serializes by target site across different backup roots and preserves the lock'
 
 # Pre-existing stage directory is refused before mutation and never deleted.
 real_date="$(command -v date)"
@@ -1290,6 +1316,9 @@ case "$out" in
 esac
 [[ "$(sha256_of "$stage_fail_home/domains/delnavazan.com/public_html/live-marker.txt")" == "$stage_fail_before" ]] || fail 'staged maintenance failure changed the live tree'
 [[ -f "$stage_fail_home/domains/delnavazan.com/public_html/wp-content/.maintenance" ]] || fail 'staged maintenance failure left the live tree without maintenance mode'
+if grep -qE 'db import|db export' "$stage_fail_home/stub.log"; then
+  fail 'staged maintenance failure occurred after database mutation'
+fi
 pass 'restore stops when staged maintenance activation fails and leaves live files untouched'
 
 # Maintenance reactivation report must be honest when activation fails.
@@ -1347,6 +1376,197 @@ if [[ -d "$theme_fail_home/backups/points" ]] && [[ -n "$(ls -A "$theme_fail_hom
   fail 'backup theme missing refusal left a point behind'
 fi
 pass 'backup refuses a tree missing the required theme static asset'
+
+# Real-format config with allowlisted constants, table prefix and standard require_once passes; disallowed routing constants fail.
+disallowed_override="$tmp/disallowed-wp-config.php"
+cp "$override_file" "$disallowed_override"
+printf '%s\n' "define( 'WP_CONTENT_DIR', '/tmp/evil-content' );" >> "$disallowed_override"
+chmod 600 "$disallowed_override"
+if out="$(STUB_WP_ROOT="$alt_override_home/elsewhere/public_html" STUB_RESTORE_SMOKE_URL='http://127.0.0.1:8080' \
+  run_restore "$alt_override_home" --point 20260101T000000Z --dry-run --confirm RESTORE --allow-alt-root --config-override "$disallowed_override" 2>&1)"; then
+  fail 'drill accepted a disallowed WP_CONTENT_DIR routing constant'
+fi
+case "$out" in
+  *'narrow literal define form'*) : ;;
+  *) fail "disallowed routing constant refusal did not name the parser guard: $out" ;;
+esac
+pass 'drill accepts real-format allowlisted config and rejects disallowed routing constants'
+
+# Live root wp-config.php symlink is refused before any mutation; linked target stays untouched.
+linked_home="$(fresh_home 'linked-live-config')"
+linked_target="$tmp/linked-target-config.php"
+cp "$linked_home/domains/delnavazan.com/public_html/wp-config.php" "$linked_target"
+linked_before="$(sha256_of "$linked_target")"
+rm -f "$linked_home/domains/delnavazan.com/public_html/wp-config.php"
+ln -s "$linked_target" "$linked_home/domains/delnavazan.com/public_html/wp-config.php"
+if out="$(run_restore "$linked_home" --point 20260101T000000Z --confirm RESTORE 2>&1)"; then
+  fail 'restore accepted a symlinked live wp-config.php'
+fi
+case "$out" in
+  *'wp-config.php is a symlink'*|*'not a regular file inside the root'*) : ;;
+  *) fail "symlinked live config refusal did not name the guard: $out" ;;
+esac
+[[ "$(sha256_of "$linked_target")" == "$linked_before" ]] || fail 'symlinked live config refusal modified the linked target'
+if grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$linked_home/stub.log"; then
+  fail 'symlinked live config refusal mutated state'
+fi
+pass 'restore refuses a symlinked live wp-config.php without modifying the linked target'
+
+# A failed drill after config binding restores the original live config; failed config recovery preserves recovery material.
+drill_fail_home="$(fresh_home 'drill-import-fail')"
+mkdir -p "$drill_fail_home/elsewhere/public_html"
+write_contract_config "$drill_fail_home/elsewhere/public_html/wp-config.php" '<?php // alt fixture' 'isolated_drill' '127.0.0.1:3307'
+printf '<?php // alt fixture\n' > "$drill_fail_home/elsewhere/public_html/wp-load.php"
+write_plugin_identity "$drill_fail_home/elsewhere/public_html/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" 'main-aaaaaaaaaaaa' '77'
+drill_orig_config_sha="$(sha256_of "$drill_fail_home/elsewhere/public_html/wp-config.php")"
+if out="$(STUB_WP_ROOT="$drill_fail_home/elsewhere/public_html" STUB_RESTORE_SMOKE_URL='http://127.0.0.1:8080' STUB_FAIL_IMPORT=1 STUB_IMPORT_FAIL=1 \
+  run_restore "$drill_fail_home" --point 20260101T000000Z --confirm RESTORE --allow-alt-root --config-override "$override_file" 2>&1)"; then
+  fail 'drill import-failure test unexpectedly succeeded'
+fi
+[[ "$(sha256_of "$drill_fail_home/elsewhere/public_html/wp-config.php")" == "$drill_orig_config_sha" ]] || fail 'failed drill did not restore the original live wp-config.php'
+compgen -G "$drill_fail_home/backups/.restore-live-config-*" >/dev/null && fail 'failed drill left a live-config recovery copy after successful restoration'
+compgen -G "$drill_fail_home/elsewhere/.dzn-restore-public_html.lock" >/dev/null && fail 'failed drill did not release its restore lock'
+pass 'failed drill restores the original live config and releases its lock'
+
+real_cp="$(command -v cp)"
+cp_fail_bin="$tmp/cp-fail-bin"
+mkdir -p "$cp_fail_bin"
+cat > "$cp_fail_bin/cp" <<STUB
+#!/usr/bin/env bash
+args=("\$@")
+last="\${args[\${#args[@]}-1]}"
+prev="\${args[\${#args[@]}-2]:-}"
+if [[ "\$prev" == *'/.restore-live-config-'* && "\$last" == *'/wp-config.php' ]]; then
+  printf 'stub cp: configured config recovery failure\n' >&2
+  exit 1
+fi
+exec "$real_cp" "\$@"
+STUB
+chmod +x "$cp_fail_bin/cp"
+recover_fail_home="$(fresh_home 'drill-config-recovery-fail')"
+mkdir -p "$recover_fail_home/elsewhere/public_html"
+write_contract_config "$recover_fail_home/elsewhere/public_html/wp-config.php" '<?php // alt fixture' 'isolated_drill' '127.0.0.1:3307'
+printf '<?php // alt fixture\n' > "$recover_fail_home/elsewhere/public_html/wp-load.php"
+write_plugin_identity "$recover_fail_home/elsewhere/public_html/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" 'main-aaaaaaaaaaaa' '77'
+if out="$(STUB_WP_ROOT="$recover_fail_home/elsewhere/public_html" STUB_RESTORE_SMOKE_URL='http://127.0.0.1:8080' STUB_FAIL_IMPORT=1 STUB_IMPORT_FAIL=1 STUB_PATH_PREFIX="$cp_fail_bin:" \
+  run_restore "$recover_fail_home" --point 20260101T000000Z --confirm RESTORE --allow-alt-root --config-override "$override_file" 2>&1)"; then
+  fail 'drill config-recovery failure test unexpectedly succeeded'
+fi
+case "$out" in
+  *'original live wp-config.php could not be restored'*'preserved at '*'.restore-live-config-'*) : ;;
+  *) fail "failed config recovery did not preserve and report recovery material: $out" ;;
+esac
+compgen -G "$recover_fail_home/backups/.restore-live-config-*" >/dev/null || fail 'failed config recovery deleted the preserved original config'
+[[ -d "$recover_fail_home/elsewhere/.dzn-restore-public_html.lock" ]] || fail 'failed config recovery released the target lock'
+rm -rf "$recover_fail_home/elsewhere/.dzn-restore-public_html.lock"
+pass 'failed config recovery preserves original config and target lock for the operator'
+
+# Source override replacement after validation but before lock/binding is refused by the captured hash.
+mutable_override="$tmp/mutable-wp-config.php"
+cp "$override_file" "$mutable_override"
+chmod 600 "$mutable_override"
+real_date2="$(command -v date)"
+mutate_date_bin="$tmp/date-mutate-bin"
+mkdir -p "$mutate_date_bin"
+cat > "$mutate_date_bin/date" <<STUB
+#!/usr/bin/env bash
+if [[ "\$*" == '-u +%Y%m%dT%H%M%SZ' && -n "\${DZN_MUTATE_OVERRIDE_TARGET:-}" ]]; then
+  printf '%s\n' '<?php' "define( 'DB_NAME', 'different_after_validation' );" "define( 'DB_USER', 'wp_user' );" "define( 'DB_PASSWORD', 'super-secret-pass' );" "define( 'DB_HOST', '127.0.0.1:3307' );" > "\$DZN_MUTATE_OVERRIDE_TARGET"
+fi
+exec "$real_date2" "\$@"
+STUB
+chmod +x "$mutate_date_bin/date"
+mutation_home="$(fresh_home 'override-post-validation-change')"
+mkdir -p "$mutation_home/elsewhere/public_html"
+write_contract_config "$mutation_home/elsewhere/public_html/wp-config.php" '<?php // alt fixture' 'isolated_drill' '127.0.0.1:3307'
+printf '<?php // alt fixture\n' > "$mutation_home/elsewhere/public_html/wp-load.php"
+write_plugin_identity "$mutation_home/elsewhere/public_html/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" 'main-aaaaaaaaaaaa' '77'
+mutation_orig_sha="$(sha256_of "$mutation_home/elsewhere/public_html/wp-config.php")"
+if out="$(STUB_WP_ROOT="$mutation_home/elsewhere/public_html" STUB_RESTORE_SMOKE_URL='http://127.0.0.1:8080' STUB_PATH_PREFIX="$mutate_date_bin:" DZN_MUTATE_OVERRIDE_TARGET="$mutable_override" \
+  run_restore "$mutation_home" --point 20260101T000000Z --confirm RESTORE --allow-alt-root --config-override "$mutable_override" 2>&1)"; then
+  fail 'drill accepted a config override replaced after initial validation'
+fi
+case "$out" in
+  *'isolated config override changed after validation'*) : ;;
+  *) fail "post-validation override change was not refused by hash binding: $out" ;;
+esac
+[[ "$(sha256_of "$mutation_home/elsewhere/public_html/wp-config.php")" == "$mutation_orig_sha" ]] || fail 'post-validation override change modified the live config'
+if grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$mutation_home/stub.log"; then
+  fail 'post-validation override change refused after mutation'
+fi
+pass 'drill binds validated override bytes and rejects post-validation source replacement before mutation'
+
+# Bare Unix-socket transport is passed only via --socket and never treated as a hostname.
+socket_home="$(fresh_home 'socket-transport')"
+if ! out="$(STUB_FAIL_DB_EXPORT=1 STUB_DB_HOST='/tmp/isolated-mysql.sock' run_restore "$socket_home" --point 20260101T000000Z --confirm RESTORE 2>&1)"; then
+  fail "restore export fallback with bare socket host failed: $out"
+fi
+grep -Fq -- '--socket=/tmp/isolated-mysql.sock --user=wp_user wptest_db' "$socket_home/mariadb-dump.log" || fail "bare socket dump arguments were wrong: $(cat "$socket_home/mariadb-dump.log")"
+if grep -Fq -- '--host=' "$socket_home/mariadb-dump.log"; then
+  fail 'bare socket path was treated as a database hostname'
+fi
+pass 'direct database transport parser treats bare socket path as socket, not hostname'
+
+# Activation reporting success without an active marker must fail closed before database mutation.
+no_marker_home="$(fresh_home 'activate-no-marker')"
+if out="$(STUB_ACTIVATE_NO_MARKER=1 run_restore "$no_marker_home" --point 20260101T000000Z --confirm RESTORE 2>&1)"; then
+  fail 'restore accepted maintenance activation without an active marker'
+fi
+if grep -qE 'db import|db export' "$no_marker_home/stub.log"; then
+  fail 'activation-without-marker failure reached database mutation'
+fi
+pass 'restore refuses maintenance activation that does not produce an active marker'
+
+# Direct client transport parser handles IPv6 bracket host and port.
+ipv6_home="$(fresh_home 'ipv6-transport')"
+if ! out="$(STUB_FAIL_DB_EXPORT=1 STUB_DB_HOST='[::1]:3307' run_restore "$ipv6_home" --point 20260101T000000Z --confirm RESTORE 2>&1)"; then
+  fail "restore export fallback with IPv6 local host failed: $out"
+fi
+grep -Fq -- '--host=::1 --port=3307 --user=wp_user wptest_db' "$ipv6_home/mariadb-dump.log" || fail "IPv6 direct dump arguments were wrong: $(cat "$ipv6_home/mariadb-dump.log")"
+pass 'direct database transport parser handles bracketed IPv6 host with port'
+
+# Backup detects a code change between identity read and archive capture.
+drift_home="$(fresh_home 'backup-capture-drift')"
+rm -rf "$drift_home/backups/points/20260101T000000Z"
+drift_plugin="$drift_home/domains/delnavazan.com/public_html/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
+real_tar2="$(command -v tar)"
+drift_bin="$tmp/tar-drift-bin"
+mkdir -p "$drift_bin"
+cat > "$drift_bin/tar" <<STUB
+#!/usr/bin/env bash
+write_plugin_identity() {
+  local file="\$1" build="\$2" schema="\$3"
+  printf '%s\n' '<?php' "define( 'DZN_PLATFORM_SCHEMA_VERSION', '\$schema' );" "define( 'DZN_PLATFORM_BUILD_ID', '\$build' );" > "\$file"
+}
+if [[ " \$* " == *'-czf'* && " \$* " == *'public_html'* ]]; then
+  write_plugin_identity "$drift_plugin" 'main-bbbbbbbbbbbb' '77'
+fi
+exec "$real_tar2" "\$@"
+STUB
+chmod +x "$drift_bin/tar"
+if out="$(STUB_PATH_PREFIX="$drift_bin:" run_backup "$drift_home" 2>&1)"; then
+  fail 'backup accepted archive bytes whose captured build drifted from the recorded build'
+fi
+case "$out" in
+  *'captured plugin build'*) : ;;
+  *) fail "capture drift refusal did not name the captured identity: $out" ;;
+esac
+if [[ -d "$drift_home/backups/points" ]] && [[ -n "$(ls -A "$drift_home/backups/points" 2>/dev/null)" ]]; then
+  fail 'capture drift refusal left a point behind'
+fi
+pass 'backup verifies captured archive plugin identity against the recorded manifest identity'
+
+# Nonliteral/concatenated plugin identity must be rejected by strict parser during restore preflight.
+nonliteral_home="$(fresh_home 'nonliteral-identity')"
+mutate_point_archive "$nonliteral_home/backups/points/20260101T000000Z" 'nonliteral-build'
+if out="$(run_restore "$nonliteral_home" --point 20260101T000000Z --dry-run --confirm RESTORE 2>&1)"; then
+  fail 'restore accepted a concatenated nonliteral plugin build identity'
+fi
+case "$out" in
+  *'application-file archive platform build'*) : ;;
+  *) fail "nonliteral identity refusal did not name the archive identity check: $out" ;;
+esac
+pass 'restore rejects nonliteral concatenated plugin identity declarations before mutation'
 
 # Force accepts the schema mismatch but still restores.
 force_home="$(fresh_home 'force')"

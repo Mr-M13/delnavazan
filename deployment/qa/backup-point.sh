@@ -86,27 +86,33 @@ php_string_define(){
     $file=(string)($argv[1]??""); $name=(string)($argv[2]??"");
     $src=is_file($file)?@file_get_contents($file):false;
     if(!is_string($src)){exit(2);}
-    $tokens=token_get_all($src); $n=count($tokens);
+    $tokens=token_get_all($src); $n=count($tokens); $matches=0; $valueOut=null;
+    $skip=function($j) use($tokens,$n){
+      while($j<$n&&is_array($tokens[$j])&&in_array($tokens[$j][0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$j++;}
+      return $j;
+    };
     for($i=0;$i<$n;$i++){
       $tok=$tokens[$i];
       if(!is_array($tok)||$tok[0]!==T_STRING||strtolower($tok[1])!=="define"){continue;}
-      $j=$i+1;
-      while($j<$n&&is_array($tokens[$j])&&in_array($tokens[$j][0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$j++;}
+      $j=$skip($i+1);
       if(($tokens[$j]??null)!=="("){continue;}
-      $j++;
-      while($j<$n&&is_array($tokens[$j])&&in_array($tokens[$j][0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$j++;}
+      $j=$skip($j+1);
       if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING){continue;}
       $found=stripcslashes(substr($tokens[$j][1],1,-1));
-      $j++;
-      while($j<$n&&is_array($tokens[$j])&&in_array($tokens[$j][0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$j++;}
+      if($found!==$name){continue;}
+      $j=$skip($j+1);
       if(($tokens[$j]??null)!==","){continue;}
-      $j++;
-      while($j<$n&&is_array($tokens[$j])&&in_array($tokens[$j][0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$j++;}
+      $j=$skip($j+1);
       if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING){continue;}
       $value=stripcslashes(substr($tokens[$j][1],1,-1));
-      if($found===$name){echo $value;exit(0);}
+      $j=$skip($j+1);
+      if(($tokens[$j]??null)!==")"){continue;}
+      $j=$skip($j+1);
+      if(($tokens[$j]??null)!==";"){continue;}
+      $matches++; $valueOut=$value;
     }
-    exit(3);
+    if($matches===1){echo $valueOut;exit(0);}
+    exit($matches>1?4:3);
   ' "$file" "$name" 2>/dev/null
 }
 
@@ -223,7 +229,7 @@ push_offsite(){
 }
 
 main(){
-  local arg env_type build schema plugin_identity plugin_schema stamp created point base parent excluded rel_backup member_types required theme_probe_ok static_rel
+  local arg env_type build schema plugin_identity plugin_schema stamp created point base parent excluded rel_backup member_types required theme_probe_ok static_rel captured_identity captured_build captured_schema
   local db_sha files_sha db_bytes files_bytes offsite='skipped' tar_args=()
 
   for arg in "$@"; do
@@ -303,10 +309,33 @@ main(){
     db_pass="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes config get DB_PASSWORD)" || fail 'database password is unavailable'
     db_host="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes config get DB_HOST)" || fail 'database host is unavailable'
     [[ -n "$db_name" && -n "$db_user" ]] || fail 'database credentials are incomplete'
-    host="$db_host"; port=''; socket=''
-    if [[ "$db_host" == *:* ]]; then
-      host="${db_host%%:*}"; rest="${db_host#*:}"
-      if [[ "$rest" =~ ^[0-9]+$ ]]; then port="$rest"; else socket="$rest"; fi
+    host="$db_host"; port=''; socket=''; rest=''
+    case "$db_host" in
+      /*)
+        host=''; socket="$db_host" ;;
+      \[::1\])
+        host='::1' ;;
+      \[::1\]:*)
+        host='::1'; rest="${db_host#\[::1\]}" ;;
+      ::1)
+        host='::1' ;;
+      ::1:*)
+        host='::1'; rest="${db_host#::1}" ;;
+      localhost|127.0.0.1)
+        host="$db_host" ;;
+      localhost:*|127.0.0.1:*)
+        host="${db_host%%:*}"; rest="${db_host#*:}" ;;
+      *:*)
+        host="${db_host%%:*}"; rest="${db_host#*:}" ;;
+      *)
+        host="$db_host" ;;
+    esac
+    if [[ -n "$rest" ]]; then
+      if [[ "$rest" == :* ]]; then rest="${rest#:}"; fi
+      if [[ "$rest" =~ ^[0-9]+$ ]]; then port="$rest"
+      elif [[ "$rest" == /* ]]; then socket="$rest"
+      else fail 'database host is malformed'
+      fi
     fi
     if [[ -z "$socket" && "$host" == 'localhost' ]]; then
       socket="$(php -r 'echo ini_get("mysqli.default_socket");' 2>/dev/null || true)"
@@ -384,6 +413,13 @@ main(){
   done
   rm -f "$DZN_WORK/files.list"
   (( theme_probe_ok == 1 )) || fail 'file archive is missing a regular Delnavazan theme static probe asset'
+  captured_identity="$DZN_WORK/captured-identity.php"
+  tar -xOzf "$DZN_WORK/public_html.tar.gz" "$base/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" > "$captured_identity" 2>/dev/null || fail 'captured platform identity file could not be read from the archive'
+  captured_build="$(php_string_define "$captured_identity" DZN_PLATFORM_BUILD_ID || true)"
+  captured_schema="$(php_string_define "$captured_identity" DZN_PLATFORM_SCHEMA_VERSION || true)"
+  rm -f "$captured_identity"
+  [[ "$captured_build" == "$build" ]] || fail "captured plugin build '$captured_build' does not match recorded build '$build'; capture raced with a code change"
+  [[ "$captured_schema" == "$schema" ]] || fail "captured plugin schema '$captured_schema' does not match recorded schema '$schema'; capture raced with a code change"
 
   created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   cat > "$DZN_WORK/manifest.json" <<JSON

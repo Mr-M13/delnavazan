@@ -206,6 +206,11 @@ $teacherTwo = $makeTeacher('two');
     'effective_from' => $financeEffective, 'compensation_basis' => 'per_session', 'rate_origin' => 'explicit',
     'evidence_channel' => 'staff_record', 'evidence_reference' => 'phase6-rate-intro-' . $suffix, 'evidence_at' => $now,
 ), dzn_p6_key('rate-intro'));
+// Migration 030 seeds the intro policy at install time; this fixture moves the confirmed intro
+// occurrence into the recent past to exercise continuation preparation, so the same seeded intro
+// policy version must cover that earlier occurrence for the new automatic snapshot capture.
+$introPolicyMoved = $wpdb->update($p . 'finance_policies', array('effective_from' => $financeEffective), array('policy_key' => 'INTRO_PAYABILITY_POLICY', 'policy_version' => 1));
+dzn_p6_assert($introPolicyMoved === 1, 'The synthetic intro policy seed must cover the past occurrence');
 $studentId = (new StudentService())->create(array(
     'display_name' => 'Phase Six Student ' . $suffix,
     'first_name' => 'Phase', 'last_name' => 'Six Student',

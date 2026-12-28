@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Integrations\GoogleWorkspace;
 
 use Delnavazan\Platform\Core\Application\CanonicalAttendanceIdempotency;
+use Delnavazan\Platform\Core\Application\CanonicalAttendanceRule;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceRepository;
 use Delnavazan\Platform\Core\Support\Identifier;
 
@@ -86,27 +87,43 @@ final class MeetAttendanceClaimService {
         $studentId=(int)($classroom->student_id??0);
         if($teacherId<1&&$studentId<1)return $result;
         try{
-            $claims=$this->claims($classroomId,(string)$classroom->starts_at_utc,(string)$classroom->ends_at_utc);
             $sessions=$this->repository->participantSessionsForClassroom($classroomId);
         }catch(\Throwable){return $result;}
-        if(!$claims||!$sessions)return $result;
-        $result['claims']=count($claims);
+        if(!$sessions)return $result;
         // One occurrence-bound organizer decision governs claim binding. Any deferral (failed
-        // read, unavailable/stale/conflicting/ambiguous authority, or companion join without an
-        // independently verified occurrence organizer) refuses every claim binding; only the
-        // trusted occurrence-authority liaison digest is excluded when binding is safe.
-        $organizerState??=$this->organizer->forOccurrence(
-            $classroomId,
-            (string)($classroom->starts_at_utc??''),
-            (string)($classroom->ends_at_utc??'')
-        );
-        $liaison=$this->organizer->liaisonMap($organizerState);
+        // read, unavailable/stale/conflicting/ambiguous authority, policy unavailable, or companion
+        // join without an independently verified occurrence organizer) refuses every claim binding;
+        // only the trusted occurrence-authority liaison digest is excluded when binding is safe.
+        if($organizerState===null){
+            $start=(string)($classroom->starts_at_utc??'');
+            $end=(string)($classroom->ends_at_utc??'');
+            $lessonId=(int)($classroom->lesson_id??0);
+            $ruleVersion=CanonicalAttendanceRule::RULE_VERSION;
+            if($lessonId>0){
+                $resolved=$this->organizer->canonicalRuleVersion($lessonId,(int)($classroom->schedule_version_id??0),$start);
+                $ruleVersion=$resolved??'__policy_unavailable__';
+            }
+            $organizerState=$this->organizer->forOccurrence($classroomId,$start,$end,$ruleVersion);
+        }
         if(!empty($organizerState['defer'])){
             foreach(array('teacher','student') as $role){
                 if(($role==='teacher'?$teacherId:$studentId)>0)$result['skipped']++;
             }
             return $result;
         }
+        $windowStart=(string)($organizerState['window_start_utc']??'');
+        $windowEnd=(string)($organizerState['window_end_utc']??'');
+        if(!GoogleWorkspaceClassroomRule::utc($windowStart)||!GoogleWorkspaceClassroomRule::utc($windowEnd)||$windowEnd<=$windowStart){
+            foreach(array('teacher','student') as $role){
+                if(($role==='teacher'?$teacherId:$studentId)>0)$result['skipped']++;
+            }
+            return $result;
+        }
+        try{$claims=$this->claims($classroomId,$windowStart,$windowEnd);}
+        catch(\Throwable){return $result;}
+        if(!$claims)return $result;
+        $result['claims']=count($claims);
+        $liaison=$this->organizer->liaisonMap($organizerState);
         $claimed=array();
         foreach(array('teacher','student') as $role){
             $target=$role==='teacher'?$teacherId:$studentId;
@@ -118,6 +135,7 @@ final class MeetAttendanceClaimService {
                     if((string)($session->participant_type??'')!=='signedin')continue;
                     $digest=(string)($session->participant_account_digest??'');
                     if($digest===''||isset($liaison[$digest]))continue;
+                    if(!$this->sessionOverlapsWindow($session,$windowStart,$windowEnd))continue;
                     $join=trim((string)($session->join_at_utc??''));
                     if($join==='')continue;
                     $distance=abs(strtotime($join.' UTC')-strtotime((string)$claim->created_at.' UTC'));
@@ -172,12 +190,29 @@ final class MeetAttendanceClaimService {
         return true;
     }
 
-    /** Claims for one classroom inside its qualifying window, oldest first. */
-    private function claims(int $classroomId,string $startsAtUtc,string $endsAtUtc):array{
+    /** One durable session is a claim candidate only when it overlaps the verified qualifying window. */
+    private function sessionOverlapsWindow(object $session,string $windowStartUtc,string $windowEndUtc):bool{
+        $windowStart=strtotime($windowStartUtc.' UTC');
+        $windowEnd=strtotime($windowEndUtc.' UTC');
+        if($windowStart===false||$windowEnd===false||$windowEnd<=$windowStart)return false;
+        $join=trim((string)($session->join_at_utc??''));
+        if($join===''||!GoogleWorkspaceClassroomRule::utc($join))return false;
+        $joinTs=strtotime($join.' UTC');
+        if($joinTs===false||$joinTs>=$windowEnd)return false;
+        $leave=$session->leave_at_utc??null;
+        if($leave===null||trim((string)$leave)==='')return true;
+        $leave=trim((string)$leave);
+        if(!GoogleWorkspaceClassroomRule::utc($leave))return false;
+        $leaveTs=strtotime($leave.' UTC');
+        return $leaveTs!==false&&$leaveTs>$windowStart;
+    }
+
+    /** Claims for one classroom inside the verified occurrence window plus tolerance, oldest first. */
+    private function claims(int $classroomId,string $windowStartUtc,string $windowEndUtc):array{
         global $wpdb;
         if(!isset($wpdb)||!is_object($wpdb))return array();
-        $start=(int)strtotime($startsAtUtc.' UTC')-7200;
-        $end=(int)strtotime($endsAtUtc.' UTC')+7200;
+        $start=(int)strtotime($windowStartUtc.' UTC')-self::TOLERANCE_SECONDS;
+        $end=(int)strtotime($windowEndUtc.' UTC')+self::TOLERANCE_SECONDS;
         return (array)$wpdb->get_results($wpdb->prepare(
             "SELECT * FROM {$wpdb->prefix}dzn_meet_classroom_events WHERE classroom_id=%d AND operation=%s AND created_at BETWEEN %s AND %s ORDER BY created_at ASC,id ASC",
             $classroomId,self::OPERATION,gmdate('Y-m-d H:i:s',$start),gmdate('Y-m-d H:i:s',$end)

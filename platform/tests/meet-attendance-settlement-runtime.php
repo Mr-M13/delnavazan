@@ -433,6 +433,9 @@ $meetFixture=function(array $chain,array $o,string $label,array $options=[]) use
     $teacherOffset=(int)($options['teacher_offset']??0);
     $studentOffset=(int)($options['student_offset']??60);
     $organizerOffset=(int)($options['organizer_offset']??0);
+    $teacherLeaveOffset=(int)($options['teacher_leave_offset']??1400);
+    $studentLeaveOffset=(int)($options['student_leave_offset']??1400);
+    $organizerLeaveOffset=(int)($options['organizer_leave_offset']??1400);
     $teacherAccount='users/meet-'.$label.'-teacher-'.$runSuffix;
     $studentAccount='users/meet-'.$label.'-student-'.$runSuffix;
     $organizerAccount='users/meet-'.$label.'-organizer-'.$runSuffix;
@@ -458,6 +461,9 @@ $meetFixture=function(array $chain,array $o,string $label,array $options=[]) use
     $teacherJoinTs=$startTs+$teacherOffset;
     $studentJoinTs=$startTs+$studentOffset;
     $organizerJoinTs=$startTs+$organizerOffset;
+    $teacherLeaveTs=$startTs+$teacherLeaveOffset;
+    $studentLeaveTs=$startTs+$studentLeaveOffset;
+    $organizerLeaveTs=$startTs+$organizerLeaveOffset;
     $rfc=static fn(int $ts):string=>gmdate('Y-m-d\TH:i:s\Z',$ts);
     $teacherSession=$recordName.'/participantSessions/teacher-'.$runSuffix;
     $studentSession=$recordName.'/participantSessions/student-'.$runSuffix;
@@ -469,13 +475,13 @@ $meetFixture=function(array $chain,array $o,string $label,array $options=[]) use
     $sessions=array();
     if($includeOrganizer){
         $participants[]=array('name'=>$organizerParticipant,'signedinUser'=>array('user'=>$organizerAccount,'displayName'=>'Synthetic Organizer Companion'));
-        $sessions[$organizerParticipant]=array(array('name'=>$organizerSession,'startTime'=>$rfc($organizerJoinTs),'endTime'=>$rfc($leaveTs)));
+        $sessions[$organizerParticipant]=array(array('name'=>$organizerSession,'startTime'=>$rfc($organizerJoinTs),'endTime'=>$rfc($organizerLeaveTs)));
     }
     $participants[]=array('name'=>$teacherParticipant,'signedinUser'=>array('user'=>$teacherAccount,'displayName'=>'Synthetic Meet Teacher'));
-    $sessions[$teacherParticipant]=array(array('name'=>$teacherSession,'startTime'=>$rfc($teacherJoinTs),'endTime'=>$rfc($leaveTs)));
+    $sessions[$teacherParticipant]=array(array('name'=>$teacherSession,'startTime'=>$rfc($teacherJoinTs),'endTime'=>$rfc($teacherLeaveTs)));
     if($includeStudent){
         $participants[]=array('name'=>$studentParticipant,'signedinUser'=>array('user'=>$studentAccount,'displayName'=>'Synthetic Meet Student'));
-        $sessions[$studentParticipant]=array(array('name'=>$studentSession,'startTime'=>$rfc($studentJoinTs),'endTime'=>$rfc($leaveTs)));
+        $sessions[$studentParticipant]=array(array('name'=>$studentSession,'startTime'=>$rfc($studentJoinTs),'endTime'=>$rfc($studentLeaveTs)));
     }
     if(isset($options['recorder_at'])&&$options['recorder_at']!==null){
         $workspace->insertEvent(array(
@@ -504,9 +510,9 @@ $meetFixture=function(array $chain,array $o,string $label,array $options=[]) use
     return array(
         'classroom'=>$classroom,'record'=>$recordName,
         'teacher_account'=>$teacherAccount,'student_account'=>$studentAccount,'organizer_account'=>$organizerAccount,
-        'teacher_join_ts'=>$teacherJoinTs,'student_join_ts'=>$studentJoinTs,'organizer_join_ts'=>$organizerJoinTs,'leave_ts'=>$leaveTs,
+        'teacher_join_ts'=>$teacherJoinTs,'student_join_ts'=>$studentJoinTs,'organizer_join_ts'=>$organizerJoinTs,'leave_ts'=>$teacherLeaveTs,
         'teacher_join_db'=>GoogleWorkspaceClassroomRule::fromRfc3339($rfc($teacherJoinTs)),
-        'leave_db'=>GoogleWorkspaceClassroomRule::fromRfc3339($rfc($leaveTs)),
+        'leave_db'=>GoogleWorkspaceClassroomRule::fromRfc3339($rfc($teacherLeaveTs)),
         'teacher_session_name'=>$teacherSession,'student_session_name'=>$studentSession,'organizer_session_name'=>$organizerSession,
         'teacher_participant'=>$teacherParticipant,'student_participant'=>$studentParticipant,'organizer_participant'=>$organizerParticipant,
         'teacher_id'=>(int)$chain['teacher_id'],'student_id'=>(int)$chain['student_id'],
@@ -1637,6 +1643,99 @@ try{
     $workspace->updateConnection((int)$graceOriginalConnection->id,array(
         'connected_at'=>$graceOriginalConnectedAt,'disconnected_at'=>$graceOriginalDisconnectedAt,
     ),array('id'=>(int)$graceOriginalConnection->id));
+    $clearLiaisonMappings();
+}
+
+// 5s. Frozen legacy v1/v2 canonical occurrence: organizer replacement outside v3 ±30 minutes but
+// inside the frozen ±60 minute window, combined with an absent participant's portal claim and
+// organizer-plus-one overlap, must defer before claim binding/evidence and never deliver.
+$legacyOuterConnection=$wpdb->get_row("SELECT * FROM {$p}meet_workspace_connections WHERE active_slot IS NULL AND identity_state='verified' ORDER BY id DESC LIMIT 1");
+$legacyActiveConnection=$wpdb->get_row("SELECT * FROM {$p}meet_workspace_connections WHERE active_slot=1 AND connection_state='connected' ORDER BY id DESC LIMIT 1");
+dzn_mas_assert($legacyOuterConnection!==null&&$legacyActiveConnection!==null,'legacy claim-grace fixture requires historical and active organizer connections');
+$legacyOuterConnectedAt=(string)$legacyOuterConnection->connected_at;
+$legacyOuterDisconnectedAt=(string)$legacyOuterConnection->disconnected_at;
+$legacyActiveConnectedAt=(string)$legacyActiveConnection->connected_at;
+$legacyActiveDisconnectedAt=$legacyActiveConnection->disconnected_at;
+try{
+    $clearLiaisonMappings();
+    $legacyOuterOccurrence=$occurrence($histChain,'legacy-claim-grace',7100);
+    $legacyStartTs=strtotime((string)$legacyOuterOccurrence['start'].' UTC');
+    $legacyOuterUpdate=$wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>gmdate('Y-m-d H:i:s',$legacyStartTs-3550),
+        'disconnected_at'=>gmdate('Y-m-d H:i:s',$legacyStartTs-1850),
+    ),array('id'=>(int)$legacyOuterConnection->id));
+    dzn_mas_assert($legacyOuterUpdate===1,'legacy claim-grace must position historical organizer connection outside v3 but inside legacy grace');
+    $legacyActiveUpdate=$wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>gmdate('Y-m-d H:i:s',$legacyStartTs-1000),
+        'disconnected_at'=>null,
+    ),array('id'=>(int)$legacyActiveConnection->id));
+    dzn_mas_assert($legacyActiveUpdate===1,'legacy claim-grace must position active organizer connection inside the scheduled window');
+    $legacyGraceFixture=$meetFixture($histChain,$legacyOuterOccurrence,'legacy-claim-grace',array(
+        'organizer'=>true,'student'=>false,
+        'organizer_offset'=>-3500,'organizer_leave_offset'=>-1950,
+        'teacher_offset'=>-3440,'teacher_leave_offset'=>-1890,
+        'recorder_at'=>$legacyStartTs-3500,
+    ));
+    $legacyGraceBAccount='users/meet-legacy-claim-grace-b-'.$runSuffix;
+    $mapLiaison($legacyGraceBAccount,'legacy-claim-grace-b',$currentOrganizerBinding());
+    $identity->record(array(
+        'provider_code'=>'google_meet','participant_role'=>'teacher','participant_id'=>(int)$legacyOuterOccurrence['teacher_id'],
+        'provider_account_key'=>$legacyGraceFixture['teacher_account'],'state'=>'verified',
+        'provenance_reference'=>'meet-legacy-claim-teacher-'.$runSuffix,
+        'evidence_reference'=>'meet-legacy-claim-teacher-evidence-'.$runSuffix,
+    ),dzn_mas_key('legacy-claim-teacher'));
+    $legacyGraceClaims=new MeetAttendanceClaimService($workspace);
+    $legacyGraceClaims->record((int)$legacyGraceFixture['classroom'],'student',(int)$legacyOuterOccurrence['student_id'],(int)$legacyGraceFixture['organizer_join_ts']);
+    wp_set_current_user(0);
+    $legacyGraceResult=$legacyGraceFixture['service']->reconcileClassroom((int)$legacyGraceFixture['classroom']);
+    wp_set_current_user(1);
+    dzn_mas_assert(($legacyGraceResult['reconciled']??false)===true,'legacy claim-grace reconciliation must exit cleanly deferred');
+    dzn_mas_assert($caseFor((int)$legacyOuterOccurrence['lesson_id'],(int)$legacyOuterOccurrence['version_id'])===null,'legacy grace organizer replacement must not admit a case or assessment');
+    dzn_mas_assert($mappingRoles($legacyGraceFixture,array($legacyGraceFixture['organizer_account']))===array(),'legacy grace organizer A must not be claim-mapped as a canonical participant under organizer B');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d",(int)$legacyOuterOccurrence['lesson_id']))===0,'legacy grace organizer-plus-one must not produce a delivered outcome');
+    dzn_mas_assert($sessionStatesFor((int)$legacyGraceFixture['classroom'])===array('liaison_unresolved','liaison_unresolved'),'legacy grace organizer replacement must defer both sessions before ingestion');
+    $legacyGraceAlert=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}meet_recording_alerts WHERE classroom_id=%d AND state='open' AND alert_code='attendance_liaison_unresolved' ORDER BY id DESC LIMIT 1",(int)$legacyGraceFixture['classroom']));
+    dzn_mas_assert($legacyGraceAlert!==null&&(string)$legacyGraceAlert->detail_code==='organizer_liaison_ambiguous','legacy grace replacement must surface organizer_liaison_ambiguous across the frozen v2 window');
+}finally{
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyOuterConnectedAt,'disconnected_at'=>$legacyOuterDisconnectedAt),array('id'=>(int)$legacyOuterConnection->id));
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyActiveConnectedAt,'disconnected_at'=>$legacyActiveDisconnectedAt),array('id'=>(int)$legacyActiveConnection->id));
+    $clearLiaisonMappings();
+}
+
+// 5t. v3 canonical occurrence: a session wholly outside the qualifying window cannot create a
+// durable participant mapping from a nearby portal claim even when organizer authority is valid.
+try{
+    $clearLiaisonMappings();
+    $v3MappingOccurrence=$occurrence($histChain,'v3-out-of-window-mapping',5000);
+    $v3MappingStartTs=strtotime((string)$v3MappingOccurrence['start'].' UTC');
+    $v3OuterUpdate=$wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>'2026-01-01 00:00:00','disconnected_at'=>'2026-02-01 00:00:00',
+    ),array('id'=>(int)$legacyOuterConnection->id));
+    dzn_mas_assert($v3OuterUpdate===1,'v3 out-of-window fixture must exclude the historical organizer connection');
+    $v3ActiveUpdate=$wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>gmdate('Y-m-d H:i:s',$v3MappingStartTs-1000),'disconnected_at'=>null,
+    ),array('id'=>(int)$legacyActiveConnection->id));
+    dzn_mas_assert($v3ActiveUpdate===1,'v3 out-of-window fixture must align active organizer connection lifecycle');
+    $v3MappingFixture=$meetFixture($histChain,$v3MappingOccurrence,'v3-out-of-window-mapping',array(
+        'teacher_offset'=>0,'teacher_leave_offset'=>1400,
+        'student_offset'=>-1900,'student_leave_offset'=>-1850,
+    ));
+    $v3MappingBAccount='users/meet-v3-out-of-window-b-'.$runSuffix;
+    $mapLiaison($v3MappingBAccount,'v3-out-of-window-b',$currentOrganizerBinding());
+    $v3MappingClaims=new MeetAttendanceClaimService($workspace);
+    $v3MappingClaims->record((int)$v3MappingFixture['classroom'],'student',(int)$v3MappingOccurrence['student_id'],(int)$v3MappingFixture['student_join_ts']);
+    wp_set_current_user(0);
+    $v3MappingResult=$v3MappingFixture['service']->reconcileClassroom((int)$v3MappingFixture['classroom']);
+    wp_set_current_user(1);
+    dzn_mas_assert(($v3MappingResult['reconciled']??false)===true,'v3 out-of-window reconciliation must exit cleanly');
+    dzn_mas_assert($mappingRoles($v3MappingFixture,array($v3MappingFixture['student_account']))===array(),'v3 out-of-window session must not create a durable participant mapping');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_participant_mappings WHERE provider_code='google_meet' AND provider_account_digest=%s",CanonicalAttendanceIdempotency::evidence((string)$v3MappingFixture['student_account'])))===0,'v3 out-of-window session must leave zero durable mapping rows');
+    $v3MappingCase=$caseFor((int)$v3MappingOccurrence['lesson_id'],(int)$v3MappingOccurrence['version_id']);
+    dzn_mas_assert($v3MappingCase===null||!in_array((string)$v3MappingCase->state,array('settlement_pending','settled'),true),'v3 out-of-window session must not create an eligible or settled assessment');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d",(int)$v3MappingOccurrence['lesson_id']))===0,'v3 out-of-window session must not produce a delivered outcome');
+}finally{
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyOuterConnectedAt,'disconnected_at'=>$legacyOuterDisconnectedAt),array('id'=>(int)$legacyOuterConnection->id));
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyActiveConnectedAt,'disconnected_at'=>$legacyActiveDisconnectedAt),array('id'=>(int)$legacyActiveConnection->id));
     $clearLiaisonMappings();
 }
 

@@ -1,7 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Integrations\GoogleWorkspace;
 
-use Delnavazan\Platform\Core\Application\{CanonicalAttendanceIdempotency,CanonicalAttendanceIdentityService,CanonicalAttendanceIntakeService,CanonicalAttendanceSettlementSystemActor,ProviderEvidenceSystemActor};
+use Delnavazan\Platform\Core\Application\{CanonicalAttendanceIdempotency,CanonicalAttendanceIdentityService,CanonicalAttendanceIntakeService,CanonicalAttendanceRule,CanonicalAttendanceSettlementSystemActor,ProviderEvidenceSystemActor};
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceRepository;
 use Delnavazan\Platform\Core\Support\Identifier;
 
@@ -287,15 +287,31 @@ final class MeetAttendanceService {
     }
 
     /**
-     * Resolve organizer authority for this classroom occurrence.
+     * Resolve organizer authority for this classroom occurrence using the exact frozen rule.
      *
-     * @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string}
+     * Booking (introductory) classrooms use the v3 presence rule. Canonical Term Lesson classrooms
+     * resolve the existing case's frozen rule version or the immutable cutover policy applicable at
+     * the occurrence; a missing/unreadable/unknown policy or rule defers rather than assuming v3
+     * grace bounds.
+     *
+     * @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string,rule_version:?string,window_start_utc:?string,window_end_utc:?string}
      */
     private function organizerState(object $classroom):array{
+        $lessonId=(int)($classroom->lesson_id??0);
+        $ruleVersion=CanonicalAttendanceRule::RULE_VERSION;
+        if($lessonId>0){
+            $resolved=$this->organizer->canonicalRuleVersion(
+                $lessonId,
+                (int)($classroom->schedule_version_id??0),
+                (string)($classroom->starts_at_utc??'')
+            );
+            $ruleVersion=$resolved??'__policy_unavailable__';
+        }
         return $this->organizer->forOccurrence(
             (int)($classroom->id??0),
             (string)($classroom->starts_at_utc??''),
-            (string)($classroom->ends_at_utc??'')
+            (string)($classroom->ends_at_utc??''),
+            $ruleVersion
         );
     }
 

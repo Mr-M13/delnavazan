@@ -45,7 +45,13 @@ final class MeetAttendanceSummaryService {
         catch(\Throwable){return array_merge($empty,array('reason'=>'sessions_unavailable'));}
         if(!$sessions)return array_merge($empty,array('state'=>'pending','reason'=>'meet_evidence_missing'));
         $organizer=new MeetOrganizerAuthority($this->repository,$this->identities);
-        $organizerState=$organizer->forOccurrence($classroomId,$start,$end);
+        $lessonId=(int)($classroom->lesson_id??0);
+        $ruleVersion=CanonicalAttendanceRule::RULE_VERSION;
+        if($lessonId>0){
+            $resolved=$organizer->canonicalRuleVersion($lessonId,(int)($classroom->schedule_version_id??0),$start);
+            $ruleVersion=$resolved??'__policy_unavailable__';
+        }
+        $organizerState=$organizer->forOccurrence($classroomId,$start,$end,$ruleVersion);
         if(!empty($organizerState['defer'])){
             return array_merge($empty,array('state'=>'pending','reason'=>'organizer_state_unavailable','organizer_reason'=>(string)($organizerState['reason']??'organizer_state_unavailable')));
         }

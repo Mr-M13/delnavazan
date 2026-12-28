@@ -29,6 +29,7 @@ final class MeetOrganizerAuthority {
     public const REASON_RECORDER='recorder_state_unavailable';
     public const REASON_COMPANION='recorder_join_without_liaison';
     public const REASON_OCCURRENCE='organizer_occurrence_identity_unverified';
+    public const REASON_POLICY='attendance_policy_unavailable';
 
     public function __construct(
         private ?GoogleWorkspaceRepository $repository=null,
@@ -85,29 +86,63 @@ final class MeetOrganizerAuthority {
     }
 
     /**
+     * Resolve the exact frozen assessment rule for a canonical lesson occurrence.
+     *
+     * An existing case's frozen `rule_version` is authoritative; before a case exists, the immutable
+     * cutover policy applicable at the occurrence start selects it. Missing, unreadable, ambiguous
+     * or unknown policy/rule resolves to null so callers defer instead of assuming v3 bounds.
+     */
+    public function canonicalRuleVersion(int $lessonId,int $scheduleVersionId,string $occurrenceStartUtc):?string{
+        if($lessonId<1||$scheduleVersionId<1||!GoogleWorkspaceClassroomRule::utc($occurrenceStartUtc))return null;
+        try{
+            $case=$this->identities->caseFor($lessonId,$scheduleVersionId);
+            if($case){
+                $ruleVersion=(string)($case->rule_version??'');
+                return CanonicalAttendanceRule::policy($ruleVersion)!==null?$ruleVersion:null;
+            }
+            $policy=$this->identities->applicablePolicy($occurrenceStartUtc);
+            if(!$policy)return null;
+            $ruleVersion=(string)($policy->rule_version??'');
+            return CanonicalAttendanceRule::policy($ruleVersion)!==null?$ruleVersion:null;
+        }catch(\Throwable){
+            return null;
+        }
+    }
+
+    /**
      * One organizer decision for an occurrence, bound to the organizer connection active then.
      *
      * The organizer connection is resolved from lifecycle rows overlapping the full qualifying
-     * attendance window [scheduled start - pre-grace, scheduled end + post-grace) from which
-     * presence can qualify (including historical disconnected/revoked connections). A liaison
-     * mapping is trusted only when its verification binding matches the sole occurrence connection,
-     * it is unique and not participant-conflicting, and no second organizer connection overlaps that
-     * qualifying window. A current organizer connection is never substituted for a historical
-     * occurrence's organizer identity. If a liaison mapping exists but no overlapping verified
-     * connection can be proven, the occurrence defers rather than trusting another organizer's
-     * liaison.
+     * attendance window [scheduled start - pre-grace, scheduled end + post-grace) for the exact
+     * frozen rule version being assessed (v3 ±30 minutes, frozen v1/v2 ±60 minutes; including
+     * historical disconnected/revoked connections). The returned state includes that exact rule
+     * version and window so claim correlation cannot use sessions outside the verified scope. A
+     * liaison mapping is trusted only when its verification binding matches the sole occurrence
+     * connection, it is unique and not participant-conflicting, and no second organizer connection
+     * overlaps that qualifying window. A current organizer connection is never substituted for a
+     * historical occurrence's organizer identity. If a liaison mapping exists but no overlapping
+     * verified connection can be proven, or the frozen policy/rule cannot be established, the
+     * occurrence defers rather than trusting another organizer's liaison.
      *
-     * @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string}
+     * @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string,rule_version:?string,window_start_utc:?string,window_end_utc:?string}
      */
-    public function forOccurrence(int $classroomId,string $startUtc,string $endUtc):array{
+    public function forOccurrence(int $classroomId,string $startUtc,string $endUtc,string $ruleVersion=CanonicalAttendanceRule::RULE_VERSION):array{
         $state=self::emptyState(null);
         if($classroomId<1||!GoogleWorkspaceClassroomRule::utc($startUtc)||!GoogleWorkspaceClassroomRule::utc($endUtc)||$endUtc<=$startUtc){
             return array_merge($state,array('defer'=>true,'reason'=>self::REASON_AUTHORITY));
         }
+        if(CanonicalAttendanceRule::policy($ruleVersion)===null){
+            return array_merge($state,array('defer'=>true,'reason'=>self::REASON_POLICY,'rule_version'=>$ruleVersion));
+        }
+        try{$qualifyingWindow=CanonicalAttendanceRule::window($startUtc,$endUtc,$ruleVersion);}
+        catch(\Throwable){return array_merge($state,array('defer'=>true,'reason'=>self::REASON_POLICY,'rule_version'=>$ruleVersion));}
+        $state=array_merge($state,array(
+            'rule_version'=>$ruleVersion,
+            'window_start_utc'=>(string)$qualifyingWindow['window_start_utc'],
+            'window_end_utc'=>(string)$qualifyingWindow['window_end_utc'],
+        ));
         try{$rows=$this->identities->verifiedLiaisonMappings(self::PROVIDER);}
         catch(\Throwable){return array_merge($state,array('defer'=>true,'reason'=>self::REASON_REGISTRY));}
-        try{$qualifyingWindow=CanonicalAttendanceRule::window($startUtc,$endUtc);}
-        catch(\Throwable){return array_merge($state,array('defer'=>true,'reason'=>self::REASON_AUTHORITY));}
         try{$connections=$this->repository->organizerConnectionsForOccurrence((string)$qualifyingWindow['window_start_utc'],(string)$qualifyingWindow['window_end_utc']);}
         catch(\Throwable){return array_merge($state,array('defer'=>true,'reason'=>self::REASON_AUTHORITY));}
         $valid=array();
@@ -167,12 +202,12 @@ final class MeetOrganizerAuthority {
         return array('reference'=>$reference,'digest'=>$digest,'identity_digest'=>$identity);
     }
 
-    /** @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string} */
+    /** @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string,rule_version:?string,window_start_utc:?string,window_end_utc:?string} */
     private static function emptyState(?string $bindingDigest):array{
         return array(
             'defer'=>false,'reason'=>null,'liaison'=>array(),'current_digests'=>array(),'stale_digests'=>array(),
             'conflict_digests'=>array(),'ambiguous'=>false,'current_mapping_ids'=>array(),'stale_mapping_ids'=>array(),
-            'binding_digest'=>$bindingDigest,
+            'binding_digest'=>$bindingDigest,'rule_version'=>null,'window_start_utc'=>null,'window_end_utc'=>null,
         );
     }
 

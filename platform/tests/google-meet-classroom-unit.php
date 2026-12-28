@@ -618,4 +618,38 @@ $assert(!$spaceMatch('spaces/aaa', 'spaces/bbb'), 'A classroom re-pointed at ano
 $assert(!$spaceMatch('spaces/aaa', null) && !$spaceMatch('', 'spaces/aaa'), 'A missing space identity on either side must never match.');
 $assert(!$spaceMatch('spaces/aaa', 'spaces/aaa', 'calendar'), 'A Calendar-created reference must never be treated as a managed space.');
 
+/* Verified provider scope is distinct from per-event provenance and keeps legacy sessions scoped. */
+require_once $root . '/src/Core/Application/CanonicalAttendanceValidator.php';
+$scopeRule = \Delnavazan\Platform\Core\Application\CanonicalAttendanceRule::class;
+$scopeDigestA = hash('sha256', 'room-instance-a');
+$scopeDigestB = hash('sha256', 'room-instance-b');
+$livekitEvidence = static fn(string $account, ?string $scope): object => (object) array(
+    'id' => 1, 'evidence_kind' => 'provider_interval', 'provider_code' => 'livekit',
+    'provider_account_digest' => hash('sha256', $account), 'provider_session_digest' => $scope,
+    'provenance_digest' => hash('sha256', 'event:'.$account), 'join_at_utc' => '2026-12-01 10:00:00', 'leave_at_utc' => '2026-12-01 10:20:00',
+);
+$sameRoom = $scopeRule::assessScopedPresence(array($livekitEvidence('t', $scopeDigestA), $livekitEvidence('s', $scopeDigestA)), '2026-12-01 10:00:00', '2026-12-01 10:05:00');
+$assert($sameRoom['eligible'] === true && $sameRoom['seconds'] === 1200, 'Two connections in one verified LiveKit room instance must qualify.');
+$splitRoom = $scopeRule::assessScopedPresence(array($livekitEvidence('t', $scopeDigestA), $livekitEvidence('s', $scopeDigestB)), '2026-12-01 10:00:00', '2026-12-01 10:05:00');
+$assert($splitRoom['eligible'] === false && $splitRoom['seconds'] === 0 && in_array('participants_below_two', $splitRoom['anomalies'], true), 'Separate LiveKit room instances must never combine into co-presence.');
+$unscopedRoom = $scopeRule::assessScopedPresence(array($livekitEvidence('t', null), $livekitEvidence('s', null)), '2026-12-01 10:00:00', '2026-12-01 10:05:00');
+$assert($unscopedRoom['eligible'] === false && in_array('provider_conference_unverified', $unscopedRoom['anomalies'], true), 'Unverified room-instance evidence must route to review.');
+$meetScope = hash('sha256', 'google-meet-conference:record-1');
+$meetEvidence = static fn(string $role, int $resolved, string $session, string $provenance): object => (object) array(
+    'evidence_kind' => 'provider_interval', 'provider_code' => 'google_meet', 'participant_role' => $role,
+    'verification_state' => 'verified', 'participant_identity_state' => 'resolved',
+    'resolved_teacher_id' => $role === 'teacher' ? $resolved : null, 'resolved_student_id' => $role === 'student' ? $resolved : null,
+    'provider_account_digest' => hash('sha256', $role), 'provider_session_digest' => $session, 'provenance_digest' => $provenance,
+    'join_at_utc' => '2026-12-01 10:00:00', 'leave_at_utc' => '2026-12-01 10:20:00',
+);
+$meetTeacher = $meetEvidence('teacher', 7, hash('sha256', 'session-t'), $meetScope);
+$meetStudent = $meetEvidence('student', 8, hash('sha256', 'session-s'), $meetScope);
+$assert($scopeRule::providerScope($meetTeacher) === 'google_meet:'.$meetScope && $scopeRule::providerScope($meetStudent) === 'google_meet:'.$meetScope, 'Legacy Meet rows must share the authorized conference provenance scope.');
+$legacySame = $scopeRule::legacyScopedAssessment(array($meetTeacher, $meetStudent), '2026-12-01 10:00:00', '2026-12-01 10:05:00', 7, 8);
+$assert($legacySame['eligible'] === true && $legacySame['seconds'] === 1200, 'Legacy same-conference Teacher and Student overlap must remain eligible.');
+$meetSplitStudent = clone $meetStudent;
+$meetSplitStudent->provenance_digest = hash('sha256', 'google-meet-conference:record-2');
+$legacySplit = $scopeRule::legacyScopedAssessment(array($meetTeacher, $meetSplitStudent), '2026-12-01 10:00:00', '2026-12-01 10:05:00', 7, 8);
+$assert($legacySplit['eligible'] === false && $legacySplit['seconds'] === 0 && in_array('overlap_below_threshold', $legacySplit['anomalies'], true), 'Legacy split-conference evidence must stay in administrator review.');
+
 echo "Google Meet classroom rule unit passed\n";

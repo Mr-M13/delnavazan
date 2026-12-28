@@ -54,7 +54,7 @@ final class CanonicalAttendanceReadService {
         $outcomes=$this->delivery->outcomesForLesson($lessonId);
         $term=(string)$this->termState((int)$case->term_id);
         $latestDecision=$decisions?$decisions[count($decisions)-1]:null;
-        $provider=array();$claims=array();$intervals=array();$presence=array();
+        $provider=array();$claims=array();$intervals=array();
         $counts=array('provider_interval'=>0,'human_claim'=>0,'verified'=>0,'unverified'=>0,'resolved'=>0,'unresolved'=>0,'ambiguous'=>0,'mismatch'=>0,'conflict'=>count($conflicts));
         foreach($evidence as$row){
             if((string)$row->evidence_kind==='provider_interval'){
@@ -80,12 +80,8 @@ final class CanonicalAttendanceReadService {
                 if($verification==='verified'&&$identity==='resolved'&&!$mismatch){
                     $intervals[]=array('role'=>$role,'join_at_utc'=>$row->join_at_utc,'leave_at_utc'=>$row->leave_at_utc);
                 }
-                // Presence rule: every provider interval counts, resolved or not. The liaison is
-                // excluded at ingestion, so the stored evidence set is the complete presence authority.
-                if((string)($case->rule_version??'')==='canonical_attendance_presence_v3'){
-                    $digest=(string)($row->provider_account_digest??'');
-                    $presence[$digest!==''?$digest:'session:'.(string)($row->provider_session_digest??$row->id)][]=array('join_at_utc'=>$row->join_at_utc,'leave_at_utc'=>$row->leave_at_utc);
-                }
+                // Presence rule: every provider interval counts, resolved or not, within its
+                // verified provider scope. The liaison is excluded at ingestion.
             }else{
                 $counts['human_claim']++;
                 $claims[]=array(
@@ -96,11 +92,9 @@ final class CanonicalAttendanceReadService {
                 );
             }
         }
-        $teacher=array();$student=array();
-        foreach($intervals as$interval)if($interval['role']==='teacher')$teacher[]=$interval;else $student[]=$interval;
-        $assessment=(string)($case->rule_version??'')==='canonical_attendance_presence_v3'
-            ? CanonicalAttendanceRule::presence($presence??array(),(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc)
-            : CanonicalAttendanceRule::assess($teacher,$student,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc);
+        $assessment=CanonicalAttendanceRule::isLegacy((string)($case->rule_version??''))
+            ? CanonicalAttendanceRule::legacyScopedAssessment($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,(int)$case->teacher_id,(int)$case->student_id)
+            : CanonicalAttendanceRule::assessScopedPresence($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc);
         // The stored decision chain must agree with the stored evidence: a divergence is corruption,
         // never a silently recomputed "trusted" answer.
         $recordedOverlap=null;
@@ -143,7 +137,7 @@ final class CanonicalAttendanceReadService {
                 'qualifying_overlap_seconds'=>(int)$assessment['seconds'],
                 'recorded_overlap_seconds'=>$recordedOverlap,
                 'segments'=>$assessment['segments'],
-                'automatic_success_eligible'=>(bool)$assessment['eligible'],
+                'automatic_success_eligible'=>(bool)$assessment['eligible']&&empty($assessment['anomalies']),
                 'anomaly_codes'=>array_values(array_unique($decisionAnomalies)),
                 'evidence_set_digest'=>$this->evidenceSetDigest($evidence),
             ),

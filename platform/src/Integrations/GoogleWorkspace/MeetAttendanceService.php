@@ -252,6 +252,7 @@ final class MeetAttendanceService {
                 'provider_session_key'=>(string)$row->participant_session_name,
                 'provider_event_key'=>$eventKey,
                 'provider_payload_key'=>$payloadKey,
+                'provider_scope_key'=>'google-meet-conference:'.(string)$row->conference_record_id,
                 // The observation instant is part of the evidence context, so it must be derived
                 // from the durable session facts. Using the poll clock would make an identical
                 // replay look like a conflicting report.
@@ -334,7 +335,8 @@ final class MeetAttendanceService {
         $caseId=(int)($result['case_id']??0);
         if($caseId<1)return false;
         try{
-            CanonicalAttendanceSettlementSystemActor::run(fn()=> $this->intake->settlePending($caseId));
+            $handoff=CanonicalAttendanceSettlementSystemActor::run(fn()=> $this->intake->settlePending($caseId));
+            if(is_array($handoff)&&!empty($handoff['requires_review']))return false;
             $this->clearAlert($classroom,'attendance_settlement_failed');
             return true;
         }catch(\Throwable $error){

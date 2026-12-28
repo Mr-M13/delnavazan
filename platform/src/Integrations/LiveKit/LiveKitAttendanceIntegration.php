@@ -574,6 +574,7 @@ final class LiveKitAttendanceIntegration {
     private function closedInput(object $connection,object $room,string $now,array $override=array()):array{
         $leave=(string)($override['leave_at_utc']??$connection->leave_at_utc);
         $instance=$connection->room_sid_digest===null?'no-room-sid':(string)$connection->room_sid_digest;
+        $scope=$this->verifiedScope($connection,$room);
         $payload=array(
             'room'=>$room->room_name,'connection'=>$connection->connection_digest,'room_instance'=>$connection->room_sid_digest,
             'room_instance_state'=>$connection->room_instance_state,'role'=>$connection->participant_role,
@@ -584,6 +585,7 @@ final class LiveKitAttendanceIntegration {
             'provider_code'=>'livekit','provider_account_key'=>(string)$connection->identity_value,
             'provider_event_key'=>'livekit-closed:'.$room->room_name.':'.$connection->connection_digest.':'.$instance,
             'provider_payload_key'=>LiveKitAttendanceIdempotency::interval($payload),
+            'provider_scope_key'=>$scope,
             'participant_role'=>(string)$connection->participant_role,
             'join_at_utc'=>$connection->join_at_utc,'leave_at_utc'=>$leave,
             'observed_at'=>$this->observedAt($leave,(string)$connection->leave_received_at),
@@ -598,16 +600,25 @@ final class LiveKitAttendanceIntegration {
         $received=$connection->join_received_at===null?(string)$connection->created_at:(string)$connection->join_received_at;
         $observed=$this->observedAt($leave??$join??$received,$received);
         $instance=$connection->room_sid_digest===null?'no-room-sid':(string)$connection->room_sid_digest;
+        $scope=$this->verifiedScope($connection,$room);
         $payload=array('room'=>$room->room_name,'connection'=>$connection->connection_digest,'room_instance'=>$connection->room_sid_digest,'room_instance_state'=>$connection->room_instance_state,'role'=>$connection->participant_role,'join'=>$join,'leave'=>$leave,'open'=>true);
         return array(
             'provider_code'=>'livekit','provider_account_key'=>(string)$connection->identity_value,
             'provider_event_key'=>'livekit-open:'.$room->room_name.':'.$connection->connection_digest.':'.$instance,
             'provider_payload_key'=>LiveKitAttendanceIdempotency::interval($payload),
+            'provider_scope_key'=>$scope,
             'participant_role'=>(string)$connection->participant_role,
             'join_at_utc'=>$join,'leave_at_utc'=>$leave,'observed_at'=>$observed,
             'provenance_reference'=>'livekit-open:'.$room->room_name.':'.$connection->connection_digest.':'.$instance,
             'evidence_reference'=>'livekit-open:'.$room->room_name.':'.$connection->connection_digest.':'.$instance,
         );
+    }
+
+    /** Only a connection whose join and leave share one verified room instance carries a scope. */
+    private function verifiedScope(object $connection,object $room):string{
+        $sid=$connection->room_sid_digest===null?null:(string)$connection->room_sid_digest;
+        if((string)($connection->room_instance_state??'')!=='verified'||$sid===null||preg_match('/^[a-f0-9]{64}$/D',$sid)!==1)return '';
+        return 'livekit-room-instance:'.(string)$room->room_name.':'.$sid;
     }
 
     private function handleClosedFailure(int $connectionId,\Throwable $error,string $now):array{

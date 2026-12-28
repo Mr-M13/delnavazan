@@ -274,14 +274,16 @@ $providerIngest=function(array $o,string $role,string $account,string $label,str
     $join=$o['start'];
     $leave=gmdate('Y-m-d H:i:s',strtotime($join.' UTC')+1300);
     return ProviderEvidenceSystemActor::run(function() use($intake,$o,$role,$account,$label,$commandKey,$runSuffix,$join,$leave):array{
+        $scopeReference='google-meet-conference:'.$o['lesson_id'].':'.$o['version_id'];
         return $intake->ingestProviderEvidence((int)$o['lesson_id'],(int)$o['version_id'],array(
             'provider_code'=>'google_meet','participant_role'=>$role,
             'provider_account_key'=>$account,
             'provider_session_key'=>'participantSessions/'.$label.'-'.$runSuffix,
             'provider_event_key'=>'meet-provider-event-'.$label.'-'.$runSuffix,
             'provider_payload_key'=>'meet-provider-payload-'.$label.'-'.$runSuffix,
+            'provider_scope_key'=>$scopeReference,
             'observed_at'=>$leave,'join_at_utc'=>$join,'leave_at_utc'=>$leave,
-            'provenance_reference'=>'meet-provider-conference:'.$o['lesson_id'].':'.$o['version_id'],
+            'provenance_reference'=>$scopeReference,
             'evidence_reference'=>'meet-provider-runtime-'.$label.'-'.$runSuffix,
         ),$commandKey);
     });
@@ -2259,6 +2261,178 @@ try{
     $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyActiveConnectedAt,'disconnected_at'=>$legacyActiveDisconnectedAt),array('id'=>(int)$legacyActiveConnection->id));
     $clearLiaisonMappings();
 }
+
+// 5af. Pre-upgrade pooled pending cases cannot settle on stale evidence; explicit adjudication and
+// partially completed canonical truth remain distinct.
+$directMapAccount=function(string $provider,string $role,int $participantId,string $account,string $label) use($identity):void{
+    $identity->record(array(
+        'provider_code'=>$provider,'participant_role'=>$role,'participant_id'=>$participantId,
+        'provider_account_key'=>$account,'state'=>'verified',
+        'provenance_reference'=>'direct-map-'.$label,'evidence_reference'=>'direct-map-'.$label.'-'.$participantId,
+    ),dzn_mas_key('direct-map-'.$label));
+};
+$directProviderInput=function(array $o,string $provider,string $role,string $account,string $scope,string $label,string $observed):array{
+    $startTs=strtotime((string)$o['start'].' UTC');
+    return array(
+        'provider_code'=>$provider,'participant_role'=>$role,'provider_account_key'=>$account,
+        'provider_session_key'=>'direct-session-'.$label,
+        'provider_event_key'=>'direct-event-'.$label,'provider_payload_key'=>'direct-payload-'.$label,
+        'provider_scope_key'=>$scope,'observed_at'=>$observed,
+        'join_at_utc'=>(string)$o['start'],'leave_at_utc'=>gmdate('Y-m-d H:i:s',$startTs+1400),
+        'provenance_reference'=>$scope,'evidence_reference'=>'direct-evidence-'.$label,
+    );
+};
+$directProviderIngest=function(array $o,array $input,string $commandKey) use($intake):array{
+    return ProviderEvidenceSystemActor::run(fn()=> $intake->ingestProviderEvidence((int)$o['lesson_id'],(int)$o['version_id'],$input,$commandKey));
+};
+$directObserved=gmdate('Y-m-d H:i:s');
+
+$pendingRecoveryOccurrence=$occurrence($histChain,'preupgrade-pending-split-recovery',5000);
+$pendingRecoveryTeacher='acct-direct-pending-recovery-t-'.$runSuffix;
+$pendingRecoveryStudent='acct-direct-pending-recovery-s-'.$runSuffix;
+$directMapAccount('google_meet','teacher',(int)$pendingRecoveryOccurrence['teacher_id'],$pendingRecoveryTeacher,'pending-recovery-t');
+$directMapAccount('google_meet','student',(int)$pendingRecoveryOccurrence['student_id'],$pendingRecoveryStudent,'pending-recovery-s');
+$directProviderIngest($pendingRecoveryOccurrence,$directProviderInput($pendingRecoveryOccurrence,'google_meet','teacher',$pendingRecoveryTeacher,'google-meet-conference:pending-recovery-a-'.$runSuffix,'pending-recovery-t',$directObserved),dzn_mas_key('direct-pending-recovery-t'));
+$directProviderIngest($pendingRecoveryOccurrence,$directProviderInput($pendingRecoveryOccurrence,'google_meet','student',$pendingRecoveryStudent,'google-meet-conference:pending-recovery-b-'.$runSuffix,'pending-recovery-s',$directObserved),dzn_mas_key('direct-pending-recovery-s'));
+$pendingRecoveryCase=$caseFor((int)$pendingRecoveryOccurrence['lesson_id'],(int)$pendingRecoveryOccurrence['version_id']);
+dzn_mas_assert($pendingRecoveryCase!==null&&(string)$pendingRecoveryCase->state==='ready_for_review','split-conference evidence must begin in review under scoped assessment');
+$pendingRecoveryCaseId=(int)$pendingRecoveryCase->id;
+$pendingNow=gmdate('Y-m-d H:i:s');
+$pendingStateUpdate=$wpdb->update($p.'canonical_attendance_cases',array('state'=>'settlement_pending','updated_at'=>$pendingNow),array('id'=>$pendingRecoveryCaseId));
+dzn_mas_assert($pendingStateUpdate===1,'pre-upgrade pending fixture must simulate a stale settlement_pending state');
+wp_set_current_user(0);
+$pendingRecoveryPass=CanonicalAttendanceSettlementSystemActor::run(fn()=> (new CanonicalAttendanceIntakeService())->reconcilePendingSettlements(100));
+wp_set_current_user(1);
+dzn_mas_assert((int)($pendingRecoveryPass['examined']??0)>=1,'worker recovery must examine the stale pending case');
+dzn_mas_assert((string)$caseFor((int)$pendingRecoveryOccurrence['lesson_id'],(int)$pendingRecoveryOccurrence['version_id'])->state==='ready_for_review','worker recovery must return pre-upgrade split-conference pending evidence to review');
+dzn_mas_assert($outcomeCount((int)$pendingRecoveryOccurrence['lesson_id'])===0&&$lessonState((int)$pendingRecoveryOccurrence['lesson_id'])==='authorised','worker recovery must not false-deliver a stale pooled pending case');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_case_anomalies WHERE case_id=%d AND code='participants_below_two'",$pendingRecoveryCaseId))>=1,'worker recovery must record the current scoped anomaly on the returned case');
+$pendingAdjudicateCase=$caseFor((int)$pendingRecoveryOccurrence['lesson_id'],(int)$pendingRecoveryOccurrence['version_id']);
+$pendingAdjudicated=$intake->adjudicate($pendingRecoveryCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>(int)$pendingAdjudicateCase->case_version),dzn_mas_key('pending-recovery-adjudicate'));
+dzn_mas_assert((string)$pendingAdjudicated['state']==='settled','explicit administrator adjudication must still settle a review case');
+dzn_mas_assert((string)$caseFor((int)$pendingRecoveryOccurrence['lesson_id'],(int)$pendingRecoveryOccurrence['version_id'])->state==='settled'&&$outcomeCount((int)$pendingRecoveryOccurrence['lesson_id'])===1&&$lessonState((int)$pendingRecoveryOccurrence['lesson_id'])==='completed','administrator adjudication must record delivered truth and completion');
+
+$pendingReplayOccurrence=$occurrence($histChain,'preupgrade-pending-split-replay',4800);
+$pendingReplayTeacher='acct-direct-pending-replay-t-'.$runSuffix;
+$pendingReplayStudent='acct-direct-pending-replay-s-'.$runSuffix;
+$directMapAccount('google_meet','teacher',(int)$pendingReplayOccurrence['teacher_id'],$pendingReplayTeacher,'pending-replay-t');
+$directMapAccount('google_meet','student',(int)$pendingReplayOccurrence['student_id'],$pendingReplayStudent,'pending-replay-s');
+$pendingReplayTeacherInput=$directProviderInput($pendingReplayOccurrence,'google_meet','teacher',$pendingReplayTeacher,'google-meet-conference:pending-replay-a-'.$runSuffix,'pending-replay-t',$directObserved);
+$pendingReplayStudentInput=$directProviderInput($pendingReplayOccurrence,'google_meet','student',$pendingReplayStudent,'google-meet-conference:pending-replay-b-'.$runSuffix,'pending-replay-s',$directObserved);
+$directProviderIngest($pendingReplayOccurrence,$pendingReplayTeacherInput,dzn_mas_key('direct-pending-replay-t'));
+$pendingReplayStudentKey=dzn_mas_key('direct-pending-replay-s');
+$directProviderIngest($pendingReplayOccurrence,$pendingReplayStudentInput,$pendingReplayStudentKey);
+$pendingReplayCase=$caseFor((int)$pendingReplayOccurrence['lesson_id'],(int)$pendingReplayOccurrence['version_id']);
+dzn_mas_assert($pendingReplayCase!==null&&(string)$pendingReplayCase->state==='ready_for_review','exact-replay fixture must begin in review under scoped assessment');
+$pendingReplayStateUpdate=$wpdb->update($p.'canonical_attendance_cases',array('state'=>'settlement_pending','updated_at'=>gmdate('Y-m-d H:i:s')),array('id'=>(int)$pendingReplayCase->id));
+dzn_mas_assert($pendingReplayStateUpdate===1,'pre-upgrade pending replay fixture must simulate stale pending state');
+$pendingReplayResult=$intake->ingestProviderEvidence((int)$pendingReplayOccurrence['lesson_id'],(int)$pendingReplayOccurrence['version_id'],$pendingReplayStudentInput,$pendingReplayStudentKey);
+dzn_mas_assert((string)($pendingReplayResult['state']??'')==='ready_for_review','exact ingest replay must not settle a stale pooled pending case');
+dzn_mas_assert(empty($pendingReplayResult['settlement'])&&$outcomeCount((int)$pendingReplayOccurrence['lesson_id'])===0&&$lessonState((int)$pendingReplayOccurrence['lesson_id'])==='authorised','exact replay must not create delivered truth for stale pooled evidence');
+dzn_mas_assert((string)$caseFor((int)$pendingReplayOccurrence['lesson_id'],(int)$pendingReplayOccurrence['version_id'])->state==='ready_for_review','exact replay must return the stale pending case to review');
+
+$partialOccurrence=$occurrence($histChain,'preupgrade-pending-partial-truth',4600);
+$partialTeacher='acct-direct-partial-t-'.$runSuffix;
+$partialStudent='acct-direct-partial-s-'.$runSuffix;
+$directMapAccount('google_meet','teacher',(int)$partialOccurrence['teacher_id'],$partialTeacher,'partial-t');
+$directMapAccount('google_meet','student',(int)$partialOccurrence['student_id'],$partialStudent,'partial-s');
+$directProviderIngest($partialOccurrence,$directProviderInput($partialOccurrence,'google_meet','teacher',$partialTeacher,'google-meet-conference:partial-a-'.$runSuffix,'partial-t',$directObserved),dzn_mas_key('direct-partial-t'));
+$directProviderIngest($partialOccurrence,$directProviderInput($partialOccurrence,'google_meet','student',$partialStudent,'google-meet-conference:partial-b-'.$runSuffix,'partial-s',$directObserved),dzn_mas_key('direct-partial-s'));
+$partialCase=$caseFor((int)$partialOccurrence['lesson_id'],(int)$partialOccurrence['version_id']);
+$partialStateUpdate=$wpdb->update($p.'canonical_attendance_cases',array('state'=>'settlement_pending','updated_at'=>gmdate('Y-m-d H:i:s')),array('id'=>(int)$partialCase->id));
+dzn_mas_assert($partialStateUpdate===1,'partial-settlement fixture must simulate stale pending state');
+$partialDelivery=$delivery->record((int)$partialOccurrence['lesson_id'],'authorised',array(
+    'outcome_code'=>'delivered','reason_code'=>'synthetic_existing_partial_truth',
+    'evidence_channel'=>'authenticated_platform','evidence_reference'=>'partial-existing-'.$runSuffix,
+    'evidence_at'=>gmdate('Y-m-d H:i:s'),
+),dzn_mas_key('partial-delivery'));
+dzn_mas_assert($outcomeCount((int)$partialOccurrence['lesson_id'])===1&&$lessonState((int)$partialOccurrence['lesson_id'])==='authorised','partial fixture must have delivered truth without completion');
+wp_set_current_user(0);
+$partialRecovery=CanonicalAttendanceSettlementSystemActor::run(fn()=> (new CanonicalAttendanceIntakeService())->reconcilePendingSettlements(100));
+wp_set_current_user(1);
+dzn_mas_assert((int)($partialRecovery['settled']??0)>=1,'worker recovery must converge an existing delivered truth to completion');
+dzn_mas_assert($outcomeCount((int)$partialOccurrence['lesson_id'])===1&&(string)$outcome((int)$partialOccurrence['lesson_id'])->outcome_code==='delivered','partial recovery must not duplicate or undo the existing canonical outcome');
+dzn_mas_assert((string)$caseFor((int)$partialOccurrence['lesson_id'],(int)$partialOccurrence['version_id'])->state==='settled'&&$lessonState((int)$partialOccurrence['lesson_id'])==='completed','partial recovery must complete the Lesson once');
+
+// 5ag. Frozen v1/v2 legacy cases stay scoped to verified conferences while keeping timing rules.
+$legacyV1Insert=$wpdb->insert($p.'canonical_attendance_cutover_policies',array(
+    'uid'=>Identifier::uid(),'policy_version'=>'canonical_attendance_cutover_v1',
+    'cutover_utc'=>gmdate('Y-m-d H:i:s',time()-9000),
+    'rule_version'=>'canonical_attendance_overlap_v1',
+    'threshold_seconds'=>CanonicalAttendanceRule::THRESHOLD_SECONDS,
+    'pre_grace_seconds'=>3600,'post_grace_seconds'=>3600,
+    'created_at'=>gmdate('Y-m-d H:i:s'),'created_by'=>1,
+));
+dzn_mas_assert($legacyV1Insert!==false,'legacy v1 cutover policy fixture must insert');
+$legacyScopeRun=function(string $label,int $pastSeconds,string $ruleVersion,bool $split) use($histChain,$occurrence,$directMapAccount,$directProviderInput,$directProviderIngest,$caseFor,$intake,$runSuffix,$directObserved,$wpdb,$p,$outcomeCount,$lessonState,$decisionCount,$evidenceCount):array{
+    $o=$occurrence($histChain,$label,$pastSeconds);
+    $teacher='acct-legacy-'.$label.'-t-'.$runSuffix;
+    $student='acct-legacy-'.$label.'-s-'.$runSuffix;
+    $directMapAccount('google_meet','teacher',(int)$o['teacher_id'],$teacher,$label.'-t');
+    $directMapAccount('google_meet','student',(int)$o['student_id'],$student,$label.'-s');
+    $teacherScope='google-meet-conference:'.$label.'-a-'.$runSuffix;
+    $studentScope=$split?'google-meet-conference:'.$label.'-b-'.$runSuffix:$teacherScope;
+    $directProviderIngest($o,$directProviderInput($o,'google_meet','teacher',$teacher,$teacherScope,$label.'-t',$directObserved),dzn_mas_key('legacy-'.$label.'-t'));
+    $studentResult=$directProviderIngest($o,$directProviderInput($o,'google_meet','student',$student,$studentScope,$label.'-s',$directObserved),dzn_mas_key('legacy-'.$label.'-s'));
+    $case=$caseFor((int)$o['lesson_id'],(int)$o['version_id']);
+    dzn_mas_assert($case!==null&&(string)$case->rule_version===$ruleVersion,'legacy fixture must be admitted under the frozen rule '.$ruleVersion);
+    if($split){
+        dzn_mas_assert((string)$case->state==='ready_for_review','frozen '.$ruleVersion.' split-conference evidence must remain in review');
+        dzn_mas_assert($outcomeCount((int)$o['lesson_id'])===0&&$lessonState((int)$o['lesson_id'])==='authorised','frozen '.$ruleVersion.' split-conference evidence must not settle');
+        $assessmentDecision=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment' ORDER BY id DESC LIMIT 1",(int)$case->id));
+        dzn_mas_assert($assessmentDecision!==null&&(int)$assessmentDecision->qualifying_overlap_seconds===0,'frozen '.$ruleVersion.' split-conference evidence must record zero qualifying overlap');
+        dzn_mas_assert(in_array('overlap_below_threshold',$wpdb->get_col($wpdb->prepare("SELECT code FROM {$p}canonical_attendance_case_anomalies WHERE case_id=%d",(int)$case->id)),true),'frozen '.$ruleVersion.' split-conference evidence must record the below-threshold anomaly');
+    }else{
+        dzn_mas_assert(($studentResult['settlement_pending']??false)===true,'frozen '.$ruleVersion.' same-conference evidence must be eligible pending settlement');
+        $settled=CanonicalAttendanceSettlementSystemActor::run(fn()=> $intake->settlePending((int)$case->id));
+        dzn_mas_assert((string)($settled['state']??'')==='settled','frozen '.$ruleVersion.' same-conference evidence must settle through the settlement actor');
+        dzn_mas_assert($outcomeCount((int)$o['lesson_id'])===1&&$lessonState((int)$o['lesson_id'])==='completed','frozen '.$ruleVersion.' same-conference evidence must record delivered truth and completion');
+    }
+    return array($o,$case);
+};
+[$legacyV1SplitOccurrence,$legacyV1SplitCase]=$legacyScopeRun('legacy-v1-split',8500,'canonical_attendance_overlap_v1',true);
+[$legacyV1SameOccurrence,$legacyV1SameCase]=$legacyScopeRun('legacy-v1-same',8300,'canonical_attendance_overlap_v1',false);
+[$legacyV2SplitOccurrence,$legacyV2SplitCase]=$legacyScopeRun('legacy-v2-split',7000,'canonical_attendance_overlap_v2',true);
+[$legacyV2SameOccurrence,$legacyV2SameCase]=$legacyScopeRun('legacy-v2-same',6900,'canonical_attendance_overlap_v2',false);
+
+// 5ah. Canonical provider scope proof for LiveKit room instances in the active runtime gate.
+$livekitMap=function(string $role,int $participantId,string $account,string $label) use($identity):void{
+    $identity->record(array(
+        'provider_code'=>'livekit','participant_role'=>$role,'participant_id'=>$participantId,
+        'provider_account_key'=>$account,'state'=>'verified',
+        'provenance_reference'=>'livekit-direct-map-'.$label,'evidence_reference'=>'livekit-direct-map-'.$label.'-'.$participantId,
+    ),dzn_mas_key('livekit-direct-map-'.$label));
+};
+$livekitScope=function(string $label,string $instance) use($runSuffix):string{
+    $roomSidDigest=hash('sha256','livekit-room-sid-'.$instance.'-'.$runSuffix);
+    return 'livekit-room-instance:dzn-'.$label.'-'.$runSuffix.':'.$roomSidDigest;
+};
+$livekitOccurrence=$occurrence($histChain,'livekit-same-room-instance',4400);
+$livekitTeacher='acct-livekit-same-t-'.$runSuffix;
+$livekitStudent='acct-livekit-same-s-'.$runSuffix;
+$livekitMap('teacher',(int)$livekitOccurrence['teacher_id'],$livekitTeacher,'same-t');
+$livekitMap('student',(int)$livekitOccurrence['student_id'],$livekitStudent,'same-s');
+$livekitSameScope=$livekitScope('room-same','room-instance-same');
+$livekitTeacherResult=$directProviderIngest($livekitOccurrence,$directProviderInput($livekitOccurrence,'livekit','teacher',$livekitTeacher,$livekitSameScope,'livekit-same-t',$directObserved),dzn_mas_key('livekit-same-t'));
+$livekitStudentResult=$directProviderIngest($livekitOccurrence,$directProviderInput($livekitOccurrence,'livekit','student',$livekitStudent,$livekitSameScope,'livekit-same-s',$directObserved),dzn_mas_key('livekit-same-s'));
+$livekitSameCase=$caseFor((int)$livekitOccurrence['lesson_id'],(int)$livekitOccurrence['version_id']);
+dzn_mas_assert($livekitSameCase!==null&&(string)$livekitSameCase->state==='settlement_pending','two distinct LiveKit connections in one verified room instance must become eligible pending settlement');
+dzn_mas_assert(($livekitStudentResult['settlement_pending']??false)===true,'LiveKit same-room-instance eligibility must be handed to the settlement actor');
+$livekitSettled=CanonicalAttendanceSettlementSystemActor::run(fn()=> $intake->settlePending((int)$livekitSameCase->id));
+dzn_mas_assert((string)($livekitSettled['state']??'')==='settled'&&$outcomeCount((int)$livekitOccurrence['lesson_id'])===1&&$lessonState((int)$livekitOccurrence['lesson_id'])==='completed','LiveKit same-room-instance eligibility must settle once');
+$livekitSplitOccurrence=$occurrence($histChain,'livekit-separate-room-instances',4200);
+$livekitSplitTeacher='acct-livekit-split-t-'.$runSuffix;
+$livekitSplitStudent='acct-livekit-split-s-'.$runSuffix;
+$livekitMap('teacher',(int)$livekitSplitOccurrence['teacher_id'],$livekitSplitTeacher,'split-t');
+$livekitMap('student',(int)$livekitSplitOccurrence['student_id'],$livekitSplitStudent,'split-s');
+$directProviderIngest($livekitSplitOccurrence,$directProviderInput($livekitSplitOccurrence,'livekit','teacher',$livekitSplitTeacher,$livekitScope('room-split-a','instance-a'),'livekit-split-t',$directObserved),dzn_mas_key('livekit-split-t'));
+$naturalLivekitResult=$directProviderIngest($livekitSplitOccurrence,$directProviderInput($livekitSplitOccurrence,'livekit','student',$livekitSplitStudent,$livekitScope('room-split-b','instance-b'),'livekit-split-s',$directObserved),dzn_mas_key('livekit-split-s'));
+$livekitSplitCase=$caseFor((int)$livekitSplitOccurrence['lesson_id'],(int)$livekitSplitOccurrence['version_id']);
+dzn_mas_assert($livekitSplitCase!==null&&(string)$livekitSplitCase->state==='ready_for_review','solo LiveKit attendees in separate room instances must remain in review');
+dzn_mas_assert(($naturalLivekitResult['settlement_pending']??true)===false&&$outcomeCount((int)$livekitSplitOccurrence['lesson_id'])===0,'separate LiveKit room instances must not settle');
+$livekitSplitDecision=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment' ORDER BY id DESC LIMIT 1",(int)$livekitSplitCase->id));
+dzn_mas_assert($livekitSplitDecision!==null&&(int)$livekitSplitDecision->qualifying_overlap_seconds===0,'separate LiveKit room instances must record zero co-presence');
+dzn_mas_assert(in_array('participants_below_two',$wpdb->get_col($wpdb->prepare("SELECT code FROM {$p}canonical_attendance_case_anomalies WHERE case_id=%d",(int)$livekitSplitCase->id)),true),'separate LiveKit room instances must record participants_below_two');
 
 // 5r. Pre-upgrade Teacher/Student mapping receipts keep their original payload shape and replay
 // exactly without writing or rewriting the stored mapping.

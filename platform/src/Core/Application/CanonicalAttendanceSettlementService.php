@@ -57,6 +57,13 @@ final class CanonicalAttendanceSettlementService {
         if(!$latest||(int)$latest->id!==(int)$case->schedule_version_id)throw new \InvalidArgumentException('schedule_version_conflict');
         $lessonId=(int)$case->lesson_id;
         $uid=(string)$case->uid;
+        $latestDecision=$this->repository->latestDecision($caseId);
+        $adminIntent=$this->isAdministrativeSettlementIntent($latestDecision);
+        if($state==='settlement_pending'&&$adjudicated&&!$adminIntent)throw new \InvalidArgumentException('attendance_settlement_not_pending');
+        if($state==='settlement_pending'&&!$adjudicated&&!$adminIntent&&!$this->automaticSettlementAllowed($case)){
+            throw new \InvalidArgumentException('attendance_settlement_review_required');
+        }
+        $adjudicated=$adjudicated||$adminIntent;
         $reason=$adjudicated?self::REASON_ADJUDICATED:self::REASON_AUTOMATIC;
         $evidenceReference='attendance-case-'.$uid;
         $guard=new CanonicalLessonDeliveryGuard();
@@ -110,5 +117,34 @@ final class CanonicalAttendanceSettlementService {
         if(!$effective||(string)$effective->outcome_code!=='delivered')throw new \RuntimeException('attendance_settlement_incomplete');
         if(!$lesson||(string)$lesson->lifecycle_state!=='completed')throw new \RuntimeException('attendance_settlement_incomplete');
         return array('lesson_id'=>$lessonId,'outcome_id'=>(int)$effective->id,'lesson_state'=>'completed','converged'=>true);
+    }
+
+    /** An administrator adjudication pending settlement is only settled with its explicit authority. */
+    private function isAdministrativeSettlementIntent(?object $decision):bool{
+        return $decision!==null
+            &&(string)($decision->decision_kind??'')==='admin_adjudication'
+            &&(string)($decision->state_after??'')==='settlement_pending'
+            &&(string)($decision->decision_basis??'')==='administrative_settle_delivered';
+    }
+
+    /**
+     * Gate automatic recovery on current scoped evidence. Already-recorded delivered truth may
+     * converge completion; every new delivery requires a verified provider scope and eligibility.
+     */
+    private function automaticSettlementAllowed(object $case):bool{
+        $lessonId=(int)$case->lesson_id;
+        $effective=(new CanonicalLessonDeliveryGuard())->effective($lessonId);
+        if($effective!==null&&(string)$effective->outcome_code==='delivered')return true;
+        if($this->termClosed((int)$case->term_id))return false;
+        $evidence=$this->repository->evidenceForCase((int)$case->id);
+        $eligibility=CanonicalAttendanceRule::automaticEligibility($case,$evidence);
+        return !empty($eligibility['eligible'])&&empty($eligibility['anomalies']);
+    }
+
+    private function termClosed(int $termId):bool{
+        global $wpdb;
+        $p=$wpdb->prefix.'dzn_';
+        $state=(string)$wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}terms WHERE id=%d",$termId));
+        return !in_array($state,array('current'),true);
     }
 }

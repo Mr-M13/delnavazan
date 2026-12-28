@@ -169,7 +169,8 @@ final class ProviderEventIngestService {
             'observed_at'=>(string)$facts['observed_at'],
             'join_at_utc'=>$facts['join_at_utc']??null,
             'leave_at_utc'=>$facts['leave_at_utc']??null,
-            'provenance_reference'=>(string)($facts['provenance_reference']??$eventKey),
+            'provider_scope_key'=>(string)($facts['provider_scope_key']??''),
+            'provenance_reference'=>(string)($facts['provenance_reference']??''),
             'evidence_reference'=>(string)($facts['evidence_reference']??$eventKey),
         );
         try{

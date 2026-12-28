@@ -10,7 +10,7 @@ operationally verified or closed** pending operator O-1/O-2 evidence, verificati
 Lessons end-to-end and formal/cross-model verification; all 57 findings remain OPEN/unwaived and all
 ATF items are 1/58 operationally verified/closed (ATF-053 verified/closed; ATF-054–058 notification admin gaps registered subsequently; see coordination record [`43`](43-ATF-054-058-NOTIFICATION-ADMIN-GAPS-20261227.md)). No direct production database edit, interactive
 production shell, secret access or blind historical settlement was performed by this session;
-production changes were only the reviewed canonical deployment. **Post-deploy verification update (record [`44`](44-ATF-053-VERIFICATION-AND-OPERATOR-HANDOFF-20261227.md)):** production serves `main-6ba8f804` via external deploy run `52106420796` (PR #1412 recovery SSH-argument fix). Post-deploy read-only diagnostic run `52111516570` **SUCCESS** on 2026-12-27 (artifact `production-release-diagnostic-c99f95dcfc1df7eb0c026d77526c7774752dfd8c`, ID `17977196794`; payload build `main-6ba8f8042b59`) reports schema 66 valid, maintenance inactive, provider-evidence attendance actor true / settlement actor false / pending 0, attendance cases `adjudicated: 2`, `ready_for_review: 1`, `settled: 5`, conflicts 0, canonical Lessons `authorised: 55`, `completed: 23`, payability pending 0 / presumed 0, 7 open Finance exceptions, and recording containment active (upcoming 65 all disabled; active classrooms 25 configured / 69 disabled / 16 other / 0 reconciliation_failed; 12 recent blocked `meet_calendar_conference_mismatch`). No per-Lesson completion or selector usage is verified by the aggregate diagnostic; operator O-1/O-2 and actual completed-Lesson verification remain pending. **ATF-053 final verification (record `44`):** protected test `52118646285` passed provider acceptance for both SMS templates (`provider_code: 0`, no 104/114) after the approved Iranian test recipient was configured through the authorised Notifications admin form and the Administrator confirmed both SMS received; post-success report `52118743085` found 0 candidates; ATF-053 is operationally verified/closed (ATF 1/58), while all 57 ORP findings remain OPEN/unwaived.
+production changes were only the reviewed canonical deployment. **Post-deploy verification update (record [`44`](44-ATF-053-VERIFICATION-AND-OPERATOR-HANDOFF-20261227.md) initial; refreshed by record [`45`](45-OPERATIONAL-VERIFICATION-AND-OPERATOR-PACKAGE-20261228.md)):** production now serves **`main-5e8d111e8939`** via canonical deploy run `52212284036` SUCCESS (before `main-6ba8f8042b59`, schema 66/migrations 103 unchanged, primary smoke PASS, maintenance inactive; record `45` §3). Post-deploy read-only diagnostic run **`52212892845` SUCCESS** on 2026-12-28 (artifact `production-release-diagnostic-5e8d111e8939e96f62098b11ecc80dbd20070a4f`, ID `18016299396`; payload build `main-5e8d111e8939`) reports schema 66 valid, maintenance inactive, provider-evidence attendance actor true / settlement actor false / pending 0, attendance cases `settled: 5`, `ready_for_review: 2`, `adjudicated: 2`, conflicts 0, canonical Lessons completed **25** with **24** snapshots (missing snapshot Lesson 42), payability pending 0 / presumed 0, **15 open Finance snapshot exceptions** (7 lessonless + 8 lesson-scoped created by batch run 12), and recording containment active (upcoming 63 all disabled; active classrooms 25 configured / 71 disabled / 16 other / 0 reconciliation_failed; 12 recent blocked `meet_calendar_conference_mismatch`). Prior baseline diagnostic `52111516570` on `main-6ba8f804` (deploy `52106420796`) is historical. No per-Lesson completion or selector usage is verified by the aggregate diagnostic; operator O-1/O-2 and actual completed-Lesson verification remain pending. **ATF-053 final verification (record `44`):** protected test `52118646285` passed provider acceptance for both SMS templates (`provider_code: 0`, no 104/114) after the approved Iranian test recipient was configured through the authorised Notifications admin form and the Administrator confirmed both SMS received; post-success report `52118743085` found 0 candidates; ATF-053 is operationally verified/closed (ATF 1/58), while all 57 ORP findings remain OPEN/unwaived.
 
 **Companion records:** [`41-ADMINISTRATOR-TESTING-AND-FEEDBACK-REGISTER-20261227.md`](41-ADMINISTRATOR-TESTING-AND-FEEDBACK-REGISTER-20261227.md)
 §5.8/§6.2, [`39-OPERATOR-ACTIONS-ASSURANCE-AND-PHASE2-BRIEF-20261227.md`](39-OPERATOR-ACTIONS-ASSURANCE-AND-PHASE2-BRIEF-20261227.md)
@@ -31,8 +31,8 @@ Post-deploy read-only production diagnostic run `52098069788` (2026-12-27) on de
 | Attendance conflicts | `0` |
 | Canonical Lessons | `authorised: 55`, `completed: 23` |
 | Payability | `pending_total: 0`, `presumed_completion_review: 0` |
-| Finance exceptions | 7 open pre-existing lesson-less `snapshot_missing_for_lesson` rows (aggregate; prior ATF evidence IDs 12–18 are not re-identified by the diagnostic) |
-| Notification/recording containment | rule-engine cutover off/absent (12 processed events, no pending/overdue/retry deliveries); recording containment active (`policy=consent_first`, `provider_control_verified=false`, upcoming 65 total / 0 configured / 65 disabled, active classrooms configured 25 / disabled 69 / other 16 / reconciliation_failed 0) |
+| Finance exceptions | Post-deploy diagnostic `52212892845` reports **15 open `snapshot_missing_for_lesson` rows** = 7 lessonless FINEX000012–18 + 8 lesson-scoped FINEX000020–27 created by batch run 12 (including Teacher 28 Lesson 138); 5 resolved rows (record `45` §4.2) |
+| Notification/recording containment | Post-deploy `52212892845`: rule-engine cutover off/absent (17 processed events, no pending/overdue/retry deliveries); recording containment active (`policy=consent_first`, `provider_control_verified=false`, upcoming 63 total / 0 configured / 63 disabled, active classrooms configured 25 / disabled 71 / other 16 / reconciliation_failed 0, 12 recent blocked `meet_calendar_conference_mismatch`) |
 | Migration/rollback/cron | 103 migration markers, lock absent, projection mismatch 0; rollback compatibility 0/true; cron `read_status=ok`, 49 valid events, 0 malformed |
 | Teacher role integrity | 11 active principals / 11 present / 0 missing; native WordPress role edit audit unavailable |
 
@@ -96,17 +96,18 @@ state directly). A zero value is compatible with all of the following:
    cutover policy.
 3. **A case exists but is not pending settlement.** At diagnostic `52098069788` the production
    distribution was 4 `settled`, 2 `adjudicated`, 1 `ready_for_review`, 0 `settlement_pending`;
-   latest diagnostic `52111516570` reports 5 `settled`, 2 `adjudicated`, 1 `ready_for_review`,
+   prior diagnostic `52111516570` reported 5 `settled`, 2 `adjudicated`, 1 `ready_for_review` (post-deploy `52212892845` now reports 5 `settled`, 2 `adjudicated`, 2 `ready_for_review`),
    0 `settlement_pending`. The one `ready_for_review` case and two adjudicated cases require
    review/verification (and may correspond to reported incomplete classes or to historical
    exceptions), not blind settlement.
 4. **Evidence exists on a superseded/historical schedule version.** A case bound to a revised
    schedule version is historical and excluded from the current-applicable pending counter.
 5. **Settlement/finalisation happened partially or outside attendance.** Completed Lessons may
-   lack an immutable Finance snapshot or payable evaluation (the 7 open
-   `snapshot_missing_for_lesson` exceptions are the known aggregate case; diagnostic `52196088059`
-   and record `45` supersede the earlier unverified relation with 19 legacy Introductory Lessons
-   and canonical Lesson 42). Presumed completion is deliberately pending-review rather
+   lack an immutable Finance snapshot or payable evaluation (post-deploy diagnostic `52212892845`
+   reports **15 open** `snapshot_missing_for_lesson` exceptions = 7 lessonless FINEX000012–18 +
+   8 lesson-scoped FINEX000020–27 created by batch run 12 including Teacher 28 Lesson 138;
+   record `45` §4.2 supersedes the earlier unverified relation with 19 legacy Introductory Lessons,
+   canonical Lesson 42 and Lesson 138). Presumed completion is deliberately pending-review rather
    than payable; production currently reports `presumed_completion_review: 0`.
 
 Therefore the missing settlement actor remains a real operational gap (O-1) and must be provisioned

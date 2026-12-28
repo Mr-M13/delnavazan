@@ -77,14 +77,12 @@ final class LessonFinanceSnapshotService {
         $payload=FinanceSupport::payload(array('lesson_id'=>$lessonId,'operation'=>'capture'));
         $command=array('command_domain'=>FinanceRule::DOMAIN,'operation'=>'capture','command_key_digest'=>$digest,'command_payload_digest'=>$payload,'teacher_id'=>$teacherId,'lesson_id'=>$lessonId,'snapshot_id'=>null,'correction_id'=>null,'result_state'=>FinanceRule::commandSuccessState('capture'),'result_snapshot_id'=>null,'result_correction_id'=>null,'reason_code'=>null,'created_at'=>$now,'created_by'=>$actor);
         $lock=static fn()=>FinanceSupport::lockPolicyRootThenTeacher($teacherId,$actor);
-        return FinanceSupport::runCommand($lock,'finance_snapshot_commands',$command,function()use($lessonId,$rawKey,$actor,$now,$payload,$digest,$auditDetail,&$command){
+        return FinanceSupport::runCommand($lock,'finance_snapshot_commands',$command,function()use($lessonId,$rawKey,$actor,$now,$payload,$digest,$auditDetail,$teacherId,&$command){
+            // Withdrawal is checked before replay: a delayed retry must not replay an old refusal or
+            // append new capture evidence for a withdrawn introductory Lesson.
+            if($withdrawn=$this->withdrawnCaptureResult($lessonId,true,$teacherId))return $withdrawn;
             if($existing=$this->snapshots->command($digest))return $this->replay($existing,$payload,'capture');
             $context=$this->facts->context($lessonId,true);
-            // A withdrawn introductory Lesson is historical evidence, not a new capture target.
-            // The caller revalidates under the same Teacher root and treats this as a no-debt skip.
-            if((string)$context['kind']==='introductory'&&((string)$context['state']==='cancelled'||(string)$context['state']==='archived'||!empty($context['archived']))){
-                return array('snapshot_id'=>0,'lesson_id'=>$lessonId,'withdrawn'=>true,'reason'=>'snapshot_lesson_not_finalised');
-            }
             if(!$context['finalised'])throw new FinanceRefusalException('snapshot_lesson_not_finalised','A plan can still move under Phase N, so only a finalised Lesson is snapshotted',array('teacher_id'=>(int)$context['teacher_id'],'lesson_id'=>$lessonId));
             if(!FinanceRule::member((string)$context['kind'],array('standard','replacement','introductory')))throw new FinanceRefusalException('finance_lesson_kind_not_allowed','The Lesson kind is not one of the three canonical kinds',array('teacher_id'=>(int)$context['teacher_id'],'lesson_id'=>$lessonId));
             $instant=(string)$context['occurrence_starts_at_utc'];
@@ -151,7 +149,27 @@ final class LessonFinanceSnapshotService {
             $command['snapshot_id']=$snapshotId;$command['result_snapshot_id']=$snapshotId;
             $commandId=$this->snapshots->insertCommand($command);
             return array('snapshot_id'=>$snapshotId,'lesson_id'=>$lessonId,'rate_id'=>(int)$rate->id,'rate_version'=>(int)$rate->rate_version,'derived_amount_minor'=>$derivedAmount,'golden_hour_bonus_minor'=>(int)($golden['total_bonus_minor']??0),'total_amount_minor'=>(int)($golden['committed_total_minor']??$derivedAmount),'golden_hour'=>$golden,'currency'=>(string)$rate->currency,'snapshot_instant_utc'=>$instant,'captured'=>true,'command_id'=>$commandId);
-        });
+        },function()use($lessonId,$teacherId){return $this->withdrawnCaptureResult($lessonId,true,$teacherId);});
+    }
+
+    /**
+     * Return a no-debt withdrawn result when this Lesson is a withdrawn introductory Lesson.
+     *
+     * Reads inside a command/refusal transaction lock the Lesson row under the already-held Teacher
+     * root and fail closed when the Teacher disagrees with the root. A read failure is never mistaken
+     * for a non-withdrawn Lesson (which could replay old refusal evidence).
+     */
+    private function withdrawnCaptureResult(int $lessonId,bool $lock=false,int $expectedTeacherId=0): ?array{
+        global $wpdb;$p=$wpdb->prefix.'dzn_';
+        $wpdb->last_error='';
+        $row=$wpdb->get_row($wpdb->prepare("SELECT id,teacher_id,lesson_type,status,archived_at FROM {$p}lessons WHERE id=%d".($lock?' FOR UPDATE':''),$lessonId));
+        if($wpdb->last_error!=='')throw new \RuntimeException('upstream_aggregate_invalid');
+        if(!is_object($row))return null;
+        if($expectedTeacherId>0&&(int)($row->teacher_id??0)!==$expectedTeacherId)throw new \RuntimeException('upstream_aggregate_invalid');
+        if((string)($row->lesson_type??'')==='introductory'&&((string)($row->status??'')==='cancelled'||(string)($row->status??'')==='archived'||$row->archived_at!==null)){
+            return array('snapshot_id'=>0,'lesson_id'=>$lessonId,'withdrawn'=>true,'reason'=>'snapshot_lesson_not_finalised');
+        }
+        return null;
     }
     /**
      * §15.3/§8.2: an identical capture converges on the recorded snapshot — and only after that row has

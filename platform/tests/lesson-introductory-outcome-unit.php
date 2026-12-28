@@ -275,7 +275,7 @@ namespace {
         $resetCli();
         $caught = null;
         try { $command->lessonless_evidence(array($malformedId, '12'), array()); } catch (DznFakeWpCliExit $error) { $caught = $error; }
-        $assert($caught !== null && str_starts_with($caught->getMessage(), 'A positive Teacher id is required'), 'malformed lessonless Teacher id must be refused: ' . $malformedId);
+        $assert($caught !== null && str_starts_with($caught->getMessage(), 'A positive lessonless snapshot exception id is required'), 'malformed lessonless exception id must be refused: ' . $malformedId);
         $resetCli();
         $caught = null;
         try { $command->lessonless_evidence(array('15', $malformedId), array()); } catch (DznFakeWpCliExit $error) { $caught = $error; }

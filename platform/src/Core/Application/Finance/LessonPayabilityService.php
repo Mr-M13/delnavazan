@@ -172,10 +172,11 @@ final class LessonPayabilityService {
         $command=array('command_domain'=>FinanceRule::DOMAIN,'operation'=>'evaluate','command_key_digest'=>$digest,'command_payload_digest'=>$payload,'teacher_id'=>$teacherId,'lesson_id'=>$lessonId,'evaluation_id'=>null,'override_id'=>null,'result_state'=>FinanceRule::commandSuccessState('evaluate'),'result_evaluation_id'=>null,'result_override_id'=>null,'reason_code'=>null,'created_at'=>$now,'created_by'=>$actor);
         $lock=static fn()=>FinanceSupport::lockPolicyRootThenTeacher($teacherId,$actor);
         return FinanceSupport::runCommand($lock,'finance_payability_commands',$command,function()use($lessonId,$actor,$now,$payload,$digest,$reasonCode,$proof,$initializeOnly,&$command){
-            if($existing=$this->evaluations->command($digest))return $this->replay($existing,$payload,'evaluate');
+            if($existing=$this->evaluations->commandChecked($digest))return $this->replay($existing,$payload,'evaluate');
             $context=$this->facts->context($lessonId,true);
             if($initializeOnly){
-                $existingEffective=FinancePayabilityIntegrity::effective($lessonId,$this->evaluations,$this->snapshots);
+                $checkedRows=$this->evaluations->evaluationsChecked($lessonId,true);
+                $existingEffective=FinancePayabilityIntegrity::effectiveFromRows($lessonId,$checkedRows,$this->evaluations,$this->snapshots);
                 if($existingEffective!==null)return array('evaluation_id'=>(int)$existingEffective->id,'lesson_id'=>$lessonId,'disposition'=>(string)$existingEffective->disposition,'basis_code'=>(string)$existingEffective->basis_code,'appended'=>false,'idempotent'=>true,'existing'=>true);
                 if((string)$context['kind']==='introductory'&&((string)$context['state']==='cancelled'||(string)$context['state']==='archived'||!empty($context['archived'])))return array('evaluation_id'=>null,'lesson_id'=>$lessonId,'disposition'=>'pending','basis_code'=>null,'appended'=>false,'skipped'=>'snapshot_lesson_not_finalised');
             }
@@ -188,7 +189,21 @@ final class LessonPayabilityService {
             if($derived['unset_policy_key']!==null)throw new FinanceRefusalException('finance_policy_unset','A governed derivation needs the recorded version that covers its snapshot instant',array('teacher_id'=>(int)$context['teacher_id'],'lesson_id'=>$lessonId));
             if($derived['disposition']===null||$derived['basis_code']===null)throw new FinanceRefusalException('payability_conflicts_with_delivery_fact','The recorded delivery facts decide no declared payability row',array('teacher_id'=>(int)$context['teacher_id'],'lesson_id'=>$lessonId));
             $outcome=$context['outcome'];
-            $current=$this->evaluations->applicable($lessonId,true);
+            if($initializeOnly){
+                // Initialize-only is structurally unable to supersede any evaluation. Re-read the
+                // chain decisively under the lock immediately before the append; if any evaluation
+                // (including an authorised override) exists, validate and return it or fail closed.
+                // The insertion below never runs the supersede branch for initialize-only.
+                $rechecked=$this->evaluations->evaluationsChecked($lessonId,true);
+                if($rechecked!==array()){
+                    $validated=FinancePayabilityIntegrity::effectiveFromRows($lessonId,$rechecked,$this->evaluations,$this->snapshots);
+                    if($validated===null)throw new FinanceRefusalException('upstream_aggregate_invalid','The effective payability could not be revalidated',array('teacher_id'=>(int)$context['teacher_id'],'lesson_id'=>$lessonId));
+                    return array('evaluation_id'=>(int)$validated->id,'lesson_id'=>$lessonId,'disposition'=>(string)$validated->disposition,'basis_code'=>(string)$validated->basis_code,'appended'=>false,'idempotent'=>true,'existing'=>true);
+                }
+                $current=null;
+            }else{
+                $current=$this->evaluations->applicable($lessonId,true);
+            }
             $values=array('lesson_id'=>$lessonId,'disposition'=>$derived['disposition'],'basis_code'=>$derived['basis_code'],'lesson_kind'=>$context['kind'],'delivery_outcome_id'=>$outcome?(int)$outcome->id:null,'delivery_state'=>$outcome?(string)$outcome->delivery_state:null,'attendance_state'=>$outcome?(string)$outcome->attendance_state:null,'remedy_class'=>$outcome?(string)$outcome->remedy_class:null,'academy_obligation_id'=>$context['obligation']?(int)$context['obligation']->id:null,'schedule_version_id'=>$context['schedule_version_id']>0?$context['schedule_version_id']:null,'snapshot_id'=>(int)$snapshot->id,'override_id'=>null,'policy_key'=>$derived['policy_key'],'policy_version'=>$derived['policy_version']);
             $recomputed=FinancePayabilityIntegrity::digest($values);
             if($current&&(string)$current->derivation_digest===$recomputed&&$current->override_id===null)return array('evaluation_id'=>(int)$current->id,'lesson_id'=>$lessonId,'disposition'=>(string)$current->disposition,'appended'=>false,'idempotent'=>true);
@@ -198,7 +213,7 @@ final class LessonPayabilityService {
             // blocked.
             $this->assertStatementGuard($lessonId,(int)$context['teacher_id']);
             $proof??=FinanceSupport::evidence(array('evidence_channel'=>'authenticated_platform','evidence_reference'=>'finance-evaluate-'.$digest,'evidence_at'=>$now));
-            $sequence=$this->evaluations->nextEvaluationSequence($lessonId);
+            $sequence=$initializeOnly?1:$this->evaluations->nextEvaluationSequence($lessonId);
             // §15.4: the appended evaluation carries an empty slot until its predecessor has released the
             // Lesson's one applicable slot — the declared `UNIQUE lesson_applicable` admits exactly one
             // non-NULL slot, so the append must not pre-claim the slot it is about to replace.
@@ -216,7 +231,7 @@ final class LessonPayabilityService {
                 'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor,
             ));
             FinanceSupport::audit('finance_payability_evaluations',$evaluationId,'evaluate',$actor,$digest,null,$now,null);
-            if($current){
+            if($current!==null&&!$initializeOnly){
                 if($this->evaluations->supersedeEvaluation((int)$current->id,$evaluationId,$now)!==1)throw new FinanceRefusalException('payability_supersession_conflict','The previous applicable evaluation was already replaced',array('teacher_id'=>(int)$context['teacher_id'],'lesson_id'=>$lessonId));
                 FinanceSupport::audit('finance_payability_evaluations',(int)$current->id,'supersede',$actor,$digest,null,$now,null);
             }

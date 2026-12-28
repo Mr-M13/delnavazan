@@ -143,37 +143,35 @@ final class FinanceRecoveryCommand {
     }
 
     /**
-     * Report authoritative per-Teacher/per-period reconciliation evidence for resolving a lessonless
-     * snapshot exception. Read-only: it never creates a run, resolves an exception or changes a Finance fact.
+     * Report authoritative exact-exception/per-Teacher/per-period reconciliation evidence for resolving
+     * a lessonless snapshot exception. Read-only: it never creates a run, resolves an exception or changes
+     * a Finance fact. Uses the same exact-exception validator as resolution.
      *
      * ## OPTIONS
      *
-     * <teacher-id>
-     * : Positive Teacher id.
+     * <exception-id>
+     * : Positive lesson-less snapshot exception id.
      *
      * <batch-run-id>
-     * : Completed statement batch run id whose period is the evidence period.
+     * : Completed statement batch run id that originated the exception's Teacher snapshot gap.
      *
      * ## EXAMPLE
-     *     wp dzn-finance lessonless-evidence 15 11 --user=1
+     *     wp dzn-finance lessonless-evidence 12 11 --user=1
      */
     public function lessonless_evidence(array $args, array $assoc): void {
         self::requireOperator();
-        $teacherId = self::positiveIdArgument($args[0] ?? null, 'A positive Teacher id is required: wp dzn-finance lessonless-evidence <teacher-id> <batch-run-id> --user=<administrator_id>');
-        $batchRunId = self::positiveIdArgument($args[1] ?? null, 'A positive completed statement batch run id is required: wp dzn-finance lessonless-evidence <teacher-id> <batch-run-id> --user=<administrator_id>');
-        global $wpdb;
-        $p = $wpdb->prefix . 'dzn_';
-        $teacher = $wpdb->get_row($wpdb->prepare("SELECT id,status,archived_at FROM {$p}teachers WHERE id=%d", $teacherId));
-        if (!$teacher || $teacher->archived_at !== null || (string) $teacher->status === 'archived') \WP_CLI::error('A live Teacher is required for lessonless resolution evidence.');
+        $exceptionId = self::positiveIdArgument($args[0] ?? null, 'A positive lessonless snapshot exception id is required: wp dzn-finance lessonless-evidence <exception-id> <batch-run-id> --user=<administrator_id>');
+        $batchRunId = self::positiveIdArgument($args[1] ?? null, 'A positive completed statement batch run id is required: wp dzn-finance lessonless-evidence <exception-id> <batch-run-id> --user=<administrator_id>');
         $now = gmdate('Y-m-d H:i:s');
         try {
-            $evidence = (new FinanceReconciliationService())->buildLessonlessEvidence($teacherId, $batchRunId, $now);
+            $evidence = (new FinanceReconciliationService())->lessonlessEvidence($exceptionId, $batchRunId, $now);
         } catch (\InvalidArgumentException $error) {
             $code = trim($error->getMessage()) !== '' ? trim($error->getMessage()) : 'finance_reconciliation_evidence_invalid';
             \WP_CLI::error($code);
             return;
         }
-        \WP_CLI::success('Lessonless resolution evidence: teacher=' . $teacherId
+        \WP_CLI::success('Lessonless resolution evidence: exception=' . $exceptionId
+            . ' teacher=' . $evidence['teacher_id']
             . ' batch_run=' . $batchRunId
             . ' period=' . $evidence['period_start'] . '..' . $evidence['period_end']
             . ' affected_periods=' . $evidence['periods_label']

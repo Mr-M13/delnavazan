@@ -27,17 +27,20 @@ final class LessonFinanceCaptureRecoveryService {
     public function recordPending(int $lessonId,string $trigger,string $cause,int $actor,string $rawKey):int{
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         $teacherId=$this->teacherId($lessonId);
+        if($teacherId<1)throw new \RuntimeException('finance_capture_debt_lesson_unavailable');
         $digest=FinanceSupport::key($rawKey===''?'lesson-finance-capture-debt:'.$lessonId.':'.$trigger:$rawKey);
         $occurredAt=FinanceSupport::now();
         try{
             FinanceSupport::begin();
-            if($teacherId>0)FinanceSupport::lockTeacherRoot($teacherId,$actor);else FinanceSupport::lockPolicyRoot(false);
-            // Known absence is proved under the same Teacher root every capture writer takes. A
-            // withdrawn introductory Lesson is not a new debt target, and an existing snapshot is
-            // historical evidence that can never be recorded as missing debt.
+            FinanceSupport::lockTeacherRoot($teacherId,$actor);
+            // Known absence is proved under the same Teacher root every capture writer takes. The
+            // locked Lesson's own Teacher must agree with the hint; a Lesson debt never falls back
+            // to the shared policy root. A withdrawn introductory Lesson is not a new debt target,
+            // and an existing snapshot is historical evidence that can never be recorded as missing.
             $wpdb->last_error='';
-            $lesson=$wpdb->get_row($wpdb->prepare("SELECT id,lesson_type,record_model,status,archived_at FROM {$p}lessons WHERE id=%d FOR UPDATE",$lessonId));
+            $lesson=$wpdb->get_row($wpdb->prepare("SELECT id,teacher_id,lesson_type,record_model,status,archived_at FROM {$p}lessons WHERE id=%d FOR UPDATE",$lessonId));
             if($wpdb->last_error!==''||!is_object($lesson))throw new \RuntimeException('finance_capture_debt_lesson_unavailable');
+            if((int)($lesson->teacher_id??0)!==$teacherId)throw new \RuntimeException('finance_capture_debt_teacher_mismatch');
             if((string)($lesson->lesson_type??'')==='introductory'&&((string)($lesson->status??'')==='cancelled'||(string)($lesson->status??'')==='archived'||$lesson->archived_at!==null)){
                 FinanceSupport::commit();
                 return 0;
@@ -48,7 +51,7 @@ final class LessonFinanceCaptureRecoveryService {
             if($snapshot!==null&&(string)$snapshot!==''){FinanceSupport::commit();return 0;}
             $id=FinanceSupport::exception(self::DEBT_REASON,
                 'Lesson finance snapshot is pending after '.$trigger.' ('.$cause.')',
-                array('teacher_id'=>$teacherId>0?$teacherId:null,'lesson_id'=>$lessonId),
+                array('teacher_id'=>$teacherId,'lesson_id'=>$lessonId),
                 $actor,$occurredAt,'capture_reason='.$trigger.';cause='.$cause);
             FinanceSupport::audit('finance_exceptions',$id,'capture_pending',$actor,$digest,self::DEBT_REASON,$occurredAt,null);
             FinanceSupport::commit();
@@ -110,6 +113,9 @@ final class LessonFinanceCaptureRecoveryService {
 
     private function teacherId(int $lessonId):int{
         global $wpdb;$p=$wpdb->prefix.'dzn_';
-        return (int)$wpdb->get_var($wpdb->prepare("SELECT teacher_id FROM {$p}lessons WHERE id=%d",$lessonId));
+        $wpdb->last_error='';
+        $value=$wpdb->get_var($wpdb->prepare("SELECT teacher_id FROM {$p}lessons WHERE id=%d",$lessonId));
+        if($wpdb->last_error!==''||$value===null||$value===false||preg_match('/^[0-9]+$/D',(string)$value)!==1)return 0;
+        return (int)$value;
     }
 }

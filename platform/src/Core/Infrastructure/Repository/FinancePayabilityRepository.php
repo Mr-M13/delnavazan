@@ -10,9 +10,17 @@ final class FinancePayabilityRepository extends FinanceRepository {
     public function evaluations(int $lessonId,bool $lock=false):array{
         return $this->many("SELECT * FROM {$this->p}finance_payability_evaluations WHERE lesson_id=%d ORDER BY evaluation_sequence,id".($lock?' FOR UPDATE':''),$lessonId);
     }
+    /** Decisive chain read: a failed query is never mistaken for an empty evaluation chain. */
+    public function evaluationsChecked(int $lessonId,bool $lock=false):array{
+        return $this->manyChecked("SELECT * FROM {$this->p}finance_payability_evaluations WHERE lesson_id=%d ORDER BY evaluation_sequence,id".($lock?' FOR UPDATE':''),$lessonId);
+    }
     /** The uppermost non-superseded row of a Lesson, or `null`. */
     public function applicable(int $lessonId,bool $lock=false):?object{
         return $this->one("SELECT * FROM {$this->p}finance_payability_evaluations WHERE lesson_id=%d AND applicable_slot=1".($lock?' FOR UPDATE':''),$lessonId);
+    }
+    /** Decisive applicable-row read: a failed query is never mistaken for an absent slot. */
+    public function applicableChecked(int $lessonId,bool $lock=false):?object{
+        return $this->oneChecked("SELECT * FROM {$this->p}finance_payability_evaluations WHERE lesson_id=%d AND applicable_slot=1".($lock?' FOR UPDATE':''),$lessonId);
     }
     public function evaluationById(int $id,bool $lock=false):?object{
         return $this->one("SELECT * FROM {$this->p}finance_payability_evaluations WHERE id=%d".($lock?' FOR UPDATE':''),$id);
@@ -63,6 +71,8 @@ final class FinancePayabilityRepository extends FinanceRepository {
         return (int)$this->value("SELECT COUNT(*) FROM {$this->p}finance_payability_commands WHERE lesson_id=%d AND operation='evaluate' AND result_state=%s",$lessonId,FinanceRule::COMMAND_REFUSAL_STATE);
     }
     public function command(string $digest):?object{return $this->one("SELECT * FROM {$this->p}finance_payability_commands WHERE command_key_digest=%s",$digest);}
+    /** Decisive command read: a failed query is never mistaken for an unseen command key. */
+    public function commandChecked(string $digest):?object{return $this->oneChecked("SELECT * FROM {$this->p}finance_payability_commands WHERE command_key_digest=%s",$digest);}
     public function commandById(int $id):?object{return $this->one("SELECT * FROM {$this->p}finance_payability_commands WHERE id=%d",$id);}
     public function insertCommand(array $data):int{return $this->insert('finance_payability_commands',$data,'Payability command persistence failed');}
 }

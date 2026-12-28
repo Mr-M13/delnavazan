@@ -60,11 +60,15 @@ final class LessonFinanceOrchestrationService {
                     return $this->defer($lessonId, $trigger, $pending, $actor, $rawKey);
                 }
                 $baseKey = 'lesson-finance-capture:' . $lessonId . ':' . (int) $version->id;
-                // A previously refused attempt must not replay its refusal forever: while a debt is open
-                // the retry key carries the debt generation, and once capture succeeds it converges on
-                // the deterministic existing-snapshot key above for every later call.
+                // A previously refused attempt must not replay its refusal forever: the retry key
+                // carries both the refused-capture generation and, while a debt is open, the debt
+                // token. Once capture succeeds it converges on the deterministic existing-snapshot
+                // key above for every later call, even if the debt was resolved separately.
+                $refusedCaptures = $this->snapshots->refusedCaptureCount($lessonId);
                 $token = $this->recovery->pendingToken($lessonId);
-                $rawKey = $token === null ? $baseKey : $baseKey . ':retry:' . $token;
+                $rawKey = $baseKey;
+                if ($refusedCaptures > 0) $rawKey .= ':retry:' . $refusedCaptures;
+                if ($token !== null) $rawKey .= ':debt:' . $token;
             }
             if (current_user_can(self::CAPABILITY)) {
                 $capture = $this->snapshots->capture($lessonId, $rawKey, $trigger);

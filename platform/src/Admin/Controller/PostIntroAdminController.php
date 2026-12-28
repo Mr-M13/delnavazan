@@ -688,6 +688,7 @@ final class PostIntroAdminController {
             'intro_lesson_commit_failed' => 'The introductory Lesson completion could not be committed, so nothing was changed.',
             'finance_capture_debt_lesson_unavailable' => 'The Finance snapshot debt could not be recorded because the Lesson is no longer available; no Finance record was changed.',
             'finance_capture_debt_snapshot_read_failed' => 'The Finance snapshot debt could not be verified safely; no Finance record was changed. Retry later or review the Finance records.',
+            'finance_capture_debt_teacher_mismatch' => 'The Lesson Teacher changed while the Finance snapshot debt was being recorded, so nothing was changed. Reload the Lesson and retry.',
             'intro_booking_not_found' => 'That booking request no longer exists.',
             'intro_booking_unavailable' => 'That booking request was privacy-erased and cannot be changed.',
             'intro_no_show_note_required' => 'Enter a note between 3 and 500 characters describing the Student no-show.',

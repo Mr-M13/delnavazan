@@ -174,6 +174,32 @@ final class FinanceSupport {
     }
 
     /**
+     * Durable, untruncated evidence detail for an exact Finance command resolution.
+     *
+     * Unlike the bounded audit sentence, this row stores the complete sanitized evidence payload the
+     * resolution references (never free-text operator notes, amounts, secrets or personal data). The
+     * idempotency key is derived from the command digest so a replay converges on one evidence row.
+     */
+    public static function auditEvidence(string $aggregate,int $aggregateId,string $eventType,int $actor,string $commandKeyDigest,string $occurredAt,string $safeDetail):void{
+        global $wpdb;$p=$wpdb->prefix.'dzn_';
+        if(!in_array($aggregate,FinanceRule::TABLES,true))throw new \InvalidArgumentException('Declared Finance aggregate required');
+        if(substr($eventType,0,64)!==$eventType||trim($eventType)==='')throw new \InvalidArgumentException('Controlled audit event type required');
+        if(strlen($safeDetail)>60000)throw new \RuntimeException('Finance evidence detail exceeds the durable audit bound');
+        $key=hash('sha256','evidence:'.FinanceIdempotency::auditKey($commandKeyDigest,$aggregate,$aggregateId));
+        if($wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}platform_audit_events WHERE idempotency_key=%s",$key))!==null)return;
+        self::hook('dzn_phase_2a2u_evidence','audit',$aggregate,$aggregateId);
+        $old=$wpdb->suppress_errors(true);
+        $ok=$wpdb->insert($p.'platform_audit_events',array(
+            'aggregate_type'=>substr($aggregate,0,32),'aggregate_id'=>$aggregateId,'event_type'=>substr($eventType,0,64),
+            'actor_type'=>'user','actor_id'=>$actor,'reason_code'=>null,'safe_detail'=>$safeDetail,
+            'idempotency_key'=>$key,'occurred_at'=>$occurredAt,
+        ));
+        $error=$wpdb->last_error;
+        $wpdb->suppress_errors($old);
+        if($ok===false&&$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}platform_audit_events WHERE idempotency_key=%s",$key))===null)throw new \RuntimeException('Finance evidence audit persistence failed: '.$error);
+    }
+
+    /**
      * §17: one identity-only notification intent, inserted against the unchanged `platform_outbox` seam.
      *
      * The row carries the seam's three identity columns plus only the seam's own mandatory insert
@@ -262,36 +288,42 @@ final class FinanceSupport {
      * evidence through the command table's `UNIQUE command_key_digest`.
      */
     public static function commitRefusal(callable $lock,string $commandTable,array $commandRow,string $reasonCode,string $summary,?array $scope,int $actor,?string $safeDetail=null):int{
-        global $wpdb;$p=$wpdb->prefix.'dzn_';
-        if(!in_array($commandTable,FinanceRule::TABLES,true))throw new \InvalidArgumentException('Declared Finance command table required');
-        $reasonCode=self::requireExceptionReason($reasonCode);
-        $occurredAt=(string)$commandRow['created_at'];
         self::begin();
         try{
             $lock();
-            $existing=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}{$commandTable} WHERE command_key_digest=%s",(string)$commandRow['command_key_digest']));
-            if($existing){
-                $commandId=(int)$existing->id;
-                if((string)$existing->reason_code===$reasonCode)$reasonCode=(string)$existing->reason_code;
-            }else{
-                // §15.8: a refused row carries the one declared refusal state, its exact reason code and a
-                // `NULL` typed result — never the success state of the attempt it just rolled back.
-                foreach(array_keys($commandRow) as $resultColumn)if(str_starts_with($resultColumn,'result_')&&$resultColumn!=='result_state')$commandRow[$resultColumn]=null;
-                $commandRow['result_state']=FinanceRule::COMMAND_REFUSAL_STATE;
-                $commandRow['reason_code']=$reasonCode;
-                self::insertRow($commandTable,$commandRow,'Finance refusal command persistence failed');
-                $commandId=(int)$wpdb->insert_id;
-            }
-            $exceptionId=self::exception($reasonCode,$summary,$scope,$actor,$occurredAt,$safeDetail);
-            $commandRow['id']=$commandId;
-            self::audit($commandTable,$commandId,(string)$commandRow['operation'],$actor,(string)$commandRow['command_key_digest'],$reasonCode,$occurredAt,null);
-            self::audit('finance_exceptions',$exceptionId,$reasonCode,$actor,(string)$commandRow['command_key_digest'],$reasonCode,$occurredAt,null);
+            $commandId=self::persistRefusalLocked($commandTable,$commandRow,$reasonCode,$summary,$scope,$actor,$safeDetail);
             self::commit();
             return $commandId;
         }catch(\Throwable$e){
             self::rollback();
             throw $e;
         }
+    }
+
+    /** Persist a refusal's command/exception/audit rows inside an already locked transaction. */
+    private static function persistRefusalLocked(string $commandTable,array $commandRow,string $reasonCode,string $summary,?array $scope,int $actor,?string $safeDetail=null):int{
+        global $wpdb;$p=$wpdb->prefix.'dzn_';
+        if(!in_array($commandTable,FinanceRule::TABLES,true))throw new \InvalidArgumentException('Declared Finance command table required');
+        $reasonCode=self::requireExceptionReason($reasonCode);
+        $occurredAt=(string)$commandRow['created_at'];
+        $existing=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}{$commandTable} WHERE command_key_digest=%s",(string)$commandRow['command_key_digest']));
+        if($existing){
+            $commandId=(int)$existing->id;
+            if((string)$existing->reason_code===$reasonCode)$reasonCode=(string)$existing->reason_code;
+        }else{
+            // §15.8: a refused row carries the one declared refusal state, its exact reason code and a
+            // `NULL` typed result — never the success state of the attempt it just rolled back.
+            foreach(array_keys($commandRow) as $resultColumn)if(str_starts_with($resultColumn,'result_')&&$resultColumn!=='result_state')$commandRow[$resultColumn]=null;
+            $commandRow['result_state']=FinanceRule::COMMAND_REFUSAL_STATE;
+            $commandRow['reason_code']=$reasonCode;
+            self::insertRow($commandTable,$commandRow,'Finance refusal command persistence failed');
+            $commandId=(int)$wpdb->insert_id;
+        }
+        $exceptionId=self::exception($reasonCode,$summary,$scope,$actor,$occurredAt,$safeDetail);
+        $commandRow['id']=$commandId;
+        self::audit($commandTable,$commandId,(string)$commandRow['operation'],$actor,(string)$commandRow['command_key_digest'],$reasonCode,$occurredAt,null);
+        self::audit('finance_exceptions',$exceptionId,$reasonCode,$actor,(string)$commandRow['command_key_digest'],$reasonCode,$occurredAt,null);
+        return $commandId;
     }
 
     /** A bounded, amount-free human summary for a failure/diagnostic surface. */
@@ -318,7 +350,7 @@ final class FinanceSupport {
      * @param callable():array         $attempt
      * @return array
      */
-    public static function runCommand(callable $lock,string $commandTable,array $commandRow,callable $attempt):array{
+    public static function runCommand(callable $lock,string $commandTable,array $commandRow,callable $attempt,?callable $refusalGuard=null):array{
         try{
             self::begin();
             try{
@@ -337,6 +369,24 @@ final class FinanceSupport {
                 throw self::refusalFrom($e);
             }
         }catch(FinanceRefusalException $e){
+            if($refusalGuard!==null){
+                // Revalidate under the same serialisation root inside the refusal transaction. A guard
+                // returning a result suppresses refusal persistence entirely (e.g. a withdrawn intro
+                // whose original refusal history must remain untouched); null persists the refusal rows.
+                self::hook('dzn_finance_refusal_guard_pending',$commandTable,$commandRow);
+                self::begin();
+                try{
+                    $lock();
+                    $alternative=$refusalGuard();
+                    if($alternative!==null){self::commit();return $alternative;}
+                    self::persistRefusalLocked($commandTable,$commandRow,$e->reasonCode(),$e->summary(),self::scopeOf($e,$commandRow),(int)($commandRow['created_by']??0));
+                    self::commit();
+                }catch(\Throwable$guardError){
+                    self::rollback();
+                    throw $guardError;
+                }
+                throw $e;
+            }
             self::commitRefusal($lock,$commandTable,$commandRow,$e->reasonCode(),$e->summary(),self::scopeOf($e,$commandRow),(int)($commandRow['created_by']??0));
             throw $e;
         }

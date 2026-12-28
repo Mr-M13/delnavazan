@@ -78,8 +78,8 @@ dzn_lk_threshold_assert(CanonicalAttendanceRule::POST_GRACE_SECONDS===1800,'post
 dzn_lk_threshold_assert(CanonicalAttendanceRule::MIN_PARTICIPANTS===2,'two participants must remain the presence minimum');
 
 // Verified provider scope grouping: immutable per-event provenance is not the conference scope.
-$scopeA=hash('sha256','room-instance-a');
-$scopeB=hash('sha256','room-instance-b');
+$scopeA='s'.str_repeat('a',63);
+$scopeB='s'.str_repeat('b',63);
 $livekitRow=static function(string $account,?string $scope,string $join='2026-10-31 10:00:00',string $leave='2026-10-31 10:20:00') use($scopeA):object{
     return (object)array(
         'id'=>1,'evidence_kind'=>'provider_interval','provider_code'=>'livekit',
@@ -105,7 +105,9 @@ $meetRow=static function(string $account,string $session,string $provenance):obj
         'join_at_utc'=>'2026-10-31 10:00:00','leave_at_utc'=>'2026-10-31 10:20:00',
     );
 };
-dzn_lk_threshold_assert(CanonicalAttendanceRule::providerScope($meetRow('t',$meetScope,$meetScope))==='google_meet:'.$meetScope,'new Meet scope digest must equal the authorized conference reference digest');
+$explicitMeetScope='s'.str_repeat('c',63);
+$sharedMeetProvenance=hash('sha256','shared-meet-provenance');
+dzn_lk_threshold_assert(CanonicalAttendanceRule::providerScope($meetRow('t',$explicitMeetScope,$sharedMeetProvenance))==='google_meet:'.$explicitMeetScope,'explicit marked Meet scope must be authoritative over differing provenance');
 $legacyMeetTeacher=$meetRow('t',hash('sha256','session-t'),$meetScope);
 $legacyMeetStudent=$meetRow('s',hash('sha256','session-s'),$meetScope);
 dzn_lk_threshold_assert(CanonicalAttendanceRule::providerScope($legacyMeetTeacher)==='google_meet:'.$meetScope&&CanonicalAttendanceRule::providerScope($legacyMeetStudent)==='google_meet:'.$meetScope,'legacy Meet rows must share the authorized conference provenance scope');

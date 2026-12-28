@@ -621,8 +621,8 @@ $assert(!$spaceMatch('spaces/aaa', 'spaces/aaa', 'calendar'), 'A Calendar-create
 /* Verified provider scope is distinct from per-event provenance and keeps legacy sessions scoped. */
 require_once $root . '/src/Core/Application/CanonicalAttendanceValidator.php';
 $scopeRule = \Delnavazan\Platform\Core\Application\CanonicalAttendanceRule::class;
-$scopeDigestA = hash('sha256', 'room-instance-a');
-$scopeDigestB = hash('sha256', 'room-instance-b');
+$scopeDigestA = 's' . str_repeat('d', 63);
+$scopeDigestB = 's' . str_repeat('e', 63);
 $livekitEvidence = static fn(string $account, ?string $scope): object => (object) array(
     'id' => 1, 'evidence_kind' => 'provider_interval', 'provider_code' => 'livekit',
     'provider_account_digest' => hash('sha256', $account), 'provider_session_digest' => $scope,
@@ -642,6 +642,14 @@ $meetEvidence = static fn(string $role, int $resolved, string $session, string $
     'provider_account_digest' => hash('sha256', $role), 'provider_session_digest' => $session, 'provenance_digest' => $provenance,
     'join_at_utc' => '2026-12-01 10:00:00', 'leave_at_utc' => '2026-12-01 10:20:00',
 );
+$explicitScopeA = 's' . str_repeat('a', 63);
+$explicitScopeB = 's' . str_repeat('b', 63);
+$sharedProvenance = hash('sha256', 'shared-per-event-provenance');
+$explicitTeacher = $meetEvidence('teacher', 7, $explicitScopeA, $sharedProvenance);
+$explicitStudent = $meetEvidence('student', 8, $explicitScopeB, $sharedProvenance);
+$assert($scopeRule::providerScope($explicitTeacher) === 'google_meet:' . $explicitScopeA && $scopeRule::providerScope($explicitStudent) === 'google_meet:' . $explicitScopeB, 'Explicit marked Meet scopes must be authoritative and never overridden by shared provenance.');
+$explicitSplit = $scopeRule::assessScopedPresence(array($explicitTeacher, $explicitStudent), '2026-12-01 10:00:00', '2026-12-01 10:05:00');
+$assert($explicitSplit['eligible'] === false && $explicitSplit['seconds'] === 0 && in_array('participants_below_two', $explicitSplit['anomalies'], true), 'Distinct explicit Meet scopes with shared provenance must not pool into co-presence.');
 $meetTeacher = $meetEvidence('teacher', 7, hash('sha256', 'session-t'), $meetScope);
 $meetStudent = $meetEvidence('student', 8, hash('sha256', 'session-s'), $meetScope);
 $assert($scopeRule::providerScope($meetTeacher) === 'google_meet:'.$meetScope && $scopeRule::providerScope($meetStudent) === 'google_meet:'.$meetScope, 'Legacy Meet rows must share the authorized conference provenance scope.');

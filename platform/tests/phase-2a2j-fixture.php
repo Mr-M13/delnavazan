@@ -11,7 +11,7 @@ function dzn_2a2j_f_key(string $label): string { return 'dzn-2a2j-fixture-' . $l
 $catalogue = new CatalogueService();
 $instrument = $catalogue->instrument(array('slug' => 'phase-j-' . $suffix, 'name_fa' => 'آزمون', 'name_en' => 'Synthetic Phase J', 'status' => 'active'));
 $baseLabels = array('one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve');
-$extraLabels = array('thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty','twentyone','twentytwo','twentythree','twentyfour','twentyfive');
+$extraLabels = array('thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty','twentyone','twentytwo','twentythree','twentyfour','twentyfive','twentysix');
 $allLabels = array_merge($baseLabels, $extraLabels);
 $requestedLabels = (int) (getenv('DZN_PHASE_2A2J_SOURCE_COUNT') ?: 12);
 $labels = array_slice($allLabels, 0, max(12, min(count($allLabels), $requestedLabels)));

@@ -21,7 +21,7 @@ function dzn_mas_evidence(string $reference):array{return array('evidence_channe
 function dzn_mas_rejected(callable $call,string $expected,string $message):void{$caught=null;try{$call();}catch(Throwable$e){$caught=$e;}dzn_mas_assert($caught!==null,$message.' was accepted');dzn_mas_assert($caught->getMessage()===$expected,$message.' rejected with an unexpected error: '.$caught->getMessage());}
 
 $fixture=get_option('dzn_phase_2a2j_fixture');
-dzn_mas_assert(is_array($fixture)&&count($fixture['sources']??array())>=25,'Phase-J production fixture with at least 24 canonical sources required');
+dzn_mas_assert(is_array($fixture)&&count($fixture['sources']??array())>=26,'Phase-J production fixture with at least 24 canonical sources required');
 add_filter('pre_wp_mail',static fn()=>true);
 wp_set_current_user(1);
 foreach(array('canonical_attendance_conflicts','canonical_attendance_case_anomalies','canonical_attendance_decisions','canonical_attendance_commands','canonical_attendance_evidence','canonical_attendance_cases','canonical_attendance_participant_mappings','canonical_attendance_cutover_policies')as$table)dzn_mas_assert($wpdb->query("DELETE FROM {$p}{$table}")!==false,'Failed to reset Phase-P storage: '.$table);
@@ -2263,6 +2263,7 @@ try{
 }
 
 $scopeChain=$chain();
+$holdChain=$chain();
 
 // 5af. Pre-upgrade pooled pending cases cannot settle on stale evidence; explicit adjudication and
 // partially completed canonical truth remain distinct.
@@ -2435,6 +2436,206 @@ dzn_mas_assert(($naturalLivekitResult['settlement_pending']??true)===false&&$out
 $livekitSplitDecision=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment' ORDER BY id DESC LIMIT 1",(int)$livekitSplitCase->id));
 dzn_mas_assert($livekitSplitDecision!==null&&(int)$livekitSplitDecision->qualifying_overlap_seconds===0,'separate LiveKit room instances must record zero co-presence');
 dzn_mas_assert(in_array('participants_below_two',$wpdb->get_col($wpdb->prepare("SELECT code FROM {$p}canonical_attendance_case_anomalies WHERE case_id=%d",(int)$livekitSplitCase->id)),true),'separate LiveKit room instances must record participants_below_two');
+
+// 5ai. Explicit verified Meet scopes are authoritative even when immutable provenance is shared.
+wp_set_current_user(1);
+$explicitScopeOccurrence=$occurrence($holdChain,'meet-explicit-scopes-shared-provenance',2800);
+$explicitTeacher='acct-explicit-scope-t-'.$runSuffix;
+$explicitStudent='acct-explicit-scope-s-'.$runSuffix;
+$directMapAccount('google_meet','teacher',(int)$explicitScopeOccurrence['teacher_id'],$explicitTeacher,'explicit-scope-t');
+$directMapAccount('google_meet','student',(int)$explicitScopeOccurrence['student_id'],$explicitStudent,'explicit-scope-s');
+$sharedProvenanceReference='google-meet-conference:shared-provenance-'.$runSuffix;
+$explicitTeacherInput=$directProviderInput($explicitScopeOccurrence,'google_meet','teacher',$explicitTeacher,'google-meet-conference:explicit-scope-a-'.$runSuffix,'explicit-scope-t',$directObserved);
+$explicitStudentInput=$directProviderInput($explicitScopeOccurrence,'google_meet','student',$explicitStudent,'google-meet-conference:explicit-scope-b-'.$runSuffix,'explicit-scope-s',$directObserved);
+$explicitTeacherInput['provenance_reference']=$sharedProvenanceReference;
+$explicitStudentInput['provenance_reference']=$sharedProvenanceReference;
+$directProviderIngest($explicitScopeOccurrence,$explicitTeacherInput,dzn_mas_key('explicit-scope-t'));
+$directProviderIngest($explicitScopeOccurrence,$explicitStudentInput,dzn_mas_key('explicit-scope-s'));
+$explicitScopeCase=$caseFor((int)$explicitScopeOccurrence['lesson_id'],(int)$explicitScopeOccurrence['version_id']);
+dzn_mas_assert($explicitScopeCase!==null&&(string)$explicitScopeCase->state==='ready_for_review','distinct explicit Meet scopes with shared provenance must not become eligible');
+dzn_mas_assert($outcomeCount((int)$explicitScopeOccurrence['lesson_id'])===0,'distinct explicit Meet scopes with shared provenance must not settle');
+$explicitScopeDigests=$wpdb->get_col($wpdb->prepare("SELECT DISTINCT provider_session_digest FROM {$p}canonical_attendance_evidence WHERE case_id=%d AND evidence_kind='provider_interval' ORDER BY id",(int)$explicitScopeCase->id));
+dzn_mas_assert(count($explicitScopeDigests)===2,'explicit Meet scope metadata must be stored separately per conference');
+foreach($explicitScopeDigests as$digest)dzn_mas_assert(preg_match('/^s[a-f0-9]{63}$/D',(string)$digest)===1,'explicit Meet scope must carry its marked domain-separated scope digest');
+$explicitDecision=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment' ORDER BY id DESC LIMIT 1",(int)$explicitScopeCase->id));
+dzn_mas_assert($explicitDecision!==null&&(int)$explicitDecision->qualifying_overlap_seconds===0,'shared provenance must not override distinct explicit Meet scopes');
+dzn_mas_assert(in_array('participants_below_two',$wpdb->get_col($wpdb->prepare("SELECT code FROM {$p}canonical_attendance_case_anomalies WHERE case_id=%d",(int)$explicitScopeCase->id)),true),'distinct explicit Meet scopes must record participants_below_two');
+
+// 5aj. Genuine pre-upgrade decisions remain reviewable, completion-only recovery cannot publish
+// or correct delivery under a concurrent correction, and historical omitted-provenance replay converges.
+$setLastAssessmentOverlap=function(int $caseId,int $overlap) use($wpdb,$p):void{
+    $id=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment' ORDER BY decision_sequence DESC,id DESC LIMIT 1",$caseId));
+    dzn_mas_assert($id>0,'assessment decision fixture required');
+    $wpdb->update($p.'canonical_attendance_decisions',array('qualifying_overlap_seconds'=>$overlap),array('id'=>$id));
+};
+$convertMeetEvidenceToLegacy=function(int $caseId) use($wpdb,$p,$runSuffix):void{
+    $rows=$wpdb->get_results($wpdb->prepare("SELECT id FROM {$p}canonical_attendance_evidence WHERE case_id=%d AND evidence_kind='provider_interval' ORDER BY id",$caseId))?:array();
+    dzn_mas_assert(count($rows)>=2,'legacy Meet evidence fixture requires two provider rows');
+    foreach($rows as$index=>$row){
+        $legacy=hash('sha256','legacy-meet-session-'.$caseId.'-'.(int)$row->id.'-'.$index.'-'.$runSuffix);
+        $updated=$wpdb->update($p.'canonical_attendance_evidence',array('provider_session_digest'=>$legacy),array('id'=>(int)$row->id));
+        dzn_mas_assert($updated===1,'legacy Meet session digest fixture update must succeed');
+    }
+};
+$historicalSettledOccurrence=$occurrence($holdChain,'historical-pooled-meet-settled',2600);
+$historicalSettledTeacher='acct-hist-settled-t-'.$runSuffix;
+$historicalSettledStudent='acct-hist-settled-s-'.$runSuffix;
+$directMapAccount('google_meet','teacher',(int)$historicalSettledOccurrence['teacher_id'],$historicalSettledTeacher,'hist-settled-t');
+$directMapAccount('google_meet','student',(int)$historicalSettledOccurrence['student_id'],$historicalSettledStudent,'hist-settled-s');
+$directProviderIngest($historicalSettledOccurrence,$directProviderInput($historicalSettledOccurrence,'google_meet','teacher',$historicalSettledTeacher,'google-meet-conference:hist-settled-a-'.$runSuffix,'hist-settled-t',$directObserved),dzn_mas_key('hist-settled-t'));
+$directProviderIngest($historicalSettledOccurrence,$directProviderInput($historicalSettledOccurrence,'google_meet','student',$historicalSettledStudent,'google-meet-conference:hist-settled-b-'.$runSuffix,'hist-settled-s',$directObserved),dzn_mas_key('hist-settled-s'));
+$historicalSettledCase=$caseFor((int)$historicalSettledOccurrence['lesson_id'],(int)$historicalSettledOccurrence['version_id']);
+dzn_mas_assert($historicalSettledCase!==null,'historical settled fixture must create a case');
+$convertMeetEvidenceToLegacy((int)$historicalSettledCase->id);
+$setLastAssessmentOverlap((int)$historicalSettledCase->id,1400);
+$historicalAdjudicated=$intake->adjudicate((int)$historicalSettledCase->id,array('adjudication'=>'settle_delivered','expected_case_version'=>(int)$historicalSettledCase->case_version),dzn_mas_key('historical-settled-adjudicate'));
+dzn_mas_assert((string)$historicalAdjudicated['state']==='settled'&&$outcomeCount((int)$historicalSettledOccurrence['lesson_id'])===1,'historical settled fixture must hold genuine canonical delivered truth');
+$historicalSettledRead=$read->forOccurrence((int)$historicalSettledOccurrence['lesson_id'],(int)$historicalSettledOccurrence['version_id']);
+dzn_mas_assert((string)$historicalSettledRead['case']['state']==='settled'&&(string)$historicalSettledRead['canonical_truth']['effective_outcome']==='delivered','historical pooled settled case must remain readable with its canonical truth');
+dzn_mas_assert((int)$historicalSettledRead['assessment']['recorded_overlap_seconds']===1400&&(int)$historicalSettledRead['assessment']['qualifying_overlap_seconds']===0,'historical settled read must present the stored decision overlap separately from current scoped reassessment');
+dzn_mas_assert($historicalSettledRead['assessment']['historical_evidence_format']===true&&$historicalSettledRead['assessment']['reassessment_matches_recorded']===false,'historical settled read must identify the legacy evidence format and divergence');
+
+$historicalReviewOccurrence=$occurrence($holdChain,'historical-pooled-meet-review',2400);
+$historicalReviewTeacher='acct-hist-review-t-'.$runSuffix;
+$historicalReviewStudent='acct-hist-review-s-'.$runSuffix;
+$directMapAccount('google_meet','teacher',(int)$historicalReviewOccurrence['teacher_id'],$historicalReviewTeacher,'hist-review-t');
+$directMapAccount('google_meet','student',(int)$historicalReviewOccurrence['student_id'],$historicalReviewStudent,'hist-review-s');
+$directProviderIngest($historicalReviewOccurrence,$directProviderInput($historicalReviewOccurrence,'google_meet','teacher',$historicalReviewTeacher,'google-meet-conference:hist-review-a-'.$runSuffix,'hist-review-t',$directObserved),dzn_mas_key('hist-review-t'));
+$directProviderIngest($historicalReviewOccurrence,$directProviderInput($historicalReviewOccurrence,'google_meet','student',$historicalReviewStudent,'google-meet-conference:hist-review-b-'.$runSuffix,'hist-review-s',$directObserved),dzn_mas_key('hist-review-s'));
+$historicalReviewCase=$caseFor((int)$historicalReviewOccurrence['lesson_id'],(int)$historicalReviewOccurrence['version_id']);
+dzn_mas_assert($historicalReviewCase!==null,'historical review fixture must create a case');
+$convertMeetEvidenceToLegacy((int)$historicalReviewCase->id);
+$setLastAssessmentOverlap((int)$historicalReviewCase->id,1400);
+$historicalReviewRead=$read->forOccurrence((int)$historicalReviewOccurrence['lesson_id'],(int)$historicalReviewOccurrence['version_id']);
+dzn_mas_assert((string)$historicalReviewRead['case']['state']==='ready_for_review','historical pooled review case must remain readable');
+dzn_mas_assert((int)$historicalReviewRead['assessment']['recorded_overlap_seconds']===1400&&(int)$historicalReviewRead['assessment']['qualifying_overlap_seconds']===0&&$historicalReviewRead['assessment']['historical_evidence_format']===true,'historical review read must expose the historical decision and current reassessment separately');
+dzn_mas_assert($outcomeCount((int)$historicalReviewOccurrence['lesson_id'])===0,'historical review read must not create delivery truth');
+
+$historicalLivekitOccurrence=$occurrence($holdChain,'historical-livekit-without-scope',2200);
+$historicalLivekitTeacher='acct-hist-lk-t-'.$runSuffix;
+$historicalLivekitStudent='acct-hist-lk-s-'.$runSuffix;
+$livekitMap('teacher',(int)$historicalLivekitOccurrence['teacher_id'],$historicalLivekitTeacher,'hist-lk-t');
+$livekitMap('student',(int)$historicalLivekitOccurrence['student_id'],$historicalLivekitStudent,'hist-lk-s');
+$historicalLivekitScope=$livekitScope('hist-room','hist-instance');
+$directProviderIngest($historicalLivekitOccurrence,$directProviderInput($historicalLivekitOccurrence,'livekit','teacher',$historicalLivekitTeacher,$historicalLivekitScope,'hist-lk-t',$directObserved),dzn_mas_key('hist-lk-t'));
+$directProviderIngest($historicalLivekitOccurrence,$directProviderInput($historicalLivekitOccurrence,'livekit','student',$historicalLivekitStudent,$historicalLivekitScope,'hist-lk-s',$directObserved),dzn_mas_key('hist-lk-s'));
+$historicalLivekitCase=$caseFor((int)$historicalLivekitOccurrence['lesson_id'],(int)$historicalLivekitOccurrence['version_id']);
+dzn_mas_assert($historicalLivekitCase!==null&&(string)$historicalLivekitCase->state==='settlement_pending','historical LiveKit fixture must begin pending');
+$livekitRowsCleared=$wpdb->query($wpdb->prepare("UPDATE {$p}canonical_attendance_evidence SET provider_session_digest=NULL WHERE case_id=%d AND evidence_kind='provider_interval'",(int)$historicalLivekitCase->id));
+dzn_mas_assert($livekitRowsCleared!==false,'historical LiveKit scope-removal fixture update must succeed');
+$setLastAssessmentOverlap((int)$historicalLivekitCase->id,1400);
+$historicalLivekitRead=$read->forOccurrence((int)$historicalLivekitOccurrence['lesson_id'],(int)$historicalLivekitOccurrence['version_id']);
+dzn_mas_assert((string)$historicalLivekitRead['case']['state']==='settlement_pending'&&(int)$historicalLivekitRead['assessment']['recorded_overlap_seconds']===1400&&(int)$historicalLivekitRead['assessment']['qualifying_overlap_seconds']===0,'historical LiveKit case lacking the new scope field must remain readable with separate historical and current assessment');
+dzn_mas_assert($historicalLivekitRead['assessment']['historical_evidence_format']===true,'historical LiveKit read must identify the legacy evidence format');
+dzn_mas_assert($outcomeCount((int)$historicalLivekitOccurrence['lesson_id'])===0,'historical LiveKit read must not publish delivery');
+
+$omittedOccurrence=$occurrence($holdChain,'preupgrade-omitted-provenance-replay',2000);
+$omittedAccount='acct-preupgrade-omitted-'.$runSuffix;
+$directMapAccount('google_meet','teacher',(int)$omittedOccurrence['teacher_id'],$omittedAccount,'preupgrade-omitted');
+$omittedEvent='preupgrade-omitted-event-'.$runSuffix;
+$omittedPayload='preupgrade-omitted-payload-'.$runSuffix;
+$omittedLeave=gmdate('Y-m-d H:i:s',strtotime((string)$omittedOccurrence['start'].' UTC')+1400);
+$omittedInput=array(
+    'provider_code'=>'google_meet','provider_account_key'=>$omittedAccount,'participant_role'=>'teacher',
+    'provider_event_key'=>$omittedEvent,'provider_payload_key'=>$omittedPayload,
+    'observed_at'=>$directObserved,'join_at_utc'=>(string)$omittedOccurrence['start'],'leave_at_utc'=>$omittedLeave,
+    'evidence_reference'=>'preupgrade-omitted-evidence-'.$runSuffix,
+);
+$omittedKey=dzn_mas_key('preupgrade-omitted');
+$omittedFirst=$intake->ingestProviderEvidence((int)$omittedOccurrence['lesson_id'],(int)$omittedOccurrence['version_id'],$omittedInput,$omittedKey);
+$omittedCase=$caseFor((int)$omittedOccurrence['lesson_id'],(int)$omittedOccurrence['version_id']);
+dzn_mas_assert($omittedCase!==null,'omitted-provenance fixture must create a case');
+$omittedEventDigest=CanonicalAttendanceIdempotency::providerEventKey($omittedEvent);
+$omittedEvidenceRow=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_evidence WHERE provider_event_key_digest=%s",$omittedEventDigest));
+dzn_mas_assert($omittedEvidenceRow!==null&&$omittedEvidenceRow->provenance_digest===null,'new omitted-provenance evidence must not hash the per-event key as provenance');
+$legacyOmittedProvenance=CanonicalAttendanceIdempotency::evidence($omittedEvent);
+$wpdb->update($p.'canonical_attendance_evidence',array('provenance_digest'=>$legacyOmittedProvenance),array('id'=>(int)$omittedEvidenceRow->id));
+$oldOmittedFacts=array(
+    'domain'=>'canonical_attendance_v1','operation'=>'ingest_provider_evidence',
+    'case_id'=>(int)$omittedCase->id,'lesson_id'=>(int)$omittedOccurrence['lesson_id'],'schedule_version_id'=>(int)$omittedOccurrence['version_id'],
+    'provider_code'=>'google_meet','provider_account_digest'=>CanonicalAttendanceIdempotency::evidence($omittedAccount),
+    'provider_event_key_digest'=>$omittedEventDigest,
+    'provider_payload_digest'=>CanonicalAttendanceIdempotency::providerPayload($omittedPayload),
+    'participant_role'=>'teacher','join_at_utc'=>(string)$omittedOccurrence['start'],'leave_at_utc'=>$omittedLeave,
+    'observed_at'=>$directObserved,'provenance_digest'=>$legacyOmittedProvenance,
+);
+$oldOmittedPayloadDigest=CanonicalAttendanceIdempotency::payload($oldOmittedFacts);
+$omittedCommandDigest=CanonicalAttendanceIdempotency::key($omittedKey);
+$omittedCommandUpdated=$wpdb->update($p.'canonical_attendance_commands',array('command_payload_digest'=>$oldOmittedPayloadDigest),array('command_key_digest'=>$omittedCommandDigest));
+dzn_mas_assert($omittedCommandUpdated===1,'pre-upgrade omitted-provenance command fixture must update');
+$omittedEvidenceBefore=$evidenceCount((int)$omittedCase->id);
+$omittedCommandsBefore=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}canonical_attendance_commands");
+$omittedDecisionsBefore=$decisionCount((int)$omittedCase->id);
+$omittedReplay=$intake->ingestProviderEvidence((int)$omittedOccurrence['lesson_id'],(int)$omittedOccurrence['version_id'],$omittedInput,$omittedKey);
+dzn_mas_assert(!empty($omittedReplay['idempotent'])&&(int)($omittedReplay['evidence_id']??0)===(int)$omittedEvidenceRow->id,'pre-upgrade omitted-provenance exact replay must converge idempotently without conflict');
+dzn_mas_assert($evidenceCount((int)$omittedCase->id)===$omittedEvidenceBefore&&(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}canonical_attendance_commands")===$omittedCommandsBefore&&$decisionCount((int)$omittedCase->id)===$omittedDecisionsBefore,'pre-upgrade omitted-provenance replay must not duplicate evidence, commands or decisions');
+$omittedEvidenceAfter=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_evidence WHERE id=%d",(int)$omittedEvidenceRow->id));
+dzn_mas_assert($omittedEvidenceAfter!==null&&hash_equals($legacyOmittedProvenance,(string)$omittedEvidenceAfter->provenance_digest),'pre-upgrade omitted-provenance replay must not rewrite stored evidence');
+
+$recoveryRaceOccurrence=$occurrence($holdChain,'completion-only-recovery-race',1800);
+$recoveryRaceTeacher='acct-recovery-race-t-'.$runSuffix;
+$recoveryRaceStudent='acct-recovery-race-s-'.$runSuffix;
+$directMapAccount('google_meet','teacher',(int)$recoveryRaceOccurrence['teacher_id'],$recoveryRaceTeacher,'recovery-race-t');
+$directMapAccount('google_meet','student',(int)$recoveryRaceOccurrence['student_id'],$recoveryRaceStudent,'recovery-race-s');
+$directProviderIngest($recoveryRaceOccurrence,$directProviderInput($recoveryRaceOccurrence,'google_meet','teacher',$recoveryRaceTeacher,'google-meet-conference:recovery-race-a-'.$runSuffix,'recovery-race-t',$directObserved),dzn_mas_key('recovery-race-t'));
+$directProviderIngest($recoveryRaceOccurrence,$directProviderInput($recoveryRaceOccurrence,'google_meet','student',$recoveryRaceStudent,'google-meet-conference:recovery-race-b-'.$runSuffix,'recovery-race-s',$directObserved),dzn_mas_key('recovery-race-s'));
+$recoveryRaceCase=$caseFor((int)$recoveryRaceOccurrence['lesson_id'],(int)$recoveryRaceOccurrence['version_id']);
+dzn_mas_assert($recoveryRaceCase!==null,'completion-only race fixture must create a case');
+$recoveryRaceCaseId=(int)$recoveryRaceCase->id;
+$wpdb->update($p.'canonical_attendance_cases',array('state'=>'settlement_pending','updated_at'=>gmdate('Y-m-d H:i:s')),array('id'=>$recoveryRaceCaseId));
+$delivery->record((int)$recoveryRaceOccurrence['lesson_id'],'authorised',array(
+    'outcome_code'=>'delivered','reason_code'=>'synthetic_completion_only_recovery_race',
+    'evidence_channel'=>'authenticated_platform','evidence_reference'=>'recovery-race-delivered-'.$runSuffix,
+    'evidence_at'=>gmdate('Y-m-d H:i:s'),
+),dzn_mas_key('recovery-race-delivered'));
+$raceDeliveredOutcome=$outcome((int)$recoveryRaceOccurrence['lesson_id']);
+dzn_mas_assert($raceDeliveredOutcome!==null&&(string)$raceDeliveredOutcome->outcome_code==='delivered'&&$outcomeCount((int)$recoveryRaceOccurrence['lesson_id'])===1&&$lessonState((int)$recoveryRaceOccurrence['lesson_id'])==='authorised','completion-only race fixture must hold delivered truth without completion');
+$raceDeliveredOutcomeId=(int)$raceDeliveredOutcome->id;
+dzn_mas_assert(function_exists('proc_open'),'completion-only recovery race proof requires proc_open');
+$raceEnv=getenv();
+$raceEnv=is_array($raceEnv)?$raceEnv:array();
+$raceEnv['DZN_DELIVERY_RECOVERY_RACE']='worker';
+$raceEnv['DZN_WP_ROOT']=rtrim(ABSPATH,'/');
+$raceEnv['DZN_DELIVERY_RACE_LESSON']=(string)$recoveryRaceOccurrence['lesson_id'];
+$raceEnv['DZN_DELIVERY_RACE_OUTCOME']=(string)$raceDeliveredOutcomeId;
+$raceEnv['DZN_DELIVERY_RACE_USER']='1';
+$raceEnv['DZN_DELIVERY_RACE_LABEL']=$runSuffix;
+$raceEnv['PATH']=(string)getenv('PATH');
+$raceEnv['WP_ENVIRONMENT_TYPE']=getenv('WP_ENVIRONMENT_TYPE')!==false?(string)getenv('WP_ENVIRONMENT_TYPE'):'local';
+$parentConnectionId=(int)$wpdb->get_var('SELECT CONNECTION_ID()');
+$expectedRaceDatabase=(string)$wpdb->get_var('SELECT DATABASE()');
+$raceHookFired=false;$raceChildResult=null;
+$recoveryRaceHook=function(int $caseId,int $lessonId) use(&$raceHookFired,&$raceChildResult,$recoveryRaceCaseId,$recoveryRaceOccurrence,$raceEnv):void{
+    if($caseId!==$recoveryRaceCaseId||$raceHookFired)return;
+    $raceHookFired=true;
+    $pipes=array();
+    $process=proc_open(array(PHP_BINARY,__DIR__.'/meet-delivery-recovery-race-helper.php'),array(0=>array('pipe','r'),1=>array('pipe','w'),2=>array('pipe','w')),$pipes,null,$raceEnv);
+    if(!is_resource($process)){$raceChildResult=array('exit'=>-1,'decoded'=>null,'stderr'=>'helper_start_failed');return;}
+    fclose($pipes[0]);
+    $stdout=(string)stream_get_contents($pipes[1]);$stderr=(string)stream_get_contents($pipes[2]);
+    fclose($pipes[1]);fclose($pipes[2]);
+    $exit=proc_close($process);
+    $raceChildResult=array('exit'=>$exit,'stdout'=>$stdout,'stderr'=>$stderr,'decoded'=>json_decode($stdout,true));
+};
+add_action('dzn_phase_2a2p_before_settlement_convergence',$recoveryRaceHook,10,2);
+$recoveryRaceOutcome=null;$recoveryRaceError=null;
+try{
+    $recoveryRaceOutcome=CanonicalAttendanceSettlementSystemActor::run(fn()=> $intake->settlePending($recoveryRaceCaseId));
+}catch(\Throwable $error){
+    $recoveryRaceError=$error;
+}finally{
+    remove_action('dzn_phase_2a2p_before_settlement_convergence',$recoveryRaceHook,10);
+}
+dzn_mas_assert($raceHookFired===true&&$recoveryRaceError===null,'completion-only recovery must reach the pre-convergence boundary and finish without an uncaught error: '.($recoveryRaceError?$recoveryRaceError->getMessage():'no-hook'));
+dzn_mas_assert(is_array($raceChildResult)&&(int)$raceChildResult['exit']===0&&is_array($raceChildResult['decoded'])&&($raceChildResult['decoded']['ok']??false)===true,'concurrent delivery correction helper must succeed: '.wp_json_encode($raceChildResult));
+dzn_mas_assert((int)($raceChildResult['decoded']['connection_id']??0)>0&&(int)$raceChildResult['decoded']['connection_id']!==$parentConnectionId&&(string)($raceChildResult['decoded']['database']??'')===$expectedRaceDatabase,'completion-only race correction must run on a second database connection');
+dzn_mas_assert(is_array($recoveryRaceOutcome)&&!empty($recoveryRaceOutcome['requires_review']),'completion-only recovery must return the raced case to review instead of settling');
+$raceEffective=$outcome((int)$recoveryRaceOccurrence['lesson_id']);
+dzn_mas_assert($raceEffective!==null&&(string)$raceEffective->outcome_code==='review_required'&&(int)$raceEffective->id===(int)$raceChildResult['decoded']['outcome_id']&&(int)$raceEffective->id!==$raceDeliveredOutcomeId,'completion-only recovery must not correct the concurrent review outcome back to delivered');
+dzn_mas_assert($outcomeCount((int)$recoveryRaceOccurrence['lesson_id'])===2&&$lessonState((int)$recoveryRaceOccurrence['lesson_id'])==='authorised','completion-only race must preserve append-only outcome history and leave the Lesson incomplete');
+$supersededDelivered=$wpdb->get_var($wpdb->prepare("SELECT applicable_slot FROM {$p}canonical_lesson_delivery_outcomes WHERE id=%d",$raceDeliveredOutcomeId));
+dzn_mas_assert($supersededDelivered===null||$supersededDelivered===''||(int)$supersededDelivered===0,'completion-only race must not restore the superseded delivered outcome');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$recoveryRaceCaseId))===0,'completion-only race must not record a completed settlement');
 
 // 5r. Pre-upgrade Teacher/Student mapping receipts keep their original payload shape and replay
 // exactly without writing or rewriting the stored mapping.

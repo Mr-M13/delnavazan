@@ -136,7 +136,7 @@ final class CanonicalAttendanceIntakeService {
                 }
             }
             $payload=CanonicalAttendanceIdempotency::payload($this->evidenceFacts($case,$intent));
-            $replay=$this->ingestReplay($digest,$payload,$case);
+            $replay=$this->ingestReplay($digest,$case,$intent);
             if($replay!==null){
                 $this->repository->commit();
                 if(!empty($replay['converge'])){
@@ -611,7 +611,7 @@ final class CanonicalAttendanceIntakeService {
         try{
             $settlement=$this->settlement->settleDelivered($caseId,$adminIntent);
         }catch(\InvalidArgumentException $error){
-            if($error->getMessage()==='attendance_settlement_review_required'){
+            if(in_array($error->getMessage(),array('attendance_settlement_review_required','lesson_delivery_review_required'),true)){
                 $assessment=$this->reconcilePendingCaseAssessment($caseId);
                 return array('case_id'=>$caseId,'state'=>(string)($assessment['state']??'ready_for_review'),'converged'=>false,'already_settled'=>false,'settlement'=>null,'decision_id'=>$assessment['decision_id']??null,'requires_review'=>true);
             }
@@ -727,7 +727,7 @@ final class CanonicalAttendanceIntakeService {
         try{
             $settlement=$this->settlement->settleDelivered($caseId,$adminIntent);
         }catch(\InvalidArgumentException $error){
-            if($error->getMessage()==='attendance_settlement_review_required'){
+            if(in_array($error->getMessage(),array('attendance_settlement_review_required','lesson_delivery_review_required'),true)){
                 $assessment=$this->reconcilePendingCaseAssessment($caseId);
                 return array_merge($result,array('settlement'=>null,'decision_id'=>$assessment['decision_id']??null,'state'=>(string)($assessment['state']??'ready_for_review'),'converged'=>false,'requires_review'=>true));
             }
@@ -885,20 +885,23 @@ final class CanonicalAttendanceIntakeService {
             if(preg_match('/^livekit-room-instance:.+:[a-f0-9]{64}$/D',$scopeReference)!==1)$scopeReference='';
         }
         $legacySessionDigest=$this->optionalDigest($input,'provider_session_key');
-        $scopeDigest=$scopeReference!==''?CanonicalAttendanceIdempotency::evidence($scopeReference):null;
+        $scopeDigest=$scopeReference!==''?CanonicalAttendanceIdempotency::providerScope($providerCode,$scopeReference):null;
         $sessionDigest=$scopeDigest;
+        $rawEventKey=trim((string)($input['provider_event_key']??''));
+        $legacyProvenanceDigest=($provenanceReference===''&&$rawEventKey!=='')?CanonicalAttendanceIdempotency::evidence($rawEventKey):null;
         return array(
             'source_kind'=>'provider','evidence_kind'=>'provider_interval',
             'provider_code'=>$providerCode,
             'provider_account_digest'=>CanonicalAttendanceIdempotency::evidence($account),
             'provider_session_digest'=>$sessionDigest,
-            'provider_event_key_digest'=>CanonicalAttendanceIdempotency::providerEventKey((string)($input['provider_event_key']??'')),
+            'provider_event_key_digest'=>CanonicalAttendanceIdempotency::providerEventKey($rawEventKey),
             'provider_payload_digest'=>CanonicalAttendanceIdempotency::providerPayload((string)($input['provider_payload_key']??'')),
             'participant_role'=>$role,
             'participant_identity_state'=>'unknown','resolved_student_id'=>null,'resolved_teacher_id'=>null,
             'verification_state'=>'unverified','identity_reason'=>'provider_identity_unmapped',
             'join_at_utc'=>$join,'leave_at_utc'=>$leave,'observed_at'=>$observed,
             'provenance_digest'=>$provenanceReference!==''?CanonicalAttendanceIdempotency::evidence($provenanceReference):null,
+            'legacy_provenance_digest'=>$legacyProvenanceDigest,
             'legacy_session_digest'=>$legacySessionDigest,
             'reason_code'=>'provider_attendance_evidence',
             'evidence_reference_digest'=>CanonicalAttendanceIdempotency::evidence((string)($input['evidence_reference']??$input['provider_event_key']??'')),
@@ -989,7 +992,7 @@ final class CanonicalAttendanceIntakeService {
         if(!$this->sessionDigestMatches($existing,$intent))return false;
         if((string)($existing->participant_role??'')!==(string)($intent['participant_role']??''))return false;
         if(!hash_equals((string)$existing->provider_payload_digest,(string)$intent['provider_payload_digest']))return false;
-        if((string)($existing->provenance_digest??'')!==(string)($intent['provenance_digest']??''))return false;
+        if(!$this->provenanceDigestMatches($existing,$intent))return false;
         if(!hash_equals((string)($existing->evidence_reference_digest??''),(string)($intent['evidence_reference_digest']??'')))return false;
         if((string)($existing->join_at_utc??'')!==(string)($intent['join_at_utc']??''))return false;
         $existingLeave=$existing->leave_at_utc===null?null:(string)$existing->leave_at_utc;
@@ -1037,7 +1040,7 @@ final class CanonicalAttendanceIntakeService {
         if((string)($existing->provider_account_digest??'')!==(string)($intent['provider_account_digest']??''))return false;
         if(!$this->sessionDigestMatches($existing,$intent))return false;
         if(!hash_equals((string)$existing->provider_payload_digest,(string)$intent['provider_payload_digest']))return false;
-        if((string)($existing->provenance_digest??'')!==(string)($intent['provenance_digest']??''))return false;
+        if(!$this->provenanceDigestMatches($existing,$intent))return false;
         if(!hash_equals((string)($existing->evidence_reference_digest??''),(string)($intent['evidence_reference_digest']??'')))return false;
         if((string)($existing->join_at_utc??'')!==(string)($intent['join_at_utc']??''))return false;
         $existingLeave=$existing->leave_at_utc===null?null:(string)$existing->leave_at_utc;
@@ -1061,6 +1064,42 @@ final class CanonicalAttendanceIntakeService {
         if($incomingSession===''&&$existingSession!==''&&$legacySession!==''&&hash_equals($existingSession,$legacySession))return true;
         if($provider==='livekit'&&$existingSession===''&&$incomingSession!=='')return true;
         return false;
+    }
+
+    /**
+     * Compare immutable event provenance while accepting only the demonstrably historical
+     * event-key fallback for an omitted-provenance retry. New events never hash their own key.
+     */
+    private function provenanceDigestMatches(object $existing,array $intent):bool{
+        $existingDigest=trim((string)($existing->provenance_digest??''));
+        $incomingDigest=trim((string)($intent['provenance_digest']??''));
+        if($existingDigest===$incomingDigest)return true;
+        $legacy=trim((string)($intent['legacy_provenance_digest']??''));
+        return $incomingDigest===''&&$existingDigest!==''&&$legacy!==''&&hash_equals($existingDigest,$legacy);
+    }
+
+    /**
+     * Exact replay payload candidates: the current payload, plus the historical event-key
+     * provenance fallback only when the incoming event omitted provenance. Stored evidence and
+     * commands are never rewritten by replay.
+     *
+     * @return array<int,string>
+     */
+    private function ingestReplayPayloads(object $case,array $intent):array{
+        $payloads=array(CanonicalAttendanceIdempotency::payload($this->evidenceFacts($case,$intent)));
+        $incoming=trim((string)($intent['provenance_digest']??''));
+        $legacy=trim((string)($intent['legacy_provenance_digest']??''));
+        if($incoming===''&&$legacy!==''){
+            $alternate=$intent;$alternate['provenance_digest']=$legacy;
+            $alternatePayload=CanonicalAttendanceIdempotency::payload($this->evidenceFacts($case,$alternate));
+            if(!in_array($alternatePayload,$payloads,true))$payloads[]=$alternatePayload;
+        }
+        return $payloads;
+    }
+
+    private function matchingIngestReplayPayload(object $command,object $case,array $intent):?string{
+        foreach($this->ingestReplayPayloads($case,$intent) as$expected)if(hash_equals((string)$command->command_payload_digest,$expected))return $expected;
+        return null;
     }
 
     /**
@@ -1158,10 +1197,10 @@ final class CanonicalAttendanceIntakeService {
         );
     }
 
-    private function ingestReplay(string $digest,string $payload,object $case):?array{
+    private function ingestReplay(string $digest,object $case,array $intent):?array{
         $winner=$this->repository->command($digest);
         if(!$winner)return null;
-        if(!hash_equals((string)$winner->command_payload_digest,$payload))throw new IdempotencyConflictException('Idempotency conflict');
+        if($this->matchingIngestReplayPayload($winner,$case,$intent)===null)throw new IdempotencyConflictException('Idempotency conflict');
         if((string)$winner->command_domain!=='canonical_attendance_v1'||(string)$winner->operation!=='ingest_provider_evidence')throw new \RuntimeException('Contaminated canonical attendance command');
         if((int)$winner->lesson_id!==(int)$case->lesson_id||$winner->schedule_version_id===null||(int)$winner->schedule_version_id!==(int)$case->schedule_version_id)throw new IdempotencyConflictException('Idempotency conflict');
         $fresh=$this->repository->caseById((int)$case->id,true);
@@ -1179,6 +1218,11 @@ final class CanonicalAttendanceIntakeService {
         $case=$this->repository->caseById((int)$winner->case_id);
         if(!$case)throw new IdempotencyConflictException('Idempotency conflict');
         $expected=CanonicalAttendanceIdempotency::payload($this->evidenceFacts($case,$intent));
+        if(!hash_equals((string)$winner->command_payload_digest,$expected)){
+            $alternate=$this->matchingIngestReplayPayload($winner,$case,$intent);
+            if($alternate===null)throw new IdempotencyConflictException('Idempotency conflict');
+            $expected=$alternate;
+        }
         return $this->replayCommand($winner,$expected,'ingest_provider_evidence');
     }
 

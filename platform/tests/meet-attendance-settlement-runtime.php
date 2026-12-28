@@ -1468,6 +1468,15 @@ $histConnectionBId=$workspace->insertConnection(array(
     'created_at'=>$histNow,'created_by'=>1,'updated_at'=>$histNow,'updated_by'=>1,
 ));
 dzn_mas_assert($histConnectionBId>0,'historical organizer replacement fixture must insert connection B');
+$histBSealed=(new IntegrationSecretService())->seal($histConnectionBId,'google_meet',(string)wp_json_encode(array('access_token'=>'synthetic-meet-access-token-b')));
+$workspace->insertCredential(array(
+    'uid'=>Identifier::uid(),'connection_id'=>$histConnectionBId,'state'=>'active',
+    'key_version'=>$histBSealed['key_version'],'cipher_version'=>$histBSealed['cipher_version'],
+    'nonce'=>$histBSealed['nonce'],'ciphertext'=>$histBSealed['ciphertext'],
+    'valid_until_utc'=>gmdate('Y-m-d H:i:s',time()+3600),
+    'quarantined_at'=>null,'quarantine_reason_code'=>null,'revoked_at'=>null,
+    'created_at'=>$histNow,'created_by'=>1,
+));
 $histBindingB=$currentOrganizerBinding();
 dzn_mas_assert((string)$histBindingB['binding_reference']!==MeetOrganizerAuthority::bindingReference((string)$histConnectionA->uid,(string)$histConnectionA->identity_digest),'organizer B binding must differ from historical connection A');
 $histOrganizerBAccount='users/meet-historical-organizer-b-'.$runSuffix;

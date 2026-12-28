@@ -156,8 +156,10 @@ final class GoogleWorkspaceClassroomService {
             ),array('id'=>(int)$latest->id));
             $existing=$this->repository->classroom((int)$latest->id);
             $references=$existing?$this->openReferences($existing):null;
-            if($references!==null)return $this->result($existing,$references,true);
-            $selection=MeetClassroomRetryRule::RESET_LATEST;
+            if($references!==null&&$existing
+                &&MeetCoHostRule::isReady((string)$existing->classroom_state,(string)$existing->cohost_state)
+                &&MeetCoHostRule::spaceMatches($existing,$references))return $this->result($existing,$references,true);
+            if($references===null)$selection=MeetClassroomRetryRule::RESET_LATEST;
         }
         if($selection===MeetClassroomRetryRule::RETRY_EXISTING&&$active!==null){
             $existing=$active;
@@ -172,7 +174,7 @@ final class GoogleWorkspaceClassroomService {
             $this->assertNotPermanentlyBlocked($existing);
             if(MeetCoHostRule::isReady((string)$existing->classroom_state,(string)$existing->cohost_state)){
                 $references=$this->openReferences($existing);
-                if($references!==null)return $this->result($existing,$references,true);
+                if($references!==null&&MeetCoHostRule::spaceMatches($existing,$references))return $this->result($existing,$references,true);
             }
         }
         $teacherEmail=(string)($confirmation->teacher_email??'');
@@ -224,7 +226,7 @@ final class GoogleWorkspaceClassroomService {
             if(in_array((string)$existing->classroom_state,array('ready','rescheduled'),true)
                 &&MeetCoHostRule::isReady((string)$existing->classroom_state,(string)$existing->cohost_state)){
                 $references=$this->openReferences($existing);
-                if($references!==null){
+                if($references!==null&&MeetCoHostRule::spaceMatches($existing,$references)){
                     $result=$this->result($existing,$references,true);
                     $result['recording_configured']=(string)$existing->recording_state==='configured';
                     return $result;
@@ -305,7 +307,7 @@ final class GoogleWorkspaceClassroomService {
         $classroom=$this->repository->activeClassroomForTestSession($testSessionId);
         if(!$classroom||!MeetCoHostRule::isReady((string)$classroom->classroom_state,(string)($classroom->cohost_state??'')))throw new \RuntimeException('meet_classroom_unavailable');
         $uri=$this->openReferences($classroom);
-        if($uri===null)throw new \RuntimeException('meet_classroom_unavailable');
+        if($uri===null||!MeetCoHostRule::spaceMatches($classroom,$uri))throw new \RuntimeException('meet_classroom_unavailable');
         return (string)$uri['join_uri_reference'];
     }
 

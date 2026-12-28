@@ -42,6 +42,10 @@ final class MeetAlertService {
             $open=$this->repository->openAlert($classroomId,$code);
             if(!$open)return;
             $now=gmdate('Y-m-d H:i:s');
+            // The schema keeps one row per (classroom, alert_code, state), so a previous resolved
+            // row would collide with the transition of a later failure cycle. Keep the latest
+            // resolution state and allow repeated failure/recovery cycles without stuck open alerts.
+            $this->repository->pruneResolvedAlerts($classroomId,$code);
             $this->repository->updateAlert((int)$open->id,array(
                 'state'=>'resolved','acknowledged_at'=>$now,'acknowledged_by'=>0,
             ),array('id'=>(int)$open->id));

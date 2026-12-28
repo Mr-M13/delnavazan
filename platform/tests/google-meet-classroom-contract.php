@@ -141,6 +141,8 @@ $check('participant sessions are read from Meet', str_contains($attendance, 'lis
 $check('anonymous guests are retained as unverified evidence', str_contains($attendance, "'type'=>'anonymous'"));
 $check('every signed-in or guest session reaches canonical intake without an identity mapping', str_contains($attendance, "'attendee'") && str_contains($attendance, 'liaisonDigests'));
 $check('the organizer/liaison account is never admitted as evidence', str_contains($attendance, "'mapping_state'=>'liaison'") && str_contains($attendance, 'learnLiaison'));
+$check('attendance correlates claims and liaison only after discovered sessions are stored', str_contains($attendance, '$discovered[]=array(\'row\'=>$row,\'shape\'=>$shape)') && strpos($attendance, '$row=$this->upsertSession') !== false && strpos($attendance, '$row=$this->upsertSession') < strpos($attendance, '->autoMap($classroom)') && strpos($attendance, '->autoMap($classroom)') < strpos($attendance, '$this->maybeIngest') && strpos($attendance, '$this->learnLiaison($classroom)') < strpos($attendance, '$this->maybeIngest'));
+$check('changed derived attendance role appends evidence instead of reusing the attendee event key', str_contains($attendance, "substr(\$payloadKey,0,16).':'.\$role") && str_contains($attendance, 'presence rule unions intervals by account'));
 $check('attendance never writes completion directly', !str_contains($attendance, 'completed_at') && !str_contains($attendance, 'lifecycle_state'));
 $diagnostics = $read('platform/src/Core/Application/Diagnostics/DiagnosticRegistry.php');
 $attendanceRepository = $read('platform/src/Core/Infrastructure/Repository/CanonicalAttendanceRepository.php');
@@ -188,6 +190,7 @@ $check('the workspace worker converges stale settlement_pending cases under the 
 $check('Meet CLI exposes a read-only signed-in participant account listing', str_contains($cli, 'participant_accounts') && str_contains($cli, 'listParticipants') && str_contains($cli, "type='signedin'"));
 $alertService = $read('platform/src/Integrations/GoogleWorkspace/MeetAlertService.php');
 $check('recording failure alerts remain administrator-only', str_contains($alertService, "get_option('admin_email')") && !str_contains($alertService, 'NotificationCatalogue') && !str_contains($alertService, 'PortalNotificationRecorder') && str_contains($recordingService, 'new MeetAlertService('));
+$check('repeated alert failure/recovery cycles prune the prior resolved row before closing the new open row', str_contains($alertService, 'pruneResolvedAlerts($classroomId,$code)') && str_contains($repository, 'function pruneResolvedAlerts') && str_contains($repository, "state='resolved'"));
 
 $migration = $read('platform/src/Core/Infrastructure/Migration/Migrator.php');
 $check('migration 068 is wired', str_contains($migration, '068_google_meet_classroom_authority'));
@@ -357,7 +360,8 @@ $check('a ready verdict is bound to the space it was proved for', str_contains($
 $check('the join resolver refuses a classroom whose reference opens another space', str_contains($joinResolver, 'MeetCoHostRule::spaceMatches($classroom,$references)'));
 $check('the readiness row never reports a mismatched space as ready', str_contains($joinResolver, "'classroom_space_mismatch'"));
 $check('the portal keeps the Join action so a mismatched space is repaired inline', str_contains($joinResolver, "==='classroom_space_mismatch'"));
-$check('a ready row is not reused across a space change', str_contains($classroomService, 'MeetCoHostRule::spaceMatches($existing,$references)'));
+$check('a ready row is not reused across a space change on lesson, booking and test paths', substr_count($classroomService, 'MeetCoHostRule::spaceMatches($existing,$references)') >= 3 && substr_count($classroomService, 'MeetCoHostRule::spaceMatches(') >= 5);
+$check('test-session join URI also refuses a mismatched space', str_contains($classroomService, 'if($uri===null||!MeetCoHostRule::spaceMatches($classroom,$uri))throw new \\RuntimeException(\'meet_classroom_unavailable\')'));
 $check('the active reference is read deterministically', str_contains($repository, 'FROM {$this->p}meet_classroom_references WHERE classroom_id=%d AND active_slot=1 ORDER BY id DESC'));
 $check('the door is proved from the live member list', str_contains($classroomService, 'function proveDoor') && str_contains($classroomService, 'memberHoldsDoor'));
 $check('a gated space without a co-host restores the membership', str_contains($classroomService, 'cohost_restored_at_join'));

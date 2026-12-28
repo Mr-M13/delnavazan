@@ -421,6 +421,11 @@ final class GoogleWorkspaceRepository {
         return $this->row("SELECT * FROM {$this->p}meet_recording_alerts WHERE classroom_id=%d AND alert_code=%s AND state='open'",$classroomId,$code);
     }
     public function insertAlert(array $data):int{return $this->insert('meet_recording_alerts',$data);}
+    public function pruneResolvedAlerts(int $classroomId,string $code):int{
+        global $wpdb;
+        $deleted=$wpdb->query($wpdb->prepare("DELETE FROM {$this->p}meet_recording_alerts WHERE classroom_id=%d AND alert_code=%s AND state='resolved'",$classroomId,$code));
+        return $deleted===false?0:(int)$deleted;
+    }
     public function updateAlert(int $id,array $data,array $where):int{return $this->update('meet_recording_alerts',$data,array_merge(array('id'=>$id),$where));}
     public function alerts(string $state='open',int $limit=50):array{
         $limit=max(1,min(200,$limit));

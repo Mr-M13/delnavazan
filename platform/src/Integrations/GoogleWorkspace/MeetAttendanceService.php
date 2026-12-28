@@ -48,13 +48,8 @@ final class MeetAttendanceService {
         if(!$record)return array('reconciled'=>false,'reason'=>'conference_record_required');
         $participants=$this->api->listParticipants((string)$record->conference_record_name);
         if($participants['status']<200||$participants['status']>=300)return array('reconciled'=>false,'reason'=>'participants_unavailable','response'=>$participants);
-        // Bind any portal join claim recorded before this run to the participant who arrived with it,
-        // so a class does not need an administrator to type an opaque Meet account id by hand.
-        $claimMapping=(new MeetAttendanceClaimService($this->repository,$this->identities))->autoMap($classroom);
-        // Learn the organizer/liaison account from the companion's recorded join before counting
-        // presence: the liaison is one provider account and is never a participant.
-        $this->learnLiaison($classroom);
         $sessions=0;$ingested=0;$deferred=0;$bookingMapped=0;
+        $discovered=array();
         foreach((array)($participants['body']['participants']??array()) as $participant){
             if(!is_array($participant))continue;
             $shape=$this->participantShape($participant);
@@ -66,28 +61,32 @@ final class MeetAttendanceService {
                 $sessions++;
                 $row=$this->upsertSession($classroom,$record,$shape,$session);
                 if($row===null)continue;
-                if($isBooking){
-                    if($this->mapBookingSession($row,$shape)==='mapped')$bookingMapped++;
-                    else $deferred++;
-                    continue;
-                }
-                $mapping=$this->repository->verifiedAttendanceMapping($shape['account_digest']);
-                $intake=$this->maybeIngest($classroom,$row,$shape,$mapping);
-                if($intake==='ingested')$ingested++;
-                if($intake==='deferred')$deferred++;
+                $discovered[]=array('row'=>$row,'shape'=>$shape);
             }
+        }
+        // Correlate claims and the organizer/liaison only after every session discovered in this
+        // run is durable. Doing this before the upsert made the first canonical reconciliation
+        // ingest new sessions with no mapping or with the organizer still counted as a participant;
+        // a later mapping then changed the role under the same provider event key.
+        $claimMapping=(new MeetAttendanceClaimService($this->repository,$this->identities))->autoMap($classroom);
+        $this->learnLiaison($classroom);
+        foreach($discovered as $item){
+            $row=$item['row'];$shape=$item['shape'];
+            if($isBooking){
+                if($this->mapBookingSession($row,$shape)==='mapped')$bookingMapped++;
+                else $deferred++;
+                continue;
+            }
+            $mapping=$this->repository->verifiedAttendanceMapping($shape['account_digest']);
+            $intake=$this->maybeIngest($classroom,$row,$shape,$mapping);
+            if($intake==='ingested')$ingested++;
+            if($intake==='deferred')$deferred++;
         }
         $result=array('reconciled'=>true,'sessions'=>$sessions,'conference_record_id'=>(int)$record->id);
         if($isBooking){
             $result['booking_mapped']=$bookingMapped;
             $result['booking_deferred']=$deferred;
             $result['claim_mapping']=$claimMapping;
-            // Sessions written in this run are now available, so a fresh claim can be correlated
-            // before the introductory adapter assesses overlap. A first pass has just stored the
-            // organizer's session, so the liaison can also be attributed before the threshold is
-            // evaluated instead of counting the organizer as a participant.
-            $claimMapping=(new MeetAttendanceClaimService($this->repository,$this->identities))->autoMap($classroom);
-            $this->learnLiaison($classroom);
             // The booking Lesson does not exist until the outcome is recorded, so the introductory
             // adapter re-assesses the durable participant sessions and records the delivered
             // outcome directly instead of entering Phase P.
@@ -223,7 +222,12 @@ final class MeetAttendanceService {
         // changed-context conflict, so only the first — often still-open, hence excluded — reading
         // could ever count and a class could never settle.
         $payloadKey=hash('sha256',(string)wp_json_encode(array($shape['account_digest'],$row->join_at_utc,$row->leave_at_utc),JSON_UNESCAPED_SLASHES) ?: '');
-        $eventKey='meet-session:'.(string)$row->participant_session_name.':'.substr($payloadKey,0,16);
+        // The provider session and interval are immutable, but the participant role is a derived
+        // identity interpretation that can be learned after the first observation. Including the
+        // role in the event key preserves append-only evidence: a later verified mapping appends a
+        // distinct evidence row instead of conflicting with the earlier attendee row, and the
+        // presence rule unions intervals by account so the same participant is never double-counted.
+        $eventKey='meet-session:'.(string)$row->participant_session_name.':'.substr($payloadKey,0,16).':'.$role;
         $key='meet-attendance-'.substr(CanonicalAttendanceIdempotency::key($eventKey),0,40);
         try{
             $result=ProviderEvidenceSystemActor::run(fn()=> $this->intake->ingestProviderEvidence((int)$classroom->lesson_id,(int)$classroom->schedule_version_id,array(

@@ -66,9 +66,11 @@ changes constantly. Uploads and everything else are inside the archive.
    `deployment/qa/prune-production-backups.sh` and is not the one-step points below.
 3. **Never restore without reading the point first.** Run `--dry-run`; it verifies the manifest,
    both checksums, gzip/tar integrity and the schema pairing, and changes nothing.
-4. **Read the recorded build identity.** A point belongs to the code that produced it. If the
-   point is older than the deployed code, the tool refuses unless `--force`, and it prints the
-   `main-<12 SHA>` to redeploy.
+4. **Read the recorded build identity and schema pairing.** A point belongs to the code that
+   produced it. The tool checks the point's schema against the deployed code's schema constant (not
+   build freshness): if the point's schema is older or newer it refuses unless `--force`, and it
+   prints the `main-<12 SHA>` to redeploy. Deploy matching build code before restoring; use
+   `--force` only for the documented recovery exception.
 5. **Production is closed while a restore runs.** The tool enables maintenance mode itself,
    preserves an existing maintenance window, and only deactivates it after the restore verifies.
    If any step fails it leaves or re-enables maintenance mode; do not disable it by hand.
@@ -492,15 +494,29 @@ credentials are not used by the restored tree.
 
 To run the isolated drill, export before invoking the restore tool:
 `WP_ENVIRONMENT_TYPE=production` (required by the tool and set only inside the isolated target),
-`DZN_BACKUP_ROOT=/srv/dzn-isolated/backups`, `DZN_BACKUP_WP_ROOT=/srv/dzn-isolated/wordpress`
-(a non-production path; a root at `~/domains/delnavazan.com/public_html`, even on the isolated VM,
-is treated as canonical production and refuses `--config-override`) and
-`DZN_RESTORE_SMOKE_URL=http://127.0.0.1:<isolated-port>` (never the production URL; with blocked
-egress the default production smoke would fail after the import/file swap and leave maintenance
-active). The live alt-root `wp-config.php` before the restore must target the isolated database and
-report `wp_get_environment_type() === 'production'`; the override config does the same for the
-restored tree. This is a drill-only control; the normal production restore still uses the point's
-`wp-config.php`.
+`DZN_BACKUP_ROOT=/srv/dzn-isolated/backups`, `DZN_BACKUP_WP_ROOT=/srv/dzn-isolated/site/public_html`
+(a non-production path whose final component must be `public_html` because the archive top-level
+directory is `public_html` and `restore-point.sh` extracts/requires
+`$stage/$(basename "$DZN_ROOT")/wp-config.php` and `wp-load.php`; a root at
+`~/domains/delnavazan.com/public_html`, even on the isolated VM, is treated as canonical production
+and refuses `--config-override`) and `DZN_RESTORE_SMOKE_URL=http://127.0.0.1:<isolated-port>` (never
+the production URL; with blocked egress the default production smoke would fail after the
+import/file swap and leave maintenance active). The live alt-root `wp-config.php` before the
+restore must target the isolated database with fresh salts and report
+`wp_get_environment_type() === 'production'`; the override config does the same for the restored
+tree and is always supplied with `--allow-alt-root` and `--confirm RESTORE`:
+
+```sh
+bash deployment/qa/restore-point.sh --dry-run --allow-alt-root \
+  --config-override /srv/dzn-isolated/site/isolated-wp-config.php --confirm RESTORE
+bash deployment/qa/restore-point.sh --allow-alt-root \
+  --config-override /srv/dzn-isolated/site/isolated-wp-config.php --confirm RESTORE
+```
+
+Ensure the loopback web server runs as the same user as the isolated tree owner because the staged
+override config is mode `0600`. Verify egress is default-deny to production DB/providers before
+staging the point. This is a drill-only control; the normal production restore still uses the
+point's `wp-config.php` and `https://delnavazan.com` smoke target.
 
 Expected output ends with:
 
@@ -508,14 +524,19 @@ Expected output ends with:
 RESTORE=ok point=<UTC> build=main-<12 hex> schema=<n> previous_tree=/home/<user>/domains/delnavazan.com/public_html.dzn-pre-restore-<UTC>
 ```
 
-Then verify by hand:
+Then verify by hand. For a **production** restore, verify at `https://delnavazan.com`; for an
+**isolated drill**, perform every check against the isolated loopback URL (`DZN_RESTORE_SMOKE_URL`)
+and isolated host only, never against production:
 
-1. `https://delnavazan.com` answers 200 and the homepage renders the expected theme.
+1. The target smoke URL answers 200 and the homepage renders the expected theme.
 2. `wp option get dzn_platform_schema_version` equals the manifest value.
-3. Bookings, the catalogue and one Teacher/Student portal page load.
+3. Bookings, the catalogue and one Teacher/Student portal page load (synthetic/isolated data for
+   a drill).
 4. No `Briefly unavailable` page and no PHP error marker anywhere.
-5. Only then delete `public_html.dzn-pre-restore-<UTC>` (it doubles the site's disk use) and
-   record the restore in the change ticket.
+5. Only then delete the previous tree `public_html.dzn-pre-restore-<UTC>` on the restored target (it
+   doubles the site's disk use) and record the restore in the change ticket. For an isolated drill,
+   destroy the entire isolated VM/disk/key/copies per the approved teardown procedure instead of
+   keeping the restored tree.
 
 If the restore itself must be undone, use the pre-restore export and the previous tree printed in
 the output — that is exactly why they exist. The pre-restore export is a full, verified database

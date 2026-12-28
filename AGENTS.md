@@ -776,6 +776,17 @@ is optional strict parity. Docker is required only for the runtime suites.
   capacity claim and funding, a concurrent schedule release, a partial import retry, and a successor
   Term that reuses the Enrolment's active pattern and recurring enrolment while generating its own
   lesson dates. Its CI job is the `direct-term-runtime` job in `.github/workflows/pr-runtime-gate.yml`.
+  Legacy-classified introductory Lessons complete through `LessonService` and now invoke
+  `LessonFinanceOrchestrationService::captureAfterCompletion(..., 'legacy_intro_completion')` after
+  their completion transaction commits, using the current unsuperseded legacy schedule version and a
+  durable legacy-completion proof when the actor lacks Finance authority. An authorised administrator
+  with `dzn_manage_finance_statements` can report or backfill one finalised Lesson's missing immutable
+  snapshot through `wp dzn-finance backfill-snapshot <lesson-id> --user=<administrator>` (report-only
+  default; `--confirm=BACKFILL_FINANCE_SNAPSHOT` executes the canonical
+  `LessonFinanceOrchestrationService::retryCapture()` seam, never a direct snapshot write). The
+  Finance introductory runtime (`platform/runtime/bin/run-finance-intro-context-runtime.sh`) and
+  `php platform/tests/finance-administration-contract.php` cover legacy context, capture, idempotency,
+  automatic completion capture and the report-first CLI guard.
   The operator-surface gate also runs
   `php platform/tests/operator-refusal-coverage-contract.php`, a ratchet that fails when a new
   snake_case domain refusal code has no operator sentence (its baseline is

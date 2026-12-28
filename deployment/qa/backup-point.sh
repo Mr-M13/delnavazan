@@ -86,9 +86,27 @@ php_string_define(){
     $file=(string)($argv[1]??""); $name=(string)($argv[2]??"");
     $src=is_file($file)?@file_get_contents($file):false;
     if(!is_string($src)){exit(2);}
-    $pattern="/define\\s*\\(\\s*[\x27\"]".preg_quote($name,"/")."[\x27\"]\\s*,\\s*[\x27\"]([^\x27\"]*)[\x27\"]\\s*\\)/";
-    if(preg_match($pattern,$src,$match)!==1){exit(3);}
-    echo $match[1];
+    $tokens=token_get_all($src); $n=count($tokens);
+    for($i=0;$i<$n;$i++){
+      $tok=$tokens[$i];
+      if(!is_array($tok)||$tok[0]!==T_STRING||strtolower($tok[1])!=="define"){continue;}
+      $j=$i+1;
+      while($j<$n&&is_array($tokens[$j])&&in_array($tokens[$j][0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$j++;}
+      if(($tokens[$j]??null)!=="("){continue;}
+      $j++;
+      while($j<$n&&is_array($tokens[$j])&&in_array($tokens[$j][0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$j++;}
+      if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING){continue;}
+      $found=stripcslashes(substr($tokens[$j][1],1,-1));
+      $j++;
+      while($j<$n&&is_array($tokens[$j])&&in_array($tokens[$j][0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$j++;}
+      if(($tokens[$j]??null)!==","){continue;}
+      $j++;
+      while($j<$n&&is_array($tokens[$j])&&in_array($tokens[$j][0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$j++;}
+      if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING){continue;}
+      $value=stripcslashes(substr($tokens[$j][1],1,-1));
+      if($found===$name){echo $value;exit(0);}
+    }
+    exit(3);
   ' "$file" "$name" 2>/dev/null
 }
 
@@ -205,7 +223,7 @@ push_offsite(){
 }
 
 main(){
-  local arg env_type build schema stamp created point base parent excluded rel_backup
+  local arg env_type build schema plugin_identity plugin_schema stamp created point base parent excluded rel_backup member_types required theme_probe_ok static_rel
   local db_sha files_sha db_bytes files_bytes offsite='skipped' tar_args=()
 
   for arg in "$@"; do
@@ -238,11 +256,15 @@ main(){
   env_type="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes eval 'echo function_exists("wp_get_environment_type") ? wp_get_environment_type() : "unknown";')"
   [[ "$env_type" == 'production' ]] || fail "refusing: wp_get_environment_type() is '$env_type', not 'production'"
 
-  build="$(php_string_define "$DZN_ROOT/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" DZN_PLATFORM_BUILD_ID || true)"
+  plugin_identity="$DZN_ROOT/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
+  build="$(php_string_define "$plugin_identity" DZN_PLATFORM_BUILD_ID || true)"
   [[ "$build" =~ $BUILD_RE ]] || fail "refusing: deployed build identity '$build' is not main-<12 hex>; deploy the current production build first"
 
   schema="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes eval 'echo (string) get_option("dzn_platform_schema_version", "");')"
   [[ "$schema" =~ $SCHEMA_RE ]] || fail "refusing: dzn_platform_schema_version is '$schema', not a numeric schema version"
+  plugin_schema="$(php_string_define "$plugin_identity" DZN_PLATFORM_SCHEMA_VERSION || true)"
+  [[ "$plugin_schema" =~ $SCHEMA_RE ]] || fail "refusing: deployed Platform schema constant is unreadable; cannot take a restorable point"
+  [[ "$plugin_schema" == "$schema" ]] || fail "refusing: deployed Platform schema constant '$plugin_schema' does not match dzn_platform_schema_version '$schema'"
 
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   [[ "$stamp" =~ $POINT_RE ]] || fail 'could not derive a UTC point name'
@@ -341,13 +363,27 @@ main(){
   write_sidecar "$DZN_WORK" 'public_html.tar.gz' "$files_sha"
   files_sha="$(verify_archive "$DZN_WORK" 'public_html.tar.gz')" || fail 'file archive failed verification'
   files_bytes="$(file_bytes "$DZN_WORK/public_html.tar.gz")"
-  tar -tzf "$DZN_WORK/public_html.tar.gz" > "$DZN_WORK/files.list" || fail 'file archive failed to list'
+  tar -tvzf "$DZN_WORK/public_html.tar.gz" > "$DZN_WORK/files.list" || fail 'file archive failed to list'
   for required in "$base/wp-config.php" "$base/wp-load.php" "$base/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"; do
-    if ! grep -qxF -- "$required" "$DZN_WORK/files.list"; then
+    member_types="$(awk -v member="$required" 'NF { if ($NF == member) print substr($0,1,1) }' "$DZN_WORK/files.list")"
+    if [[ -z "$member_types" ]]; then
       fail "file archive is missing $required"
+    fi
+    if [[ "$member_types" != '-' ]]; then
+      fail "file archive member $required must be a regular file"
+    fi
+  done
+  theme_probe_ok=0
+  for static_rel in assets/css/theme.css style.css; do
+    required="$base/wp-content/themes/delnavazan-theme/$static_rel"
+    member_types="$(awk -v member="$required" 'NF { if ($NF == member) print substr($0,1,1) }' "$DZN_WORK/files.list")"
+    if [[ "$member_types" == '-' ]]; then
+      theme_probe_ok=1
+      break
     fi
   done
   rm -f "$DZN_WORK/files.list"
+  (( theme_probe_ok == 1 )) || fail 'file archive is missing a regular Delnavazan theme static probe asset'
 
   created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   cat > "$DZN_WORK/manifest.json" <<JSON

@@ -1363,17 +1363,22 @@ is optional strict parity. Docker is required only for the runtime suites.
   the deployed code, and prints the point's build identity to redeploy. Both its pre-restore safety
   export and database import keep WP-CLI as primary and fall back to direct `mariadb-dump`/
   `mysqldump` and `mariadb`/`mysql` clients with the password only in `MYSQL_PWD` when the hardened
-  production PHP CLI cannot run WP-CLI database commands. For isolated non-production drills only,
-  `--config-override <absolute-php-file>` with `--allow-alt-root` stages an isolated `wp-config.php`
-  (fresh salts/DB config) before the restored tree moves into place; it is refused without
-  `--allow-alt-root`, on the canonical production root, for relative/symlink/unreadable/invalid
-  files, when the override resolves inside the canonical production tree, or when the live
-  alt-root config and override do not define the same literal DB target before any pre-swap
-  maintenance/export/import. The archived `wp-config.php` is excluded during override extraction,
-  maintenance is activated in the staged tree before the swap, `--dry-run` verifies the archive
-  root/member/theme layout, schema/build identity is read from the plugin file without loading
-  plugins, and non-canonical drills require an explicit non-production `DZN_RESTORE_SMOKE_URL`.
-  Its source contract is
+  production PHP CLI cannot run WP-CLI database commands. Isolated non-production drills require
+  `--allow-alt-root` **and** `--config-override <absolute-php-file>`; the override and live
+  alt-root `wp-config.php` must both use a narrow literal define form with identical
+  `DB_NAME`/`DB_USER`/`DB_PASSWORD`/`DB_HOST` values and a local DB transport (localhost,
+  127.0.0.1, ::1 or Unix socket), enforced before any WordPress bootstrap or mutation, with the
+  validated override bound to live pre-swap operations and staged as the restored `wp-config.php`
+  (fresh salts/DB config). It is refused without `--allow-alt-root`, on the canonical production
+  root, for relative/symlink/unreadable/invalid/ambiguous/conditional/duplicate/commented-only
+  config, when the override resolves inside the canonical production tree, or on a DB-target
+  mismatch. The archived `wp-config.php` is excluded during override extraction, a private
+  ownership-checked restore lock serializes mutations, maintenance is activated and verified in
+  the staged tree before the swap, `--dry-run` verifies regular archive root/config/plugin/theme
+  members and archive-vs-manifest build/schema identity, schema/build identity is read from the
+  plugin file without loading plugins, `backup-point.sh` verifies the plugin schema and required
+  theme asset, and non-canonical drills require an explicit http(s) loopback
+  `DZN_RESTORE_SMOKE_URL` (curl bypasses proxy/curlrc). Its source contract is
   `bash deployment/qa/backup-rollback-contract.sh`, which runs in the PR gate's production
   tooling step and is offline; the real-MariaDB proof runs via
   `platform/runtime/bin/run-restore-point-fallback-runtime.sh` in the required

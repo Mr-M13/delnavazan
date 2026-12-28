@@ -59,6 +59,13 @@ readonly DB_FILE='database.sql.gz'
 readonly FILES_FILE='public_html.tar.gz'
 
 DZN_STAGE_DIR=''
+DZN_RESTORE_LOCK=''
+DZN_RESTORE_LOCK_TOKEN=''
+DZN_STABLE_OVERRIDE=''
+DZN_ORIGINAL_LIVE_CONFIG=''
+DZN_LIVE_CONFIG_REPLACED=0
+DZN_TREE_SWAPPED=0
+DZN_MAINTENANCE_MANAGED=0
 
 DZN_ROOT="${DZN_BACKUP_WP_ROOT:-$HOME/$ROOT_REL}"
 DZN_BACKUP_ROOT="${DZN_BACKUP_ROOT:-$HOME/backups/delnavazan-rollback-points}"
@@ -113,14 +120,154 @@ php_string_define(){
     $file=(string)($argv[1]??""); $name=(string)($argv[2]??"");
     $src=is_file($file)?@file_get_contents($file):false;
     if(!is_string($src)){exit(2);}
-    $pattern="/define\\s*\\(\\s*[\x27\"]".preg_quote($name,"/")."[\x27\"]\\s*,\\s*[\x27\"]([^\x27\"]*)[\x27\"]\\s*\\)/";
-    if(preg_match($pattern,$src,$match)!==1){exit(3);}
-    echo $match[1];
+    $tokens=token_get_all($src); $n=count($tokens);
+    for($i=0;$i<$n;$i++){
+      $tok=$tokens[$i];
+      if(!is_array($tok)||$tok[0]!==T_STRING||strtolower($tok[1])!=="define"){continue;}
+      $j=$i+1;
+      while($j<$n&&is_array($tokens[$j])&&in_array($tokens[$j][0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$j++;}
+      if(($tokens[$j]??null)!=="("){continue;}
+      $j++;
+      while($j<$n&&is_array($tokens[$j])&&in_array($tokens[$j][0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$j++;}
+      if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING){continue;}
+      $found=stripcslashes(substr($tokens[$j][1],1,-1));
+      $j++;
+      while($j<$n&&is_array($tokens[$j])&&in_array($tokens[$j][0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$j++;}
+      if(($tokens[$j]??null)!==","){continue;}
+      $j++;
+      while($j<$n&&is_array($tokens[$j])&&in_array($tokens[$j][0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$j++;}
+      if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING){continue;}
+      $value=stripcslashes(substr($tokens[$j][1],1,-1));
+      if($found===$name){echo $value;exit(0);}
+    }
+    exit(3);
   ' "$file" "$name" 2>/dev/null
 }
 
 platform_identity_file(){
   printf '%s/wp-content/plugins/delnavazan-platform/delnavazan-platform.php' "$1"
+}
+
+# Validate a drill smoke URL: only plain http(s) loopback origins are allowed.
+validate_drill_smoke_url(){
+  local url="$1"
+  php -r '
+    $url=(string)($argv[1]??"");
+    $p=parse_url($url);
+    if(!is_array($p)){exit(1);}
+    $scheme=strtolower((string)($p["scheme"]??""));
+    if(!in_array($scheme,array("http","https"),true)){exit(1);}
+    if(isset($p["user"])||isset($p["pass"])||isset($p["query"])||isset($p["fragment"])){exit(1);}
+    $host=strtolower(trim((string)($p["host"]??""),"[]"));
+    if(!in_array($host,array("127.0.0.1","localhost","::1"),true)){exit(1);}
+    if(isset($p["path"])&&$p["path"]!==""&&$p["path"]!=="/"){exit(1);}
+    if(isset($p["port"])&&((int)$p["port"]<1||(int)$p["port"]>65535)){exit(1);}
+    echo "OK"; exit(0);
+  ' "$url" 2>/dev/null
+}
+
+# Strict narrow wp-config.php parser/validator for drills: only literal string
+# define() statements (plus optional table prefix and the standard wp-settings
+# require_once) are accepted, so comments/inactive declarations or alternate DB
+# routing cannot influence which database the restore uses. Outputs only fixed
+# status tokens, never credential values.
+config_override_check(){
+  local live="$1" override="$2"
+  php -r '
+    function dzn_parse_config($path) {
+      $src=is_file($path)?@file_get_contents($path):false;
+      if(!is_string($src)) return array("error"=>"unreadable");
+      $tokens=token_get_all($src);
+      $skip_ws=function($i) use($tokens) {
+        $n=count($tokens);
+        while($i<$n){
+          $tok=$tokens[$i];
+          if(is_array($tok)&&in_array($tok[0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$i++;continue;}
+          break;
+        }
+        return $i;
+      };
+      $text=function($tok){ return is_array($tok)?$tok[1]:$tok; };
+      $defines=array(); $i=0; $n=count($tokens); $saw_open=false;
+      while($i<$n){
+        $tok=$tokens[$i];
+        if(is_array($tok)&&$tok[0]===T_OPEN_TAG){$saw_open=true;$i++;continue;}
+        if(is_array($tok)&&in_array($tok[0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$i++;continue;}
+        if(is_array($tok)&&$tok[0]===T_CLOSE_TAG){$i++;continue;}
+        if(is_array($tok)&&$tok[0]===T_STRING&&strtolower($tok[1])==="define"){
+          $j=$skip_ws($i+1);
+          if($text($tokens[$j]??null)!=="(") return array("error"=>"ambiguous");
+          $j=$skip_ws($j+1);
+          if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING) return array("error"=>"ambiguous");
+          $name=stripcslashes(substr($tokens[$j][1],1,-1));
+          if($name===""||preg_match("/^[A-Z0-9_]+$/",$name)!==1) return array("error"=>"ambiguous");
+          $j=$skip_ws($j+1);
+          if($text($tokens[$j]??null)!==",") return array("error"=>"ambiguous");
+          $j=$skip_ws($j+1);
+          if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING) return array("error"=>"ambiguous");
+          $value=stripcslashes(substr($tokens[$j][1],1,-1));
+          $j=$skip_ws($j+1);
+          if($text($tokens[$j]??null)!==")") return array("error"=>"ambiguous");
+          $j=$skip_ws($j+1);
+          if($text($tokens[$j]??null)!==";") return array("error"=>"ambiguous");
+          if(isset($defines[$name])) return array("error"=>"ambiguous");
+          $defines[$name]=$value; $i=$j+1; continue;
+        }
+        if(is_array($tok)&&$tok[0]===T_REQUIRE_ONCE){
+          $j=$skip_ws($i+1); $paren=false;
+          if($text($tokens[$j]??null)==="("){$paren=true;$j=$skip_ws($j+1);}
+          if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_STRING||$tokens[$j][1]!=="ABSPATH") return array("error"=>"ambiguous");
+          $j=$skip_ws($j+1);
+          if($text($tokens[$j]??null)!==".") return array("error"=>"ambiguous");
+          $j=$skip_ws($j+1);
+          if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING) return array("error"=>"ambiguous");
+          $target=stripcslashes(substr($tokens[$j][1],1,-1));
+          if($target!=="wp-settings.php"&&$target!=="/wp-settings.php") return array("error"=>"ambiguous");
+          $j=$skip_ws($j+1);
+          if($paren){
+            if($text($tokens[$j]??null)!==")") return array("error"=>"ambiguous");
+            $j=$skip_ws($j+1);
+          }
+          if($text($tokens[$j]??null)!==";") return array("error"=>"ambiguous");
+          $i=$j+1; continue;
+        }
+        if($text($tok)==="$"){
+          $j=$skip_ws($i+1);
+          if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_VARIABLE||$tokens[$j][1]!=="\$table_prefix") return array("error"=>"ambiguous");
+          $j=$skip_ws($j+1);
+          if($text($tokens[$j]??null)!=="=") return array("error"=>"ambiguous");
+          $j=$skip_ws($j+1);
+          if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING) return array("error"=>"ambiguous");
+          $j=$skip_ws($j+1);
+          if($text($tokens[$j]??null)!==";") return array("error"=>"ambiguous");
+          $i=$j+1; continue;
+        }
+        return array("error"=>"ambiguous");
+      }
+      if(!$saw_open) return array("error"=>"ambiguous");
+      foreach(array("DB_NAME","DB_USER","DB_PASSWORD","DB_HOST") as $key){
+        if(!isset($defines[$key])||$defines[$key]==="") return array("error"=>"missing");
+      }
+      return array("ok"=>true,"defines"=>$defines);
+    }
+    function dzn_local_db_host($host) {
+      $h=strtolower(trim($host));
+      if($h==="") return false;
+      if($h[0]==="/") return true;
+      if(preg_match("/^(?:localhost|127\.0\.0\.1|::1|\[::1\])(?::[0-9]+)?$/i",$h)===1) return true;
+      if(preg_match("/^(?:localhost|127\.0\.0\.1|::1|\[::1\]):\//i",$h)===1) return true;
+      return false;
+    }
+    $live=dzn_parse_config($argv[1]); $over=dzn_parse_config($argv[2]);
+    if(isset($live["error"])){echo "LIVE_".strtoupper($live["error"]); exit(1);}
+    if(isset($over["error"])){echo "OVERRIDE_".strtoupper($over["error"]); exit(1);}
+    foreach(array("DB_NAME","DB_USER","DB_PASSWORD","DB_HOST") as $key){
+      if($live["defines"][$key]!==$over["defines"][$key]){echo "MISMATCH"; exit(1);}
+    }
+    if(!dzn_local_db_host($live["defines"]["DB_HOST"])){echo "NONLOCAL_LIVE"; exit(1);}
+    if(!dzn_local_db_host($over["defines"]["DB_HOST"])){echo "NONLOCAL_OVERRIDE"; exit(1);}
+    echo "OK"; exit(0);
+  ' "$live" "$override" 2>/dev/null || true
 }
 
 # Print one tab-separated manifest record. Exit 2 with a short reason on any
@@ -164,7 +311,7 @@ verify_sidecar(){
 
 http_code(){
   local url="$1" code
-  code="$(curl -sS --max-time 25 -o /dev/null -w '%{http_code}' \
+  code="$(curl -q -sS --max-time 25 --noproxy '*' --proto '=http,https' -o /dev/null -w '%{http_code}' \
     -A 'Mozilla/5.0 (compatible; DznRollbackSmoke/1.0)' \
     -H 'Accept: text/html,application/xhtml+xml' \
     -H 'Cache-Control: no-cache' \
@@ -350,25 +497,26 @@ validate_config_override(){
   return 0
 }
 
-# A drill override may only be used when the live alt-root wp-config.php points at
-# the same isolated database destination. Otherwise the pre-swap maintenance,
-# export and import steps would operate on the live root's database (possibly
-# production) even though the restored tree would later receive the override.
+# A drill override may only be used when the live alt-root wp-config.php and the
+# override both use the same narrow literal-define form and the same local database
+# destination. Otherwise pre-swap maintenance/export/import could touch a remote or
+# production database, or comments/alternate routing could silently change target.
 validate_config_override_database(){
-  local override="$1" live_config="$DZN_ROOT/wp-config.php" key live_value override_value
-  for key in DB_NAME DB_USER DB_PASSWORD DB_HOST; do
-    live_value="$(php_string_define "$live_config" "$key" || true)"
-    override_value="$(php_string_define "$override" "$key" || true)"
-    if [[ -z "$live_value" || -z "$override_value" ]]; then
-      printf 'FAIL  %s\n' 'isolated config override and live wp-config.php must both define literal DB_NAME, DB_USER, DB_PASSWORD and DB_HOST values for drill safety' >&2
-      return 1
-    fi
-    if [[ "$live_value" != "$override_value" ]]; then
+  local override="$1" live_config="$DZN_ROOT/wp-config.php" result=''
+  result="$(config_override_check "$live_config" "$override")"
+  case "$result" in
+    OK)
+      return 0 ;;
+    MISMATCH)
       printf 'FAIL  %s\n' 'isolated config override database target does not match the live root wp-config.php; refusing to enable maintenance, export or restore the database' >&2
-      return 1
-    fi
-  done
-  return 0
+      return 1 ;;
+    NONLOCAL_LIVE|NONLOCAL_OVERRIDE)
+      printf 'FAIL  %s\n' 'isolated drill database host must use a local transport (localhost, 127.0.0.1, ::1, or a Unix socket); remote database targets are refused for drills' >&2
+      return 1 ;;
+    *)
+      printf 'FAIL  %s\n' 'isolated config override and live wp-config.php must both use a narrow literal define form defining DB_NAME, DB_USER, DB_PASSWORD and DB_HOST; ambiguous, commented-only, duplicate or unsupported configuration is refused for drill safety' >&2
+      return 1 ;;
+  esac
 }
 
 restore_files(){
@@ -377,10 +525,10 @@ restore_files(){
   parent="$(dirname "$DZN_ROOT")"
   stage="$parent/.dzn-restore-$DZN_STAMP"
   prev="$DZN_ROOT.dzn-pre-restore-$DZN_STAMP"
-  DZN_STAGE_DIR="$stage"
   [[ ! -e "$stage" ]] || fail "refusing: restore staging path already exists: $stage"
   [[ ! -e "$prev" ]] || fail "refusing: previous-tree path already exists: $prev"
   mkdir -m 700 "$stage" || fail 'could not create the restore staging directory'
+  DZN_STAGE_DIR="$stage"
   if [[ -n "$config_override" ]]; then
     if ! tar --exclude="$base/wp-config.php" -C "$stage" -xzf "$archive"; then
       rm -rf "$stage"
@@ -421,7 +569,13 @@ restore_files(){
   # carries the marker at the instant it becomes live without an open window.
   if ! wp --path="$stage/$base" --skip-plugins --skip-themes maintenance-mode activate >/dev/null 2>&1; then
     rm -rf "$stage"
+    DZN_STAGE_DIR=''
     fail 'could not enable maintenance mode in the restored staging tree; the live tree is untouched'
+  fi
+  if ! wp --path="$stage/$base" --skip-plugins --skip-themes maintenance-mode is-active >/dev/null 2>&1; then
+    rm -rf "$stage"
+    DZN_STAGE_DIR=''
+    fail 'maintenance mode was not active in the restored staging tree; the live tree is untouched'
   fi
   DZN_LIVE_TREE_MOVED=1
   if ! mv "$DZN_ROOT" "$prev"; then
@@ -432,8 +586,10 @@ restore_files(){
   if ! mv "$stage/$base" "$DZN_ROOT"; then
     fail 'could not move the restored tree into place; the previous tree is preserved'
   fi
+  DZN_TREE_SWAPPED=1
   DZN_LIVE_TREE_MOVED=0
   rmdir "$stage" 2>/dev/null || true
+  DZN_STAGE_DIR=''
   chmod 755 "$DZN_ROOT" 2>/dev/null || true
   printf 'FILES=restored previous=%s\n' "$prev"
 }
@@ -443,6 +599,8 @@ main(){
   local point_dir='' manifest_line='' file='' name='' static_rel='' base='' prod_root='' archive_listing='' archive_layout_ok=0
   local m_format m_point m_created m_build m_schema m_dbfile m_dbsha m_dbbytes m_filesfile m_filessha m_filesbytes
   local deployed_schema build_sha env_type live_build restored_schema db_bytes files_bytes plugin_file=''
+  local archive_plugin='' archived_build='' archived_schema='' member='' member_types='' stage_path='' prev_path=''
+  local live_config_mode='' stable_override='' live_config_backup='' lock_dir=''
 
   while (( $# )); do
     case "$1" in
@@ -477,11 +635,9 @@ main(){
   if [[ "$DZN_ROOT" != "$prod_root" ]]; then
     (( allow_alt )) || fail "refusing: $DZN_ROOT is not the canonical production root; pass --allow-alt-root for a drill copy"
     warn "restoring a non-canonical root: $DZN_ROOT"
+    [[ -n "$config_override" ]] || fail 'refusing: a non-canonical drill requires --config-override pointing at the isolated wp-config.php'
     [[ -n "${DZN_RESTORE_SMOKE_URL:-}" ]] || fail 'refusing: a non-canonical drill requires an explicit DZN_RESTORE_SMOKE_URL (for example http://127.0.0.1:8080); the production default is not allowed for drills'
-    case "$DZN_SMOKE_URL" in
-      https://delnavazan.com|https://www.delnavazan.com|http://delnavazan.com|http://www.delnavazan.com)
-        fail 'refusing: DZN_RESTORE_SMOKE_URL must not target production during a non-canonical drill' ;;
-    esac
+    [[ "$(validate_drill_smoke_url "$DZN_SMOKE_URL" || true)" == 'OK' ]] || fail 'refusing: non-canonical drill DZN_RESTORE_SMOKE_URL must be an http(s) loopback URL (127.0.0.1, localhost or ::1) without credentials, query, fragment or a non-root path'
   fi
   if [[ -n "$config_override" ]]; then
     (( allow_alt )) || fail 'refusing: --config-override requires --allow-alt-root (isolated drill only)'
@@ -546,30 +702,51 @@ main(){
     fail 'database archive contains no CREATE TABLE statement'
   fi
   archive_listing="$(mktemp)" || fail 'temporary file is unavailable'
-  if ! tar -tzf "$point_dir/$FILES_FILE" > "$archive_listing"; then
+  if ! tar -tvzf "$point_dir/$FILES_FILE" > "$archive_listing"; then
     rm -f "$archive_listing"
     fail 'file archive failed tar integrity'
   fi
-  for file in "$base/wp-config.php" "$base/wp-load.php"; do
-    if ! grep -Fxq "$file" "$archive_listing"; then
+  for member in "$base/wp-config.php" "$base/wp-load.php" "$base/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"; do
+    member_types="$(awk -v member="$member" 'NF { if ($NF == member) print substr($0,1,1) }' "$archive_listing")"
+    if [[ -z "$member_types" ]]; then
       rm -f "$archive_listing"
-      fail "application-file archive does not contain expected root member $file for root basename $base; check DZN_BACKUP_WP_ROOT"
+      fail "application-file archive does not contain expected root member $member for root basename $base; check DZN_BACKUP_WP_ROOT"
+    fi
+    if [[ "$member_types" != '-' ]]; then
+      rm -f "$archive_listing"
+      fail "application-file archive member $member must be a regular file"
     fi
   done
   archive_layout_ok=0
   for file in $STATIC_PROBE_FALLBACKS; do
-    if grep -Fxq "$base/wp-content/themes/delnavazan-theme/$file" "$archive_listing"; then
+    member="$base/wp-content/themes/delnavazan-theme/$file"
+    member_types="$(awk -v member="$member" 'NF { if ($NF == member) print substr($0,1,1) }' "$archive_listing")"
+    if [[ "$member_types" == '-' ]]; then
       archive_layout_ok=1
       break
     fi
   done
   rm -f "$archive_listing"
-  (( archive_layout_ok == 1 )) || fail "application-file archive is missing the Delnavazan theme static probe asset for root basename $base"
+  (( archive_layout_ok == 1 )) || fail "application-file archive is missing a regular Delnavazan theme static probe asset for root basename $base"
+  archive_plugin="$(mktemp)" || fail 'temporary file is unavailable'
+  if ! tar -xOzf "$point_dir/$FILES_FILE" "$base/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" > "$archive_plugin" 2>/dev/null; then
+    rm -f "$archive_plugin"
+    fail 'application-file archive platform identity file could not be read'
+  fi
+  archived_build="$(php_string_define "$archive_plugin" DZN_PLATFORM_BUILD_ID || true)"
+  archived_schema="$(php_string_define "$archive_plugin" DZN_PLATFORM_SCHEMA_VERSION || true)"
+  rm -f "$archive_plugin"
+  [[ "$archived_build" == "$m_build" ]] || fail "application-file archive platform build '$archived_build' does not match manifest build '$m_build'; refusing before any restore mutation"
+  [[ "$archived_schema" == "$m_schema" ]] || fail "application-file archive platform schema '$archived_schema' does not match manifest schema '$m_schema'; refusing before any restore mutation"
   printf 'VERIFY=ok point=%s created=%s build=%s schema=%s db_bytes=%s files_bytes=%s\n' \
     "$point_name" "$m_created" "$m_build" "$m_schema" "$db_bytes" "$files_bytes"
 
-  env_type="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes eval 'echo function_exists("wp_get_environment_type") ? wp_get_environment_type() : "unknown";')"
-  [[ "$env_type" == 'production' ]] || fail "refusing: wp_get_environment_type() is '$env_type', not 'production'"
+  if [[ "$DZN_ROOT" != "$prod_root" ]]; then
+    [[ "${WP_ENVIRONMENT_TYPE:-}" == 'production' ]] || fail "refusing: isolated drill requires WP_ENVIRONMENT_TYPE=production in the exported environment (wp_get_environment_type must be production)"
+  else
+    env_type="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes eval 'echo function_exists("wp_get_environment_type") ? wp_get_environment_type() : "unknown";')"
+    [[ "$env_type" == 'production' ]] || fail "refusing: wp_get_environment_type() is '$env_type', not 'production'"
+  fi
 
   plugin_file="$(platform_identity_file "$DZN_ROOT")"
   deployed_schema="$(php_string_define "$plugin_file" DZN_PLATFORM_SCHEMA_VERSION || true)"
@@ -603,6 +780,11 @@ main(){
 
   DZN_STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
   DZN_LIVE_TREE_MOVED=0
+  DZN_TREE_SWAPPED=0
+  stage_path="$(dirname "$DZN_ROOT")/.dzn-restore-$DZN_STAMP"
+  prev_path="$DZN_ROOT.dzn-pre-restore-$DZN_STAMP"
+  [[ ! -e "$stage_path" ]] || fail "refusing: restore staging path already exists: $stage_path"
+  [[ ! -e "$prev_path" ]] || fail "refusing: previous-tree path already exists: $prev_path"
 
   on_exit(){
     local rc=$?
@@ -618,13 +800,27 @@ main(){
           mv "$prev" "$DZN_ROOT" && printf 'RECOVERED live tree from %s\n' "$prev" >&2
         fi
       fi
-      if wp --path="$DZN_ROOT" --skip-plugins --skip-themes maintenance-mode is-active >/dev/null 2>&1; then
-        printf 'FAIL  maintenance mode remains active; production is closed until an operator verifies it\n' >&2
-      elif wp --path="$DZN_ROOT" --skip-plugins --skip-themes maintenance-mode activate >/dev/null 2>&1; then
-        printf 'FAIL  maintenance mode re-activated after the failed restore\n' >&2
-      else
-        printf 'FAIL  maintenance mode could not be re-activated after the failed restore; operator must verify production availability immediately\n' >&2
+      if (( DZN_LIVE_CONFIG_REPLACED == 1 && DZN_TREE_SWAPPED == 0 )) && [[ -n "${DZN_ORIGINAL_LIVE_CONFIG:-}" && -f "$DZN_ORIGINAL_LIVE_CONFIG" && -d "$DZN_ROOT" ]]; then
+        if cp -- "$DZN_ORIGINAL_LIVE_CONFIG" "$DZN_ROOT/wp-config.php" && chmod 600 "$DZN_ROOT/wp-config.php"; then
+          DZN_LIVE_CONFIG_REPLACED=0
+        else
+          printf 'FAIL  original live wp-config.php could not be restored after the failed drill; operator must inspect immediately\n' >&2
+        fi
       fi
+      if (( DZN_MAINTENANCE_MANAGED == 1 )); then
+        if wp --path="$DZN_ROOT" --skip-plugins --skip-themes maintenance-mode is-active >/dev/null 2>&1; then
+          printf 'FAIL  maintenance mode remains active; production is closed until an operator verifies it\n' >&2
+        elif wp --path="$DZN_ROOT" --skip-plugins --skip-themes maintenance-mode activate >/dev/null 2>&1; then
+          printf 'FAIL  maintenance mode re-activated after the failed restore\n' >&2
+        else
+          printf 'FAIL  maintenance mode could not be re-activated after the failed restore; operator must verify production availability immediately\n' >&2
+        fi
+      fi
+    fi
+    if [[ -n "${DZN_STABLE_OVERRIDE:-}" ]]; then rm -f -- "$DZN_STABLE_OVERRIDE" 2>/dev/null || true; fi
+    if [[ -n "${DZN_ORIGINAL_LIVE_CONFIG:-}" ]]; then rm -f -- "$DZN_ORIGINAL_LIVE_CONFIG" 2>/dev/null || true; fi
+    if [[ -n "${DZN_RESTORE_LOCK:-}" && -f "$DZN_RESTORE_LOCK/owner" ]] && [[ "$(cat "$DZN_RESTORE_LOCK/owner" 2>/dev/null || true)" == "${DZN_RESTORE_LOCK_TOKEN:-}" ]]; then
+      rm -rf -- "$DZN_RESTORE_LOCK" 2>/dev/null || true
     fi
     exit "$rc"
   }
@@ -633,6 +829,42 @@ main(){
   trap 'exit 130' INT
   trap 'exit 143' TERM
 
+  lock_dir="$DZN_BACKUP_ROOT/.restore.lock"
+  if ! mkdir -m 700 "$lock_dir" 2>/dev/null; then
+    fail 'another restore is already running for this backup root, or a stale restore lock exists; refusing before changing anything'
+  fi
+  DZN_RESTORE_LOCK="$lock_dir"
+  DZN_RESTORE_LOCK_TOKEN="$$-$(date -u +%s)-$RANDOM"
+  if ! printf '%s\n' "$DZN_RESTORE_LOCK_TOKEN" > "$DZN_RESTORE_LOCK/owner" 2>/dev/null || ! chmod 600 "$DZN_RESTORE_LOCK/owner" 2>/dev/null; then
+    rmdir "$DZN_RESTORE_LOCK" 2>/dev/null || true
+    DZN_RESTORE_LOCK=''
+    fail 'could not write the restore lock owner token; refusing before changing anything'
+  fi
+
+  if [[ -n "$config_override" ]]; then
+    live_config_mode="$(stat -c '%a' "$DZN_ROOT/wp-config.php" 2>/dev/null || stat -f '%Lp' "$DZN_ROOT/wp-config.php" 2>/dev/null || true)"
+    stable_override="$(mktemp "$DZN_BACKUP_ROOT/.restore-override-XXXXXXXX")" || fail 'could not create a private copy of the isolated config override'
+    if ! cp -- "$config_override" "$stable_override" || ! chmod 600 "$stable_override"; then
+      rm -f -- "$stable_override"
+      fail 'could not stage a private copy of the isolated config override'
+    fi
+    DZN_STABLE_OVERRIDE="$stable_override"
+    if [[ "$(sha256_of "$config_override")" != "$(sha256_of "$stable_override")" ]]; then
+      fail 'isolated config override changed while being staged'
+    fi
+    live_config_backup="$(mktemp "$DZN_BACKUP_ROOT/.restore-live-config-XXXXXXXX")" || fail 'could not create a private backup of the live drill wp-config.php'
+    if ! cp -p -- "$DZN_ROOT/wp-config.php" "$live_config_backup" || ! chmod 600 "$live_config_backup"; then
+      rm -f -- "$live_config_backup"
+      fail 'could not preserve the live drill wp-config.php before binding the validated override'
+    fi
+    DZN_ORIGINAL_LIVE_CONFIG="$live_config_backup"
+    DZN_LIVE_CONFIG_REPLACED=1
+    if ! cp -- "$DZN_STABLE_OVERRIDE" "$DZN_ROOT/wp-config.php" || ! chmod 600 "$DZN_ROOT/wp-config.php" || [[ "$(sha256_of "$DZN_STABLE_OVERRIDE")" != "$(sha256_of "$DZN_ROOT/wp-config.php")" ]]; then
+      fail 'could not bind the validated isolated config override to the live drill root before database operations'
+    fi
+  fi
+
+  DZN_MAINTENANCE_MANAGED=1
   if (( maintenance_active == 0 )); then
     wp --path="$DZN_ROOT" --skip-plugins --skip-themes maintenance-mode activate >/dev/null || fail 'could not enable maintenance mode; nothing was restored'
     maintenance_active=1
@@ -651,10 +883,12 @@ main(){
   fi
   printf 'DATABASE=restored schema=%s\n' "$restored_schema"
 
-  restore_files "$point_dir/$FILES_FILE" "$config_override"
+  restore_files "$point_dir/$FILES_FILE" "${DZN_STABLE_OVERRIDE:-$config_override}"
   if ! wp --path="$DZN_ROOT" --skip-plugins --skip-themes maintenance-mode is-active >/dev/null 2>&1; then
-    wp --path="$DZN_ROOT" --skip-plugins --skip-themes maintenance-mode activate >/dev/null 2>&1 || true
-    fail 'restored tree was not in maintenance mode after the file swap; restore stopped and maintenance re-activated'
+    if wp --path="$DZN_ROOT" --skip-plugins --skip-themes maintenance-mode activate >/dev/null 2>&1; then
+      fail 'restored tree was not in maintenance mode after the file swap; restore stopped and maintenance mode re-activated'
+    fi
+    fail 'restored tree was not in maintenance mode after the file swap; maintenance reactivation FAILED, operator must close production immediately'
   fi
 
   # The probe path comes from the restored tree: a broken deployed tree must not
@@ -684,9 +918,11 @@ main(){
   printf 'MAINTENANCE=inactive\n'
 
   if ! smoke_expect_200 'homepage' "$DZN_SMOKE_URL/"; then
-    wp --path="$DZN_ROOT" --skip-plugins --skip-themes maintenance-mode activate >/dev/null 2>&1 || true
     maintenance_active=1
-    fail 'post-restore homepage smoke failed; maintenance mode re-activated and the site is closed'
+    if wp --path="$DZN_ROOT" --skip-plugins --skip-themes maintenance-mode activate >/dev/null 2>&1; then
+      fail 'post-restore homepage smoke failed; maintenance mode re-activated and the site is closed'
+    fi
+    fail 'post-restore homepage smoke failed; maintenance reactivation FAILED, operator must close production immediately'
   fi
 
   printf 'RESTORE=ok point=%s build=%s schema=%s previous_tree=%s\n' \

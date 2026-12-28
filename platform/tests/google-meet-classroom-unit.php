@@ -187,6 +187,10 @@ if (!class_exists('DznMeetLiaisonFakeWpdb')) {
         public function get_results(string $sql): array {
             if (str_contains($sql, 'meet_participant_sessions')) return $this->sessions;
             if (str_contains($sql, 'canonical_attendance_participant_mappings')) {
+                if (str_contains($sql, "participant_role='liaison'")) {
+                    return array_values(array_filter($this->mappings, static fn(object $row): bool =>
+                        (string) $row->participant_role === 'liaison' && (string) $row->state === 'verified' && $row->revoked_at === null));
+                }
                 if (str_contains($sql, 'participant_role=%s')) {
                     $digest = (string) ($this->args[1] ?? '');
                     $role = (string) ($this->args[2] ?? '');
@@ -248,8 +252,8 @@ $fake->mappings = array(
 );
 $learnLiaison->invoke($liaisonService(), $classroom);
 $liaisonRows = array_values(array_filter($fake->mappings, static fn(object $row): bool => (string) $row->participant_role === 'liaison' && (string) $row->state === 'verified' && $row->revoked_at === null));
-$assert(count($fake->updated) === 1 && ($fake->updated[0]['data']['state'] ?? '') === 'revoked', 'A liaison bound to a canonical Teacher must be revoked.');
-$assert(count($liaisonRows) === 1 && (string) $liaisonRows[0]->provider_account_digest === 'organizer-digest', 'The organizer must be re-learned after a poisoned liaison is revoked.');
+$assert(count($fake->updated) === 1 && ($fake->updated[0]['data']['state'] ?? '') === 'revoked', 'A legacy timing-bound liaison must be revoked.');
+$assert($liaisonRows === array(), 'Timing-only attribution must never re-learn organizer identity; with no independently verified liaison the service must defer.');
 
 // A participant arrival nearer than the organizer is never chosen as the liaison.
 $GLOBALS['wpdb'] = $fake = new DznMeetLiaisonFakeWpdb();
@@ -263,7 +267,7 @@ $fake->mappings = array(
 );
 $learnLiaison->invoke($liaisonService(), $classroom);
 $liaisonRows = array_values(array_filter($fake->mappings, static fn(object $row): bool => (string) $row->participant_role === 'liaison' && (string) $row->state === 'verified' && $row->revoked_at === null));
-$assert(count($liaisonRows) === 1 && (string) $liaisonRows[0]->provider_account_digest === 'organizer-digest', 'A nearer Teacher arrival must never be misread as the organizer; the organizer account is learned instead.');
+$assert($liaisonRows === array(), 'A nearest arrival inside the timing window must not be persisted as a verified organizer identity.');
 
 // A readiness verdict belongs to the space it was proved for. The sealed reference is what produces
 // the join link, so a classroom re-pointed at another space must never be reported ready on the old

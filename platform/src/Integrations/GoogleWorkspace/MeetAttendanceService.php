@@ -1,7 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Integrations\GoogleWorkspace;
 
-use Delnavazan\Platform\Core\Application\{CanonicalAttendanceIdempotency,CanonicalAttendanceIdentityService,CanonicalAttendanceIntakeService,CanonicalAttendanceRule,CanonicalAttendanceSettlementSystemActor,ProviderEvidenceSystemActor};
+use Delnavazan\Platform\Core\Application\{CanonicalAttendanceIdempotency,CanonicalAttendanceIdentityService,CanonicalAttendanceIntakeService,CanonicalAttendanceSettlementSystemActor,ProviderEvidenceSystemActor};
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceRepository;
 use Delnavazan\Platform\Core\Support\Identifier;
 
@@ -46,6 +46,7 @@ final class MeetAttendanceService {
             ?$this->repository->conferenceRecordByName(GoogleWorkspaceClassroomRule::conferenceRecordName($conferenceRecordName))
             :$this->repository->conferenceRecordForClassroom($classroomId);
         if(!$record)return array('reconciled'=>false,'reason'=>'conference_record_required');
+        if((int)$record->classroom_id!==$classroomId)return array('reconciled'=>false,'reason'=>'conference_record_classroom_mismatch');
         $participants=$this->api->listParticipants((string)$record->conference_record_name);
         if($participants['status']<200||$participants['status']>=300)return array('reconciled'=>false,'reason'=>'participants_unavailable','response'=>$participants);
         $sessions=0;$ingested=0;$deferred=0;$bookingMapped=0;
@@ -222,39 +223,11 @@ final class MeetAttendanceService {
         // changed-context conflict, so only the first — often still-open, hence excluded — reading
         // could ever count and a class could never settle.
         $payloadKey=hash('sha256',(string)wp_json_encode(array($shape['account_digest'],$row->join_at_utc,$row->leave_at_utc),JSON_UNESCAPED_SLASHES) ?: '');
-        // Keep the pre-upgrade unsuffixed session identity as the primary event key so an unchanged
-        // observation already admitted before this release remains an exact replay. The derived
-        // role is a local identity interpretation, not a provider fact: when the newly verified
-        // role differs from the existing base evidence, append role-enrichment evidence under a
-        // distinct key. The presence rule unions intervals by account, so this never double-counts.
-        $baseEventKey='meet-session:'.(string)$row->participant_session_name.':'.substr($payloadKey,0,16);
-        $baseDigest=CanonicalAttendanceIdempotency::providerEventKey($baseEventKey);
-        $existingBase=null;
-        try{$existingBase=$this->identities->evidenceByEventKey($baseDigest);}catch(\Throwable){$existingBase=null;}
-        $existingBaseRole=$existingBase!==null?(string)($existingBase->participant_role??''):'';
-        $enrichmentEventKey=$baseEventKey.':role:'.$role;
-        $enrichmentDigest=CanonicalAttendanceIdempotency::providerEventKey($enrichmentEventKey);
-        if($existingBase!==null&&$existingBaseRole!==$role){
-            $currentCase=null;
-            try{$currentCase=$this->identities->caseFor((int)$classroom->lesson_id,(int)$classroom->schedule_version_id);}catch(\Throwable){$currentCase=null;}
-            if($currentCase!==null&&CanonicalAttendanceRule::isLegacy((string)($currentCase->rule_version??''))){
-                // Frozen identity-rule cases cannot be rewritten by appending a verified role: the
-                // old unverified attendee row remains an anomaly under their frozen assessor, and
-                // silently changing their policy is forbidden. Preserve all evidence/decisions and
-                // surface the session for review without raising a false intake failure alert.
-                $this->repository->updateParticipantSession((int)$row->id,array(
-                    'mapping_state'=>'legacy_identity_frozen','mapped_role'=>null,'mapped_participant_id'=>null,
-                ),array('id'=>(int)$row->id));
-                return 'deferred';
-            }
-            $eventKey=$enrichmentEventKey;
-        }elseif($existingBase!==null){
-            $eventKey=$baseEventKey;
-        }else{
-            $existingEnrichment=null;
-            try{$existingEnrichment=$this->identities->evidenceByEventKey($enrichmentDigest);}catch(\Throwable){$existingEnrichment=null;}
-            $eventKey=$existingEnrichment!==null?$enrichmentEventKey:$baseEventKey;
-        }
+        // Always present the pre-upgrade unsuffixed base identity to canonical intake. Intake
+        // validates base ownership, occurrence/schedule binding and frozen policy inside the
+        // locked occurrence transaction before deciding exact replay, v3 role enrichment or
+        // conflict; the adapter never derives an enrichment suffix from an unscoped lookup.
+        $eventKey='meet-session:'.(string)$row->participant_session_name.':'.substr($payloadKey,0,16);
         $key='meet-attendance-'.substr(CanonicalAttendanceIdempotency::key($eventKey),0,40);
         try{
             $result=ProviderEvidenceSystemActor::run(fn()=> $this->intake->ingestProviderEvidence((int)$classroom->lesson_id,(int)$classroom->schedule_version_id,array(
@@ -271,6 +244,12 @@ final class MeetAttendanceService {
                 'provenance_reference'=>'google-meet-conference:'.(string)$row->conference_record_id,
                 'evidence_reference'=>'google-meet-session:'.(string)$row->participant_session_name,
             ),$key));
+            if(!empty($result['legacy_identity_frozen'])){
+                $this->repository->updateParticipantSession((int)$row->id,array(
+                    'mapping_state'=>'legacy_identity_frozen','mapped_role'=>null,'mapped_participant_id'=>null,
+                ),array('id'=>(int)$row->id));
+                return 'deferred';
+            }
             if(!empty($result['settlement_pending'])&&!$this->settlePending($classroom,$result)){
                 // Phase P evidence is durably admitted; only the Phase-O/Lesson handoff is waiting for
                 // the narrow settlement principal or a successful retry.
@@ -376,51 +355,20 @@ final class MeetAttendanceService {
      * account is never eligible to become the liaison.
      */
     private function learnLiaison(object $classroom):void{
+        // Fail closed on organizer attribution. The old timing heuristic treated the nearest signed-in
+        // arrival to a companion report as verified organizer identity; a late companion report or a
+        // partial participant fetch could bind the real Teacher as liaison (or leave the organizer
+        // available to count as a participant). No independent organizer-account identity authority
+        // exists here, so retire every legacy timing-correlated liaison mapping and never create one
+        // from timing. When a companion join is recorded and no independently verified liaison is
+        // available, ingestion remains deferred for operator review instead of guessing.
         try{
-            $bound=$this->participantBoundDigests($this->liaisonDigests());
-            foreach(array_keys($bound) as $digest)$this->revokeLiaison((int)$classroom->id,(string)$digest);
-            if($this->liaisonDigests()){$this->clearAlert($classroom,'attendance_liaison_unresolved');return;}
-            $joined=$this->repository->recorderJoinedAt((int)$classroom->id);
-            if($joined===null)return;
-            $anchor=strtotime($joined.' UTC');
-            if($anchor===false)return;
-            $candidates=array();
-            foreach($this->repository->participantSessionsForClassroom((int)$classroom->id) as $session){
-                if((string)($session->participant_type??'')!=='signedin')continue;
-                $digest=(string)($session->participant_account_digest??'');
-                $join=trim((string)($session->join_at_utc??''));
-                if($digest===''||$join==='')continue;
-                $distance=abs(strtotime($join.' UTC')-$anchor);
-                if($distance>MeetAttendanceClaimService::TOLERANCE_SECONDS)continue;
-                $candidates[$digest]=$distance;
+            foreach($this->identities->activeLiaisonMappings('google_meet') as $mapping){
+                $this->revokeLiaison((int)$classroom->id,(string)$mapping->provider_account_digest);
             }
-            if(!$candidates)return;
-            foreach(array_keys($this->participantBoundDigests(array_keys($candidates))) as $digest)unset($candidates[(string)$digest]);
-            if(!$candidates)return;
-            asort($candidates);
-            $digests=array_keys($candidates);$distances=array_values($candidates);
-            if(count($digests)>1&&($distances[1]-$distances[0])<MeetAttendanceClaimService::DISTINCT_SECONDS)return;
-            $digest=(string)$digests[0];
-            $now=gmdate('Y-m-d H:i:s');
-            $this->identities->insertMapping(array(
-                'uid'=>Identifier::uid(),'provider_code'=>'google_meet','provider_account_digest'=>$digest,
-                'participant_role'=>'liaison','participant_id'=>0,'state'=>'verified',
-                'provenance_digest'=>CanonicalAttendanceIdempotency::evidence('recorder-join:'.(int)$classroom->id.':'.$joined),
-                'evidence_reference_digest'=>CanonicalAttendanceIdempotency::evidence('liaison-correlation:'.(int)$classroom->id),
-                'verified_at'=>$now,'revoked_at'=>null,'mapping_version'=>1,
-                'recorded_at'=>$now,'recorded_by'=>0,'updated_at'=>$now,'updated_by'=>0,
-            ));
-            $this->repository->insertEvent(array(
-                'uid'=>Identifier::uid(),'classroom_id'=>(int)$classroom->id,'operation'=>'attendance_liaison_learned',
-                'command_digest'=>hash('sha256','liaison:'.(int)$classroom->id),
-                'result_state'=>'liaison','reason_code'=>'recorder_join_correlation',
-                'provider_http_status'=>null,'provider_error_class'=>null,
-                'provider_detail'=>'organizer account excluded from presence counting',
-                'payload_digest'=>hash('sha256',$digest),'created_at'=>$now,'created_by'=>0,
-            ));
-            $this->liaisonCache=array($digest);
-            $this->clearAlert($classroom,'attendance_liaison_unresolved');
         }catch(\Throwable){}
+        $this->liaisonCache=null;
+        if($this->liaisonDigests())$this->clearAlert($classroom,'attendance_liaison_unresolved');
     }
 
     /**

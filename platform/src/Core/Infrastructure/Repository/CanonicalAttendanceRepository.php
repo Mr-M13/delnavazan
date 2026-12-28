@@ -190,17 +190,23 @@ final class CanonicalAttendanceRepository {
         return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}canonical_attendance_participant_mappings WHERE provider_account_digest IN ({$in}) ORDER BY id{$suffix}",...$digests))?:array();
     }
     public function insertMapping(array $data):int{return $this->insert('canonical_attendance_participant_mappings',$data,'Canonical attendance participant mapping persistence failed');}
-    /** Verified organizer/liaison provider accounts, excluded from presence counting.
+    /** Verified independently provisioned organizer/liaison provider accounts, excluded from presence.
      *
-     * The Delnavazan organizer joins every recorded class as the liaison and is one provider account,
-     * not a canonical participant.
+     * Legacy timing-correlated liaison rows were inserted by the system with recorded_by=0 and are
+     * no longer trusted; only a mapping intentionally recorded by an authenticated authority
+     * (recorded_by>0) can exclude a provider account from presence counting.
      *
      * @return array<int,string>
      */
     public function liaisonDigests(string $providerCode='google_meet'):array{
         global $wpdb;
-        $digests=$wpdb->get_col($wpdb->prepare("SELECT provider_account_digest FROM {$this->p}canonical_attendance_participant_mappings WHERE provider_code=%s AND participant_role='liaison' AND state='verified' AND revoked_at IS NULL",$providerCode));
+        $digests=$wpdb->get_col($wpdb->prepare("SELECT provider_account_digest FROM {$this->p}canonical_attendance_participant_mappings WHERE provider_code=%s AND participant_role='liaison' AND state='verified' AND revoked_at IS NULL AND recorded_by>0",$providerCode));
         return is_array($digests)?array_values(array_unique(array_map('strval',$digests))):array();
+    }
+    /** @return array<int,object> legacy system-created liaison rows to retire (never independently verified ones). */
+    public function activeLiaisonMappings(string $providerCode='google_meet'):array{
+        global $wpdb;
+        return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}canonical_attendance_participant_mappings WHERE provider_code=%s AND participant_role='liaison' AND state='verified' AND revoked_at IS NULL AND recorded_by=0 ORDER BY id",$providerCode))?:array();
     }
 
     /**

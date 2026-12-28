@@ -106,6 +106,35 @@ final class CanonicalAttendanceIntakeService {
         try{
             [$case,$lesson,$version,$created]=$this->lockOccurrence($lessonId,$scheduleVersionId);
             $intent=$this->resolveIdentity($intent);
+            // Role enrichment is decided inside the locked occurrence transaction from the exact
+            // existing base evidence. Cross-occurrence, cross-schedule or changed-payload attempts
+            // must conflict exactly as the base event key would; frozen v1/v2 policies are never
+            // rewritten. Only a same-occurrence, role-neutral v3 observation may append enrichment.
+            $existingBase=$this->repository->evidenceByEventKey((string)$intent['provider_event_key_digest'],true);
+            if($existingBase!==null&&!$this->sameEvidenceContext($existingBase,$case,$intent)){
+                if($this->sameRoleNeutralEvidenceContext($existingBase,$case,$intent)){
+                    if(CanonicalAttendanceRule::isLegacy((string)($case->rule_version??''))){
+                        $this->repository->commit();
+                        return array(
+                            'case_id'=>(int)$case->id,'evidence_id'=>(int)$existingBase->id,
+                            'assessment'=>null,'settlement'=>null,'created'=>false,
+                            'settlement_pending'=>false,'legacy_identity_frozen'=>true,
+                            'state'=>(string)$case->state,
+                        );
+                    }
+                    $role=(string)($intent['participant_role']??'');
+                    $rawEventKey=(string)($input['provider_event_key']??'');
+                    if($rawEventKey===''||!in_array($role,array('teacher','student','attendee'),true)){
+                        throw new \InvalidArgumentException('Provider event key required');
+                    }
+                    $intent['provider_event_key_digest']=CanonicalAttendanceIdempotency::providerEventKey($rawEventKey.':role:'.$role);
+                    $digest=CanonicalAttendanceIdempotency::key($key.':role:'.$role);
+                }else{
+                    $this->recordConflict($case,$existingBase,$intent,$this->conflictKind($existingBase,$case));
+                    $this->repository->commit();
+                    throw new IdempotencyConflictException('Idempotency conflict');
+                }
+            }
             $payload=CanonicalAttendanceIdempotency::payload($this->evidenceFacts($case,$intent));
             $replay=$this->ingestReplay($digest,$payload,$case);
             if($replay!==null){
@@ -907,6 +936,30 @@ final class CanonicalAttendanceIntakeService {
         if((string)$existing->provider_code!==(string)$intent['provider_code'])return false;
         if((string)($existing->provider_account_digest??'')!==(string)($intent['provider_account_digest']??''))return false;
         if((string)($existing->participant_role??'')!==(string)($intent['participant_role']??''))return false;
+        if(!hash_equals((string)$existing->provider_payload_digest,(string)$intent['provider_payload_digest']))return false;
+        if((string)($existing->provenance_digest??'')!==(string)($intent['provenance_digest']??''))return false;
+        if((string)($existing->join_at_utc??'')!==(string)($intent['join_at_utc']??''))return false;
+        $existingLeave=$existing->leave_at_utc===null?null:(string)$existing->leave_at_utc;
+        $incomingLeave=$intent['leave_at_utc']===null?null:(string)$intent['leave_at_utc'];
+        if($existingLeave!==$incomingLeave)return false;
+        if((string)$existing->observed_at!==(string)$intent['observed_at'])return false;
+        return true;
+    }
+
+    /**
+     * Equality of the provider-event facts excluding the locally derived participant role/identity.
+     *
+     * Enrichment may only append to the exact same occurrence, Lesson, schedule version, provider
+     * account/session and interval. A base event presented against another occurrence or with any
+     * changed provider fact remains a conflict, never a suffix by-pass.
+     */
+    private function sameRoleNeutralEvidenceContext(object $existing,object $case,array $intent):bool{
+        if((int)$existing->case_id!==(int)$case->id)return false;
+        if((int)$existing->lesson_id!==(int)$case->lesson_id)return false;
+        if((int)$existing->schedule_version_id!==(int)$case->schedule_version_id)return false;
+        if((string)$existing->provider_code!==(string)$intent['provider_code'])return false;
+        if((string)($existing->provider_account_digest??'')!==(string)($intent['provider_account_digest']??''))return false;
+        if((string)($existing->provider_session_digest??'')!==(string)($intent['provider_session_digest']??''))return false;
         if(!hash_equals((string)$existing->provider_payload_digest,(string)$intent['provider_payload_digest']))return false;
         if((string)($existing->provenance_digest??'')!==(string)($intent['provenance_digest']??''))return false;
         if((string)($existing->join_at_utc??'')!==(string)($intent['join_at_utc']??''))return false;

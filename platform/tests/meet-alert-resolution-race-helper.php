@@ -26,9 +26,12 @@ if ($barrier !== '') {
     if (!is_file($barrier)) throw new RuntimeException('meet_alert_race_barrier_timeout');
 }
 try {
-    $service = new \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetAlertService();
-    $service->resolve((int) getenv('DZN_ALERT_RACE_CLASSROOM'), (string) getenv('DZN_ALERT_RACE_CODE'));
-    echo json_encode(array('ok' => true));
+    global $wpdb;
+    $connectionId = (int) $wpdb->get_var('SELECT CONNECTION_ID()');
+    $database = (string) $wpdb->get_var('SELECT DATABASE()');
+    $repository = new \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceRepository();
+    $ok = $repository->resolveAlert((int) getenv('DZN_ALERT_RACE_CLASSROOM'), (string) getenv('DZN_ALERT_RACE_CODE'), gmdate('Y-m-d H:i:s'));
+    echo json_encode(array('ok' => $ok === true, 'connection_id' => $connectionId, 'database' => $database));
 } catch (Throwable $error) {
     echo json_encode(array('ok' => false, 'error' => trim($error->getMessage())));
 }

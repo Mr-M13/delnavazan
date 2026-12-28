@@ -1339,6 +1339,949 @@ $rollbackCompatibility = array(
     'read_status' => $introObligationMappingReadOk ? 'ok' : 'read_failed',
 );
 
+$operationalSafeToken = static function ($value, int $max = 64): ?string {
+    if ($value === null) return null;
+    $text = trim((string) $value);
+    if ($text === '') return null;
+    return preg_match('/^[A-Za-z0-9_.:-]{1,' . $max . '}$/D', $text) === 1 ? $text : 'other';
+};
+$operationalSafeCode = static function ($value, int $max = 64) use ($operationalSafeToken): ?string {
+    $text = $operationalSafeToken($value, $max);
+    if ($text === null || $text === 'other') return $text;
+    return preg_match('/^[A-Za-z0-9_.-]+$/D', $text) === 1 ? $text : 'other';
+};
+$operationalSafeCodeOrNull = static function ($value, int $max = 64) use ($operationalSafeCode): ?string {
+    if ($value === null) return null;
+    $text = trim((string) $value);
+    return $text === '' ? null : $operationalSafeCode($text, $max);
+};
+$operationalSafeKey = static function ($value, int $max = 96): ?string {
+    if ($value === null) return null;
+    $text = trim((string) $value);
+    if ($text === '') return null;
+    return preg_match('/^[A-Za-z0-9_.:-]{1,' . $max . '}$/D', $text) === 1 ? $text : 'other';
+};
+$operationalSafeRef = static function ($value, int $max = 64): ?string {
+    if ($value === null) return null;
+    $text = trim((string) $value);
+    if ($text === '') return null;
+    return preg_match('/^[A-Za-z0-9_.-]{1,' . $max . '}$/D', $text) === 1 ? $text : 'other';
+};
+$operationalSafeTimezone = static function ($value): ?string {
+    if ($value === null) return null;
+    $text = trim((string) $value);
+    if ($text === '') return null;
+    return preg_match('/^[A-Za-z0-9_+\/-]{1,64}$/D', $text) === 1 ? $text : 'other';
+};
+$operationalSafeUtc = static function ($value): ?string {
+    $text = trim((string) ($value ?? ''));
+    return preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $text) === 1 ? $text : null;
+};
+$operationalSafeInt = static function ($value): ?int {
+    if ($value === null || $value === '') return null;
+    return is_numeric($value) ? (int) $value : null;
+};
+$operationalSafeCurrency = static function ($value): ?string {
+    $text = strtoupper(trim((string) ($value ?? '')));
+    return preg_match('/^[A-Z]{3}$/D', $text) === 1 ? $text : null;
+};
+$operationalSafeText = static function ($value, int $max = 190): ?string {
+    if ($value === null) return null;
+    $text = trim((string) $value);
+    if ($text === '') return null;
+    $text = preg_replace('/[^A-Za-z0-9 _.,:;=()\/+-]+/', ' ', $text) ?? '';
+    $text = trim(preg_replace('/\s+/', ' ', $text) ?? '');
+    return $text === '' ? null : substr($text, 0, $max);
+};
+$readOperationalRows = static function (string $sql, array $args = array()) use ($wpdb): array {
+    $wpdb->last_error = '';
+    $rows = $args === array()
+        ? $wpdb->get_results($sql, ARRAY_A)
+        : $wpdb->get_results($wpdb->prepare($sql, ...$args), ARRAY_A);
+    if ($wpdb->last_error !== '' || !is_array($rows)) return array(array(), false);
+    return array($rows, true);
+};
+$readOperationalRow = static function (string $sql, array $args = array()) use ($wpdb): array {
+    $wpdb->last_error = '';
+    $row = $args === array()
+        ? $wpdb->get_row($sql, ARRAY_A)
+        : $wpdb->get_row($wpdb->prepare($sql, ...$args), ARRAY_A);
+    if ($wpdb->last_error !== '' || ($row !== null && !is_array($row))) return array(null, false);
+    return array($row, true);
+};
+$readOperationalCount = static function (string $sql, array $args = array()) use ($wpdb): ?int {
+    $wpdb->last_error = '';
+    $value = $args === array()
+        ? $wpdb->get_var($sql)
+        : $wpdb->get_var($wpdb->prepare($sql, ...$args));
+    if ($wpdb->last_error !== '' || $value === null) return null;
+    return preg_match('/^[0-9]+$/D', (string) $value) === 1 ? (int) $value : null;
+};
+$mapFinanceException = static function (array $row) use ($operationalSafeRef, $operationalSafeCode, $operationalSafeInt, $operationalSafeUtc, $operationalSafeText): array {
+    return array(
+        'id' => (int) ($row['id'] ?? 0),
+        'reference_code' => $operationalSafeRef($row['reference_code'] ?? null),
+        'reason_code' => $operationalSafeCode($row['reason_code'] ?? null),
+        'severity' => $operationalSafeCode($row['severity'] ?? null),
+        'state' => $operationalSafeCode($row['state'] ?? null),
+        'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
+        'lesson_id' => $operationalSafeInt($row['lesson_id'] ?? null),
+        'statement_id' => $operationalSafeInt($row['statement_id'] ?? null),
+        'snapshot_id' => $operationalSafeInt($row['snapshot_id'] ?? null),
+        'summary' => $operationalSafeText($row['summary'] ?? null),
+        'safe_detail' => $operationalSafeText($row['safe_detail'] ?? null),
+        'detected_at' => $operationalSafeUtc($row['detected_at'] ?? null),
+        'last_seen_at' => $operationalSafeUtc($row['last_seen_at'] ?? null),
+        'occurrence_count' => (int) ($row['occurrence_count'] ?? 0),
+        'created_at' => $operationalSafeUtc($row['created_at'] ?? null),
+        'created_by' => $operationalSafeInt($row['created_by'] ?? null),
+    );
+};
+
+$financeOpenRowsRaw = array();
+$financeOpenRowsRead = false;
+list($financeOpenRowsRaw, $financeOpenRowsRead) = $readOperationalRows(
+    "SELECT id,reference_code,reason_code,severity,state,teacher_id,lesson_id,statement_id,snapshot_id,summary,safe_detail,detected_at,last_seen_at,occurrence_count,created_at,created_by
+     FROM {$p}finance_exceptions WHERE state='open' AND reason_code='snapshot_missing_for_lesson' ORDER BY id DESC LIMIT 50"
+);
+$financeOpenRows = array_map($mapFinanceException, $financeOpenRowsRaw);
+$financeResolvedRowsRaw = array();
+$financeResolvedRowsRead = false;
+list($financeResolvedRowsRaw, $financeResolvedRowsRead) = $readOperationalRows(
+    "SELECT e.id,e.reference_code,e.reason_code,e.severity,e.state,e.teacher_id,e.lesson_id,e.statement_id,e.snapshot_id,e.occurrence_count,e.detected_at,e.resolved_at,
+            CASE WHEN e.resolution_note IS NULL OR TRIM(e.resolution_note)='' THEN 0 ELSE 1 END resolution_note_present,
+            CASE WHEN e.lesson_id IS NULL THEN NULL WHEN EXISTS (SELECT 1 FROM {$p}finance_lesson_snapshots snapshot WHERE snapshot.lesson_id=e.lesson_id) THEN 1 ELSE 0 END lesson_snapshot_present,
+            CASE WHEN EXISTS (SELECT 1 FROM {$p}platform_audit_events audit WHERE audit.aggregate_type='finance_exceptions' AND audit.aggregate_id=e.id AND audit.event_type='capture_recovered') THEN 1 ELSE 0 END capture_recovered_audit
+     FROM {$p}finance_exceptions e
+     WHERE e.reason_code='snapshot_missing_for_lesson' AND e.state='resolved'
+     ORDER BY e.id DESC LIMIT 25"
+);
+$financeResolvedRows = array_map(static function (array $row) use ($mapFinanceException, $operationalSafeUtc): array {
+    $mapped = $mapFinanceException($row);
+    $mapped['resolved_at'] = $operationalSafeUtc($row['resolved_at'] ?? null);
+    $mapped['resolution_note_present'] = (int) ($row['resolution_note_present'] ?? 0) === 1;
+    $mapped['lesson_snapshot_present'] = ($row['lesson_snapshot_present'] ?? null) === null ? null : ((int) $row['lesson_snapshot_present'] === 1);
+    $mapped['capture_recovered_audit'] = (int) ($row['capture_recovered_audit'] ?? 0) === 1;
+    return $mapped;
+}, $financeResolvedRowsRaw);
+
+$financeBatchRowsRaw = array();
+$financeBatchRowsRead = false;
+list($financeBatchRowsRaw, $financeBatchRowsRead) = $readOperationalRows(
+    "SELECT id,run_key,period_month,mode,state,attempt_count,last_error_code,result_json,started_at,completed_at
+     FROM {$p}finance_statement_batch_runs ORDER BY id DESC LIMIT 12"
+);
+$financeBatchRuns = array();
+$financeBatchPeriods = array();
+foreach ($financeBatchRowsRaw as $row) {
+    $decoded = json_decode((string) ($row['result_json'] ?? ''), true);
+    $decoded = is_array($decoded) ? $decoded : array();
+    $periodStart = $operationalSafeUtc($decoded['period_start'] ?? null);
+    $periodEnd = $operationalSafeUtc($decoded['period_end'] ?? null);
+    $summary = array();
+    foreach (array('teachers', 'drafted', 'issued', 'skipped', 'failed') as $summaryKey) {
+        if (isset($decoded['summary'][$summaryKey]) && is_numeric($decoded['summary'][$summaryKey])) $summary[$summaryKey] = (int) $decoded['summary'][$summaryKey];
+    }
+    $teacherRows = array();
+    foreach ((array) ($decoded['teachers'] ?? array()) as $teacherRow) {
+        if (!is_array($teacherRow)) continue;
+        $teacherId = (int) ($teacherRow['teacher_id'] ?? 0);
+        if ($teacherId < 1) continue;
+        $teacherState = $operationalSafeCode($teacherRow['state'] ?? null) ?? 'other';
+        $missingCount = isset($teacherRow['missing_count']) && is_numeric($teacherRow['missing_count']) ? (int) $teacherRow['missing_count'] : 0;
+        if ($teacherState !== 'failed' && $missingCount < 1) continue;
+        $teacherRows[] = array(
+            'teacher_id' => $teacherId,
+            'state' => $teacherState,
+            'reason' => $operationalSafeCodeOrNull($teacherRow['reason'] ?? null),
+            'missing_count' => $missingCount,
+            'statement_id' => $operationalSafeInt($teacherRow['statement_id'] ?? null),
+            'payable_lessons' => isset($teacherRow['payable_lessons']) && is_numeric($teacherRow['payable_lessons']) ? (int) $teacherRow['payable_lessons'] : null,
+            'currency' => $operationalSafeCurrency($teacherRow['currency'] ?? null),
+            'payable_amount_minor' => $operationalSafeInt($teacherRow['payable_amount_minor'] ?? null),
+        );
+    }
+    $batchRunId = (int) ($row['id'] ?? 0);
+    $run = array(
+        'id' => $batchRunId,
+        'run_key' => $operationalSafeKey($row['run_key'] ?? null),
+        'period_month' => $operationalSafeRef($row['period_month'] ?? null, 16),
+        'mode' => $operationalSafeCode($row['mode'] ?? null),
+        'state' => $operationalSafeCode($row['state'] ?? null),
+        'attempt_count' => (int) ($row['attempt_count'] ?? 0),
+        'last_error_code' => $operationalSafeCodeOrNull($row['last_error_code'] ?? null),
+        'period_start' => $periodStart,
+        'period_end' => $periodEnd,
+        'calendar' => $operationalSafeCode($decoded['calendar'] ?? null),
+        'timezone' => $operationalSafeTimezone($decoded['timezone'] ?? null),
+        'summary' => $summary,
+        'failed_or_missing_teachers' => array_slice($teacherRows, 0, 50),
+        'started_at' => $operationalSafeUtc($row['started_at'] ?? null),
+        'completed_at' => $operationalSafeUtc($row['completed_at'] ?? null),
+    );
+    $financeBatchRuns[] = $run;
+    $financeBatchPeriods[$batchRunId] = array('period_start' => $periodStart, 'period_end' => $periodEnd, 'started_at' => $run['started_at'], 'completed_at' => $run['completed_at']);
+}
+
+$financeTeacherCandidatePeriods = array();
+$financeTeacherIdsWithoutLesson = array();
+foreach ($financeOpenRows as $row) {
+    if ($row['lesson_id'] !== null || $row['teacher_id'] === null || $row['teacher_id'] < 1) continue;
+    $teacherId = (int) $row['teacher_id'];
+    $financeTeacherIdsWithoutLesson[$teacherId] = true;
+    $detectedAt = $row['detected_at'];
+    if ($detectedAt !== null) {
+        foreach ($financeBatchRuns as $run) {
+            if ($run['period_start'] === null || $run['period_end'] === null || $run['started_at'] === null) continue;
+            $lower = gmdate('Y-m-d H:i:s', (int) strtotime($run['started_at'] . ' UTC') - 300);
+            $upperSource = $run['completed_at'] !== null ? $run['completed_at'] : $run['started_at'];
+            $upper = gmdate('Y-m-d H:i:s', (int) strtotime($upperSource . ' UTC') + 3600);
+            if ($detectedAt >= $lower && $detectedAt <= $upper) {
+                $financeTeacherCandidatePeriods[$teacherId] = array('batch_run_id' => $run['id'], 'period_start' => $run['period_start'], 'period_end' => $run['period_end']);
+                break;
+            }
+        }
+    }
+}
+$financeCandidateMissingLessons = array();
+foreach (array_keys($financeTeacherIdsWithoutLesson) as $teacherId) {
+    $period = $financeTeacherCandidatePeriods[$teacherId] ?? null;
+    $whereSql = "l.teacher_id=%d AND l.record_model='canonical_term_lesson_v1' AND l.archived_at IS NULL AND l.activity_type<>'test' AND l.lifecycle_state IN ('completed','cancelled') AND snapshot.id IS NULL";
+    $args = array((int) $teacherId);
+    if ($period !== null) {
+        $whereSql .= " AND COALESCE(outcome.occurrence_starts_at_utc,schedule.starts_at_utc)>=%s AND COALESCE(outcome.occurrence_starts_at_utc,schedule.starts_at_utc)<%s";
+        $args[] = $period['period_start'];
+        $args[] = $period['period_end'];
+    }
+    list($candidateRows, $candidateRead) = $readOperationalRows(
+        "SELECT l.id lesson_id,l.teacher_id,l.term_id,l.lifecycle_state,l.lesson_type,l.completed_at,l.cancelled_at,
+                schedule.id schedule_version_id,schedule.starts_at_utc,schedule.ends_at_utc,
+                CASE WHEN pay.id IS NULL THEN 0 ELSE 1 END payability_present,pay.disposition payability_disposition
+         FROM {$p}lessons l
+         LEFT JOIN {$p}canonical_lesson_schedule_versions schedule ON schedule.lesson_id=l.id AND schedule.applicable_slot=1
+         LEFT JOIN {$p}canonical_lesson_delivery_outcomes outcome ON outcome.lesson_id=l.id AND outcome.applicable_slot=1
+         LEFT JOIN {$p}finance_lesson_snapshots snapshot ON snapshot.lesson_id=l.id
+         LEFT JOIN {$p}finance_payability_evaluations pay ON pay.lesson_id=l.id AND pay.applicable_slot=1
+         WHERE {$whereSql}
+         ORDER BY COALESCE(outcome.occurrence_starts_at_utc,schedule.starts_at_utc),l.id LIMIT 50",
+        $args
+    );
+    $lessons = array();
+    foreach ($candidateRows as $candidate) {
+        $lessons[] = array(
+            'lesson_id' => (int) ($candidate['lesson_id'] ?? 0),
+            'teacher_id' => (int) ($candidate['teacher_id'] ?? 0),
+            'term_id' => $operationalSafeInt($candidate['term_id'] ?? null),
+            'lifecycle_state' => $operationalSafeCode($candidate['lifecycle_state'] ?? null),
+            'lesson_type' => $operationalSafeCode($candidate['lesson_type'] ?? null),
+            'schedule_version_id' => $operationalSafeInt($candidate['schedule_version_id'] ?? null),
+            'starts_at_utc' => $operationalSafeUtc($candidate['starts_at_utc'] ?? null),
+            'ends_at_utc' => $operationalSafeUtc($candidate['ends_at_utc'] ?? null),
+            'completed_at' => $operationalSafeUtc($candidate['completed_at'] ?? null),
+            'cancelled_at' => $operationalSafeUtc($candidate['cancelled_at'] ?? null),
+            'payability_present' => (int) ($candidate['payability_present'] ?? 0) === 1,
+            'payability_disposition' => $operationalSafeCode($candidate['payability_disposition'] ?? null),
+        );
+    }
+    $financeCandidateMissingLessons[] = array(
+        'teacher_id' => (int) $teacherId,
+        'scope' => $period === null ? 'all_finalised_lessons' : 'matched_batch_period',
+        'batch_run_id' => $period['batch_run_id'] ?? null,
+        'period_start' => $period['period_start'] ?? null,
+        'period_end' => $period['period_end'] ?? null,
+        'read_status' => $candidateRead ? 'ok' : 'read_failed',
+        'lessons' => $lessons,
+    );
+}
+
+$financeDraftRefusalRowsRaw = array();
+$financeDraftRefusalRowsRead = false;
+list($financeDraftRefusalRowsRaw, $financeDraftRefusalRowsRead) = $readOperationalRows(
+    "SELECT id,operation,teacher_id,statement_id,result_state,reason_code,created_at
+     FROM {$p}finance_statement_commands
+     WHERE result_state='refused' AND reason_code='snapshot_missing_for_lesson' AND operation='draft'
+     ORDER BY id DESC LIMIT 30"
+);
+$financeDraftRefusals = array();
+foreach ($financeDraftRefusalRowsRaw as $row) {
+    $financeDraftRefusals[] = array(
+        'id' => (int) ($row['id'] ?? 0),
+        'operation' => $operationalSafeCode($row['operation'] ?? null),
+        'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
+        'statement_id' => $operationalSafeInt($row['statement_id'] ?? null),
+        'result_state' => $operationalSafeCode($row['result_state'] ?? null),
+        'reason_code' => $operationalSafeCode($row['reason_code'] ?? null),
+        'created_at' => $operationalSafeUtc($row['created_at'] ?? null),
+    );
+}
+
+$financeExceptionVerification = array(
+    'read_only' => true,
+    'open_exception_rows' => $financeOpenRows,
+    'open_counts' => array(
+        'total' => $readOperationalCount("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE state='open' AND reason_code='snapshot_missing_for_lesson'"),
+        'without_lesson' => $readOperationalCount("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE state='open' AND reason_code='snapshot_missing_for_lesson' AND lesson_id IS NULL"),
+        'without_statement' => $readOperationalCount("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE state='open' AND reason_code='snapshot_missing_for_lesson' AND statement_id IS NULL"),
+        'with_lesson' => $readOperationalCount("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE state='open' AND reason_code='snapshot_missing_for_lesson' AND lesson_id IS NOT NULL"),
+        'with_statement' => $readOperationalCount("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE state='open' AND reason_code='snapshot_missing_for_lesson' AND statement_id IS NOT NULL"),
+    ),
+    'resolved_snapshot_exceptions' => array(
+        'total' => $readOperationalCount("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE state='resolved' AND reason_code='snapshot_missing_for_lesson'"),
+        'capture_recovered_audit_total' => $readOperationalCount("SELECT COUNT(*) FROM {$p}finance_exceptions e WHERE e.state='resolved' AND e.reason_code='snapshot_missing_for_lesson' AND EXISTS (SELECT 1 FROM {$p}platform_audit_events audit WHERE audit.aggregate_type='finance_exceptions' AND audit.aggregate_id=e.id AND audit.event_type='capture_recovered')"),
+        'recent' => $financeResolvedRows,
+    ),
+    'batch_runs' => $financeBatchRuns,
+    'candidate_missing_snapshot_lessons' => $financeCandidateMissingLessons,
+    'recent_draft_refusals' => $financeDraftRefusals,
+    'read_status' => array(
+        'open_exceptions' => $financeOpenRowsRead ? 'ok' : 'read_failed',
+        'resolved_exceptions' => $financeResolvedRowsRead ? 'ok' : 'read_failed',
+        'batch_runs' => $financeBatchRowsRead ? 'ok' : 'read_failed',
+        'draft_refusals' => $financeDraftRefusalRowsRead ? 'ok' : 'read_failed',
+    ),
+);
+
+$attendanceCaseRowsRaw = array();
+$attendanceCaseRowsRead = false;
+list($attendanceCaseRowsRaw, $attendanceCaseRowsRead) = $readOperationalRows(
+    "SELECT c.id case_id,c.lesson_id,c.teacher_id,c.state,c.rule_version,c.occurrence_start_utc,c.occurrence_end_utc,c.created_at,c.updated_at,
+            l.lifecycle_state lesson_lifecycle_state,l.completed_at,l.archived_at lesson_archived_at,
+            outcome.outcome_code,outcome.delivery_state,outcome.attendance_state,
+            CASE WHEN snapshot.id IS NULL THEN 0 ELSE 1 END snapshot_present,
+            pay.disposition payability_disposition,pay.basis_code payability_basis,
+            CASE WHEN line.lesson_id IS NULL THEN 0 ELSE 1 END statement_line_present
+     FROM {$p}canonical_attendance_cases c
+     LEFT JOIN {$p}lessons l ON l.id=c.lesson_id
+     LEFT JOIN {$p}canonical_lesson_delivery_outcomes outcome ON outcome.lesson_id=c.lesson_id AND outcome.applicable_slot=1
+     LEFT JOIN {$p}finance_lesson_snapshots snapshot ON snapshot.lesson_id=c.lesson_id
+     LEFT JOIN {$p}finance_payability_evaluations pay ON pay.lesson_id=c.lesson_id AND pay.applicable_slot=1
+     LEFT JOIN (SELECT DISTINCT lesson_id FROM {$p}finance_statement_lines) line ON line.lesson_id=c.lesson_id
+     ORDER BY c.id DESC LIMIT 100"
+);
+$attendanceCases = array();
+foreach ($attendanceCaseRowsRaw as $row) {
+    $attendanceCases[] = array(
+        'case_id' => (int) ($row['case_id'] ?? 0),
+        'lesson_id' => (int) ($row['lesson_id'] ?? 0),
+        'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
+        'state' => $operationalSafeCode($row['state'] ?? null),
+        'rule_version' => $operationalSafeCode($row['rule_version'] ?? null),
+        'occurrence_start_utc' => $operationalSafeUtc($row['occurrence_start_utc'] ?? null),
+        'occurrence_end_utc' => $operationalSafeUtc($row['occurrence_end_utc'] ?? null),
+        'lesson_lifecycle_state' => $operationalSafeCode($row['lesson_lifecycle_state'] ?? null),
+        'lesson_completed_at' => $operationalSafeUtc($row['completed_at'] ?? null),
+        'lesson_archived_at' => $operationalSafeUtc($row['lesson_archived_at'] ?? null),
+        'delivery_outcome_code' => $operationalSafeCode($row['outcome_code'] ?? null),
+        'delivery_state' => $operationalSafeCode($row['delivery_state'] ?? null),
+        'attendance_state' => $operationalSafeCode($row['attendance_state'] ?? null),
+        'snapshot_present' => (int) ($row['snapshot_present'] ?? 0) === 1,
+        'payability_present' => $operationalSafeCode($row['payability_disposition'] ?? null) !== null,
+        'payability_disposition' => $operationalSafeCode($row['payability_disposition'] ?? null),
+        'payability_basis' => $operationalSafeCode($row['payability_basis'] ?? null),
+        'statement_line_present' => (int) ($row['statement_line_present'] ?? 0) === 1,
+        'updated_at' => $operationalSafeUtc($row['updated_at'] ?? null),
+    );
+}
+
+$attendanceCompletedMissingSnapshotRowsRaw = array();
+$attendanceCompletedMissingSnapshotRead = false;
+list($attendanceCompletedMissingSnapshotRowsRaw, $attendanceCompletedMissingSnapshotRead) = $readOperationalRows(
+    "SELECT l.id lesson_id,l.teacher_id,l.term_id,l.lesson_type,l.completed_at
+     FROM {$p}lessons l
+     LEFT JOIN {$p}finance_lesson_snapshots snapshot ON snapshot.lesson_id=l.id
+     WHERE l.record_model='canonical_term_lesson_v1' AND l.lifecycle_state='completed' AND l.archived_at IS NULL AND l.activity_type<>'test' AND snapshot.id IS NULL
+     ORDER BY l.completed_at DESC,l.id DESC LIMIT 50"
+);
+$attendanceCompletedMissingSnapshot = array();
+foreach ($attendanceCompletedMissingSnapshotRowsRaw as $row) {
+    $attendanceCompletedMissingSnapshot[] = array(
+        'lesson_id' => (int) ($row['lesson_id'] ?? 0),
+        'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
+        'term_id' => $operationalSafeInt($row['term_id'] ?? null),
+        'lesson_type' => $operationalSafeCode($row['lesson_type'] ?? null),
+        'completed_at' => $operationalSafeUtc($row['completed_at'] ?? null),
+    );
+}
+
+$attendancePastAuthorisedRowsRaw = array();
+$attendancePastAuthorisedRead = false;
+list($attendancePastAuthorisedRowsRaw, $attendancePastAuthorisedRead) = $readOperationalRows(
+    "SELECT l.id lesson_id,l.teacher_id,l.term_id,schedule.id schedule_version_id,schedule.starts_at_utc,schedule.ends_at_utc,
+            mc.id classroom_id,mc.classroom_state,mc.cohost_state,mc.recording_state,
+            CASE WHEN outcome.id IS NULL THEN 0 ELSE 1 END delivery_outcome_present
+     FROM {$p}lessons l
+     INNER JOIN {$p}canonical_lesson_schedule_versions schedule ON schedule.lesson_id=l.id AND schedule.applicable_slot=1
+     LEFT JOIN {$p}canonical_lesson_delivery_outcomes outcome ON outcome.lesson_id=l.id AND outcome.applicable_slot=1
+     LEFT JOIN {$p}meet_classrooms mc ON mc.id=(SELECT mc2.id FROM {$p}meet_classrooms mc2 WHERE mc2.lesson_id=l.id AND mc2.active_slot=1 ORDER BY mc2.id DESC LIMIT 1)
+     WHERE l.record_model='canonical_term_lesson_v1' AND l.lifecycle_state='authorised' AND l.archived_at IS NULL AND l.activity_type<>'test'
+       AND schedule.ends_at_utc<UTC_TIMESTAMP()
+       AND NOT EXISTS (SELECT 1 FROM {$p}canonical_attendance_cases c WHERE c.lesson_id=l.id AND c.schedule_version_id=schedule.id)
+     ORDER BY schedule.ends_at_utc DESC,l.id LIMIT 50"
+);
+$attendancePastAuthorised = array();
+foreach ($attendancePastAuthorisedRowsRaw as $row) {
+    $attendancePastAuthorised[] = array(
+        'lesson_id' => (int) ($row['lesson_id'] ?? 0),
+        'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
+        'term_id' => $operationalSafeInt($row['term_id'] ?? null),
+        'schedule_version_id' => $operationalSafeInt($row['schedule_version_id'] ?? null),
+        'starts_at_utc' => $operationalSafeUtc($row['starts_at_utc'] ?? null),
+        'ends_at_utc' => $operationalSafeUtc($row['ends_at_utc'] ?? null),
+        'classroom_id' => $operationalSafeInt($row['classroom_id'] ?? null),
+        'classroom_state' => $operationalSafeCode($row['classroom_state'] ?? null),
+        'cohost_state' => $operationalSafeCode($row['cohost_state'] ?? null),
+        'recording_state' => $operationalSafeCode($row['recording_state'] ?? null),
+        'delivery_outcome_present' => (int) ($row['delivery_outcome_present'] ?? 0) === 1,
+    );
+}
+
+$attendanceDeliveryVerification = array(
+    'read_only' => true,
+    'cases' => $attendanceCases,
+    'counts' => array(
+        'canonical_lessons_completed' => $readOperationalCount("SELECT COUNT(*) FROM {$p}lessons WHERE record_model='canonical_term_lesson_v1' AND lifecycle_state='completed' AND archived_at IS NULL AND activity_type<>'test'"),
+        'canonical_lessons_completed_with_snapshot' => $readOperationalCount("SELECT COUNT(*) FROM {$p}lessons l INNER JOIN {$p}finance_lesson_snapshots snapshot ON snapshot.lesson_id=l.id WHERE l.record_model='canonical_term_lesson_v1' AND l.lifecycle_state='completed' AND l.archived_at IS NULL AND l.activity_type<>'test'"),
+        'canonical_lessons_completed_without_snapshot' => $readOperationalCount("SELECT COUNT(*) FROM {$p}lessons l LEFT JOIN {$p}finance_lesson_snapshots snapshot ON snapshot.lesson_id=l.id WHERE l.record_model='canonical_term_lesson_v1' AND l.lifecycle_state='completed' AND l.archived_at IS NULL AND l.activity_type<>'test' AND snapshot.id IS NULL"),
+        'attendance_cases_total' => $readOperationalCount("SELECT COUNT(*) FROM {$p}canonical_attendance_cases"),
+        'attendance_cases_completed_lesson' => $readOperationalCount("SELECT COUNT(*) FROM {$p}canonical_attendance_cases c INNER JOIN {$p}lessons l ON l.id=c.lesson_id WHERE l.lifecycle_state='completed'"),
+        'attendance_cases_with_snapshot' => $readOperationalCount("SELECT COUNT(*) FROM {$p}canonical_attendance_cases c INNER JOIN {$p}finance_lesson_snapshots snapshot ON snapshot.lesson_id=c.lesson_id"),
+        'attendance_cases_with_payability' => $readOperationalCount("SELECT COUNT(*) FROM {$p}canonical_attendance_cases c INNER JOIN {$p}finance_payability_evaluations pay ON pay.lesson_id=c.lesson_id AND pay.applicable_slot=1"),
+        'settled_cases_with_completion_snapshot_payability' => $readOperationalCount("SELECT COUNT(*) FROM {$p}canonical_attendance_cases c INNER JOIN {$p}lessons l ON l.id=c.lesson_id INNER JOIN {$p}finance_lesson_snapshots snapshot ON snapshot.lesson_id=c.lesson_id INNER JOIN {$p}finance_payability_evaluations pay ON pay.lesson_id=c.lesson_id AND pay.applicable_slot=1 WHERE c.state='settled' AND l.lifecycle_state='completed'"),
+        'past_ended_authorised_without_attendance_case' => $readOperationalCount("SELECT COUNT(*) FROM {$p}lessons l INNER JOIN {$p}canonical_lesson_schedule_versions schedule ON schedule.lesson_id=l.id AND schedule.applicable_slot=1 WHERE l.record_model='canonical_term_lesson_v1' AND l.lifecycle_state='authorised' AND l.archived_at IS NULL AND l.activity_type<>'test' AND schedule.ends_at_utc<UTC_TIMESTAMP() AND NOT EXISTS (SELECT 1 FROM {$p}canonical_attendance_cases c WHERE c.lesson_id=l.id AND c.schedule_version_id=schedule.id)"),
+    ),
+    'completed_lessons_missing_snapshot' => $attendanceCompletedMissingSnapshot,
+    'past_ended_authorised_without_case' => $attendancePastAuthorised,
+    'read_status' => array(
+        'cases' => $attendanceCaseRowsRead ? 'ok' : 'read_failed',
+        'completed_missing_snapshot' => $attendanceCompletedMissingSnapshotRead ? 'ok' : 'read_failed',
+        'past_ended_authorised_without_case' => $attendancePastAuthorisedRead ? 'ok' : 'read_failed',
+    ),
+);
+
+$studentReference = trim((string) (getenv('DZN_DIAGNOSTIC_STUDENT_REFERENCE') ?: ''));
+$studentPaymentVerification = array(
+    'read_only' => true,
+    'requested' => $studentReference !== '',
+    'reference' => $studentReference !== '' ? $studentReference : null,
+    'found' => false,
+);
+if ($studentReference !== '' && preg_match('/^DZN-STU-[0-9]{6}$/D', $studentReference) === 1) {
+    $readStatus = array();
+    list($studentRow, $studentRead) = $readOperationalRow(
+        "SELECT id,reference_code,status,archived_at,created_at FROM {$p}students WHERE reference_code=%s LIMIT 1",
+        array($studentReference)
+    );
+    $readStatus['student'] = $studentRead ? 'ok' : 'read_failed';
+    if ($studentRead && is_array($studentRow)) {
+        $studentId = (int) ($studentRow['id'] ?? 0);
+        $studentPaymentVerification['student'] = array(
+            'student_id' => $studentId,
+            'reference_code' => $operationalSafeRef($studentRow['reference_code'] ?? null),
+            'status' => $operationalSafeCode($studentRow['status'] ?? null),
+            'archived_at' => $operationalSafeUtc($studentRow['archived_at'] ?? null),
+            'created_at' => $operationalSafeUtc($studentRow['created_at'] ?? null),
+        );
+        $studentPaymentVerification['found'] = $studentId > 0;
+
+        $mapRows = static function (array $rows, callable $mapper): array {
+            $out = array();
+            foreach ($rows as $row) $out[] = $mapper($row);
+            return $out;
+        };
+        list($arrangementRowsRaw, $arrangementRead) = $readOperationalRows(
+            "SELECT id,reference_code,booking_request_id,course_id,teacher_id,delivery_mode,frequency_per_week,expected_duration_minutes,confirmed_at,accepted_at
+             FROM {$p}accepted_service_arrangements WHERE student_id=%d ORDER BY id DESC LIMIT 20",
+            array($studentId)
+        );
+        $readStatus['accepted_arrangements'] = $arrangementRead ? 'ok' : 'read_failed';
+        $arrangements = $mapRows($arrangementRowsRaw, static function (array $row) use ($operationalSafeRef, $operationalSafeCode, $operationalSafeInt, $operationalSafeUtc): array {
+            return array(
+                'id' => (int) ($row['id'] ?? 0),
+                'reference_code' => $operationalSafeRef($row['reference_code'] ?? null),
+                'booking_request_id' => $operationalSafeInt($row['booking_request_id'] ?? null),
+                'course_id' => $operationalSafeInt($row['course_id'] ?? null),
+                'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
+                'delivery_mode' => $operationalSafeCode($row['delivery_mode'] ?? null),
+                'frequency_per_week' => $operationalSafeInt($row['frequency_per_week'] ?? null),
+                'expected_duration_minutes' => $operationalSafeInt($row['expected_duration_minutes'] ?? null),
+                'confirmed_at' => $operationalSafeUtc($row['confirmed_at'] ?? null),
+                'accepted_at' => $operationalSafeUtc($row['accepted_at'] ?? null),
+            );
+        });
+
+        list($enrolmentRowsRaw, $enrolmentRead) = $readOperationalRows(
+            "SELECT id,reference_code,record_model,course_id,teacher_id,lifecycle_state,status,accepted_service_arrangement_id,started_at,ended_at,archived_at
+             FROM {$p}enrolments WHERE student_id=%d ORDER BY id DESC LIMIT 20",
+            array($studentId)
+        );
+        $readStatus['enrolments'] = $enrolmentRead ? 'ok' : 'read_failed';
+        $enrolmentIds = array();
+        $enrolments = $mapRows($enrolmentRowsRaw, static function (array $row) use (&$enrolmentIds, $operationalSafeRef, $operationalSafeCode, $operationalSafeInt, $operationalSafeUtc): array {
+            $id = (int) ($row['id'] ?? 0);
+            if ($id > 0) $enrolmentIds[] = $id;
+            return array(
+                'id' => $id,
+                'reference_code' => $operationalSafeRef($row['reference_code'] ?? null),
+                'record_model' => $operationalSafeCode($row['record_model'] ?? null),
+                'course_id' => $operationalSafeInt($row['course_id'] ?? null),
+                'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
+                'lifecycle_state' => $operationalSafeCode($row['lifecycle_state'] ?? null),
+                'status' => $operationalSafeCode($row['status'] ?? null),
+                'accepted_service_arrangement_id' => $operationalSafeInt($row['accepted_service_arrangement_id'] ?? null),
+                'started_at' => $operationalSafeUtc($row['started_at'] ?? null),
+                'ended_at' => $operationalSafeUtc($row['ended_at'] ?? null),
+                'archived_at' => $operationalSafeUtc($row['archived_at'] ?? null),
+            );
+        });
+        $enrolmentIds = array_values(array_unique($enrolmentIds));
+
+        $terms = array();
+        $termIds = array();
+        $assignmentRows = array();
+        if ($enrolmentIds === array()) {
+            $readStatus['terms'] = 'ok';
+            $readStatus['teacher_assignments'] = 'ok';
+        } else {
+            $enrolmentIn = implode(',', array_map('intval', $enrolmentIds));
+            list($termRowsRaw, $termRead) = $readOperationalRows(
+                "SELECT id,reference_code,enrolment_id,sequence_number,record_model,lifecycle_state,status,payment_state,lesson_allocation,replacement_allowance,starts_at,ends_at,activated_at,completed_at,archived_at
+                 FROM {$p}terms WHERE enrolment_id IN ({$enrolmentIn}) ORDER BY enrolment_id,sequence_number,id"
+            );
+            $readStatus['terms'] = $termRead ? 'ok' : 'read_failed';
+            $terms = $mapRows($termRowsRaw, static function (array $row) use (&$termIds, $operationalSafeRef, $operationalSafeCode, $operationalSafeInt, $operationalSafeUtc): array {
+                $id = (int) ($row['id'] ?? 0);
+                if ($id > 0) $termIds[] = $id;
+                return array(
+                    'id' => $id,
+                    'reference_code' => $operationalSafeRef($row['reference_code'] ?? null),
+                    'enrolment_id' => $operationalSafeInt($row['enrolment_id'] ?? null),
+                    'sequence_number' => $operationalSafeInt($row['sequence_number'] ?? null),
+                    'record_model' => $operationalSafeCode($row['record_model'] ?? null),
+                    'lifecycle_state' => $operationalSafeCode($row['lifecycle_state'] ?? null),
+                    'status' => $operationalSafeCode($row['status'] ?? null),
+                    'payment_state' => $operationalSafeCode($row['payment_state'] ?? null),
+                    'lesson_allocation' => $operationalSafeInt($row['lesson_allocation'] ?? null),
+                    'replacement_allowance' => $operationalSafeInt($row['replacement_allowance'] ?? null),
+                    'starts_at' => $operationalSafeUtc($row['starts_at'] ?? null),
+                    'ends_at' => $operationalSafeUtc($row['ends_at'] ?? null),
+                    'activated_at' => $operationalSafeUtc($row['activated_at'] ?? null),
+                    'completed_at' => $operationalSafeUtc($row['completed_at'] ?? null),
+                    'archived_at' => $operationalSafeUtc($row['archived_at'] ?? null),
+                );
+            });
+            list($assignmentRowsRaw, $assignmentRead) = $readOperationalRows(
+                "SELECT id,enrolment_id,teacher_id,state,applicable_slot,assigned_at,terminated_at
+                 FROM {$p}teacher_assignments WHERE enrolment_id IN ({$enrolmentIn}) ORDER BY enrolment_id,assignment_sequence,id"
+            );
+            $readStatus['teacher_assignments'] = $assignmentRead ? 'ok' : 'read_failed';
+            $assignmentRows = $mapRows($assignmentRowsRaw, static function (array $row) use ($operationalSafeCode, $operationalSafeInt, $operationalSafeUtc): array {
+                return array(
+                    'id' => (int) ($row['id'] ?? 0),
+                    'enrolment_id' => $operationalSafeInt($row['enrolment_id'] ?? null),
+                    'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
+                    'state' => $operationalSafeCode($row['state'] ?? null),
+                    'applicable_slot' => $operationalSafeInt($row['applicable_slot'] ?? null),
+                    'assigned_at' => $operationalSafeUtc($row['assigned_at'] ?? null),
+                    'terminated_at' => $operationalSafeUtc($row['terminated_at'] ?? null),
+                );
+            });
+        }
+        $termIds = array_values(array_unique($termIds));
+
+        list($offerRowsRaw, $offerRead) = $readOperationalRows(
+            "SELECT id,reference_code,state,plan_kind,currency,base_amount_minor,discount_total_minor,amount_due_minor,promotion_id,promotion_amount_minor,account_adjustment_id,account_adjustment_amount_minor,committed_sessions,source_kind,authority_basis,course_id,teacher_id,issued_at,expires_at
+             FROM {$p}commercial_offers WHERE beneficiary_student_id=%d ORDER BY id DESC LIMIT 20",
+            array($studentId)
+        );
+        $readStatus['commercial_offers'] = $offerRead ? 'ok' : 'read_failed';
+        $offerIds = array();
+        $offers = $mapRows($offerRowsRaw, static function (array $row) use (&$offerIds, $operationalSafeRef, $operationalSafeCode, $operationalSafeInt, $operationalSafeCurrency, $operationalSafeUtc): array {
+            $id = (int) ($row['id'] ?? 0);
+            if ($id > 0) $offerIds[] = $id;
+            return array(
+                'id' => $id,
+                'reference_code' => $operationalSafeRef($row['reference_code'] ?? null),
+                'state' => $operationalSafeCode($row['state'] ?? null),
+                'plan_kind' => $operationalSafeCode($row['plan_kind'] ?? null),
+                'currency' => $operationalSafeCurrency($row['currency'] ?? null),
+                'base_amount_minor' => $operationalSafeInt($row['base_amount_minor'] ?? null),
+                'discount_total_minor' => $operationalSafeInt($row['discount_total_minor'] ?? null),
+                'amount_due_minor' => $operationalSafeInt($row['amount_due_minor'] ?? null),
+                'promotion_id' => $operationalSafeInt($row['promotion_id'] ?? null),
+                'promotion_amount_minor' => $operationalSafeInt($row['promotion_amount_minor'] ?? null),
+                'account_adjustment_id' => $operationalSafeInt($row['account_adjustment_id'] ?? null),
+                'account_adjustment_amount_minor' => $operationalSafeInt($row['account_adjustment_amount_minor'] ?? null),
+                'committed_sessions' => $operationalSafeInt($row['committed_sessions'] ?? null),
+                'source_kind' => $operationalSafeCode($row['source_kind'] ?? null),
+                'authority_basis' => $operationalSafeCode($row['authority_basis'] ?? null),
+                'course_id' => $operationalSafeInt($row['course_id'] ?? null),
+                'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
+                'issued_at' => $operationalSafeUtc($row['issued_at'] ?? null),
+                'expires_at' => $operationalSafeUtc($row['expires_at'] ?? null),
+            );
+        });
+        $offerIds = array_values(array_unique($offerIds));
+
+        $obligations = array();
+        $obligationIds = array();
+        if ($offerIds === array()) {
+            $readStatus['commercial_obligations'] = 'ok';
+        } else {
+            $offerIn = implode(',', array_map('intval', $offerIds));
+            list($obligationRowsRaw, $obligationRead) = $readOperationalRows(
+                "SELECT o.offer_id,o.id obligation_id,o.obligation_sequence,o.sessions_from,o.sessions_to,o.sessions_covered,o.amount_minor,o.currency,o.due_at,
+                        s.id settlement_id,s.amount_minor settled_amount,s.currency settlement_currency,s.settled_at,s.provider_mode settlement_provider_mode,
+                        e.id evidence_id,e.provider_key evidence_provider_key,e.evidence_kind,e.processing_state,e.provider_mode evidence_provider_mode,e.reason_code
+                 FROM {$p}commercial_offer_obligations o
+                 LEFT JOIN {$p}commercial_obligation_settlements s ON s.obligation_id=o.id
+                 LEFT JOIN {$p}commercial_payment_evidence e ON e.id=s.evidence_id
+                 WHERE o.offer_id IN ({$offerIn})
+                 ORDER BY o.offer_id,o.obligation_sequence,o.id"
+            );
+            $readStatus['commercial_obligations'] = $obligationRead ? 'ok' : 'read_failed';
+            $obligations = $mapRows($obligationRowsRaw, static function (array $row) use (&$obligationIds, $operationalSafeInt, $operationalSafeCurrency, $operationalSafeUtc, $operationalSafeCode, $operationalSafeCodeOrNull): array {
+                $obligationId = (int) ($row['obligation_id'] ?? 0);
+                if ($obligationId > 0) $obligationIds[] = $obligationId;
+                return array(
+                    'offer_id' => $operationalSafeInt($row['offer_id'] ?? null),
+                    'obligation_id' => $obligationId,
+                    'obligation_sequence' => $operationalSafeInt($row['obligation_sequence'] ?? null),
+                    'sessions_from' => $operationalSafeInt($row['sessions_from'] ?? null),
+                    'sessions_to' => $operationalSafeInt($row['sessions_to'] ?? null),
+                    'sessions_covered' => $operationalSafeInt($row['sessions_covered'] ?? null),
+                    'amount_minor' => $operationalSafeInt($row['amount_minor'] ?? null),
+                    'currency' => $operationalSafeCurrency($row['currency'] ?? null),
+                    'due_at' => $operationalSafeUtc($row['due_at'] ?? null),
+                    'settlement_id' => $operationalSafeInt($row['settlement_id'] ?? null),
+                    'settled_amount_minor' => $operationalSafeInt($row['settled_amount'] ?? null),
+                    'settlement_currency' => $operationalSafeCurrency($row['settlement_currency'] ?? null),
+                    'settled_at' => $operationalSafeUtc($row['settled_at'] ?? null),
+                    'settlement_provider_mode' => $operationalSafeCode($row['settlement_provider_mode'] ?? null),
+                    'evidence_id' => $operationalSafeInt($row['evidence_id'] ?? null),
+                    'evidence_provider_key' => $operationalSafeCode($row['evidence_provider_key'] ?? null),
+                    'evidence_kind' => $operationalSafeCode($row['evidence_kind'] ?? null),
+                    'processing_state' => $operationalSafeCode($row['processing_state'] ?? null),
+                    'evidence_provider_mode' => $operationalSafeCode($row['evidence_provider_mode'] ?? null),
+                    'reason_code' => $operationalSafeCodeOrNull($row['reason_code'] ?? null),
+                );
+            });
+            $obligationIds = array_values(array_unique($obligationIds));
+        }
+
+        list($purchaseRowsRaw, $purchaseRead) = $readOperationalRows(
+            "SELECT id,reference_code,offer_id,currency,amount_minor,plan_kind,state,reconciliation_state,accepted_at,first_evidence_id,created_at
+             FROM {$p}commercial_purchases WHERE beneficiary_student_id=%d ORDER BY id DESC LIMIT 20",
+            array($studentId)
+        );
+        $readStatus['commercial_purchases'] = $purchaseRead ? 'ok' : 'read_failed';
+        $purchaseIds = array();
+        $purchases = $mapRows($purchaseRowsRaw, static function (array $row) use (&$purchaseIds, $operationalSafeRef, $operationalSafeCode, $operationalSafeInt, $operationalSafeCurrency, $operationalSafeUtc): array {
+            $id = (int) ($row['id'] ?? 0);
+            if ($id > 0) $purchaseIds[] = $id;
+            return array(
+                'id' => $id,
+                'reference_code' => $operationalSafeRef($row['reference_code'] ?? null),
+                'offer_id' => $operationalSafeInt($row['offer_id'] ?? null),
+                'currency' => $operationalSafeCurrency($row['currency'] ?? null),
+                'amount_minor' => $operationalSafeInt($row['amount_minor'] ?? null),
+                'plan_kind' => $operationalSafeCode($row['plan_kind'] ?? null),
+                'state' => $operationalSafeCode($row['state'] ?? null),
+                'reconciliation_state' => $operationalSafeCode($row['reconciliation_state'] ?? null),
+                'accepted_at' => $operationalSafeUtc($row['accepted_at'] ?? null),
+                'first_evidence_id' => $operationalSafeInt($row['first_evidence_id'] ?? null),
+                'created_at' => $operationalSafeUtc($row['created_at'] ?? null),
+            );
+        });
+        $purchaseIds = array_values(array_unique($purchaseIds));
+
+        list($entitlementRowsRaw, $entitlementRead) = $readOperationalRows(
+            "SELECT id,reference_code,purchase_id,session_count,state,term_id,enrolment_id,issued_at,bound_at
+             FROM {$p}commercial_entitlements WHERE beneficiary_student_id=%d ORDER BY id DESC LIMIT 20",
+            array($studentId)
+        );
+        $readStatus['commercial_entitlements'] = $entitlementRead ? 'ok' : 'read_failed';
+        $entitlements = $mapRows($entitlementRowsRaw, static function (array $row) use ($operationalSafeRef, $operationalSafeCode, $operationalSafeInt, $operationalSafeUtc): array {
+            return array(
+                'id' => (int) ($row['id'] ?? 0),
+                'reference_code' => $operationalSafeRef($row['reference_code'] ?? null),
+                'purchase_id' => $operationalSafeInt($row['purchase_id'] ?? null),
+                'session_count' => $operationalSafeInt($row['session_count'] ?? null),
+                'state' => $operationalSafeCode($row['state'] ?? null),
+                'term_id' => $operationalSafeInt($row['term_id'] ?? null),
+                'enrolment_id' => $operationalSafeInt($row['enrolment_id'] ?? null),
+                'issued_at' => $operationalSafeUtc($row['issued_at'] ?? null),
+                'bound_at' => $operationalSafeUtc($row['bound_at'] ?? null),
+            );
+        });
+
+        $fundingPlans = array();
+        if ($enrolmentIds === array()) {
+            $readStatus['funding_plans'] = 'ok';
+        } else {
+            $enrolmentIn = implode(',', array_map('intval', $enrolmentIds));
+            list($fundingRowsRaw, $fundingRead) = $readOperationalRows(
+                "SELECT id,term_id,enrolment_id,entitlement_id,purchase_id,offer_id,committed_sessions,plan_kind,bound_at
+                 FROM {$p}commercial_term_funding_plans WHERE enrolment_id IN ({$enrolmentIn}) ORDER BY id DESC LIMIT 20"
+            );
+            $readStatus['funding_plans'] = $fundingRead ? 'ok' : 'read_failed';
+            $fundingPlans = $mapRows($fundingRowsRaw, static function (array $row) use ($operationalSafeCode, $operationalSafeInt, $operationalSafeUtc): array {
+                return array(
+                    'id' => (int) ($row['id'] ?? 0),
+                    'term_id' => $operationalSafeInt($row['term_id'] ?? null),
+                    'enrolment_id' => $operationalSafeInt($row['enrolment_id'] ?? null),
+                    'entitlement_id' => $operationalSafeInt($row['entitlement_id'] ?? null),
+                    'purchase_id' => $operationalSafeInt($row['purchase_id'] ?? null),
+                    'offer_id' => $operationalSafeInt($row['offer_id'] ?? null),
+                    'committed_sessions' => $operationalSafeInt($row['committed_sessions'] ?? null),
+                    'plan_kind' => $operationalSafeCode($row['plan_kind'] ?? null),
+                    'bound_at' => $operationalSafeUtc($row['bound_at'] ?? null),
+                );
+            });
+        }
+
+        list($promotionRowsRaw, $promotionRead) = $readOperationalRows(
+            "SELECT pr.id,pr.state,pr.offer_id,pr.promotion_id,pr.consumed_at,pr.revoked_at,pr.reason_code,pm.reference_code promotion_reference_code,pm.kind,pm.percentage_bp,pm.fixed_amount_minor,pm.currency promotion_currency,pm.first_term_only
+             FROM {$p}commercial_promotion_redemptions pr
+             LEFT JOIN {$p}commercial_promotions pm ON pm.id=pr.promotion_id
+             WHERE pr.beneficiary_student_id=%d ORDER BY pr.id DESC LIMIT 20",
+            array($studentId)
+        );
+        $readStatus['promotion_redemptions'] = $promotionRead ? 'ok' : 'read_failed';
+        $promotions = $mapRows($promotionRowsRaw, static function (array $row) use ($operationalSafeRef, $operationalSafeCode, $operationalSafeCodeOrNull, $operationalSafeInt, $operationalSafeCurrency, $operationalSafeUtc): array {
+            return array(
+                'id' => (int) ($row['id'] ?? 0),
+                'state' => $operationalSafeCode($row['state'] ?? null),
+                'offer_id' => $operationalSafeInt($row['offer_id'] ?? null),
+                'promotion_id' => $operationalSafeInt($row['promotion_id'] ?? null),
+                'promotion_reference_code' => $operationalSafeRef($row['promotion_reference_code'] ?? null),
+                'kind' => $operationalSafeCode($row['kind'] ?? null),
+                'percentage_bp' => $operationalSafeInt($row['percentage_bp'] ?? null),
+                'fixed_amount_minor' => $operationalSafeInt($row['fixed_amount_minor'] ?? null),
+                'promotion_currency' => $operationalSafeCurrency($row['promotion_currency'] ?? null),
+                'first_term_only' => $operationalSafeInt($row['first_term_only'] ?? null),
+                'consumed_at' => $operationalSafeUtc($row['consumed_at'] ?? null),
+                'revoked_at' => $operationalSafeUtc($row['revoked_at'] ?? null),
+                'reason_code' => $operationalSafeCodeOrNull($row['reason_code'] ?? null),
+            );
+        });
+
+        $paymentEvidenceRowsRaw = array();
+        $paymentEvidenceRead = true;
+        if ($offerIds !== array() || $purchaseIds !== array() || $obligationIds !== array()) {
+            $evidenceClauses = array();
+            if ($offerIds !== array()) $evidenceClauses[] = 'offer_id IN (' . implode(',', array_map('intval', $offerIds)) . ')';
+            if ($purchaseIds !== array()) $evidenceClauses[] = 'purchase_id IN (' . implode(',', array_map('intval', $purchaseIds)) . ')';
+            if ($obligationIds !== array()) $evidenceClauses[] = 'obligation_id IN (' . implode(',', array_map('intval', $obligationIds)) . ')';
+            list($paymentEvidenceRowsRaw, $paymentEvidenceRead) = $readOperationalRows(
+                "SELECT id,reference_code,provider_key,evidence_kind,amount_minor,currency,processing_state,reason_code,offer_id,purchase_id,obligation_id,provider_occurred_at,ingested_at,provider_mode
+                 FROM {$p}commercial_payment_evidence WHERE " . implode(' OR ', $evidenceClauses) . " ORDER BY id DESC LIMIT 100"
+            );
+        }
+        $readStatus['payment_evidence'] = $paymentEvidenceRead ? 'ok' : 'read_failed';
+        $paymentEvidence = $mapRows($paymentEvidenceRowsRaw, static function (array $row) use ($operationalSafeRef, $operationalSafeCode, $operationalSafeCodeOrNull, $operationalSafeInt, $operationalSafeCurrency, $operationalSafeUtc): array {
+            return array(
+                'id' => (int) ($row['id'] ?? 0),
+                'reference_code' => $operationalSafeRef($row['reference_code'] ?? null),
+                'provider_key' => $operationalSafeCode($row['provider_key'] ?? null),
+                'evidence_kind' => $operationalSafeCode($row['evidence_kind'] ?? null),
+                'amount_minor' => $operationalSafeInt($row['amount_minor'] ?? null),
+                'currency' => $operationalSafeCurrency($row['currency'] ?? null),
+                'processing_state' => $operationalSafeCode($row['processing_state'] ?? null),
+                'reason_code' => $operationalSafeCodeOrNull($row['reason_code'] ?? null),
+                'offer_id' => $operationalSafeInt($row['offer_id'] ?? null),
+                'purchase_id' => $operationalSafeInt($row['purchase_id'] ?? null),
+                'obligation_id' => $operationalSafeInt($row['obligation_id'] ?? null),
+                'provider_occurred_at' => $operationalSafeUtc($row['provider_occurred_at'] ?? null),
+                'ingested_at' => $operationalSafeUtc($row['ingested_at'] ?? null),
+                'provider_mode' => $operationalSafeCode($row['provider_mode'] ?? null),
+            );
+        });
+
+        list($checkoutRowsRaw, $checkoutRead) = $readOperationalRows(
+            "SELECT id,offer_id,obligation_id,amount_minor,currency,state,provider_key,provider_mode,created_at,expires_at,closed_at,close_reason
+             FROM {$p}checkout_sessions WHERE student_id=%d ORDER BY id DESC LIMIT 50",
+            array($studentId)
+        );
+        $readStatus['checkout_sessions'] = $checkoutRead ? 'ok' : 'read_failed';
+        $checkouts = $mapRows($checkoutRowsRaw, static function (array $row) use ($operationalSafeCode, $operationalSafeInt, $operationalSafeCurrency, $operationalSafeUtc): array {
+            return array(
+                'id' => (int) ($row['id'] ?? 0),
+                'offer_id' => $operationalSafeInt($row['offer_id'] ?? null),
+                'obligation_id' => $operationalSafeInt($row['obligation_id'] ?? null),
+                'amount_minor' => $operationalSafeInt($row['amount_minor'] ?? null),
+                'currency' => $operationalSafeCurrency($row['currency'] ?? null),
+                'state' => $operationalSafeCode($row['state'] ?? null),
+                'provider_key' => $operationalSafeCode($row['provider_key'] ?? null),
+                'provider_mode' => $operationalSafeCode($row['provider_mode'] ?? null),
+                'created_at' => $operationalSafeUtc($row['created_at'] ?? null),
+                'expires_at' => $operationalSafeUtc($row['expires_at'] ?? null),
+                'closed_at' => $operationalSafeUtc($row['closed_at'] ?? null),
+                'close_reason' => $operationalSafeCode($row['close_reason'] ?? null),
+            );
+        });
+
+        list($introRowsRaw, $introRead) = $readOperationalRows(
+            "SELECT id,reference_code,booking_request_id,confirmation_id,teacher_id,course_id,currency,amount_minor,state,provider_key,paid_at,failed_at,refunded_at,failure_reason_code,created_at
+             FROM {$p}intro_payment_obligations WHERE student_id=%d ORDER BY id DESC LIMIT 50",
+            array($studentId)
+        );
+        $readStatus['intro_payment_obligations'] = $introRead ? 'ok' : 'read_failed';
+        $introPayments = $mapRows($introRowsRaw, static function (array $row) use ($operationalSafeRef, $operationalSafeCode, $operationalSafeCodeOrNull, $operationalSafeInt, $operationalSafeCurrency, $operationalSafeUtc): array {
+            return array(
+                'id' => (int) ($row['id'] ?? 0),
+                'reference_code' => $operationalSafeRef($row['reference_code'] ?? null),
+                'booking_request_id' => $operationalSafeInt($row['booking_request_id'] ?? null),
+                'confirmation_id' => $operationalSafeInt($row['confirmation_id'] ?? null),
+                'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
+                'course_id' => $operationalSafeInt($row['course_id'] ?? null),
+                'currency' => $operationalSafeCurrency($row['currency'] ?? null),
+                'amount_minor' => $operationalSafeInt($row['amount_minor'] ?? null),
+                'state' => $operationalSafeCode($row['state'] ?? null),
+                'provider_key' => $operationalSafeCode($row['provider_key'] ?? null),
+                'paid_at' => $operationalSafeUtc($row['paid_at'] ?? null),
+                'failed_at' => $operationalSafeUtc($row['failed_at'] ?? null),
+                'refunded_at' => $operationalSafeUtc($row['refunded_at'] ?? null),
+                'failure_reason_code' => $operationalSafeCodeOrNull($row['failure_reason_code'] ?? null),
+                'created_at' => $operationalSafeUtc($row['created_at'] ?? null),
+            );
+        });
+
+        list($lessonRowsRaw, $lessonRead) = $readOperationalRows(
+            "SELECT id,reference_code,term_id,enrolment_id,teacher_id,lesson_type,lifecycle_state,status,canonical_sequence,sequence_number,completed_at,cancelled_at,archived_at
+             FROM {$p}lessons WHERE student_id=%d AND activity_type<>'test' AND archived_at IS NULL
+             ORDER BY term_id,COALESCE(canonical_sequence,sequence_number),id LIMIT 200",
+            array($studentId)
+        );
+        $readStatus['lessons'] = $lessonRead ? 'ok' : 'read_failed';
+        $lessonStateCounts = array();
+        $lessons = $mapRows($lessonRowsRaw, static function (array $row) use (&$lessonStateCounts, $operationalSafeRef, $operationalSafeCode, $operationalSafeInt, $operationalSafeUtc): array {
+            $lifecycle = $operationalSafeCode($row['lifecycle_state'] ?? null) ?? 'other';
+            $type = $operationalSafeCode($row['lesson_type'] ?? null) ?? 'other';
+            $bucket = $type . ':' . $lifecycle;
+            $lessonStateCounts[$bucket] = ($lessonStateCounts[$bucket] ?? 0) + 1;
+            return array(
+                'id' => (int) ($row['id'] ?? 0),
+                'reference_code' => $operationalSafeRef($row['reference_code'] ?? null),
+                'term_id' => $operationalSafeInt($row['term_id'] ?? null),
+                'enrolment_id' => $operationalSafeInt($row['enrolment_id'] ?? null),
+                'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
+                'lesson_type' => $type,
+                'lifecycle_state' => $lifecycle,
+                'status' => $operationalSafeCode($row['status'] ?? null),
+                'canonical_sequence' => $operationalSafeInt($row['canonical_sequence'] ?? null),
+                'sequence_number' => $operationalSafeInt($row['sequence_number'] ?? null),
+                'completed_at' => $operationalSafeUtc($row['completed_at'] ?? null),
+                'cancelled_at' => $operationalSafeUtc($row['cancelled_at'] ?? null),
+                'archived_at' => $operationalSafeUtc($row['archived_at'] ?? null),
+            );
+        });
+        ksort($lessonStateCounts);
+
+        list($commercialExceptionRowsRaw, $commercialExceptionRead) = $readOperationalRows(
+            "SELECT id,reference_code,reason_code,severity,state,offer_id,purchase_id,obligation_id,occurrence_count,detected_at,resolved_at
+             FROM {$p}commercial_exceptions WHERE student_id=%d ORDER BY id DESC LIMIT 25",
+            array($studentId)
+        );
+        $readStatus['commercial_exceptions'] = $commercialExceptionRead ? 'ok' : 'read_failed';
+        $commercialExceptions = $mapRows($commercialExceptionRowsRaw, static function (array $row) use ($operationalSafeRef, $operationalSafeCode, $operationalSafeInt, $operationalSafeUtc): array {
+            return array(
+                'id' => (int) ($row['id'] ?? 0),
+                'reference_code' => $operationalSafeRef($row['reference_code'] ?? null),
+                'reason_code' => $operationalSafeCode($row['reason_code'] ?? null),
+                'severity' => $operationalSafeCode($row['severity'] ?? null),
+                'state' => $operationalSafeCode($row['state'] ?? null),
+                'offer_id' => $operationalSafeInt($row['offer_id'] ?? null),
+                'purchase_id' => $operationalSafeInt($row['purchase_id'] ?? null),
+                'obligation_id' => $operationalSafeInt($row['obligation_id'] ?? null),
+                'occurrence_count' => (int) ($row['occurrence_count'] ?? 0),
+                'detected_at' => $operationalSafeUtc($row['detected_at'] ?? null),
+                'resolved_at' => $operationalSafeUtc($row['resolved_at'] ?? null),
+            );
+        });
+
+        list($paymentCommandRowsRaw, $paymentCommandRead) = $readOperationalRows(
+            "SELECT c.id,c.provider_key,c.mode,c.amount_minor,c.currency,c.obligation_id,c.purchase_id,c.authorised_at,
+                    r.result_state,r.reason_code result_reason_code,a.outcome_state,a.outcome_reason_code
+             FROM {$p}payment_execution_commands c
+             LEFT JOIN {$p}payment_execution_results r ON r.execution_command_id=c.id
+             LEFT JOIN {$p}payment_execution_attempts a ON a.id=(SELECT MAX(a2.id) FROM {$p}payment_execution_attempts a2 WHERE a2.execution_command_id=c.id)
+             WHERE c.student_id=%d ORDER BY c.id DESC LIMIT 25",
+            array($studentId)
+        );
+        $readStatus['payment_execution_commands'] = $paymentCommandRead ? 'ok' : 'read_failed';
+        $paymentCommands = $mapRows($paymentCommandRowsRaw, static function (array $row) use ($operationalSafeCode, $operationalSafeCodeOrNull, $operationalSafeInt, $operationalSafeCurrency, $operationalSafeUtc): array {
+            return array(
+                'id' => (int) ($row['id'] ?? 0),
+                'provider_key' => $operationalSafeCode($row['provider_key'] ?? null),
+                'mode' => $operationalSafeCode($row['mode'] ?? null),
+                'amount_minor' => $operationalSafeInt($row['amount_minor'] ?? null),
+                'currency' => $operationalSafeCurrency($row['currency'] ?? null),
+                'obligation_id' => $operationalSafeInt($row['obligation_id'] ?? null),
+                'purchase_id' => $operationalSafeInt($row['purchase_id'] ?? null),
+                'authorised_at' => $operationalSafeUtc($row['authorised_at'] ?? null),
+                'result_state' => $operationalSafeCode($row['result_state'] ?? null),
+                'result_reason_code' => $operationalSafeCodeOrNull($row['result_reason_code'] ?? null),
+                'attempt_outcome_state' => $operationalSafeCode($row['outcome_state'] ?? null),
+                'attempt_outcome_reason_code' => $operationalSafeCodeOrNull($row['outcome_reason_code'] ?? null),
+            );
+        });
+
+        $settlementModes = array();
+        foreach ($obligations as $obligation) {
+            if ($obligation['settlement_id'] === null) continue;
+            $mode = (string) ($obligation['settlement_provider_mode'] ?? 'other');
+            $settlementModes[$mode] = ($settlementModes[$mode] ?? 0) + 1;
+        }
+        ksort($settlementModes);
+        $studentPaymentVerification['accepted_arrangements'] = $arrangements;
+        $studentPaymentVerification['enrolments'] = $enrolments;
+        $studentPaymentVerification['teacher_assignments'] = $assignmentRows;
+        $studentPaymentVerification['terms'] = $terms;
+        $studentPaymentVerification['commercial_offers'] = $offers;
+        $studentPaymentVerification['commercial_obligations'] = $obligations;
+        $studentPaymentVerification['commercial_purchases'] = $purchases;
+        $studentPaymentVerification['commercial_entitlements'] = $entitlements;
+        $studentPaymentVerification['funding_plans'] = $fundingPlans;
+        $studentPaymentVerification['promotion_redemptions'] = $promotions;
+        $studentPaymentVerification['payment_evidence'] = $paymentEvidence;
+        $studentPaymentVerification['checkout_sessions'] = $checkouts;
+        $studentPaymentVerification['intro_payment_obligations'] = $introPayments;
+        $studentPaymentVerification['lessons'] = $lessons;
+        $studentPaymentVerification['commercial_exceptions'] = $commercialExceptions;
+        $studentPaymentVerification['payment_execution_commands'] = $paymentCommands;
+        $studentPaymentVerification['summary'] = array(
+            'accepted_arrangement_count' => count($arrangements),
+            'enrolment_count' => count($enrolments),
+            'current_or_authorised_enrolment_count' => count(array_filter($enrolments, static function (array $row): bool { return in_array($row['lifecycle_state'], array('current', 'authorised'), true) && $row['archived_at'] === null; })),
+            'term_count' => count($terms),
+            'offer_count' => count($offers),
+            'offer_states' => array_count_values(array_map(static fn(array $row): string => (string) ($row['state'] ?? 'other'), $offers)),
+            'obligation_count' => count($obligations),
+            'settled_obligation_count' => count(array_filter($obligations, static fn(array $row): bool => $row['settlement_id'] !== null)),
+            'settlement_provider_modes' => $settlementModes,
+            'purchase_count' => count($purchases),
+            'purchase_states' => array_count_values(array_map(static fn(array $row): string => (string) ($row['state'] ?? 'other'), $purchases)),
+            'entitlement_count' => count($entitlements),
+            'entitlement_states' => array_count_values(array_map(static fn(array $row): string => (string) ($row['state'] ?? 'other'), $entitlements)),
+            'funding_plan_count' => count($fundingPlans),
+            'lesson_state_counts' => $lessonStateCounts,
+            'payment_evidence_count' => count($paymentEvidence),
+            'payment_command_count' => count($paymentCommands),
+            'commercial_exception_count' => count($commercialExceptions),
+        );
+    } elseif ($studentRead) {
+        $readStatus['student'] = 'ok';
+    }
+    $studentPaymentVerification['read_status'] = $readStatus;
+}
+
+$operationalVerification = array(
+    'read_only' => true,
+    'finance_exception_verification' => $financeExceptionVerification,
+    'attendance_delivery_verification' => $attendanceDeliveryVerification,
+    'student_payment_verification' => $studentPaymentVerification,
+);
+
 $out = array(
     'schema' => $schemaOptionValue,
     'schema_status' => $schemaOptionStatus,
@@ -1368,6 +2311,7 @@ $out = array(
     'teacher_role_integrity' => $teacherRoleIntegrity,
     'rollback_compatibility' => $rollbackCompatibility,
     'financial_operational' => $financialOperational,
+    'operational_verification' => $operationalVerification,
     'admin_lesson_screen' => $adminLessonScreen,
     'replacement_actor' => $actorInfo($replacementActorId),
     'reschedule_actor' => $actorInfo($rescheduleActorId),

@@ -298,6 +298,76 @@ if ($mode === 'setup') {
         'confirmation_id' => $confirmationId,
         'cron_shape' => 'legacy_versionless',
     )), "\n";
+} elseif ($mode === 'student_verification_fixture') {
+    $now = gmdate('Y-m-d H:i:s');
+    $uid = static function (string $prefix): string {
+        return substr($prefix . bin2hex(random_bytes(16)), 0, 26);
+    };
+    $studentInserted = $wpdb->insert($p . 'students', array(
+        'uid' => $uid('RDS'),
+        'reference_code' => 'DZN-STU-000035',
+        'status' => 'active',
+        'display_name' => 'Synthetic Release Diagnostic Student',
+        'timezone' => 'UTC',
+        'created_at' => $now,
+        'updated_at' => $now,
+        'created_by' => 1,
+        'updated_by' => 1,
+    ));
+    dzn_release_diagnostic_runtime_assert($studentInserted !== false, 'student verification student fixture failed');
+    $studentId = (int) $wpdb->insert_id;
+    $enrolmentInserted = $wpdb->insert($p . 'enrolments', array(
+        'uid' => $uid('RDE'),
+        'reference_code' => 'ENR-RD-001',
+        'student_id' => $studentId,
+        'teacher_id' => 1,
+        'course_id' => 1,
+        'status' => 'active',
+        'record_model' => 'canonical_enrolment_v1',
+        'lifecycle_state' => 'current',
+        'started_at' => $now,
+        'created_at' => $now,
+        'updated_at' => $now,
+        'created_by' => 1,
+        'updated_by' => 1,
+    ));
+    dzn_release_diagnostic_runtime_assert($enrolmentInserted !== false, 'student verification enrolment fixture failed');
+    $enrolmentId = (int) $wpdb->insert_id;
+    $offerInserted = $wpdb->insert($p . 'commercial_offers', array(
+        'uid' => $uid('RDO'),
+        'reference_code' => 'OFF-RD-001',
+        'beneficiary_student_id' => $studentId,
+        'authority_basis' => 'post_intro',
+        'source_kind' => 'post_intro',
+        'continuation_case_id' => 1,
+        'intro_lesson_id' => 1,
+        'student_id' => $studentId,
+        'teacher_id' => 1,
+        'course_id' => 1,
+        'product_id' => 1,
+        'course_price_id' => 1,
+        'region_code' => 'IR',
+        'currency' => 'IRR',
+        'base_amount_minor' => 1000000,
+        'discount_total_minor' => 0,
+        'amount_due_minor' => 1000000,
+        'plan_kind' => 'full',
+        'committed_sessions' => 12,
+        'calculation_version' => 'v1',
+        'evidence_channel' => 'authenticated_platform',
+        'evidence_reference_digest' => hash('sha256', 'release-diagnostic-offer'),
+        'evidence_at' => $now,
+        'issued_at' => $now,
+        'state' => 'accepted',
+        'offer_version' => 1,
+        'created_at' => $now,
+        'created_by' => 1,
+        'updated_at' => $now,
+        'updated_by' => 1,
+    ));
+    dzn_release_diagnostic_runtime_assert($offerInserted !== false, 'student verification offer fixture failed: ' . $wpdb->last_error);
+    $offerId = (int) $wpdb->insert_id;
+    echo json_encode(array('student_verification_fixture' => true, 'student_id' => $studentId, 'enrolment_id' => $enrolmentId, 'offer_id' => $offerId)), "\n";
 } elseif ($mode === 'snapshot_after_salt_delete') {
     $placeholders = implode(',', array_fill(0, count($saltOptions), '%s'));
     $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name IN ({$placeholders})", ...$saltOptions));

@@ -7,6 +7,9 @@
  */
 namespace {
     $GLOBALS['dzn_diag_mode'] = getenv('DZN_DIAG_UNIT_MODE') ?: 'default';
+    if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'operational_verification') {
+        putenv('DZN_DIAGNOSTIC_STUDENT_REFERENCE=DZN-STU-000035');
+    }
     $GLOBALS['dzn_diag_wp_salt_calls'] = 0;
     $GLOBALS['dzn_diag_wp_cron_array_calls'] = 0;
     $GLOBALS['dzn_diag_removed_actions'] = array();
@@ -413,6 +416,16 @@ namespace {
             return str_contains($sql, 'COUNT(*)') ? 0 : null;
         }
         public function get_row(string $sql, mixed $mode = null): ?array {
+            if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'operational_verification'
+                && str_contains($sql, 'FROM wp_dzn_students WHERE reference_code')) {
+                return array(
+                    'id' => 35,
+                    'reference_code' => 'DZN-STU-000035',
+                    'status' => 'active',
+                    'archived_at' => null,
+                    'created_at' => '2026-11-01 10:00:00',
+                );
+            }
             if (str_contains($sql, 'telnyx_events') && str_contains($sql, 'SUM(replay_count)')) {
                 return array('total_replays' => 3, 'replayed_events' => 2);
             }
@@ -461,6 +474,106 @@ namespace {
             return array();
         }
         public function get_results(string $sql, mixed $mode = null): array {
+            if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'operational_verification') {
+                if (str_contains($sql, 'finance_exceptions') && str_contains($sql, "state='open' AND reason_code='snapshot_missing_for_lesson'")) {
+                    return array(
+                        array('id' => 12, 'reference_code' => 'FINEX-12', 'reason_code' => 'snapshot_missing_for_lesson', 'severity' => 'blocking', 'state' => 'open', 'teacher_id' => 15, 'lesson_id' => null, 'statement_id' => null, 'snapshot_id' => null, 'summary' => 'A Lesson of the period has no Finance snapshot', 'safe_detail' => null, 'detected_at' => '2026-12-22 02:44:07', 'last_seen_at' => '2026-12-22 02:44:07', 'occurrence_count' => 1, 'created_at' => '2026-12-22 02:44:07', 'created_by' => 1),
+                        array('id' => 13, 'reference_code' => 'FINEX-13', 'reason_code' => 'snapshot_missing_for_lesson', 'severity' => 'blocking', 'state' => 'open', 'teacher_id' => 16, 'lesson_id' => 502, 'statement_id' => null, 'snapshot_id' => null, 'summary' => 'Lesson finance snapshot is pending after attendance_settlement (rate_missing_for_snapshot)', 'safe_detail' => 'capture_reason=attendance_settlement;cause=rate_missing_for_snapshot', 'detected_at' => '2026-12-22 02:44:08', 'last_seen_at' => '2026-12-22 02:44:08', 'occurrence_count' => 2, 'created_at' => '2026-12-22 02:44:08', 'created_by' => 1),
+                    );
+                }
+                if (str_contains($sql, 'finance_exceptions e') && str_contains($sql, "e.state='resolved'")) {
+                    return array(
+                        array('id' => 9, 'reference_code' => 'FINEX-9', 'reason_code' => 'snapshot_missing_for_lesson', 'severity' => 'blocking', 'state' => 'resolved', 'teacher_id' => 15, 'lesson_id' => 91, 'statement_id' => null, 'snapshot_id' => null, 'occurrence_count' => 1, 'detected_at' => '2026-12-01 02:00:00', 'resolved_at' => '2026-12-02 03:00:00', 'resolution_note_present' => 1, 'lesson_snapshot_present' => 1, 'capture_recovered_audit' => 1, 'resolution_note' => 'secret-resolution-note'),
+                    );
+                }
+                if (str_contains($sql, 'finance_statement_batch_runs')) {
+                    return array(
+                        array(
+                            'id' => 7, 'run_key' => 'persian_month:1405-09', 'period_month' => '1405-09', 'mode' => 'draft_only', 'state' => 'completed',
+                            'attempt_count' => 1, 'last_error_code' => null,
+                            'result_json' => json_encode(array(
+                                'period_start' => '2026-11-21 20:30:00', 'period_end' => '2026-12-21 20:30:00',
+                                'calendar' => 'persian', 'timezone' => 'Asia/Tehran',
+                                'summary' => array('teachers' => 7, 'drafted' => 0, 'failed' => 6, 'skipped' => 1, 'issued' => 0),
+                                'teachers' => array(
+                                    array('teacher_id' => 15, 'state' => 'failed', 'reason' => 'snapshot_missing_for_lesson', 'missing_count' => 1, 'statement_id' => null, 'payable_lessons' => 0, 'currency' => 'IRR', 'payable_amount_minor' => 0, 'teacher_name' => 'secret-teacher-name', 'teacher_email' => 'secret-teacher-email@example.invalid'),
+                                    array('teacher_id' => 18, 'state' => 'drafted', 'reason' => null, 'missing_count' => 0, 'statement_id' => 77),
+                                ),
+                            )),
+                            'started_at' => '2026-12-22 02:44:07', 'completed_at' => '2026-12-22 02:44:09',
+                        ),
+                    );
+                }
+                if (str_contains($sql, 'finance_lesson_snapshots snapshot') && str_contains($sql, "l.lifecycle_state IN ('completed','cancelled')") && str_contains($sql, 'snapshot.id IS NULL')) {
+                    return array(
+                        array('lesson_id' => 501, 'teacher_id' => 15, 'term_id' => 300, 'lifecycle_state' => 'completed', 'lesson_type' => 'standard', 'schedule_version_id' => 401, 'starts_at_utc' => '2026-12-10 10:00:00', 'ends_at_utc' => '2026-12-10 10:30:00', 'completed_at' => '2026-12-10 10:35:00', 'cancelled_at' => null, 'payability_present' => 0, 'payability_disposition' => null),
+                    );
+                }
+                if (str_contains($sql, 'finance_statement_commands') && str_contains($sql, "result_state='refused'")) {
+                    return array(
+                        array('id' => 31, 'operation' => 'draft', 'teacher_id' => 15, 'statement_id' => null, 'result_state' => 'refused', 'reason_code' => 'snapshot_missing_for_lesson', 'created_at' => '2026-12-22 02:44:07'),
+                    );
+                }
+                if (str_contains($sql, 'canonical_attendance_cases c') && str_contains($sql, 'finance_payability_evaluations pay') && str_contains($sql, 'finance_statement_lines')) {
+                    return array(
+                        array('case_id' => 21, 'lesson_id' => 501, 'teacher_id' => 15, 'state' => 'settled', 'rule_version' => 'canonical_attendance_presence_v3', 'occurrence_start_utc' => '2026-12-10 10:00:00', 'occurrence_end_utc' => '2026-12-10 10:30:00', 'created_at' => '2026-12-10 10:35:00', 'updated_at' => '2026-12-10 10:40:00', 'lesson_lifecycle_state' => 'completed', 'completed_at' => '2026-12-10 10:36:00', 'lesson_archived_at' => null, 'outcome_code' => 'delivered', 'delivery_state' => 'delivered', 'attendance_state' => 'present', 'snapshot_present' => 1, 'payability_disposition' => 'payable', 'payability_basis' => 'delivered_standard', 'statement_line_present' => 1, 'student_email' => 'secret-student-email@example.invalid'),
+                    );
+                }
+                if (str_contains($sql, 'finance_lesson_snapshots snapshot') && str_contains($sql, "snapshot.id IS NULL") && str_contains($sql, 'ORDER BY l.completed_at DESC')) {
+                    return array(array('lesson_id' => 777, 'teacher_id' => 15, 'term_id' => 300, 'lesson_type' => 'standard', 'completed_at' => '2026-12-10 10:36:00'));
+                }
+                if (str_contains($sql, 'canonical_lesson_schedule_versions schedule') && str_contains($sql, 'ends_at_utc<UTC_TIMESTAMP()') && str_contains($sql, 'meet_classrooms mc')) {
+                    return array(array('lesson_id' => 888, 'teacher_id' => 15, 'term_id' => 300, 'schedule_version_id' => 402, 'starts_at_utc' => '2026-12-09 10:00:00', 'ends_at_utc' => '2026-12-09 10:30:00', 'classroom_id' => 901, 'classroom_state' => 'ready', 'cohost_state' => 'verified', 'recording_state' => 'disabled', 'delivery_outcome_present' => 0));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_accepted_service_arrangements WHERE student_id=%d')) {
+                    return array(array('id' => 10, 'reference_code' => 'ASA-10', 'booking_request_id' => 2, 'course_id' => 3, 'teacher_id' => 15, 'delivery_mode' => 'online', 'frequency_per_week' => 1, 'expected_duration_minutes' => 30, 'confirmed_at' => '2026-10-01 10:00:00', 'accepted_at' => '2026-10-01 10:05:00', 'conditions_code' => 'secret-conditions'));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_enrolments WHERE student_id=%d')) {
+                    return array(array('id' => 20, 'reference_code' => 'ENR-20', 'record_model' => 'canonical_enrolment_v1', 'course_id' => 3, 'teacher_id' => 15, 'lifecycle_state' => 'current', 'status' => 'active', 'accepted_service_arrangement_id' => 10, 'started_at' => '2026-10-02 10:00:00', 'ended_at' => null, 'archived_at' => null));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_terms WHERE enrolment_id IN')) {
+                    return array(array('id' => 30, 'reference_code' => 'TRM-30', 'enrolment_id' => 20, 'sequence_number' => 1, 'record_model' => 'canonical_enrolment_term_v1', 'lifecycle_state' => 'current', 'status' => 'active', 'payment_state' => 'paid', 'lesson_allocation' => 12, 'replacement_allowance' => 2, 'starts_at' => '2026-10-02 10:00:00', 'ends_at' => '2027-01-02 10:00:00', 'activated_at' => '2026-10-02 10:01:00', 'completed_at' => null, 'archived_at' => null));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_teacher_assignments WHERE enrolment_id IN')) {
+                    return array(array('id' => 40, 'enrolment_id' => 20, 'teacher_id' => 15, 'state' => 'assigned', 'applicable_slot' => 1, 'assigned_at' => '2026-10-02 10:00:00', 'terminated_at' => null));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_commercial_offers WHERE beneficiary_student_id=%d')) {
+                    return array(array('id' => 50, 'reference_code' => 'OFF-50', 'state' => 'accepted', 'plan_kind' => 'full', 'currency' => 'IRR', 'base_amount_minor' => 12000000, 'discount_total_minor' => 1200000, 'amount_due_minor' => 10800000, 'promotion_id' => 5, 'promotion_amount_minor' => 1200000, 'account_adjustment_id' => null, 'account_adjustment_amount_minor' => null, 'committed_sessions' => 12, 'source_kind' => 'post_intro', 'authority_basis' => 'accepted_arrangement', 'course_id' => 3, 'teacher_id' => 15, 'issued_at' => '2026-10-02 10:02:00', 'expires_at' => null, 'beneficiary_name' => 'secret-student-name'));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_commercial_offer_obligations o')) {
+                    return array(array('offer_id' => 50, 'obligation_id' => 60, 'obligation_sequence' => 1, 'sessions_from' => 1, 'sessions_to' => 12, 'sessions_covered' => 12, 'amount_minor' => 10800000, 'currency' => 'IRR', 'due_at' => '2026-10-02 10:00:00', 'settlement_id' => 61, 'settled_amount' => 10800000, 'settlement_currency' => 'IRR', 'settled_at' => '2026-10-02 11:00:00', 'settlement_provider_mode' => 'manual', 'evidence_id' => 62, 'evidence_provider_key' => 'manual', 'evidence_kind' => 'payment', 'processing_state' => 'accepted', 'evidence_provider_mode' => 'manual', 'reason_code' => null));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_commercial_purchases WHERE beneficiary_student_id=%d')) {
+                    return array(array('id' => 70, 'reference_code' => 'PUR-70', 'offer_id' => 50, 'currency' => 'IRR', 'amount_minor' => 10800000, 'plan_kind' => 'full', 'state' => 'accepted', 'reconciliation_state' => 'matched', 'accepted_at' => '2026-10-02 11:00:00', 'first_evidence_id' => 62, 'created_at' => '2026-10-02 11:00:00'));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_commercial_entitlements WHERE beneficiary_student_id=%d')) {
+                    return array(array('id' => 80, 'reference_code' => 'ENT-80', 'purchase_id' => 70, 'session_count' => 12, 'state' => 'bound', 'term_id' => 30, 'enrolment_id' => 20, 'issued_at' => '2026-10-02 11:01:00', 'bound_at' => '2026-10-02 11:02:00'));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_commercial_term_funding_plans WHERE enrolment_id IN')) {
+                    return array(array('id' => 81, 'term_id' => 30, 'enrolment_id' => 20, 'entitlement_id' => 80, 'purchase_id' => 70, 'offer_id' => 50, 'committed_sessions' => 12, 'plan_kind' => 'full', 'bound_at' => '2026-10-02 11:02:00'));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_commercial_promotion_redemptions pr')) {
+                    return array(array('id' => 82, 'state' => 'consumed', 'offer_id' => 50, 'promotion_id' => 5, 'consumed_at' => '2026-10-02 11:00:00', 'revoked_at' => null, 'reason_code' => null, 'promotion_reference_code' => 'PROMO-5', 'kind' => 'percentage', 'percentage_bp' => 1000, 'fixed_amount_minor' => null, 'promotion_currency' => 'IRR', 'first_term_only' => 1, 'promotion_name' => 'secret-promo'));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_commercial_payment_evidence WHERE')) {
+                    return array(array('id' => 62, 'reference_code' => 'EVD-62', 'provider_key' => 'manual', 'evidence_kind' => 'payment', 'amount_minor' => 10800000, 'currency' => 'IRR', 'processing_state' => 'accepted', 'reason_code' => null, 'offer_id' => 50, 'purchase_id' => 70, 'obligation_id' => 60, 'provider_occurred_at' => '2026-10-02 10:50:00', 'ingested_at' => '2026-10-02 11:00:00', 'provider_mode' => 'manual', 'evidence_reference_digest' => 'secret-digest'));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_checkout_sessions WHERE student_id=%d')) {
+                    return array(array('id' => 83, 'offer_id' => 50, 'obligation_id' => 60, 'amount_minor' => 10800000, 'currency' => 'IRR', 'state' => 'completed', 'provider_key' => 'manual', 'provider_mode' => 'manual', 'created_at' => '2026-10-02 10:30:00', 'expires_at' => null, 'closed_at' => '2026-10-02 11:00:00', 'close_reason' => 'paid', 'provider_reference_digest' => 'secret-checkout'));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_intro_payment_obligations WHERE student_id=%d')) {
+                    return array(array('id' => 84, 'reference_code' => 'INT-84', 'booking_request_id' => 2, 'confirmation_id' => 1, 'teacher_id' => 15, 'course_id' => 3, 'currency' => 'IRR', 'amount_minor' => 0, 'state' => 'paid', 'provider_key' => 'manual', 'paid_at' => '2026-09-20 10:00:00', 'failed_at' => null, 'refunded_at' => null, 'failure_reason_code' => null, 'created_at' => '2026-09-19 10:00:00'));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_lessons WHERE student_id=%d')) {
+                    return array(array('id' => 501, 'reference_code' => 'LES-501', 'term_id' => 30, 'enrolment_id' => 20, 'teacher_id' => 15, 'lesson_type' => 'standard', 'lifecycle_state' => 'completed', 'status' => 'canonical', 'canonical_sequence' => 1, 'sequence_number' => null, 'completed_at' => '2026-12-10 10:36:00', 'cancelled_at' => null, 'archived_at' => null));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_commercial_exceptions WHERE student_id=%d')) {
+                    return array(array('id' => 85, 'reference_code' => 'CEX-85', 'reason_code' => 'snapshot_missing_for_lesson', 'severity' => 'blocking', 'state' => 'open', 'offer_id' => 50, 'purchase_id' => 70, 'obligation_id' => 60, 'occurrence_count' => 1, 'detected_at' => '2026-12-10 10:40:00', 'resolved_at' => null));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_payment_execution_commands c')) {
+                    return array(array('id' => 86, 'provider_key' => 'manual', 'mode' => 'manual', 'amount_minor' => 10800000, 'currency' => 'IRR', 'obligation_id' => 60, 'purchase_id' => 70, 'authorised_at' => '2026-10-02 10:50:00', 'result_state' => 'accepted', 'result_reason_code' => null, 'outcome_state' => 'confirmed', 'outcome_reason_code' => null));
+                }
+            }
             if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'failed_reads'
                 && (str_contains($sql, 'commercial_payment_evidence')
                     || str_contains($sql, 'commercial_exceptions')
@@ -1025,6 +1138,36 @@ namespace {
     $assert(is_array($financial) && ($financial['read_only'] ?? false) === true, 'Financial operational section must be present and read-only.');
     $actors = $meet['attendance_actors'] ?? null;
     $assert(is_array($actors) && ($actors['read_only'] ?? false) === true, 'Attendance actor diagnostic section must be present and read-only.');
+    $operational = $out['operational_verification'] ?? null;
+    $assert(is_array($operational) && ($operational['read_only'] ?? false) === true, 'Operational verification section must be present and read-only.');
+    $financeVerification = $operational['finance_exception_verification'] ?? array();
+    $attendanceVerification = $operational['attendance_delivery_verification'] ?? array();
+    $studentVerification = $operational['student_payment_verification'] ?? array();
+    $assert(($financeVerification['read_only'] ?? false) === true && ($attendanceVerification['read_only'] ?? false) === true && ($studentVerification['read_only'] ?? false) === true, 'Operational verification subsections must be explicitly read-only.');
+    if ($mode === 'operational_verification') {
+        $assert(($financeVerification['read_status'] ?? array()) === array('open_exceptions' => 'ok', 'resolved_exceptions' => 'ok', 'batch_runs' => 'ok', 'draft_refusals' => 'ok'), 'Finance exception verification read status must be ok.');
+        $assert(count($financeVerification['open_exception_rows'] ?? array()) === 2 && array_key_exists('lesson_id', $financeVerification['open_exception_rows'][0] ?? array()) && $financeVerification['open_exception_rows'][0]['lesson_id'] === null && ($financeVerification['open_exception_rows'][1]['lesson_id'] ?? 0) === 502, 'Finance exception rows must expose Lesson scope truthfully.');
+        $assert(($financeVerification['batch_runs'][0]['period_start'] ?? '') === '2026-11-21 20:30:00' && ($financeVerification['batch_runs'][0]['failed_or_missing_teachers'][0]['teacher_id'] ?? 0) === 15, 'Finance batch-run period/teacher linkage is wrong.');
+        $assert(count($financeVerification['candidate_missing_snapshot_lessons'][0]['lessons'] ?? array()) === 1 && ($financeVerification['candidate_missing_snapshot_lessons'][0]['lessons'][0]['lesson_id'] ?? 0) === 501, 'Candidate missing-snapshot Lesson linkage is wrong.');
+        $assert(($financeVerification['resolved_snapshot_exceptions']['recent'][0]['capture_recovered_audit'] ?? false) === true && ($financeVerification['resolved_snapshot_exceptions']['recent'][0]['lesson_snapshot_present'] ?? false) === true, 'Resolved exception capture evidence is wrong.');
+        $assert(($attendanceVerification['read_status'] ?? array()) === array('cases' => 'ok', 'completed_missing_snapshot' => 'ok', 'past_ended_authorised_without_case' => 'ok'), 'Attendance verification read status must be ok.');
+        $attendanceCase = $attendanceVerification['cases'][0] ?? array();
+        $assert(($attendanceCase['case_id'] ?? 0) === 21 && ($attendanceCase['snapshot_present'] ?? false) === true && ($attendanceCase['payability_disposition'] ?? '') === 'payable' && ($attendanceCase['statement_line_present'] ?? false) === true, 'Attendance case end-to-end linkage is wrong.');
+        $assert(($attendanceVerification['completed_lessons_missing_snapshot'][0]['lesson_id'] ?? 0) === 777 && ($attendanceVerification['past_ended_authorised_without_case'][0]['lesson_id'] ?? 0) === 888, 'Attendance missing-snapshot/ended-lesson details are wrong.');
+        $assert(($studentVerification['requested'] ?? false) === true && ($studentVerification['found'] ?? false) === true && ($studentVerification['student']['student_id'] ?? 0) === 35, 'Student payment verification lookup is wrong.');
+        foreach (($studentVerification['read_status'] ?? array()) as $sectionKey => $sectionStatus) {
+            $assert($sectionStatus === 'ok', 'Student payment verification read must be ok: ' . $sectionKey);
+        }
+        $assert(($studentVerification['summary']['offer_count'] ?? 0) === 1 && ($studentVerification['summary']['settled_obligation_count'] ?? 0) === 1 && ($studentVerification['summary']['settlement_provider_modes']['manual'] ?? 0) === 1, 'Student payment summary is wrong.');
+        $assert(($studentVerification['payment_evidence'][0]['provider_mode'] ?? '') === 'manual' && ($studentVerification['payment_execution_commands'][0]['result_state'] ?? '') === 'accepted', 'Student payment evidence/command details are wrong.');
+        $operationalJson = (string) json_encode($operational, JSON_UNESCAPED_SLASHES);
+        foreach (array('secret-teacher-name', 'secret-teacher-email', 'secret-resolution-note', 'secret-student-email', 'secret-student-name', 'secret-conditions', 'secret-promo', 'secret-digest', 'secret-checkout') as $secret) {
+            $assert(strpos($operationalJson, $secret) === false, 'Operational verification diagnostic leaked a sensitive/free-text field: ' . $secret);
+        }
+    }
+    if ($mode === 'failed_reads') {
+        $assert(($financeVerification['read_status']['open_exceptions'] ?? '') === 'read_failed' && ($attendanceVerification['read_status']['cases'] ?? '') === 'read_failed', 'Operational verification reads must fail closed when tables are unavailable.');
+    }
 
     if (in_array($mode, array('default', 'isolated_stub'), true)) {
         $assert(($migration['teacher_principal_projection_mismatch_count'] ?? null) === 1, 'Teacher principal projection drift count is wrong.');
@@ -1126,7 +1269,7 @@ namespace {
     }
 
     if ($mode === 'default') {
-        foreach (array('edges', 'options_absent', 'options_malformed', 'hardening', 'failed_reads', 'isolated_stub', 'legacy_cron', 'unknown_recurrence_cron', 'third_party_cron', 'malformed_cron', 'malformed_root_cron', 'malformed_structure_cron', 'legacy_booking_recovery') as $childMode) {
+        foreach (array('edges', 'options_absent', 'options_malformed', 'hardening', 'failed_reads', 'isolated_stub', 'legacy_cron', 'unknown_recurrence_cron', 'third_party_cron', 'malformed_cron', 'malformed_root_cron', 'malformed_structure_cron', 'legacy_booking_recovery', 'operational_verification') as $childMode) {
             $output = array();
             $exitCode = 0;
             exec('DZN_DIAG_UNIT_MODE=' . escapeshellarg($childMode) . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' 2>&1', $output, $exitCode);

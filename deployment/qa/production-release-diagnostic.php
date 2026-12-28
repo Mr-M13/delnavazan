@@ -1569,8 +1569,13 @@ $financeCandidateMissingLessons = array();
 foreach ($financeTeacherIdsWithoutLesson as $teacherId => $exceptionRefs) {
     $period = $financeTeacherCandidatePeriods[$teacherId] ?? null;
     $baseWhereForTeacher = "l.teacher_id=%d AND l.archived_at IS NULL AND l.activity_type<>'test' AND snapshot.id IS NULL
-        AND ((l.record_model='canonical_term_lesson_v1' AND l.lifecycle_state IN ('completed','cancelled'))
-             OR (l.record_model='legacy_phase1' AND l.status IN ('completed','cancelled')))";
+        AND ((l.record_model='canonical_term_lesson_v1' AND l.lesson_type IN ('standard','replacement') AND l.lifecycle_state IN ('completed','cancelled'))
+             OR (l.record_model='legacy_phase1' AND l.lesson_type='introductory' AND l.term_id IS NULL AND l.status IN ('completed','cancelled')))
+        AND NOT EXISTS (SELECT 1 FROM {$p}commercial_term_funding_plans plan
+            WHERE plan.term_id=l.term_id AND EXISTS (
+                SELECT 1 FROM {$p}commercial_obligation_settlements settlement
+                INNER JOIN {$p}commercial_offer_obligations obligation ON obligation.id=settlement.obligation_id
+                WHERE obligation.offer_id=plan.offer_id AND settlement.provider_mode NOT IN ('live','manual','platform')))";
     $queryForTeacher = static function (string $whereSql, array $args) use ($wpdb, $p, $readOperationalRows, $mapMissingSnapshotLesson): array {
         list($rows, $read) = $readOperationalRows(
             "SELECT l.id lesson_id,l.teacher_id,l.term_id,l.enrolment_id,l.record_model,l.lifecycle_state,l.status,l.lesson_type,l.canonical_sequence,l.completed_at,l.cancelled_at,
@@ -1808,7 +1813,7 @@ if ($cronReadStatus === 'ok') {
             break;
         }
     }
-} elseif (in_array($cronReadStatus, array('absent', 'legacy_versionless'), true)) {
+} elseif ($cronReadStatus === 'absent') {
     $directTermWorkerScheduled = false;
 }
 $directTermVerification = array(

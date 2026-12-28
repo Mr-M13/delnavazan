@@ -395,6 +395,45 @@ if ($mode === 'setup') {
     ));
     dzn_release_diagnostic_runtime_assert($exceptionInserted !== false, 'student verification finance exception fixture failed: ' . $wpdb->last_error);
     $exceptionId = (int) $wpdb->insert_id;
+    $legacyStart = gmdate('Y-m-d H:i:s', time() - 7200);
+    $legacyEnd = gmdate('Y-m-d H:i:s', time() - 3600);
+    $legacyLessonInserted = $wpdb->insert($p . 'lessons', array(
+        'uid' => $uid('RDL'),
+        'reference_code' => null,
+        'student_id' => 1,
+        'teacher_id' => 1,
+        'course_id' => 1,
+        'enrolment_id' => null,
+        'term_id' => null,
+        'lesson_type' => 'introductory',
+        'status' => 'completed',
+        'sequence_number' => 1,
+        'current_schedule_version_id' => null,
+        'created_at' => $now,
+        'updated_at' => $now,
+        'created_by' => 1,
+        'updated_by' => 1,
+        'completed_at' => $now,
+        'record_model' => 'legacy_phase1',
+        'activity_type' => 'production',
+    ));
+    dzn_release_diagnostic_runtime_assert($legacyLessonInserted !== false, 'student verification legacy Lesson fixture failed: ' . $wpdb->last_error);
+    $legacyLessonId = (int) $wpdb->insert_id;
+    $legacyScheduleInserted = $wpdb->insert($p . 'lesson_schedule_versions', array(
+        'lesson_id' => $legacyLessonId,
+        'version_number' => 1,
+        'starts_at_utc' => $legacyStart,
+        'ends_at_utc' => $legacyEnd,
+        'schedule_timezone' => 'UTC',
+        'local_wall_date' => gmdate('Y-m-d', (int) strtotime($legacyStart . ' UTC')),
+        'local_wall_time' => gmdate('H:i:s', (int) strtotime($legacyStart . ' UTC')),
+        'created_at' => $now,
+        'superseded_at' => null,
+    ));
+    dzn_release_diagnostic_runtime_assert($legacyScheduleInserted !== false, 'student verification legacy schedule fixture failed: ' . $wpdb->last_error);
+    $legacyScheduleId = (int) $wpdb->insert_id;
+    $legacyUpdated = $wpdb->update($p . 'lessons', array('current_schedule_version_id' => $legacyScheduleId), array('id' => $legacyLessonId));
+    dzn_release_diagnostic_runtime_assert($legacyUpdated !== false, 'student verification legacy schedule link failed: ' . $wpdb->last_error);
     $jobInserted = $wpdb->insert($p . 'direct_term_activation_jobs', array(
         'uid' => $uid('RDJ'),
         'purchase_id' => 999991,
@@ -414,7 +453,7 @@ if ($mode === 'setup') {
     ));
     dzn_release_diagnostic_runtime_assert($jobInserted !== false, 'student verification direct-term job fixture failed: ' . $wpdb->last_error);
     $jobId = (int) $wpdb->insert_id;
-    echo json_encode(array('student_verification_fixture' => true, 'student_id' => $studentId, 'enrolment_id' => $enrolmentId, 'offer_id' => $offerId, 'exception_id' => $exceptionId, 'direct_term_job_id' => $jobId)), "\n";
+    echo json_encode(array('student_verification_fixture' => true, 'student_id' => $studentId, 'enrolment_id' => $enrolmentId, 'offer_id' => $offerId, 'exception_id' => $exceptionId, 'direct_term_job_id' => $jobId, 'legacy_lesson_id' => $legacyLessonId)), "\n";
 } elseif ($mode === 'snapshot_after_salt_delete') {
     $placeholders = implode(',', array_fill(0, count($saltOptions), '%s'));
     $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name IN ({$placeholders})", ...$saltOptions));

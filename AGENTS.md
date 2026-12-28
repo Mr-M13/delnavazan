@@ -1093,9 +1093,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   required `Post-intro runtime lifecycle` check (`DZN_RUNTIME_STATE_DIR=/tmp/dzn-restore-point-fallback-runtime`,
   `DZN_COMPOSE_PROJECT=dzn-restore-point-fallback-runtime`, `DZN_WP_PORT=18108`): with a WP-CLI
   wrapper that fails `db export`/`db import` like the hardened production CLI while returning the
-  stack's database settings, it proves real `mariadb-dump` and `mariadb` clients round-trip a probe
-  table (including utf8mb4 data) through a pre-restore safety copy and direct import into MariaDB
-  11.4, with `MYSQL_PWD`-only credentials, sidecar/gzip integrity and no password in argv/logs.
+  stack's database settings, it proves real `mariadb-dump` and `mariadb` clients invoked with
+  `--no-defaults` and an explicit `--protocol=TCP` round-trip a probe table (including utf8mb4
+  data) through a pre-restore safety copy and direct import into MariaDB 11.4, preserving argument
+  order and endpoint with `MYSQL_PWD`-only credentials, sidecar/gzip integrity and no password in
+  argv/logs. The runtime fixture establishes the same persistent root maintenance marker before
+  calling the restored import path.
   Running these suites inside the already-required
   `Post-intro runtime lifecycle` check makes it enforceable without changing the `Protect main`
   ruleset. No owner settings action is required, and no administrator bypass is used or needed.
@@ -1363,11 +1366,41 @@ is optional strict parity. Docker is required only for the runtime suites.
   the deployed code, and prints the point's build identity to redeploy. Both its pre-restore safety
   export and database import keep WP-CLI as primary and fall back to direct `mariadb-dump`/
   `mysqldump` and `mariadb`/`mysql` clients with the password only in `MYSQL_PWD` when the hardened
-  production PHP CLI cannot run WP-CLI database commands. For isolated non-production drills only,
-  `--config-override <absolute-php-file>` with `--allow-alt-root` stages an isolated `wp-config.php`
-  (fresh salts/DB config) before the restored tree moves into place; it is refused without
-  `--allow-alt-root`, on the canonical production root, for relative/symlink/unreadable/invalid
-  files, or when the override resolves inside the canonical production tree. Its source contract is
+  production PHP CLI cannot run WP-CLI database commands. Isolated non-production drills require
+  `--allow-alt-root` **and** `--config-override <absolute-php-file>`; the override and live
+  alt-root `wp-config.php` must both use a narrow allowlisted literal define form with identical
+  `DB_NAME`/`DB_USER`/`DB_PASSWORD`/`DB_HOST` values (exact PHP string-literal decoding; unsupported
+  escapes refused) and a local DB transport that primary and direct clients interpret identically:
+  `localhost`, `localhost:/absolute/socket`, `127.0.0.1[:port]` or `[::1][:port]` (direct TCP
+  clients receive `--protocol=TCP`; socket uses `--socket` with no ambiguous host), enforced before
+  any WordPress bootstrap or mutation. The validated override bytes are hash-bound to a private
+  copy, atomically installed over a non-symlink live config for pre-swap operations (no-follow
+  replacement), and staged as the restored `wp-config.php` (fresh salts/DB config); failed tree or
+  config recovery preserves the original config/previous tree and target lock and reports the path.
+  It is refused without `--allow-alt-root`, on the canonical production root, for
+  relative/symlink/unreadable/invalid/ambiguous/conditional/duplicate/commented-only/disallowed
+  config, when the override resolves inside the canonical production tree, or on a DB-target or
+  local-transport mismatch. The archived `wp-config.php` is excluded during override extraction;
+  a private ownership-checked restore lock keyed to the canonical target root (independent of
+  backup storage) serializes mutations; file staging, regular archive root/config/plugin/theme
+  checks, archive-vs-manifest strictly parsed unconditional single-declaration build/schema
+  identity, and staged maintenance-barrier verification all complete before pre-restore
+  export/import. The maintenance barrier is the WordPress root `.maintenance` file with a
+  non-expiring operator-cleared `$upgrading = PHP_INT_MAX` value (matching WordPress's active
+  rule while never time-expiring; verified at staging, immediately before the primary import,
+  again before any direct fallback and once more at the direct client launch boundary after
+  fallback connection discovery, before/after swap and around smoke; barrier loss stops the
+  restore without retrying, reports possible partial database state, and failure recovery
+  restores the persistent barrier until an operator verifies/clears it), not
+  `wp-content/.maintenance`; `--dry-run` invokes no WP-CLI for drills; schema/build identity is
+  parsed from plugin files without loading plugins and validates the canonical top-level bootstrap
+  header (only the `defined('ABSPATH') || exit;` guard and complete literal `define` statements may
+  precede the single target declaration; early-return/unreachable, inactive/control-scope, mixed,
+  concatenated, duplicate and conflicting declarations rejected); direct fallback clients use
+  `--no-defaults` and explicit `--protocol=TCP`/`SOCKET` with no implicit host/transport; and
+  `backup-point.sh` verifies captured-archive plugin identity, plugin schema, theme asset and tar
+  exit status. Non-canonical drills require an explicit http(s) loopback `DZN_RESTORE_SMOKE_URL`
+  (curl bypasses proxy/curlrc). Its source contract is
   `bash deployment/qa/backup-rollback-contract.sh`, which runs in the PR gate's production
   tooling step and is offline; the real-MariaDB proof runs via
   `platform/runtime/bin/run-restore-point-fallback-runtime.sh` in the required

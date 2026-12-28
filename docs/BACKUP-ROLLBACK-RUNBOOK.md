@@ -476,35 +476,78 @@ The direct fallback needs `mariadb-dump` or `mysqldump` for export and `mariadb`
 import on the host. Both the offline `deployment/qa/backup-rollback-contract.sh` (WP-CLI export and
 import failure, safe argv/`MYSQL_PWD`, exact bytes, sidecar/manifest, fail-closed ordering) and the
 real-MariaDB `platform/runtime/bin/run-restore-point-fallback-runtime.sh` (MariaDB 11.4 with a
-`proc_open`-disabled WP-CLI wrapper) prove the fallback paths. The offline checks do not replace
+`proc_open`-disabled WP-CLI wrapper, the persistent maintenance marker established in its scratch
+root, and direct clients invoked with `--no-defaults` plus an explicit protocol, preserving
+argument order and endpoint) prove the fallback paths. The offline checks do not replace
 the isolated production-parity restore rehearsal (§7 and the operator package); recovery readiness
 is not claimed until that rehearsal succeeds.
 
 **Isolated drill config override:** a restored point contains the production `wp-config.php` (live
-credentials and salts) and the database may contain encrypted provider settings. For an isolated
-drill on a non-canonical root, pass `--config-override /absolute/path/to/isolated-wp-config.php`
-together with `--allow-alt-root`: the file must be an absolute regular non-symlink readable PHP
-file, must not resolve inside the canonical production tree, is refused on the canonical production
-root and without `--allow-alt-root`, is re-validated and staged as the restored `wp-config.php`
-(mode `0600`, replacing any archived config before the tree moves) before the restored tree moves
-into place. The override must point at the isolated database, use fresh salts and isolated
-`WP_HOME`/`WP_SITEURL` and the isolated site URL, and must never contain production secrets.
-Existing encrypted provider settings then fail closed under the fresh salts; production DB
-credentials are not used by the restored tree.
+credentials and salts) and the database may contain encrypted provider settings. Isolated drills on
+a non-canonical root **require** `--allow-alt-root` together with
+`--config-override /absolute/path/to/isolated-wp-config.php`; omitting the override is refused. The
+override config and the live alt-root `wp-config.php` must both use a narrow allowlisted literal
+define form (only literal `define()` statements for DB/salt/WP_DEBUG/WP_HOME/WP_SITEURL/
+WP_ENVIRONMENT_TYPE settings, optional `$table_prefix` string and the standard
+`require_once ABSPATH . 'wp-settings.php'`; comments are ignored and conditional, duplicate,
+dynamic, non-literal, disallowed routing settings such as `WP_CONTENT_DIR` or alternate-routing
+configuration is refused) defining identical `DB_NAME`, `DB_USER`, `DB_PASSWORD` and `DB_HOST`
+values (exact PHP string-literal decoding; unsupported escapes refused), and `DB_HOST` must use a
+local transport interpreted identically by WordPress and direct clients: `localhost`,
+`localhost:/absolute/socket`, `127.0.0.1[:port]` or `[::1][:port]` (direct TCP clients receive
+`--protocol=TCP`; socket uses `--socket` with no ambiguous host). The live `wp-config.php` must be a
+regular non-symlink file inside the root.
+This check runs before any WordPress bootstrap or mutation; a private copy of the exact validated
+override bytes is hash-bound and atomically installed over the live drill config for pre-swap
+operations (never replacing a symlink), and staged as restored `wp-config.php` (mode `0600`,
+archived config excluded during extraction). Recovery is no-follow atomic replacement; if a
+failed swap/tree move-back or config restore cannot restore the original live tree/config, the
+original config/previous tree and target lock are preserved and their paths reported for the
+operator before any cleanup. A mismatch or unsafe config is refused before maintenance, export or
+import so a drill cannot reach a remote/production database. The override must point at the isolated database, use
+fresh salts and isolated `WP_HOME`/`WP_SITEURL` and the isolated site URL, and must never contain
+production secrets. Existing encrypted provider settings then fail closed under the fresh salts.
+A private ownership-checked restore lock keyed to the target root parent (independent of backup
+storage) serializes mutations. File staging, archive regular-member/plugin-identity checks and
+staged maintenance-barrier activation/verification all complete before the pre-restore
+export/import. The authoritative barrier is the WordPress root `.maintenance` file (not
+`wp-content/.maintenance`) with `$upgrading = PHP_INT_MAX`, an operator-cleared barrier that
+cannot expire with time under WordPress's `$upgrading > time()-600` rule; the script verifies it at
+staging, immediately before the primary database import, before any direct fallback and again at
+the direct client launch boundary after fallback connection discovery, before/after swap and
+around smoke (stale/replaced markers are replaced), and stops without retrying if it is lost,
+reporting possible partial database state when a client already ran. It
+only removes the barrier after verified deactivation, and failure recovery restores the persistent
+barrier and leaves the site closed until an operator verifies and clears it, with failures reported
+honestly and centralized recovery. Direct fallback clients use
+`--no-defaults` and explicit `--protocol=TCP`/`SOCKET`, so client option-file defaults cannot
+redirect the validated connection. `--dry-run` for drills invokes no WP-CLI; restore verifies
+strictly parsed archived plugin build/schema declarations against the manifest before any mutation
+by validating the canonical top-level bootstrap header: only the `defined('ABSPATH') || exit;`
+guard and complete literal defines may precede the single target declaration; early-return or
+otherwise unreachable, inactive/control-scope, nonliteral, concatenated, duplicate and conflicting
+declarations are rejected.
 
 To run the isolated drill, export before invoking the restore tool:
-`WP_ENVIRONMENT_TYPE=production` (required by the tool and set only inside the isolated target),
-`DZN_BACKUP_ROOT=/srv/dzn-isolated/backups`, `DZN_BACKUP_WP_ROOT=/srv/dzn-isolated/site/public_html`
-(a non-production path whose final component must be `public_html` because the archive top-level
-directory is `public_html` and `restore-point.sh` extracts/requires
-`$stage/$(basename "$DZN_ROOT")/wp-config.php` and `wp-load.php`; a root at
+`WP_ENVIRONMENT_TYPE=production` (required explicitly for drills and set only inside the isolated
+target), `DZN_BACKUP_ROOT=/srv/dzn-isolated/backups`,
+`DZN_BACKUP_WP_ROOT=/srv/dzn-isolated/site/public_html` (a non-production path whose final
+component must be `public_html` because the archive top-level directory is `public_html` and
+`restore-point.sh` extracts/requires `$stage/$(basename "$DZN_ROOT")/wp-config.php`,
+`wp-load.php`, the platform plugin identity file and a regular theme static asset; a root at
 `~/domains/delnavazan.com/public_html`, even on the isolated VM, is treated as canonical production
-and refuses `--config-override`) and `DZN_RESTORE_SMOKE_URL=http://127.0.0.1:<isolated-port>` (never
-the production URL; with blocked egress the default production smoke would fail after the
-import/file swap and leave maintenance active). The live alt-root `wp-config.php` before the
-restore must target the isolated database with fresh salts and report
-`wp_get_environment_type() === 'production'`; the override config does the same for the restored
-tree and is always supplied with `--allow-alt-root` and `--confirm RESTORE`:
+and refuses `--config-override`) and
+`DZN_RESTORE_SMOKE_URL=http://127.0.0.1:<isolated-port>` (explicit loopback http(s) origin only;
+uppercase loopback hosts are accepted; production hosts, credentials, query/fragment and non-root
+paths are refused for non-canonical drills; curl bypasses proxy/curlrc and uses `--proto
+'=http,https'`). The live alt-root
+`wp-config.php` before the restore must target the isolated local database with fresh salts and
+narrow literal DB defines matching the override, contain matching WordPress core and the
+Delnavazan plugin/theme build code (schema/build constants are read from the plugin file without
+loading plugins), and report `wp_get_environment_type() === 'production'`; the override config does
+the same for the restored tree and is always supplied with `--allow-alt-root` and `--confirm
+RESTORE`. `--dry-run`/restore verify regular archive members and archived plugin build/schema
+against the manifest before any mutation; keep it as the first step:
 
 ```sh
 bash deployment/qa/restore-point.sh --dry-run --allow-alt-root \

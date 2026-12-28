@@ -77,6 +77,124 @@ dzn_canonical(){
   ( cd "$1" 2>/dev/null && pwd -P ) || printf '%s' "$1"
 }
 
+# Read a literal string define from a PHP file without executing it. Loading the
+# platform plugin merely to read its build identity can run plugins_loaded and
+# invoke Migrator::maybe_upgrade() before the backup point exists.
+php_string_define(){
+  local file="$1" name="$2"
+  php -r '
+    function dzn_id_string($lit){
+      if(!is_string($lit)||strlen($lit)<2) return array("error"=>"bad");
+      $q=$lit[0]; $end=$lit[strlen($lit)-1];
+      if(($q!==chr(39)&&$q!=="\"")||$end!==$q) return array("error"=>"bad");
+      $body=substr($lit,1,-1); $out=""; $len=strlen($body);
+      for($i=0;$i<$len;$i++){
+        $c=$body[$i];
+        if($c!=="\\"){ $out.=$c; continue; }
+        if($i+1>=$len) return array("error"=>"bad");
+        $n=$body[++$i];
+        if($q===chr(39)){
+          if($n==="\\"||$n===chr(39)){$out.=$n;} else {$out.="\\".$n;}
+          continue;
+        }
+        if($n==="n")$out.="\n";
+        elseif($n==="r")$out.="\r";
+        elseif($n==="t")$out.="\t";
+        elseif($n==="v")$out.="\v";
+        elseif($n==="e")$out.="\x1b";
+        elseif($n==="f")$out.="\f";
+        elseif($n==="\\")$out.="\\";
+        elseif($n==="\"")$out.="\"";
+        elseif($n==="\$")$out.="\$";
+        else return array("error"=>"unsupported_escape");
+      }
+      return array("ok"=>true,"value"=>$out);
+    }
+    $file=(string)($argv[1]??""); $name=(string)($argv[2]??"");
+    $src=is_file($file)?@file_get_contents($file):false;
+    if(!is_string($src)){exit(2);}
+    $tokens=token_get_all($src); $n=count($tokens);
+    $skip=function($j) use($tokens,$n){
+      while($j<$n&&is_array($tokens[$j])&&in_array($tokens[$j][0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$j++;}
+      return $j;
+    };
+    $parseDefine=function($i) use($tokens,$n,$skip){
+      $j=$skip($i+1);
+      if(($tokens[$j]??null)!=="(") return null;
+      $j=$skip($j+1);
+      if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING) return null;
+      $nameDec=dzn_id_string($tokens[$j][1]);
+      if(!isset($nameDec["ok"])) return null;
+      $j=$skip($j+1);
+      if(($tokens[$j]??null)!==",") return null;
+      $j=$skip($j+1);
+      if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING) return null;
+      $valDec=dzn_id_string($tokens[$j][1]);
+      if(!isset($valDec["ok"])) return null;
+      $j=$skip($j+1);
+      if(($tokens[$j]??null)!==")") return null;
+      $j=$skip($j+1);
+      if(($tokens[$j]??null)!==";") return null;
+      return array($nameDec["value"],$valDec["value"],$j+1);
+    };
+    $valid=0; $valueOut=null; $conflict=false; $i=0;
+    // The package identity must appear in the canonical top-level bootstrap
+    // header: only the ABSPATH guard and complete literal define statements may
+    // precede it. This rejects early return/exit or any other unreachable header.
+    while($i<$n){
+      $i=$skip($i);
+      if($i>=$n) break;
+      $tok=$tokens[$i];
+      if(is_array($tok)&&$tok[0]===T_OPEN_TAG){$i++; continue;}
+      if(!is_array($tok)||$tok[0]!==T_STRING){$conflict=true; break;}
+      $word=strtolower($tok[1]);
+      if($word==="defined"){
+        $j=$skip($i+1);
+        if(($tokens[$j]??null)!=="("){$conflict=true;break;}
+        $j=$skip($j+1);
+        if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING){$conflict=true;break;}
+        $g=dzn_id_string($tokens[$j][1]);
+        if(!isset($g["ok"])||$g["value"]!=="ABSPATH"){$conflict=true;break;}
+        $j=$skip($j+1);
+        if(($tokens[$j]??null)!==")"){$conflict=true;break;}
+        $j=$skip($j+1);
+        $op=$tokens[$j]??null;
+        if(!(is_array($op)&&in_array($op[0],array(T_BOOLEAN_OR,T_LOGICAL_OR),true))){$conflict=true;break;}
+        $j=$skip($j+1);
+        $ex=$tokens[$j]??null;
+        if(!(is_array($ex)&&$ex[0]===T_EXIT)){$conflict=true;break;}
+        $j=$skip($j+1);
+        if(($tokens[$j]??null)!==";"){$conflict=true;break;}
+        $i=$j+1; continue;
+      }
+      if($word==="define"){
+        $parsed=$parseDefine($i);
+        if($parsed===null){$conflict=true;break;}
+        if($parsed[0]===$name){$valid++;$valueOut=$parsed[1];$i=$parsed[2];break;}
+        $i=$parsed[2]; continue;
+      }
+      $conflict=true; break;
+    }
+    if($valid!==1){$conflict=true;}
+    if(!$conflict){
+      for(;$i<$n;$i++){
+        $tok=$tokens[$i];
+        if(!is_array($tok)||in_array($tok[0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)) continue;
+        if($tok[0]===T_CONSTANT_ENCAPSED_STRING){
+          $dec=dzn_id_string($tok[1]);
+          if(isset($dec["ok"])&&$dec["value"]===$name){$conflict=true;break;}
+        }
+        if($tok[0]===T_STRING&&strtolower($tok[1])==="define"){
+          $parsed=$parseDefine($i);
+          if($parsed!==null && $parsed[0]===$name){$conflict=true;break;}
+        }
+      }
+    }
+    if(!$conflict&&$valid===1){echo $valueOut;exit(0);}
+    exit(4);
+  ' "$file" "$name" 2>/dev/null
+}
+
 # Print the path of $1 relative to $2 when $1 is inside $2, else nothing.
 dzn_under(){
   local child="$1" parent="${2%/}"
@@ -190,7 +308,7 @@ push_offsite(){
 }
 
 main(){
-  local arg env_type build schema stamp created point base parent excluded rel_backup
+  local arg env_type build schema plugin_identity plugin_schema stamp created point base parent excluded rel_backup member_types required theme_probe_ok static_rel captured_identity captured_build captured_schema
   local db_sha files_sha db_bytes files_bytes offsite='skipped' tar_args=()
 
   for arg in "$@"; do
@@ -223,11 +341,15 @@ main(){
   env_type="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes eval 'echo function_exists("wp_get_environment_type") ? wp_get_environment_type() : "unknown";')"
   [[ "$env_type" == 'production' ]] || fail "refusing: wp_get_environment_type() is '$env_type', not 'production'"
 
-  build="$(wp --path="$DZN_ROOT" eval 'echo defined("DZN_PLATFORM_BUILD_ID") ? (string) DZN_PLATFORM_BUILD_ID : "";' 2>/dev/null || true)"
+  plugin_identity="$DZN_ROOT/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
+  build="$(php_string_define "$plugin_identity" DZN_PLATFORM_BUILD_ID || true)"
   [[ "$build" =~ $BUILD_RE ]] || fail "refusing: deployed build identity '$build' is not main-<12 hex>; deploy the current production build first"
 
   schema="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes eval 'echo (string) get_option("dzn_platform_schema_version", "");')"
   [[ "$schema" =~ $SCHEMA_RE ]] || fail "refusing: dzn_platform_schema_version is '$schema', not a numeric schema version"
+  plugin_schema="$(php_string_define "$plugin_identity" DZN_PLATFORM_SCHEMA_VERSION || true)"
+  [[ "$plugin_schema" =~ $SCHEMA_RE ]] || fail "refusing: deployed Platform schema constant is unreadable; cannot take a restorable point"
+  [[ "$plugin_schema" == "$schema" ]] || fail "refusing: deployed Platform schema constant '$plugin_schema' does not match dzn_platform_schema_version '$schema'"
 
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   [[ "$stamp" =~ $POINT_RE ]] || fail 'could not derive a UTC point name'
@@ -260,21 +382,49 @@ main(){
     elif command -v mysqldump >/dev/null 2>&1; then dump='mysqldump'
     fi
     [[ -n "$dump" ]] || fail 'database export failed and neither mariadb-dump nor mysqldump is installed'
-    local db_name db_user db_pass db_host host port socket rest
+    local db_name db_user db_pass db_host host port socket rest protocol
     db_name="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes config get DB_NAME)" || fail 'database name is unavailable'
     db_user="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes config get DB_USER)" || fail 'database user is unavailable'
     db_pass="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes config get DB_PASSWORD)" || fail 'database password is unavailable'
     db_host="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes config get DB_HOST)" || fail 'database host is unavailable'
     [[ -n "$db_name" && -n "$db_user" ]] || fail 'database credentials are incomplete'
-    host="$db_host"; port=''; socket=''
-    if [[ "$db_host" == *:* ]]; then
-      host="${db_host%%:*}"; rest="${db_host#*:}"
-      if [[ "$rest" =~ ^[0-9]+$ ]]; then port="$rest"; else socket="$rest"; fi
-    fi
+    host="$db_host"; port=''; socket=''; rest=''; protocol=''
+    case "$db_host" in
+      localhost)
+        host='localhost'; protocol='SOCKET' ;;
+      localhost:/*)
+        host=''; socket="${db_host#localhost:}"; protocol='SOCKET' ;;
+      localhost:*)
+        rest="${db_host#localhost:}"
+        [[ "$rest" =~ ^[0-9]+$ ]] || fail 'database host is malformed'
+        host='localhost'; port="$rest"; protocol='TCP' ;;
+      127.0.0.1)
+        host='127.0.0.1'; protocol='TCP' ;;
+      127.0.0.1:*)
+        rest="${db_host#127.0.0.1:}"
+        [[ "$rest" =~ ^[0-9]+$ ]] || fail 'database host is malformed'
+        host='127.0.0.1'; port="$rest"; protocol='TCP' ;;
+      \[::1\])
+        host='::1'; protocol='TCP' ;;
+      \[::1\]:*)
+        rest="${db_host#\[::1\]:}"
+        [[ "$rest" =~ ^[0-9]+$ ]] || fail 'database host is malformed'
+        host='::1'; port="$rest"; protocol='TCP' ;;
+      /*)
+        fail 'database host is malformed' ;;
+      *:*)
+        host="${db_host%%:*}"; rest="${db_host#*:}"
+        [[ "$rest" =~ ^[0-9]+$ ]] || fail 'database host is malformed'
+        port="$rest"; protocol='TCP' ;;
+      *)
+        host="$db_host"; protocol='TCP' ;;
+    esac
     if [[ -z "$socket" && "$host" == 'localhost' ]]; then
       socket="$(php -r 'echo ini_get("mysqli.default_socket");' 2>/dev/null || true)"
     fi
-    local args=(--add-drop-table --single-transaction --quick --default-character-set=utf8mb4)
+    [[ -n "$protocol" ]] || fail 'database transport protocol is unknown'
+    if [[ "$protocol" == 'SOCKET' && -z "$socket" ]]; then fail 'database socket path is unavailable'; fi
+    local args=(--no-defaults --protocol="$protocol" --add-drop-table --single-transaction --quick --default-character-set=utf8mb4)
     [[ -n "$host" && "$host" != 'localhost' ]] && args+=(--host="$host")
     [[ -n "$port" ]] && args+=(--port="$port")
     [[ -n "$socket" ]] && args+=(--socket="$socket")
@@ -309,9 +459,7 @@ main(){
   fi
   tar_args+=("$base")
   tar_rc=0
-  if ! tar "${tar_args[@]}"; then
-    tar_rc=$?
-  fi
+  tar "${tar_args[@]}" || tar_rc=$?
   # A live WordPress site always has writers inside wp-content (cron, uploads,
   # sessions), so tar routinely exits 1 with "file changed as we read it".
   # That archive is internally consistent and usable for restore, and the
@@ -328,13 +476,34 @@ main(){
   write_sidecar "$DZN_WORK" 'public_html.tar.gz' "$files_sha"
   files_sha="$(verify_archive "$DZN_WORK" 'public_html.tar.gz')" || fail 'file archive failed verification'
   files_bytes="$(file_bytes "$DZN_WORK/public_html.tar.gz")"
-  tar -tzf "$DZN_WORK/public_html.tar.gz" > "$DZN_WORK/files.list" || fail 'file archive failed to list'
+  tar -tvzf "$DZN_WORK/public_html.tar.gz" > "$DZN_WORK/files.list" || fail 'file archive failed to list'
   for required in "$base/wp-config.php" "$base/wp-load.php" "$base/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"; do
-    if ! grep -qxF -- "$required" "$DZN_WORK/files.list"; then
+    member_types="$(awk -v member="$required" 'NF { if ($NF == member) print substr($0,1,1) }' "$DZN_WORK/files.list")"
+    if [[ -z "$member_types" ]]; then
       fail "file archive is missing $required"
+    fi
+    if [[ "$member_types" != '-' ]]; then
+      fail "file archive member $required must be a regular file"
+    fi
+  done
+  theme_probe_ok=0
+  for static_rel in assets/css/theme.css style.css; do
+    required="$base/wp-content/themes/delnavazan-theme/$static_rel"
+    member_types="$(awk -v member="$required" 'NF { if ($NF == member) print substr($0,1,1) }' "$DZN_WORK/files.list")"
+    if [[ "$member_types" == '-' ]]; then
+      theme_probe_ok=1
+      break
     fi
   done
   rm -f "$DZN_WORK/files.list"
+  (( theme_probe_ok == 1 )) || fail 'file archive is missing a regular Delnavazan theme static probe asset'
+  captured_identity="$DZN_WORK/captured-identity.php"
+  tar -xOzf "$DZN_WORK/public_html.tar.gz" "$base/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" > "$captured_identity" 2>/dev/null || fail 'captured platform identity file could not be read from the archive'
+  captured_build="$(php_string_define "$captured_identity" DZN_PLATFORM_BUILD_ID || true)"
+  captured_schema="$(php_string_define "$captured_identity" DZN_PLATFORM_SCHEMA_VERSION || true)"
+  rm -f "$captured_identity"
+  [[ "$captured_build" == "$build" ]] || fail "captured plugin build '$captured_build' does not match recorded build '$build'; capture raced with a code change"
+  [[ "$captured_schema" == "$schema" ]] || fail "captured plugin schema '$captured_schema' does not match recorded schema '$schema'; capture raced with a code change"
 
   created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   cat > "$DZN_WORK/manifest.json" <<JSON

@@ -155,11 +155,15 @@ php_string_define(){
       while($j<$n&&is_array($tokens[$j])&&in_array($tokens[$j][0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$j++;}
       return $j;
     };
-    $valid=0; $valueOut=null; $conflict=false; $refs=0; $prevSig="";
+    $valid=0; $valueOut=null; $conflict=false; $refs=0; $prevSig=""; $depth=0; $sawControlOrBrace=false;
+    $controlTokens=array(T_IF,T_ELSEIF,T_ELSE,T_ENDIF,T_FOR,T_ENDFOR,T_FOREACH,T_ENDFOREACH,T_WHILE,T_ENDWHILE,T_DO,T_SWITCH,T_ENDSWITCH,T_CASE,T_DEFAULT,T_TRY,T_CATCH,T_FINALLY,T_FUNCTION,T_FN,T_CLASS,T_TRAIT,T_INTERFACE,T_NAMESPACE,T_DECLARE,T_GOTO);
     for($i=0;$i<$n;$i++){
       $tok=$tokens[$i];
       if(is_array($tok)&&in_array($tok[0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){continue;}
       if(is_array($tok)&&$tok[0]===T_OPEN_TAG){$prevSig="OPEN"; continue;}
+      if((is_string($tok)&&$tok==="{")||(is_array($tok)&&in_array($tok[0],array(T_CURLY_OPEN,T_DOLLAR_OPEN_CURLY_BRACES),true))){$depth++;$sawControlOrBrace=true;}
+      if(is_string($tok)&&$tok==="}"&&$depth>0){$depth--;}
+      if(is_array($tok)&&in_array($tok[0],$controlTokens,true)){$sawControlOrBrace=true;}
       if(is_array($tok)&&$tok[0]===T_STRING&&strtolower($tok[1])==="define"){
         $j=$skip($i+1);
         if(($tokens[$j]??null)!=="("){continue;}
@@ -178,7 +182,7 @@ php_string_define(){
         if(($tokens[$j]??null)!==")"){$conflict=true;continue;}
         $j=$skip($j+1);
         if(($tokens[$j]??null)!==";"){$conflict=true;continue;}
-        if(!in_array($prevSig,array("","OPEN",";","}"),true)){$conflict=true;continue;}
+        if($depth!==0||$sawControlOrBrace||!in_array($prevSig,array("","OPEN",";","}"),true)){$conflict=true;continue;}
         $valid++; $valueOut=$valDec["value"];
         $prevSig=";"; $i=$j; continue;
       }
@@ -211,13 +215,17 @@ maintenance_barrier_ok(){
   ' "$file" 2>/dev/null || true)"
   [[ "$upgrading" =~ ^[0-9]+$ ]] || return 1
   now="$(date +%s)"
-  (( now - upgrading >= 0 && now - upgrading <= 300 ))
+  # Mirror WordPress wp_maintenance(): $upgrading > time() - 600 keeps the
+  # maintenance screen active. Restore writes a persistent future $upgrading so
+  # long imports/exports cannot let the barrier expire mid-operation.
+  (( upgrading > now - 600 ))
 }
 
 write_fresh_maintenance_marker(){
-  local root="$1" tmp
+  local root="$1" tmp deadline
+  deadline=$(( $(date +%s) + 86400 ))
   tmp="$root/.maintenance.dzn-$$-$RANDOM"
-  if ! printf '<?php $upgrading = %s;\n' "$(date +%s)" > "$tmp" || ! chmod 644 "$tmp" || ! mv -f -- "$tmp" "$root/.maintenance"; then
+  if ! printf '<?php $upgrading = %s;\n' "$deadline" > "$tmp" || ! chmod 644 "$tmp" || ! mv -f -- "$tmp" "$root/.maintenance"; then
     rm -f -- "$tmp" 2>/dev/null || true
     return 1
   fi
@@ -519,9 +527,9 @@ load_database_connection(){
   db_host="$DZN_DB_HOST"; rest=''
   case "$db_host" in
     localhost)
-      DZN_DB_HOST='localhost' ;;
+      DZN_DB_HOST='localhost'; DZN_DB_PROTOCOL='SOCKET' ;;
     localhost:/*)
-      DZN_DB_HOST=''; DZN_DB_SOCKET="${db_host#localhost:}" ;;
+      DZN_DB_HOST=''; DZN_DB_SOCKET="${db_host#localhost:}"; DZN_DB_PROTOCOL='SOCKET' ;;
     localhost:*)
       rest="${db_host#localhost:}"
       if [[ ! "$rest" =~ ^[0-9]+$ ]]; then return 1; fi
@@ -542,13 +550,14 @@ load_database_connection(){
       return 1 ;;
     *:*)
       DZN_DB_HOST="${db_host%%:*}"; rest="${db_host#*:}"
-      if [[ "$rest" =~ ^[0-9]+$ ]]; then DZN_DB_PORT="$rest"; else return 1; fi ;;
+      if [[ "$rest" =~ ^[0-9]+$ ]]; then DZN_DB_PORT="$rest"; DZN_DB_PROTOCOL='TCP'; else return 1; fi ;;
     *)
-      DZN_DB_HOST="$db_host" ;;
+      DZN_DB_HOST="$db_host"; DZN_DB_PROTOCOL='TCP' ;;
   esac
   if [[ -z "$DZN_DB_SOCKET" && "$DZN_DB_HOST" == 'localhost' ]]; then
     DZN_DB_SOCKET="$(php -r 'echo ini_get("mysqli.default_socket");' 2>/dev/null || true)"
   fi
+  if [[ "$DZN_DB_PROTOCOL" == 'SOCKET' && -z "$DZN_DB_SOCKET" ]]; then return 1; fi
   return 0
 }
 
@@ -562,8 +571,8 @@ direct_database_export(){
   fi
   [[ -n "$dump" ]] || return 1
   load_database_connection || return 1
-  args=(--add-drop-table --single-transaction --quick --default-character-set=utf8mb4)
-  if [[ -n "$DZN_DB_PROTOCOL" ]]; then args+=(--protocol="$DZN_DB_PROTOCOL"); fi
+  [[ -n "$DZN_DB_PROTOCOL" ]] || return 1
+  args=(--no-defaults --protocol="$DZN_DB_PROTOCOL" --add-drop-table --single-transaction --quick --default-character-set=utf8mb4)
   if [[ -n "$DZN_DB_HOST" && "$DZN_DB_HOST" != 'localhost' ]]; then args+=(--host="$DZN_DB_HOST"); fi
   if [[ -n "$DZN_DB_PORT" ]]; then args+=(--port="$DZN_DB_PORT"); fi
   if [[ -n "$DZN_DB_SOCKET" ]]; then args+=(--socket="$DZN_DB_SOCKET"); fi
@@ -587,8 +596,8 @@ direct_database_import(){
   fi
   [[ -n "$client" ]] || return 1
   load_database_connection || return 1
-  args=(--default-character-set=utf8mb4)
-  if [[ -n "$DZN_DB_PROTOCOL" ]]; then args+=(--protocol="$DZN_DB_PROTOCOL"); fi
+  [[ -n "$DZN_DB_PROTOCOL" ]] || return 1
+  args=(--no-defaults --protocol="$DZN_DB_PROTOCOL" --default-character-set=utf8mb4)
   if [[ -n "$DZN_DB_HOST" && "$DZN_DB_HOST" != 'localhost' ]]; then args+=(--host="$DZN_DB_HOST"); fi
   if [[ -n "$DZN_DB_PORT" ]]; then args+=(--port="$DZN_DB_PORT"); fi
   if [[ -n "$DZN_DB_SOCKET" ]]; then args+=(--socket="$DZN_DB_SOCKET"); fi

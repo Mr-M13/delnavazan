@@ -118,11 +118,15 @@ php_string_define(){
       while($j<$n&&is_array($tokens[$j])&&in_array($tokens[$j][0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$j++;}
       return $j;
     };
-    $valid=0; $valueOut=null; $conflict=false; $refs=0; $prevSig="";
+    $valid=0; $valueOut=null; $conflict=false; $refs=0; $prevSig=""; $depth=0; $sawControlOrBrace=false;
+    $controlTokens=array(T_IF,T_ELSEIF,T_ELSE,T_ENDIF,T_FOR,T_ENDFOR,T_FOREACH,T_ENDFOREACH,T_WHILE,T_ENDWHILE,T_DO,T_SWITCH,T_ENDSWITCH,T_CASE,T_DEFAULT,T_TRY,T_CATCH,T_FINALLY,T_FUNCTION,T_FN,T_CLASS,T_TRAIT,T_INTERFACE,T_NAMESPACE,T_DECLARE,T_GOTO);
     for($i=0;$i<$n;$i++){
       $tok=$tokens[$i];
       if(is_array($tok)&&in_array($tok[0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){continue;}
       if(is_array($tok)&&$tok[0]===T_OPEN_TAG){$prevSig="OPEN"; continue;}
+      if((is_string($tok)&&$tok==="{")||(is_array($tok)&&in_array($tok[0],array(T_CURLY_OPEN,T_DOLLAR_OPEN_CURLY_BRACES),true))){$depth++;$sawControlOrBrace=true;}
+      if(is_string($tok)&&$tok==="}"&&$depth>0){$depth--;}
+      if(is_array($tok)&&in_array($tok[0],$controlTokens,true)){$sawControlOrBrace=true;}
       if(is_array($tok)&&$tok[0]===T_STRING&&strtolower($tok[1])==="define"){
         $j=$skip($i+1);
         if(($tokens[$j]??null)!=="("){continue;}
@@ -141,7 +145,7 @@ php_string_define(){
         if(($tokens[$j]??null)!==")"){$conflict=true;continue;}
         $j=$skip($j+1);
         if(($tokens[$j]??null)!==";"){$conflict=true;continue;}
-        if(!in_array($prevSig,array("","OPEN",";","}"),true)){$conflict=true;continue;}
+        if($depth!==0||$sawControlOrBrace||!in_array($prevSig,array("","OPEN",";","}"),true)){$conflict=true;continue;}
         $valid++; $valueOut=$valDec["value"];
         $prevSig=";"; $i=$j; continue;
       }
@@ -352,9 +356,9 @@ main(){
     host="$db_host"; port=''; socket=''; rest=''; protocol=''
     case "$db_host" in
       localhost)
-        host='localhost' ;;
+        host='localhost'; protocol='SOCKET' ;;
       localhost:/*)
-        host=''; socket="${db_host#localhost:}" ;;
+        host=''; socket="${db_host#localhost:}"; protocol='SOCKET' ;;
       localhost:*)
         rest="${db_host#localhost:}"
         [[ "$rest" =~ ^[0-9]+$ ]] || fail 'database host is malformed'
@@ -376,15 +380,16 @@ main(){
       *:*)
         host="${db_host%%:*}"; rest="${db_host#*:}"
         [[ "$rest" =~ ^[0-9]+$ ]] || fail 'database host is malformed'
-        port="$rest" ;;
+        port="$rest"; protocol='TCP' ;;
       *)
-        host="$db_host" ;;
+        host="$db_host"; protocol='TCP' ;;
     esac
     if [[ -z "$socket" && "$host" == 'localhost' ]]; then
       socket="$(php -r 'echo ini_get("mysqli.default_socket");' 2>/dev/null || true)"
     fi
-    local args=(--add-drop-table --single-transaction --quick --default-character-set=utf8mb4)
-    [[ -n "$protocol" ]] && args+=(--protocol="$protocol")
+    [[ -n "$protocol" ]] || fail 'database transport protocol is unknown'
+    if [[ "$protocol" == 'SOCKET' && -z "$socket" ]]; then fail 'database socket path is unavailable'; fi
+    local args=(--no-defaults --protocol="$protocol" --add-drop-table --single-transaction --quick --default-character-set=utf8mb4)
     [[ -n "$host" && "$host" != 'localhost' ]] && args+=(--host="$host")
     [[ -n "$port" ]] && args+=(--port="$port")
     [[ -n "$socket" ]] && args+=(--socket="$socket")

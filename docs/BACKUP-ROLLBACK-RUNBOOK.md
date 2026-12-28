@@ -509,11 +509,15 @@ A private ownership-checked restore lock keyed to the target root parent (indepe
 storage) serializes mutations. File staging, archive regular-member/plugin-identity checks and
 staged maintenance-barrier activation/verification all complete before the pre-restore
 export/import. The authoritative barrier is the WordPress root `.maintenance` file (not
-`wp-content/.maintenance`) with a fresh `$upgrading` timestamp (the script refreshes and verifies
-it at staging, before/after swap and around smoke; stale timestamps are refreshed), and failures
-are reported honestly with centralized recovery. `--dry-run` for drills invokes no WP-CLI; restore
-verifies strictly parsed unconditional single-declaration archived plugin build/schema against the
-manifest before any mutation.
+`wp-content/.maintenance`) with a persistent future `$upgrading` timestamp matching WordPress's
+`$upgrading > time()-600` maintenance rule so long exports/imports or failure recovery cannot let
+the barrier expire mid-restore; the script verifies it at staging, before/after swap and around
+smoke (stale markers are refreshed), and failures are reported honestly with centralized recovery.
+Direct fallback clients use `--no-defaults` and explicit `--protocol=TCP`/`SOCKET`, so client
+option-file defaults cannot redirect the validated connection. `--dry-run` for drills invokes no
+WP-CLI; restore verifies strictly parsed single unconditional top-level archived plugin
+build/schema declarations against the manifest before any mutation (inactive/control-scope and
+mixed declarations rejected).
 
 To run the isolated drill, export before invoking the restore tool:
 `WP_ENVIRONMENT_TYPE=production` (required explicitly for drills and set only inside the isolated

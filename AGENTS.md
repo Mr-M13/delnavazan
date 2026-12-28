@@ -1383,12 +1383,16 @@ is optional strict parity. Docker is required only for the runtime suites.
   checks, archive-vs-manifest strictly parsed unconditional single-declaration build/schema
   identity, and staged maintenance-barrier verification all complete before pre-restore
   export/import. The maintenance barrier is the WordPress root `.maintenance` file with a
-  current `$upgrading` timestamp (refreshed/verified at staging, before/after swap and around
-  smoke; stale timestamps are refreshed), not `wp-content/.maintenance`; `--dry-run` invokes no
-  WP-CLI for drills; schema/build identity is parsed from plugin files without loading plugins;
+  persistent future `$upgrading` timestamp (matching WordPress's `> time()-600` rule so long
+  exports/imports/failures cannot expire it mid-restore; verified at staging, before/after swap
+  and around smoke), not `wp-content/.maintenance`; `--dry-run` invokes no WP-CLI for drills;
+  schema/build identity is parsed from plugin files without loading plugins and requires exactly
+  one complete unconditional top-level literal declaration (inactive/control-scope, mixed,
+  concatenated, duplicate and conflicting declarations rejected); direct fallback clients use
+  `--no-defaults` and explicit `--protocol=TCP`/`SOCKET` with no implicit host/transport; and
   `backup-point.sh` verifies captured-archive plugin identity, plugin schema, theme asset and tar
-  exit status; and non-canonical drills require an explicit http(s) loopback
-  `DZN_RESTORE_SMOKE_URL` (curl bypasses proxy/curlrc). Its source contract is
+  exit status. Non-canonical drills require an explicit http(s) loopback `DZN_RESTORE_SMOKE_URL`
+  (curl bypasses proxy/curlrc). Its source contract is
   `bash deployment/qa/backup-rollback-contract.sh`, which runs in the PR gate's production
   tooling step and is offline; the real-MariaDB proof runs via
   `platform/runtime/bin/run-restore-point-fallback-runtime.sh` in the required

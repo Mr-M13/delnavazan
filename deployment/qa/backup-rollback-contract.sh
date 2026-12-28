@@ -74,6 +74,8 @@ mutate_point_archive(){
     printf '%s\n' '<?php' "define( 'DZN_PLATFORM_SCHEMA_VERSION', '77' );" "define( 'DZN_PLATFORM_BUILD_ID', 'main-aaaaaaaaaaaa' . '.evil' );" > "$work/public_html/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
   elif [[ "$mode" == 'inactive-build' ]]; then
     printf '%s\n' '<?php' "define( 'DZN_PLATFORM_SCHEMA_VERSION', '77' );" 'if ( false ) {' "  define( 'DZN_PLATFORM_BUILD_ID', 'main-aaaaaaaaaaaa' );" '}' > "$work/public_html/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
+  elif [[ "$mode" == 'inactive-after-statement-build' ]]; then
+    printf '%s\n' '<?php' "define( 'DZN_PLATFORM_SCHEMA_VERSION', '77' );" 'if ( false ) {' "  echo 'inactive';" "  define( 'DZN_PLATFORM_BUILD_ID', 'main-aaaaaaaaaaaa' );" '}' > "$work/public_html/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
   elif [[ "$mode" == 'mixed-build' ]]; then
     printf '%s\n' '<?php' "define( 'DZN_PLATFORM_SCHEMA_VERSION', '77' );" "define( 'DZN_PLATFORM_BUILD_ID', \$dynamic_build );" "define( 'DZN_PLATFORM_BUILD_ID', 'main-aaaaaaaaaaaa' );" > "$work/public_html/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
   fi
@@ -164,6 +166,10 @@ need "$restore_sh" 'DB_IMPORT=direct-fallback'
 need "$restore_sh" 'gzip -t'
 need "$restore_sh" 'sha256sum'
 need "$restore_sh" 'dzn_platform_schema_version'
+need "$restore_sh" '--no-defaults'
+need "$restore_sh" '--protocol="$DZN_DB_PROTOCOL"'
+need "$backup_sh" '--no-defaults'
+need "$backup_sh" '--protocol="$protocol"'
 need "$restore_sh" 'OLDER than the deployed code schema'
 need "$restore_sh" '--force'
 need "$restore_sh" '--config-override'
@@ -333,6 +339,18 @@ case "$cmd" in
     head -c 8192 /dev/urandom | base64 >> "$out"
     exit 0 ;;
   'db import '*)
+    if [[ "${DZN_STUB_VERIFY_PERSISTENT_MAINTENANCE:-0}" == '1' ]]; then
+      if [[ -z "$path" || ! -f "$path/.maintenance" ]]; then
+        printf 'stub wp: maintenance marker missing during database import\n' >&2
+        exit 7
+      fi
+      upg="$(sed -n 's/.*upgrading *= *\([0-9][0-9]*\).*/\1/p' "$path/.maintenance" | head -1)"
+      now="$(date +%s)"
+      if [[ ! "$upg" =~ ^[0-9]+$ ]] || (( upg <= now + 3600 )); then
+        printf 'stub wp: maintenance barrier is not persistent during database import (upgrading=%s now=%s)\n' "${upg:-unparsed}" "$now" >&2
+        exit 8
+      fi
+    fi
     bytes="$(wc -c | tr -d ' ')"
     printf 'STUB_DB_IMPORTED bytes=%s\n' "$bytes" >> "$log"
     if [[ "${DZN_STUB_FAIL_IMPORT:-0}" == '1' ]]; then
@@ -521,6 +539,7 @@ run_restore(){
     DZN_STUB_FAIL_REACTIVATE="${STUB_FAIL_REACTIVATE:-0}" \
     DZN_STUB_ACTIVATE_NO_MARKER="${STUB_ACTIVATE_NO_MARKER:-0}" \
     DZN_STUB_ACTIVATE_OLD_MARKER="${STUB_ACTIVATE_OLD_MARKER:-0}" \
+    DZN_STUB_VERIFY_PERSISTENT_MAINTENANCE="${STUB_VERIFY_PERSISTENT_MAINTENANCE:-0}" \
     DZN_BACKUP_ROOT="${STUB_BACKUP_ROOT:-$home/backups}" \
     bash "$restore_sh" "$@"
 }
@@ -627,7 +646,7 @@ case "$fb_out" in
 esac
 grep -q 'wp db export ' "$fbhome/stub.log" || fail 'fallback test did not attempt WP-CLI db export first'
 case "$(cat "$fb_dump_log")" in
-  *'--add-drop-table --single-transaction --quick --default-character-set=utf8mb4 --host=db.example --port=3307 --user=wp_user wptest_db'*) : ;;
+  *'--no-defaults --protocol=TCP --add-drop-table --single-transaction --quick --default-character-set=utf8mb4 --host=db.example --port=3307 --user=wp_user wptest_db'*) : ;;
   *) fail "mariadb-dump did not receive the expected safe arguments: $(cat "$fb_dump_log")" ;;
 esac
 if grep -Fq 'super-secret-pass' "$fb_dump_log"; then
@@ -925,7 +944,7 @@ esac
 grep -Fq 'DB_EXPORT=direct-fallback' <<<"$export_fb_out" || fail 'restore export fallback did not report its marker'
 grep -Fq 'wp db export ' "$export_fb_home/stub.log" || fail 'restore export fallback did not attempt WP-CLI db export first'
 grep -Fq 'config get DB_PASSWORD' "$export_fb_home/stub.log" || fail 'restore export fallback did not read the WordPress database config'
-grep -Fq -- '--add-drop-table --single-transaction --quick --default-character-set=utf8mb4 --host=db.example --port=3307 --user=wp_user wptest_db' "$export_fb_home/mariadb-dump.log" \
+grep -Fq -- '--no-defaults --protocol=TCP --add-drop-table --single-transaction --quick --default-character-set=utf8mb4 --host=db.example --port=3307 --user=wp_user wptest_db' "$export_fb_home/mariadb-dump.log" \
   || fail "restore export fallback arguments are wrong: $(cat "$export_fb_home/mariadb-dump.log")"
 if grep -Fq 'super-secret-pass' "$export_fb_home/mariadb-dump.log" "$export_fb_home/stub.log" || grep -Fq 'super-secret-pass' <<<"$export_fb_out"; then
   fail 'restore export fallback leaked the database password'
@@ -958,7 +977,7 @@ case "$import_fb_out" in
 esac
 grep -Fq 'wp db import -' "$import_fb_home/stub.log" || fail 'restore import fallback did not attempt WP-CLI db import first'
 grep -Fq 'wp db export ' "$import_fb_home/stub.log" || fail 'restore import fallback bypassed the WP-CLI pre-restore export'
-grep -Fq -- '--default-character-set=utf8mb4 --host=db.example --port=3307 --user=wp_user wptest_db' "$import_fb_home/mariadb-import.log" \
+grep -Fq -- '--no-defaults --protocol=TCP --default-character-set=utf8mb4 --host=db.example --port=3307 --user=wp_user wptest_db' "$import_fb_home/mariadb-import.log" \
   || fail "restore import fallback arguments are wrong: $(cat "$import_fb_home/mariadb-import.log")"
 if grep -Fq 'super-secret-pass' "$import_fb_home/mariadb-import.log" "$import_fb_home/stub.log" || grep -Fq 'super-secret-pass' <<<"$import_fb_out"; then
   fail 'restore import fallback leaked the database password'
@@ -1512,10 +1531,11 @@ pass 'drill binds validated override bytes and rejects post-validation source re
 
 # Bare Unix-socket transport is passed only via --socket and never treated as a hostname.
 socket_home="$(fresh_home 'socket-transport')"
+printf '%s\n' '[client]' 'host=127.0.0.1' 'protocol=TCP' 'port=9' > "$socket_home/.my.cnf"
 if ! out="$(STUB_FAIL_DB_EXPORT=1 STUB_DB_HOST='localhost:/tmp/isolated-mysql.sock' run_restore "$socket_home" --point 20260101T000000Z --confirm RESTORE 2>&1)"; then
   fail "restore export fallback with localhost socket host failed: $out"
 fi
-grep -Fq -- '--socket=/tmp/isolated-mysql.sock --user=wp_user wptest_db' "$socket_home/mariadb-dump.log" || fail "socket dump arguments were wrong: $(cat "$socket_home/mariadb-dump.log")"
+grep -Fq -- '--no-defaults --protocol=SOCKET --add-drop-table --single-transaction --quick --default-character-set=utf8mb4 --socket=/tmp/isolated-mysql.sock --user=wp_user wptest_db' "$socket_home/mariadb-dump.log" || fail "socket dump arguments were wrong: $(cat "$socket_home/mariadb-dump.log")"
 if grep -Fq -- '--host=' "$socket_home/mariadb-dump.log"; then
   fail 'localhost socket transport passed an ambiguous --host argument'
 fi
@@ -1549,7 +1569,7 @@ ipv6_home="$(fresh_home 'ipv6-transport')"
 if ! out="$(STUB_FAIL_DB_EXPORT=1 STUB_DB_HOST='[::1]:3307' run_restore "$ipv6_home" --point 20260101T000000Z --confirm RESTORE 2>&1)"; then
   fail "restore export fallback with IPv6 local host failed: $out"
 fi
-grep -Fq -- '--protocol=TCP --host=::1 --port=3307 --user=wp_user wptest_db' "$ipv6_home/mariadb-dump.log" || fail "IPv6 direct dump arguments were wrong: $(cat "$ipv6_home/mariadb-dump.log")"
+grep -Fq -- '--no-defaults --protocol=TCP --add-drop-table --single-transaction --quick --default-character-set=utf8mb4 --host=::1 --port=3307 --user=wp_user wptest_db' "$ipv6_home/mariadb-dump.log" || fail "IPv6 direct dump arguments were wrong: $(cat "$ipv6_home/mariadb-dump.log")"
 pass 'direct database transport parser selects explicit TCP for bracketed IPv6 host with port'
 
 # Backup detects a code change between identity read and archive capture.
@@ -1584,7 +1604,7 @@ fi
 pass 'backup verifies captured archive plugin identity against the recorded manifest identity'
 
 # Inactive/conditional and mixed nonliteral+literal identity declarations are rejected.
-for identity_case in inactive-build mixed-build; do
+for identity_case in inactive-build inactive-after-statement-build mixed-build; do
   case_home="$(fresh_home "identity-$identity_case")"
   mutate_point_archive "$case_home/backups/points/20260101T000000Z" "$identity_case"
   if out="$(run_restore "$case_home" --point 20260101T000000Z --dry-run --confirm RESTORE 2>&1)"; then
@@ -1677,6 +1697,15 @@ if out="$(STUB_WP_ROOT="$escape_live_home/elsewhere/public_html" STUB_RESTORE_SM
 fi
 case "$out" in *'database target does not match'*) : ;; *) fail "escaped credential mismatch did not name parity: $out" ;; esac
 pass 'restore uses exact PHP single-quoted decoding for credential parity'
+
+# Persistent maintenance barrier remains active during database import (simulated long operation).
+persist_home="$(fresh_home 'persistent-maintenance-import')"
+if ! out="$(STUB_VERIFY_PERSISTENT_MAINTENANCE=1 run_restore "$persist_home" --point 20260101T000000Z --confirm RESTORE 2>&1)"; then
+  fail "persistent maintenance barrier was not active during database import: $out"
+fi
+case "$out" in *'RESTORE=ok'*) : ;; *) fail 'persistent maintenance restore did not complete' ;; esac
+[[ ! -e "$persist_home/domains/delnavazan.com/public_html/.maintenance" ]] || fail 'persistent maintenance restore left marker after success'
+pass 'persistent future-dated root maintenance barrier stays active through database import and is removed on success'
 
 # Force accepts the schema mismatch but still restores.
 force_home="$(fresh_home 'force')"

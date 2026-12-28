@@ -49,15 +49,19 @@ final class CanonicalAttendanceIdentityService {
         $evidenceReference=(string)($input['evidence_reference']??('mapping-authority-'.$providerCode.'-'.$role.'-'.$participantId));
         $evidenceDigest=CanonicalAttendanceIdempotency::evidence($evidenceReference);
         // For organizer liaisons the evidence digest is the verified OAuth connection binding.
-        // Including both digests in the command payload makes a reconnect/re-verification a new
-        // command rather than an old-binding replay, while an exact retry on the same connection
-        // still replays without writing again.
+        // Including both digests in the liaison command payload makes a reconnect/re-verification
+        // a new command rather than an old-binding replay, while an exact retry on the same
+        // connection still replays without writing again. Legacy Teacher/Student commands retain
+        // their original payload shape so existing exact receipts keep replaying unchanged.
         $facts=array(
             'domain'=>'canonical_attendance_v1','operation'=>'record_participant_mapping',
             'provider_code'=>$providerCode,'provider_account_digest'=>CanonicalAttendanceIdempotency::evidence($account),
             'participant_role'=>$role,'participant_id'=>$participantId,'state'=>$state,
-            'provenance_digest'=>$provenanceDigest,'evidence_reference_digest'=>$evidenceDigest,
         );
+        if($role==='liaison'){
+            $facts['provenance_digest']=$provenanceDigest;
+            $facts['evidence_reference_digest']=$evidenceDigest;
+        }
         $payload=CanonicalAttendanceIdempotency::payload($facts);
         $digest=CanonicalAttendanceIdempotency::key($key);
         $actor=$this->actor();

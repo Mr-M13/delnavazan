@@ -1498,4 +1498,193 @@ dzn_mas_assert($histAlert!==null&&(string)$histAlert->detail_code==='organizer_b
 $histEvidence=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_evidence e INNER JOIN {$p}canonical_attendance_cases c ON c.id=e.case_id WHERE c.lesson_id=%d AND c.schedule_version_id=%d",(int)$histOccurrence['lesson_id'],(int)$histOccurrence['version_id']));
 dzn_mas_assert($histEvidence===0,'historical A conference must not admit attendance evidence under newly verified organizer B');
 
+// 5q. Organizer replacement inside the attendance pre-/post-grace window must never let the
+// scheduled-interval exclusion count a historical organizer plus one genuine participant.
+$createIntroGraceFixture=function(string $label,string $scheduledStart,string $scheduledEnd,string $join,string $leave,string $organizerAccount,string $genuineAccount) use($wpdb,$p,$fixture,$workspace,$runSuffix):array{
+    $now=gmdate('Y-m-d H:i:s');
+    $source=(array)($fixture['sources'][0]??array());
+    $studentId=(int)($source['student_id']??0);
+    $courseId=(int)($source['course_id']??0);
+    $teacherId=(int)($fixture['teachers'][0]??0);
+    $instrumentId=(int)$wpdb->get_var($wpdb->prepare("SELECT instrument_id FROM {$p}courses WHERE id=%d",$courseId));
+    dzn_mas_assert($studentId>0&&$courseId>0&&$teacherId>0&&$instrumentId>0,'intro grace fixture source identities required');
+    $requestUid=Identifier::uid();
+    $requestInsert=$wpdb->insert($p.'booking_requests',array(
+        'uid'=>$requestUid,'reference_code'=>null,'student_id'=>$studentId,'requested_instrument_id'=>$instrumentId,
+        'selected_intro_course_id'=>$courseId,'lifecycle_status'=>'closed','resolution_state'=>'teacher_confirmed',
+        'retention_due_at'=>gmdate('Y-m-d H:i:s',time()+90*86400),'version'=>1,
+        'created_at'=>$now,'updated_at'=>$now,'created_by'=>1,'updated_by'=>1,
+    ));
+    dzn_mas_assert($requestInsert===1,'intro grace request fixture must insert');
+    $requestId=(int)$wpdb->insert_id;
+    $requestedTimeId=(int)$wpdb->get_var("SELECT COALESCE(MAX(requested_time_id),0)+1 FROM {$p}booking_request_teacher_deliveries");
+    $deliveryInsert=$wpdb->insert($p.'booking_request_teacher_deliveries',array(
+        'uid'=>Identifier::uid(),'booking_request_id'=>$requestId,'requested_time_id'=>$requestedTimeId,
+        'teacher_id'=>$teacherId,'state'=>'confirmed','match_strength'=>'manual',
+        'created_at'=>$now,'updated_at'=>$now,'responded_at'=>$now,
+    ));
+    dzn_mas_assert($deliveryInsert===1,'intro grace delivery fixture must insert');
+    $deliveryId=(int)$wpdb->insert_id;
+    $startTs=strtotime($scheduledStart.' UTC');
+    $confirmationInsert=$wpdb->insert($p.'booking_request_confirmations',array(
+        'uid'=>Identifier::uid(),'delivery_id'=>$deliveryId,'booking_request_id'=>$requestId,
+        'requested_time_id'=>$requestedTimeId,'teacher_id'=>$teacherId,'connection_id'=>0,
+        'state'=>'confirmed','version'=>1,'starts_at_utc'=>$scheduledStart,'ends_at_utc'=>$scheduledEnd,
+        'schedule_timezone'=>'UTC','local_wall_date'=>gmdate('Y-m-d',$startTs),'local_wall_time'=>gmdate('H:i:s',$startTs),
+        'provider_code'=>'google_calendar','provider_event_digest'=>null,'failure_reason_code'=>null,
+        'attempt_count'=>0,'next_attempt_at'=>null,'confirmed_at'=>$now,
+        'created_at'=>$now,'created_by'=>1,'updated_at'=>$now,'updated_by'=>1,
+    ));
+    dzn_mas_assert($confirmationInsert===1,'intro grace confirmation fixture must insert');
+    $confirmationId=(int)$wpdb->insert_id;
+    $classroom=$workspace->insertClassroom(array(
+        'uid'=>Identifier::uid(),'lesson_id'=>null,'schedule_version_id'=>null,'booking_confirmation_id'=>$confirmationId,
+        'classroom_kind'=>'booking_confirmation','teacher_id'=>$teacherId,'student_id'=>$studentId,
+        'teacher_email_digest'=>hash('sha256','intro-grace-teacher-'.$label.'-'.$runSuffix),
+        'student_email_digest'=>hash('sha256','intro-grace-student-'.$label.'-'.$runSuffix),
+        'organizer_email'=>GoogleWorkspaceClassroomRule::organizerEmail(),'calendar_id'=>'primary',
+        'classroom_state'=>'ready','active_slot'=>1,'recording_state'=>'disabled','cohost_state'=>'ready',
+        'starts_at_utc'=>$scheduledStart,'ends_at_utc'=>$scheduledEnd,'schedule_timezone'=>'UTC','version'=>1,
+        'created_at'=>$now,'created_by'=>1,'updated_at'=>$now,'updated_by'=>1,
+    ));
+    $record=$workspace->insertConferenceRecord(array(
+        'uid'=>Identifier::uid(),'classroom_id'=>$classroom,
+        'conference_record_name'=>'conferenceRecords/meet-intro-grace-'.$label.'-'.$runSuffix,
+        'space_name'=>null,'start_time'=>$join,'end_time'=>$leave,'recording_expected'=>0,
+        'confirmation_version'=>1,'discovered_at'=>$now,'created_at'=>$now,
+    ));
+    foreach(array(array($organizerAccount,'organizer'),array($genuineAccount,'participant')) as $index=>$participant){
+        $sessionInsert=$wpdb->insert($p.'meet_participant_sessions',array(
+            'uid'=>Identifier::uid(),'classroom_id'=>$classroom,'conference_record_id'=>$record,
+            'participant_name'=>'participants/intro-grace-'.$label.'-'.$participant[1].'-'.$runSuffix,
+            'participant_type'=>'signedin',
+            'participant_account_digest'=>CanonicalAttendanceIdempotency::evidence((string)$participant[0]),
+            'participant_session_name'=>'sessions/intro-grace-'.$label.'-'.$participant[1].'-'.$runSuffix,
+            'join_at_utc'=>$join,'leave_at_utc'=>$leave,'observed_at'=>$now,
+            'mapped_role'=>null,'mapped_participant_id'=>null,'mapping_state'=>'unverified','created_at'=>$now,
+        ));
+        dzn_mas_assert($sessionInsert===1,'intro grace participant session fixture must insert: '.$participant[1]);
+    }
+    return array('classroom'=>$classroom,'request'=>$requestId,'organizer_account'=>$organizerAccount,'genuine_account'=>$genuineAccount);
+};
+$graceInsertHistory=function(string $label,string $connectedAt,string $disconnectedAt) use($workspace,$runSuffix):int{
+    $id=$workspace->insertConnection(array(
+        'uid'=>Identifier::uid(),'organizer_email'=>GoogleWorkspaceClassroomRule::organizerEmail(),
+        'connection_state'=>'disconnected','connection_version'=>1,'active_slot'=>null,
+        'scope_snapshot'=>GoogleWorkspaceClassroomRule::scopeSnapshot(),
+        'consent_version'=>GoogleWorkspaceClassroomRule::CONSENT_VERSION,
+        'identity_digest'=>hash('sha256','meet-intro-grace-history-'.$label.'-'.$runSuffix),
+        'identity_state'=>'verified','failure_reason_code'=>null,
+        'authorized_at'=>$connectedAt,'connected_at'=>$connectedAt,'last_checked_at'=>$disconnectedAt,
+        'disconnected_at'=>$disconnectedAt,'revoked_at'=>null,
+        'created_at'=>$connectedAt,'created_by'=>1,'updated_at'=>$disconnectedAt,'updated_by'=>1,
+    ));
+    dzn_mas_assert($id>0,'intro grace historical organizer connection must insert');
+    return $id;
+};
+$graceOriginalConnection=$wpdb->get_row("SELECT * FROM {$p}meet_workspace_connections WHERE active_slot=1 AND connection_state='connected' ORDER BY id DESC LIMIT 1");
+dzn_mas_assert($graceOriginalConnection!==null,'intro grace fixture requires an active connection');
+$graceOriginalConnectedAt=(string)$graceOriginalConnection->connected_at;
+$graceOriginalDisconnectedAt=$graceOriginalConnection->disconnected_at;
+$graceScheduledStart='2026-10-01 10:00:00';
+$graceScheduledEnd='2026-10-01 10:30:00';
+$gracePreOrganizerAccount='users/meet-intro-grace-current-'.$runSuffix;
+$gracePreHistoryId=0;
+try{
+    $clearLiaisonMappings();
+    $workspace->updateConnection((int)$graceOriginalConnection->id,array('connected_at'=>$graceScheduledStart,'disconnected_at'=>null),array('id'=>(int)$graceOriginalConnection->id));
+    $mapLiaison($gracePreOrganizerAccount,'intro-grace-current',$currentOrganizerBinding());
+    $gracePreHistoryId=$graceInsertHistory('pre',gmdate('Y-m-d H:i:s',strtotime($graceScheduledStart.' UTC')-29*60),gmdate('Y-m-d H:i:s',strtotime($graceScheduledStart.' UTC')-2*60));
+    $gracePreFixture=$createIntroGraceFixture(
+        'pre-grace',
+        $graceScheduledStart,
+        $graceScheduledEnd,
+        '2026-10-01 09:35:00',
+        '2026-10-01 09:55:00',
+        'users/meet-intro-grace-organizer-a-'.$runSuffix,
+        'users/meet-intro-grace-participant-a-'.$runSuffix
+    );
+    $gracePreNow=gmdate('Y-m-d H:i:s',strtotime($graceScheduledEnd.' UTC')+1800+60);
+    $gracePreResult=(new MeetIntroAttendanceService())->settleClassroom((int)$gracePreFixture['classroom'],$gracePreNow);
+    dzn_mas_assert(($gracePreResult['state']??'')==='liaison_unresolved'&&($gracePreResult['reason']??'')==='organizer_liaison_ambiguous','pre-grace organizer replacement must defer as ambiguous over the full qualifying window');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d",(int)$gracePreFixture['request']))===0,'pre-grace organizer-plus-one must never create a delivered outcome');
+    $wpdb->delete($p.'meet_workspace_connections',array('id'=>$gracePreHistoryId));
+    $gracePreHistoryId=0;
+
+    $graceScheduledStart='2026-10-02 10:00:00';
+    $graceScheduledEnd='2026-10-02 10:30:00';
+    $workspace->updateConnection((int)$graceOriginalConnection->id,array(
+        'connected_at'=>gmdate('Y-m-d H:i:s',strtotime($graceScheduledStart.' UTC')-15*60),
+        'disconnected_at'=>$graceScheduledEnd,
+    ),array('id'=>(int)$graceOriginalConnection->id));
+    $gracePostHistoryId=$graceInsertHistory('post',gmdate('Y-m-d H:i:s',strtotime($graceScheduledEnd.' UTC')+60),gmdate('Y-m-d H:i:s',strtotime($graceScheduledEnd.' UTC')+25*60));
+    $gracePostFixture=$createIntroGraceFixture(
+        'post-grace',
+        $graceScheduledStart,
+        $graceScheduledEnd,
+        '2026-10-02 10:31:40',
+        '2026-10-02 10:51:40',
+        'users/meet-intro-grace-organizer-b-'.$runSuffix,
+        'users/meet-intro-grace-participant-b-'.$runSuffix
+    );
+    $gracePostNow=gmdate('Y-m-d H:i:s',strtotime($graceScheduledEnd.' UTC')+1800+60);
+    $gracePostResult=(new MeetIntroAttendanceService())->settleClassroom((int)$gracePostFixture['classroom'],$gracePostNow);
+    dzn_mas_assert(($gracePostResult['state']??'')==='liaison_unresolved'&&($gracePostResult['reason']??'')==='organizer_liaison_ambiguous','post-grace organizer replacement must defer as ambiguous over the full qualifying window');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d",(int)$gracePostFixture['request']))===0,'post-grace organizer-plus-one must never create a delivered outcome');
+    $wpdb->delete($p.'meet_workspace_connections',array('id'=>$gracePostHistoryId));
+}finally{
+    if($gracePreHistoryId>0)$wpdb->delete($p.'meet_workspace_connections',array('id'=>$gracePreHistoryId));
+    $workspace->updateConnection((int)$graceOriginalConnection->id,array(
+        'connected_at'=>$graceOriginalConnectedAt,'disconnected_at'=>$graceOriginalDisconnectedAt,
+    ),array('id'=>(int)$graceOriginalConnection->id));
+    $clearLiaisonMappings();
+}
+
+// 5r. Pre-upgrade Teacher/Student mapping receipts keep their original payload shape and replay
+// exactly without writing or rewriting the stored mapping.
+foreach(array(
+    'teacher'=>array('participant_id'=>(int)$meetOccurrence['teacher_id'],'account'=>'users/meet-preupgrade-teacher-'.$runSuffix),
+    'student'=>array('participant_id'=>(int)$meetOccurrence['student_id'],'account'=>'users/meet-preupgrade-student-'.$runSuffix),
+) as $role=>$seed){
+    $seedNow=gmdate('Y-m-d H:i:s');
+    $seedDigest=CanonicalAttendanceIdempotency::evidence((string)$seed['account']);
+    $seedProvenance=hash('sha256','preupgrade-provenance-'.$role.'-'.$runSuffix);
+    $seedEvidence=hash('sha256','preupgrade-evidence-'.$role.'-'.$runSuffix);
+    $seedMappingInsert=$wpdb->insert($p.'canonical_attendance_participant_mappings',array(
+        'uid'=>Identifier::uid(),'provider_code'=>'google_meet','provider_account_digest'=>$seedDigest,
+        'participant_role'=>$role,'participant_id'=>(int)$seed['participant_id'],'state'=>'verified',
+        'provenance_digest'=>$seedProvenance,'evidence_reference_digest'=>$seedEvidence,
+        'verified_at'=>$seedNow,'revoked_at'=>null,'mapping_version'=>1,
+        'recorded_at'=>$seedNow,'recorded_by'=>1,'updated_at'=>$seedNow,'updated_by'=>1,
+    ));
+    dzn_mas_assert($seedMappingInsert===1,'pre-upgrade '.$role.' mapping fixture must insert');
+    $seedMappingId=(int)$wpdb->insert_id;
+    $legacyKey='preupgrade-'.$role.'-'.$runSuffix;
+    $legacyFacts=array(
+        'domain'=>'canonical_attendance_v1','operation'=>'record_participant_mapping',
+        'provider_code'=>'google_meet','provider_account_digest'=>$seedDigest,
+        'participant_role'=>$role,'participant_id'=>(int)$seed['participant_id'],'state'=>'verified',
+    );
+    $legacyPayload=CanonicalAttendanceIdempotency::payload($legacyFacts);
+    $legacyCommandDigest=CanonicalAttendanceIdempotency::key($legacyKey);
+    $legacyCommandInsert=$wpdb->insert($p.'canonical_attendance_commands',array(
+        'uid'=>Identifier::uid(),'command_domain'=>'canonical_attendance_v1','operation'=>'record_participant_mapping',
+        'command_key_digest'=>$legacyCommandDigest,'command_payload_digest'=>$legacyPayload,
+        'subject_id'=>$seedMappingId,'result_state'=>'verified','created_at'=>$seedNow,'created_by'=>1,
+    ));
+    dzn_mas_assert($legacyCommandInsert===1,'pre-upgrade '.$role.' command fixture must insert');
+    $beforeCommands=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}canonical_attendance_commands");
+    $beforeMappings=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}canonical_attendance_participant_mappings");
+    $replayResult=$identity->record(array(
+        'provider_code'=>'google_meet','provider_account_key'=>(string)$seed['account'],
+        'participant_role'=>$role,'participant_id'=>(int)$seed['participant_id'],'state'=>'verified',
+        'provenance_reference'=>'post-upgrade-provenance-'.$role.'-'.$runSuffix,
+        'evidence_reference'=>'post-upgrade-evidence-'.$role.'-'.$runSuffix,
+    ),$legacyKey);
+    dzn_mas_assert(!empty($replayResult['idempotent'])&&(int)($replayResult['mapping_id']??0)===$seedMappingId,'pre-upgrade '.$role.' mapping exact retry must replay its existing receipt');
+    $seedAfter=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_participant_mappings WHERE id=%d",$seedMappingId));
+    dzn_mas_assert($seedAfter!==null&&(string)$seedAfter->state==='verified'&&(int)$seedAfter->mapping_version===1&&hash_equals($seedProvenance,(string)$seedAfter->provenance_digest)&&hash_equals($seedEvidence,(string)$seedAfter->evidence_reference_digest),'pre-upgrade '.$role.' exact retry must not rewrite the stored mapping');
+    dzn_mas_assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}canonical_attendance_commands")===$beforeCommands&&(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}canonical_attendance_participant_mappings")===$beforeMappings,'pre-upgrade '.$role.' exact retry must not write command or mapping rows');
+}
+
 echo "Meet attendance settlement runtime passed\n";

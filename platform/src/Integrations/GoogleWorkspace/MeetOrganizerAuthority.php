@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Integrations\GoogleWorkspace;
 
 use Delnavazan\Platform\Core\Application\CanonicalAttendanceIdempotency;
+use Delnavazan\Platform\Core\Application\CanonicalAttendanceRule;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceRepository;
 
 /**
@@ -86,13 +87,15 @@ final class MeetOrganizerAuthority {
     /**
      * One organizer decision for an occurrence, bound to the organizer connection active then.
      *
-     * The organizer connection is resolved from lifecycle rows overlapping the occurrence window
-     * (including historical disconnected/revoked connections). A liaison mapping is trusted only
-     * when its verification binding matches that occurrence connection, it is unique and not
-     * participant-conflicting, and the occurrence lies inside that connection's verified lifecycle
-     * overlap. A current organizer connection is never substituted for a historical occurrence's
-     * organizer identity. If a liaison mapping exists but no overlapping verified connection can be
-     * proven, the occurrence defers rather than trusting another organizer's liaison.
+     * The organizer connection is resolved from lifecycle rows overlapping the full qualifying
+     * attendance window [scheduled start - pre-grace, scheduled end + post-grace) from which
+     * presence can qualify (including historical disconnected/revoked connections). A liaison
+     * mapping is trusted only when its verification binding matches the sole occurrence connection,
+     * it is unique and not participant-conflicting, and no second organizer connection overlaps that
+     * qualifying window. A current organizer connection is never substituted for a historical
+     * occurrence's organizer identity. If a liaison mapping exists but no overlapping verified
+     * connection can be proven, the occurrence defers rather than trusting another organizer's
+     * liaison.
      *
      * @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string}
      */
@@ -103,7 +106,9 @@ final class MeetOrganizerAuthority {
         }
         try{$rows=$this->identities->verifiedLiaisonMappings(self::PROVIDER);}
         catch(\Throwable){return array_merge($state,array('defer'=>true,'reason'=>self::REASON_REGISTRY));}
-        try{$connections=$this->repository->organizerConnectionsForOccurrence($startUtc,$endUtc);}
+        try{$qualifyingWindow=CanonicalAttendanceRule::window($startUtc,$endUtc);}
+        catch(\Throwable){return array_merge($state,array('defer'=>true,'reason'=>self::REASON_AUTHORITY));}
+        try{$connections=$this->repository->organizerConnectionsForOccurrence((string)$qualifyingWindow['window_start_utc'],(string)$qualifyingWindow['window_end_utc']);}
         catch(\Throwable){return array_merge($state,array('defer'=>true,'reason'=>self::REASON_AUTHORITY));}
         $valid=array();
         foreach($connections as $connection){

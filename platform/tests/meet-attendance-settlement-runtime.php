@@ -2245,9 +2245,8 @@ try{
     $splitDecision=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment' ORDER BY id DESC LIMIT 1",(int)$splitCase->id));
     dzn_mas_assert($splitDecision!==null&&(int)$splitDecision->qualifying_overlap_seconds===0,'split-conference solo attendees must record zero qualifying co-presence');
 
-    $coChain=$chain();
-    $coOccurrence=$occurrence($coChain,'canonical-same-conference-settle',7200);
-    $coFixture=$meetFixture($coChain,$coOccurrence,'canonical-same-conference',array('teacher_offset'=>0,'student_offset'=>60));
+    $coOccurrence=$occurrence($histChain,'canonical-same-conference-settle',7200);
+    $coFixture=$meetFixture($histChain,$coOccurrence,'canonical-same-conference',array('teacher_offset'=>0,'student_offset'=>60));
     wp_set_current_user(0);
     $coResult=$coFixture['service']->reconcileClassroom((int)$coFixture['classroom']);
     wp_set_current_user(1);

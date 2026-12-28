@@ -200,13 +200,34 @@ final class CanonicalAttendanceRepository {
      */
     public function liaisonDigests(string $providerCode='google_meet'):array{
         global $wpdb;
+        $wpdb->last_error='';
         $digests=$wpdb->get_col($wpdb->prepare("SELECT provider_account_digest FROM {$this->p}canonical_attendance_participant_mappings WHERE provider_code=%s AND participant_role='liaison' AND state='verified' AND revoked_at IS NULL AND recorded_by>0",$providerCode));
-        return is_array($digests)?array_values(array_unique(array_map('strval',$digests))):array();
+        if($wpdb->last_error!==''||!is_array($digests))throw new \RuntimeException('canonical_attendance_liaison_read_failed');
+        return array_values(array_unique(array_map('strval',$digests)));
     }
     /** @return array<int,object> legacy system-created liaison rows to retire (never independently verified ones). */
     public function activeLiaisonMappings(string $providerCode='google_meet'):array{
         global $wpdb;
-        return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}canonical_attendance_participant_mappings WHERE provider_code=%s AND participant_role='liaison' AND state='verified' AND revoked_at IS NULL AND recorded_by=0 ORDER BY id",$providerCode))?:array();
+        $wpdb->last_error='';
+        $rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}canonical_attendance_participant_mappings WHERE provider_code=%s AND participant_role='liaison' AND state='verified' AND revoked_at IS NULL AND recorded_by=0 ORDER BY id",$providerCode));
+        if($wpdb->last_error!==''||!is_array($rows))throw new \RuntimeException('canonical_attendance_liaison_read_failed');
+        return $rows;
+    }
+    /**
+     * Retire one exact legacy timing-derived liaison row with a conditional system-only update.
+     *
+     * The predicate rechecks recorded_by=0, role, state, revocation and the exact row version, so
+     * a concurrent independently verified or newer row can never be revoked by a stale digest.
+     */
+    public function revokeLegacyLiaisonMapping(int $mappingId,int $expectedVersion,string $now):void{
+        global $wpdb;
+        $wpdb->last_error='';
+        $changed=$wpdb->query($wpdb->prepare(
+            "UPDATE {$this->p}canonical_attendance_participant_mappings SET state='revoked',revoked_at=%s,mapping_version=mapping_version+1,updated_at=%s,updated_by=0 WHERE id=%d AND mapping_version=%d AND participant_role='liaison' AND state='verified' AND revoked_at IS NULL AND recorded_by=0",
+            $now,$now,$mappingId,$expectedVersion
+        ));
+        if($wpdb->last_error!=='')throw new \RuntimeException('legacy_liaison_mapping_update_failed');
+        if($changed!==1)throw new \RuntimeException('legacy_liaison_mapping_stale');
     }
 
     /**
@@ -226,6 +247,23 @@ final class CanonicalAttendanceRepository {
         global $wpdb;
         $changed=$wpdb->update($this->p.'canonical_attendance_participant_mappings',array(
             'state'=>$state,'revoked_at'=>$revokedAt,'mapping_version'=>$expectedVersion+1,'updated_at'=>$now,'updated_by'=>$actor,
+        ),array('id'=>$mappingId,'mapping_version'=>$expectedVersion));
+        if($changed!==1)throw new \RuntimeException('Stale canonical attendance participant mapping');
+    }
+    /**
+     * Record or refresh an authoritative mapping through the identity service.
+     *
+     * Unlike a state-only transition this also refreshes provenance/evidence digests and
+     * recorded_by/recorded_at, so an authenticated operator explicitly upgrading a legacy
+     * system-created row establishes the recorded_by>0 trust required for organizer liaison
+     * exclusion. Version-conditioned update preserves concurrent-writer serialization.
+     */
+    public function updateMappingVerification(int $mappingId,int $expectedVersion,string $state,?string $revokedAt,string $provenanceDigest,string $evidenceReferenceDigest,string $now,int $actor):void{
+        global $wpdb;
+        $changed=$wpdb->update($this->p.'canonical_attendance_participant_mappings',array(
+            'state'=>$state,'revoked_at'=>$revokedAt,'provenance_digest'=>$provenanceDigest,
+            'evidence_reference_digest'=>$evidenceReferenceDigest,'verified_at'=>$now,'recorded_at'=>$now,
+            'recorded_by'=>$actor,'mapping_version'=>$expectedVersion+1,'updated_at'=>$now,'updated_by'=>$actor,
         ),array('id'=>$mappingId,'mapping_version'=>$expectedVersion));
         if($changed!==1)throw new \RuntimeException('Stale canonical attendance participant mapping');
     }

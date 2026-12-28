@@ -148,16 +148,17 @@ $assert(!\Delnavazan\Platform\Core\Application\TeacherAttendanceFallbackRule::al
 $assert(\Delnavazan\Platform\Core\Application\TeacherAttendanceFallbackRule::allows((object) array('id' => 3, 'state' => 'open'), $fallbackRepository), 'An open automatic case must allow the Teacher fallback.');
 
 /*
- * Organizer/liaison attribution must never consume a real participant.
- *
- * The companion reports `joined` from one dedicated organizer account. Correlating it to the
- * nearest signed-in arrival could bind the Teacher instead, which permanently excluded a real
- * attendee from presence counting; a participant account is now never eligible, and a poisoned
- * binding is revoked and re-learned from the remaining candidates.
+ * Organizer/liaison attribution must never consume a real participant and must distinguish a
+ * failed safety read from an absent companion join.
  */
 require_once $root . '/src/Core/Support/Identifier.php';
 require_once $root . '/src/Integrations/GoogleWorkspace/GoogleWorkspaceRepository.php';
+require_once $root . '/src/Core/Application/CanonicalAttendanceRule.php';
+require_once $root . '/src/Integrations/GoogleWorkspace/MeetAlertService.php';
 require_once $root . '/src/Integrations/GoogleWorkspace/MeetAttendanceClaimService.php';
+require_once $root . '/src/Integrations/GoogleWorkspace/IntroAttendanceEvidenceService.php';
+require_once $root . '/src/Integrations/GoogleWorkspace/MeetIntroAttendanceService.php';
+require_once $root . '/src/Core/Infrastructure/Repository/PostIntroRepository.php';
 if (!class_exists('DznMeetLiaisonFakeWpdb')) {
     final class DznMeetLiaisonFakeWpdb {
         public string $prefix = 'wp_';
@@ -165,31 +166,94 @@ if (!class_exists('DznMeetLiaisonFakeWpdb')) {
         public array $mappings = array();
         public array $events = array();
         public array $updated = array();
+        public array $alerts = array();
+        public array $results = array();
+        public array $cols = array();
+        public ?object $row = null;
         public string $recorderJoinedAt = '';
         public string $last_error = '';
+        public string $failTable = '';
         public int $insert_id = 0;
         private array $args = array();
         private int $nextId = 100;
         public function prepare(string $sql, mixed ...$args): string { $this->args = $args; return $sql; }
         public function suppress_errors(bool $value = true): bool { return false; }
-        public function query(string $sql): int|false { return 0; }
-        public function get_var(string $sql): ?string { return $this->recorderJoinedAt === '' ? null : $this->recorderJoinedAt; }
-        public function get_row(string $sql): ?object { return null; }
-        public function get_col(string $sql): array {
-            $digests = array();
-            foreach ($this->mappings as $mapping) {
-                if ((string) $mapping->participant_role !== 'liaison') continue;
-                if ((string) $mapping->state !== 'verified' || $mapping->revoked_at !== null) continue;
-                $digests[] = (string) $mapping->provider_account_digest;
+        private function fail(string $sql): bool {
+            $this->last_error = '';
+            if ($this->failTable !== '' && str_contains($sql, $this->failTable)) {
+                $this->last_error = 'simulated_read_failure';
+                return true;
             }
-            return array_values(array_unique($digests));
+            return false;
+        }
+        public function query(string $sql): int|false {
+            if ($this->fail($sql)) return false;
+            if (str_contains($sql, 'UPDATE ') && str_contains($sql, 'canonical_attendance_participant_mappings')) {
+                $now = (string) ($this->args[0] ?? '');
+                $id = (int) ($this->args[2] ?? 0);
+                $version = (int) ($this->args[3] ?? 0);
+                foreach ($this->mappings as $index => $mapping) {
+                    if ((int) $mapping->id === $id
+                        && (int) $mapping->mapping_version === $version
+                        && (string) ($mapping->participant_role ?? '') === 'liaison'
+                        && (string) ($mapping->state ?? '') === 'verified'
+                        && ($mapping->revoked_at ?? null) === null
+                        && (int) ($mapping->recorded_by ?? -1) === 0) {
+                        $this->mappings[$index] = (object) array_merge((array) $mapping, array(
+                            'state' => 'revoked', 'revoked_at' => $now,
+                            'mapping_version' => $version + 1, 'updated_at' => $now, 'updated_by' => 0,
+                        ));
+                        $this->updated[] = array(
+                            'where' => array('id' => $id, 'mapping_version' => $version, 'recorded_by' => 0),
+                            'data' => array('state' => 'revoked', 'revoked_at' => $now, 'mapping_version' => $version + 1),
+                        );
+                        return 1;
+                    }
+                }
+                return 0;
+            }
+            return 0;
+        }
+        public function get_var(string $sql): ?string {
+            if ($this->fail($sql)) return null;
+            if (str_contains($sql, 'GET_LOCK') || str_contains($sql, 'RELEASE_LOCK')) return '1';
+            if (str_contains($sql, 'meet_classroom_events')) return $this->recorderJoinedAt === '' ? null : $this->recorderJoinedAt;
+            return null;
+        }
+        public function get_row(string $sql): ?object {
+            if ($this->fail($sql)) return null;
+            if (str_contains($sql, 'meet_recording_alerts')) return null;
+            if (str_contains($sql, 'booking_request_intro_outcomes')) return null;
+            if (str_contains($sql, 'meet_classrooms')) return $this->results['classroom'] ?? null;
+            if (str_contains($sql, 'booking_request_confirmations c')) return $this->results['confirmation'] ?? null;
+            return $this->row;
+        }
+        public function get_col(string $sql): array {
+            if ($this->fail($sql)) return array();
+            if (str_contains($sql, 'canonical_attendance_participant_mappings')) {
+                $digests = array();
+                foreach ($this->mappings as $mapping) {
+                    if ((string) $mapping->participant_role !== 'liaison') continue;
+                    if ((string) $mapping->state !== 'verified' || $mapping->revoked_at !== null) continue;
+                    if (str_contains($sql, 'recorded_by>0') && (int) ($mapping->recorded_by ?? 0) <= 0) continue;
+                    $digests[] = (string) $mapping->provider_account_digest;
+                }
+                return array_values(array_unique($digests));
+            }
+            if (str_contains($sql, 'platform_audit_events')) return $this->cols['audit'] ?? array();
+            return $this->cols['default'] ?? array();
         }
         public function get_results(string $sql): array {
+            if ($this->fail($sql)) return array();
             if (str_contains($sql, 'meet_participant_sessions')) return $this->sessions;
+            if (str_contains($sql, 'meet_conference_records')) return $this->results['records'] ?? array();
             if (str_contains($sql, 'canonical_attendance_participant_mappings')) {
                 if (str_contains($sql, "participant_role='liaison'")) {
-                    return array_values(array_filter($this->mappings, static fn(object $row): bool =>
-                        (string) $row->participant_role === 'liaison' && (string) $row->state === 'verified' && $row->revoked_at === null));
+                    return array_values(array_filter($this->mappings, static function (object $row) use ($sql): bool {
+                        if ((string) $row->participant_role !== 'liaison' || (string) $row->state !== 'verified' || $row->revoked_at !== null) return false;
+                        if (str_contains($sql, 'recorded_by=0') && (int) ($row->recorded_by ?? -1) !== 0) return false;
+                        return true;
+                    }));
                 }
                 if (str_contains($sql, 'participant_role=%s')) {
                     $digest = (string) ($this->args[1] ?? '');
@@ -204,6 +268,7 @@ if (!class_exists('DznMeetLiaisonFakeWpdb')) {
             return array();
         }
         public function insert(string $table, array $data): int {
+            if ($this->fail($table)) return 0;
             $this->insert_id = $this->nextId++;
             if (str_ends_with($table, 'canonical_attendance_participant_mappings')) {
                 $data['id'] = $this->insert_id;
@@ -211,6 +276,7 @@ if (!class_exists('DznMeetLiaisonFakeWpdb')) {
                 $this->mappings[] = (object) $data;
             }
             if (str_ends_with($table, 'meet_classroom_events')) $this->events[] = $data;
+            if (str_ends_with($table, 'meet_recording_alerts')) $this->alerts[] = $data;
             return 1;
         }
         public function update(string $table, array $data, array $where): int {
@@ -227,8 +293,10 @@ if (!class_exists('DznMeetLiaisonFakeWpdb')) {
 $liaisonServiceReflection = new ReflectionClass(\Delnavazan\Platform\Integrations\GoogleWorkspace\MeetAttendanceService::class);
 $liaisonService = static function () use ($liaisonServiceReflection): object {
     $service = $liaisonServiceReflection->newInstanceWithoutConstructor();
-    foreach (array('repository' => new \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceRepository(),
-                   'identities' => new \Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceRepository()) as $name => $value) {
+    $repository = new \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceRepository();
+    $identities = new \Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceRepository();
+    foreach (array('repository' => $repository, 'identities' => $identities,
+                   'alerts' => new \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetAlertService($repository)) as $name => $value) {
         $property = $liaisonServiceReflection->getProperty($name);
         $property->setAccessible(true);
         $property->setValue($service, $value);
@@ -237,37 +305,112 @@ $liaisonService = static function () use ($liaisonServiceReflection): object {
 };
 $learnLiaison = $liaisonServiceReflection->getMethod('learnLiaison');
 $learnLiaison->setAccessible(true);
+$organizerState = $liaisonServiceReflection->getMethod('organizerState');
+$organizerState->setAccessible(true);
 $classroom = (object) array('id' => 7);
 
-// A Teacher already bound as the liaison is revoked, then the organizer is learned instead.
+// A legacy system-created (recorded_by=0) liaison row is retired by exact id/version with a truthful
+// audit event and never re-learned from arrival timing.
 $GLOBALS['wpdb'] = $fake = new DznMeetLiaisonFakeWpdb();
 $fake->recorderJoinedAt = '2026-12-01 10:00:30';
-$fake->sessions = array(
-    (object) array('id' => 1, 'participant_type' => 'signedin', 'participant_account_digest' => 'organizer-digest', 'join_at_utc' => '2026-12-01 10:00:25'),
-    (object) array('id' => 2, 'participant_type' => 'signedin', 'participant_account_digest' => 'teacher-digest', 'join_at_utc' => '2026-12-01 10:00:16'),
-);
 $fake->mappings = array(
-    (object) array('id' => 5, 'provider_code' => 'google_meet', 'provider_account_digest' => 'teacher-digest', 'participant_role' => 'liaison', 'state' => 'verified', 'revoked_at' => null, 'mapping_version' => 1),
-    (object) array('id' => 6, 'provider_code' => 'google_meet', 'provider_account_digest' => 'teacher-digest', 'participant_role' => 'teacher', 'state' => 'verified', 'revoked_at' => null, 'mapping_version' => 1),
+    (object) array('id' => 5, 'provider_code' => 'google_meet', 'provider_account_digest' => 'teacher-digest', 'participant_role' => 'liaison', 'state' => 'verified', 'revoked_at' => null, 'mapping_version' => 1, 'recorded_by' => 0),
+    (object) array('id' => 6, 'provider_code' => 'google_meet', 'provider_account_digest' => 'teacher-digest', 'participant_role' => 'teacher', 'state' => 'verified', 'revoked_at' => null, 'mapping_version' => 1, 'recorded_by' => 1),
 );
 $learnLiaison->invoke($liaisonService(), $classroom);
 $liaisonRows = array_values(array_filter($fake->mappings, static fn(object $row): bool => (string) $row->participant_role === 'liaison' && (string) $row->state === 'verified' && $row->revoked_at === null));
-$assert(count($fake->updated) === 1 && ($fake->updated[0]['data']['state'] ?? '') === 'revoked', 'A legacy timing-bound liaison must be revoked.');
+$assert(count($fake->updated) === 1 && ($fake->updated[0]['data']['state'] ?? '') === 'revoked', 'A legacy timing-bound liaison must be revoked by exact id/version.');
 $assert($liaisonRows === array(), 'Timing-only attribution must never re-learn organizer identity; with no independently verified liaison the service must defer.');
+$assert(count($fake->events) === 1 && ($fake->events[0]['reason_code'] ?? '') === 'legacy_liaison_attribution_retired', 'Legacy retirement must record a truthful retirement reason.');
+$assert(!str_contains((string) ($fake->events[0]['provider_detail'] ?? ''), 'canonical Teacher or Student'), 'Retirement audit must not claim the account was proven to be a canonical participant.');
 
-// A participant arrival nearer than the organizer is never chosen as the liaison.
+// An independently verified liaison row (recorded_by>0) is preserved while legacy rows are retired.
+$GLOBALS['wpdb'] = $fake = new DznMeetLiaisonFakeWpdb();
+$fake->mappings = array(
+    (object) array('id' => 5, 'provider_code' => 'google_meet', 'provider_account_digest' => 'legacy-digest', 'participant_role' => 'liaison', 'state' => 'verified', 'revoked_at' => null, 'mapping_version' => 1, 'recorded_by' => 0),
+    (object) array('id' => 9, 'provider_code' => 'google_meet', 'provider_account_digest' => 'verified-organizer-digest', 'participant_role' => 'liaison', 'state' => 'verified', 'revoked_at' => null, 'mapping_version' => 1, 'recorded_by' => 1),
+);
+$learnLiaison->invoke($liaisonService(), $classroom);
+$legacy = array_values(array_filter($fake->mappings, static fn(object $row): bool => (int) $row->id === 5))[0];
+$verified = array_values(array_filter($fake->mappings, static fn(object $row): bool => (int) $row->id === 9))[0];
+$assert((string) $legacy->state === 'revoked' && (int) $legacy->mapping_version === 2, 'Legacy liaison row must be revoked once.');
+$assert((string) $verified->state === 'verified' && (int) $verified->mapping_version === 1, 'An independently verified liaison row must be preserved untouched.');
+$repository = new \Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceRepository();
+$assert($repository->liaisonDigests('google_meet') === array('verified-organizer-digest'), 'Only independently recorded liaison digests may be trusted.');
+
+// A nearest arrival inside the timing window must never be persisted as verified identity.
 $GLOBALS['wpdb'] = $fake = new DznMeetLiaisonFakeWpdb();
 $fake->recorderJoinedAt = '2026-12-01 10:00:10';
-$fake->sessions = array(
-    (object) array('id' => 1, 'participant_type' => 'signedin', 'participant_account_digest' => 'teacher-digest', 'join_at_utc' => '2026-12-01 10:00:10'),
-    (object) array('id' => 2, 'participant_type' => 'signedin', 'participant_account_digest' => 'organizer-digest', 'join_at_utc' => '2026-12-01 10:00:35'),
-);
 $fake->mappings = array(
-    (object) array('id' => 6, 'provider_code' => 'google_meet', 'provider_account_digest' => 'teacher-digest', 'participant_role' => 'teacher', 'state' => 'verified', 'revoked_at' => null, 'mapping_version' => 1),
+    (object) array('id' => 6, 'provider_code' => 'google_meet', 'provider_account_digest' => 'teacher-digest', 'participant_role' => 'teacher', 'state' => 'verified', 'revoked_at' => null, 'mapping_version' => 1, 'recorded_by' => 1),
 );
 $learnLiaison->invoke($liaisonService(), $classroom);
-$liaisonRows = array_values(array_filter($fake->mappings, static fn(object $row): bool => (string) $row->participant_role === 'liaison' && (string) $row->state === 'verified' && $row->revoked_at === null));
-$assert($liaisonRows === array(), 'A nearest arrival inside the timing window must not be persisted as a verified organizer identity.');
+$liaisonRows = array_values(array_filter($fake->mappings, static fn(object $row): bool => (string) $row->participant_role === 'liaison'));
+$assert($liaisonRows === array() && $fake->updated === array(), 'A nearest arrival inside the timing window must not be persisted as a verified organizer identity.');
+
+// Failed recorder or liaison reads are never treated as absence: organizerState defers on both.
+$GLOBALS['wpdb'] = $fake = new DznMeetLiaisonFakeWpdb();
+$fake->recorderJoinedAt = '';
+$fake->failTable = 'canonical_attendance_participant_mappings';
+$state = $organizerState->invoke($liaisonService(), $classroom);
+$assert(($state['defer'] ?? false) === true && ($state['reason'] ?? '') === 'liaison_registry_unavailable', 'A failed liaison registry read must defer rather than look like an empty registry.');
+
+$GLOBALS['wpdb'] = $fake = new DznMeetLiaisonFakeWpdb();
+$fake->recorderJoinedAt = '2026-12-01 10:00:30';
+$fake->failTable = 'meet_classroom_events';
+$state = $organizerState->invoke($liaisonService(), $classroom);
+$assert(($state['defer'] ?? false) === true && ($state['reason'] ?? '') === 'recorder_state_unavailable', 'A failed recorder history read must defer rather than look like no companion joined.');
+
+$GLOBALS['wpdb'] = $fake = new DznMeetLiaisonFakeWpdb();
+$fake->recorderJoinedAt = '2026-12-01 10:00:30';
+$state = $organizerState->invoke($liaisonService(), $classroom);
+$assert(($state['defer'] ?? false) === true && ($state['reason'] ?? '') === 'recorder_join_without_liaison', 'A companion join without an independently verified liaison must defer.');
+
+// Intro settlement uses the same checked reads and defers before any assessment/outcome.
+$introReflection = new ReflectionClass(\Delnavazan\Platform\Integrations\GoogleWorkspace\MeetIntroAttendanceService::class);
+$introService = static function () use ($introReflection): object {
+    $service = $introReflection->newInstanceWithoutConstructor();
+    $repository = new \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceRepository();
+    $identities = new \Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceRepository();
+    foreach (array(
+        'repository' => $repository,
+        'postIntro' => new \Delnavazan\Platform\Core\Infrastructure\Repository\PostIntroRepository(),
+        'identities' => $identities,
+        'alerts' => new \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetAlertService($repository),
+        'evidence' => new \Delnavazan\Platform\Integrations\GoogleWorkspace\IntroAttendanceEvidenceService($repository, $identities),
+    ) as $name => $value) {
+        $property = $introReflection->getProperty($name);
+        $property->setAccessible(true);
+        $property->setValue($service, $value);
+    }
+    return $service;
+};
+$introFixture = static function () use (&$fake): void {
+    $GLOBALS['wpdb'] = $fake = new DznMeetLiaisonFakeWpdb();
+    $fake->results = array(
+        'classroom' => (object) array('id' => 77, 'booking_confirmation_id' => 55, 'lesson_id' => 0, 'active_slot' => 1, 'classroom_state' => 'ready', 'starts_at_utc' => '2026-12-01 10:00:00', 'ends_at_utc' => '2026-12-01 10:05:00'),
+        'confirmation' => (object) array('id' => 55, 'uid' => 'uid-intro', 'booking_request_id' => 66, 'state' => 'confirmed', 'privacy_erased_at' => null, 'starts_at_utc' => '2026-12-01 10:00:00', 'ends_at_utc' => '2026-12-01 10:05:00', 'version' => 1),
+        'records' => array((object) array('id' => 88, 'classroom_id' => 77, 'start_time' => '2026-12-01 10:00:00', 'end_time' => '2026-12-01 10:05:00', 'confirmation_version' => null)),
+    );
+};
+$introFixture();
+$fake->failTable = 'canonical_attendance_participant_mappings';
+$result = $introService()->settleClassroom(77, '2026-12-01 12:00:00');
+$assert(($result['state'] ?? '') === 'liaison_unresolved' && ($result['reason'] ?? '') === 'liaison_registry_unavailable', 'Intro settlement must defer on a failed liaison registry read.');
+$assert(($fake->alerts[0]['detail_code'] ?? '') === 'liaison_registry_unavailable', 'Intro settlement must raise the organizer-state alert on liaison read failure.');
+
+$introFixture();
+$fake->recorderJoinedAt = '2026-12-01 10:00:30';
+$fake->failTable = 'meet_classroom_events';
+$result = $introService()->settleClassroom(77, '2026-12-01 12:00:00');
+$assert(($result['state'] ?? '') === 'liaison_unresolved' && ($result['reason'] ?? '') === 'recorder_state_unavailable', 'Intro settlement must defer on a failed recorder-status read.');
+$assert(($fake->alerts[0]['detail_code'] ?? '') === 'recorder_state_unavailable', 'Intro settlement must raise the organizer-state alert on recorder read failure.');
+
+$introFixture();
+$fake->recorderJoinedAt = '2026-12-01 10:00:30';
+$result = $introService()->settleClassroom(77, '2026-12-01 12:00:00');
+$assert(($result['state'] ?? '') === 'liaison_unresolved' && ($result['reason'] ?? '') === 'recorder_join_without_liaison', 'Intro settlement must defer when a companion joined without independently verified organizer identity.');
+$assert(($fake->alerts[0]['detail_code'] ?? '') === 'recorder_join_without_liaison', 'Intro settlement must surface the unresolved companion alert.');
 
 // A readiness verdict belongs to the space it was proved for. The sealed reference is what produces
 // the join link, so a classroom re-pointed at another space must never be reported ready on the old

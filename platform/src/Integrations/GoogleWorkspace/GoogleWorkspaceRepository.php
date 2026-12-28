@@ -392,10 +392,17 @@ final class GoogleWorkspaceRepository {
     public function insertParticipantSession(array $data):int{return $this->insert('meet_participant_sessions',$data);}
     public function updateParticipantSession(int $id,array $data,array $where):int{return $this->update('meet_participant_sessions',$data,array_merge(array('id'=>$id),$where));}
 
-    /** Timestamp the recording companion reported it had joined a classroom, if it ever did. */
+    /**
+     * Timestamp the recording companion reported it had joined a classroom, if it ever did.
+     *
+     * Absence (null) is distinct from a read failure: a failed query throws so organizer safety
+     * never mistakes an unreadable history for proof that no companion joined.
+     */
     public function recorderJoinedAt(int $classroomId):?string{
         global $wpdb;
+        $wpdb->last_error='';
         $value=$wpdb->get_var($wpdb->prepare("SELECT created_at FROM {$this->p}meet_classroom_events WHERE classroom_id=%d AND operation='recorder_join' AND result_state='joined' ORDER BY id DESC LIMIT 1",$classroomId));
+        if($wpdb->last_error!=='')throw new \RuntimeException('meet_recorder_status_read_failed');
         return $value===null?null:(string)$value;
     }
     public function participantSessionsForClassroom(int $classroomId):array{

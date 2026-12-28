@@ -80,19 +80,40 @@ final class MeetIntroAttendanceService {
             $window=CanonicalAttendanceRule::window((string)$confirmation->starts_at_utc,(string)$confirmation->ends_at_utc);
             if((string)$window['window_end_utc']>$now&&!$assessBeforeWindowEnd)return array('state'=>'window_open','window_end_utc'=>(string)$window['window_end_utc'],'retry'=>true);
 
-            // The organizer/liaison must be attributable before presence is counted: with a confirmed
-            // companion join and no learned liaison, the organizer could be mistaken for a second
-            // participant. Defer to the next reconciliation instead of guessing.
-            if(!$this->identities->liaisonDigests(self::PROVIDER)&&$this->repository->recorderJoinedAt((int)$classroom->id)!==null){
+            // The organizer/liaison must be independently attributable before presence is counted:
+            // with a confirmed companion join and no verified liaison the organizer could be
+            // mistaken for a second participant. Defer on an unresolved companion or on any failed
+            // organizer/companion read rather than treating failure as absence.
+            $organizerReason=null;
+            try{$liaison=$this->identities->liaisonDigests(self::PROVIDER);}
+            catch(\Throwable){$liaison=array();$organizerReason='liaison_registry_unavailable';}
+            if($organizerReason===null&&$liaison===array()){
+                try{$companionJoined=$this->repository->recorderJoinedAt((int)$classroom->id)!==null;}
+                catch(\Throwable){$companionJoined=false;$organizerReason='recorder_state_unavailable';}
+                if($organizerReason===null&&$companionJoined)$organizerReason='recorder_join_without_liaison';
+            }
+            if($organizerReason!==null){
                 $this->alerts->raise(
                     (int)$classroom->id,
                     'attendance_liaison_unresolved',
-                    'recorder_join_without_liaison',
-                    'The recording companion joined but no attendee account could be correlated as its organizer, so introductory presence cannot be counted.'
+                    $organizerReason,
+                    $organizerReason==='recorder_join_without_liaison'
+                        ?'The recording companion joined but no independently verified organizer account exists, so introductory presence cannot be counted.'
+                        :'Organizer or companion state could not be read safely, so introductory presence cannot be counted.'
                 );
-                return array('state'=>'liaison_unresolved','retry'=>true);
+                return array('state'=>'liaison_unresolved','retry'=>true,'reason'=>$organizerReason);
             }
-            $assessment=$this->assess($confirmation,$records);
+            try{$assessment=$this->assess($confirmation,$records);}
+            catch(\RuntimeException $error){
+                if($error->getMessage()!=='canonical_attendance_liaison_read_failed')throw $error;
+                $this->alerts->raise(
+                    (int)$classroom->id,
+                    'attendance_liaison_unresolved',
+                    'liaison_registry_unavailable',
+                    'Organizer or companion state could not be read safely, so introductory presence cannot be counted.'
+                );
+                return array('state'=>'liaison_unresolved','retry'=>true,'reason'=>'liaison_registry_unavailable');
+            }
             if(empty($assessment['eligible']))return array('state'=>'not_eligible','retry'=>false,'assessment'=>$assessment);
             if(!ProviderEvidenceSystemActor::isConfigured()){
                 $this->alerts->raise(

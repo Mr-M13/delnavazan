@@ -14,6 +14,11 @@ use Delnavazan\Platform\Core\Support\Identifier;
  * participant (devices/accounts are unioned); an account bound to several canonical participants is
  * ambiguous and never qualifies; an unverified, revoked or missing mapping never qualifies.
  *
+ * It also records an independently verified, non-participant organizer/liaison mapping
+ * (`participant_role='liaison'`, `participant_id=0`, always recorded by an authenticated actor).
+ * Only such recorded_by>0 liaison mappings are excluded from presence counting; legacy
+ * timing-derived system rows are never trusted.
+ *
  * Nothing here is delivery truth: no mapping creates a canonical outcome, obligation or replacement.
  */
 final class CanonicalAttendanceIdentityService {
@@ -29,9 +34,13 @@ final class CanonicalAttendanceIdentityService {
         $providerCode=(string)($input['provider_code']??'');
         if(!in_array($providerCode,CanonicalAttendanceIntakeService::PROVIDER_CODES,true))throw new \InvalidArgumentException('Controlled provider code required');
         $role=(string)($input['participant_role']??'');
-        if(!in_array($role,CanonicalAttendanceValidator::PARTICIPANT_ROLES,true))throw new \InvalidArgumentException('Controlled participant role required');
+        if(!in_array($role,CanonicalAttendanceValidator::MAPPING_ROLES,true))throw new \InvalidArgumentException('Controlled participant role required');
         $participantId=(int)($input['participant_id']??0);
-        if($participantId<1)throw new \InvalidArgumentException('Canonical participant ID required');
+        if($role==='liaison'){
+            if($participantId!==0)throw new \InvalidArgumentException('Organizer liaison must not name a canonical participant');
+        }elseif($participantId<1){
+            throw new \InvalidArgumentException('Canonical participant ID required');
+        }
         $state=(string)($input['state']??'verified');
         if(!in_array($state,array('verified','unverified'),true))throw new \InvalidArgumentException('Controlled mapping state required');
         $account=trim((string)($input['provider_account_key']??''));
@@ -47,7 +56,7 @@ final class CanonicalAttendanceIdentityService {
         $this->repository->begin();
         try{
             if($winner=$this->repository->command($digest)){ $replay=$this->replay($winner,$payload,'record_participant_mapping'); $this->repository->commit(); return $replay; }
-            $this->assertParticipant($role,$participantId);
+            if($role!=='liaison')$this->assertParticipant($role,$participantId);
             $now=gmdate('Y-m-d H:i:s');
             $existing=$this->repository->mappingsForAccount($providerCode,$facts['provider_account_digest'],$role,true);
             $id=null;
@@ -62,7 +71,7 @@ final class CanonicalAttendanceIdentityService {
             );
             if($id!==null){
                 $current=$this->repository->mapping($id,true);
-                $this->repository->updateMappingState($id,(int)$current->mapping_version,$state,null,$now,$actor);
+                $this->repository->updateMappingVerification($id,(int)$current->mapping_version,$state,null,(string)$row['provenance_digest'],(string)$row['evidence_reference_digest'],$now,$actor);
             }else{
                 $row['uid']=Identifier::uid();$row['mapping_version']=1;
                 $id=$this->repository->insertMapping($row);

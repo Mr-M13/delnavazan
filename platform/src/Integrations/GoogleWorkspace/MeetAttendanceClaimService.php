@@ -90,14 +90,26 @@ final class MeetAttendanceClaimService {
         if(!$claims||!$sessions)return $result;
         $result['claims']=count($claims);
         $liaison=array();
-        try{foreach($this->identities->liaisonDigests('google_meet') as $digest)$liaison[(string)$digest]=true;}catch(\Throwable){}
+        try{
+            foreach($this->identities->liaisonDigests('google_meet') as $digest)$liaison[(string)$digest]=true;
+        }catch(\Throwable){
+            // A failed registry read is not an empty registry: refuse every claim binding.
+            foreach(array('teacher','student') as $role){
+                if(($role==='teacher'?$teacherId:$studentId)>0)$result['skipped']++;
+            }
+            return $result;
+        }
         if(!$liaison){
             // A companion join proves that one signed-in account is the organizer/liaison, but if
             // its account cannot be attributed yet, binding a portal claim to the nearest arrival
             // could mistake that organizer for the Teacher. Defer all claim binding until liaison
-            // attribution is unambiguous instead of guessing.
-            try{$recorderJoined=$this->repository->recorderJoinedAt($classroomId);}catch(\Throwable){$recorderJoined=null;}
-            if($recorderJoined!==null){
+            // attribution is unambiguous instead of guessing; a failed recorder-status read is
+            // treated the same as an unresolved companion, never as proof that no companion joined.
+            $recorderJoined=null;
+            $recorderFailed=false;
+            try{$recorderJoined=$this->repository->recorderJoinedAt($classroomId);}
+            catch(\Throwable){$recorderFailed=true;}
+            if($recorderFailed||$recorderJoined!==null){
                 foreach(array('teacher','student') as $role){
                     if(($role==='teacher'?$teacherId:$studentId)>0)$result['skipped']++;
                 }

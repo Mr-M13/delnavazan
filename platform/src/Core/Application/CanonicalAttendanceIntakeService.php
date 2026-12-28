@@ -112,7 +112,7 @@ final class CanonicalAttendanceIntakeService {
             // rewritten. Only a same-occurrence, role-neutral v3 observation may append enrichment.
             $existingBase=$this->repository->evidenceByEventKey((string)$intent['provider_event_key_digest'],true);
             if($existingBase!==null&&!$this->sameEvidenceContext($existingBase,$case,$intent)){
-                if($this->sameRoleNeutralEvidenceContext($existingBase,$case,$intent)){
+                if($this->isAuthorizedMeetRoleEnrichment($existingBase,$case,$intent)&&$this->sameRoleNeutralEvidenceContext($existingBase,$case,$intent)){
                     if(CanonicalAttendanceRule::isLegacy((string)($case->rule_version??''))){
                         $this->repository->commit();
                         return array(
@@ -124,7 +124,7 @@ final class CanonicalAttendanceIntakeService {
                     }
                     $role=(string)($intent['participant_role']??'');
                     $rawEventKey=(string)($input['provider_event_key']??'');
-                    if($rawEventKey===''||!in_array($role,array('teacher','student','attendee'),true)){
+                    if($rawEventKey===''||!in_array($role,array('teacher','student'),true)){
                         throw new \InvalidArgumentException('Provider event key required');
                     }
                     $intent['provider_event_key_digest']=CanonicalAttendanceIdempotency::providerEventKey($rawEventKey.':role:'.$role);
@@ -935,15 +935,40 @@ final class CanonicalAttendanceIntakeService {
         if((int)$existing->schedule_version_id!==(int)$case->schedule_version_id)return false;
         if((string)$existing->provider_code!==(string)$intent['provider_code'])return false;
         if((string)($existing->provider_account_digest??'')!==(string)($intent['provider_account_digest']??''))return false;
+        if((string)($existing->provider_session_digest??'')!==(string)($intent['provider_session_digest']??''))return false;
         if((string)($existing->participant_role??'')!==(string)($intent['participant_role']??''))return false;
         if(!hash_equals((string)$existing->provider_payload_digest,(string)$intent['provider_payload_digest']))return false;
         if((string)($existing->provenance_digest??'')!==(string)($intent['provenance_digest']??''))return false;
+        if(!hash_equals((string)($existing->evidence_reference_digest??''),(string)($intent['evidence_reference_digest']??'')))return false;
         if((string)($existing->join_at_utc??'')!==(string)($intent['join_at_utc']??''))return false;
         $existingLeave=$existing->leave_at_utc===null?null:(string)$existing->leave_at_utc;
         $incomingLeave=$intent['leave_at_utc']===null?null:(string)$intent['leave_at_utc'];
         if($existingLeave!==$incomingLeave)return false;
         if((string)$existing->observed_at!==(string)$intent['observed_at'])return false;
         return true;
+    }
+
+    /**
+     * Only the exact Meet presence-to-verified-participant transition may append role enrichment.
+     *
+     * The base row must be an unroled-attendee presence observation for this same occurrence and
+     * provider; the incoming role must be teacher or student, resolved through the durable identity
+     * registry to this occurrence's own Teacher or Student, with identical provider facts and
+     * evidence reference. Every other provider or role change keeps the ordinary conflict contract.
+     */
+    private function isAuthorizedMeetRoleEnrichment(object $existing,object $case,array $intent):bool{
+        if((string)($intent['provider_code']??'')!=='google_meet')return false;
+        if((string)($existing->provider_code??'')!=='google_meet')return false;
+        if((string)($existing->participant_role??'')!=='attendee')return false;
+        if((string)($existing->participant_identity_state??'')!=='unknown')return false;
+        if((string)($existing->verification_state??'')!=='unverified')return false;
+        $role=(string)($intent['participant_role']??'');
+        if(!in_array($role,array('teacher','student'),true))return false;
+        if((string)($intent['participant_identity_state']??'')!=='resolved')return false;
+        if((string)($intent['verification_state']??'')!=='verified')return false;
+        $resolved=$role==='teacher'?(int)($intent['resolved_teacher_id']??0):(int)($intent['resolved_student_id']??0);
+        $expected=$role==='teacher'?(int)($case->teacher_id??0):(int)($case->student_id??0);
+        return $resolved>0&&$resolved===$expected;
     }
 
     /**
@@ -962,6 +987,7 @@ final class CanonicalAttendanceIntakeService {
         if((string)($existing->provider_session_digest??'')!==(string)($intent['provider_session_digest']??''))return false;
         if(!hash_equals((string)$existing->provider_payload_digest,(string)$intent['provider_payload_digest']))return false;
         if((string)($existing->provenance_digest??'')!==(string)($intent['provenance_digest']??''))return false;
+        if(!hash_equals((string)($existing->evidence_reference_digest??''),(string)($intent['evidence_reference_digest']??'')))return false;
         if((string)($existing->join_at_utc??'')!==(string)($intent['join_at_utc']??''))return false;
         $existingLeave=$existing->leave_at_utc===null?null:(string)$existing->leave_at_utc;
         $incomingLeave=$intent['leave_at_utc']===null?null:(string)$intent['leave_at_utc'];

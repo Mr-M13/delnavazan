@@ -193,16 +193,20 @@ final class MeetAttendanceService {
      */
     private function maybeIngest(object $classroom,object $row,array $shape,?object $mapping):string{
         $digest=(string)($shape['account_digest']??'');
-        if($digest!==''&&in_array($digest,$this->liaisonDigests(),true)){
+        $organizer=$this->organizerState($classroom);
+        if($organizer['defer']){
+            $detail=$organizer['reason']==='recorder_join_without_liaison'
+                ?'The recording companion joined but no independently verified organizer account exists, so attendance cannot be counted.'
+                :'Organizer or companion state could not be read safely, so attendance cannot be counted.';
+            $this->alert($classroom,'attendance_liaison_unresolved',(string)$organizer['reason'],$detail);
             $this->repository->updateParticipantSession((int)$row->id,array(
-                'mapping_state'=>'liaison','mapped_role'=>null,'mapped_participant_id'=>null,
+                'mapping_state'=>'liaison_unresolved','mapped_role'=>null,'mapped_participant_id'=>null,
             ),array('id'=>(int)$row->id));
             return 'deferred';
         }
-        if($this->liaisonRequired($classroom)){
-            $this->alert($classroom,'attendance_liaison_unresolved','recorder_join_without_liaison','The recording companion joined but no attendee account could be correlated as its organizer, so attendance cannot be counted.');
+        if($digest!==''&&in_array($digest,$organizer['liaison'],true)){
             $this->repository->updateParticipantSession((int)$row->id,array(
-                'mapping_state'=>'liaison_unresolved','mapped_role'=>null,'mapped_participant_id'=>null,
+                'mapping_state'=>'liaison','mapped_role'=>null,'mapped_participant_id'=>null,
             ),array('id'=>(int)$row->id));
             return 'deferred';
         }
@@ -306,17 +310,34 @@ final class MeetAttendanceService {
     /** @return array<int,string> */
     private function liaisonDigests():array{
         if($this->liaisonCache!==null)return $this->liaisonCache;
-        try{$this->liaisonCache=$this->identities->liaisonDigests('google_meet');}
-        catch(\Throwable){$this->liaisonCache=array();}
+        $this->liaisonCache=$this->identities->liaisonDigests('google_meet');
         return $this->liaisonCache;
     }
 
-    /** A companion join exists for this classroom but the liaison account is not attributed yet. */
-    private function liaisonRequired(object $classroom):bool{
+    /**
+     * Cheap, fail-closed organizer state for one classroom.
+     *
+     * A failed liaison registry read is never treated as an empty registry, and a failed recorder
+     * history read is never treated as proof that no companion joined. Both return defer=true so
+     * claims and canonical intake stay deferred until organizer attribution is readable and safe.
+     *
+     * @return array{defer:bool,liaison:array<int,string>,reason:?string}
+     */
+    private function organizerState(object $classroom):array{
         try{
-            if($this->liaisonDigests())return false;
-            return $this->repository->recorderJoinedAt((int)$classroom->id)!==null;
-        }catch(\Throwable){return true;}
+            $liaison=$this->liaisonDigests();
+        }catch(\Throwable){
+            return array('defer'=>true,'liaison'=>array(),'reason'=>'liaison_registry_unavailable');
+        }
+        if($liaison!==array())return array('defer'=>false,'liaison'=>$liaison,'reason'=>null);
+        try{
+            $joined=$this->repository->recorderJoinedAt((int)$classroom->id);
+        }catch(\Throwable){
+            return array('defer'=>true,'liaison'=>array(),'reason'=>'recorder_state_unavailable');
+        }
+        return $joined!==null
+            ?array('defer'=>true,'liaison'=>array(),'reason'=>'recorder_join_without_liaison')
+            :array('defer'=>false,'liaison'=>array(),'reason'=>null);
     }
 
     /**
@@ -342,77 +363,47 @@ final class MeetAttendanceService {
     }
 
     /**
-     * Attribute the organizer/liaison account from the companion's recorded join.
+     * Retire legacy timing-correlated organizer/liaison rows, fail closed on registry failures.
      *
-     * The companion opens the class as the one Delnavazan organizer and reports `joined`; the nearest
-     * signed-in arrival inside the claim tolerance is that account. The binding is global (one
-     * organizer) and conservative: a near-tie is left to an operator, never guessed.
-     *
-     * A liaison is infrastructure, never a participant. An earlier correlation could bind the
-     * Teacher or Student instead — typically the nearest arrival when the companion reported last —
-     * which permanently excluded a real attendee from every future class and made the two-person
-     * threshold unreachable. Such a binding is revoked here and re-learned, and a participant
-     * account is never eligible to become the liaison.
+     * No organizer identity is ever learned from arrival timing. A legacy system-created row
+     * (recorded_by=0) is retired by exact id/version with a truthful audit event; an independently
+     * verified liaison row (recorded_by>0) is preserved. When no independently verified liaison
+     * exists, a companion join or any read failure defers claims and ingestion for operator review.
      */
     private function learnLiaison(object $classroom):void{
-        // Fail closed on organizer attribution. The old timing heuristic treated the nearest signed-in
-        // arrival to a companion report as verified organizer identity; a late companion report or a
-        // partial participant fetch could bind the real Teacher as liaison (or leave the organizer
-        // available to count as a participant). No independent organizer-account identity authority
-        // exists here, so retire every legacy timing-correlated liaison mapping and never create one
-        // from timing. When a companion join is recorded and no independently verified liaison is
-        // available, ingestion remains deferred for operator review instead of guessing.
-        try{
-            foreach($this->identities->activeLiaisonMappings('google_meet') as $mapping){
-                $this->revokeLiaison((int)$classroom->id,(string)$mapping->provider_account_digest);
-            }
-        }catch(\Throwable){}
+        $failed=false;
+        try{$legacy=$this->identities->activeLiaisonMappings('google_meet');}
+        catch(\Throwable){$legacy=array();$failed=true;}
+        foreach($legacy as $mapping){
+            try{$this->retireLegacyLiaison((int)$classroom->id,$mapping);}
+            catch(\Throwable){$failed=true;}
+        }
         $this->liaisonCache=null;
-        if($this->liaisonDigests())$this->clearAlert($classroom,'attendance_liaison_unresolved');
+        if($failed){
+            $this->alert($classroom,'attendance_liaison_unresolved','liaison_registry_unavailable','The organizer liaison registry could not be read or updated safely, so attendance remains deferred.');
+            return;
+        }
+        try{
+            if($this->liaisonDigests())$this->clearAlert($classroom,'attendance_liaison_unresolved');
+        }catch(\Throwable){
+            $this->alert($classroom,'attendance_liaison_unresolved','liaison_registry_unavailable','The organizer liaison registry could not be read safely, so attendance remains deferred.');
+        }
     }
 
-    /**
-     * Digests bound to a canonical Teacher or Student.
-     *
-     * @param array<int,string> $digests
-     * @return array<string,true>
-     */
-    private function participantBoundDigests(array $digests):array{
-        $digests=array_values(array_filter(array_map('strval',$digests),static fn(string $digest):bool=>$digest!==''));
-        if(!$digests)return array();
-        $bound=array();
-        try{
-            foreach($this->identities->mappingsForDigests($digests) as $mapping){
-                if((string)($mapping->state??'')!=='verified')continue;
-                if((string)($mapping->provider_code??'')!=='google_meet')continue;
-                if(!in_array((string)($mapping->participant_role??''),array('teacher','student'),true))continue;
-                $bound[(string)($mapping->provider_account_digest??'')]=true;
-            }
-        }catch(\Throwable){}
-        unset($bound['']);
-        return $bound;
-    }
-
-    /** Retire a liaison binding that a canonical participant now owns, so it is never excluded. */
-    private function revokeLiaison(int $classroomId,string $digest):void{
-        $revoked=false;
-        try{
-            foreach($this->identities->mappingsForAccount('google_meet',$digest,'liaison') as $mapping){
-                if((string)($mapping->state??'')!=='verified'||$mapping->revoked_at!==null)continue;
-                $now=gmdate('Y-m-d H:i:s');
-                try{$this->identities->updateMappingState((int)$mapping->id,(int)$mapping->mapping_version,'revoked',$now,$now,0);}
-                catch(\Throwable){continue;}
-                $revoked=true;
-                $this->repository->insertEvent(array(
-                    'uid'=>Identifier::uid(),'classroom_id'=>$classroomId,'operation'=>'attendance_liaison_revoked',
-                    'command_digest'=>hash('sha256','liaison-revoke:'.(int)$mapping->id),
-                    'result_state'=>'revoked','reason_code'=>'participant_mapping_conflict',
-                    'provider_http_status'=>null,'provider_error_class'=>null,
-                    'provider_detail'=>'liaison account is a canonical Teacher or Student; it is never excluded',
-                    'payload_digest'=>hash('sha256',$digest),'created_at'=>$now,'created_by'=>0,
-                ));
-            }
-        }catch(\Throwable){}
-        if($revoked)$this->liaisonCache=null;
+    /** Revoke one exact legacy timing-derived liaison row with a truthful retirement audit event. */
+    private function retireLegacyLiaison(int $classroomId,object $mapping):void{
+        if((string)($mapping->participant_role??'')!=='liaison'||(string)($mapping->state??'')!=='verified'||($mapping->revoked_at??null)!==null||(int)($mapping->recorded_by??-1)!==0){
+            throw new \RuntimeException('legacy_liaison_mapping_invalid');
+        }
+        $now=gmdate('Y-m-d H:i:s');
+        $this->identities->revokeLegacyLiaisonMapping((int)$mapping->id,(int)$mapping->mapping_version,$now);
+        $this->repository->insertEvent(array(
+            'uid'=>Identifier::uid(),'classroom_id'=>$classroomId,'operation'=>'attendance_liaison_revoked',
+            'command_digest'=>hash('sha256','legacy-liaison-retire:'.(int)$mapping->id.':'.(int)$mapping->mapping_version),
+            'result_state'=>'revoked','reason_code'=>'legacy_liaison_attribution_retired',
+            'provider_http_status'=>null,'provider_error_class'=>null,
+            'provider_detail'=>'legacy timing-correlated liaison attribution retired; organizer identity is not independently verified',
+            'payload_digest'=>hash('sha256',(string)($mapping->provider_account_digest??'')),'created_at'=>$now,'created_by'=>0,
+        ));
     }
 }

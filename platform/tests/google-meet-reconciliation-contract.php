@@ -165,6 +165,7 @@ $check('the companion runbook documents the token and the class-never-blocks rul
 // Attendance auto-mapping: the portal claim is the only thing that binds an opaque Meet account.
 $claimService = $read('src/Integrations/GoogleWorkspace/MeetAttendanceClaimService.php');
 $attendanceService = $read('src/Integrations/GoogleWorkspace/MeetAttendanceService.php');
+$attendanceRepository = $read('src/Core/Infrastructure/Repository/CanonicalAttendanceRepository.php');
 $attendanceRule = $read('src/Core/Application/CanonicalAttendanceRule.php');
 $check('every portal join records an attendance claim', str_contains($teacherJoinController, 'MeetAttendanceClaimService::forLessonUid') && str_contains($studentJoinController, "forLessonUid((string)(\$_POST['lesson_uid']??''),'student')") && str_contains($bookingJoinController, 'MeetAttendanceClaimService::forBookingUid'));
 $check('claims bind only on a unique, clearly nearest participant arrival', str_contains($claimService, 'TOLERANCE_SECONDS=180') && str_contains($claimService, 'DISTINCT_SECONDS=30') && str_contains($claimService, "'signedin'"));
@@ -177,7 +178,8 @@ $check('the attendance window allows early and late classes', str_contains($atte
 $workspaceWorker = $read('src/Integrations/GoogleWorkspace/GoogleWorkspaceWorker.php');
 $check('recording reconciliation cannot gate attendance reconciliation', str_contains($workspaceWorker, 'dzn_meet_attendance_reconciliation_failed') && !str_contains($workspaceWorker, 'if($record!==null)'));
 $check('a later, complete observation appends evidence instead of conflicting', str_contains($attendanceService, 'substr($payloadKey,0,16)') && str_contains($attendanceService, "'observed_at'=>\$row->leave_at_utc"));
-$check('a canonical participant is never eligible to become the organizer/liaison', str_contains($attendanceService, 'participantBoundDigests') && str_contains($attendanceService, 'attendance_liaison_revoked'));
+$check('organizer liaison retirement is exact-row and truthful while independently verified mappings are preserved', str_contains($attendanceService, 'revokeLegacyLiaisonMapping') && str_contains($attendanceService, 'legacy_liaison_attribution_retired') && str_contains($attendanceService, 'attendance_liaison_revoked') && str_contains($attendanceService, 'organizerState') && str_contains($repository, 'meet_recorder_status_read_failed') && str_contains($attendanceRepository, 'canonical_attendance_liaison_read_failed'));
+$check('organizer liaison verification has a supported identity and CLI path', str_contains($read('src/Core/Application/CanonicalAttendanceIdentityService.php'), 'MAPPING_ROLES') && str_contains($cli, 'map_liaison') && str_contains($cli, 'liaison_status') && str_contains($cli, 'revoke_liaison'));
 $introAttendance = $read('src/Integrations/GoogleWorkspace/MeetIntroAttendanceService.php');
 $check('an attendance stall is surfaced to the operator instead of staying silent', str_contains($attendanceService, 'attendance_actor_unconfigured') && str_contains($attendanceService, 'attendance_liaison_unresolved') && str_contains($attendanceService, 'attendance_intake_failed'));
 $check('introductory settlement surfaces the same advisories', str_contains($introAttendance, "'attendance_actor_unconfigured'") && str_contains($introAttendance, "'attendance_liaison_unresolved'"));

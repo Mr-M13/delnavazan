@@ -368,7 +368,19 @@ final class IntroAttendanceEvidenceService {
             $sessionsByRecord[(int)$session->conference_record_id][]=$session;
         }
 
-        $liaison=$this->liaisonDigests();
+        try{$liaison=$this->liaisonDigests();}
+        catch(\Throwable){return array();}
+        $companionJoinedClassrooms=array();
+        if($liaison===array()&&$classroomIds!==array()){
+            $wpdb->last_error='';
+            $in=implode(',',array_fill(0,count($classroomIds),'%d'));
+            $joined=$wpdb->get_col($wpdb->prepare(
+                "SELECT DISTINCT classroom_id FROM {$p}meet_classroom_events WHERE classroom_id IN ({$in}) AND operation='recorder_join' AND result_state='joined'",
+                ...array_values($classroomIds)
+            ));
+            if($wpdb->last_error!==''||!is_array($joined))return array();
+            foreach($joined as $joinedClassroomId)$companionJoinedClassrooms[(int)$joinedClassroomId]=true;
+        }
         $eligible=array();
         foreach($confirmations as $confirmation){
             $confirmationId=(int)$confirmation->id;
@@ -381,6 +393,7 @@ final class IntroAttendanceEvidenceService {
             if(!in_array((string)($classroom->classroom_state??''),array('ready','rescheduled'),true))continue;
             if((string)$classroom->starts_at_utc!==(string)$confirmation->starts_at_utc)continue;
             if((string)$classroom->ends_at_utc!==(string)$confirmation->ends_at_utc)continue;
+            if(isset($companionJoinedClassrooms[(int)$classroom->id]))continue;
 
             $sessionsByConference=array();
             foreach(($boundByConfirmation[$confirmationId]??array()) as $record){

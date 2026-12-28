@@ -44,7 +44,13 @@ final class MeetAttendanceSummaryService {
         try{$sessions=$this->repository->participantSessionsForClassroom($classroomId);}
         catch(\Throwable){return array_merge($empty,array('reason'=>'sessions_unavailable'));}
         if(!$sessions)return array_merge($empty,array('state'=>'pending','reason'=>'meet_evidence_missing'));
-        $liaison=array_flip($this->identities->liaisonDigests('google_meet'));
+        try{$liaison=array_flip($this->identities->liaisonDigests('google_meet'));}
+        catch(\Throwable){return array_merge($empty,array('state'=>'pending','reason'=>'organizer_state_unavailable'));}
+        if($liaison===array()){
+            try{$companionJoined=$this->repository->recorderJoinedAt($classroomId)!==null;}
+            catch(\Throwable){return array_merge($empty,array('state'=>'pending','reason'=>'organizer_state_unavailable'));}
+            if($companionJoined)return array_merge($empty,array('state'=>'pending','reason'=>'liaison_unresolved'));
+        }
         $participants=array();
         foreach($sessions as $session){
             $join=trim((string)($session->join_at_utc??''));

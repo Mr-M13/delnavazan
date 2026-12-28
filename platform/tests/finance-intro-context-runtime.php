@@ -820,11 +820,12 @@ $reconSnapshot = $wpdb->get_row($wpdb->prepare("SELECT schedule_version_id,snaps
 dzn_intro_assert($reconSnapshot !== null && (string) $reconSnapshot->snapshot_instant_utc === $historicalStart, 'the historical snapshot must bind to its exact occurrence instant');
 $periodStart = gmdate('Y-m-d H:i:s', strtotime($historicalStart . ' UTC') - 3600);
 $periodEnd = gmdate('Y-m-d H:i:s', strtotime($historicalStart . ' UTC') + 3600);
-$insertBatch = static function (string $month, string $start, string $end, array $teachers, string $startedAt, string $completedAt, ?string $rawResult = null) use ($wpdb, $p): int {
+$insertBatch = static function (string $month, string $start, string $end, array $teachers, string $startedAt, string $completedAt, string $mode = 'draft_only', ?string $runKey = null, ?string $rawResult = null, string $state = 'completed') use ($wpdb, $p): int {
     $result = $rawResult ?? json_encode(array('period_start' => $start, 'period_end' => $end, 'calendar' => 'persian', 'timezone' => 'UTC', 'summary' => array('teachers' => count($teachers), 'drafted' => 0, 'issued' => 0, 'skipped' => 0, 'failed' => count($teachers)), 'teachers' => $teachers));
+    $runKey = $runKey ?? ($mode === 'manual_drafts' ? 'manual_drafts:' : 'persian_month:') . $month . ':' . bin2hex(random_bytes(5));
     $inserted = $wpdb->insert($p . 'finance_statement_batch_runs', array(
-        'uid' => Identifier::uid(), 'run_key' => 'runtime-lessonless-' . bin2hex(random_bytes(6)),
-        'period_month' => $month, 'mode' => 'manual_drafts', 'state' => 'completed',
+        'uid' => Identifier::uid(), 'run_key' => $runKey,
+        'period_month' => $month, 'mode' => $mode, 'state' => $state,
         'attempt_count' => 1, 'last_error_code' => null,
         'result_json' => $result,
         'started_at' => $startedAt, 'completed_at' => $completedAt, 'lease_expires_at' => null, 'run_version' => 1,
@@ -833,27 +834,45 @@ $insertBatch = static function (string $month, string $start, string $end, array
     dzn_intro_assert($inserted === 1, 'lessonless extra batch run fixture insert failed: ' . $wpdb->last_error);
     return (int) $wpdb->insert_id;
 };
-$insertRefusalCommand = static function (int $caseTeacherId, string $at) use ($wpdb, $p): int {
+$insertRefusalCommandForRun = static function (int $batchRunId, int $caseTeacherId, string $at) use ($wpdb, $p): object {
+    $run = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_statement_batch_runs WHERE id=%d", $batchRunId));
+    dzn_intro_assert($run !== null, 'lessonless command fixture batch run missing');
+    $period = FinanceReconciliationService::batchRunPeriod($run);
+    dzn_intro_assert($period !== null, 'lessonless command fixture batch period missing');
+    $mode = (string) $run->mode;
+    $runKey = (string) $run->run_key;
+    $rawKey = $mode === 'draft_only'
+        ? 'scheduled-draft:' . $runKey . ':' . $batchRunId . ':draft:' . $caseTeacherId
+        : 'manual-draft:' . $runKey . ':draft:' . $caseTeacherId;
+    $keyDigest = FinanceSupport::key($rawKey);
+    $payloadDigest = FinanceSupport::payload(array('teacher_id' => $caseTeacherId, 'start' => $period[0], 'end' => $period[1], 'operation' => 'draft'));
     $inserted = $wpdb->insert($p . 'finance_statement_commands', array(
         'command_domain' => \Delnavazan\Platform\Core\Application\Finance\FinanceRule::DOMAIN,
         'operation' => 'draft',
-        'command_key_digest' => hash('sha256', 'lessonless-command-' . $caseTeacherId . '-' . $at . '-' . bin2hex(random_bytes(6))),
-        'command_payload_digest' => hash('sha256', 'lessonless-payload-' . $caseTeacherId . '-' . $at . '-' . bin2hex(random_bytes(6))),
+        'command_key_digest' => $keyDigest,
+        'command_payload_digest' => $payloadDigest,
         'teacher_id' => $caseTeacherId, 'statement_id' => null,
         'result_state' => \Delnavazan\Platform\Core\Application\Finance\FinanceRule::COMMAND_REFUSAL_STATE,
         'result_statement_id' => null, 'reason_code' => 'snapshot_missing_for_lesson',
         'created_at' => $at, 'created_by' => 1,
     ));
     dzn_intro_assert($inserted === 1, 'lessonless refusal command fixture insert failed: ' . $wpdb->last_error);
-    return (int) $wpdb->insert_id;
+    return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_statement_commands WHERE id=%d", (int) $wpdb->insert_id));
+};
+$recordExceptionOccurrence = static function (int $expectedExceptionId, object $command, int $caseTeacherId, string $at) use ($wpdb, $p, $now): int {
+    $exceptionId = FinanceSupport::exception('snapshot_missing_for_lesson', 'Synthetic legacy lessonless evidence exception', array('teacher_id' => $caseTeacherId), 1, $at, 'runtime-lessonless-evidence');
+    if ($expectedExceptionId > 0) dzn_intro_assert($exceptionId === $expectedExceptionId, 'lessonless occurrence must attach to the expected exact exception');
+    FinanceSupport::audit('finance_exceptions', $exceptionId, 'snapshot_missing_for_lesson', 1, (string) $command->command_key_digest, 'snapshot_missing_for_lesson', $at, null);
+    return $exceptionId;
 };
 $originStarted = gmdate('Y-m-d H:i:s', time() - 1500);
 $originCommandAt = gmdate('Y-m-d H:i:s', time() - 1495);
 $originCompleted = gmdate('Y-m-d H:i:s', time() - 1490);
-$batchRunId = $insertBatch('1405-09', $periodStart, $periodEnd, array(array('teacher_id' => $reconTeacherId, 'state' => 'failed', 'reason' => 'snapshot_missing_for_lesson', 'missing_count' => 1)), $originStarted, $originCompleted);
-$originCommandId = $insertRefusalCommand($reconTeacherId, $originCommandAt);
-$lessonlessExceptionId = FinanceSupport::exception('snapshot_missing_for_lesson', 'Synthetic legacy lessonless evidence exception', array('teacher_id' => $reconTeacherId), 1, $originCommandAt, 'runtime-lessonless-evidence');
+$batchRunId = $insertBatch('1405-09', $periodStart, $periodEnd, array(array('teacher_id' => $reconTeacherId, 'state' => 'failed', 'reason' => 'snapshot_missing_for_lesson', 'missing_count' => 1)), $originStarted, $originCompleted, 'draft_only', 'persian_month:1405-09:runtime-main');
+$originCommand = $insertRefusalCommandForRun($batchRunId, $reconTeacherId, $originCommandAt);
+$lessonlessExceptionId = $recordExceptionOccurrence(0, $originCommand, $reconTeacherId, $originCommandAt);
 $reconciliation = new FinanceReconciliationService();
+dzn_intro_assert((int) $wpdb->get_var($wpdb->prepare("SELECT occurrence_count FROM {$p}finance_exceptions WHERE id=%d", $lessonlessExceptionId)) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='snapshot_missing_for_lesson'", $lessonlessExceptionId)) === 1, 'the main lessonless fixture must carry exact command-derived audit linkage');
 $missingEvidence = null;
 try {
     $reconciliation->resolveException($lessonlessExceptionId, array('resolution_note' => 'Missing evidence'), 'runtime-lessonless-missing-evidence-' . bin2hex(random_bytes(4)));
@@ -871,18 +890,19 @@ dzn_intro_assert($invalidEvidence !== null && $invalidEvidence->getMessage() ===
 $exceptionStillOpen = $wpdb->get_row($wpdb->prepare("SELECT state FROM {$p}finance_exceptions WHERE id=%d", $lessonlessExceptionId));
 dzn_intro_assert($exceptionStillOpen !== null && (string) $exceptionStillOpen->state === 'open', 'refused lessonless resolutions must leave the exception open');
 
-// Exact-exception provenance: a later valid clean period must not close an older exception
-// whose originating refusal command or originating batch run is missing/malformed, even when
-// that later period has active clean Lessons (not merely an empty negative fixture).
-$genericBatchId = $insertBatch('1405-06', $periodStart, $periodEnd, array(array('teacher_id' => $reconTeacherId, 'state' => 'failed', 'reason' => '', 'missing_count' => 1)), $originStarted, $originCompleted);
+// Generic missing counts and unrelated same-timestamp/unrelated-period evidence cannot qualify.
+$originResult = (string) $wpdb->get_var($wpdb->prepare("SELECT result_json FROM {$p}finance_statement_batch_runs WHERE id=%d", $batchRunId));
+$genericOriginResult = json_decode($originResult, true);
+$genericOriginResult['teachers'][0]['reason'] = '';
+$wpdb->update($p . 'finance_statement_batch_runs', array('result_json' => json_encode($genericOriginResult)), array('id' => $batchRunId));
 $genericRefusal = null;
 try {
-    $reconciliation->resolveException($lessonlessExceptionId, array('resolution_note' => 'Generic missing count', 'evidence_batch_run_id' => $genericBatchId), 'runtime-lessonless-generic-missing-' . bin2hex(random_bytes(4)));
+    $reconciliation->resolveException($lessonlessExceptionId, array('resolution_note' => 'Generic missing count', 'evidence_batch_run_id' => $batchRunId), 'runtime-lessonless-generic-missing-' . bin2hex(random_bytes(4)));
 } catch (\InvalidArgumentException $error) {
     $genericRefusal = $error;
 }
 dzn_intro_assert($genericRefusal !== null && $genericRefusal->getMessage() === 'finance_reconciliation_evidence_provenance_missing', 'a generic missing count without the snapshot-missing reason must not qualify as exact-exception provenance');
-$wpdb->delete($p . 'finance_statement_batch_runs', array('id' => $genericBatchId));
+$wpdb->update($p . 'finance_statement_batch_runs', array('result_json' => $originResult), array('id' => $batchRunId));
 
 // A valid later clean period run (with an active clean Lesson) is not exact-exception evidence.
 $laterStart = gmdate('Y-m-d H:i:s', time() - 43200);
@@ -894,7 +914,7 @@ $laterCapture = (new LessonFinanceOrchestrationService())->retryCapture($laterLe
 dzn_intro_assert($laterCapture['state'] === 'captured' && (int) ($laterCapture['snapshot_id'] ?? 0) > 0, 'later clean period fixture Lesson capture failed: ' . json_encode($laterCapture));
 $laterRunStarted = gmdate('Y-m-d H:i:s', time() - 1200);
 $laterRunEnd = gmdate('Y-m-d H:i:s', time() - 1190);
-$unrelatedBatchId = $insertBatch('1405-10', $laterPeriodStart, $laterPeriodEnd, array(array('teacher_id' => $reconTeacherId, 'state' => 'failed', 'reason' => 'snapshot_missing_for_lesson', 'missing_count' => 1)), $laterRunStarted, $laterRunEnd);
+$unrelatedBatchId = $insertBatch('1405-10', $laterPeriodStart, $laterPeriodEnd, array(array('teacher_id' => $reconTeacherId, 'state' => 'failed', 'reason' => 'snapshot_missing_for_lesson', 'missing_count' => 1)), $laterRunStarted, $laterRunEnd, 'draft_only', 'persian_month:1405-10:runtime-unrelated');
 $unrelatedRefusal = null;
 try {
     $reconciliation->resolveException($lessonlessExceptionId, array('resolution_note' => 'Unrelated clean later period', 'evidence_batch_run_id' => $unrelatedBatchId), 'runtime-lessonless-unrelated-period-' . bin2hex(random_bytes(4)));
@@ -903,8 +923,23 @@ try {
 }
 dzn_intro_assert($unrelatedRefusal !== null && $unrelatedRefusal->getMessage() === 'finance_reconciliation_evidence_invalid', 'a valid clean later period that did not originate the exact exception must be refused for provenance, not accepted because its preview is clean');
 
-// Missing originating command at detected_at cannot be replaced by a later valid occurrence.
-$wpdb->update($p . 'finance_statement_commands', array('created_at' => gmdate('Y-m-d H:i:s', strtotime($originCommandAt . ' UTC') - 1)), array('id' => $originCommandId));
+// An unrelated same-Teacher refusal command at the same timestamp is never linked to the exact exception.
+$sameTimeRunId = $insertBatch('1405-12', $laterPeriodStart, $laterPeriodEnd, array(array('teacher_id' => $reconTeacherId, 'state' => 'failed', 'reason' => 'snapshot_missing_for_lesson', 'missing_count' => 1)), $originStarted, $originCompleted, 'draft_only', 'persian_month:1405-12:runtime-sametime');
+$sameTimeCommand = $insertRefusalCommandForRun($sameTimeRunId, $reconTeacherId, $originCommandAt);
+FinanceSupport::audit('finance_exceptions', 999999, 'snapshot_missing_for_lesson', 1, (string) $sameTimeCommand->command_key_digest, 'snapshot_missing_for_lesson', $originCommandAt, null);
+$sameTimeRefusal = null;
+try {
+    $reconciliation->resolveException($lessonlessExceptionId, array('resolution_note' => 'Unrelated same-time command', 'evidence_batch_run_id' => $sameTimeRunId), 'runtime-lessonless-sametime-' . bin2hex(random_bytes(4)));
+} catch (\InvalidArgumentException $error) {
+    $sameTimeRefusal = $error;
+}
+dzn_intro_assert($sameTimeRefusal !== null && $sameTimeRefusal->getMessage() === 'finance_reconciliation_evidence_invalid', 'an unrelated same-Teacher refusal at the same timestamp must not map to the exact exception or become selected evidence');
+$wpdb->delete($p . 'finance_statement_batch_runs', array('id' => $sameTimeRunId));
+$wpdb->delete($p . 'finance_statement_commands', array('id' => (int) $sameTimeCommand->id));
+$wpdb->delete($p . 'platform_audit_events', array('aggregate_id' => 999999, 'aggregate_type' => 'finance_exceptions'));
+
+// Missing or wrong-period originating command cannot be replaced by a later valid occurrence.
+$wpdb->update($p . 'finance_statement_commands', array('command_key_digest' => hash('sha256', 'hidden-origin-command-' . bin2hex(random_bytes(6)))), array('id' => (int) $originCommand->id));
 $missingCommandRefusal = null;
 try {
     $reconciliation->resolveException($lessonlessExceptionId, array('resolution_note' => 'Missing origin command', 'evidence_batch_run_id' => $batchRunId), 'runtime-lessonless-missing-command-' . bin2hex(random_bytes(4)));
@@ -912,7 +947,17 @@ try {
     $missingCommandRefusal = $error;
 }
 dzn_intro_assert($missingCommandRefusal !== null && $missingCommandRefusal->getMessage() === 'finance_reconciliation_evidence_provenance_missing', 'an exact exception whose originating refusal command is missing must fail provenance');
-$wpdb->update($p . 'finance_statement_commands', array('created_at' => $originCommandAt), array('id' => $originCommandId));
+$wpdb->update($p . 'finance_statement_commands', array('command_key_digest' => (string) $originCommand->command_key_digest), array('id' => (int) $originCommand->id));
+$wrongPeriodPayload = FinanceSupport::payload(array('teacher_id' => $reconTeacherId, 'start' => $laterPeriodStart, 'end' => $laterPeriodEnd, 'operation' => 'draft'));
+$wpdb->update($p . 'finance_statement_commands', array('command_payload_digest' => $wrongPeriodPayload), array('id' => (int) $originCommand->id));
+$wrongPeriodRefusal = null;
+try {
+    $reconciliation->resolveException($lessonlessExceptionId, array('resolution_note' => 'Wrong period command', 'evidence_batch_run_id' => $batchRunId), 'runtime-lessonless-wrong-period-' . bin2hex(random_bytes(4)));
+} catch (\InvalidArgumentException $error) {
+    $wrongPeriodRefusal = $error;
+}
+dzn_intro_assert($wrongPeriodRefusal !== null && $wrongPeriodRefusal->getMessage() === 'finance_reconciliation_evidence_provenance_missing', 'a command whose canonical payload period differs from the originating batch period must fail provenance');
+$wpdb->update($p . 'finance_statement_commands', array('command_payload_digest' => (string) $originCommand->command_payload_digest), array('id' => (int) $originCommand->id));
 
 // Missing or malformed originating batch run cannot be replaced by a later valid run even when
 // that valid run is selected as the evidence batch run.
@@ -925,7 +970,6 @@ try {
 }
 dzn_intro_assert($missingRunRefusal !== null && $missingRunRefusal->getMessage() === 'finance_reconciliation_evidence_provenance_missing', 'an exact exception whose originating batch run is missing must fail provenance even when a later valid run is selected');
 $wpdb->update($p . 'finance_statement_batch_runs', array('state' => 'completed'), array('id' => $batchRunId));
-$originResult = (string) $wpdb->get_var($wpdb->prepare("SELECT result_json FROM {$p}finance_statement_batch_runs WHERE id=%d", $batchRunId));
 $wpdb->update($p . 'finance_statement_batch_runs', array('result_json' => '{malformed'), array('id' => $batchRunId));
 $malformedRunRefusal = null;
 try {
@@ -951,9 +995,9 @@ dzn_intro_assert($missingPreviewRefusal !== null && $missingPreviewRefusal->getM
 $missingPeriodCapture = (new LessonFinanceOrchestrationService())->retryCapture($missingPeriodLessonId);
 dzn_intro_assert($missingPeriodCapture['state'] === 'captured' && (int) ($missingPeriodCapture['snapshot_id'] ?? 0) > 0, 'the missing historical Lesson must be capturable before the evidence preview can pass: ' . json_encode($missingPeriodCapture));
 
-// Multi-period provenance: this exact exception was observed by two additional earlier/later
-// strict snapshot-gap batch runs. Resolution must validate every originating period, not only the
-// selected one; a clean selected period cannot hide another affected period that is still missing.
+// Multi-period provenance: this exact exception was observed by two additional strict snapshot-gap
+// batch runs. Each occurrence has its exact command-derived audit row and durable batch identity;
+// resolution must validate every originating period, not only the selected one.
 $earlierStart = gmdate('Y-m-d H:i:s', time() - 2 * 86400);
 $earlierEnd = gmdate('Y-m-d H:i:s', time() - 2 * 86400 + 1800);
 $earlierPeriodStart = gmdate('Y-m-d H:i:s', strtotime($earlierStart . ' UTC') - 3600);
@@ -961,9 +1005,9 @@ $earlierPeriodEnd = gmdate('Y-m-d H:i:s', strtotime($earlierStart . ' UTC') + 36
 $secondStarted = gmdate('Y-m-d H:i:s', time() - 1300);
 $secondCommandAt = gmdate('Y-m-d H:i:s', time() - 1295);
 $secondCompleted = gmdate('Y-m-d H:i:s', time() - 1290);
-$earlierBatchId = $insertBatch('1405-08', $earlierPeriodStart, $earlierPeriodEnd, array(array('teacher_id' => $reconTeacherId, 'state' => 'failed', 'reason' => 'snapshot_missing_for_lesson', 'missing_count' => 1)), $secondStarted, $secondCompleted);
-$insertRefusalCommand($reconTeacherId, $secondCommandAt);
-FinanceSupport::exception('snapshot_missing_for_lesson', 'Synthetic legacy lessonless evidence exception', array('teacher_id' => $reconTeacherId), 1, $secondCommandAt, 'runtime-lessonless-evidence');
+$earlierBatchId = $insertBatch('1405-08', $earlierPeriodStart, $earlierPeriodEnd, array(array('teacher_id' => $reconTeacherId, 'state' => 'failed', 'reason' => 'snapshot_missing_for_lesson', 'missing_count' => 1)), $secondStarted, $secondCompleted, 'draft_only', 'persian_month:1405-08:runtime-earlier');
+$secondCommand = $insertRefusalCommandForRun($earlierBatchId, $reconTeacherId, $secondCommandAt);
+$recordExceptionOccurrence($lessonlessExceptionId, $secondCommand, $reconTeacherId, $secondCommandAt);
 $thirdStart = gmdate('Y-m-d H:i:s', time() - 3 * 86400);
 $thirdEnd = gmdate('Y-m-d H:i:s', time() - 3 * 86400 + 1800);
 $thirdPeriodStart = gmdate('Y-m-d H:i:s', strtotime($thirdStart . ' UTC') - 3600);
@@ -971,11 +1015,35 @@ $thirdPeriodEnd = gmdate('Y-m-d H:i:s', strtotime($thirdStart . ' UTC') + 3600);
 $thirdStarted = gmdate('Y-m-d H:i:s', time() - 1100);
 $thirdCommandAt = gmdate('Y-m-d H:i:s', time() - 1095);
 $thirdCompleted = gmdate('Y-m-d H:i:s', time() - 1090);
-$thirdBatchId = $insertBatch('1405-07', $thirdPeriodStart, $thirdPeriodEnd, array(array('teacher_id' => $reconTeacherId, 'state' => 'failed', 'reason' => 'snapshot_missing_for_lesson', 'missing_count' => 1)), $thirdStarted, $thirdCompleted);
-$insertRefusalCommand($reconTeacherId, $thirdCommandAt);
-FinanceSupport::exception('snapshot_missing_for_lesson', 'Synthetic legacy lessonless evidence exception', array('teacher_id' => $reconTeacherId), 1, $thirdCommandAt, 'runtime-lessonless-evidence');
+$thirdBatchId = $insertBatch('1405-07', $thirdPeriodStart, $thirdPeriodEnd, array(array('teacher_id' => $reconTeacherId, 'state' => 'failed', 'reason' => 'snapshot_missing_for_lesson', 'missing_count' => 1)), $thirdStarted, $thirdCompleted, 'draft_only', 'persian_month:1405-07:runtime-third');
+$thirdCommand = $insertRefusalCommandForRun($thirdBatchId, $reconTeacherId, $thirdCommandAt);
+$recordExceptionOccurrence($lessonlessExceptionId, $thirdCommand, $reconTeacherId, $thirdCommandAt);
 $earlierLessonId = $createHistoricalLegacyIntro($reconTeacherId, $earlierStart, $earlierEnd);
 $thirdLessonId = $createHistoricalLegacyIntro($reconTeacherId, $thirdStart, $thirdEnd);
+
+// Missing non-first occurrence command/audit must not be silently omitted while other periods are clean.
+$secondAuditKey = \Delnavazan\Platform\Core\Application\Finance\FinanceIdempotency::auditKey((string) $secondCommand->command_key_digest, 'finance_exceptions', $lessonlessExceptionId);
+$secondAuditId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}platform_audit_events WHERE idempotency_key=%s", $secondAuditKey));
+dzn_intro_assert($secondAuditId > 0 && (int) $wpdb->get_var($wpdb->prepare("SELECT occurrence_count FROM {$p}finance_exceptions WHERE id=%d", $lessonlessExceptionId)) === 3, 'the three-period fixture must link three exact occurrences');
+$wpdb->update($p . 'finance_statement_commands', array('command_key_digest' => hash('sha256', 'hidden-second-command-' . bin2hex(random_bytes(6)))), array('id' => (int) $secondCommand->id));
+$missingNonFirstCommand = null;
+try {
+    $reconciliation->resolveException($lessonlessExceptionId, array('resolution_note' => 'Missing second command', 'evidence_batch_run_id' => $batchRunId), 'runtime-lessonless-missing-second-command-' . bin2hex(random_bytes(4)));
+} catch (\InvalidArgumentException $error) {
+    $missingNonFirstCommand = $error;
+}
+dzn_intro_assert($missingNonFirstCommand !== null && $missingNonFirstCommand->getMessage() === 'finance_reconciliation_evidence_provenance_missing', 'a missing non-first occurrence command must fail complete occurrence provenance');
+$wpdb->update($p . 'finance_statement_commands', array('command_key_digest' => (string) $secondCommand->command_key_digest), array('id' => (int) $secondCommand->id));
+$wpdb->update($p . 'platform_audit_events', array('aggregate_id' => 888888), array('id' => $secondAuditId));
+$missingNonFirstAudit = null;
+try {
+    $reconciliation->resolveException($lessonlessExceptionId, array('resolution_note' => 'Missing second audit', 'evidence_batch_run_id' => $batchRunId), 'runtime-lessonless-missing-second-audit-' . bin2hex(random_bytes(4)));
+} catch (\InvalidArgumentException $error) {
+    $missingNonFirstAudit = $error;
+}
+dzn_intro_assert($missingNonFirstAudit !== null && $missingNonFirstAudit->getMessage() === 'finance_reconciliation_evidence_provenance_missing', 'a missing non-first occurrence audit link must fail complete occurrence provenance');
+$wpdb->update($p . 'platform_audit_events', array('aggregate_id' => $lessonlessExceptionId), array('id' => $secondAuditId));
+
 $multiPeriodRefusal = null;
 try {
     $reconciliation->resolveException($lessonlessExceptionId, array('resolution_note' => 'Earlier affected period still missing', 'evidence_batch_run_id' => $batchRunId), 'runtime-lessonless-multiperiod-missing-' . bin2hex(random_bytes(4)));
@@ -1009,17 +1077,94 @@ $expectedEvidenceSuffix = '[batch_run=' . $batchRunId . ';periods=3;evidence=' .
 dzn_intro_assert($resolvedRow !== null && (string) $resolvedRow->state === 'resolved' && mb_check_encoding((string) $resolvedRow->resolution_note, 'UTF-8') && mb_strlen((string) $resolvedRow->resolution_note) <= 190 && str_ends_with((string) $resolvedRow->resolution_note, $expectedEvidenceSuffix), 'the lessonless resolution note must keep the complete evidence suffix and valid UTF-8 for long Persian notes: ' . (string) ($resolvedRow->resolution_note ?? ''));
 $resolvedAudit = $wpdb->get_row($wpdb->prepare("SELECT safe_detail FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='resolve_exception' ORDER BY id DESC LIMIT 1", $lessonlessExceptionId));
 dzn_intro_assert($resolvedAudit !== null && str_contains((string) $resolvedAudit->safe_detail, 'batch_run=' . $batchRunId) && str_contains((string) $resolvedAudit->safe_detail, 'periods=3') && str_contains((string) $resolvedAudit->safe_detail, 'evidence_digest=' . (string) $serviceEvidence['evidence_digest']), 'the bounded audit sentence must carry the full evidence digest and complete count without truncation');
-$durableEvidence = $wpdb->get_row($wpdb->prepare("SELECT safe_detail FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='lessonless_resolution_evidence' ORDER BY id DESC LIMIT 1", $lessonlessExceptionId));
+$durableEvidence = $wpdb->get_row($wpdb->prepare("SELECT id,safe_detail FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='lessonless_resolution_evidence' ORDER BY id DESC LIMIT 1", $lessonlessExceptionId));
 $durableDecoded = $durableEvidence ? json_decode((string) $durableEvidence->safe_detail, true) : null;
 dzn_intro_assert(is_array($durableDecoded) && (int) ($durableDecoded['exception_id'] ?? 0) === $lessonlessExceptionId && (int) ($durableDecoded['batch_run_id'] ?? 0) === $batchRunId && (string) ($durableDecoded['evidence_digest'] ?? '') === (string) $serviceEvidence['evidence_digest'] && count((array) ($durableDecoded['periods'] ?? array())) === 3, 'the durable evidence row must retain the full digest and complete period set independently of the bounded note and audit sentence');
 
-// A fresh exact exception with no originating command at detected_at cannot be closed by a
-// valid clean later batch run (active Lesson present), proving provenance rejection not emptiness.
+// Replay integrity: tampering stored periods while leaving the digest string unchanged must refuse
+// replay without writing another resolution command or durable evidence row.
+$originalEvidenceJson = (string) $durableEvidence->safe_detail;
+$tamperedEvidence = $durableDecoded;
+array_pop($tamperedEvidence['periods']);
+$wpdb->update($p . 'platform_audit_events', array('safe_detail' => json_encode($tamperedEvidence, JSON_UNESCAPED_SLASHES)), array('id' => (int) $durableEvidence->id));
+$resolutionCommandsBeforeTamper = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_reconciliation_commands WHERE exception_id=%d", $lessonlessExceptionId));
+$tamperRefusal = null;
+try {
+    $reconciliation->resolveException($lessonlessExceptionId, array('resolution_note' => $longPersianNote, 'evidence_batch_run_id' => $batchRunId), $lessonlessResolvedKey);
+} catch (\Throwable $error) {
+    $tamperRefusal = $error;
+}
+dzn_intro_assert($tamperRefusal !== null && trim($tamperRefusal->getMessage()) === 'command_replay_conflict', 'replay must refuse when stored period evidence no longer reproduces its digest: ' . ($tamperRefusal?->getMessage() ?? 'no refusal'));
+dzn_intro_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='lessonless_resolution_evidence'", $lessonlessExceptionId)) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_reconciliation_commands WHERE exception_id=%d", $lessonlessExceptionId)) === $resolutionCommandsBeforeTamper, 'tampered replay refusal must not write another resolution command or durable evidence row');
+$wpdb->update($p . 'platform_audit_events', array('safe_detail' => $originalEvidenceJson), array('id' => (int) $durableEvidence->id));
+
+// Exercise the real manual-draft producer crossing a clock tick: the batch row is recorded after
+// the commands execute, yet durable batch command identity and canonical period still bind them.
+$tzPolicyCount = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}finance_policies WHERE policy_key='FINANCE_STATEMENT_TIMEZONE'");
+if ($tzPolicyCount === 0) {
+    (new \Delnavazan\Platform\Core\Application\Finance\FinancePolicyService())->record('FINANCE_STATEMENT_TIMEZONE', array(
+        'policy_value' => 'UTC', 'value_type' => 'timezone',
+        'effective_from' => gmdate('Y-m-d H:i:s', time() - 7200),
+        'evidence_channel' => 'staff_record', 'evidence_reference' => 'runtime-cm-manual-tz',
+        'evidence_at' => $now,
+    ), 'runtime-cm-manual-tz-' . bin2hex(random_bytes(4)));
+}
+$manualTeacher = $wpdb->insert($p . 'teachers', array(
+    'uid' => Identifier::uid(), 'reference_code' => null, 'status' => 'active',
+    'display_name' => 'Synthetic Finance Manual Producer Teacher',
+    'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+));
+dzn_intro_assert($manualTeacher === 1, 'manual producer teacher fixture insert failed: ' . $wpdb->last_error);
+$manualTeacherId = (int) $wpdb->insert_id;
+$manualRate = $wpdb->insert($p . 'finance_teacher_rates', array(
+    'uid' => Identifier::uid(), 'reference_code' => null, 'teacher_id' => $manualTeacherId,
+    'scope_kind' => 'teacher', 'course_scope_id' => 0, 'compensation_basis' => 'per_session',
+    'amount_minor' => 4000, 'currency' => 'AUD',
+    'effective_from' => gmdate('Y-m-d H:i:s', time() - 5 * 86400), 'effective_until' => null,
+    'status' => 'active', 'reason_code' => null, 'evidence_channel' => 'authenticated_platform',
+    'evidence_reference_digest' => hash('sha256', 'finance-intro-runtime-manual-rate'),
+    'evidence_at' => $now, 'rate_version' => 1, 'active_slot' => 1,
+    'recorded_at' => $now, 'recorded_by' => 1, 'created_at' => $now, 'created_by' => 1, 'updated_at' => $now,
+));
+dzn_intro_assert($manualRate === 1, 'manual producer rate fixture insert failed: ' . $wpdb->last_error);
+$manualLessonStart = gmdate('Y-m-d H:i:s', time() - 4 * 86400);
+$manualLessonEnd = gmdate('Y-m-d H:i:s', time() - 4 * 86400 + 1800);
+$manualLessonId = $createHistoricalLegacyIntro($manualTeacherId, $manualLessonStart, $manualLessonEnd);
+$manualPeriodStart = gmdate('Y-m-d H:i:s', strtotime($manualLessonStart . ' UTC') - 3600);
+$manualPeriodEnd = gmdate('Y-m-d H:i:s', strtotime($manualLessonStart . ' UTC') + 3600);
+$manualPeriod = array(
+    'month' => substr($manualLessonStart, 0, 7), 'period_key' => 'manual-evidence:' . bin2hex(random_bytes(4)),
+    'period_label' => 'Manual evidence period', 'calendar' => 'custom',
+    'timezone' => 'UTC', 'statement_timezone' => 'UTC', 'timezone_policy_version' => 1,
+    'period_start' => $manualPeriodStart, 'period_end' => $manualPeriodEnd,
+);
+$manualTrigger = 'dzn_cm_manual_' . bin2hex(random_bytes(4));
+$manualTriggerSql = "CREATE TRIGGER `{$manualTrigger}` BEFORE INSERT ON `{$p}finance_statement_commands` FOR EACH ROW SET @dzn_cm_sleep = IF(NEW.teacher_id = " . (int) $manualTeacherId . " AND NEW.reason_code = 'snapshot_missing_for_lesson', SLEEP(2), 0)";
+dzn_intro_assert($wpdb->query($manualTriggerSql) !== false, 'manual producer timing trigger creation failed: ' . $wpdb->last_error);
+try {
+    $manualDraftResult = (new \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementBatchWorkflowService())->generateDrafts($manualPeriod, array($manualTeacherId), 'runtime-manual-producer-' . bin2hex(random_bytes(4)));
+} finally {
+    $wpdb->query("DROP TRIGGER IF EXISTS `{$manualTrigger}`");
+}
+$manualRunId = (int) ($manualDraftResult['run_id'] ?? 0);
+$manualRun = $manualRunId > 0 ? $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_statement_batch_runs WHERE id=%d", $manualRunId)) : null;
+dzn_intro_assert($manualRun !== null && (string) $manualRun->mode === 'manual_drafts' && (string) $manualRun->state === 'completed', 'real manual draft producer must create one completed manual_drafts batch run');
+$manualCommand = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_statement_commands WHERE teacher_id=%d AND reason_code='snapshot_missing_for_lesson' ORDER BY id DESC LIMIT 1", $manualTeacherId));
+dzn_intro_assert($manualCommand !== null && (string) $manualRun->started_at > (string) $manualCommand->created_at, 'manual producer command must precede the later-recorded batch row across a clock tick: run=' . (string) $manualRun->started_at . ' command=' . (string) ($manualCommand->created_at ?? ''));
+$manualLessonlessId = FinanceSupport::exception('snapshot_missing_for_lesson', 'Synthetic manual producer lessonless exception', array('teacher_id' => $manualTeacherId), 1, (string) $manualCommand->created_at, 'runtime-manual-lessonless');
+FinanceSupport::audit('finance_exceptions', $manualLessonlessId, 'snapshot_missing_for_lesson', 1, (string) $manualCommand->command_key_digest, 'snapshot_missing_for_lesson', (string) $manualCommand->created_at, null);
+$manualCapture = (new LessonFinanceOrchestrationService())->retryCapture($manualLessonId);
+dzn_intro_assert($manualCapture['state'] === 'captured' && (int) ($manualCapture['snapshot_id'] ?? 0) > 0, 'manual producer Lesson snapshot recovery failed: ' . json_encode($manualCapture));
+$manualResolved = $reconciliation->resolveException($manualLessonlessId, array('resolution_note' => 'Real manual producer exact evidence', 'evidence_batch_run_id' => $manualRunId), 'runtime-manual-resolved-' . bin2hex(random_bytes(4)));
+dzn_intro_assert((string) ($manualResolved['state'] ?? '') === 'resolved', 'a real manual-draft producer command recorded after a clock tick must resolve through durable batch command identity and period evidence');
+
+// A fresh exact exception with no originating command/audit cannot be closed by a valid clean later
+// batch run (active Lesson present), proving provenance rejection not emptiness.
 $orphanAt = gmdate('Y-m-d H:i:s', time() - 1000);
 $orphanExceptionId = FinanceSupport::exception('snapshot_missing_for_lesson', 'Synthetic orphan lessonless evidence exception', array('teacher_id' => $reconTeacherId), 1, $orphanAt, 'runtime-lessonless-orphan');
 $orphanRunStarted = gmdate('Y-m-d H:i:s', time() - 1400);
 $orphanRunEnd = gmdate('Y-m-d H:i:s', time() - 1390);
-$orphanRunId = $insertBatch('1405-11', $laterPeriodStart, $laterPeriodEnd, array(array('teacher_id' => $reconTeacherId, 'state' => 'failed', 'reason' => 'snapshot_missing_for_lesson', 'missing_count' => 1)), $orphanRunStarted, $orphanRunEnd);
+$orphanRunId = $insertBatch('1405-11', $laterPeriodStart, $laterPeriodEnd, array(array('teacher_id' => $reconTeacherId, 'state' => 'failed', 'reason' => 'snapshot_missing_for_lesson', 'missing_count' => 1)), $orphanRunStarted, $orphanRunEnd, 'draft_only', 'persian_month:1405-11:runtime-orphan');
 $orphanRefusal = null;
 try {
     $reconciliation->resolveException($orphanExceptionId, array('resolution_note' => 'Orphan exact exception', 'evidence_batch_run_id' => $orphanRunId), 'runtime-lessonless-orphan-' . bin2hex(random_bytes(4)));

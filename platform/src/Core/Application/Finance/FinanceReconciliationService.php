@@ -213,30 +213,30 @@ final class FinanceReconciliationService {
     }
 
     /**
-     * Authoritative lessonless resolution evidence bound to the exact exception and its retained
-     * refusal-command / statement-batch occurrence evidence. Shared by the read-only CLI and the
-     * resolution transaction.
+     * Authoritative lessonless resolution evidence bound to the exact exception, its complete
+     * command-derived audit history, durable batch command identity and canonical period.
      *
-     * A legacy lessonless exception is scoped only to a Teacher, so the exact exception must be
-     * proved through its retained refused statement commands in the exception's own occurrence
-     * window `[detected_at, last_seen_at]`: the originating refusal command at `detected_at` must
-     * exist, every matching refused snapshot-missing command in the window must map to exactly one
-     * completed statement batch run whose execution window covered that command and whose result
-     * recorded that Teacher's explicit `snapshot_missing_for_lesson` gap (`missing_count>0`).
-     * Missing/malformed originating commands or runs, overlapping ambiguous runs and generic
-     * missing counts all fail closed. Every mapped period is proved live through `previewPeriod`
-     * (all active Lessons finalised with effective snapshot/payability, zero missing/pending, at
-     * least one active Lesson); the selected evidence batch run must itself be one of the mapped
-     * originating runs.
+     * `FinanceSupport::persistRefusalLocked()` audits each refused statement command against the
+     * exact `finance_exceptions` row through `FinanceIdempotency::auditKey(command_key_digest,
+     * 'finance_exceptions', exception_id)`. Those audit rows are the occurrence history of the exact
+     * exception: their count, earliest and latest timestamps must cover `occurrence_count`,
+     * `detected_at` and `last_seen_at`. Each linked refused draft command must match one completed
+     * statement batch run by the durable batch command-key identity (`draft_only` historical key or
+     * the fixed `manual_drafts` batch-run key) and by the canonical draft payload digest for that
+     * run's exact period. Timestamp windows are not used as identity. Missing/malformed originating
+     * commands, audit rows or batch results, ambiguous matches and unrelated runs fail closed.
+     * Every mapped period must pass a live clean `previewPeriod`; the selected batch run must be one
+     * of the exact exception's mapped originating runs.
      *
      * @return array{teacher_id:int,batch_run_id:int,period_start:string,period_end:string,periods_label:string,evidence_digest:string,affected_periods:list<array<string,mixed>>}
      */
     private function buildLessonlessEvidenceForException(object $exception,int $batchRunId,string $now,bool $lockBatch=false): array{
         if($batchRunId<1)throw new \InvalidArgumentException('finance_reconciliation_evidence_required');
-        if((string)($exception->reason_code??'')!=='snapshot_missing_for_lesson'||($exception->lesson_id??null)!==null)throw new \InvalidArgumentException('finance_reconciliation_evidence_invalid');
+        if((string)($exception->reason_code??'')!=='snapshot_missing_for_lesson'||($exception->lesson_id??null)!==null||($exception->statement_id??null)!==null||($exception->snapshot_id??null)!==null)throw new \InvalidArgumentException('finance_reconciliation_evidence_invalid');
         $exceptionId=(int)($exception->id??0);
         $teacherId=(int)($exception->teacher_id??0);
-        if($exceptionId<1||$teacherId<1)throw new \InvalidArgumentException('finance_reconciliation_evidence_required');
+        $occurrenceCount=(int)($exception->occurrence_count??0);
+        if($exceptionId<1||$teacherId<1||$occurrenceCount<1)throw new \InvalidArgumentException('finance_reconciliation_evidence_required');
         $detected=(string)($exception->detected_at??'');
         $lastSeen=(string)($exception->last_seen_at??$detected);
         if(!FinanceRule::utc($detected)||!FinanceRule::utc($lastSeen)||$lastSeen<$detected)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
@@ -245,60 +245,93 @@ final class FinanceReconciliationService {
         if(!$selected||(string)$selected->state!=='completed'||$selectedPeriod===null)throw new \InvalidArgumentException('finance_reconciliation_evidence_invalid');
         $completedAt=(string)($selected->completed_at??'');
         if(!FinanceRule::utc($completedAt)||$completedAt>$now||$selectedPeriod[1]>$now)throw new \InvalidArgumentException('finance_reconciliation_evidence_invalid');
-        // Exact exception occurrence evidence: retained refused statement commands for this
-        // Teacher/teacher-only snapshot refusal within the exception's own occurrence window.
+
+        // Exact exception occurrence history: command-derived audit rows linked to this exception id.
         global $wpdb;$p=$wpdb->prefix.'dzn_';$wpdb->last_error='';
-        $commands=$wpdb->get_results($wpdb->prepare(
-            "SELECT id,operation,teacher_id,reason_code,result_state,created_at FROM {$p}finance_statement_commands WHERE teacher_id=%d AND reason_code='snapshot_missing_for_lesson' AND result_state=%s AND created_at>=%s AND created_at<=%s ORDER BY created_at ASC,id ASC",
-            $teacherId,FinanceRule::COMMAND_REFUSAL_STATE,$detected,$lastSeen
+        $auditRows=$wpdb->get_results($wpdb->prepare(
+            "SELECT id,actor_id,occurred_at,idempotency_key,reason_code,event_type FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='snapshot_missing_for_lesson' AND reason_code='snapshot_missing_for_lesson' ORDER BY occurred_at ASC,id ASC",
+            $exceptionId
         ));
-        if($wpdb->last_error!==''||!is_array($commands)||$commands===array())throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
-        $hasOriginating=false;$commandById=array();
-        foreach($commands as $command){
-            if(!is_object($command)||(int)($command->id??0)<1||(int)($command->teacher_id??0)!==$teacherId||(string)($command->reason_code??'')!=='snapshot_missing_for_lesson'||(string)($command->result_state??'')!==FinanceRule::COMMAND_REFUSAL_STATE)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
-            $at=(string)($command->created_at??'');
-            if(!FinanceRule::utc($at)||$at<$detected||$at>$lastSeen)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
-            if($at===$detected)$hasOriginating=true;
-            $commandById[(int)$command->id]=$command;
+        if($wpdb->last_error!==''||!is_array($auditRows)||$auditRows===array())throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+        if(count($auditRows)!==$occurrenceCount)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+        $auditsByKey=array();$firstAuditAt=null;$lastAuditAt=null;
+        foreach($auditRows as $audit){
+            if(!is_object($audit))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+            $at=(string)($audit->occurred_at??'');$key=(string)($audit->idempotency_key??'');
+            if(!FinanceRule::utc($at)||$at<$detected||$at>$lastSeen||preg_match('/^[a-f0-9]{64}$/D',$key)!==1||(int)($audit->actor_id??0)<1)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+            if((string)($audit->reason_code??'')!=='snapshot_missing_for_lesson'||(string)($audit->event_type??'')!=='snapshot_missing_for_lesson')throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+            if(isset($auditsByKey[$key]))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+            $auditsByKey[$key]=$audit;
+            if($firstAuditAt===null||$at<$firstAuditAt)$firstAuditAt=$at;
+            if($lastAuditAt===null||$at>$lastAuditAt)$lastAuditAt=$at;
         }
-        if(!$hasOriginating)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
-        // Map every exact-exception refusal occurrence to the completed batch run whose execution
-        // window covered it. A missing, malformed, generic or ambiguous batch run fails closed.
+        if($firstAuditAt!==$detected||$lastAuditAt!==$lastSeen)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+
+        // Every audit occurrence must resolve to exactly one typed refused draft command in the exact
+        // exception scope (no Lesson/statement/snapshot) whose audit key names this exception id.
+        $wpdb->last_error='';
+        $candidates=$wpdb->get_results($wpdb->prepare(
+            "SELECT id,command_domain,operation,command_key_digest,command_payload_digest,teacher_id,statement_id,result_statement_id,result_state,reason_code,created_at,created_by FROM {$p}finance_statement_commands WHERE teacher_id=%d AND operation='draft' AND reason_code='snapshot_missing_for_lesson' AND result_state=%s AND statement_id IS NULL ORDER BY id ASC",
+            $teacherId,FinanceRule::COMMAND_REFUSAL_STATE
+        ));
+        if($wpdb->last_error!==''||!is_array($candidates))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+        $commandsByDigest=array();
+        foreach($candidates as $command){
+            if(!is_object($command))continue;
+            $digest=(string)($command->command_key_digest??'');$payload=(string)($command->command_payload_digest??'');
+            $at=(string)($command->created_at??'');$createdBy=(int)($command->created_by??0);
+            if(preg_match('/^[a-f0-9]{64}$/D',$digest)!==1||preg_match('/^[a-f0-9]{64}$/D',$payload)!==1||!FinanceRule::utc($at)||$createdBy<1)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+            if((string)($command->command_domain??'')!==FinanceRule::DOMAIN||(string)($command->operation??'')!=='draft'||(int)($command->teacher_id??0)!==$teacherId||(string)($command->reason_code??'')!=='snapshot_missing_for_lesson'||(string)($command->result_state??'')!==FinanceRule::COMMAND_REFUSAL_STATE||$command->statement_id!==null||$command->result_statement_id!==null)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+            $auditKey=FinanceIdempotency::auditKey($digest,'finance_exceptions',$exceptionId);
+            if(!isset($auditsByKey[$auditKey]))continue;
+            $audit=$auditsByKey[$auditKey];
+            if((string)$audit->occurred_at!==$at||(int)$audit->actor_id!==$createdBy)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+            if(isset($commandsByDigest[$digest]))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+            $commandsByDigest[$digest]=$command;
+        }
+        if(count($commandsByDigest)!==count($auditsByKey))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+
+        // Durable command-to-batch identity and canonical period: the command key must name the exact
+        // batch row and the payload digest must reproduce that batch's exact draft period.
         $commandRun=array();$runsById=array();$periods=array();
         foreach($this->reconciliation->completedBatchRuns() as $run){
-            $runId=(int)($run->id??0);
-            $runStart=(string)($run->started_at??'');$runEnd=(string)($run->completed_at??'');
-            if($runId<1||!FinanceRule::utc($runStart)||!FinanceRule::utc($runEnd)||$runEnd<$runStart)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
-            $covered=array();
-            foreach($commandById as $commandId=>$command){
-                $at=(string)$command->created_at;
-                if($runStart<=$at&&$at<=$runEnd)$covered[]=$commandId;
+            $runId=(int)($run->id??0);$mode=(string)($run->mode??'');$runKey=(string)($run->run_key??'');
+            if($runId<1||$runKey===''||!in_array($mode,array('draft_only','manual_drafts'),true))continue;
+            $rawKeys=array();
+            if($mode==='draft_only')$rawKeys[]='scheduled-draft:'.$runKey.':'.$runId.':draft:'.$teacherId;
+            if($mode==='manual_drafts')$rawKeys[]='manual-draft:'.$runKey.':draft:'.$teacherId;
+            $matched=array();
+            foreach($rawKeys as $rawKey){
+                $candidateDigest=FinanceSupport::key($rawKey);
+                if(isset($commandsByDigest[$candidateDigest]))$matched[$candidateDigest]=$commandsByDigest[$candidateDigest];
             }
-            if($covered===array())continue;
+            if($matched===array())continue;
             $period=self::batchRunPeriod($run);
             $decoded=json_decode((string)($run->result_json??''),true);
-            if($period===null||!is_array($decoded)||!isset($decoded['teachers'])||!is_array($decoded['teachers']))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+            if(!FinanceRule::utc((string)($run->started_at??''))||!FinanceRule::utc((string)($run->completed_at??''))||(string)$run->completed_at<$run->started_at||(string)$run->completed_at>$now)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+            if($period===null||$period[1]>$now||!is_array($decoded)||!isset($decoded['teachers'])||!is_array($decoded['teachers']))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
             foreach((array)$decoded['teachers'] as $row){
                 if(!is_array($row)||!isset($row['teacher_id'])||!is_numeric($row['teacher_id']))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
             }
-            if($runEnd>$now||$period[1]>$now)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
             if(!self::batchRunRecordedSnapshotGap($run,$teacherId))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
-            foreach($covered as $commandId){
-                if(isset($commandRun[$commandId]))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
-                $commandRun[$commandId]=$runId;
+            $expectedPayload=FinanceSupport::payload(array('teacher_id'=>$teacherId,'start'=>$period[0],'end'=>$period[1],'operation'=>'draft'));
+            foreach($matched as $commandDigest=>$command){
+                if(!hash_equals((string)$command->command_payload_digest,$expectedPayload))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+                if(isset($commandRun[$commandDigest]))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+                $commandRun[$commandDigest]=$runId;
             }
             $runsById[$runId]=$run;
             $key=$period[0].'..'.$period[1];
             if(!isset($periods[$key]))$periods[$key]=array('start'=>$period[0],'end'=>$period[1],'batch_run_ids'=>array());
             $periods[$key]['batch_run_ids'][$runId]=true;
         }
-        foreach($commandById as $commandId=>$command){
-            if(!isset($commandRun[$commandId]))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+        foreach($commandsByDigest as $commandDigest=>$command){
+            if(!isset($commandRun[$commandDigest]))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
         }
         if(!isset($runsById[(int)$selected->id]))throw new \InvalidArgumentException('finance_reconciliation_evidence_invalid');
         if($periods===array())throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
         ksort($periods);
-        $evidencePeriods=array();$digestParts=array('exception='.$exceptionId,'teacher='.$teacherId,'selected_batch_run='.$batchRunId);$labels=array();
+        $evidencePeriods=array();$labels=array();
         foreach($periods as $candidate){
             try{$preview=$this->statementService->previewPeriod($teacherId,$candidate['start'],$candidate['end']);}
             catch(\Throwable $error){throw new \InvalidArgumentException('finance_reconciliation_evidence_unavailable');}
@@ -308,18 +341,31 @@ final class FinanceReconciliationService {
             $runIds=array_keys($candidate['batch_run_ids']);sort($runIds,SORT_NUMERIC);
             $evidencePeriods[]=array('period_start'=>$candidate['start'],'period_end'=>$candidate['end'],'batch_run_ids'=>$runIds,'preview'=>$preview);
             $labels[]=$candidate['start'].'..'.$candidate['end'];
-            $digestParts[]='period='.$candidate['start'].'..'.$candidate['end'].'|runs='.implode(',',$runIds)
-                .'|active='.(int)($preview['active_lessons']??0).'|archived='.(int)($preview['archived_lessons']??0)
-                .'|payable='.(int)($preview['payable_lessons']??0).'|non_payable='.(int)($preview['non_payable_lessons']??0)
-                .'|pending='.(int)($preview['pending_lessons']??0);
         }
-        $digest=hash('sha256',implode(';',$digestParts));
+        $digest=$this->lessonlessEvidenceDigest($exceptionId,$teacherId,$batchRunId,$evidencePeriods);
         return array(
             'teacher_id'=>$teacherId,'batch_run_id'=>$batchRunId,
             'period_start'=>$selectedPeriod[0],'period_end'=>$selectedPeriod[1],
             'periods_label'=>implode(',',$labels),'evidence_digest'=>$digest,
             'affected_periods'=>$evidencePeriods,
         );
+    }
+
+    /**
+     * Canonical combined evidence digest over the exact exception, Teacher, selected originating
+     * batch run and complete normalized period set (batch run ids + preview counts).
+     */
+    private function lessonlessEvidenceDigest(int $exceptionId,int $teacherId,int $selectedBatchRunId,array $periods): string{
+        $digestParts=array('exception='.$exceptionId,'teacher='.$teacherId,'selected_batch_run='.$selectedBatchRunId);
+        foreach($periods as $candidate){
+            $preview=isset($candidate['preview'])&&is_array($candidate['preview'])?$candidate['preview']:$candidate;
+            $runIds=array_map('intval',(array)($candidate['batch_run_ids']??array()));sort($runIds,SORT_NUMERIC);
+            $digestParts[]='period='.(string)($candidate['period_start']??'').'..'.(string)($candidate['period_end']??'').'|runs='.implode(',',$runIds)
+                .'|active='.(int)($preview['active_lessons']??0).'|archived='.(int)($preview['archived_lessons']??0)
+                .'|payable='.(int)($preview['payable_lessons']??0).'|non_payable='.(int)($preview['non_payable_lessons']??0)
+                .'|pending='.(int)($preview['pending_lessons']??0);
+        }
+        return hash('sha256',implode(';',$digestParts));
     }
 
     /** The Teachers that hold any Finance fact overlapping the period; a period-wide run's scope. */
@@ -478,17 +524,60 @@ final class FinanceReconciliationService {
                 throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution no longer names its authoritative batch-run evidence');
             }
             global $wpdb;$p=$wpdb->prefix.'dzn_';$wpdb->last_error='';
-            $evidenceDetail=$wpdb->get_var($wpdb->prepare("SELECT safe_detail FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='lessonless_resolution_evidence' ORDER BY id DESC LIMIT 1",(int)$exception->id));
-            if($wpdb->last_error!==''||!is_string($evidenceDetail))throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution no longer has its durable period evidence record');
+            $teacherId=(int)($exception->teacher_id??0);
+            if($teacherId<1)throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution no longer names a Teacher exception');
+            // Load the exact command-bound durable evidence row, never a "latest" row.
+            $evidenceKey=hash('sha256','evidence:'.FinanceIdempotency::auditKey((string)$row->command_key_digest,'finance_exceptions',(int)$exception->id));
+            $evidenceDetail=$wpdb->get_var($wpdb->prepare("SELECT safe_detail FROM {$p}platform_audit_events WHERE idempotency_key=%s AND aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='lessonless_resolution_evidence'",$evidenceKey,(int)$exception->id));
+            if($wpdb->last_error!==''||!is_string($evidenceDetail))throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution no longer has its command-bound durable period evidence record');
             $evidence=json_decode($evidenceDetail,true);
+            if(!is_array($evidence)||json_last_error()!==JSON_ERROR_NONE)throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution durable period evidence is malformed');
             $digest=(string)($evidence['evidence_digest']??'');
-            if(!is_array($evidence)||(int)($evidence['exception_id']??0)!==(int)$exception->id||(int)($evidence['teacher_id']??0)!==(int)($exception->teacher_id??0)||(int)($evidence['batch_run_id']??0)!==$evidenceBatchRunId||strlen($digest)!==64||!is_array($evidence['periods']??null)||$evidence['periods']===array()){
+            if((int)($evidence['exception_id']??0)!==(int)$exception->id||(int)($evidence['teacher_id']??0)!==$teacherId||(int)($evidence['batch_run_id']??0)!==$evidenceBatchRunId||preg_match('/^[a-f0-9]{64}$/D',$digest)!==1||!is_array($evidence['periods']??null)||$evidence['periods']===array()||!array_is_list($evidence['periods'])){
                 throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution no longer matches its durable period evidence record');
             }
-            $note=(string)($exception->resolution_note??'');
-            if(!str_contains($note,'batch_run='.$evidenceBatchRunId)||!str_contains($note,'evidence='.substr($digest,0,16))){
-                throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution note no longer matches its durable evidence digest');
+            $replayPeriods=array();$periodKeys=array();$selectedMapped=false;
+            foreach((array)$evidence['periods'] as $storedPeriod){
+                if(!is_array($storedPeriod))throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution period evidence is malformed');
+                foreach(array('period_start','period_end','batch_run_ids','active_lessons','archived_lessons','payable_lessons','non_payable_lessons','pending_lessons') as $requiredKey){
+                    if(!array_key_exists($requiredKey,$storedPeriod))throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution period evidence is incomplete');
+                }
+                $start=(string)$storedPeriod['period_start'];$end=(string)$storedPeriod['period_end'];
+                if(!FinanceRule::utc($start)||!FinanceRule::utc($end)||$end<=$start)throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution period bounds are invalid');
+                $runIds=$storedPeriod['batch_run_ids'];
+                if(!is_array($runIds)||$runIds===array()||!array_is_list($runIds))throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution batch-run evidence is malformed');
+                $normalisedRunIds=array();
+                foreach($runIds as $runId){
+                    if(!is_int($runId)||$runId<1)throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution batch-run id is invalid');
+                    $normalisedRunIds[]=$runId;
+                    if($runId===$evidenceBatchRunId)$selectedMapped=true;
+                }
+                $sortedRunIds=$normalisedRunIds;sort($sortedRunIds,SORT_NUMERIC);
+                if($sortedRunIds!==$normalisedRunIds||count(array_unique($normalisedRunIds))!==count($normalisedRunIds))throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution batch-run set is not canonical');
+                $counts=array();
+                foreach(array('active_lessons','archived_lessons','payable_lessons','non_payable_lessons','pending_lessons') as $countKey){
+                    if(!is_int($storedPeriod[$countKey])||$storedPeriod[$countKey]<0)throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution preview count is malformed');
+                    $counts[$countKey]=$storedPeriod[$countKey];
+                }
+                if($counts['active_lessons']<1||$counts['pending_lessons']!==0||$counts['active_lessons']!==$counts['payable_lessons']+$counts['non_payable_lessons']+$counts['pending_lessons']){
+                    throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution preview counts are not a clean evidence set');
+                }
+                $periodKey=$start.'..'.$end;
+                if(isset($periodKeys[$periodKey]))throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution repeats a period');
+                $periodKeys[$periodKey]=true;
+                $replayPeriods[]=array('period_start'=>$start,'period_end'=>$end,'batch_run_ids'=>$normalisedRunIds,'preview'=>$counts);
             }
+            $orderedPeriodKeys=array_keys($periodKeys);sort($orderedPeriodKeys,SORT_STRING);
+            if($orderedPeriodKeys!==array_keys($periodKeys)||!$selectedMapped)throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution period set is not canonical');
+            $recomputed=$this->lessonlessEvidenceDigest((int)$exception->id,$teacherId,$evidenceBatchRunId,$replayPeriods);
+            if(!hash_equals($digest,$recomputed))throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution no longer reproduces its recorded period digest');
+            $expectedAudit='batch_run='.$evidenceBatchRunId.';periods='.count($replayPeriods).';evidence_digest='.$digest;
+            $auditKey=FinanceIdempotency::auditKey((string)$row->command_key_digest,'finance_exceptions',(int)$exception->id);
+            $auditDetail=$wpdb->get_var($wpdb->prepare("SELECT safe_detail FROM {$p}platform_audit_events WHERE idempotency_key=%s AND aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='resolve_exception'",$auditKey,(int)$exception->id));
+            if($wpdb->last_error!==''||!is_string($auditDetail)||$auditDetail!==$expectedAudit)throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution no longer matches its bounded audit evidence');
+            $note=(string)($exception->resolution_note??'');
+            $suffix=' [batch_run='.$evidenceBatchRunId.';periods='.count($replayPeriods).';evidence='.substr($digest,0,16).']';
+            if(!mb_check_encoding($note,'UTF-8')||mb_strlen($note)>190||!str_ends_with($note,$suffix))throw new FinanceRefusalException('command_replay_conflict','A replayed lessonless resolution note no longer matches its durable evidence digest');
         }
         return array('run_id'=>null,'exception_id'=>(int)$exception->id,'recorded'=>true,'idempotent'=>true,'command_id'=>(int)$row->id);
     }

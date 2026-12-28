@@ -30,9 +30,12 @@ namespace Delnavazan\Platform\Integrations\GoogleWorkspace {
 
     final class MeetOrganizerAuthority {
         public const TEST_BINDING = 'meet-organizer-authority:AAAAAAAAAAAAAAAAAAAAAAAAAA:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+        public const DIFFERENT_BINDING = 'meet-organizer-authority:BBBBBBBBBBBBBBBBBBBBBBBBBB:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
         public function __construct($repository = null) {}
         public function currentBinding(): array {
-            return array('ok' => true, 'binding_reference' => self::TEST_BINDING, 'binding_digest' => hash('sha256', self::TEST_BINDING));
+            // Deliberately different from the create response provenance: provisioning must seal the
+            // credential that created the space, never a later active-connection lookup.
+            return array('ok' => true, 'binding_reference' => self::DIFFERENT_BINDING, 'binding_digest' => hash('sha256', self::DIFFERENT_BINDING));
         }
     }
 
@@ -53,13 +56,14 @@ namespace Delnavazan\Platform\Integrations\GoogleWorkspace {
         public int $configStatus = 200;
         public array $members = array();
 
+        public ?string $organizerBindingReference = MeetOrganizerAuthority::TEST_BINDING;
         public function createSpace(): array {
             $this->calls[] = array('createSpace');
             return array('status' => $this->createSpaceStatus, 'body' => $this->createSpaceStatus >= 200 && $this->createSpaceStatus < 300 ? array(
                 'name' => $this->spaceName,
                 'meetingUri' => 'https://meet.google.com/' . $this->meetingCode,
                 'meetingCode' => $this->meetingCode,
-            ) : array(), 'error_class' => $this->createSpaceStatus >= 200 && $this->createSpaceStatus < 300 ? null : 'permission_denied');
+            ) : array(), 'error_class' => $this->createSpaceStatus >= 200 && $this->createSpaceStatus < 300 ? null : 'permission_denied', 'organizer_binding_reference' => $this->organizerBindingReference);
         }
         public function getSpace(string $spaceOrCode): array {
             $this->calls[] = array('getSpace', $spaceOrCode);
@@ -291,7 +295,7 @@ namespace {
     $refs = $repo->referenceRow->references;
     $assert(($refs['space_origin'] ?? '') === 'app' && ($refs['space_name'] ?? '') === 'spaces/AppSpace_123', 'The sealed reference must record the app-owned exact space.');
     $assert(($refs['space_organizer'] ?? '') === 'classroom@delnavazan.com', 'The sealed reference must bind the organizer identity.');
-    $assert(($refs['space_organizer_binding'] ?? '') === \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetOrganizerAuthority::TEST_BINDING, 'The sealed reference must record the verified organizer connection binding at provisioning.');
+    $assert(($refs['space_organizer_binding'] ?? '') === \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetOrganizerAuthority::TEST_BINDING, 'The sealed reference must record the organizer connection binding from the successful create response, never a later active-connection lookup.');
     $assert(($refs['provider_object_reference'] ?? '') !== '' && ($refs['join_uri_reference'] ?? '') !== '', 'The full reference must be sealed only after the Calendar event exists.');
 
     // 2. Duplicate run converges without another provider mutation.
@@ -387,6 +391,22 @@ namespace {
     $assert($count($apiRecover->calls, 'createSpace') === 0 && $count($apiRecover->calls, 'createCalendarEvent') === 0, 'Blocked recovery must reuse the existing space and event.');
     $assert($count($apiRecover->calls, 'createMember') === 1, 'Blocked recovery must verify COHOST membership again.');
     $assert($repoRecover->rows[0]->failure_reason_code === null && (string) $repoRecover->rows[0]->cohost_state === 'verified', 'Recovery must clear the block only after provider verification.');
+
+    // 8b. Pre-change ready reference without durable ownership preserves join access, never backfills
+    // from the current grant, and clearly routes attendance to manual review.
+    $repoLegacyReady = new GoogleWorkspaceRepository(array((object) array_merge((array) $blockedRow(true), array(
+        'id' => 9, 'booking_confirmation_id' => 9, 'classroom_state' => 'ready', 'cohost_state' => 'verified',
+        'active_slot' => 1, 'failure_reason_code' => null, 'space_name' => 'spaces/AppSpace_123',
+    ))));
+    $repoLegacyReady->referenceRow = $readyReference(true);
+    $apiLegacyReady = new GoogleWorkspaceApiClient();
+    $legacyReady = $service($repoLegacyReady, $apiLegacyReady)->ensureForBooking(9);
+    $assert(($legacyReady['state'] ?? '') === 'ready' && !empty($legacyReady['idempotent']), 'A pre-change ready reference must keep reporting ready.');
+    $assert(($legacyReady['join_uri_reference'] ?? '') === 'https://meet.google.com/abc-defg-hij', 'A pre-change ready reference must preserve its exact join URI.');
+    $assert(($legacyReady['attendance_authority'] ?? '') === 'manual_review_required' && ($legacyReady['attendance_reason'] ?? '') === 'organizer_space_ownership_unverified', 'A pre-change unbound reference must route attendance to manual review.');
+    $assert($apiLegacyReady->calls === array(), 'A pre-change ready reference must not call the provider or backfill from the current grant.');
+    $assert(!isset($repoLegacyReady->referenceRow->references['space_organizer_binding']), 'A pre-change ready reference must remain unbound without current-grant backfill.');
+    $assert(!empty($repoLegacyReady->alerts) && ($repoLegacyReady->alerts[0]['alert_code'] ?? '') === 'attendance_liaison_unresolved' && ($repoLegacyReady->alerts[0]['detail_code'] ?? '') === 'organizer_space_ownership_unverified' && str_contains((string) ($repoLegacyReady->alerts[0]['detail_text'] ?? ''), 'Attendance review'), 'A pre-change ready reference must raise explicit manual-review guidance.');
 
     // 9. Historical Calendar-created bookings keep the event/invitation while replacing the space.
     $repoLegacy = new GoogleWorkspaceRepository(array($blockedRow(false)));

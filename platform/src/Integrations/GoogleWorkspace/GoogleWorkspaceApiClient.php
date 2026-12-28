@@ -212,14 +212,19 @@ final class GoogleWorkspaceApiClient {
     private function call(string $method,string $path,array|object|null $body=null,array $extraHeaders=array()):array{
         $origin=$this->origin($path);
         $uri=$origin.$path;
-        $token=$this->token(false);
-        $response=$this->send($method,$uri,$token,$body,$extraHeaders);
+        $context=$this->tokenContext(false);
+        $response=$this->send($method,$uri,$context['token'],$body,$extraHeaders);
+        $usedConnection=$context['connection'];
         if($response['status']===401){
-            $token=$this->token(true);
-            $response=$this->send($method,$uri,$token,$body,$extraHeaders);
+            $context=$this->tokenContext(true);
+            $response=$this->send($method,$uri,$context['token'],$body,$extraHeaders);
+            $usedConnection=$context['connection'];
         }
         $response['error_class']=$this->errorClass($response);
         $response['error_message']=$this->errorMessage($response['body']);
+        // Non-secret provenance of the exact organizer connection whose credential authenticated
+        // the successful provider response. Callers must seal this, never a later active lookup.
+        $response['organizer_binding_reference']=GoogleWorkspaceClassroomRule::organizerBindingReferenceFromConnection($usedConnection);
         return $response;
     }
 
@@ -242,6 +247,18 @@ final class GoogleWorkspaceApiClient {
     }
 
     private function token(bool $forceRefresh):string{
+        return (string)$this->tokenContext($forceRefresh)['token'];
+    }
+
+    /**
+     * Select the exact organizer connection and access token for one provider attempt.
+     *
+     * Returns the connection row that produced the credential so the successful response can carry
+     * non-secret provenance for durable space ownership.
+     *
+     * @return array{token:string,connection:object}
+     */
+    private function tokenContext(bool $forceRefresh):array{
         $connection=$this->repository->activeConnection();
         if(!$connection||(string)$connection->connection_state!=='connected')throw new \RuntimeException('meet_organizer_not_connected');
         $credential=$this->repository->credential((int)$connection->id);
@@ -256,7 +273,7 @@ final class GoogleWorkspaceApiClient {
         $decoded=json_decode($material,true);
         $token=is_array($decoded)?trim((string)($decoded['access_token']??'')):'';
         if($token==='')throw new \RuntimeException('meet_organizer_credential_invalid');
-        return $token;
+        return array('token'=>$token,'connection'=>$connection);
     }
 
     /** @return array{status:int} */

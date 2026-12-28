@@ -221,8 +221,10 @@ function dzn_snapshot_prep(int $requestId, int $outcomeId, string $state, ?int $
  */
 function dzn_snapshot_meet_attendance(int $confirmationId, array $slot, ?array $recordSlot = null, ?array $segments = null, array $roles = array('teacher', 'student'), ?int $classroomId = null, ?int $confirmationVersion = null, bool $reconcile = false): int {
     $now = gmdate('Y-m-d H:i:s');
+    global $wpdb;
     $recordSlot ??= $slot;
     $segments ??= array(array('start' => $recordSlot['start'], 'end' => $recordSlot['end']));
+    $spaceName = null;
     if ($classroomId === null) {
         $spaceName = 'spaces/snapshot-' . dzn_snapshot_uid('space');
         $classroom = dzn_snapshot_insert('meet_classrooms', array(
@@ -266,6 +268,7 @@ function dzn_snapshot_meet_attendance(int $confirmationId, array $slot, ?array $
         )));
     } else {
         $classroom = $classroomId;
+        $spaceName = (string) $wpdb->get_var($wpdb->prepare("SELECT space_name FROM {$wpdb->prefix}dzn_meet_classrooms WHERE id=%d", $classroom));
     }
     if ($reconcile) {
         $classroomObject = (object) array(
@@ -278,7 +281,7 @@ function dzn_snapshot_meet_attendance(int $confirmationId, array $slot, ?array $
         );
         $earned = (new \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetRecordingService(new \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceRepository()))->upsertConferenceRecord($classroomObject, array(
             'name' => 'conferenceRecords/' . dzn_snapshot_uid('record'),
-            'space' => null,
+            'space' => $spaceName,
             'startTime' => gmdate('Y-m-d\TH:i:s\Z', strtotime($recordSlot['start'] . ' UTC')),
             'endTime' => gmdate('Y-m-d\TH:i:s\Z', strtotime($recordSlot['end'] . ' UTC')),
         ));
@@ -289,7 +292,7 @@ function dzn_snapshot_meet_attendance(int $confirmationId, array $slot, ?array $
             'uid' => dzn_snapshot_uid('conference'),
             'classroom_id' => $classroom,
             'conference_record_name' => 'conferenceRecords/' . dzn_snapshot_uid('record'),
-            'space_name' => null,
+            'space_name' => $spaceName,
             'start_time' => $recordSlot['start'],
             'end_time' => $recordSlot['end'],
             'recording_expected' => 0,
@@ -1316,7 +1319,7 @@ $staleStampRowId = dzn_snapshot_insert('meet_conference_records', array(
     'uid' => dzn_snapshot_uid('record'),
     'classroom_id' => (int) $staleRow->id,
     'conference_record_name' => $staleStampName,
-    'space_name' => null,
+    'space_name' => (string) $staleRow->space_name,
     'start_time' => gmdate('Y-m-d H:i:s', $staleStart - 60),
     'end_time' => gmdate('Y-m-d H:i:s', $staleStart + 2100),
     'recording_expected' => 0,

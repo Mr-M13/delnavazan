@@ -303,6 +303,19 @@ if (!class_exists('DznMeetLiaisonFakeWpdb')) {
         }
         public function get_results(string $sql): array {
             if ($this->fail($sql)) return array();
+            if (str_contains($sql, 'meet_classroom_references')) {
+                $id = (int) ($this->args[0] ?? 7);
+                if ($id < 1) $id = 7;
+                $classroom = $this->results['classroom'] ?? null;
+                $space = is_object($classroom) ? (string) ($classroom->space_name ?? '') : '';
+                if ($space === '') return array();
+                $sealed = (new \Delnavazan\Platform\Core\Application\ProviderReferenceVault())->seal('meet_classroom', $id, array(
+                    'space_name' => $space, 'space_origin' => 'app',
+                    'space_organizer' => 'classroom@delnavazan.com',
+                    'space_organizer_binding' => $this->spaceOrganizerBinding,
+                ));
+                return array((object) array_merge($sealed, array('id' => 1, 'classroom_id' => $id, 'state' => 'active', 'active_slot' => 1)));
+            }
             if (str_contains($sql, 'meet_workspace_connections')) {
                 if (isset($this->results['connections']) && is_array($this->results['connections'])) return $this->results['connections'];
                 return isset($this->results['connection']) && $this->results['connection'] ? array($this->results['connection']) : array();
@@ -441,8 +454,17 @@ $assert($liaisonRows === array() && $fake->updated === array(), 'A nearest arriv
 
 // Organizer authority: occurrence-bound connection identity, stale/conflict/ambiguous refusal and read failures.
 $occurrenceState = static fn(): array => $organizerAuthority()->forOccurrence(7, '2026-12-01 10:00:00', '2026-12-01 10:05:00');
+$occurrenceWithSpan = static fn(array $span): array => $organizerAuthority()->forOccurrence(7, '2026-12-01 10:00:00', '2026-12-01 10:05:00', \Delnavazan\Platform\Core\Application\CanonicalAttendanceRule::RULE_VERSION, array($span));
 $GLOBALS['wpdb'] = $fake = new DznMeetLiaisonFakeWpdb();
 $assert(empty($occurrenceState()['defer']), 'A valid occurrence organizer connection with no companion join is safe without a liaison.');
+$validSpan = array('start_utc' => '2026-12-01 10:00:00', 'end_utc' => '2026-12-01 10:05:00', 'record_id' => 21, 'space_name' => 'spaces/unit7');
+$state = $occurrenceWithSpan($validSpan);
+$assert(empty($state['defer']) && $state['conference_record_ids'] === array(21), 'A conference in the verified classroom space must be authorized with its record id.');
+$missingSpaceState = $occurrenceWithSpan(array_merge($validSpan, array('space_name' => '')));
+$assert(!empty($missingSpaceState['defer']) && ($missingSpaceState['reason'] ?? '') === 'organizer_conference_space_unverified', 'A conference without host-space provenance must defer.');
+$foreignSpaceState = $occurrenceWithSpan(array_merge($validSpan, array('space_name' => 'spaces/other-owned-space')));
+$assert(!empty($foreignSpaceState['defer']) && ($foreignSpaceState['reason'] ?? '') === 'organizer_conference_space_unverified', 'A conference in an unsealed or foreign space must defer.');
+$fake->results['records'] = array((object) array('id' => 21, 'space_name' => 'spaces/unit7', 'start_time' => '2026-12-01 10:00:00', 'end_time' => '2026-12-01 10:05:00'));
 $validSpaceBinding = $fake->spaceOrganizerBinding;
 $fake->spaceOrganizerBinding = '';
 $state = $occurrenceState();
@@ -550,7 +572,7 @@ $introFixture = static function () use (&$fake): void {
     $fake->results = array_merge($fake->results, array(
         'classroom' => (object) array('id' => 77, 'space_name' => 'spaces/unit-intro', 'booking_confirmation_id' => 55, 'lesson_id' => 0, 'active_slot' => 1, 'classroom_state' => 'ready', 'starts_at_utc' => '2026-12-01 10:00:00', 'ends_at_utc' => '2026-12-01 10:05:00'),
         'confirmation' => (object) array('id' => 55, 'uid' => 'uid-intro', 'booking_request_id' => 66, 'state' => 'confirmed', 'privacy_erased_at' => null, 'starts_at_utc' => '2026-12-01 10:00:00', 'ends_at_utc' => '2026-12-01 10:05:00', 'version' => 1),
-        'records' => array((object) array('id' => 88, 'classroom_id' => 77, 'start_time' => '2026-12-01 10:00:00', 'end_time' => '2026-12-01 10:05:00', 'confirmation_version' => null)),
+        'records' => array((object) array('id' => 88, 'classroom_id' => 77, 'space_name' => 'spaces/unit-intro', 'start_time' => '2026-12-01 10:00:00', 'end_time' => '2026-12-01 10:05:00', 'confirmation_version' => null)),
     ));
 };
 $introFixture();

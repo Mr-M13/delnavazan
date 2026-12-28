@@ -201,6 +201,15 @@ $expect(IntroAttendanceEvidenceService::bindConferenceRecords(array(
     (object) array('id' => 7, 'start_time' => '2026-12-12 13:00:00', 'end_time' => '2026-12-12 13:50:00'),
 ), 'not-a-date', '2026-12-12 13:50:00') === array(), 'An occurrence without a valid interval must bind nothing');
 
+$expect(array_map(static fn(object $record): int => (int) $record->id, IntroAttendanceEvidenceService::bindConferenceRecords(array(
+    (object) array('id' => 31, 'space_name' => 'spaces/current', 'start_time' => '2026-12-12 13:00:00', 'end_time' => '2026-12-12 13:50:00'),
+    (object) array('id' => 32, 'space_name' => 'spaces/old', 'start_time' => '2026-12-12 13:00:00', 'end_time' => '2026-12-12 13:50:00'),
+    (object) array('id' => 33, 'space_name' => null, 'start_time' => '2026-12-12 13:00:00', 'end_time' => '2026-12-12 13:50:00'),
+), '2026-12-12 13:00:00', '2026-12-12 13:50:00', array(), 0, false, true, 'spaces/current')) === array(31), 'Introductory occurrence binding must keep only records hosted in the classroom current space');
+$expect(IntroAttendanceEvidenceService::bindConferenceRecords(array(
+    (object) array('id' => 34, 'space_name' => 'spaces/current', 'start_time' => '2026-12-12 13:00:00', 'end_time' => '2026-12-12 13:50:00'),
+), '2026-12-12 13:00:00', '2026-12-12 13:50:00', array(), 0, false, true, '') === array(), 'Missing expected classroom space must bind no intro records');
+
 $rescheduledClassroom = (object) array('starts_at_utc' => '2026-12-12 13:00:00', 'ends_at_utc' => '2026-12-12 13:50:00');
 $previousStarts = array(strtotime('2026-12-12 11:00:00 UTC'));
 $expect(IntroAttendanceEvidenceService::stampOccurrenceVersion($rescheduledClassroom, '2026-12-12 13:00:00', $previousStarts, 5) === 5, 'A replacement record inside the current window is stamped with the current confirmation version');

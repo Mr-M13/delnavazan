@@ -1146,7 +1146,7 @@ final class GoogleWorkspaceClassroomService {
             throw new \RuntimeException('meet_space_identity_mismatch');
         }
         $now=gmdate('Y-m-d H:i:s');
-        $spaceOrganizerBinding=$this->spaceOrganizerBinding();
+        $spaceOrganizerBinding=$this->responseOrganizerBinding($response);
         $pending=array(
             'provider_object_reference'=>'','join_uri_reference'=>$join,
             'space_name'=>$space,'space_origin'=>MeetCoHostRule::SPACE_ORIGIN_APP,
@@ -1421,14 +1421,23 @@ final class GoogleWorkspaceClassroomService {
         );
     }
 
-    /** Current verified organizer connection binding for durable organizer-to-space ownership. */
-    private function spaceOrganizerBinding():string{
-        try{
-            $binding=(new MeetOrganizerAuthority($this->repository))->currentBinding();
-            return !empty($binding['ok'])?(string)$binding['binding_reference']:'';
-        }catch(\Throwable){
-            return '';
-        }
+    /**
+     * Non-secret organizer provenance from the provider response that created this exact space.
+     *
+     * The API client carries the binding of the connection whose credential authenticated the
+     * successful request. Never read the currently active connection here: an organizer could
+     * switch between the create request and sealing, which would assign the space to the wrong
+     * organizer. Missing/invalid provenance seals no owner (attendance then defers safely).
+     */
+    private function responseOrganizerBinding(array $response):string{
+        $binding=trim((string)($response['organizer_binding_reference']??''));
+        return $binding!==''&&GoogleWorkspaceClassroomRule::validOrganizerBindingReference($binding)?$binding:'';
+    }
+
+    /** Whether a sealed reference carries a syntactically valid durable organizer binding. */
+    private function hasOrganizerBinding(array $references):bool{
+        $binding=trim((string)($references['space_organizer_binding']??''));
+        return $binding!==''&&GoogleWorkspaceClassroomRule::validOrganizerBindingReference($binding);
     }
 
     /** The conference identity Calendar attached to an event, if it reports one. */
@@ -1802,7 +1811,7 @@ final class GoogleWorkspaceClassroomService {
     }
 
     private function result(object $classroom,array $references,bool $idempotent):array{
-        return array(
+        $result=array(
             'classroom_id'=>(int)$classroom->id,'classroom_uid'=>(string)$classroom->uid,
             'state'=>(string)$classroom->classroom_state,
             'provider_object_reference'=>(string)$references['provider_object_reference'],
@@ -1812,6 +1821,18 @@ final class GoogleWorkspaceClassroomService {
             'cohost_ready'=>MeetCoHostRule::isReady((string)$classroom->classroom_state,(string)($classroom->cohost_state??'')),
             'idempotent'=>$idempotent,
         );
+        if($this->hasOrganizerBinding($references)){
+            $result['attendance_authority']='verified';
+            return $result;
+        }
+        // Pre-change ready references keep their existing join link, but ownership is never
+        // backfilled from the current organizer grant. Route attendance explicitly to manual review
+        // until a classroom is provisioned with verified organizer-space provenance.
+        $result['attendance_authority']='manual_review_required';
+        $result['attendance_reason']=GoogleWorkspaceClassroomRule::ORGANIZER_SPACE_OWNERSHIP_UNVERIFIED;
+        $result['attendance_guidance']=GoogleWorkspaceClassroomRule::ORGANIZER_MANUAL_REVIEW_GUIDANCE;
+        $this->raiseClassroomAlert((int)$classroom->id,'attendance_liaison_unresolved',GoogleWorkspaceClassroomRule::ORGANIZER_SPACE_OWNERSHIP_UNVERIFIED,GoogleWorkspaceClassroomRule::ORGANIZER_MANUAL_REVIEW_GUIDANCE);
+        return $result;
     }
 
     private function assertOk(array $response,string $code):void{

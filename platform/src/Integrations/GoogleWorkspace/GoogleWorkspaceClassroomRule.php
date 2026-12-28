@@ -61,6 +61,10 @@ final class GoogleWorkspaceClassroomRule {
     );
 
     public const ORGANIZER_EMAIL_DEFAULT='classroom@delnavazan.com';
+    public const ORGANIZER_BINDING_PREFIX='meet-organizer-authority:';
+    public const ORGANIZER_BINDING_PATTERN='/^meet-organizer-authority:[A-Za-z0-9]{26}:[a-f0-9]{64}$/D';
+    public const ORGANIZER_SPACE_OWNERSHIP_UNVERIFIED='organizer_space_ownership_unverified';
+    public const ORGANIZER_MANUAL_REVIEW_GUIDANCE='Existing join access is preserved. Automatic Meet attribution is deferred because organizer-space ownership is not verified; confirm attendance manually from the class or adjudicate it in Attendance review.';
     public const CONSENT_VERSION='google_workspace_classroom_v1';
     public const CALENDAR_ORIGIN='https://www.googleapis.com';
     public const MEET_ORIGIN='https://meet.googleapis.com';
@@ -71,6 +75,25 @@ final class GoogleWorkspaceClassroomRule {
         $configured=defined('DZN_MEET_ORGANIZER_EMAIL')?trim((string)constant('DZN_MEET_ORGANIZER_EMAIL')):'';
         if($configured===''){$env=getenv('DZN_MEET_ORGANIZER_EMAIL');if(is_string($env))$configured=trim($env);}
         return $configured!==''?$configured:self::ORGANIZER_EMAIL_DEFAULT;
+    }
+
+    /** Canonical non-secret organizer connection binding reference for one verified connection. */
+    public static function organizerBindingReference(string $connectionUid,string $connectionIdentityDigest):string {
+        if(preg_match('/^[A-Za-z0-9]{26}$/D',$connectionUid)!==1||preg_match('/^[a-f0-9]{64}$/D',$connectionIdentityDigest)!==1){
+            throw new \InvalidArgumentException('meet_organizer_identity_invalid');
+        }
+        return self::ORGANIZER_BINDING_PREFIX.$connectionUid.':'.$connectionIdentityDigest;
+    }
+
+    /** Binding reference for the connection used by one successful provider request, or null. */
+    public static function organizerBindingReferenceFromConnection(object $connection):?string {
+        if((string)($connection->identity_state??'')!=='verified')return null;
+        try{return self::organizerBindingReference((string)($connection->uid??''),(string)($connection->identity_digest??''));}
+        catch(\Throwable){return null;}
+    }
+
+    public static function validOrganizerBindingReference(string $binding):bool {
+        return preg_match(self::ORGANIZER_BINDING_PATTERN,$binding)===1;
     }
 
     public static function scopeSnapshot():string {

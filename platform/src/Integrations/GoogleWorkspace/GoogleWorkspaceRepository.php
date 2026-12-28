@@ -317,6 +317,21 @@ final class GoogleWorkspaceRepository {
         return $row?:null;
     }
     /**
+     * Checked read of every sealed classroom reference (active and retired) for space ownership.
+     *
+     * @return list<object>
+     */
+    public function referencesForClassroom(int $classroomId):array{
+        global $wpdb;
+        $wpdb->last_error='';
+        $rows=$wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$this->p}meet_classroom_references WHERE classroom_id=%d ORDER BY id",
+            $classroomId
+        ));
+        if($wpdb->last_error!==''||!is_array($rows))throw new \RuntimeException('meet_classroom_reference_read_failed');
+        return $rows;
+    }
+    /**
      * Checked read of the active sealed reference carrying the durable organizer-space binding.
      */
     public function referenceChecked(int $classroomId):?object{

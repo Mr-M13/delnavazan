@@ -1517,6 +1517,7 @@ dzn_pia_assert($autoReferenceId > 0, 'auto-attendance classroom reference persis
 $autoRecordId = (int) $wpdb->insert($p . 'meet_conference_records', array(
     'uid' => \Delnavazan\Platform\Core\Support\Identifier::uid(), 'classroom_id' => $autoClassroomId,
     'conference_record_name' => 'conferenceRecords/runtime-auto-' . $suffix,
+    'space_name' => $autoSpaceName,
     'start_time' => $autoStart, 'end_time' => $autoEnd, 'recording_expected' => 0,
     'discovered_at' => $now, 'created_at' => $now,
 ));

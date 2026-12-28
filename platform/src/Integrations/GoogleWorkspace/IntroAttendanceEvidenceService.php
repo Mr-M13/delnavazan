@@ -39,7 +39,8 @@ final class IntroAttendanceEvidenceService {
             $history['starts'],
             (int)($confirmation->version??0),
             (bool)$history['recorded'],
-            (bool)$history['complete']
+            (bool)$history['complete'],
+            (string)($classroom->space_name??'')
         );
     }
 
@@ -57,10 +58,12 @@ final class IntroAttendanceEvidenceService {
      * @param list<int> $previousStarts
      * @return list<object>
      */
-    public static function bindConferenceRecords(array $records,string $startUtc,string $endUtc,array $previousStarts=array(),int $confirmationVersion=0,bool $rescheduleRecorded=false,bool $historyComplete=true):array{
+    public static function bindConferenceRecords(array $records,string $startUtc,string $endUtc,array $previousStarts=array(),int $confirmationVersion=0,bool $rescheduleRecorded=false,bool $historyComplete=true,?string $expectedSpace=null):array{
         $start=(int)strtotime($startUtc.' UTC');
         $end=(int)strtotime($endUtc.' UTC');
         if($start<1||$end<=$start)return array();
+        $expectedSpace=$expectedSpace===null?null:trim($expectedSpace);
+        if($expectedSpace==='')return array();
         $previous=array();
         foreach($previousStarts as $candidate){
             $candidate=(int)$candidate;
@@ -71,6 +74,10 @@ final class IntroAttendanceEvidenceService {
         $bound=array();
         foreach($records as $record){
             if(trim((string)($record->start_time??''))===''||trim((string)($record->end_time??''))==='')continue;
+            if($expectedSpace!==null){
+                $recordSpace=trim((string)($record->space_name??''));
+                if($recordSpace===''||!hash_equals($expectedSpace,$recordSpace))continue;
+            }
             if($previous===array()){
                 $bound[]=$record;
                 continue;
@@ -345,7 +352,8 @@ final class IntroAttendanceEvidenceService {
                 $history['starts'],
                 (int)($confirmation->version??0),
                 (bool)$history['recorded'],
-                (bool)$history['complete']
+                (bool)$history['complete'],
+                (string)($classroom->space_name??'')
             );
             if($bound===array())continue;
             $boundByConfirmation[$confirmationId]=$bound;

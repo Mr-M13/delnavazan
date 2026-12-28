@@ -1,7 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Integrations\GoogleWorkspace;
 
-use Delnavazan\Platform\Core\Application\{CanonicalAttendanceIdempotency,CanonicalAttendanceIdentityService,CanonicalAttendanceIntakeService,CanonicalAttendanceSettlementSystemActor,ProviderEvidenceSystemActor};
+use Delnavazan\Platform\Core\Application\{CanonicalAttendanceIdempotency,CanonicalAttendanceIdentityService,CanonicalAttendanceIntakeService,CanonicalAttendanceRule,CanonicalAttendanceSettlementSystemActor,ProviderEvidenceSystemActor};
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceRepository;
 use Delnavazan\Platform\Core\Support\Identifier;
 
@@ -64,12 +64,12 @@ final class MeetAttendanceService {
                 $discovered[]=array('row'=>$row,'shape'=>$shape);
             }
         }
-        // Correlate claims and the organizer/liaison only after every session discovered in this
-        // run is durable. Doing this before the upsert made the first canonical reconciliation
-        // ingest new sessions with no mapping or with the organizer still counted as a participant;
-        // a later mapping then changed the role under the same provider event key.
-        $claimMapping=(new MeetAttendanceClaimService($this->repository,$this->identities))->autoMap($classroom);
+        // Learn the organizer/liaison first so its account can never be bound as a portal
+        // participant by claim correlation, then correlate claims only after every discovered
+        // session is durable. If organizer attribution is still ambiguous, autoMap defers claim
+        // binding and ingestion defers all sessions rather than guessing.
         $this->learnLiaison($classroom);
+        $claimMapping=(new MeetAttendanceClaimService($this->repository,$this->identities))->autoMap($classroom);
         foreach($discovered as $item){
             $row=$item['row'];$shape=$item['shape'];
             if($isBooking){
@@ -222,12 +222,39 @@ final class MeetAttendanceService {
         // changed-context conflict, so only the first — often still-open, hence excluded — reading
         // could ever count and a class could never settle.
         $payloadKey=hash('sha256',(string)wp_json_encode(array($shape['account_digest'],$row->join_at_utc,$row->leave_at_utc),JSON_UNESCAPED_SLASHES) ?: '');
-        // The provider session and interval are immutable, but the participant role is a derived
-        // identity interpretation that can be learned after the first observation. Including the
-        // role in the event key preserves append-only evidence: a later verified mapping appends a
-        // distinct evidence row instead of conflicting with the earlier attendee row, and the
-        // presence rule unions intervals by account so the same participant is never double-counted.
-        $eventKey='meet-session:'.(string)$row->participant_session_name.':'.substr($payloadKey,0,16).':'.$role;
+        // Keep the pre-upgrade unsuffixed session identity as the primary event key so an unchanged
+        // observation already admitted before this release remains an exact replay. The derived
+        // role is a local identity interpretation, not a provider fact: when the newly verified
+        // role differs from the existing base evidence, append role-enrichment evidence under a
+        // distinct key. The presence rule unions intervals by account, so this never double-counts.
+        $baseEventKey='meet-session:'.(string)$row->participant_session_name.':'.substr($payloadKey,0,16);
+        $baseDigest=CanonicalAttendanceIdempotency::providerEventKey($baseEventKey);
+        $existingBase=null;
+        try{$existingBase=$this->identities->evidenceByEventKey($baseDigest);}catch(\Throwable){$existingBase=null;}
+        $existingBaseRole=$existingBase!==null?(string)($existingBase->participant_role??''):'';
+        $enrichmentEventKey=$baseEventKey.':role:'.$role;
+        $enrichmentDigest=CanonicalAttendanceIdempotency::providerEventKey($enrichmentEventKey);
+        if($existingBase!==null&&$existingBaseRole!==$role){
+            $currentCase=null;
+            try{$currentCase=$this->identities->caseFor((int)$classroom->lesson_id,(int)$classroom->schedule_version_id);}catch(\Throwable){$currentCase=null;}
+            if($currentCase!==null&&CanonicalAttendanceRule::isLegacy((string)($currentCase->rule_version??''))){
+                // Frozen identity-rule cases cannot be rewritten by appending a verified role: the
+                // old unverified attendee row remains an anomaly under their frozen assessor, and
+                // silently changing their policy is forbidden. Preserve all evidence/decisions and
+                // surface the session for review without raising a false intake failure alert.
+                $this->repository->updateParticipantSession((int)$row->id,array(
+                    'mapping_state'=>'legacy_identity_frozen','mapped_role'=>null,'mapped_participant_id'=>null,
+                ),array('id'=>(int)$row->id));
+                return 'deferred';
+            }
+            $eventKey=$enrichmentEventKey;
+        }elseif($existingBase!==null){
+            $eventKey=$baseEventKey;
+        }else{
+            $existingEnrichment=null;
+            try{$existingEnrichment=$this->identities->evidenceByEventKey($enrichmentDigest);}catch(\Throwable){$existingEnrichment=null;}
+            $eventKey=$existingEnrichment!==null?$enrichmentEventKey:$baseEventKey;
+        }
         $key='meet-attendance-'.substr(CanonicalAttendanceIdempotency::key($eventKey),0,40);
         try{
             $result=ProviderEvidenceSystemActor::run(fn()=> $this->intake->ingestProviderEvidence((int)$classroom->lesson_id,(int)$classroom->schedule_version_id,array(

@@ -421,10 +421,32 @@ final class GoogleWorkspaceRepository {
         return $this->row("SELECT * FROM {$this->p}meet_recording_alerts WHERE classroom_id=%d AND alert_code=%s AND state='open'",$classroomId,$code);
     }
     public function insertAlert(array $data):int{return $this->insert('meet_recording_alerts',$data);}
-    public function pruneResolvedAlerts(int $classroomId,string $code):int{
+    /**
+     * Atomically close one open alert, keeping exactly the latest resolved row.
+     *
+     * The open row is locked before the prior resolved row is pruned, so two concurrent resolvers
+     * serialize: the second finds no open row and performs no delete. Any failed transition rolls
+     * back the prune, preserving the previous resolution record and the open state.
+     */
+    public function resolveAlert(int $classroomId,string $code,string $now):bool{
+        if($classroomId<1||$code==='')return false;
         global $wpdb;
-        $deleted=$wpdb->query($wpdb->prepare("DELETE FROM {$this->p}meet_recording_alerts WHERE classroom_id=%d AND alert_code=%s AND state='resolved'",$classroomId,$code));
-        return $deleted===false?0:(int)$deleted;
+        $this->begin();
+        try{
+            $open=$this->row("SELECT * FROM {$this->p}meet_recording_alerts WHERE classroom_id=%d AND alert_code=%s AND state='open' ORDER BY id ASC LIMIT 1 FOR UPDATE",$classroomId,$code);
+            if(!$open){$this->commit();return true;}
+            $deleted=$wpdb->query($wpdb->prepare("DELETE FROM {$this->p}meet_recording_alerts WHERE classroom_id=%d AND alert_code=%s AND state='resolved'",$classroomId,$code));
+            if($deleted===false)throw new \RuntimeException('meet_persistence_failed:meet_recording_alerts');
+            $changed=$this->update('meet_recording_alerts',array(
+                'state'=>'resolved','acknowledged_at'=>$now,'acknowledged_by'=>0,
+            ),array('id'=>(int)$open->id,'state'=>'open'));
+            if($changed!==1)throw new \RuntimeException('meet_persistence_failed:meet_recording_alerts');
+            $this->commit();
+            return true;
+        }catch(\Throwable){
+            $this->rollback();
+            return false;
+        }
     }
     public function updateAlert(int $id,array $data,array $where):int{return $this->update('meet_recording_alerts',$data,array_merge(array('id'=>$id),$where));}
     public function alerts(string $state='open',int $limit=50):array{

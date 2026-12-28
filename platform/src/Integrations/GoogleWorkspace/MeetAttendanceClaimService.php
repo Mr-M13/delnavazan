@@ -89,6 +89,21 @@ final class MeetAttendanceClaimService {
         }catch(\Throwable){return $result;}
         if(!$claims||!$sessions)return $result;
         $result['claims']=count($claims);
+        $liaison=array();
+        try{foreach($this->identities->liaisonDigests('google_meet') as $digest)$liaison[(string)$digest]=true;}catch(\Throwable){}
+        if(!$liaison){
+            // A companion join proves that one signed-in account is the organizer/liaison, but if
+            // its account cannot be attributed yet, binding a portal claim to the nearest arrival
+            // could mistake that organizer for the Teacher. Defer all claim binding until liaison
+            // attribution is unambiguous instead of guessing.
+            try{$recorderJoined=$this->repository->recorderJoinedAt($classroomId);}catch(\Throwable){$recorderJoined=null;}
+            if($recorderJoined!==null){
+                foreach(array('teacher','student') as $role){
+                    if(($role==='teacher'?$teacherId:$studentId)>0)$result['skipped']++;
+                }
+                return $result;
+            }
+        }
         $claimed=array();
         foreach(array('teacher','student') as $role){
             $target=$role==='teacher'?$teacherId:$studentId;
@@ -98,11 +113,13 @@ final class MeetAttendanceClaimService {
                 if((string)($claim->result_state??'')!==$role)continue;
                 foreach($sessions as $session){
                     if((string)($session->participant_type??'')!=='signedin')continue;
+                    $digest=(string)($session->participant_account_digest??'');
+                    if($digest===''||isset($liaison[$digest]))continue;
                     $join=trim((string)($session->join_at_utc??''));
                     if($join==='')continue;
                     $distance=abs(strtotime($join.' UTC')-strtotime((string)$claim->created_at.' UTC'));
                     if($distance>self::TOLERANCE_SECONDS)continue;
-                    $matches[(string)$session->participant_account_digest]=array('session'=>$session,'claim'=>$claim,'distance'=>$distance);
+                    $matches[$digest]=array('session'=>$session,'claim'=>$claim,'distance'=>$distance);
                 }
             }
             if(!$matches){$result['skipped']++;continue;}

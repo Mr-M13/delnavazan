@@ -1133,31 +1133,32 @@ $correctionFailureException = $wpdb->get_row($wpdb->prepare("SELECT state FROM {
 dzn_intro_assert($correctionFailureException !== null && (string) $correctionFailureException->state === 'open' && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='lessonless_resolution_evidence'", $lessonlessExceptionId)) === 0, 'a correction read failure must leave the exception open and write no resolution evidence');
 $wpdb->delete($p . 'finance_snapshot_corrections', array('id' => $correctionIdForFailure));
 
-// CM-05 P1: an unreadable committed golden-hour bonus detail must fail closed for a payable
-// Lesson, not fall back to base-only pay and accept a clean preview.
-$goldenOverride = (new LessonPayabilityService())->override($reconLessonId, 'payable', 'operator_decision', array(
-    'evidence_channel' => 'staff_record', 'evidence_reference' => 'runtime-cm-golden-payable-' . $reconLessonId, 'evidence_at' => $now,
-), 'runtime-cm-golden-override-' . $reconLessonId . '-' . bin2hex(random_bytes(4)));
-dzn_intro_assert(($goldenOverride['disposition'] ?? '') === 'payable' && (int) ($goldenOverride['override_id'] ?? 0) > 0, 'payable override fixture for golden-hour read-failure proof failed');
-$goldenDetailInserted = $wpdb->insert($p . 'finance_golden_hour_details', array(
-    'snapshot_id' => (int) $reconSnapshotRow->id, 'snapshot_correction_id' => 0,
-    'snapshot_version_reference' => 'S' . (int) $reconSnapshotRow->id . ':C0',
-    'lesson_id' => $reconLessonId, 'policy_setting_version' => 1,
-    'service_area_key' => 'AU', 'policy_timezone' => 'Australia/Brisbane',
-    'lesson_starts_at_utc' => (string) $reconSnapshotRow->occurrence_starts_at_utc,
-    'lesson_ends_at_utc' => (string) $reconSnapshotRow->occurrence_ends_at_utc,
-    'base_amount_minor' => (int) $reconSnapshotRow->derived_amount_minor,
-    'currency' => (string) $reconSnapshotRow->currency,
-    'eligible_seconds' => 1800, 'eligible_minutes' => 30,
-    'window_breakdown' => wp_json_encode(array(array('basis_points' => 2000, 'seconds' => 1800, 'minutes' => 30, 'bonus_minor' => 800, 'window_start' => '16:00', 'window_end' => '21:00', 'weekdays' => array(1, 2, 3, 4, 5)))),
-    'window_definitions' => wp_json_encode(array(array('source' => 'AU', 'timezone' => 'Australia/Brisbane', 'weekdays' => array(1, 2, 3, 4, 5), 'start' => '16:00', 'end' => '21:00', 'bonus_basis_points' => 2000))),
-    'total_bonus_minor' => 800,
-    'committed_total_minor' => (int) $reconSnapshotRow->derived_amount_minor + 800,
-    'calculation_version' => 'golden_hour_pay_v1', 'calculation_outcome' => 'bonus_applied', 'review_reason' => null,
-    'created_at' => $now, 'created_by' => 1,
+// CM-05 P1: seed a separate real payable Lesson with a committed nonzero golden-hour bonus
+// before capture, assert the healthy preview includes it, then fail the detail read and prove
+// both report and resolution fail closed instead of falling back to base-only pay.
+$goldenLessonStart = gmdate('Y-m-d H:i:s', strtotime($historicalStart . ' UTC') - 3000);
+$goldenLessonEnd = gmdate('Y-m-d H:i:s', strtotime($goldenLessonStart . ' UTC') + 1800);
+$goldenLessonId = $createHistoricalLegacyIntro($reconTeacherId, $goldenLessonStart, $goldenLessonEnd);
+$goldenPolicy = (new \Delnavazan\Platform\Core\Application\Finance\GoldenHourPolicyService())->save(\Delnavazan\Platform\Core\Application\Finance\GoldenHourRule::GLOBAL_IRAN_KEY, array(
+    'enabled' => '1', 'timezone' => 'Asia/Tehran', 'weekdays' => array(1, 2, 3, 4, 5, 6, 7),
+    'periods' => array(array('start' => '00:00', 'end' => '23:59')), 'bonus_percentage' => '20',
+    'effective_from' => gmdate('Y-m-d H:i:s', strtotime($historicalStart . ' UTC') - 86400),
+    'effective_until' => '',
 ));
-dzn_intro_assert($goldenDetailInserted === 1, 'committed golden-hour bonus fixture insert failed: ' . $wpdb->last_error);
-$goldenDetailId = (int) $wpdb->insert_id;
+dzn_intro_assert(!empty($goldenPolicy['saved']) && (int) ($goldenPolicy['bonus_basis_points'] ?? 0) === 2000, 'real golden-hour policy fixture save failed');
+$goldenCapture = (new LessonFinanceOrchestrationService())->retryCapture($goldenLessonId);
+dzn_intro_assert(($goldenCapture['state'] ?? '') === 'captured' && (int) ($goldenCapture['snapshot_id'] ?? 0) > 0, 'real payable bonus Lesson capture failed: ' . json_encode($goldenCapture));
+$goldenSnapshotRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d", $goldenLessonId));
+$goldenDetail = $goldenSnapshotRow !== null ? $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_golden_hour_details WHERE snapshot_id=%d AND snapshot_correction_id=0", (int) $goldenSnapshotRow->id)) : null;
+dzn_intro_assert($goldenSnapshotRow !== null && $goldenDetail !== null && (int) $goldenDetail->total_bonus_minor > 0 && (int) $goldenDetail->committed_total_minor === (int) $goldenSnapshotRow->derived_amount_minor + (int) $goldenDetail->total_bonus_minor, 'real capture must commit a nonzero golden-hour bonus detail');
+$goldenOverride = (new LessonPayabilityService())->override($goldenLessonId, 'payable', 'operator_decision', array(
+    'evidence_channel' => 'staff_record', 'evidence_reference' => 'runtime-cm-golden-payable-' . $goldenLessonId, 'evidence_at' => $now,
+), 'runtime-cm-golden-override-' . $goldenLessonId . '-' . bin2hex(random_bytes(4)));
+dzn_intro_assert(($goldenOverride['disposition'] ?? '') === 'payable' && (int) ($goldenOverride['override_id'] ?? 0) > 0, 'payable override fixture for golden-hour read-failure proof failed');
+$healthyPreview = (new \Delnavazan\Platform\Core\Application\Finance\TeacherStatementService())->previewPeriod($reconTeacherId, $periodStart, $periodEnd);
+$healthyGoldenLine = null;
+foreach ((array) $healthyPreview['lines'] as $previewLine) if ((int) ($previewLine['lesson_id'] ?? 0) === $goldenLessonId) $healthyGoldenLine = $previewLine;
+dzn_intro_assert($healthyGoldenLine !== null && (int) ($healthyGoldenLine['bonus_minor'] ?? 0) > 0 && (int) ($healthyPreview['payable_lessons'] ?? 0) >= 1, 'healthy preview must include the committed nonzero bonus for the payable Lesson: ' . json_encode($healthyGoldenLine));
 $GLOBALS['wpdb'] = $swapWpdb('fail_golden_once');
 $goldenCliFailure = null;
 try {
@@ -1182,7 +1183,6 @@ try {
 dzn_intro_assert($goldenResolveFailure !== null && $goldenResolveFailure->getMessage() === 'finance_reconciliation_evidence_unavailable', 'resolution must refuse when a committed golden-hour bonus detail cannot be read: ' . ($goldenResolveFailure?->getMessage() ?? 'no refusal'));
 $goldenFailureException = $wpdb->get_row($wpdb->prepare("SELECT state FROM {$p}finance_exceptions WHERE id=%d", $lessonlessExceptionId));
 dzn_intro_assert($goldenFailureException !== null && (string) $goldenFailureException->state === 'open' && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='lessonless_resolution_evidence'", $lessonlessExceptionId)) === 0, 'a golden-hour detail read failure must leave the exception open and write no resolution evidence');
-$wpdb->delete($p . 'finance_golden_hour_details', array('id' => $goldenDetailId));
 
 // Orphan occurrence creation/refusal remains valid; run keyless report before any resolution so the
 // exact main exception stays open for both missing-material refusal and provisioned-key validation.
@@ -1193,8 +1193,16 @@ if (!is_string($savedSecretKey) || $savedSecretKey === '') {
 }
 dzn_intro_assert(is_string($savedSecretKey) && $savedSecretKey !== '', 'Finance runtime must have provisioned custom-scheme key material before the keyless proof');
 $saltOptionNames = "'secret_key','_wp_salt_finance_v1','auth_key','auth_salt','secure_auth_key','secure_auth_salt','logged_in_key','logged_in_salt','nonce_key','nonce_salt'";
+$saltOptionMap = static function (array $rows): array {
+    $map = array();
+    foreach ($rows as $row) $map[(string) $row['option_name']] = (string) $row['option_value'];
+    ksort($map, SORT_STRING);
+    return $map;
+};
 $saltOptionsBefore = $wpdb->get_results("SELECT option_name,option_value FROM {$wpdb->options} WHERE option_name IN ({$saltOptionNames}) ORDER BY option_name", ARRAY_A);
-$expectedOptionsWithoutSecret = array_values(array_filter((array) $saltOptionsBefore, static fn(array $row): bool => (string) $row['option_name'] !== 'secret_key'));
+$expectedOptionsWithoutSecret = $saltOptionMap((array) $saltOptionsBefore);
+unset($expectedOptionsWithoutSecret['secret_key']);
+$expectedOptionsWithoutSecret = $saltOptionMap(array_map(static fn(string $name, string $value): array => array('option_name' => $name, 'option_value' => $value), array_keys($expectedOptionsWithoutSecret), array_values($expectedOptionsWithoutSecret)));
 delete_site_option('secret_key');
 dzn_intro_assert(get_site_option('secret_key') === false, 'keyless fixture must remove the existing secret_key option');
 $runKeylessHelper = static function (string $exceptionRef, string $batchRef) use ($raceDir): array {
@@ -1221,11 +1229,19 @@ $runKeylessHelper = static function (string $exceptionRef, string $batchRef) use
 $keylessRefusal = $runKeylessHelper((string) $lessonlessExceptionId, (string) $batchRunId);
 dzn_intro_assert(($keylessRefusal['result'] ?? '') === 'refused' && ($keylessRefusal['message'] ?? '') === 'finance_reconciliation_evidence_unavailable' && ($keylessRefusal['secret_key_present'] ?? true) === false, 'fresh-process read-only report with missing Finance key material must refuse cleanly: ' . json_encode($keylessRefusal));
 $saltOptionsAfterRefusal = $wpdb->get_results("SELECT option_name,option_value FROM {$wpdb->options} WHERE option_name IN ({$saltOptionNames}) ORDER BY option_name", ARRAY_A);
-dzn_intro_assert($saltOptionsAfterRefusal === $expectedOptionsWithoutSecret && get_site_option('secret_key') === false, 'keyless refusal must not initialize or persist fallback key material or alter salt options');
+dzn_intro_assert($saltOptionMap((array) $saltOptionsAfterRefusal) === $expectedOptionsWithoutSecret && get_site_option('secret_key') === false, 'keyless refusal must not initialize or persist fallback key material or alter salt options');
+update_site_option('secret_key', '0');
+$expectedOptionsUnusable = $expectedOptionsWithoutSecret; $expectedOptionsUnusable['secret_key'] = '0'; ksort($expectedOptionsUnusable, SORT_STRING);
+$saltOptionsBeforeUnusable = $wpdb->get_results("SELECT option_name,option_value FROM {$wpdb->options} WHERE option_name IN ({$saltOptionNames}) ORDER BY option_name", ARRAY_A);
+dzn_intro_assert($saltOptionMap((array) $saltOptionsBeforeUnusable) === $expectedOptionsUnusable, 'unusable key fixture must store the exact secret_key=0 option row');
+$unusableRefusal = $runKeylessHelper((string) $lessonlessExceptionId, (string) $batchRunId);
+dzn_intro_assert(($unusableRefusal['result'] ?? '') === 'refused' && ($unusableRefusal['message'] ?? '') === 'finance_reconciliation_evidence_unavailable' && ($unusableRefusal['secret_key_present'] ?? false) === true && ($unusableRefusal['secret_key_usable'] ?? true) === false, 'fresh-process report with unusable secret_key=0 must refuse cleanly: ' . json_encode($unusableRefusal));
+$saltOptionsAfterUnusable = $wpdb->get_results("SELECT option_name,option_value FROM {$wpdb->options} WHERE option_name IN ({$saltOptionNames}) ORDER BY option_name", ARRAY_A);
+dzn_intro_assert($saltOptionMap((array) $saltOptionsAfterUnusable) === $saltOptionMap((array) $saltOptionsBeforeUnusable) && get_site_option('secret_key') === '0', 'unusable key refusal must not replace or persist key material or alter salt options');
 update_site_option('secret_key', $savedSecretKey);
 $serviceEvidence = $reconciliation->lessonlessEvidence($lessonlessExceptionId, $batchRunId, $now);
 $keylessAccepted = $runKeylessHelper((string) $lessonlessExceptionId, (string) $batchRunId);
-dzn_intro_assert(($keylessAccepted['result'] ?? '') === 'accepted' && ($keylessAccepted['digest'] ?? '') === (string) $serviceEvidence['evidence_digest'] && ($keylessAccepted['secret_key_present'] ?? false) === true, 'fresh-process report with provisioned key material must validate existing digests unchanged: ' . json_encode($keylessAccepted));
+dzn_intro_assert(($keylessAccepted['result'] ?? '') === 'accepted' && ($keylessAccepted['digest'] ?? '') === (string) $serviceEvidence['evidence_digest'] && ($keylessAccepted['secret_key_present'] ?? false) === true && ($keylessAccepted['secret_key_usable'] ?? false) === true, 'fresh-process report with provisioned key material must validate existing digests unchanged: ' . json_encode($keylessAccepted));
 dzn_intro_assert(count((array) $serviceEvidence['affected_periods']) === 3 && strlen((string) $serviceEvidence['evidence_digest']) === 64, 'exact-exception evidence must cover all three affected periods with a full digest');
 $evidenceCli = new \Delnavazan\Platform\Admin\Cli\FinanceRecoveryCommand();
 $evidenceCli->lessonless_evidence(array((string) $lessonlessExceptionId, (string) $batchRunId), array());

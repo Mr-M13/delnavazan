@@ -27,6 +27,7 @@ wp_set_current_user(1);
 $exceptionId = (int) getenv('DZN_CM_KEYLESS_EXCEPTION');
 $batchRunId = (int) getenv('DZN_CM_KEYLESS_BATCH_RUN');
 $secret = get_site_option('secret_key');
+$secretUsable = is_string($secret) && trim($secret) !== '' && $secret !== '0';
 try {
     $evidence = (new FinanceReconciliationService())->lessonlessEvidence($exceptionId, $batchRunId, gmdate('Y-m-d H:i:s'));
     echo json_encode(array(
@@ -34,6 +35,7 @@ try {
         'result' => 'accepted',
         'digest' => (string) $evidence['evidence_digest'],
         'secret_key_present' => is_string($secret) && $secret !== '',
+        'secret_key_usable' => $secretUsable,
     ));
 } catch (\InvalidArgumentException $error) {
     echo json_encode(array(
@@ -41,6 +43,7 @@ try {
         'result' => 'refused',
         'message' => trim($error->getMessage()),
         'secret_key_present' => is_string($secret) && $secret !== '',
+        'secret_key_usable' => $secretUsable,
     ));
 } catch (\Throwable $error) {
     echo json_encode(array('ok' => false, 'error' => get_class($error) . ': ' . $error->getMessage()));

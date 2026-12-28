@@ -48,7 +48,9 @@ final class FinanceIdempotency {
         }
         if(!$ready){
             $siteKey=function_exists('get_site_option')?get_site_option('secret_key'):get_option('secret_key');
-            if(is_string($siteKey)&&$siteKey!=='')$ready=true;
+            // WordPress treats '' and '0' as absent (`if (!$values['key'])`) and would generate and
+            // persist replacement material; only genuinely usable provisioned values are accepted.
+            if(is_string($siteKey)&&trim($siteKey)!==''&&$siteKey!=='0')$ready=true;
         }
         if(!$ready)throw new \RuntimeException('finance_reconciliation_evidence_unavailable');
         $salt=wp_salt(self::DOMAIN);

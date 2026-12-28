@@ -259,7 +259,9 @@ final class FinanceSupport {
             $existing=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_exceptions WHERE fingerprint=%s AND state='open' FOR UPDATE",$fingerprint));
             if($existing){
                 $nextOccurrence=((int)($existing->occurrence_count??0))+1;
-                $wpdb->query($wpdb->prepare("UPDATE {$p}finance_exceptions SET last_seen_at=%s,occurrence_count=occurrence_count+1,updated_at=%s,updated_by=%d WHERE id=%d",$occurredAt,$occurredAt,$actor,(int)$existing->id));
+                $wpdb->last_error='';
+                $updated=$wpdb->query($wpdb->prepare("UPDATE {$p}finance_exceptions SET last_seen_at=%s,occurrence_count=occurrence_count+1,updated_at=%s,updated_by=%d WHERE id=%d",$occurredAt,$occurredAt,$actor,(int)$existing->id));
+                if($updated!==1)throw new \RuntimeException('Finance exception occurrence update failed: '.$wpdb->last_error);
                 if(func_num_args()>=7)$occurrenceSequence=$nextOccurrence;
                 return (int)$existing->id;
             }

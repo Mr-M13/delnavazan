@@ -1226,6 +1226,33 @@ $manualScopedBeforeRetry = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}fina
 dzn_intro_assert($manualScopedBeforeRetry !== null && (int) $manualScopedBeforeRetry->occurrence_count === 1, 'the interrupted real draft batch must persist one lesson-scoped refusal occurrence before its batch row');
 $manualScopedAuditBeforeRetry = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='snapshot_missing_for_lesson'", (int) $manualScopedBeforeRetry->id));
 dzn_intro_assert($manualScopedAuditBeforeRetry === 1, 'the interrupted real draft batch refusal must persist one attributable audit occurrence');
+$manualSecondActorId = wp_insert_user(array(
+    'user_login' => 'dzn-cm-second-actor-' . bin2hex(random_bytes(4)),
+    'user_pass' => wp_generate_password(24, true, true),
+    'user_email' => 'dzn-cm-second-actor-' . bin2hex(random_bytes(4)) . '@example.invalid',
+    'role' => 'administrator',
+));
+dzn_intro_assert(!is_wp_error($manualSecondActorId) && (int) $manualSecondActorId > 1, 'second authorized actor fixture creation failed');
+$manualSecondActorId = (int) $manualSecondActorId;
+$manualUpdateFailTrigger = 'dzn_cm_upd_' . bin2hex(random_bytes(4));
+$manualUpdateFailSql = "CREATE TRIGGER `{$manualUpdateFailTrigger}` BEFORE UPDATE ON `{$p}finance_exceptions` FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'simulated_occurrence_update_failure'";
+dzn_intro_assert($wpdb->query($manualUpdateFailSql) !== false, 'occurrence-update failure trigger creation failed: ' . $wpdb->last_error);
+$manualRunKey = substr('manual_drafts:' . $manualPeriod['period_key'] . ':' . hash('sha256', trim($manualCommandKey)), 0, 96);
+$manualDraftRawKey = 'manual-draft:' . $manualRunKey . ':draft:' . $manualTeacherId;
+wp_set_current_user($manualSecondActorId);
+$manualUpdateFailure = null;
+$manualLastSeenBeforeFault = (string) $manualScopedBeforeRetry->last_seen_at;
+try {
+    (new \Delnavazan\Platform\Core\Application\Finance\TeacherStatementService())->draft($manualTeacherId, $manualPeriodStart, $manualPeriodEnd, $manualDraftRawKey);
+} catch (\Throwable $error) {
+    $manualUpdateFailure = $error;
+} finally {
+    $wpdb->query("DROP TRIGGER IF EXISTS `{$manualUpdateFailTrigger}`");
+}
+dzn_intro_assert($manualUpdateFailure !== null && str_contains($manualUpdateFailure->getMessage(), 'Finance exception occurrence update failed'), 'a failed exception counter update must throw and roll back the refusal transaction: ' . ($manualUpdateFailure?->getMessage() ?? 'no failure'));
+$manualScopedAfterFault = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_exceptions WHERE id=%d", (int) $manualScopedBeforeRetry->id));
+$manualScopedAuditAfterFault = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='snapshot_missing_for_lesson'", (int) $manualScopedBeforeRetry->id));
+dzn_intro_assert($manualScopedAfterFault !== null && (int) $manualScopedAfterFault->occurrence_count === 1 && (string) $manualScopedAfterFault->last_seen_at === $manualLastSeenBeforeFault && $manualScopedAuditAfterFault === 1, 'a failed occurrence counter update must commit neither counter/timestamp change nor replay audit');
 $manualDraftResult = null;
 try {
     $manualDraftResult = (new \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementBatchWorkflowService())->generateDrafts($manualPeriod, array($manualTeacherId), $manualCommandKey);
@@ -1240,7 +1267,9 @@ dzn_intro_assert($manualCommand !== null && (string) $manualRun->started_at > (s
 dzn_intro_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_statement_commands WHERE teacher_id=%d AND reason_code='snapshot_missing_for_lesson'", $manualTeacherId)) === 1, 'the interrupted and retried manual draft must reuse one refused command');
 $manualScopedAfterRetry = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_exceptions WHERE id=%d", (int) $manualScopedBeforeRetry->id));
 $manualScopedAuditAfterRetry = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='snapshot_missing_for_lesson'", (int) $manualScopedBeforeRetry->id));
-dzn_intro_assert($manualScopedAfterRetry !== null && (int) $manualScopedAfterRetry->occurrence_count === 2 && $manualScopedAuditAfterRetry === 2, 'the interrupted manual batch retry must keep occurrence_count and attributable audit occurrences coherent');
+$manualScopedActors = array_map('intval', $wpdb->get_col($wpdb->prepare("SELECT actor_id FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='snapshot_missing_for_lesson' ORDER BY occurred_at,id", (int) $manualScopedBeforeRetry->id)));
+$expectedManualScopedActors = array(1, $manualSecondActorId); sort($expectedManualScopedActors);
+dzn_intro_assert($manualScopedAfterRetry !== null && (int) $manualScopedAfterRetry->occurrence_count === 2 && $manualScopedAuditAfterRetry === 2 && $manualScopedActors === $expectedManualScopedActors, 'the interrupted manual batch retry under a second authorized actor must keep occurrence_count and attributable audit occurrences coherent with both actors: ' . json_encode($manualScopedActors));
 $manualReplayAt = gmdate('Y-m-d H:i:s');
 dzn_intro_assert($manualReplayAt > (string) $manualCommand->created_at, 'manual replay occurrence timestamp must be later than the original refused command');
 $manualReplayRowTemplate = array(
@@ -1252,15 +1281,20 @@ $manualReplayRowTemplate = array(
     'result_state' => \Delnavazan\Platform\Core\Application\Finance\FinanceRule::COMMAND_REFUSAL_STATE,
     'result_statement_id' => null, 'reason_code' => 'snapshot_missing_for_lesson', 'created_by' => 1,
 );
-$manualLock = static function () use ($manualTeacherId): void { FinanceSupport::lockTeacherRoot($manualTeacherId, 1); };
-FinanceSupport::commitRefusal($manualLock, 'finance_statement_commands', $manualReplayRowTemplate + array('created_at' => (string) $manualCommand->created_at), 'snapshot_missing_for_lesson', 'Synthetic manual legacy lessonless', array('teacher_id' => $manualTeacherId), 1, null);
+$manualLockFor = static function (int $lockActor) use ($manualTeacherId): callable {
+    return static function () use ($manualTeacherId, $lockActor): void { FinanceSupport::lockPolicyRootThenTeacher($manualTeacherId, $lockActor); };
+};
+FinanceSupport::commitRefusal($manualLockFor(1), 'finance_statement_commands', $manualReplayRowTemplate + array('created_at' => (string) $manualCommand->created_at), 'snapshot_missing_for_lesson', 'Synthetic manual legacy lessonless', array('teacher_id' => $manualTeacherId), 1, null);
 $manualLessonlessRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_exceptions WHERE teacher_id=%d AND lesson_id IS NULL AND reason_code='snapshot_missing_for_lesson' AND state='open' ORDER BY id DESC LIMIT 1", $manualTeacherId));
 dzn_intro_assert($manualLessonlessRow !== null && (int) $manualLessonlessRow->occurrence_count === 1, 'the first attributable manual-producer replay occurrence must create one lessonless exception occurrence');
 $manualLessonlessId = (int) $manualLessonlessRow->id;
-FinanceSupport::commitRefusal($manualLock, 'finance_statement_commands', $manualReplayRowTemplate + array('created_at' => $manualReplayAt), 'snapshot_missing_for_lesson', 'Synthetic manual legacy lessonless replay', array('teacher_id' => $manualTeacherId), 1, null);
+FinanceSupport::commitRefusal($manualLockFor($manualSecondActorId), 'finance_statement_commands', $manualReplayRowTemplate + array('created_at' => $manualReplayAt, 'created_by' => $manualSecondActorId), 'snapshot_missing_for_lesson', 'Synthetic manual legacy lessonless replay', array('teacher_id' => $manualTeacherId), $manualSecondActorId, null);
 $manualLessonlessAfterReplay = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_exceptions WHERE id=%d", $manualLessonlessId));
 $manualLessonlessAudits = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='snapshot_missing_for_lesson'", $manualLessonlessId));
-dzn_intro_assert($manualLessonlessAfterReplay !== null && (int) $manualLessonlessAfterReplay->occurrence_count === 2 && $manualLessonlessAudits === 2, 'the replayed refusal occurrence must be separately attributable and keep occurrence_count/audit count coherent');
+$manualLessonlessActors = array_map('intval', $wpdb->get_col($wpdb->prepare("SELECT actor_id FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='snapshot_missing_for_lesson' ORDER BY occurred_at,id", $manualLessonlessId)));
+$expectedManualLessonlessActors = array(1, $manualSecondActorId); sort($expectedManualLessonlessActors);
+dzn_intro_assert($manualLessonlessAfterReplay !== null && (int) $manualLessonlessAfterReplay->occurrence_count === 2 && $manualLessonlessAudits === 2 && $manualLessonlessActors === $expectedManualLessonlessActors, 'the replayed refusal occurrence must be separately attributable, retain both actors and keep occurrence_count/audit count coherent: ' . json_encode($manualLessonlessActors));
+wp_set_current_user(1);
 $manualCapture = (new LessonFinanceOrchestrationService())->retryCapture($manualLessonId);
 dzn_intro_assert($manualCapture['state'] === 'captured' && (int) ($manualCapture['snapshot_id'] ?? 0) > 0, 'manual producer Lesson snapshot recovery failed: ' . json_encode($manualCapture));
 $manualResolved = $reconciliation->resolveException($manualLessonlessId, array('resolution_note' => 'Real manual producer exact evidence', 'evidence_batch_run_id' => $manualRunId), 'runtime-manual-resolved-' . bin2hex(random_bytes(4)));

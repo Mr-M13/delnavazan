@@ -577,6 +577,15 @@ final class DznFinanceAdminFakeWpdb {
         }
         if ($statement === 'COMMIT') { $this->snapshot = null; return 0; }
         if ($statement === 'ROLLBACK') { if ($this->snapshot !== null) $this->tables = $this->snapshot; $this->snapshot = null; return 0; }
+        if (preg_match("/^UPDATE\s+`?\w*finance_exceptions`?\s+SET\s+last_seen_at='([^']*)',occurrence_count=occurrence_count\+1,updated_at='([^']*)',updated_by=(\d+)\s+WHERE\s+id=(\d+)$/i", trim($sql), $match) === 1) {
+            $id = (int) $match[4];
+            if (!isset($this->tables['finance_exceptions'][$id])) return 0;
+            $this->tables['finance_exceptions'][$id]['last_seen_at'] = $match[1];
+            $this->tables['finance_exceptions'][$id]['occurrence_count'] = ((int) ($this->tables['finance_exceptions'][$id]['occurrence_count'] ?? 0)) + 1;
+            $this->tables['finance_exceptions'][$id]['updated_at'] = $match[2];
+            $this->tables['finance_exceptions'][$id]['updated_by'] = (int) $match[3];
+            return 1;
+        }
         return 0;
     }
 

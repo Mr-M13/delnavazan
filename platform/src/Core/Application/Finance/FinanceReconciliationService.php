@@ -292,8 +292,10 @@ final class FinanceReconciliationService {
         $mappedAuditRows=array();$commandsByDigest=array();$standardCommands=array();$standardMapped=0;
         foreach($auditsByKey as $auditKey=>$audit){
             $marker=trim((string)($audit->safe_detail??''));
+            $isStandard=false;
             if(isset($standardKeys[$auditKey])){
                 $digest=$standardKeys[$auditKey];
+                $isStandard=true;
                 $standardMapped++;
                 $standardCommands[$digest]=true;
             }elseif(preg_match('/^cmd=([a-f0-9]{64});n=([1-9][0-9]{0,8})$/D',$marker,$matched)!==1){
@@ -304,7 +306,10 @@ final class FinanceReconciliationService {
             }
             if(!isset($candidatesByDigest[$digest])||!isset($standardCommands[$digest]))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
             $command=$candidatesByDigest[$digest];
-            if((int)$audit->actor_id!==(int)$command->created_by)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+            // The standard first occurrence must name the original command creator; a separately
+            // attributable replay occurrence records the actual authorized retrying actor.
+            if($isStandard&&(int)$audit->actor_id!==(int)$command->created_by)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+            if(!$isStandard&&(int)$audit->actor_id<1)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
             if(isset($mappedAuditRows[$auditKey]))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
             $mappedAuditRows[$auditKey]=true;
             $commandsByDigest[$digest]=$command;

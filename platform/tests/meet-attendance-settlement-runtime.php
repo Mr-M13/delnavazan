@@ -2188,7 +2188,7 @@ try{
 // while genuine same-conference co-presence still settles.
 try{
     $clearLiaisonMappings();
-    $splitOccurrence=$occurrence($histChain,'canonical-split-conferences',7200);
+    $splitOccurrence=$occurrence($histChain,'canonical-split-conferences',5000);
     $splitStartTs=strtotime((string)$splitOccurrence['start'].' UTC');
     $wpdb->update($p.'meet_workspace_connections',array(
         'connected_at'=>'2026-01-01 00:00:00','disconnected_at'=>'2026-02-01 00:00:00',
@@ -2245,7 +2245,7 @@ try{
     $splitDecision=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment' ORDER BY id DESC LIMIT 1",(int)$splitCase->id));
     dzn_mas_assert($splitDecision!==null&&(int)$splitDecision->qualifying_overlap_seconds===0,'split-conference solo attendees must record zero qualifying co-presence');
 
-    $coOccurrence=$occurrence($histChain,'canonical-same-conference-settle',7200);
+    $coOccurrence=$occurrence($histChain,'canonical-same-conference-settle',5000);
     $coFixture=$meetFixture($histChain,$coOccurrence,'canonical-same-conference',array('teacher_offset'=>0,'student_offset'=>60));
     wp_set_current_user(0);
     $coResult=$coFixture['service']->reconcileClassroom((int)$coFixture['classroom']);

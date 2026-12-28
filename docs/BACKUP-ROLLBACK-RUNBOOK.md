@@ -490,23 +490,30 @@ WP_ENVIRONMENT_TYPE settings, optional `$table_prefix` string and the standard
 `require_once ABSPATH . 'wp-settings.php'`; comments are ignored and conditional, duplicate,
 dynamic, non-literal, disallowed routing settings such as `WP_CONTENT_DIR` or alternate-routing
 configuration is refused) defining identical `DB_NAME`, `DB_USER`, `DB_PASSWORD` and `DB_HOST`
-values, and `DB_HOST` must use a local transport (`localhost`/`127.0.0.1`/`::1` with optional
-port or Unix socket). The live `wp-config.php` must be a regular non-symlink file inside the root.
+values (exact PHP string-literal decoding; unsupported escapes refused), and `DB_HOST` must use a
+local transport interpreted identically by WordPress and direct clients: `localhost`,
+`localhost:/absolute/socket`, `127.0.0.1[:port]` or `[::1][:port]` (direct TCP clients receive
+`--protocol=TCP`; socket uses `--socket` with no ambiguous host). The live `wp-config.php` must be a
+regular non-symlink file inside the root.
 This check runs before any WordPress bootstrap or mutation; a private copy of the exact validated
 override bytes is hash-bound and atomically installed over the live drill config for pre-swap
 operations (never replacing a symlink), and staged as restored `wp-config.php` (mode `0600`,
-archived config excluded during extraction). If a failed drill cannot restore the original live
-config, the original config and target lock are preserved and their paths reported for the
-operator. A mismatch or unsafe config is refused before maintenance, export or import so a drill
-cannot reach a remote/production database. The override must point at the isolated database, use
+archived config excluded during extraction). Recovery is no-follow atomic replacement; if a
+failed swap/tree move-back or config restore cannot restore the original live tree/config, the
+original config/previous tree and target lock are preserved and their paths reported for the
+operator before any cleanup. A mismatch or unsafe config is refused before maintenance, export or
+import so a drill cannot reach a remote/production database. The override must point at the isolated database, use
 fresh salts and isolated `WP_HOME`/`WP_SITEURL` and the isolated site URL, and must never contain
 production secrets. Existing encrypted provider settings then fail closed under the fresh salts.
 A private ownership-checked restore lock keyed to the target root parent (independent of backup
 storage) serializes mutations. File staging, archive regular-member/plugin-identity checks and
-staged maintenance activation/verification all complete before the pre-restore export/import;
-maintenance is verified at the restored root after swap and before/after smoke, with failures
-reported honestly and recovery centralized. `--dry-run` for drills invokes no WP-CLI; restore
-verifies archived plugin build/schema against the manifest before any mutation.
+staged maintenance-barrier activation/verification all complete before the pre-restore
+export/import. The authoritative barrier is the WordPress root `.maintenance` file (not
+`wp-content/.maintenance`) with a fresh `$upgrading` timestamp (the script refreshes and verifies
+it at staging, before/after swap and around smoke; stale timestamps are refreshed), and failures
+are reported honestly with centralized recovery. `--dry-run` for drills invokes no WP-CLI; restore
+verifies strictly parsed unconditional single-declaration archived plugin build/schema against the
+manifest before any mutation.
 
 To run the isolated drill, export before invoking the restore tool:
 `WP_ENVIRONMENT_TYPE=production` (required explicitly for drills and set only inside the isolated

@@ -83,36 +83,76 @@ dzn_canonical(){
 php_string_define(){
   local file="$1" name="$2"
   php -r '
+    function dzn_id_string($lit){
+      if(!is_string($lit)||strlen($lit)<2) return array("error"=>"bad");
+      $q=$lit[0]; $end=$lit[strlen($lit)-1];
+      if(($q!==chr(39)&&$q!=="\"")||$end!==$q) return array("error"=>"bad");
+      $body=substr($lit,1,-1); $out=""; $len=strlen($body);
+      for($i=0;$i<$len;$i++){
+        $c=$body[$i];
+        if($c!=="\\"){ $out.=$c; continue; }
+        if($i+1>=$len) return array("error"=>"bad");
+        $n=$body[++$i];
+        if($q===chr(39)){
+          if($n==="\\"||$n===chr(39)){$out.=$n;} else {$out.="\\".$n;}
+          continue;
+        }
+        if($n==="n")$out.="\n";
+        elseif($n==="r")$out.="\r";
+        elseif($n==="t")$out.="\t";
+        elseif($n==="v")$out.="\v";
+        elseif($n==="e")$out.="\x1b";
+        elseif($n==="f")$out.="\f";
+        elseif($n==="\\")$out.="\\";
+        elseif($n==="\"")$out.="\"";
+        elseif($n==="\$")$out.="\$";
+        else return array("error"=>"unsupported_escape");
+      }
+      return array("ok"=>true,"value"=>$out);
+    }
     $file=(string)($argv[1]??""); $name=(string)($argv[2]??"");
     $src=is_file($file)?@file_get_contents($file):false;
     if(!is_string($src)){exit(2);}
-    $tokens=token_get_all($src); $n=count($tokens); $matches=0; $valueOut=null;
+    $tokens=token_get_all($src); $n=count($tokens);
     $skip=function($j) use($tokens,$n){
       while($j<$n&&is_array($tokens[$j])&&in_array($tokens[$j][0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$j++;}
       return $j;
     };
+    $valid=0; $valueOut=null; $conflict=false; $refs=0; $prevSig="";
     for($i=0;$i<$n;$i++){
       $tok=$tokens[$i];
-      if(!is_array($tok)||$tok[0]!==T_STRING||strtolower($tok[1])!=="define"){continue;}
-      $j=$skip($i+1);
-      if(($tokens[$j]??null)!=="("){continue;}
-      $j=$skip($j+1);
-      if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING){continue;}
-      $found=stripcslashes(substr($tokens[$j][1],1,-1));
-      if($found!==$name){continue;}
-      $j=$skip($j+1);
-      if(($tokens[$j]??null)!==","){continue;}
-      $j=$skip($j+1);
-      if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING){continue;}
-      $value=stripcslashes(substr($tokens[$j][1],1,-1));
-      $j=$skip($j+1);
-      if(($tokens[$j]??null)!==")"){continue;}
-      $j=$skip($j+1);
-      if(($tokens[$j]??null)!==";"){continue;}
-      $matches++; $valueOut=$value;
+      if(is_array($tok)&&in_array($tok[0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){continue;}
+      if(is_array($tok)&&$tok[0]===T_OPEN_TAG){$prevSig="OPEN"; continue;}
+      if(is_array($tok)&&$tok[0]===T_STRING&&strtolower($tok[1])==="define"){
+        $j=$skip($i+1);
+        if(($tokens[$j]??null)!=="("){continue;}
+        $j=$skip($j+1);
+        if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING){continue;}
+        $dec=dzn_id_string($tokens[$j][1]);
+        if(!isset($dec["ok"])||$dec["value"]!==$name){ $prevSig=$tok[1]; continue; }
+        $refs++;
+        $j=$skip($j+1);
+        if(($tokens[$j]??null)!==","){$conflict=true;continue;}
+        $j=$skip($j+1);
+        if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING){$conflict=true;continue;}
+        $valDec=dzn_id_string($tokens[$j][1]);
+        if(!isset($valDec["ok"])){$conflict=true;continue;}
+        $j=$skip($j+1);
+        if(($tokens[$j]??null)!==")"){$conflict=true;continue;}
+        $j=$skip($j+1);
+        if(($tokens[$j]??null)!==";"){$conflict=true;continue;}
+        if(!in_array($prevSig,array("","OPEN",";","}"),true)){$conflict=true;continue;}
+        $valid++; $valueOut=$valDec["value"];
+        $prevSig=";"; $i=$j; continue;
+      }
+      if(is_array($tok)&&$tok[0]===T_CONSTANT_ENCAPSED_STRING){
+        $dec=dzn_id_string($tok[1]);
+        if(isset($dec["ok"])&&$dec["value"]===$name){$refs++;}
+      }
+      $prevSig=is_array($tok)?$tok[1]:$tok;
     }
-    if($matches===1){echo $valueOut;exit(0);}
-    exit($matches>1?4:3);
+    if(!$conflict&&$valid===1&&$refs===1){echo $valueOut;exit(0);}
+    exit(4);
   ' "$file" "$name" 2>/dev/null
 }
 
@@ -303,44 +343,48 @@ main(){
     elif command -v mysqldump >/dev/null 2>&1; then dump='mysqldump'
     fi
     [[ -n "$dump" ]] || fail 'database export failed and neither mariadb-dump nor mysqldump is installed'
-    local db_name db_user db_pass db_host host port socket rest
+    local db_name db_user db_pass db_host host port socket rest protocol
     db_name="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes config get DB_NAME)" || fail 'database name is unavailable'
     db_user="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes config get DB_USER)" || fail 'database user is unavailable'
     db_pass="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes config get DB_PASSWORD)" || fail 'database password is unavailable'
     db_host="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes config get DB_HOST)" || fail 'database host is unavailable'
     [[ -n "$db_name" && -n "$db_user" ]] || fail 'database credentials are incomplete'
-    host="$db_host"; port=''; socket=''; rest=''
+    host="$db_host"; port=''; socket=''; rest=''; protocol=''
     case "$db_host" in
-      /*)
-        host=''; socket="$db_host" ;;
+      localhost)
+        host='localhost' ;;
+      localhost:/*)
+        host=''; socket="${db_host#localhost:}" ;;
+      localhost:*)
+        rest="${db_host#localhost:}"
+        [[ "$rest" =~ ^[0-9]+$ ]] || fail 'database host is malformed'
+        host='localhost'; port="$rest"; protocol='TCP' ;;
+      127.0.0.1)
+        host='127.0.0.1'; protocol='TCP' ;;
+      127.0.0.1:*)
+        rest="${db_host#127.0.0.1:}"
+        [[ "$rest" =~ ^[0-9]+$ ]] || fail 'database host is malformed'
+        host='127.0.0.1'; port="$rest"; protocol='TCP' ;;
       \[::1\])
-        host='::1' ;;
+        host='::1'; protocol='TCP' ;;
       \[::1\]:*)
-        host='::1'; rest="${db_host#\[::1\]}" ;;
-      ::1)
-        host='::1' ;;
-      ::1:*)
-        host='::1'; rest="${db_host#::1}" ;;
-      localhost|127.0.0.1)
-        host="$db_host" ;;
-      localhost:*|127.0.0.1:*)
-        host="${db_host%%:*}"; rest="${db_host#*:}" ;;
+        rest="${db_host#\[::1\]:}"
+        [[ "$rest" =~ ^[0-9]+$ ]] || fail 'database host is malformed'
+        host='::1'; port="$rest"; protocol='TCP' ;;
+      /*)
+        fail 'database host is malformed' ;;
       *:*)
-        host="${db_host%%:*}"; rest="${db_host#*:}" ;;
+        host="${db_host%%:*}"; rest="${db_host#*:}"
+        [[ "$rest" =~ ^[0-9]+$ ]] || fail 'database host is malformed'
+        port="$rest" ;;
       *)
         host="$db_host" ;;
     esac
-    if [[ -n "$rest" ]]; then
-      if [[ "$rest" == :* ]]; then rest="${rest#:}"; fi
-      if [[ "$rest" =~ ^[0-9]+$ ]]; then port="$rest"
-      elif [[ "$rest" == /* ]]; then socket="$rest"
-      else fail 'database host is malformed'
-      fi
-    fi
     if [[ -z "$socket" && "$host" == 'localhost' ]]; then
       socket="$(php -r 'echo ini_get("mysqli.default_socket");' 2>/dev/null || true)"
     fi
     local args=(--add-drop-table --single-transaction --quick --default-character-set=utf8mb4)
+    [[ -n "$protocol" ]] && args+=(--protocol="$protocol")
     [[ -n "$host" && "$host" != 'localhost' ]] && args+=(--host="$host")
     [[ -n "$port" ]] && args+=(--port="$port")
     [[ -n "$socket" ]] && args+=(--socket="$socket")

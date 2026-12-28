@@ -120,36 +120,76 @@ dzn_canonical(){
 php_string_define(){
   local file="$1" name="$2"
   php -r '
+    function dzn_id_string($lit){
+      if(!is_string($lit)||strlen($lit)<2) return array("error"=>"bad");
+      $q=$lit[0]; $end=$lit[strlen($lit)-1];
+      if(($q!==chr(39)&&$q!=="\"")||$end!==$q) return array("error"=>"bad");
+      $body=substr($lit,1,-1); $out=""; $len=strlen($body);
+      for($i=0;$i<$len;$i++){
+        $c=$body[$i];
+        if($c!=="\\"){ $out.=$c; continue; }
+        if($i+1>=$len) return array("error"=>"bad");
+        $n=$body[++$i];
+        if($q===chr(39)){
+          if($n==="\\"||$n===chr(39)){$out.=$n;} else {$out.="\\".$n;}
+          continue;
+        }
+        if($n==="n")$out.="\n";
+        elseif($n==="r")$out.="\r";
+        elseif($n==="t")$out.="\t";
+        elseif($n==="v")$out.="\v";
+        elseif($n==="e")$out.="\x1b";
+        elseif($n==="f")$out.="\f";
+        elseif($n==="\\")$out.="\\";
+        elseif($n==="\"")$out.="\"";
+        elseif($n==="\$")$out.="\$";
+        else return array("error"=>"unsupported_escape");
+      }
+      return array("ok"=>true,"value"=>$out);
+    }
     $file=(string)($argv[1]??""); $name=(string)($argv[2]??"");
     $src=is_file($file)?@file_get_contents($file):false;
     if(!is_string($src)){exit(2);}
-    $tokens=token_get_all($src); $n=count($tokens); $matches=0; $valueOut=null;
+    $tokens=token_get_all($src); $n=count($tokens);
     $skip=function($j) use($tokens,$n){
       while($j<$n&&is_array($tokens[$j])&&in_array($tokens[$j][0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$j++;}
       return $j;
     };
+    $valid=0; $valueOut=null; $conflict=false; $refs=0; $prevSig="";
     for($i=0;$i<$n;$i++){
       $tok=$tokens[$i];
-      if(!is_array($tok)||$tok[0]!==T_STRING||strtolower($tok[1])!=="define"){continue;}
-      $j=$skip($i+1);
-      if(($tokens[$j]??null)!=="("){continue;}
-      $j=$skip($j+1);
-      if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING){continue;}
-      $found=stripcslashes(substr($tokens[$j][1],1,-1));
-      if($found!==$name){continue;}
-      $j=$skip($j+1);
-      if(($tokens[$j]??null)!==","){continue;}
-      $j=$skip($j+1);
-      if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING){continue;}
-      $value=stripcslashes(substr($tokens[$j][1],1,-1));
-      $j=$skip($j+1);
-      if(($tokens[$j]??null)!==")"){continue;}
-      $j=$skip($j+1);
-      if(($tokens[$j]??null)!==";"){continue;}
-      $matches++; $valueOut=$value;
+      if(is_array($tok)&&in_array($tok[0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){continue;}
+      if(is_array($tok)&&$tok[0]===T_OPEN_TAG){$prevSig="OPEN"; continue;}
+      if(is_array($tok)&&$tok[0]===T_STRING&&strtolower($tok[1])==="define"){
+        $j=$skip($i+1);
+        if(($tokens[$j]??null)!=="("){continue;}
+        $j=$skip($j+1);
+        if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING){continue;}
+        $dec=dzn_id_string($tokens[$j][1]);
+        if(!isset($dec["ok"])||$dec["value"]!==$name){ $prevSig=$tok[1]; continue; }
+        $refs++;
+        $j=$skip($j+1);
+        if(($tokens[$j]??null)!==","){$conflict=true;continue;}
+        $j=$skip($j+1);
+        if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING){$conflict=true;continue;}
+        $valDec=dzn_id_string($tokens[$j][1]);
+        if(!isset($valDec["ok"])){$conflict=true;continue;}
+        $j=$skip($j+1);
+        if(($tokens[$j]??null)!==")"){$conflict=true;continue;}
+        $j=$skip($j+1);
+        if(($tokens[$j]??null)!==";"){$conflict=true;continue;}
+        if(!in_array($prevSig,array("","OPEN",";","}"),true)){$conflict=true;continue;}
+        $valid++; $valueOut=$valDec["value"];
+        $prevSig=";"; $i=$j; continue;
+      }
+      if(is_array($tok)&&$tok[0]===T_CONSTANT_ENCAPSED_STRING){
+        $dec=dzn_id_string($tok[1]);
+        if(isset($dec["ok"])&&$dec["value"]===$name){$refs++;}
+      }
+      $prevSig=is_array($tok)?$tok[1]:$tok;
     }
-    if($matches===1){echo $valueOut;exit(0);}
-    exit($matches>1?4:3);
+    if(!$conflict&&$valid===1&&$refs===1){echo $valueOut;exit(0);}
+    exit(4);
   ' "$file" "$name" 2>/dev/null
 }
 
@@ -157,14 +197,68 @@ platform_identity_file(){
   printf '%s/wp-content/plugins/delnavazan-platform/delnavazan-platform.php' "$1"
 }
 
-maintenance_marker_active(){
-  [[ -n "${1:-}" && -f "$1/wp-content/.maintenance" ]]
+maintenance_barrier_ok(){
+  local root="${1:-}" file upgrading now
+  [[ -n "$root" && -d "$root" ]] || return 1
+  file="$root/.maintenance"
+  [[ -f "$file" && ! -L "$file" ]] || return 1
+  upgrading="$(php -r '
+    $file=(string)($argv[1]??"");
+    $src=is_file($file)?@file_get_contents($file):false;
+    if(!is_string($src)){exit(2);}
+    if(preg_match("/upgrading\\s*=\\s*([0-9]+)\\s*;/",$src,$m)===1){echo $m[1];exit(0);}
+    exit(3);
+  ' "$file" 2>/dev/null || true)"
+  [[ "$upgrading" =~ ^[0-9]+$ ]] || return 1
+  now="$(date +%s)"
+  (( now - upgrading >= 0 && now - upgrading <= 300 ))
+}
+
+write_fresh_maintenance_marker(){
+  local root="$1" tmp
+  tmp="$root/.maintenance.dzn-$$-$RANDOM"
+  if ! printf '<?php $upgrading = %s;\n' "$(date +%s)" > "$tmp" || ! chmod 644 "$tmp" || ! mv -f -- "$tmp" "$root/.maintenance"; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    return 1
+  fi
+  maintenance_barrier_ok "$root"
 }
 
 activate_maintenance_verified(){
   local root="$1"
-  wp --path="$root" --skip-plugins --skip-themes maintenance-mode activate >/dev/null 2>&1 || return 1
-  maintenance_marker_active "$root"
+  if ! maintenance_barrier_ok "$root"; then
+    wp --path="$root" --skip-plugins --skip-themes maintenance-mode activate >/dev/null 2>&1 || return 1
+  fi
+  if ! write_fresh_maintenance_marker "$root"; then
+    return 1
+  fi
+  maintenance_barrier_ok "$root"
+}
+
+install_config_atomic(){
+  local src="$1" dest="$2" expected="${3:-}" dir tmp sha
+  [[ -f "$src" && ! -L "$src" ]] || return 1
+  dir="$(dirname "$dest")"
+  tmp="$dir/.wp-config.dzn-restore-$$-$RANDOM"
+  if ! cp -- "$src" "$tmp" || ! chmod 600 "$tmp"; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    return 1
+  fi
+  sha="$(sha256_of "$tmp" 2>/dev/null || true)"
+  if [[ -z "$sha" || ( -n "$expected" && "$sha" != "$expected" ) ]]; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    return 1
+  fi
+  if [[ -L "$dest" ]]; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    return 1
+  fi
+  if ! mv -f -- "$tmp" "$dest"; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    return 1
+  fi
+  [[ -f "$dest" && ! -L "$dest" ]] || return 1
+  [[ -z "$expected" || "$(sha256_of "$dest" 2>/dev/null || true)" == "$expected" ]]
 }
 
 # Validate a drill smoke URL: only plain http(s) loopback origins are allowed.
@@ -193,6 +287,33 @@ validate_drill_smoke_url(){
 config_override_check(){
   local live="$1" override="$2"
   php -r '
+    function dzn_php_string($lit) {
+      if(!is_string($lit)||strlen($lit)<2) return array("error"=>"bad");
+      $q=$lit[0]; $end=$lit[strlen($lit)-1];
+      if(($q!==chr(39)&&$q!=="\"")||$end!==$q) return array("error"=>"bad");
+      $body=substr($lit,1,-1); $out=""; $len=strlen($body);
+      for($i=0;$i<$len;$i++){
+        $c=$body[$i];
+        if($c!=="\\"){ $out.=$c; continue; }
+        if($i+1>=$len) return array("error"=>"bad");
+        $n=$body[++$i];
+        if($q===chr(39)){
+          if($n==="\\"||$n===chr(39)){$out.=$n;} else {$out.="\\".$n;}
+          continue;
+        }
+        if($n==="n")$out.="\n";
+        elseif($n==="r")$out.="\r";
+        elseif($n==="t")$out.="\t";
+        elseif($n==="v")$out.="\v";
+        elseif($n==="e")$out.="\x1b";
+        elseif($n==="f")$out.="\f";
+        elseif($n==="\\")$out.="\\";
+        elseif($n==="\"")$out.="\"";
+        elseif($n==="\$")$out.="\$";
+        else return array("error"=>"unsupported_escape");
+      }
+      return array("ok"=>true,"value"=>$out);
+    }
     function dzn_parse_config($path) {
       $src=is_file($path)?@file_get_contents($path):false;
       if(!is_string($src)) return array("error"=>"unreadable");
@@ -218,7 +339,9 @@ config_override_check(){
           if($text($tokens[$j]??null)!=="(") return array("error"=>"ambiguous");
           $j=$skip_ws($j+1);
           if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING) return array("error"=>"ambiguous");
-          $name=stripcslashes(substr($tokens[$j][1],1,-1));
+          $decName=dzn_php_string($tokens[$j][1]);
+          if(!isset($decName["ok"])) return array("error"=>"ambiguous");
+          $name=$decName["value"];
           if($name===""||preg_match("/^[A-Z0-9_]+$/",$name)!==1) return array("error"=>"ambiguous");
           $allowed=array("DB_NAME","DB_USER","DB_PASSWORD","DB_HOST","DB_CHARSET","DB_COLLATE","AUTH_KEY","SECURE_AUTH_KEY","LOGGED_IN_KEY","NONCE_KEY","AUTH_SALT","SECURE_AUTH_SALT","LOGGED_IN_SALT","NONCE_SALT","WP_DEBUG","WP_HOME","WP_SITEURL","WP_ENVIRONMENT_TYPE");
           if(!in_array($name,$allowed,true)) return array("error"=>"disallowed");
@@ -226,7 +349,9 @@ config_override_check(){
           if($text($tokens[$j]??null)!==",") return array("error"=>"ambiguous");
           $j=$skip_ws($j+1);
           if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING) return array("error"=>"ambiguous");
-          $value=stripcslashes(substr($tokens[$j][1],1,-1));
+          $decValue=dzn_php_string($tokens[$j][1]);
+          if(!isset($decValue["ok"])) return array("error"=>"ambiguous");
+          $value=$decValue["value"];
           $j=$skip_ws($j+1);
           if($text($tokens[$j]??null)!==")") return array("error"=>"ambiguous");
           $j=$skip_ws($j+1);
@@ -242,7 +367,9 @@ config_override_check(){
           if($text($tokens[$j]??null)!==".") return array("error"=>"ambiguous");
           $j=$skip_ws($j+1);
           if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING) return array("error"=>"ambiguous");
-          $target=stripcslashes(substr($tokens[$j][1],1,-1));
+          $decTarget=dzn_php_string($tokens[$j][1]);
+          if(!isset($decTarget["ok"])) return array("error"=>"ambiguous");
+          $target=$decTarget["value"];
           if($target!=="wp-settings.php"&&$target!=="/wp-settings.php") return array("error"=>"ambiguous");
           $j=$skip_ws($j+1);
           if($paren){
@@ -271,11 +398,11 @@ config_override_check(){
       return array("ok"=>true,"defines"=>$defines);
     }
     function dzn_local_db_host($host) {
-      $h=strtolower(trim($host));
+      $h=trim($host);
       if($h==="") return false;
-      if($h[0]==="/") return true;
-      if(preg_match("/^(?:localhost|127\.0\.0\.1|::1|\[::1\])(?::[0-9]+)?$/i",$h)===1) return true;
-      if(preg_match("/^(?:localhost|127\.0\.0\.1|::1|\[::1\]):\//i",$h)===1) return true;
+      if(strcasecmp($h,"localhost")===0) return true;
+      if(preg_match("/^localhost:\/[A-Za-z0-9._\-\/]+$/i",$h)===1) return true;
+      if(preg_match("/^(?:127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?$/i",$h)===1) return true;
       return false;
     }
     $live=dzn_parse_config($argv[1]); $over=dzn_parse_config($argv[2]);
@@ -383,7 +510,7 @@ dzn_prune_files(){
 # deploy preflight so every host path selects the same host/port/socket.
 load_database_connection(){
   local db_host rest
-  DZN_DB_NAME=''; DZN_DB_USER=''; DZN_DB_PASS=''; DZN_DB_HOST=''; DZN_DB_PORT=''; DZN_DB_SOCKET=''
+  DZN_DB_NAME=''; DZN_DB_USER=''; DZN_DB_PASS=''; DZN_DB_HOST=''; DZN_DB_PORT=''; DZN_DB_SOCKET=''; DZN_DB_PROTOCOL=''
   DZN_DB_NAME="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes config get DB_NAME)" || return 1
   DZN_DB_USER="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes config get DB_USER)" || return 1
   DZN_DB_PASS="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes config get DB_PASSWORD)" || return 1
@@ -391,35 +518,34 @@ load_database_connection(){
   [[ -n "$DZN_DB_NAME" && -n "$DZN_DB_USER" ]] || return 1
   db_host="$DZN_DB_HOST"; rest=''
   case "$db_host" in
-    /*)
-      DZN_DB_HOST=''; DZN_DB_SOCKET="$db_host" ;;
+    localhost)
+      DZN_DB_HOST='localhost' ;;
+    localhost:/*)
+      DZN_DB_HOST=''; DZN_DB_SOCKET="${db_host#localhost:}" ;;
+    localhost:*)
+      rest="${db_host#localhost:}"
+      if [[ ! "$rest" =~ ^[0-9]+$ ]]; then return 1; fi
+      DZN_DB_HOST='localhost'; DZN_DB_PORT="$rest"; DZN_DB_PROTOCOL='TCP' ;;
+    127.0.0.1)
+      DZN_DB_HOST='127.0.0.1'; DZN_DB_PROTOCOL='TCP' ;;
+    127.0.0.1:*)
+      rest="${db_host#127.0.0.1:}"
+      if [[ ! "$rest" =~ ^[0-9]+$ ]]; then return 1; fi
+      DZN_DB_HOST='127.0.0.1'; DZN_DB_PORT="$rest"; DZN_DB_PROTOCOL='TCP' ;;
     \[::1\])
-      DZN_DB_HOST='::1' ;;
+      DZN_DB_HOST='::1'; DZN_DB_PROTOCOL='TCP' ;;
     \[::1\]:*)
-      DZN_DB_HOST='::1'; rest="${db_host#\[::1\]}" ;;
-    ::1)
-      DZN_DB_HOST='::1' ;;
-    ::1:*)
-      DZN_DB_HOST='::1'; rest="${db_host#::1}" ;;
-    localhost|127.0.0.1)
-      DZN_DB_HOST="$db_host" ;;
-    localhost:*|127.0.0.1:*)
-      DZN_DB_HOST="${db_host%%:*}"; rest="${db_host#*:}" ;;
+      rest="${db_host#\[::1\]:}"
+      if [[ ! "$rest" =~ ^[0-9]+$ ]]; then return 1; fi
+      DZN_DB_HOST='::1'; DZN_DB_PORT="$rest"; DZN_DB_PROTOCOL='TCP' ;;
+    /*)
+      return 1 ;;
     *:*)
-      DZN_DB_HOST="${db_host%%:*}"; rest="${db_host#*:}" ;;
+      DZN_DB_HOST="${db_host%%:*}"; rest="${db_host#*:}"
+      if [[ "$rest" =~ ^[0-9]+$ ]]; then DZN_DB_PORT="$rest"; else return 1; fi ;;
     *)
       DZN_DB_HOST="$db_host" ;;
   esac
-  if [[ -n "$rest" ]]; then
-    if [[ "$rest" == :* ]]; then rest="${rest#:}"; fi
-    if [[ "$rest" =~ ^[0-9]+$ ]]; then
-      DZN_DB_PORT="$rest"
-    elif [[ "$rest" == /* ]]; then
-      DZN_DB_SOCKET="$rest"
-    else
-      return 1
-    fi
-  fi
   if [[ -z "$DZN_DB_SOCKET" && "$DZN_DB_HOST" == 'localhost' ]]; then
     DZN_DB_SOCKET="$(php -r 'echo ini_get("mysqli.default_socket");' 2>/dev/null || true)"
   fi
@@ -437,6 +563,7 @@ direct_database_export(){
   [[ -n "$dump" ]] || return 1
   load_database_connection || return 1
   args=(--add-drop-table --single-transaction --quick --default-character-set=utf8mb4)
+  if [[ -n "$DZN_DB_PROTOCOL" ]]; then args+=(--protocol="$DZN_DB_PROTOCOL"); fi
   if [[ -n "$DZN_DB_HOST" && "$DZN_DB_HOST" != 'localhost' ]]; then args+=(--host="$DZN_DB_HOST"); fi
   if [[ -n "$DZN_DB_PORT" ]]; then args+=(--port="$DZN_DB_PORT"); fi
   if [[ -n "$DZN_DB_SOCKET" ]]; then args+=(--socket="$DZN_DB_SOCKET"); fi
@@ -461,6 +588,7 @@ direct_database_import(){
   [[ -n "$client" ]] || return 1
   load_database_connection || return 1
   args=(--default-character-set=utf8mb4)
+  if [[ -n "$DZN_DB_PROTOCOL" ]]; then args+=(--protocol="$DZN_DB_PROTOCOL"); fi
   if [[ -n "$DZN_DB_HOST" && "$DZN_DB_HOST" != 'localhost' ]]; then args+=(--host="$DZN_DB_HOST"); fi
   if [[ -n "$DZN_DB_PORT" ]]; then args+=(--port="$DZN_DB_PORT"); fi
   if [[ -n "$DZN_DB_SOCKET" ]]; then args+=(--socket="$DZN_DB_SOCKET"); fi
@@ -622,13 +750,14 @@ swap_files(){
   stage="$(dirname "$DZN_ROOT")/.dzn-restore-$DZN_STAMP"
   [[ -n "${DZN_STAGE_TREE:-}" && -d "$DZN_STAGE_TREE" ]] || fail 'staged restored tree is unavailable for the file swap'
   [[ ! -e "$prev" ]] || fail "refusing: previous-tree path already exists: $prev"
+  activate_maintenance_verified "$DZN_STAGE_TREE" || fail 'could not refresh and verify maintenance mode in the staged tree before the swap'
   DZN_LIVE_TREE_MOVED=1
   if ! mv "$DZN_ROOT" "$prev"; then
     DZN_LIVE_TREE_MOVED=0
     fail 'could not move the live tree aside'
   fi
   if [[ -n "${DZN_ORIGINAL_LIVE_CONFIG:-}" && -f "$DZN_ORIGINAL_LIVE_CONFIG" ]]; then
-    if ! cp -- "$DZN_ORIGINAL_LIVE_CONFIG" "$prev/wp-config.php" || ! chmod 600 "$prev/wp-config.php"; then
+    if ! install_config_atomic "$DZN_ORIGINAL_LIVE_CONFIG" "$prev/wp-config.php" "$(sha256_of "$DZN_ORIGINAL_LIVE_CONFIG")"; then
       fail 'could not preserve the previous tree configuration beside the restored tree'
     fi
   fi
@@ -814,7 +943,7 @@ main(){
   fi
 
   local maintenance_active=0
-  if maintenance_marker_active "$DZN_ROOT"; then
+  if maintenance_barrier_ok "$DZN_ROOT"; then
     maintenance_active=1
     printf 'MAINTENANCE=preexisting (preserved until the restore verifies)\n'
   else
@@ -843,32 +972,50 @@ main(){
     local rc=$?
     trap - EXIT
     trap '' HUP INT TERM
-    local keep_lock=0
+    local keep_lock=0 tree_recovery_failed=0 prev='' orig_sha=''
     if [[ -n "${DZN_STAGE_DIR:-}" && -d "$DZN_STAGE_DIR" ]]; then
       rm -rf -- "$DZN_STAGE_DIR" 2>/dev/null || true
     fi
     if (( rc != 0 )); then
       if (( DZN_LIVE_TREE_MOVED == 1 )); then
-        local prev="$DZN_ROOT.dzn-pre-restore-$DZN_STAMP"
+        prev="$DZN_ROOT.dzn-pre-restore-$DZN_STAMP"
         if [[ -e "$prev" && ! -e "$DZN_ROOT" ]]; then
-          mv "$prev" "$DZN_ROOT" && printf 'RECOVERED live tree from %s\n' "$prev" >&2
+          if mv "$prev" "$DZN_ROOT" && [[ -d "$DZN_ROOT" ]]; then
+            printf 'RECOVERED live tree from %s\n' "$prev" >&2
+          else
+            tree_recovery_failed=1
+            keep_lock=1
+            printf 'FAIL  previous live tree could not be restored; preserved at %s — operator must inspect immediately\n' "$prev" >&2
+          fi
+        else
+          tree_recovery_failed=1
+          keep_lock=1
+          printf 'FAIL  live tree state is unknown after the failed swap; inspect %s and %s\n' "$DZN_ROOT" "$prev" >&2
         fi
       fi
-      if (( DZN_LIVE_CONFIG_REPLACED == 1 && DZN_TREE_SWAPPED == 0 )) && [[ -n "${DZN_ORIGINAL_LIVE_CONFIG:-}" && -f "$DZN_ORIGINAL_LIVE_CONFIG" && -d "$DZN_ROOT" ]]; then
-        if cp -- "$DZN_ORIGINAL_LIVE_CONFIG" "$DZN_ROOT/wp-config.php" && chmod 600 "$DZN_ROOT/wp-config.php" && [[ "$(sha256_of "$DZN_ORIGINAL_LIVE_CONFIG")" == "$(sha256_of "$DZN_ROOT/wp-config.php")" ]]; then
-          DZN_LIVE_CONFIG_REPLACED=0
+      if (( DZN_LIVE_CONFIG_REPLACED == 1 && DZN_TREE_SWAPPED == 0 )) && [[ -n "${DZN_ORIGINAL_LIVE_CONFIG:-}" && -f "$DZN_ORIGINAL_LIVE_CONFIG" ]]; then
+        if (( tree_recovery_failed == 0 )) && [[ -d "$DZN_ROOT" ]]; then
+          orig_sha="$(sha256_of "$DZN_ORIGINAL_LIVE_CONFIG" 2>/dev/null || true)"
+          if [[ -n "$orig_sha" ]] && install_config_atomic "$DZN_ORIGINAL_LIVE_CONFIG" "$DZN_ROOT/wp-config.php" "$orig_sha"; then
+            DZN_LIVE_CONFIG_REPLACED=0
+          else
+            DZN_CONFIG_RECOVERY_FAILED=1
+            keep_lock=1
+            printf 'FAIL  original live wp-config.php could not be restored after the failed drill; preserved at %s — operator must inspect immediately\n' "$DZN_ORIGINAL_LIVE_CONFIG" >&2
+          fi
         else
           DZN_CONFIG_RECOVERY_FAILED=1
           keep_lock=1
-          printf 'FAIL  original live wp-config.php could not be restored after the failed drill; preserved at %s — operator must inspect immediately\n' "$DZN_ORIGINAL_LIVE_CONFIG" >&2
+          printf 'FAIL  original live wp-config.php could not be restored because the live tree is unavailable; preserved at %s — operator must inspect immediately\n' "$DZN_ORIGINAL_LIVE_CONFIG" >&2
         fi
       fi
       if (( DZN_MAINTENANCE_MANAGED == 1 )); then
-        if maintenance_marker_active "$DZN_ROOT"; then
+        if (( tree_recovery_failed == 0 )) && maintenance_barrier_ok "$DZN_ROOT"; then
           printf 'FAIL  maintenance mode remains active; production is closed until an operator verifies it\n' >&2
-        elif activate_maintenance_verified "$DZN_ROOT"; then
+        elif (( tree_recovery_failed == 0 )) && activate_maintenance_verified "$DZN_ROOT"; then
           printf 'FAIL  maintenance mode re-activated and verified after the failed restore\n' >&2
         else
+          keep_lock=1
           printf 'FAIL  maintenance mode could not be re-activated and verified after the failed restore; operator must verify production availability immediately\n' >&2
         fi
       fi
@@ -882,7 +1029,9 @@ main(){
     if (( keep_lock == 0 )) && [[ -n "${DZN_RESTORE_LOCK:-}" && -f "$DZN_RESTORE_LOCK/owner" ]] && [[ "$(cat "$DZN_RESTORE_LOCK/owner" 2>/dev/null || true)" == "${DZN_RESTORE_LOCK_TOKEN:-}" ]]; then
       rm -rf -- "$DZN_RESTORE_LOCK" 2>/dev/null || true
     elif (( keep_lock == 1 )); then
-      printf 'FAIL  restore lock preserved at %s until configuration recovery is verified\n' "${DZN_RESTORE_LOCK:-unknown}" >&2
+      if [[ -n "${DZN_RESTORE_LOCK:-}" ]]; then
+        printf 'FAIL  restore lock preserved at %s until recovery is verified\n' "$DZN_RESTORE_LOCK" >&2
+      fi
     fi
     exit "$rc"
   }
@@ -924,29 +1073,19 @@ main(){
       fail 'could not preserve the live drill wp-config.php before binding the validated override'
     fi
     DZN_ORIGINAL_LIVE_CONFIG="$live_config_backup"
-    live_config_new="$DZN_ROOT/.wp-config.dzn-restore-$$-$RANDOM"
-    if ! cp -- "$DZN_STABLE_OVERRIDE" "$live_config_new" || ! chmod 600 "$live_config_new" || [[ "$(sha256_of "$live_config_new")" != "$DZN_VALIDATED_OVERRIDE_SHA" ]]; then
-      rm -f -- "$live_config_new"
-      fail 'could not prepare the validated isolated config override copy beside the live drill config'
+    if [[ -e "$DZN_ROOT/wp-config.php" && -L "$DZN_ROOT/wp-config.php" ]]; then
+      fail 'could not atomically bind the validated isolated config override: live wp-config.php is a symlink'
     fi
     DZN_LIVE_CONFIG_REPLACED=1
-    if ! mv -f -- "$live_config_new" "$DZN_ROOT/wp-config.php" || [[ -L "$DZN_ROOT/wp-config.php" ]] || [[ "$(sha256_of "$DZN_ROOT/wp-config.php")" != "$DZN_VALIDATED_OVERRIDE_SHA" ]]; then
-      rm -f -- "$live_config_new"
+    if ! install_config_atomic "$DZN_STABLE_OVERRIDE" "$DZN_ROOT/wp-config.php" "$DZN_VALIDATED_OVERRIDE_SHA"; then
       fail 'could not atomically bind the validated isolated config override to the live drill root before database operations'
     fi
   fi
 
   DZN_MAINTENANCE_MANAGED=1
-  if maintenance_marker_active "$DZN_ROOT"; then
-    maintenance_active=1
-  else
-    maintenance_active=0
-  fi
-  if (( maintenance_active == 0 )); then
-    activate_maintenance_verified "$DZN_ROOT" || fail 'could not enable and verify maintenance mode; nothing was restored'
-    maintenance_active=1
-  fi
-  maintenance_marker_active "$DZN_ROOT" || fail 'maintenance mode is not active before database operations; nothing was restored'
+  activate_maintenance_verified "$DZN_ROOT" || fail 'could not enable, refresh and verify maintenance mode; nothing was restored'
+  maintenance_active=1
+  maintenance_barrier_ok "$DZN_ROOT" || fail 'maintenance mode barrier is not active before database operations; nothing was restored'
   printf 'MAINTENANCE=active\n'
 
   stage_files "$point_dir/$FILES_FILE" "${DZN_STABLE_OVERRIDE:-$config_override}"
@@ -962,9 +1101,10 @@ main(){
     fail 'restored database is not a readable WordPress installation; application files were not replaced and maintenance mode remains active'
   fi
   printf 'DATABASE=restored schema=%s\n' "$restored_schema"
-
+  activate_maintenance_verified "$DZN_ROOT" || fail 'maintenance barrier could not be refreshed before the file swap; restore stopped'
   swap_files
-  maintenance_marker_active "$DZN_ROOT" || fail 'restored tree was not in maintenance mode after the file swap; restore stopped'
+  maintenance_barrier_ok "$DZN_ROOT" || fail 'restored tree was not in maintenance mode after the file swap; restore stopped'
+  activate_maintenance_verified "$DZN_ROOT" || fail 'could not refresh and verify maintenance mode in the restored tree; restore stopped'
   printf 'MAINTENANCE=active (restored tree verified)\n'
 
   # The probe path comes from the restored tree: a broken deployed tree must not
@@ -978,7 +1118,7 @@ main(){
   done
   [[ -n "$static_rel" ]] || fail 'the restored tree is missing the Delnavazan theme, so the static probe cannot run'
 
-  maintenance_marker_active "$DZN_ROOT" || fail 'maintenance mode was not active before build/static verification; restore stopped'
+  maintenance_barrier_ok "$DZN_ROOT" || fail 'maintenance mode was not active before build/static verification; restore stopped'
   wp --path="$DZN_ROOT" --skip-plugins --skip-themes cache flush >/dev/null 2>&1 \
     || warn 'cache flush reported a problem; continuing with the verified restore'
 
@@ -991,8 +1131,8 @@ main(){
     || fail 'static HTTP probe failed while maintenance mode was active; maintenance stays on and the homepage was never verified'
 
   wp --path="$DZN_ROOT" --skip-plugins --skip-themes maintenance-mode deactivate >/dev/null || fail 'could not deactivate maintenance mode after a verified restore'
-  if maintenance_marker_active "$DZN_ROOT"; then
-    fail 'maintenance mode deactivation did not clear the maintenance marker; restore stopped'
+  if [[ -e "$DZN_ROOT/.maintenance" || -L "$DZN_ROOT/.maintenance" ]]; then
+    fail 'maintenance mode deactivation did not clear the root maintenance marker; restore stopped'
   fi
   maintenance_active=0
   printf 'MAINTENANCE=inactive\n'

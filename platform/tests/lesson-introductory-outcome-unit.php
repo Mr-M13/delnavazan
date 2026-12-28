@@ -169,7 +169,7 @@ namespace {
     $command->backfill_snapshot(array('155'), array());
     $assert(count($GLOBALS['wpdb']->updates) === $updatesBefore, 'report mode must not update any row');
     $assert(\Delnavazan\Platform\Core\Application\Finance\LessonFinanceOrchestrationService::$retryCalls === array(), 'report mode must not invoke retryCapture');
-    $assert(str_contains(implode("\n", WP_CLI::$logs), 'DRY_RUN lesson=155') && str_contains(implode("\n", WP_CLI::$logs), 'No change made.'), 'report mode must print sanitized Lesson facts and no-change guidance');
+    $assert(str_contains(implode("\n", WP_CLI::$logs), 'DRY_RUN lesson=155') && str_contains(implode("\n", WP_CLI::$logs), 'preflight=') && str_contains(implode("\n", WP_CLI::$logs), 'No change made.'), 'report mode must print sanitized Lesson facts, preflight facts and no-change guidance');
 
     $resetCli();
     $caught = null;

@@ -1,6 +1,11 @@
 <?php
 namespace Delnavazan\Platform\Admin\Cli;
 
+use Delnavazan\Platform\Core\Application\Finance\FinanceFacts;
+use Delnavazan\Platform\Core\Application\Finance\FinancePolicyService;
+use Delnavazan\Platform\Core\Application\Finance\LessonPayabilityService;
+use Delnavazan\Platform\Core\Application\Finance\TeacherRateService;
+
 /**
  * Narrow operator recovery command for a finalised Lesson that lacks its immutable Finance snapshot.
  *
@@ -66,6 +71,7 @@ final class FinanceRecoveryCommand {
         if ($confirm !== self::CONFIRM) {
             if ($snapshotId > 0) {
                 \WP_CLI::log('Lesson ' . $lessonId . ' already has immutable Finance snapshot #' . $snapshotId . '; no change made. Re-run with --confirm=' . self::CONFIRM . ' to converge payability through the canonical Finance retry seam.');
+                \WP_CLI::log(self::preflight($lessonId));
                 return;
             }
             \WP_CLI::log('DRY_RUN lesson=' . $lessonId
@@ -76,6 +82,7 @@ final class FinanceRecoveryCommand {
                 . ' term=' . ($lesson->term_id === null ? 'none' : (string) ((int) $lesson->term_id))
                 . ' completed_at=' . ($lesson->completed_at === null ? 'null' : (string) $lesson->completed_at)
                 . ' archived_at=' . ($lesson->archived_at === null ? 'null' : (string) $lesson->archived_at));
+            \WP_CLI::log(self::preflight($lessonId));
             \WP_CLI::log('No change made. Re-run with --confirm=' . self::CONFIRM . ' to capture the immutable snapshot through the canonical Finance retry seam.');
             return;
         }
@@ -99,5 +106,28 @@ final class FinanceRecoveryCommand {
         \WP_CLI::success('Immutable Finance snapshot #' . (int) ($result['snapshot_id'] ?? 0)
             . ' captured for Lesson ' . $lessonId
             . ' (payability=' . preg_replace('/[^a-z0-9_]/', '', (string) ($result['payability'] ?? 'unknown')) . ').');
+    }
+
+    /** Read-only capture-readiness facts for report mode; never writes or exposes amounts/rates. */
+    private static function preflight(int $lessonId): string {
+        try {
+            $facts = (new FinanceFacts())->context($lessonId);
+            $instant = (string) ($facts['occurrence_starts_at_utc'] ?? '');
+            $introPolicy = 'not_required';
+            if ((string) ($facts['kind'] ?? '') === 'introductory') {
+                $resolvedPolicy = (new FinancePolicyService())->resolve('INTRO_PAYABILITY_POLICY', $instant);
+                $introPolicy = !empty($resolvedPolicy['set']) ? 'ok' : 'unset';
+            }
+            $rate = (new TeacherRateService())->resolveFor((int) $facts['teacher_id'], (int) $facts['course_id'], $instant);
+            $rateState = !empty($rate['resolved']) ? 'ok' : 'gap';
+            $payability = (new LessonPayabilityService())->effective($lessonId);
+            $payabilityState = $payability === null ? 'pending' : preg_replace('/[^a-z0-9_]/', '', (string) ($payability['disposition'] ?? 'pending'));
+            return 'preflight=ok intro_policy=' . $introPolicy
+                . ' rate=' . $rateState
+                . ' payability=' . ($payabilityState !== '' ? $payabilityState : 'pending')
+                . ' finalised=' . (!empty($facts['finalised']) ? 'true' : 'false');
+        } catch (\Throwable $error) {
+            return 'preflight=unavailable';
+        }
     }
 }

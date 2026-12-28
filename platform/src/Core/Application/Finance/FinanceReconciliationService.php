@@ -209,7 +209,12 @@ final class FinanceReconciliationService {
         if($exceptionId<1||$batchRunId<1)throw new \InvalidArgumentException('finance_reconciliation_evidence_required');
         $exception=$this->reconciliation->exceptionById($exceptionId);
         if(!$exception||(string)$exception->reason_code!=='snapshot_missing_for_lesson'||$exception->lesson_id!==null)throw new \InvalidArgumentException('finance_reconciliation_evidence_invalid');
-        return $this->buildLessonlessEvidenceForException($exception,$batchRunId,$now,false);
+        try{
+            return FinanceIdempotency::withProvisionedSaltOnly(fn()=>$this->buildLessonlessEvidenceForException($exception,$batchRunId,$now,false));
+        }catch(\RuntimeException $error){
+            if(trim($error->getMessage())==='finance_reconciliation_evidence_unavailable')throw new \InvalidArgumentException('finance_reconciliation_evidence_unavailable');
+            throw $error;
+        }
     }
 
     /**

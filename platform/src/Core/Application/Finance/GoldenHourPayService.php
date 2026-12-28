@@ -85,13 +85,13 @@ final class GoldenHourPayService {
 
     /** The effective committed detail of a Lesson, or null when no bonus detail exists. */
     public function details(int $lessonId): ?array {
-        $row = $this->details->byLessonEffective($lessonId);
+        $row = $this->details->byLessonEffectiveChecked($lessonId);
         return $row ? $this->decode($row) : null;
     }
 
     /** The detail of one canonical snapshot version. */
     public function detailsForVersion(int $snapshotId, int $correctionId = 0): ?array {
-        $row = $this->details->bySnapshotVersion($snapshotId, $correctionId);
+        $row = $this->details->bySnapshotVersionChecked($snapshotId, $correctionId);
         return $row ? $this->decode($row) : null;
     }
 

@@ -246,7 +246,7 @@ final class FinanceSupport {
      * loser reads the winner back and adds its occurrence to that row. A row that is resolved between
      * the failed insert and the read-back frees the slot, so the insert is retried once.
      */
-    public static function exception(string $reasonCode,string $summary,?array $scope,int $actor,string $occurredAt,?string $safeDetail=null,?int &$occurrenceSequence=null):int{
+    public static function exception(string $reasonCode,string $summary,?array $scope,int $actor,string $occurredAt,?string $safeDetail=null,?int &$occurrenceSequence=null,?string &$recordedOccurredAt=null):int{
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         $reasonCode=self::requireExceptionReason($reasonCode);
         $scope=$scope??array();
@@ -259,10 +259,13 @@ final class FinanceSupport {
             $existing=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_exceptions WHERE fingerprint=%s AND state='open' FOR UPDATE",$fingerprint));
             if($existing){
                 $nextOccurrence=((int)($existing->occurrence_count??0))+1;
+                $effectiveOccurredAt=$occurredAt;
+                if((string)($existing->last_seen_at??'')>$effectiveOccurredAt)$effectiveOccurredAt=(string)$existing->last_seen_at;
                 $wpdb->last_error='';
-                $updated=$wpdb->query($wpdb->prepare("UPDATE {$p}finance_exceptions SET last_seen_at=%s,occurrence_count=occurrence_count+1,updated_at=%s,updated_by=%d WHERE id=%d",$occurredAt,$occurredAt,$actor,(int)$existing->id));
+                $updated=$wpdb->query($wpdb->prepare("UPDATE {$p}finance_exceptions SET last_seen_at=%s,occurrence_count=occurrence_count+1,updated_at=%s,updated_by=%d WHERE id=%d",$effectiveOccurredAt,$effectiveOccurredAt,$actor,(int)$existing->id));
                 if($updated!==1)throw new \RuntimeException('Finance exception occurrence update failed: '.$wpdb->last_error);
                 if(func_num_args()>=7)$occurrenceSequence=$nextOccurrence;
+                if(func_num_args()>=8)$recordedOccurredAt=$effectiveOccurredAt;
                 return (int)$existing->id;
             }
             $old=$wpdb->suppress_errors(true);
@@ -282,6 +285,7 @@ final class FinanceSupport {
                 $id=(int)$wpdb->insert_id;
                 $wpdb->update($p.'finance_exceptions',array('reference_code'=>\Delnavazan\Platform\Core\Support\Identifier::reference('FINEX', $id)),array('id'=>$id));
                 if(func_num_args()>=7)$occurrenceSequence=1;
+                if(func_num_args()>=8)$recordedOccurredAt=$occurredAt;
                 return $id;
             }
         }
@@ -314,7 +318,8 @@ final class FinanceSupport {
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         if(!in_array($commandTable,FinanceRule::TABLES,true))throw new \InvalidArgumentException('Declared Finance command table required');
         $reasonCode=self::requireExceptionReason($reasonCode);
-        $occurredAt=(string)$commandRow['created_at'];
+        $commandOccurredAt=(string)$commandRow['created_at'];
+        $occurrenceCandidate=self::now();
         $commandDigest=(string)$commandRow['command_key_digest'];
         $existing=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}{$commandTable} WHERE command_key_digest=%s",$commandDigest));
         $refusalReplay=false;
@@ -333,15 +338,16 @@ final class FinanceSupport {
             self::insertRow($commandTable,$commandRow,'Finance refusal command persistence failed');
             $commandId=(int)$wpdb->insert_id;
         }
-        $occurrenceSequence=null;
-        $exceptionId=self::exception($reasonCode,$summary,$scope,$actor,$occurredAt,$safeDetail,$occurrenceSequence);
+        $occurrenceSequence=null;$recordedOccurredAt=null;
+        $exceptionId=self::exception($reasonCode,$summary,$scope,$actor,$occurrenceCandidate,$safeDetail,$occurrenceSequence,$recordedOccurredAt);
+        $effectiveOccurredAt=(string)($recordedOccurredAt??$occurrenceCandidate);
         $commandRow['id']=$commandId;
-        self::audit($commandTable,$commandId,(string)$commandRow['operation'],$actor,$commandDigest,$reasonCode,$occurredAt,null);
-        $insertedStandardAudit=self::audit('finance_exceptions',$exceptionId,$reasonCode,$actor,$commandDigest,$reasonCode,$occurredAt,null);
+        self::audit($commandTable,$commandId,(string)$commandRow['operation'],$actor,$commandDigest,$reasonCode,$commandOccurredAt,null);
+        $insertedStandardAudit=self::audit('finance_exceptions',$exceptionId,$reasonCode,$actor,$commandDigest,$reasonCode,$effectiveOccurredAt,null);
         if($refusalReplay&&!$insertedStandardAudit){
             $sequence=(int)($occurrenceSequence??0);
             if($sequence<2)throw new \RuntimeException('Finance refusal replay occurrence sequence unavailable');
-            self::auditRefusalOccurrence($exceptionId,$reasonCode,$actor,$commandDigest,$occurredAt,$sequence);
+            self::auditRefusalOccurrence($exceptionId,$reasonCode,$actor,$commandDigest,$effectiveOccurredAt,$sequence);
         }
         return $commandId;
     }

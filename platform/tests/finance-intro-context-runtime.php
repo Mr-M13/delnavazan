@@ -665,6 +665,11 @@ $swapWpdb = static function (string $mode, int $staleTeacherId = 0) use ($wpdb):
                 $this->last_error = 'simulated_correction_read_failure';
                 return null;
             }
+            if ($this->swapMode === 'fail_golden_once' && $this->swapFailuresLeft > 0 && str_contains((string) $query, 'finance_golden_hour_details')) {
+                $this->swapFailuresLeft--;
+                $this->last_error = 'simulated_golden_detail_read_failure';
+                return null;
+            }
             return parent::get_row($query, $output, $y);
         }
         public function get_var($query = null, $x = 0, $y = 0) {
@@ -1128,7 +1133,99 @@ $correctionFailureException = $wpdb->get_row($wpdb->prepare("SELECT state FROM {
 dzn_intro_assert($correctionFailureException !== null && (string) $correctionFailureException->state === 'open' && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='lessonless_resolution_evidence'", $lessonlessExceptionId)) === 0, 'a correction read failure must leave the exception open and write no resolution evidence');
 $wpdb->delete($p . 'finance_snapshot_corrections', array('id' => $correctionIdForFailure));
 
+// CM-05 P1: an unreadable committed golden-hour bonus detail must fail closed for a payable
+// Lesson, not fall back to base-only pay and accept a clean preview.
+$goldenOverride = (new LessonPayabilityService())->override($reconLessonId, 'payable', 'operator_decision', array(
+    'evidence_channel' => 'staff_record', 'evidence_reference' => 'runtime-cm-golden-payable-' . $reconLessonId, 'evidence_at' => $now,
+), 'runtime-cm-golden-override-' . $reconLessonId . '-' . bin2hex(random_bytes(4)));
+dzn_intro_assert(($goldenOverride['disposition'] ?? '') === 'payable' && (int) ($goldenOverride['override_id'] ?? 0) > 0, 'payable override fixture for golden-hour read-failure proof failed');
+$goldenDetailInserted = $wpdb->insert($p . 'finance_golden_hour_details', array(
+    'snapshot_id' => (int) $reconSnapshotRow->id, 'snapshot_correction_id' => 0,
+    'snapshot_version_reference' => 'S' . (int) $reconSnapshotRow->id . ':C0',
+    'lesson_id' => $reconLessonId, 'policy_setting_version' => 1,
+    'service_area_key' => 'AU', 'policy_timezone' => 'Australia/Brisbane',
+    'lesson_starts_at_utc' => (string) $reconSnapshotRow->occurrence_starts_at_utc,
+    'lesson_ends_at_utc' => (string) $reconSnapshotRow->occurrence_ends_at_utc,
+    'base_amount_minor' => (int) $reconSnapshotRow->derived_amount_minor,
+    'currency' => (string) $reconSnapshotRow->currency,
+    'eligible_seconds' => 1800, 'eligible_minutes' => 30,
+    'window_breakdown' => wp_json_encode(array(array('basis_points' => 2000, 'seconds' => 1800, 'minutes' => 30, 'bonus_minor' => 800, 'window_start' => '16:00', 'window_end' => '21:00', 'weekdays' => array(1, 2, 3, 4, 5)))),
+    'window_definitions' => wp_json_encode(array(array('source' => 'AU', 'timezone' => 'Australia/Brisbane', 'weekdays' => array(1, 2, 3, 4, 5), 'start' => '16:00', 'end' => '21:00', 'bonus_basis_points' => 2000))),
+    'total_bonus_minor' => 800,
+    'committed_total_minor' => (int) $reconSnapshotRow->derived_amount_minor + 800,
+    'calculation_version' => 'golden_hour_pay_v1', 'calculation_outcome' => 'bonus_applied', 'review_reason' => null,
+    'created_at' => $now, 'created_by' => 1,
+));
+dzn_intro_assert($goldenDetailInserted === 1, 'committed golden-hour bonus fixture insert failed: ' . $wpdb->last_error);
+$goldenDetailId = (int) $wpdb->insert_id;
+$GLOBALS['wpdb'] = $swapWpdb('fail_golden_once');
+$goldenCliFailure = null;
+try {
+    $reconciliation->lessonlessEvidence($lessonlessExceptionId, $batchRunId, $now);
+} catch (\InvalidArgumentException $error) {
+    $goldenCliFailure = $error;
+} finally {
+    $GLOBALS['wpdb'] = $lessonlessRealWpdb;
+    $wpdb = $lessonlessRealWpdb;
+}
+dzn_intro_assert($goldenCliFailure !== null && $goldenCliFailure->getMessage() === 'finance_reconciliation_evidence_unavailable', 'the read-only validator must refuse when a committed golden-hour bonus detail cannot be read: ' . ($goldenCliFailure?->getMessage() ?? 'no refusal'));
+$GLOBALS['wpdb'] = $swapWpdb('fail_golden_once');
+$goldenResolveFailure = null;
+try {
+    $reconciliation->resolveException($lessonlessExceptionId, array('resolution_note' => 'Golden detail read failure', 'evidence_batch_run_id' => $batchRunId), 'runtime-golden-read-failure-' . bin2hex(random_bytes(4)));
+} catch (\Throwable $error) {
+    $goldenResolveFailure = $error;
+} finally {
+    $GLOBALS['wpdb'] = $lessonlessRealWpdb;
+    $wpdb = $lessonlessRealWpdb;
+}
+dzn_intro_assert($goldenResolveFailure !== null && $goldenResolveFailure->getMessage() === 'finance_reconciliation_evidence_unavailable', 'resolution must refuse when a committed golden-hour bonus detail cannot be read: ' . ($goldenResolveFailure?->getMessage() ?? 'no refusal'));
+$goldenFailureException = $wpdb->get_row($wpdb->prepare("SELECT state FROM {$p}finance_exceptions WHERE id=%d", $lessonlessExceptionId));
+dzn_intro_assert($goldenFailureException !== null && (string) $goldenFailureException->state === 'open' && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='lessonless_resolution_evidence'", $lessonlessExceptionId)) === 0, 'a golden-hour detail read failure must leave the exception open and write no resolution evidence');
+$wpdb->delete($p . 'finance_golden_hour_details', array('id' => $goldenDetailId));
+
+// Orphan occurrence creation/refusal remains valid; run keyless report before any resolution so the
+// exact main exception stays open for both missing-material refusal and provisioned-key validation.
+$savedSecretKey = get_site_option('secret_key');
+if (!is_string($savedSecretKey) || $savedSecretKey === '') {
+    FinanceSupport::key('runtime-finance-key-material-ensure');
+    $savedSecretKey = get_site_option('secret_key');
+}
+dzn_intro_assert(is_string($savedSecretKey) && $savedSecretKey !== '', 'Finance runtime must have provisioned custom-scheme key material before the keyless proof');
+$saltOptionNames = "'secret_key','_wp_salt_finance_v1','auth_key','auth_salt','secure_auth_key','secure_auth_salt','logged_in_key','logged_in_salt','nonce_key','nonce_salt'";
+$saltOptionsBefore = $wpdb->get_results("SELECT option_name,option_value FROM {$wpdb->options} WHERE option_name IN ({$saltOptionNames}) ORDER BY option_name", ARRAY_A);
+$expectedOptionsWithoutSecret = array_values(array_filter((array) $saltOptionsBefore, static fn(array $row): bool => (string) $row['option_name'] !== 'secret_key'));
+delete_site_option('secret_key');
+dzn_intro_assert(get_site_option('secret_key') === false, 'keyless fixture must remove the existing secret_key option');
+$runKeylessHelper = static function (string $exceptionRef, string $batchRef) use ($raceDir): array {
+    $baseEnv = getenv();
+    if (!is_array($baseEnv)) $baseEnv = array();
+    $env = array_merge($baseEnv, array(
+        'DZN_WP_ROOT' => ABSPATH,
+        'DZN_CM_KEYLESS_ACTION' => 'lessonless_report',
+        'DZN_CM_KEYLESS_EXCEPTION' => $exceptionRef,
+        'DZN_CM_KEYLESS_BATCH_RUN' => $batchRef,
+    ));
+    $process = proc_open(array(PHP_BINARY, __DIR__ . '/finance-cm-keyless-cli-helper.php'), array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes, null, $env);
+    if (!is_resource($process)) throw new RuntimeException('Failed to start Finance CM keyless helper');
+    $stdout = (string) stream_get_contents($pipes[1]);
+    $stderr = (string) stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    $exit = proc_close($process);
+    $decoded = json_decode(trim($stdout), true);
+    if (!is_array($decoded)) throw new RuntimeException('Finance CM keyless helper returned invalid output: ' . $stdout . ' stderr=' . $stderr . ' exit=' . $exit);
+    if ($exit !== 0 || empty($decoded['ok'])) throw new RuntimeException('Finance CM keyless helper failed: ' . json_encode($decoded) . ' stderr=' . $stderr);
+    return $decoded;
+};
+$keylessRefusal = $runKeylessHelper((string) $lessonlessExceptionId, (string) $batchRunId);
+dzn_intro_assert(($keylessRefusal['result'] ?? '') === 'refused' && ($keylessRefusal['message'] ?? '') === 'finance_reconciliation_evidence_unavailable' && ($keylessRefusal['secret_key_present'] ?? true) === false, 'fresh-process read-only report with missing Finance key material must refuse cleanly: ' . json_encode($keylessRefusal));
+$saltOptionsAfterRefusal = $wpdb->get_results("SELECT option_name,option_value FROM {$wpdb->options} WHERE option_name IN ({$saltOptionNames}) ORDER BY option_name", ARRAY_A);
+dzn_intro_assert($saltOptionsAfterRefusal === $expectedOptionsWithoutSecret && get_site_option('secret_key') === false, 'keyless refusal must not initialize or persist fallback key material or alter salt options');
+update_site_option('secret_key', $savedSecretKey);
 $serviceEvidence = $reconciliation->lessonlessEvidence($lessonlessExceptionId, $batchRunId, $now);
+$keylessAccepted = $runKeylessHelper((string) $lessonlessExceptionId, (string) $batchRunId);
+dzn_intro_assert(($keylessAccepted['result'] ?? '') === 'accepted' && ($keylessAccepted['digest'] ?? '') === (string) $serviceEvidence['evidence_digest'] && ($keylessAccepted['secret_key_present'] ?? false) === true, 'fresh-process report with provisioned key material must validate existing digests unchanged: ' . json_encode($keylessAccepted));
 dzn_intro_assert(count((array) $serviceEvidence['affected_periods']) === 3 && strlen((string) $serviceEvidence['evidence_digest']) === 64, 'exact-exception evidence must cover all three affected periods with a full digest');
 $evidenceCli = new \Delnavazan\Platform\Admin\Cli\FinanceRecoveryCommand();
 $evidenceCli->lessonless_evidence(array((string) $lessonlessExceptionId, (string) $batchRunId), array());
@@ -1299,6 +1396,35 @@ $manualCapture = (new LessonFinanceOrchestrationService())->retryCapture($manual
 dzn_intro_assert($manualCapture['state'] === 'captured' && (int) ($manualCapture['snapshot_id'] ?? 0) > 0, 'manual producer Lesson snapshot recovery failed: ' . json_encode($manualCapture));
 $manualResolved = $reconciliation->resolveException($manualLessonlessId, array('resolution_note' => 'Real manual producer exact evidence', 'evidence_batch_run_id' => $manualRunId), 'runtime-manual-resolved-' . bin2hex(random_bytes(4)));
 dzn_intro_assert((string) ($manualResolved['state'] ?? '') === 'resolved', 'a real manual-draft producer command recorded after a clock tick with a coherent replay occurrence must resolve through durable batch command identity and period evidence');
+
+// Out-of-order refusal commits: the later-started command commits before the earlier-started one;
+// occurrence chronology is defined at the serialized write, so complete history stays provable.
+$orderRunA = $insertBatch('1405-13', $manualPeriodStart, $manualPeriodEnd, array(array('teacher_id' => $manualTeacherId, 'state' => 'failed', 'reason' => 'snapshot_missing_for_lesson', 'missing_count' => 1)), gmdate('Y-m-d H:i:s', time() - 1000), gmdate('Y-m-d H:i:s', time() - 990), 'draft_only', 'persian_month:1405-13:runtime-order-a');
+$orderRunB = $insertBatch('1405-14', $manualPeriodStart, $manualPeriodEnd, array(array('teacher_id' => $manualTeacherId, 'state' => 'failed', 'reason' => 'snapshot_missing_for_lesson', 'missing_count' => 1)), gmdate('Y-m-d H:i:s', time() - 1100), gmdate('Y-m-d H:i:s', time() - 1090), 'draft_only', 'persian_month:1405-14:runtime-order-b');
+$orderLaterStart = gmdate('Y-m-d H:i:s', time() - 100);
+$orderEarlierStart = gmdate('Y-m-d H:i:s', time() - 3600);
+$orderCommandA = $insertRefusalCommandForRun($orderRunA, $manualTeacherId, $orderLaterStart);
+$orderCommandB = $insertRefusalCommandForRun($orderRunB, $manualTeacherId, $orderEarlierStart);
+$orderRow = static function (object $command) use ($manualTeacherId): array {
+    return array(
+        'command_domain' => \Delnavazan\Platform\Core\Application\Finance\FinanceRule::DOMAIN,
+        'operation' => 'draft',
+        'command_key_digest' => (string) $command->command_key_digest,
+        'command_payload_digest' => (string) $command->command_payload_digest,
+        'teacher_id' => $manualTeacherId, 'statement_id' => null,
+        'result_state' => \Delnavazan\Platform\Core\Application\Finance\FinanceRule::COMMAND_REFUSAL_STATE,
+        'result_statement_id' => null, 'reason_code' => 'snapshot_missing_for_lesson',
+        'created_at' => (string) $command->created_at, 'created_by' => 1,
+    );
+};
+// A (later start) commits first; B (earlier start) commits after it.
+FinanceSupport::commitRefusal($manualLockFor(1), 'finance_statement_commands', $orderRow($orderCommandA), 'snapshot_missing_for_lesson', 'Synthetic out-of-order occurrence A', array('teacher_id' => $manualTeacherId), 1, null);
+FinanceSupport::commitRefusal($manualLockFor(1), 'finance_statement_commands', $orderRow($orderCommandB), 'snapshot_missing_for_lesson', 'Synthetic out-of-order occurrence B', array('teacher_id' => $manualTeacherId), 1, null);
+$orderExceptionRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_exceptions WHERE teacher_id=%d AND lesson_id IS NULL AND reason_code='snapshot_missing_for_lesson' AND state='open' ORDER BY id DESC LIMIT 1", $manualTeacherId));
+dzn_intro_assert($orderExceptionRow !== null && (int) $orderExceptionRow->occurrence_count === 2, 'out-of-order refusal commits must create one coherent two-occurrence lessonless exception');
+$orderAuditTimes = $wpdb->get_col($wpdb->prepare("SELECT occurred_at FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='snapshot_missing_for_lesson' ORDER BY occurred_at,id", (int) $orderExceptionRow->id));
+$orderResolved = $reconciliation->resolveException((int) $orderExceptionRow->id, array('resolution_note' => 'Out-of-order serialized chronology', 'evidence_batch_run_id' => $orderRunA), 'runtime-out-of-order-' . bin2hex(random_bytes(4)));
+dzn_intro_assert((string) ($orderResolved['state'] ?? '') === 'resolved' && count($orderAuditTimes) === 2 && (string) $orderAuditTimes[0] === (string) $orderExceptionRow->detected_at && (string) $orderAuditTimes[1] === (string) $orderExceptionRow->last_seen_at, 'complete refusal history must remain provable when an earlier-started command commits later; chronology must match actual audit timestamps');
 
 // A fresh exact exception with no originating command/audit cannot be closed by a valid clean later
 // batch run (active Lesson present), proving provenance rejection not emptiness.

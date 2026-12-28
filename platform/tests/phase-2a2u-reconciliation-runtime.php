@@ -80,7 +80,7 @@ dzn_u_fix_assert(array_key_exists('attempted_without_result',$crossCheck)&&$cros
 // resolveException takes the root its own target scope selects, and moves only the exception row.
 $teacherExceptionId=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}finance_exceptions WHERE state='open' AND teacher_id=%d ORDER BY id LIMIT 1",$teacherId));
 if($teacherExceptionId<1){
-    $teacherExceptionId=\Delnavazan\Platform\Core\Application\Finance\FinanceSupport::exception('snapshot_missing_for_lesson','A synthetic teacher-scoped exception',array('teacher_id'=>$teacherId),1,gmdate('Y-m-d H:i:s'),null);
+    $teacherExceptionId=\Delnavazan\Platform\Core\Application\Finance\FinanceSupport::exception('reconciliation_finding_open','A synthetic teacher-scoped exception',array('teacher_id'=>$teacherId),1,gmdate('Y-m-d H:i:s'),null);
 }
 $resolved=$reconciliation->resolveException($teacherExceptionId,array('resolution_note'=>'checked'),dzn_u_fix_key('resolve-teacher'));
 dzn_u_fix_assert((string)$resolved['state']==='resolved','resolveException moves its target exception');

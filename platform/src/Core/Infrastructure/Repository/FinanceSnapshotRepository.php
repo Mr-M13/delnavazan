@@ -1,6 +1,8 @@
 <?php
 namespace Delnavazan\Platform\Core\Infrastructure\Repository;
 
+use Delnavazan\Platform\Core\Application\Finance\FinanceRule;
+
 /** Persistence boundary for the Phase 2A.2-U per-Lesson snapshots and their correction chain. */
 final class FinanceSnapshotRepository extends FinanceRepository {
     public function __construct(){parent::__construct();}
@@ -48,6 +50,10 @@ final class FinanceSnapshotRepository extends FinanceRepository {
     }
     public function correctionsForLesson(int $lessonId):array{
         return $this->many("SELECT * FROM {$this->p}finance_snapshot_corrections WHERE lesson_id=%d ORDER BY id",$lessonId);
+    }
+    /** Number of recorded capture refusals for this Lesson; used to advance the convergence retry key. */
+    public function refusedCaptureCount(int $lessonId):int{
+        return (int)$this->value("SELECT COUNT(*) FROM {$this->p}finance_snapshot_commands WHERE lesson_id=%d AND operation='capture' AND result_state=%s",$lessonId,FinanceRule::COMMAND_REFUSAL_STATE);
     }
     public function command(string $digest):?object{return $this->one("SELECT * FROM {$this->p}finance_snapshot_commands WHERE command_key_digest=%s",$digest);}
     public function commandById(int $id):?object{return $this->one("SELECT * FROM {$this->p}finance_snapshot_commands WHERE id=%d",$id);}

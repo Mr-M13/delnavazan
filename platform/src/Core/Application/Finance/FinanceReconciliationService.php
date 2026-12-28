@@ -122,20 +122,85 @@ final class FinanceReconciliationService {
         $hint=$this->reconciliation->exceptionById($exceptionId);
         if(!$hint)throw new FinanceRefusalException('finance_parent_not_live','The exception does not exist');
         $teacherId=$hint->teacher_id===null?null:(int)$hint->teacher_id;
+        $lessonlessSnapshot=(string)$hint->reason_code==='snapshot_missing_for_lesson'&&$hint->lesson_id===null;
+        $evidenceBatchRunId=0;
+        if($lessonlessSnapshot){
+            $rawEvidence=$input['evidence_batch_run_id']??($input['reconciliation_run_id']??null);
+            $rawText=is_int($rawEvidence)?(string)$rawEvidence:(is_string($rawEvidence)?$rawEvidence:'');
+            if($rawText===''||preg_match('/^[1-9][0-9]{0,18}$/D',$rawText)!==1)throw new \InvalidArgumentException('finance_reconciliation_evidence_required');
+            $parsedEvidence=filter_var($rawText,FILTER_VALIDATE_INT,array('options'=>array('min_range'=>1)));
+            if(!is_int($parsedEvidence)||(string)$parsedEvidence!==$rawText)throw new \InvalidArgumentException('finance_reconciliation_evidence_required');
+            $evidenceBatchRunId=$parsedEvidence;
+        }
         $payload=FinanceSupport::payload(array('exception_id'=>$exceptionId,'operation'=>'resolve_exception'));
         $command=array('command_domain'=>FinanceRule::DOMAIN,'operation'=>'resolve_exception','command_key_digest'=>$digest,'command_payload_digest'=>$payload,'teacher_id'=>$teacherId,'run_id'=>null,'exception_id'=>$exceptionId,'result_state'=>FinanceRule::commandSuccessState('resolve_exception'),'result_run_id'=>null,'result_exception_id'=>$exceptionId,'reason_code'=>null,'created_at'=>$now,'created_by'=>$actor);
         $lock=$teacherId===null?static fn()=>FinanceSupport::lockPolicyRoot(false):static fn()=>FinanceSupport::lockTeacherRoot($teacherId,$actor);
-        return FinanceSupport::runCommand($lock,'finance_reconciliation_commands',$command,function()use($exceptionId,$input,$actor,$now,$payload,$digest,&$command){
+        return FinanceSupport::runCommand($lock,'finance_reconciliation_commands',$command,function()use($exceptionId,$input,$actor,$now,$payload,$digest,$evidenceBatchRunId,&$command){
             if($existing=$this->reconciliation->command($digest))return $this->replay($existing,$payload,'resolve_exception');
             $exception=$this->reconciliation->exceptionById($exceptionId,true);
             if(!$exception||(string)$exception->state!=='open')throw new FinanceRefusalException('finance_parent_not_live','Only an open exception may be resolved',array('teacher_id'=>$exception?(int)$exception->teacher_id:null));
             $note=(string)($input['resolution_note']??'');
             if(trim($note)==='')throw new FinanceRefusalException('finance_vocabulary_member_not_allowed','A resolution records a short bounded note');
-            if($this->reconciliation->resolveException($exceptionId,$actor,$now,substr($note,0,190))!==1)throw new FinanceRefusalException('finance_parent_not_live','The resolution lost its compare-and-swap',array('teacher_id'=>$exception->teacher_id===null?null:(int)$exception->teacher_id));
-            FinanceSupport::audit('finance_exceptions',$exceptionId,'resolve_exception',$actor,$digest,null,$now,null);
+            $resolutionNote=$note;$auditDetail=null;
+            if((string)$exception->reason_code==='snapshot_missing_for_lesson'&&$exception->lesson_id===null){
+                $teacherId=(int)($exception->teacher_id??0);
+                if($teacherId<1||$evidenceBatchRunId<1)throw new \InvalidArgumentException('finance_reconciliation_evidence_required');
+                $batch=$this->reconciliation->batchRunById($evidenceBatchRunId,true);
+                $period=self::batchRunPeriod($batch);
+                if(!$batch||(string)$batch->state!=='completed'||$period===null)throw new \InvalidArgumentException('finance_reconciliation_evidence_invalid');
+                $completedAt=(string)($batch->completed_at??'');
+                if(!FinanceRule::utc($completedAt)||$completedAt>$now)throw new \InvalidArgumentException('finance_reconciliation_evidence_invalid');
+                if(!self::batchRunRecordedSnapshotGap($batch,$teacherId))throw new \InvalidArgumentException('finance_reconciliation_evidence_invalid');
+                [$periodStart,$periodEnd]=$period;
+                if($periodEnd>$now)throw new \InvalidArgumentException('finance_reconciliation_evidence_invalid');
+                try{$preview=$this->statementService->previewPeriod($teacherId,$periodStart,$periodEnd);}
+                catch(\Throwable $error){throw new \InvalidArgumentException('finance_reconciliation_evidence_unavailable');}
+                $missing=array_keys((array)($preview['missing']??array()));
+                if(count($missing)>0||(int)($preview['pending_lessons']??0)>0)throw new \InvalidArgumentException('finance_reconciliation_evidence_missing');
+                if((int)($preview['active_lessons']??0)<1)throw new \InvalidArgumentException('finance_reconciliation_evidence_empty');
+                $evidenceDigest=self::lessonlessEvidenceDigest($teacherId,$evidenceBatchRunId,$periodStart,$periodEnd,$preview);
+                $auditDetail='batch_run='.$evidenceBatchRunId.';period='.$periodStart.'..'.$periodEnd.';evidence_digest='.$evidenceDigest;
+                $resolutionNote=substr(trim($note),0,110).' [batch_run='.$evidenceBatchRunId.';period='.$periodStart.'..'.$periodEnd.';evidence='.substr($evidenceDigest,0,16).']';
+            }
+            if($this->reconciliation->resolveException($exceptionId,$actor,$now,substr($resolutionNote,0,190))!==1)throw new FinanceRefusalException('finance_parent_not_live','The resolution lost its compare-and-swap',array('teacher_id'=>$exception->teacher_id===null?null:(int)$exception->teacher_id));
+            FinanceSupport::audit('finance_exceptions',$exceptionId,'resolve_exception',$actor,$digest,null,$now,$auditDetail);
             $commandId=$this->reconciliation->insertCommand($command);
             return array('exception_id'=>$exceptionId,'state'=>'resolved','command_id'=>$commandId);
         });
+    }
+
+    /** Decode the authoritative historical period of a completed statement batch run snapshot. */
+    public static function batchRunPeriod(?object $batch): ?array{
+        if(!$batch)return null;
+        $decoded=json_decode((string)($batch->result_json??''),true);
+        if(!is_array($decoded))return null;
+        $start=(string)($decoded['period_start']??'');$end=(string)($decoded['period_end']??'');
+        if(!FinanceRule::utc($start)||!FinanceRule::utc($end)||$end<=$start)return null;
+        return array($start,$end);
+    }
+
+    /** Whether this completed batch run itself recorded the Teacher's snapshot-missing gap. */
+    public static function batchRunRecordedSnapshotGap(?object $batch,int $teacherId): bool{
+        if(!$batch||$teacherId<1)return false;
+        $decoded=json_decode((string)($batch->result_json??''),true);
+        if(!is_array($decoded))return false;
+        foreach((array)($decoded['teachers']??array()) as $row){
+            if(!is_array($row)||(int)($row['teacher_id']??0)!==$teacherId)continue;
+            $reason=(string)($row['reason']??'');
+            $missing=(int)($row['missing_count']??0);
+            if($reason==='snapshot_missing_for_lesson'||($missing>0&&$reason===''))return true;
+        }
+        return false;
+    }
+
+    /** Admin/audit digest of the authoritative per-Teacher/per-period preview evidence, no amounts. */
+    public static function lessonlessEvidenceDigest(int $teacherId,int $batchRunId,string $start,string $end,array $preview): string{
+        return hash('sha256',implode('|',array(
+            'teacher='.$teacherId,'batch_run='.$batchRunId,'period='.$start.'..'.$end,
+            'active='.(int)($preview['active_lessons']??0),'archived='.(int)($preview['archived_lessons']??0),
+            'payable='.(int)($preview['payable_lessons']??0),'non_payable='.(int)($preview['non_payable_lessons']??0),
+            'pending='.(int)($preview['pending_lessons']??0),
+        )));
     }
 
     /** The Teachers that hold any Finance fact overlapping the period; a period-wide run's scope. */

@@ -20,13 +20,14 @@ final class MeetMigrationCommand {
         return $id;
     }
 
-    /** Show organizer, classroom, reconciliation and recording counts. */
+    /** Show credential-safe attendance actors, classroom and reconciliation counts. */
     public function status():void{
-        $health=(new GoogleWorkspaceOAuthService())->health();
+        // Credential-safe status: never read OAuth health, decrypt provider secrets, initialize
+        // fallback salts or print the organizer address here. Use the protected read-only production
+        // diagnostic for credential-safe organizer/presence observation.
         $repository=new GoogleWorkspaceRepository();
         $report=(new \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceClassroomReconciler($repository))->report(200);
-        \WP_CLI::log('Organizer: '.$health['organizer_email']);
-        \WP_CLI::log('Connection: '.$health['state'].' · scopes: '.(!empty($health['scope_match'])?'exact':'mismatch').' · credential: '.self::credentialStatusLabel($health));
+        \WP_CLI::log('Organizer: omitted (credential-safe status; use the protected read-only production diagnostic)');
         \WP_CLI::log('Ready classrooms: '.count(array_filter($repository->upcoming(200),static fn($row)=>in_array((string)$row->classroom_state,array('ready','rescheduled'),true))));
         \WP_CLI::log('Missing future lesson classrooms: '.(int)($report['counts']['missing_lesson_classrooms']??0));
         \WP_CLI::log('Missing future booking classrooms: '.(int)($report['counts']['missing_booking_classrooms']??0));
@@ -41,16 +42,6 @@ final class MeetMigrationCommand {
         \WP_CLI::log('Provider evidence actor: '.(ProviderEvidenceSystemActor::isConfigured()?'ready':'unconfigured'));
         \WP_CLI::log('Settlement actor: '.(CanonicalAttendanceSettlementSystemActor::isConfigured()?'ready':'unconfigured'));
         try{\WP_CLI::log('Pending settlements: '.(new CanonicalAttendanceRepository())->pendingSettlementCount());}catch(\Throwable){}
-    }
-
-    /** @param array<string,mixed> $health */
-    private static function credentialStatusLabel(array $health):string{
-        return match((string)($health['credential_status']??'')){
-            'valid'=>'valid',
-            'renewal_pending'=>'access token expired; automatic renewal pending',
-            'renewal_failed'=>'automatic renewal failed; re-authorize required',
-            default=>'credential missing; re-authorize required',
-        };
     }
 
     /**

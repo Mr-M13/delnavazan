@@ -73,6 +73,16 @@ final class DirectTermSystemActor {
         }
     }
 
+    /** Whether a valid, narrowly scoped direct-Term automation principal is configured. */
+    public static function isConfigured(): bool {
+        try {
+            self::ensure();
+            return true;
+        } catch (\Throwable $error) {
+            return false;
+        }
+    }
+
     /** Resolve and validate the configured principal (read-only, fail-closed). */
     public static function ensure(): int {
         $userId = (int) get_option(self::USER_OPTION, 0);

@@ -82,7 +82,7 @@ final class DirectTermActivationWorker {
 
     public static function requeue(int $jobId): void {
         $repository = new DirectTermActivationRepository();
-        if (!$repository->requeueJob($jobId, gmdate('Y-m-d H:i:s'))) {
+        if (!$repository->requeueJob($jobId, gmdate('Y-m-d H:i:s'), (int) get_current_user_id())) {
             throw new \RuntimeException('direct_term_job_not_requeueable');
         }
     }

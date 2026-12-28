@@ -87,16 +87,50 @@ final class DirectTermActivationRepository {
         return $changed === 1;
     }
 
-    public function requeueJob(int $id, string $now): bool {
+    public function requeueJob(int $id, string $now, int $actor = 0): bool {
         global $wpdb;
-        $changed = $wpdb->query($wpdb->prepare(
-            "UPDATE {$this->p}direct_term_activation_jobs
-             SET state='queued',attempt_count=0,next_attempt_at=%s,last_error_code=NULL,last_error_detail=NULL,
-                 lease_token_digest=NULL,lease_expires_at=NULL,updated_at=%s
-             WHERE id=%d AND state IN ('failed','retryable') AND lease_token_digest IS NULL",
-            $now, $now, $id
-        ));
-        return $changed === 1;
+        if ($wpdb->query('START TRANSACTION') === false) throw new \RuntimeException('direct_term_requeue_transaction_failed');
+        try {
+            $row = $wpdb->get_row($wpdb->prepare(
+                "SELECT * FROM {$this->p}direct_term_activation_jobs WHERE id=%d FOR UPDATE",
+                $id
+            ));
+            if (!$row || !in_array((string) $row->state, array('failed', 'retryable'), true) || $row->lease_token_digest !== null) {
+                $wpdb->query('ROLLBACK');
+                return false;
+            }
+            $changed = $wpdb->query($wpdb->prepare(
+                "UPDATE {$this->p}direct_term_activation_jobs
+                 SET state='queued',attempt_count=0,next_attempt_at=%s,last_error_code=NULL,last_error_detail=NULL,
+                     lease_token_digest=NULL,lease_expires_at=NULL,updated_at=%s
+                 WHERE id=%d AND state IN ('failed','retryable') AND lease_token_digest IS NULL",
+                $now, $now, $id
+            ));
+            if ($changed !== 1) {
+                $wpdb->query('ROLLBACK');
+                return false;
+            }
+            $previousState = preg_replace('/[^a-z0-9_]/', '', (string) $row->state) ?: 'unknown';
+            $previousError = preg_replace('/[^a-z0-9_]/', '', (string) ($row->last_error_code ?? '')) ?: 'none';
+            $detail = 'previous_state=' . $previousState . ';previous_attempts=' . (int) $row->attempt_count . ';previous_error_code=' . $previousError;
+            $audit = $wpdb->insert($this->p . 'platform_audit_events', array(
+                'aggregate_type' => 'direct_term_activation_job',
+                'aggregate_id' => $id,
+                'event_type' => 'direct_term.activation_requeued',
+                'actor_type' => $actor > 0 ? 'user' : 'system',
+                'actor_id' => $actor,
+                'reason_code' => null,
+                'safe_detail' => substr($detail, 0, 190),
+                'idempotency_key' => hash('sha256', 'direct-term-requeue:' . $id . ':' . $now . ':' . bin2hex(random_bytes(8))),
+                'occurred_at' => $now,
+            ));
+            if ($audit === false) throw new \RuntimeException('direct_term_requeue_audit_failed');
+            if ($wpdb->query('COMMIT') === false) throw new \RuntimeException('direct_term_requeue_commit_failed');
+            return true;
+        } catch (\Throwable $error) {
+            $wpdb->query('ROLLBACK');
+            throw $error;
+        }
     }
 
     public function releaseJob(int $id, string $state, array $changes, ?string $leaseDigest = null): void {

@@ -283,6 +283,10 @@ final class LessonPayabilityService {
         });
     }
 
+    /** Number of recorded initial-evaluation refusals; advances the initialization retry key after repair. */
+    public function refusedEvaluationCount(int $lessonId):int{
+        return $this->evaluations->refusedEvaluationCount($lessonId);
+    }
     /** The effective payability of one Lesson, proved through the chain validator. */
     public function effective(int $lessonId):?array{
         $row=FinancePayabilityIntegrity::effective($lessonId,$this->evaluations,$this->snapshots);

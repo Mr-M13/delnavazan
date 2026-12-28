@@ -278,7 +278,32 @@ dzn_dt_assert($actorOption > 0, 'the provisioned automation actor option is requ
 update_option(DirectTermSystemActor::USER_OPTION, 0, false);
 DirectTermActivationWorker::run();
 $failedJob = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}direct_term_activation_jobs WHERE id=%d", $jobId));
-dzn_dt_assert($failedJob !== null && (string) $failedJob->state === 'failed' && (string) $failedJob->last_error_code === 'direct_term_automation_unconfigured', 'an unconfigured actor must leave the job failed with the controlled error code');
+dzn_dt_assert($failedJob !== null && (string) $failedJob->state === 'failed' && (string) $failedJob->last_error_code === 'direct_term_automation_unconfigured' && (int) $failedJob->attempt_count === 1, 'an unconfigured actor must leave the job failed with the controlled error code and attempt evidence');
+
+// CM-20261228-06: a real non-actor WordPress account in the actor option must fail validation as
+// unconfigured and must not reach requeue or mutate the failed job's attempt/error evidence.
+$invalidActor = $studentPrincipal > 0 ? $studentPrincipal : $actor;
+dzn_dt_assert($invalidActor !== $actorOption, 'a distinct invalid actor fixture is required');
+update_option(DirectTermSystemActor::USER_OPTION, $invalidActor, false);
+dzn_dt_assert(!DirectTermSystemActor::isConfigured(), 'a non-actor account in the actor option must not report configured');
+$actorRefusal = null;
+try { DirectTermSystemActor::ensure(); } catch (\Throwable $error) { $actorRefusal = $error; }
+dzn_dt_assert($actorRefusal !== null && in_array($actorRefusal->getMessage(), array('direct_term_automation_actor_unverified', 'direct_term_automation_actor_invalid', 'direct_term_automation_actor_role_invalid'), true), 'an invalid actor must fail closed with a controlled reason');
+$unchangedJob = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}direct_term_activation_jobs WHERE id=%d", $jobId));
+dzn_dt_assert($unchangedJob !== null && (string) $unchangedJob->state === 'failed' && (int) $unchangedJob->attempt_count === 1 && (string) $unchangedJob->last_error_code === 'direct_term_automation_unconfigured', 'invalid actor validation must not alter the failed job evidence');
+
+// A competing worker lease must also prevent requeue from resetting a claimed job.
+$repository = new DirectTermActivationRepository();
+$leaseDigest = hash('sha256', 'competing-worker-claim-' . $suffix);
+$nowLease = gmdate('Y-m-d H:i:s');
+dzn_dt_assert($wpdb->update($p . 'direct_term_activation_jobs', array('state' => 'running', 'lease_token_digest' => $leaseDigest, 'lease_expires_at' => gmdate('Y-m-d H:i:s', time() + 600), 'updated_at' => $nowLease), array('id' => $jobId)) === 1, 'competing lease fixture update failed');
+$auditBeforeRequeue = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='direct_term_activation_job' AND aggregate_id={$jobId} AND event_type='direct_term.activation_requeued'");
+dzn_dt_assert($repository->requeueJob($jobId, $nowLease, $actor) === false, 'requeue must refuse a job currently leased by a competing worker');
+$claimedJob = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}direct_term_activation_jobs WHERE id=%d", $jobId));
+dzn_dt_assert($claimedJob !== null && (string) $claimedJob->state === 'running' && (string) $claimedJob->lease_token_digest === $leaseDigest && (int) $claimedJob->attempt_count === 1 && (string) $claimedJob->last_error_code === 'direct_term_automation_unconfigured', 'competing worker claim must keep the lease and failure evidence intact');
+dzn_dt_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='direct_term_activation_job' AND aggregate_id={$jobId} AND event_type='direct_term.activation_requeued'") === $auditBeforeRequeue, 'refused requeue must not record a requeue audit event');
+dzn_dt_assert($wpdb->update($p . 'direct_term_activation_jobs', array('state' => 'failed', 'lease_token_digest' => null, 'lease_expires_at' => null, 'attempt_count' => 1, 'last_error_code' => 'direct_term_automation_unconfigured', 'last_error_detail' => 'direct_term_automation_unconfigured', 'next_attempt_at' => null, 'updated_at' => gmdate('Y-m-d H:i:s')), array('id' => $jobId)) === 1, 'failed job fixture restore failed');
+
 update_option(DirectTermSystemActor::USER_OPTION, $actorOption, false);
 wp_set_current_user($actor);
 $retryCommand = new \Delnavazan\Platform\Admin\Cli\DirectTermCommand();
@@ -288,6 +313,8 @@ dzn_dt_assert($stillFailed !== null && (string) $stillFailed->state === 'failed'
 $retryCommand->retry_job(array((string) $jobId), array('confirm' => \Delnavazan\Platform\Admin\Cli\DirectTermCommand::RETRY_CONFIRM));
 $completedJob = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}direct_term_activation_jobs WHERE id=%d", $jobId));
 dzn_dt_assert($completedJob !== null && (string) $completedJob->state === 'completed' && (int) $completedJob->attempt_count === 1, 'confirmed retry-job must requeue and execute the failed activation to completion');
+$requeueAudit = $wpdb->get_row($wpdb->prepare("SELECT safe_detail,actor_type,actor_id FROM {$p}platform_audit_events WHERE aggregate_type='direct_term_activation_job' AND aggregate_id=%d AND event_type='direct_term.activation_requeued' ORDER BY id DESC LIMIT 1", $jobId));
+dzn_dt_assert($requeueAudit !== null && str_contains((string) $requeueAudit->safe_detail, 'previous_state=failed;previous_attempts=1;previous_error_code=direct_term_automation_unconfigured') && (string) $requeueAudit->actor_type === 'user' && (int) $requeueAudit->actor_id === $actor, 'confirmed requeue must preserve the prior failure/attempt evidence in one audit event');
 $retryCommand->retry_job(array((string) $jobId), array('confirm' => \Delnavazan\Platform\Admin\Cli\DirectTermCommand::RETRY_CONFIRM));
 $completedAgain = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}direct_term_activation_jobs WHERE id=%d", $jobId));
 dzn_dt_assert($completedAgain !== null && (string) $completedAgain->state === 'completed' && (int) $completedAgain->attempt_count === 1, 'retrying a completed job must be an idempotent no-op');

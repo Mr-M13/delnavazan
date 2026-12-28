@@ -1,6 +1,8 @@
 <?php
 namespace Delnavazan\Platform\Core\Infrastructure\Repository;
 
+use Delnavazan\Platform\Core\Application\Finance\FinanceRule;
+
 /** Persistence boundary for the Phase 2A.2-U payability evaluation chain and its overrides. */
 final class FinancePayabilityRepository extends FinanceRepository {
     public function __construct(){parent::__construct();}
@@ -55,6 +57,10 @@ final class FinancePayabilityRepository extends FinanceRepository {
     }
     public function commandsForLesson(int $lessonId):array{
         return $this->many("SELECT * FROM {$this->p}finance_payability_commands WHERE lesson_id=%d ORDER BY id",$lessonId);
+    }
+    /** Number of refused initial-evaluation commands for this Lesson; advances the retry key after repair. */
+    public function refusedEvaluationCount(int $lessonId):int{
+        return (int)$this->value("SELECT COUNT(*) FROM {$this->p}finance_payability_commands WHERE lesson_id=%d AND operation='evaluate' AND result_state=%s",$lessonId,FinanceRule::COMMAND_REFUSAL_STATE);
     }
     public function command(string $digest):?object{return $this->one("SELECT * FROM {$this->p}finance_payability_commands WHERE command_key_digest=%s",$digest);}
     public function commandById(int $id):?object{return $this->one("SELECT * FROM {$this->p}finance_payability_commands WHERE id=%d",$id);}

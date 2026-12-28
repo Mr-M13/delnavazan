@@ -1,6 +1,8 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
+use Delnavazan\Platform\Core\Application\Finance\FinanceSupport;
+use Delnavazan\Platform\Core\Application\Finance\IntroOutcomeFinanceEvidenceService;
 use Delnavazan\Platform\Core\Application\Finance\Pricing\RegionalPricingRule;
 use Delnavazan\Platform\Core\Infrastructure\Repository\PostIntroRepository;
 use Delnavazan\Platform\Core\Support\Identifier;
@@ -260,16 +262,28 @@ final class PostIntroPreparationService {
     private function withdrawIntroLesson(int $lessonId, int $requestId, int $actor, string $now): array {
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
-        $lesson = $wpdb->get_row($wpdb->prepare("SELECT id,lesson_type,booking_request_id,enrolment_id,term_id,status,archived_at FROM {$p}lessons WHERE id=%d FOR UPDATE", $lessonId));
+        // Read the Teacher without a row lock first so the Finance Teacher root is acquired before the
+        // Lesson row lock. Automatic Finance capture takes the root before its own Lesson lock; using
+        // the same order here prevents a correction/capture deadlock.
+        $hint = $wpdb->get_row($wpdb->prepare("SELECT id,teacher_id,lesson_type,booking_request_id FROM {$p}lessons WHERE id=%d", $lessonId));
+        if (!$hint) throw new \InvalidArgumentException('intro_correction_lesson_missing');
+        if ((string) $hint->lesson_type !== 'introductory' || (int) ($hint->booking_request_id ?? 0) !== $requestId) throw new \InvalidArgumentException('intro_correction_outside_scope');
+        $teacherId = (int) ($hint->teacher_id ?? 0);
+        if ($teacherId < 1) throw new \InvalidArgumentException('intro_correction_outside_scope');
+        FinanceSupport::lockTeacherRoot($teacherId, $actor);
+        $lesson = $wpdb->get_row($wpdb->prepare("SELECT id,teacher_id,lesson_type,booking_request_id,enrolment_id,term_id,status,archived_at FROM {$p}lessons WHERE id=%d FOR UPDATE", $lessonId));
         if (!$lesson) throw new \InvalidArgumentException('intro_correction_lesson_missing');
-        if ((string) $lesson->lesson_type !== 'introductory' || (int) ($lesson->booking_request_id ?? 0) !== $requestId) throw new \InvalidArgumentException('intro_correction_outside_scope');
+        if ((string) $lesson->lesson_type !== 'introductory' || (int) ($lesson->booking_request_id ?? 0) !== $requestId || (int) ($lesson->teacher_id ?? 0) !== $teacherId) throw new \InvalidArgumentException('intro_correction_outside_scope');
         if ((int) ($lesson->enrolment_id ?? 0) > 0 || (int) ($lesson->term_id ?? 0) > 0) throw new \InvalidArgumentException('intro_correction_outside_scope');
         $residualSlotAuthorities = $wpdb->get_col($wpdb->prepare("SELECT id FROM {$p}canonical_continuation_slot_authorities WHERE intro_lesson_id=%d", $lessonId)) ?: array();
         if ($lesson->archived_at !== null) return array('lesson_id' => $lessonId, 'residual_slot_authority_ids' => array_map('intval', $residualSlotAuthorities));
+        (new IntroOutcomeFinanceEvidenceService())->assertUncompensatedAndAuditUnderTeacherRoot($lessonId, $teacherId, $actor, 'intro-outcome-correction:' . $lessonId . ':' . $requestId, $now);
+        $financeTables = array_map(static fn(string $name): string => $p . $name, IntroOutcomeFinanceEvidenceService::financeLessonReferenceTables());
         $tables = (array) $wpdb->get_col("SELECT DISTINCT TABLE_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_NAME='lesson_id'");
         foreach ($tables as $table) {
             $table = (string) $table;
             if (strpos($table, $p) !== 0 || $table === $p . 'lessons' || $table === $p . 'lesson_schedule_versions') continue;
+            if (in_array($table, $financeTables, true)) continue;
             if ((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$table} WHERE lesson_id=%d", $lessonId)) > 0) throw new \InvalidArgumentException('intro_correction_outside_scope');
         }
         $changed = $wpdb->query($wpdb->prepare(

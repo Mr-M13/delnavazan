@@ -7,6 +7,14 @@
  * use the same atomic Lesson transition and neither may touch a canonical Term Lesson.
  */
 namespace Delnavazan\Platform\Core\Application\Finance {
+    final class LessonPayabilityService {
+        public static ?array $effectiveResult = null;
+        public static ?\Throwable $effectiveThrow = null;
+        public function effective(int $lessonId): ?array {
+            if (self::$effectiveThrow !== null) throw self::$effectiveThrow;
+            return self::$effectiveResult;
+        }
+    }
     final class LessonFinanceOrchestrationService {
         public static array $retryCalls = array();
         public static array $retryResult = array();
@@ -32,11 +40,16 @@ namespace {
         public int $snapshotId = 0;
         public array $updates = array();
         public array $queries = array();
+        public array $failQueries = array();
         public function prepare(string $sql, mixed ...$args): string { return $sql; }
         public function get_row(string $sql): ?object { return $this->row; }
-        public function get_var(string $sql): string { return (string) $this->snapshotId; }
+        public function get_var(string $sql): string {
+            if (str_contains($sql, 'COUNT(*)')) return '0';
+            return (string) $this->snapshotId;
+        }
+        public function get_results(string $sql): array { return array(); }
         public function update(string $table, array $data, array $where): int { $this->updates[] = array($table, $data, $where); return 1; }
-        public function query(string $sql): bool { $this->queries[] = $sql; return true; }
+        public function query(string $sql): bool { $this->queries[] = $sql; return !in_array($sql, $this->failQueries, true); }
     }
     final class DznFakeWpCliExit extends RuntimeException {}
     final class WP_CLI {
@@ -60,6 +73,7 @@ namespace {
 
     require_once dirname(__DIR__) . '/src/Core/Application/LessonService.php';
     require_once dirname(__DIR__) . '/src/Admin/Cli/FinanceRecoveryCommand.php';
+    require_once dirname(__DIR__) . '/src/Admin/Cli/DirectTermCommand.php';
 
     $assert = static function (bool $condition, string $message): void {
         if (!$condition) throw new RuntimeException($message);
@@ -135,6 +149,29 @@ namespace {
     $assert(count($GLOBALS['dzn_intro_outcome_capture']) === 3, 'the Finance seam must have been attempted after commit');
     $GLOBALS['dzn_intro_outcome_capture_throw'] = false;
 
+    // CM-20261228-04: a failed START TRANSACTION or COMMIT must fail closed before Finance capture.
+    $GLOBALS['wpdb']->queries = array();
+    $GLOBALS['wpdb']->failQueries = array('START TRANSACTION');
+    $refresh();
+    $captureBefore = count($GLOBALS['dzn_intro_outcome_capture']);
+    $updatesBefore = count($GLOBALS['wpdb']->updates);
+    $caught = null;
+    try { $service->completeScheduledIntroductory(41, 73); }
+    catch (RuntimeException $error) { $caught = $error; }
+    $assert($caught !== null && $caught->getMessage() === 'intro_lesson_transaction_failed', 'a failed START TRANSACTION must fail closed');
+    $assert(count($GLOBALS['wpdb']->updates) === $updatesBefore && count($GLOBALS['dzn_intro_outcome_capture']) === $captureBefore, 'a failed START TRANSACTION must neither update the Lesson nor invoke Finance capture');
+    $GLOBALS['wpdb']->failQueries = array('COMMIT');
+    $GLOBALS['wpdb']->queries = array();
+    $refresh();
+    $captureBefore = count($GLOBALS['dzn_intro_outcome_capture']);
+    $caught = null;
+    try { $service->completeScheduledIntroductory(41, 73); }
+    catch (RuntimeException $error) { $caught = $error; }
+    $assert($caught !== null && $caught->getMessage() === 'intro_lesson_commit_failed', 'a failed COMMIT must fail closed');
+    $assert(in_array('ROLLBACK', $GLOBALS['wpdb']->queries, true), 'a failed COMMIT must roll back the attempted completion transaction');
+    $assert(count($GLOBALS['dzn_intro_outcome_capture']) === $captureBefore, 'a failed COMMIT must not invoke Finance capture');
+    $GLOBALS['wpdb']->failQueries = array();
+
     // Recovery CLI: report-first, capability-gated, exact confirm token, delegates to retryCapture,
     // truthful about existing snapshots/pending payability and sanitises exception text.
     $commandClass = \Delnavazan\Platform\Admin\Cli\FinanceRecoveryCommand::class;
@@ -154,6 +191,8 @@ namespace {
         \Delnavazan\Platform\Core\Application\Finance\LessonFinanceOrchestrationService::$retryCalls = array();
         \Delnavazan\Platform\Core\Application\Finance\LessonFinanceOrchestrationService::$retryResult = array();
         \Delnavazan\Platform\Core\Application\Finance\LessonFinanceOrchestrationService::$retryThrow = null;
+        \Delnavazan\Platform\Core\Application\Finance\LessonPayabilityService::$effectiveResult = null;
+        \Delnavazan\Platform\Core\Application\Finance\LessonPayabilityService::$effectiveThrow = null;
     };
 
     $resetCli();
@@ -187,11 +226,23 @@ namespace {
     $GLOBALS['wpdb']->snapshotId = 77;
     $command->backfill_snapshot(array('155'), array());
     $assert(\Delnavazan\Platform\Core\Application\Finance\LessonFinanceOrchestrationService::$retryCalls === array(), 'existing-snapshot report mode must make no change');
-    $assert(str_contains(implode("\n", WP_CLI::$logs), 'already has immutable Finance snapshot #77'), 'existing-snapshot report mode must state the snapshot exists');
+    $assert(str_contains(implode("\n", WP_CLI::$logs), 'already has immutable Finance snapshot #77') && str_contains(implode("\n", WP_CLI::$logs), 'No missing-snapshot recovery'), 'existing-snapshot report mode must state the snapshot exists and no missing-snapshot recovery is offered');
     $resetCli();
     \Delnavazan\Platform\Core\Application\Finance\LessonFinanceOrchestrationService::$retryResult = array('state' => 'captured', 'snapshot_id' => 77, 'payability' => 'non_payable');
     $command->backfill_snapshot(array('155'), array('confirm' => 'BACKFILL_FINANCE_SNAPSHOT'));
-    $assert(\Delnavazan\Platform\Core\Application\Finance\LessonFinanceOrchestrationService::$retryCalls === array(155), 'existing-snapshot confirm mode must converge payability through retryCapture');
+    $assert(\Delnavazan\Platform\Core\Application\Finance\LessonFinanceOrchestrationService::$retryCalls === array(155), 'existing-snapshot confirm mode with genuinely missing payability must initialize it through retryCapture');
+
+    // CM-20261228-02: when an effective evaluation (including an override) already exists, an
+    // existing-snapshot confirm is a no-op and never calls the payability/evaluation seam.
+    $resetCli();
+    \Delnavazan\Platform\Core\Application\Finance\LessonPayabilityService::$effectiveResult = array('disposition' => 'pending', 'override_id' => 5);
+    $command->backfill_snapshot(array('155'), array('confirm' => 'BACKFILL_FINANCE_SNAPSHOT'));
+    $assert(\Delnavazan\Platform\Core\Application\Finance\LessonFinanceOrchestrationService::$retryCalls === array(), 'existing snapshot with effective payability must not call retryCapture');
+    $assert(str_contains(implode("\n", WP_CLI::$successes), 'no change made') && str_contains(implode("\n", WP_CLI::$successes), 'override was written'), 'existing-snapshot confirm with effective payability must report the preserved no-change outcome');
+    $resetCli();
+    \Delnavazan\Platform\Core\Application\Finance\LessonPayabilityService::$effectiveResult = array('disposition' => 'pending', 'override_id' => 5);
+    $command->backfill_snapshot(array('155'), array());
+    $assert(str_contains(implode("\n", WP_CLI::$logs), 'no confirmation is needed'), 'existing-snapshot report with effective payability must not invite confirmation');
 
     $resetCli();
     \Delnavazan\Platform\Core\Application\Finance\LessonFinanceOrchestrationService::$retryResult = array('state' => 'finance_pending', 'reason' => 'payability_pending', 'snapshot_id' => 77);
@@ -211,6 +262,31 @@ namespace {
     try { $command->backfill_snapshot(array('155'), array('confirm' => 'BACKFILL_FINANCE_SNAPSHOT')); } catch (DznFakeWpCliExit $error) { $caught = $error; }
     $assert($caught !== null && $caught->getMessage() === 'Finance snapshot backfill was refused.', 'exception text from retryCapture must be sanitised');
     $assert(!str_contains($caught->getMessage(), 'secret-provider-detail'), 'raw exception detail must not leak through the CLI');
+
+    // CM-20261228-06: malformed, signed, zero-padded and overflowing CLI identifiers are refused
+    // before any read/mutation, and the Direct-Term actor is validated before requeue.
+    $GLOBALS['wpdb']->snapshotId = 0;
+    foreach (array('0', '01', '1.0', '1e2', '-1', 'abc', '9223372036854775808', '99999999999999999999', ' 155') as $malformedId) {
+        $resetCli();
+        $caught = null;
+        try { $command->backfill_snapshot(array($malformedId), array()); } catch (DznFakeWpCliExit $error) { $caught = $error; }
+        $assert($caught !== null && str_starts_with($caught->getMessage(), 'A positive Lesson id is required'), 'malformed Finance Lesson id must be refused: ' . $malformedId);
+        $assert(\Delnavazan\Platform\Core\Application\Finance\LessonFinanceOrchestrationService::$retryCalls === array(), 'malformed Finance Lesson id must not reach retryCapture');
+        $resetCli();
+        $caught = null;
+        try { $command->lessonless_evidence(array($malformedId, '12'), array()); } catch (DznFakeWpCliExit $error) { $caught = $error; }
+        $assert($caught !== null && str_starts_with($caught->getMessage(), 'A positive Teacher id is required'), 'malformed lessonless Teacher id must be refused: ' . $malformedId);
+        $resetCli();
+        $caught = null;
+        try { $command->lessonless_evidence(array('15', $malformedId), array()); } catch (DznFakeWpCliExit $error) { $caught = $error; }
+        $assert($caught !== null && str_starts_with($caught->getMessage(), 'A positive completed statement batch run id is required'), 'malformed lessonless batch-run id must be refused: ' . $malformedId);
+    }
+    $directTerm = new \Delnavazan\Platform\Admin\Cli\DirectTermCommand();
+    foreach (array('0', '01', '1.0', '1e2', '-1', 'abc', '9223372036854775808', '99999999999999999999', ' 1') as $malformedId) {
+        $caught = null;
+        try { $directTerm->retry_job(array($malformedId), array()); } catch (DznFakeWpCliExit $error) { $caught = $error; }
+        $assert($caught !== null && str_starts_with($caught->getMessage(), 'A positive direct-Term activation job id is required'), 'malformed Direct-Term job id must be refused: ' . $malformedId);
+    }
 
     unset($GLOBALS['dzn_intro_outcome_caps']);
     echo "PASS introductory Lesson completion separates booking and standalone authority\n";

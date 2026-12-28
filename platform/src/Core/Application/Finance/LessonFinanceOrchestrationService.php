@@ -42,20 +42,23 @@ final class LessonFinanceOrchestrationService {
         $pending = array('state'=>'finance_pending','reason'=>null,'snapshot_id'=>null,'payability'=>null,'bonus_minor'=>0,'total_minor'=>null);
         $actor = (int) get_current_user_id();
         $rawKey = 'lesson-finance-capture-debt:' . $lessonId . ':' . $trigger;
+        $existingSnapshot = null;
         try {
-            $version = $this->applicableVersion($lessonId);
-            if (!$version) {
-                $pending['reason'] = 'occurrence_anchor_missing';
-                return $this->defer($lessonId, $trigger, $pending, $actor, $rawKey);
-            }
-            $existingSnapshotId = $this->snapshots->existingSnapshotId($lessonId);
-            if ($existingSnapshotId !== null) {
-                // An earlier refused attempt permanently owns its refused row under the original
-                // base digest; a later convergence must not replay that refusal once the immutable
-                // snapshot exists. This dedicated key enters the existing-snapshot convergence
-                // branch while the refusal evidence stays intact under its own digest.
-                $rawKey = 'lesson-finance-capture-converged:' . $lessonId . ':' . (int) $version->id . ':' . $existingSnapshotId;
+            $existingSnapshot = $this->snapshots->existingSnapshot($lessonId);
+            if ($existingSnapshot !== null) {
+                // An earlier refused convergence attempt must not replay forever: its refusal count is
+                // part of the retry generation, while a successful convergence converges on the same
+                // deterministic key for later replays. The immutable snapshot's own schedule anchor is
+                // used when the canonical schedule pointer is no longer available.
+                $refusedCaptureCount = $this->snapshots->refusedCaptureCount($lessonId);
+                $rawKey = 'lesson-finance-capture-converged:' . $lessonId . ':' . (int) $existingSnapshot->schedule_version_id . ':' . (int) $existingSnapshot->id
+                    . ($refusedCaptureCount > 0 ? ':retry:' . $refusedCaptureCount : '');
             } else {
+                $version = $this->applicableVersion($lessonId);
+                if (!$version) {
+                    $pending['reason'] = 'occurrence_anchor_missing';
+                    return $this->defer($lessonId, $trigger, $pending, $actor, $rawKey);
+                }
                 $baseKey = 'lesson-finance-capture:' . $lessonId . ':' . (int) $version->id;
                 // A previously refused attempt must not replay its refusal forever: while a debt is open
                 // the retry key carries the debt generation, and once capture succeeds it converges on
@@ -74,6 +77,10 @@ final class LessonFinanceOrchestrationService {
             $snapshotId = (int) ($capture['snapshot_id'] ?? 0);
             if ($snapshotId < 1) {
                 $pending['reason'] = 'snapshot_missing_for_lesson';
+                if ($existingSnapshot !== null || $this->snapshots->existingSnapshotId($lessonId) !== null) {
+                    $pending['snapshot_id'] = $existingSnapshot !== null ? (int) $existingSnapshot->id : $this->snapshots->existingSnapshotId($lessonId);
+                    return $pending;
+                }
                 return $this->defer($lessonId, $trigger, $pending, $actor, $rawKey);
             }
             // A successful capture clears the durable pending debt an earlier attempt created. A
@@ -87,13 +94,25 @@ final class LessonFinanceOrchestrationService {
             $state = 'captured';
             $disposition = null;
             try {
-                $evaluation = $this->payability->evaluate($lessonId, 'lesson-payability-evaluate:' . $lessonId . ':' . $snapshotId);
-                $disposition = (string) ($evaluation['disposition'] ?? '');
-                if ($disposition === '') {
-                    // A replay of the recorded evaluation returns its ids without restating the
-                    // disposition; read the effective evaluation so reporting stays truthful.
-                    $currentPayability = $this->payability->effective($lessonId);
+                // Existing payability — including an authorised override recorded under any command
+                // key — is authoritative and is never re-derived by snapshot convergence. Payability
+                // is initialized only when no effective evaluation exists; a refused initialization
+                // advances its retry key after the underlying facts are repaired.
+                $currentPayability = $this->payability->effective($lessonId);
+                if ($currentPayability !== null) {
                     $disposition = (string) ($currentPayability['disposition'] ?? 'pending');
+                } else {
+                    $refusedEvaluations = $this->payability->refusedEvaluationCount($lessonId);
+                    $evaluateKey = 'lesson-payability-evaluate:' . $lessonId . ':' . $snapshotId
+                        . ($refusedEvaluations > 0 ? ':retry:' . $refusedEvaluations : '');
+                    $evaluation = $this->payability->evaluate($lessonId, $evaluateKey);
+                    $disposition = (string) ($evaluation['disposition'] ?? '');
+                    if ($disposition === '') {
+                        // A replay of the recorded evaluation returns its ids without restating the
+                        // disposition; read the effective evaluation so reporting stays truthful.
+                        $currentPayability = $this->payability->effective($lessonId);
+                        $disposition = (string) ($currentPayability['disposition'] ?? 'pending');
+                    }
                 }
             } catch (\Throwable $error) {
                 $state = 'finance_pending';
@@ -110,6 +129,18 @@ final class LessonFinanceOrchestrationService {
             );
         } catch (\Throwable $error) {
             $pending['reason'] = $this->safeReason($error);
+            try {
+                $snapshotNow = $this->snapshots->existingSnapshotId($lessonId);
+            } catch (\Throwable $ignored) {
+                $snapshotNow = null;
+            }
+            if ($snapshotNow !== null) {
+                // A snapshot already exists: a validation or convergence refusal is not a missing
+                // snapshot debt. The next retry uses a fresh generation key after the facts are repaired.
+                $pending['snapshot_id'] = $snapshotNow;
+                do_action('dzn_lesson_finance_orchestration_failed', $lessonId, $trigger, $pending['reason'], get_class($error));
+                return $pending;
+            }
             return $this->defer($lessonId, $trigger, $pending, $actor, $rawKey, $error);
         }
     }
@@ -119,7 +150,9 @@ final class LessonFinanceOrchestrationService {
      *
      * Requires the statement-management authority and a Lesson whose completion is already final, and
      * reuses the same deterministic capture command. A repeat converges on the one immutable snapshot
-     * and never double-counts; an open capture debt is resolved by the successful capture.
+     * and never double-counts; an open capture debt is resolved by the successful capture. When the
+     * snapshot already exists, any effective payability evaluation (including an override) is preserved
+     * and only a genuinely missing evaluation is initialized.
      *
      * @return array{state:string,reason:?string,snapshot_id:?int,payability:?string,bonus_minor:int,total_minor:?int}
      */

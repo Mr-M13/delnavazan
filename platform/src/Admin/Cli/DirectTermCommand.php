@@ -18,6 +18,15 @@ final class DirectTermCommand {
         \WP_CLI::add_command('dzn-direct-term', __CLASS__);
     }
 
+    /** Strict canonical positive identifier argument; rejects signs, leading zeros, text and overflow. */
+    private static function positiveIdArgument(mixed $raw, string $message): int {
+        $value = is_string($raw) ? $raw : '';
+        if ($value === '' || preg_match('/^[1-9][0-9]{0,18}$/D', $value) !== 1) \WP_CLI::error($message);
+        $id = filter_var($value, FILTER_VALIDATE_INT, array('options' => array('min_range' => 1)));
+        if (!is_int($id) || (string) $id !== $value) \WP_CLI::error($message);
+        return $id;
+    }
+
     /** Every mutating manual command must run as a real administrator. */
     private static function requireOperator(): int {
         $id = (int) get_current_user_id();
@@ -53,7 +62,7 @@ final class DirectTermCommand {
     /** Report the direct-Term automation state without changing anything. */
     public function status(): void {
         self::requireOperator();
-        \WP_CLI::log('Actor configured: ' . ((int) get_option(DirectTermSystemActor::USER_OPTION, 0) > 0 ? 'ready' : 'unconfigured'));
+        \WP_CLI::log('Actor configured: ' . (DirectTermSystemActor::isConfigured() ? 'ready' : 'unconfigured'));
         \WP_CLI::log('Activation worker scheduled: ' . (wp_next_scheduled(\Delnavazan\Platform\Integrations\DirectTermActivationWorker::HOOK) ? 'yes' : 'no'));
     }
 
@@ -79,11 +88,7 @@ final class DirectTermCommand {
      */
     public function retry_job(array $args, array $assoc): void {
         self::requireOperator();
-        $jobId = isset($args[0]) ? (int) $args[0] : 0;
-        if ($jobId < 1) {
-            \WP_CLI::error('A positive direct-Term activation job id is required: wp dzn-direct-term retry-job <job-id> --user=<administrator_id>');
-            return;
-        }
+        $jobId = self::positiveIdArgument($args[0] ?? null, 'A positive direct-Term activation job id is required: wp dzn-direct-term retry-job <job-id> --user=<administrator_id>');
         $repository = new DirectTermActivationRepository();
         $job = $repository->job($jobId);
         if (!$job) {
@@ -113,11 +118,15 @@ final class DirectTermCommand {
                 . ' state=' . $state
                 . ' attempts=' . (int) ($job->attempt_count ?? 0)
                 . ' last_error_code=' . ($job->last_error_code === null ? 'none' : preg_replace('/[^a-z0-9_]/', '', (string) $job->last_error_code)));
-            \WP_CLI::log('Actor configured: ' . ((int) get_option(DirectTermSystemActor::USER_OPTION, 0) > 0 ? 'ready' : 'unconfigured') . '.');
+            \WP_CLI::log('Actor configured: ' . (DirectTermSystemActor::isConfigured() ? 'ready' : 'unconfigured') . '.');
             \WP_CLI::log('No change made. Re-run with --confirm=' . self::RETRY_CONFIRM . ' to requeue and execute this failed job through DirectTermActivationWorker.');
             return;
         }
         try {
+            // Validate the actor principal before requeue: the worker also fails closed, but requeue
+            // resets the job's retry budget and clears its last error, so an invalid actor must never
+            // reach it and destroy the preserved failure/attempt evidence.
+            DirectTermSystemActor::ensure();
             DirectTermActivationWorker::requeue($jobId);
             $result = DirectTermActivationWorker::runJob($jobId);
         } catch (\Throwable $error) {

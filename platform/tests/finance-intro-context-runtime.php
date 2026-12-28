@@ -15,9 +15,13 @@ if (getenv('DZN_FINANCE_INTRO_RUNTIME_TEST') !== 'authority' || !defined('WP_CLI
 
 use Delnavazan\Platform\Core\Application\Finance\FinanceFacts;
 use Delnavazan\Platform\Core\Application\Finance\FinanceRefusalException;
+use Delnavazan\Platform\Core\Application\Finance\FinanceReconciliationService;
+use Delnavazan\Platform\Core\Application\Finance\FinanceSupport;
 use Delnavazan\Platform\Core\Application\Finance\LessonFinanceCaptureContext;
 use Delnavazan\Platform\Core\Application\Finance\LessonFinanceOrchestrationService;
+use Delnavazan\Platform\Core\Application\Finance\LessonPayabilityService;
 use Delnavazan\Platform\Core\Application\LessonService;
+use Delnavazan\Platform\Core\Application\PostIntroPreparationService;
 use Delnavazan\Platform\Core\Support\Identifier;
 
 global $wpdb;
@@ -223,5 +227,305 @@ dzn_intro_assert($openDebt($retryLessonId) === 0, 'successful retry must resolve
 $retryRepeated = (new LessonFinanceOrchestrationService())->retryCapture($retryLessonId);
 dzn_intro_assert($retryRepeated['state'] === 'captured' && (int) $retryRepeated['snapshot_id'] === (int) $retryRecovered['snapshot_id'] && $retryRepeated['payability'] === 'non_payable', 'post-recovery retry must converge on the existing snapshot without replaying the refused base key: ' . json_encode($retryRepeated));
 dzn_intro_assert($openDebt($retryLessonId) === 0 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d", $retryLessonId)) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_payability_evaluations WHERE lesson_id=%d AND applicable_slot=1", $retryLessonId)) === 1, 'repeated convergence must not duplicate rows or reopen debt');
+
+
+// CM-20261228-02: existing-snapshot convergence must preserve an authorised payability override
+// recorded under a different command key and never append a derived evaluation over it.
+wp_set_current_user(1);
+$payability = new LessonPayabilityService();
+$overrideKey = 'dzn-runtime-override-' . $captureLessonId . '-' . bin2hex(random_bytes(4));
+$override = $payability->override($captureLessonId, 'pending', 'operator_decision', array(
+    'evidence_channel' => 'staff_record', 'evidence_reference' => 'runtime-override-' . $captureLessonId, 'evidence_at' => $now,
+), $overrideKey);
+dzn_intro_assert((int) ($override['override_id'] ?? 0) > 0 && ($override['disposition'] ?? '') === 'pending', 'a pre-existing payability override must be recorded under its own command key');
+$overrideId = (int) $override['override_id'];
+$evaluationsBeforeOverrideRecovery = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_payability_evaluations WHERE lesson_id=%d", $captureLessonId));
+$effectiveBeforeOverrideRecovery = $payability->effective($captureLessonId);
+dzn_intro_assert($effectiveBeforeOverrideRecovery !== null && (int) $effectiveBeforeOverrideRecovery['override_id'] === $overrideId, 'the authorised override must be the effective payability before recovery');
+$withOverrideRecovery = (new LessonFinanceOrchestrationService())->retryCapture($captureLessonId);
+dzn_intro_assert(($withOverrideRecovery['state'] ?? '') === 'captured' && ($withOverrideRecovery['payability'] ?? '') === 'pending', 'existing-snapshot recovery must report the preserved override disposition: ' . json_encode($withOverrideRecovery));
+$effectiveAfterOverrideRecovery = $payability->effective($captureLessonId);
+dzn_intro_assert($effectiveAfterOverrideRecovery !== null && (int) $effectiveAfterOverrideRecovery['override_id'] === $overrideId && ($effectiveAfterOverrideRecovery['disposition'] ?? '') === 'pending', 'existing-snapshot recovery must not supersede or invalidate the authorised override');
+dzn_intro_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_payability_evaluations WHERE lesson_id=%d", $captureLessonId)) === $evaluationsBeforeOverrideRecovery, 'existing-snapshot recovery over an effective override must append no derived evaluation');
+$recoveryCli = new \Delnavazan\Platform\Admin\Cli\FinanceRecoveryCommand();
+$recoveryCli->backfill_snapshot(array((string) $captureLessonId), array('confirm' => 'BACKFILL_FINANCE_SNAPSHOT'));
+dzn_intro_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_payability_evaluations WHERE lesson_id=%d", $captureLessonId)) === $evaluationsBeforeOverrideRecovery && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_payability_overrides WHERE lesson_id=%d", $captureLessonId)) === 1, 'CLI backfill confirm on an existing snapshot with an effective override must be a no-op');
+$effectiveAfterCli = $payability->effective($captureLessonId);
+dzn_intro_assert($effectiveAfterCli !== null && (int) $effectiveAfterCli['override_id'] === $overrideId, 'CLI existing-snapshot confirm must preserve the effective override');
+
+// CM-20261228-03: an existing-snapshot convergence refusal must not record false snapshot debt,
+// and after the live facts are repaired the next retry must converge on a fresh generation key.
+$convTeacher = $wpdb->insert($p . 'teachers', array(
+    'uid' => Identifier::uid(), 'reference_code' => null, 'status' => 'active',
+    'display_name' => 'Synthetic Finance Intro Convergence Teacher',
+    'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+));
+dzn_intro_assert($convTeacher === 1, 'convergence teacher fixture insert failed: ' . $wpdb->last_error);
+$convTeacherId = (int) $wpdb->insert_id;
+$convRate = $wpdb->insert($p . 'finance_teacher_rates', array(
+    'uid' => Identifier::uid(), 'reference_code' => null, 'teacher_id' => $convTeacherId,
+    'scope_kind' => 'teacher', 'course_scope_id' => 0, 'compensation_basis' => 'per_session',
+    'amount_minor' => 4000, 'currency' => 'AUD',
+    'effective_from' => gmdate('Y-m-d H:i:s', time() - 60), 'effective_until' => null,
+    'status' => 'active', 'reason_code' => null, 'evidence_channel' => 'authenticated_platform',
+    'evidence_reference_digest' => hash('sha256', 'finance-intro-runtime-convergence-rate'),
+    'evidence_at' => $now, 'rate_version' => 1, 'active_slot' => 1,
+    'recorded_at' => $now, 'recorded_by' => 1, 'created_at' => $now, 'created_by' => 1, 'updated_at' => $now,
+));
+dzn_intro_assert($convRate === 1, 'convergence rate fixture insert failed: ' . $wpdb->last_error);
+$convRateId = (int) $wpdb->insert_id;
+list($convLessonId, $convVersionId) = $createLegacyIntro('completed', $convTeacherId);
+$convFirst = (new LessonFinanceOrchestrationService())->retryCapture($convLessonId);
+dzn_intro_assert($convFirst['state'] === 'captured' && (int) ($convFirst['snapshot_id'] ?? 0) > 0, 'convergence fixture capture failed: ' . json_encode($convFirst));
+$convSnapshotId = (int) $convFirst['snapshot_id'];
+dzn_intro_assert($openDebt($convLessonId) === 0, 'a clean capture must not leave snapshot-missing debt');
+$convEvalBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_payability_evaluations WHERE lesson_id=%d", $convLessonId));
+$refusedCaptureBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_snapshot_commands WHERE lesson_id=%d AND operation='capture' AND result_state='refused'", $convLessonId));
+dzn_intro_assert($wpdb->update($p . 'finance_teacher_rates', array('amount_minor' => 5000), array('id' => $convRateId)) === 1, 'convergence fact-change fixture update failed');
+$convRefused = (new LessonFinanceOrchestrationService())->retryCapture($convLessonId);
+dzn_intro_assert(($convRefused['state'] ?? '') === 'finance_pending' && (int) ($convRefused['snapshot_id'] ?? 0) === $convSnapshotId && ($convRefused['reason'] ?? '') === 'command_replay_conflict', 'an existing-snapshot convergence refusal must report pending with the truthful snapshot id and reason: ' . json_encode($convRefused));
+dzn_intro_assert($openDebt($convLessonId) === 0, 'an existing-snapshot convergence refusal must not record false snapshot_missing_for_lesson debt');
+dzn_intro_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d", $convLessonId)) === 1, 'a convergence refusal must keep exactly one snapshot');
+dzn_intro_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_snapshot_commands WHERE lesson_id=%d AND operation='capture' AND result_state='refused'", $convLessonId)) === $refusedCaptureBefore + 1, 'a convergence refusal must be recorded as refusal evidence under its own generation key');
+dzn_intro_assert($wpdb->update($p . 'finance_teacher_rates', array('amount_minor' => 4000), array('id' => $convRateId)) === 1, 'convergence fact-repair fixture update failed');
+$convRepaired = (new LessonFinanceOrchestrationService())->retryCapture($convLessonId);
+dzn_intro_assert(($convRepaired['state'] ?? '') === 'captured' && (int) ($convRepaired['snapshot_id'] ?? 0) === $convSnapshotId && ($convRepaired['payability'] ?? '') === 'non_payable', 'after repairing the facts a previously refused existing snapshot must converge instead of replaying the refusal: ' . json_encode($convRepaired));
+$convRepairedAgain = (new LessonFinanceOrchestrationService())->retryCapture($convLessonId);
+dzn_intro_assert(($convRepairedAgain['state'] ?? '') === 'captured' && (int) ($convRepairedAgain['snapshot_id'] ?? 0) === $convSnapshotId && $openDebt($convLessonId) === 0 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d", $convLessonId)) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_payability_evaluations WHERE lesson_id=%d", $convLessonId)) === $convEvalBefore, 'repaired convergence replay must be idempotent without duplicates or false debt');
+
+// CM-20261228-01: an eligible introductory outcome correction must distinguish uncompensated
+// automatic Finance evidence from genuine downstream commitments, preserving Finance history.
+$makeBookingCorrectionCase = static function (string $label, int $caseTeacherId) use ($wpdb, $p, $now, $courseId): array {
+    $requestUid = Identifier::uid();
+    $requestInserted = $wpdb->insert($p . 'booking_requests', array(
+        'uid' => $requestUid, 'reference_code' => null, 'student_id' => 0,
+        'requested_instrument_id' => 0, 'selected_intro_course_id' => $courseId,
+        'lifecycle_status' => 'closed', 'resolution_state' => 'teacher_confirmed',
+        'retention_due_at' => gmdate('Y-m-d H:i:s', time() + 30 * 86400), 'version' => 1,
+        'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+    ));
+    dzn_intro_assert($requestInserted === 1, $label . ' booking request fixture insert failed: ' . $wpdb->last_error);
+    $requestId = (int) $wpdb->insert_id;
+    $deliveryInserted = $wpdb->insert($p . 'booking_request_teacher_deliveries', array(
+        'uid' => Identifier::uid(), 'booking_request_id' => $requestId, 'requested_time_id' => 0,
+        'teacher_id' => $caseTeacherId, 'state' => 'confirmed', 'match_strength' => 'possible',
+        'created_at' => $now, 'updated_at' => $now, 'responded_at' => $now,
+    ));
+    dzn_intro_assert($deliveryInserted === 1, $label . ' delivery fixture insert failed: ' . $wpdb->last_error);
+    $deliveryId = (int) $wpdb->insert_id;
+    $start = gmdate('Y-m-d H:i:s', time() + 1800);
+    $end = gmdate('Y-m-d H:i:s', time() + 3600);
+    $confirmationUid = Identifier::uid();
+    $confirmationInserted = $wpdb->insert($p . 'booking_request_confirmations', array(
+        'uid' => $confirmationUid, 'delivery_id' => $deliveryId, 'booking_request_id' => $requestId,
+        'requested_time_id' => 0, 'teacher_id' => $caseTeacherId, 'connection_id' => 0,
+        'state' => 'confirmed', 'version' => 1, 'starts_at_utc' => $start, 'ends_at_utc' => $end,
+        'schedule_timezone' => 'UTC', 'local_wall_date' => substr($start, 0, 10), 'local_wall_time' => substr($start, 11),
+        'provider_code' => 'google_calendar', 'provider_event_digest' => null, 'failure_reason_code' => null,
+        'attempt_count' => 0, 'next_attempt_at' => null, 'confirmed_at' => $now,
+        'created_at' => $now, 'created_by' => 1, 'updated_at' => $now, 'updated_by' => 1,
+    ));
+    dzn_intro_assert($confirmationInserted === 1, $label . ' confirmation fixture insert failed: ' . $wpdb->last_error);
+    $confirmationId = (int) $wpdb->insert_id;
+    $lessonInserted = $wpdb->insert($p . 'lessons', array(
+        'uid' => Identifier::uid(), 'reference_code' => null,
+        'student_id' => 0, 'teacher_id' => $caseTeacherId, 'course_id' => $courseId,
+        'enrolment_id' => null, 'term_id' => null,
+        'lesson_type' => 'introductory', 'record_model' => 'legacy_phase1', 'status' => 'scheduled',
+        'booking_request_id' => $requestId, 'sequence_number' => null, 'current_schedule_version_id' => null,
+        'replacement_for_lesson_id' => null, 'created_at' => $now, 'updated_at' => $now,
+        'created_by' => 1, 'updated_by' => 1, 'completed_at' => null, 'archived_at' => null, 'archived_by' => null,
+    ));
+    dzn_intro_assert($lessonInserted === 1, $label . ' lesson fixture insert failed: ' . $wpdb->last_error);
+    $lessonId = (int) $wpdb->insert_id;
+    $scheduleInserted = $wpdb->insert($p . 'lesson_schedule_versions', array(
+        'lesson_id' => $lessonId, 'version_number' => 1, 'starts_at_utc' => $start, 'ends_at_utc' => $end,
+        'schedule_timezone' => 'UTC', 'local_wall_date' => substr($start, 0, 10), 'local_wall_time' => substr($start, 11),
+        'reason' => 'synthetic_intro_correction', 'changed_by' => 1, 'created_at' => $now, 'superseded_at' => null,
+    ));
+    dzn_intro_assert($scheduleInserted === 1, $label . ' schedule fixture insert failed: ' . $wpdb->last_error);
+    $versionId = (int) $wpdb->insert_id;
+    $wpdb->update($p . 'lessons', array('current_schedule_version_id' => $versionId), array('id' => $lessonId));
+    $outcomeInserted = $wpdb->insert($p . 'booking_request_intro_outcomes', array(
+        'uid' => Identifier::uid(), 'booking_request_id' => $requestId, 'confirmation_id' => $confirmationId,
+        'teacher_id' => $caseTeacherId, 'student_id' => 0, 'outcome' => 'delivered',
+        'note' => 'Synthetic delivered outcome', 'occurred_at' => $now, 'source' => 'teacher_confirmation',
+        'recorded_by' => 1, 'recorded_at' => $now, 'created_at' => $now,
+    ));
+    dzn_intro_assert($outcomeInserted === 1, $label . ' outcome fixture insert failed: ' . $wpdb->last_error);
+    $outcomeId = (int) $wpdb->insert_id;
+    $prepInserted = $wpdb->insert($p . 'post_intro_preparations', array(
+        'uid' => Identifier::uid(), 'booking_request_id' => $requestId, 'outcome_id' => $outcomeId,
+        'student_id' => 0, 'teacher_id' => $caseTeacherId, 'intro_lesson_id' => $lessonId,
+        'state' => 'preparing', 'created_at' => $now, 'updated_at' => $now,
+    ));
+    dzn_intro_assert($prepInserted === 1, $label . ' preparation fixture insert failed: ' . $wpdb->last_error);
+    return array('request' => $requestId, 'lesson' => $lessonId, 'version' => $versionId, 'prep' => (int) $wpdb->insert_id);
+};
+
+wp_set_current_user(1);
+// (a) Successful automatic capture followed by an eligible correction: the immutable snapshot and
+// non-payable evaluation remain as history (audited), while the Lesson is withdrawn and archived.
+$successfulCaptureCase = $makeBookingCorrectionCase('capture-success', $teacherId);
+(new LessonService())->completeIntroductory($successfulCaptureCase['lesson'], $successfulCaptureCase['version']);
+$successfulSnapshot = $wpdb->get_row($wpdb->prepare("SELECT id FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d", $successfulCaptureCase['lesson']));
+dzn_intro_assert($successfulSnapshot !== null, 'successful automatic capture fixture must create the immutable snapshot');
+$successfulCorrection = (new PostIntroPreparationService())->correctOutcome($successfulCaptureCase['request'], 1, 'student_no_show', 'Synthetic CM-01 correction after capture');
+dzn_intro_assert(($successfulCorrection['outcome'] ?? '') === 'student_no_show' && ($successfulCorrection['state'] ?? '') === 'exception', 'an eligible intro correction with only uncompensated Finance capture evidence must succeed: ' . json_encode($successfulCorrection));
+$correctedLesson = $wpdb->get_row($wpdb->prepare("SELECT status,archived_at FROM {$p}lessons WHERE id=%d", $successfulCaptureCase['lesson']));
+dzn_intro_assert($correctedLesson !== null && (string) $correctedLesson->status === 'cancelled' && $correctedLesson->archived_at !== null, 'the withdrawn intro Lesson must remain as cancelled/archived evidence');
+$correctedPrep = $wpdb->get_row($wpdb->prepare("SELECT state,intro_lesson_id FROM {$p}post_intro_preparations WHERE id=%d", $successfulCaptureCase['prep']));
+dzn_intro_assert($correctedPrep !== null && (string) $correctedPrep->state === 'exception' && (int) ($correctedPrep->intro_lesson_id ?? 0) === 0, 'the corrected preparation must clear intro_lesson_id and not start continuation');
+dzn_intro_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d", $successfulCaptureCase['lesson'])) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_payability_evaluations WHERE lesson_id=%d AND applicable_slot=1 AND disposition='non_payable'", $successfulCaptureCase['lesson'])) === 1, 'the immutable snapshot and non-payable evaluation must be preserved as historical Finance evidence');
+dzn_intro_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='finance_lesson_snapshots' AND aggregate_id=%d AND event_type='intro_outcome_correction'", (int) $successfulSnapshot->id)) === 1, 'the preserved snapshot must carry one audited intro_outcome_correction event');
+dzn_intro_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_outcome_corrected'", $successfulCaptureCase['request'])) === 1, 'the intro correction audit trail must still be recorded');
+
+// (b) Refused capture (no rate) followed by an eligible correction: the exact-Lesson capture debt
+// is resolved through the audited Finance guard rather than blocking the correction.
+$noRateCorrectionTeacher = $wpdb->insert($p . 'teachers', array(
+    'uid' => Identifier::uid(), 'reference_code' => null, 'status' => 'active',
+    'display_name' => 'Synthetic Finance Intro Correction No Rate',
+    'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+));
+dzn_intro_assert($noRateCorrectionTeacher === 1, 'correction no-rate teacher insert failed: ' . $wpdb->last_error);
+$noRateCorrectionTeacherId = (int) $wpdb->insert_id;
+$refusedCaptureCase = $makeBookingCorrectionCase('capture-refused', $noRateCorrectionTeacherId);
+(new LessonService())->completeIntroductory($refusedCaptureCase['lesson'], $refusedCaptureCase['version']);
+dzn_intro_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d", $refusedCaptureCase['lesson'])) === 0, 'refused capture fixture must not have a snapshot');
+$refusedDebt = $wpdb->get_row($wpdb->prepare("SELECT id,state FROM {$p}finance_exceptions WHERE reason_code='snapshot_missing_for_lesson' AND lesson_id=%d AND state='open'", $refusedCaptureCase['lesson']));
+dzn_intro_assert($refusedDebt !== null, 'refused capture fixture must record exact-Lesson snapshot debt');
+$refusedRateRefusal = $wpdb->get_row($wpdb->prepare("SELECT id,state FROM {$p}finance_exceptions WHERE reason_code='rate_missing_for_lesson' AND lesson_id=%d AND state='open'", $refusedCaptureCase['lesson']));
+dzn_intro_assert($refusedRateRefusal !== null, 'refused capture fixture must also record its rate-missing refusal evidence');
+$refusedCorrection = (new PostIntroPreparationService())->correctOutcome($refusedCaptureCase['request'], 1, 'teacher_cancelled', 'Synthetic CM-01 correction after refused capture');
+dzn_intro_assert(($refusedCorrection['outcome'] ?? '') === 'teacher_cancelled', 'an eligible intro correction after refused capture must succeed');
+foreach (array($refusedDebt, $refusedRateRefusal) as $refusedEvidenceRow) {
+    $closedDebt = $wpdb->get_row($wpdb->prepare("SELECT state,resolved_by,resolution_note FROM {$p}finance_exceptions WHERE id=%d", (int) $refusedEvidenceRow->id));
+    dzn_intro_assert($closedDebt !== null && (string) $closedDebt->state === 'resolved' && (int) $closedDebt->resolved_by === 1 && str_contains((string) $closedDebt->resolution_note, 'Intro outcome correction: withdrawn Lesson #' . $refusedCaptureCase['lesson']), 'the exact-Lesson capture evidence must be resolved with documented correction evidence');
+    dzn_intro_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='intro_outcome_correction'", (int) $refusedEvidenceRow->id)) === 1, 'resolving the capture evidence must be audited');
+}
+
+// (c) A genuine payability override is a Finance boundary: the same correction must be refused and
+// rolled back without closing the override or mutating the Lesson/outcome.
+$overrideCase = $makeBookingCorrectionCase('commitment-override', $teacherId);
+(new LessonService())->completeIntroductory($overrideCase['lesson'], $overrideCase['version']);
+$commitmentOverride = (new LessonPayabilityService())->override($overrideCase['lesson'], 'pending', 'operator_decision', array(
+    'evidence_channel' => 'staff_record', 'evidence_reference' => 'runtime-cm01-override-' . $overrideCase['lesson'], 'evidence_at' => $now,
+), 'dzn-runtime-cm01-override-' . $overrideCase['lesson'] . '-' . bin2hex(random_bytes(4)));
+dzn_intro_assert((int) ($commitmentOverride['override_id'] ?? 0) > 0, 'commitment override fixture must be recorded');
+$outsideScope = null;
+try {
+    (new PostIntroPreparationService())->correctOutcome($overrideCase['request'], 1, 'student_no_show', 'Synthetic CM-01 correction over override');
+} catch (\InvalidArgumentException $error) {
+    $outsideScope = $error;
+}
+dzn_intro_assert($outsideScope !== null && $outsideScope->getMessage() === 'intro_correction_outside_scope', 'an intro correction over an authorised Finance override must be refused outside scope');
+$overrideOutcome = $wpdb->get_row($wpdb->prepare("SELECT outcome FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d", $overrideCase['request']));
+$overrideLesson = $wpdb->get_row($wpdb->prepare("SELECT status,archived_at FROM {$p}lessons WHERE id=%d", $overrideCase['lesson']));
+dzn_intro_assert($overrideOutcome !== null && (string) $overrideOutcome->outcome === 'delivered' && $overrideLesson !== null && (string) $overrideLesson->status === 'completed' && $overrideLesson->archived_at === null, 'a refused correction over a Finance commitment must roll back the outcome and Lesson withdrawal');
+dzn_intro_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_payability_overrides WHERE lesson_id=%d", $overrideCase['lesson'])) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='booking_request' AND aggregate_id=%d AND event_type='booking_request.intro_outcome_corrected'", $overrideCase['request'])) === 0, 'a refused correction must preserve the override and record no correction audit');
+
+// CM-20261228-05: resolving a legacy lessonless snapshot exception requires a completed statement
+// batch run plus a fresh per-Teacher/per-period preview with zero missing/pending Finance facts.
+$reconPolicyUpdated = $wpdb->query("UPDATE {$p}finance_policies SET effective_from='2020-01-01 00:00:00' WHERE policy_key='INTRO_PAYABILITY_POLICY' AND policy_version=1");
+dzn_intro_assert($reconPolicyUpdated === 1, 'historical policy coverage fixture update failed: ' . $wpdb->last_error);
+$reconTeacher = $wpdb->insert($p . 'teachers', array(
+    'uid' => Identifier::uid(), 'reference_code' => null, 'status' => 'active',
+    'display_name' => 'Synthetic Finance Lessonless Evidence Teacher',
+    'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+));
+dzn_intro_assert($reconTeacher === 1, 'lessonless evidence teacher fixture insert failed: ' . $wpdb->last_error);
+$reconTeacherId = (int) $wpdb->insert_id;
+$reconRate = $wpdb->insert($p . 'finance_teacher_rates', array(
+    'uid' => Identifier::uid(), 'reference_code' => null, 'teacher_id' => $reconTeacherId,
+    'scope_kind' => 'teacher', 'course_scope_id' => 0, 'compensation_basis' => 'per_session',
+    'amount_minor' => 4000, 'currency' => 'AUD',
+    'effective_from' => gmdate('Y-m-d H:i:s', time() - 3 * 86400), 'effective_until' => null,
+    'status' => 'active', 'reason_code' => null, 'evidence_channel' => 'authenticated_platform',
+    'evidence_reference_digest' => hash('sha256', 'finance-intro-runtime-lessonless-rate'),
+    'evidence_at' => $now, 'rate_version' => 1, 'active_slot' => 1,
+    'recorded_at' => $now, 'recorded_by' => 1, 'created_at' => $now, 'created_by' => 1, 'updated_at' => $now,
+));
+dzn_intro_assert($reconRate === 1, 'lessonless evidence rate fixture insert failed: ' . $wpdb->last_error);
+$historicalStart = gmdate('Y-m-d H:i:s', time() - 86400);
+$historicalEnd = gmdate('Y-m-d H:i:s', time() - 86400 + 1800);
+$createHistoricalLegacyIntro = static function (int $caseTeacherId, string $start, string $end) use ($wpdb, $p, $now, $courseId): int {
+    $inserted = $wpdb->insert($p . 'lessons', array(
+        'uid' => Identifier::uid(), 'reference_code' => null,
+        'student_id' => 0, 'teacher_id' => $caseTeacherId, 'course_id' => $courseId,
+        'enrolment_id' => null, 'term_id' => null,
+        'lesson_type' => 'introductory', 'record_model' => 'legacy_phase1', 'status' => 'completed',
+        'sequence_number' => null, 'current_schedule_version_id' => null,
+        'replacement_for_lesson_id' => null,
+        'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+        'completed_at' => $end, 'archived_at' => null, 'archived_by' => null,
+    ));
+    dzn_intro_assert($inserted === 1, 'historical legacy intro lesson insert failed: ' . $wpdb->last_error);
+    $lessonId = (int) $wpdb->insert_id;
+    $scheduleInserted = $wpdb->insert($p . 'lesson_schedule_versions', array(
+        'lesson_id' => $lessonId, 'version_number' => 1,
+        'starts_at_utc' => $start, 'ends_at_utc' => $end,
+        'schedule_timezone' => 'UTC', 'local_wall_date' => substr($start, 0, 10), 'local_wall_time' => substr($start, 11),
+        'reason' => 'synthetic_historical_intro_evidence', 'changed_by' => 1, 'created_at' => $now, 'superseded_at' => null,
+    ));
+    dzn_intro_assert($scheduleInserted === 1, 'historical legacy intro schedule insert failed: ' . $wpdb->last_error);
+    $versionId = (int) $wpdb->insert_id;
+    $wpdb->update($p . 'lessons', array('current_schedule_version_id' => $versionId), array('id' => $lessonId));
+    return $lessonId;
+};
+$reconLessonId = $createHistoricalLegacyIntro($reconTeacherId, $historicalStart, $historicalEnd);
+$reconCapture = (new LessonFinanceOrchestrationService())->retryCapture($reconLessonId);
+dzn_intro_assert($reconCapture['state'] === 'captured' && (int) ($reconCapture['snapshot_id'] ?? 0) > 0, 'lessonless evidence clean historical Lesson capture failed: ' . json_encode($reconCapture));
+$reconSnapshot = $wpdb->get_row($wpdb->prepare("SELECT schedule_version_id,snapshot_instant_utc FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d", $reconLessonId));
+dzn_intro_assert($reconSnapshot !== null && (string) $reconSnapshot->snapshot_instant_utc === $historicalStart, 'the historical snapshot must bind to its exact occurrence instant');
+$periodStart = gmdate('Y-m-d H:i:s', strtotime($historicalStart . ' UTC') - 3600);
+$periodEnd = gmdate('Y-m-d H:i:s', strtotime($historicalStart . ' UTC') + 3600);
+$batchRunInserted = $wpdb->insert($p . 'finance_statement_batch_runs', array(
+    'uid' => Identifier::uid(), 'run_key' => 'runtime-lessonless-evidence-' . bin2hex(random_bytes(6)),
+    'period_month' => '1405-09', 'mode' => 'manual_drafts', 'state' => 'completed',
+    'attempt_count' => 1, 'last_error_code' => null,
+    'result_json' => json_encode(array('period_start' => $periodStart, 'period_end' => $periodEnd, 'calendar' => 'persian', 'timezone' => 'UTC', 'summary' => array('teachers' => 1, 'drafted' => 0, 'issued' => 0, 'skipped' => 0, 'failed' => 1), 'teachers' => array(array('teacher_id' => $reconTeacherId, 'state' => 'failed', 'reason' => 'snapshot_missing_for_lesson', 'missing_count' => 1)))),
+    'started_at' => $now, 'completed_at' => $now, 'lease_expires_at' => null, 'run_version' => 1,
+    'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+));
+dzn_intro_assert($batchRunInserted === 1, 'lessonless evidence batch run fixture insert failed: ' . $wpdb->last_error);
+$batchRunId = (int) $wpdb->insert_id;
+$lessonlessExceptionId = FinanceSupport::exception('snapshot_missing_for_lesson', 'Synthetic legacy lessonless evidence exception', array('teacher_id' => $reconTeacherId), 1, $now, 'runtime-lessonless-evidence');
+$reconciliation = new FinanceReconciliationService();
+$missingEvidence = null;
+try {
+    $reconciliation->resolveException($lessonlessExceptionId, array('resolution_note' => 'Missing evidence'), 'runtime-lessonless-missing-evidence-' . bin2hex(random_bytes(4)));
+} catch (\InvalidArgumentException $error) {
+    $missingEvidence = $error;
+}
+dzn_intro_assert($missingEvidence !== null && $missingEvidence->getMessage() === 'finance_reconciliation_evidence_required', 'resolving a lessonless snapshot exception without completed batch-run evidence must be refused');
+$invalidEvidence = null;
+try {
+    $reconciliation->resolveException($lessonlessExceptionId, array('resolution_note' => 'Invalid evidence', 'evidence_batch_run_id' => 999999), 'runtime-lessonless-invalid-evidence-' . bin2hex(random_bytes(4)));
+} catch (\InvalidArgumentException $error) {
+    $invalidEvidence = $error;
+}
+dzn_intro_assert($invalidEvidence !== null && $invalidEvidence->getMessage() === 'finance_reconciliation_evidence_invalid', 'resolving a lessonless snapshot exception with an unknown/non-completed batch run must be refused');
+$exceptionStillOpen = $wpdb->get_row($wpdb->prepare("SELECT state FROM {$p}finance_exceptions WHERE id=%d", $lessonlessExceptionId));
+dzn_intro_assert($exceptionStillOpen !== null && (string) $exceptionStillOpen->state === 'open', 'refused lessonless resolutions must leave the exception open');
+
+// A missing Lesson inside the authoritative period must block resolution until it is recovered.
+$missingPeriodLessonId = $createHistoricalLegacyIntro($reconTeacherId, $historicalStart, $historicalEnd);
+$missingPreviewRefusal = null;
+try {
+    $reconciliation->resolveException($lessonlessExceptionId, array('resolution_note' => 'Missing Lesson still present', 'evidence_batch_run_id' => $batchRunId), 'runtime-lessonless-missing-lesson-' . bin2hex(random_bytes(4)));
+} catch (\InvalidArgumentException $error) {
+    $missingPreviewRefusal = $error;
+}
+dzn_intro_assert($missingPreviewRefusal !== null && $missingPreviewRefusal->getMessage() === 'finance_reconciliation_evidence_missing', 'the per-Teacher/per-period preview must refuse lessonless resolution while a Lesson still lacks a snapshot');
+$missingPeriodCapture = (new LessonFinanceOrchestrationService())->retryCapture($missingPeriodLessonId);
+dzn_intro_assert($missingPeriodCapture['state'] === 'captured' && (int) ($missingPeriodCapture['snapshot_id'] ?? 0) > 0, 'the missing historical Lesson must be capturable before the evidence preview can pass: ' . json_encode($missingPeriodCapture));
+$evidenceCli = new \Delnavazan\Platform\Admin\Cli\FinanceRecoveryCommand();
+$evidenceCli->lessonless_evidence(array((string) $reconTeacherId, (string) $batchRunId), array());
+$resolvedLessonless = $reconciliation->resolveException($lessonlessExceptionId, array('resolution_note' => 'Per-period preview clean', 'evidence_batch_run_id' => $batchRunId), 'runtime-lessonless-resolved-' . bin2hex(random_bytes(4)));
+dzn_intro_assert((string) ($resolvedLessonless['state'] ?? '') === 'resolved', 'a clean completed batch period preview must allow resolving the lessonless snapshot exception');
+$resolvedRow = $wpdb->get_row($wpdb->prepare("SELECT state,resolution_note,resolved_by FROM {$p}finance_exceptions WHERE id=%d", $lessonlessExceptionId));
+dzn_intro_assert($resolvedRow !== null && (string) $resolvedRow->state === 'resolved' && str_contains((string) $resolvedRow->resolution_note, 'batch_run=' . $batchRunId) && str_contains((string) $resolvedRow->resolution_note, 'evidence='), 'the lessonless resolution must record its batch-run/period/evidence digest');
+$resolvedAudit = $wpdb->get_row($wpdb->prepare("SELECT safe_detail FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='resolve_exception' ORDER BY id DESC LIMIT 1", $lessonlessExceptionId));
+dzn_intro_assert($resolvedAudit !== null && str_contains((string) $resolvedAudit->safe_detail, 'batch_run=' . $batchRunId) && str_contains((string) $resolvedAudit->safe_detail, 'evidence_digest='), 'the lessonless resolution audit must carry the authoritative evidence reference and digest');
 
 echo "finance-intro-context-runtime: OK\n";

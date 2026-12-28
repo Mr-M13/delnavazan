@@ -213,17 +213,19 @@ salts), and the DB dump may contain encrypted provider settings.** The isolated 
 be treated as containing live secret material: restrict operator access, never expose publicly,
 block all egress (firewall/network policy) to the production DB host and production provider
 endpoints, use provider doubles/disabled outbound for provider checks, and destroy the target and
-temporary copies after rehearsal. There is currently **no supported config-override hook in
-`restore-point.sh`**; restored `wp-config.php` is used immediately for `wp cache flush`/`wp eval`/
-maintenance-mode commands. A safe rehearsal therefore requires either (a) a separately reviewed
-restore-point isolated-config override/secret-neutralisation capability added before rehearsal, or
-(b) an Administrator/operator-approved fully network-isolated target where restored production DB
-credentials resolve only to the isolated local DB (production DB/provider IPs blocked, no route),
-no production provider calls can occur, and access is restricted/destroyed afterwards. Do **not**
-claim "no production credentials/provider secrets" are present unless such a control actually
-exists. `WP_ENVIRONMENT_TYPE=production` is set **only inside the disposable target** because
-`restore-point.sh` requires it; `--allow-alt-root` is mandatory for non-canonical root;
-`DZN_RESTORE_SMOKE_URL` must point only to the isolated loopback target (never production).
+temporary copies after rehearsal. The drill-only **`--config-override`** control is now merged
+(PR #1400): it requires `--allow-alt-root`, refuses the canonical production root and overrides
+inside the production tree, and stages the isolated absolute regular non-symlink PHP config mode
+`0600` before the tree moves, so the restored tree never uses production `wp-config.php`
+credentials. The archive top-level directory is `public_html`, so the isolated
+`DZN_BACKUP_WP_ROOT` **must end in `/public_html`** (for example
+`/srv/dzn-isolated/site/public_html`); `/srv/dzn-isolated/wordpress` fails the manifest
+`wordpress_root` pairing. The live alt-root config must target the isolated DB with fresh salts;
+run the loopback web server as the same user as the tree owner (staged config is `0600`); prove
+default-deny egress before staging the point. `WP_ENVIRONMENT_TYPE=production` is set **only
+inside the disposable target** because `restore-point.sh` requires it; `--allow-alt-root` is
+mandatory for non-canonical root; `DZN_RESTORE_SMOKE_URL` must point only to the isolated loopback
+target (never production).
 
 **Options / cost envelope (planning estimates only; actual quote and Administrator approval required
 before provisioning):**
@@ -245,16 +247,20 @@ before provisioning):**
    credential/secret containment and provider-isolation configuration. Document that the point
    contains production `wp-config.php`/provider settings and how access/destruction is controlled.
 3. Place the point under isolated `DZN_BACKUP_ROOT/points/<UTC>/` with manifest/sidecars/archives;
-   prepare isolated `DZN_BACKUP_WP_ROOT`. Inside the isolated target only:
+   prepare isolated `DZN_BACKUP_WP_ROOT=/srv/dzn-isolated/site/public_html` (must end in
+   `/public_html` to match the manifest `wordpress_root`) and the isolated absolute regular
+   non-symlink config at `/srv/dzn-isolated/site/isolated-wp-config.php`. Inside the isolated
+   target only:
    ```
    export WP_ENVIRONMENT_TYPE=production
    export DZN_BACKUP_ROOT=/srv/dzn-isolated/backups
-   export DZN_BACKUP_WP_ROOT=/srv/dzn-isolated/wordpress
+   export DZN_BACKUP_WP_ROOT=/srv/dzn-isolated/site/public_html
    export DZN_RESTORE_SMOKE_URL=http://127.0.0.1:8080
-   bash deployment/qa/restore-point.sh --dry-run --allow-alt-root --confirm RESTORE
-   bash deployment/qa/restore-point.sh --allow-alt-root --confirm RESTORE
+   bash deployment/qa/restore-point.sh --dry-run --allow-alt-root --config-override /srv/dzn-isolated/site/isolated-wp-config.php --confirm RESTORE
+   bash deployment/qa/restore-point.sh --allow-alt-root --config-override /srv/dzn-isolated/site/isolated-wp-config.php --confirm RESTORE
    ```
-   Never run these against the production host/root or with the production smoke URL.
+   Never run these against the production host/root or with the production smoke URL. The
+   runbook §6 and record `45` carry the same corrected executable procedure.
 4. Verify: `VERIFY=ok`/`RESTORE=ok` (or record the exact `restore-point.sh` failure and stop);
    manifest build/schema equals restored app/schema option and completed-migration markers; DB
    import succeeded with expected table count/CREATE TABLE check; WordPress boots and site/portal

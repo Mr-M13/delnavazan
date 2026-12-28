@@ -128,9 +128,12 @@ recording or notification rule-engine cutover by itself.
   `wp-config.php` mode `0600` (removing the archived production config first) before the restored
   tree moves into place. Production restore still uses the point's archived `wp-config.php`.
   Runbook §6 documents the required isolated environment (`WP_ENVIRONMENT_TYPE=production` only
-  inside the disposable target, `DZN_BACKUP_ROOT`, non-production `DZN_BACKUP_WP_ROOT`,
-  `DZN_RESTORE_SMOKE_URL=http://127.0.0.1:<isolated-port>`, isolated DB credentials/fresh salts
-  and the canonical-looking `~/domains/delnavazan.com/public_html` trap).
+  inside the disposable target, `DZN_BACKUP_ROOT`, non-production `DZN_BACKUP_WP_ROOT` ending in
+  `/public_html` because the archive top-level directory and manifest `wordpress_root` are
+  `public_html`, loopback `DZN_RESTORE_SMOKE_URL=http://127.0.0.1:<isolated-port>`, isolated DB
+  credentials/fresh salts, same-user loopback web server for the `0600` override config, and the
+  canonical-looking `~/domains/delnavazan.com/public_html` trap). Corrected executable procedure is
+  in record `45` §4.5.
 - **Operational prerequisite status:** the code is deployed (`main-c5b99bd6bfa0`, run
   `52054815703`) and the revised host tooling is installed (run `52055322995`, artifact ID
   `17954690106`; `dzn-backup-point.sh` 18,145 bytes / `dzn-restore-point.sh` 29,179 bytes; first

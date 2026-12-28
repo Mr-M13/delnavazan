@@ -1,5 +1,7 @@
 # ATF-WP03 — Attendance Pipeline Evidence and Historical Recovery Analysis (2026-12-27)
 
+**2026-12-28 operational-verification update:** read-only diagnostic `52196088059` on exact `main` `1338d4ca` (production `main-6ba8f8042b59`, schema 66) confirms provider-evidence actor true / settlement actor false / pending 0, cases settled 5 / ready_for_review 2 / adjudicated 2, conflicts 0, 9 attendance cases on completed Lessons with 9 snapshots and 8 payability facts, 25 canonical Lessons completed (24 with snapshots; missing snapshot Lesson 42), and 0 past-ended authorised Lessons without attendance case. O-1 settlement actor provisioning and actual new end-to-end completion verification remain operator actions; all findings remain OPEN/unwaived. Finance O-2 evidence and the corrected operator package are in [`45`](45-OPERATIONAL-VERIFICATION-AND-OPERATOR-PACKAGE-20261228.md).
+
 **Status:** ATF-WP03 implementation, review, deployment and post-deploy read-only diagnostic evidence
 record under the active freeze. PR #1408 is merged and deployed (`main-fb578857dc1d`) after exact-head
 required CI 27/27 and temporary DeepSeek independent-session review APPROVED exact `bd131d43` (never

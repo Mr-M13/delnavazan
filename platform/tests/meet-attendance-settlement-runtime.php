@@ -1706,6 +1706,16 @@ try{
 // durable participant mapping from a nearby portal claim even when organizer authority is valid.
 try{
     $clearLiaisonMappings();
+    $v3PolicyInserted=$wpdb->insert($p.'canonical_attendance_cutover_policies',array(
+        'uid'=>Identifier::uid(),'policy_version'=>'canonical_attendance_cutover_v1',
+        'cutover_utc'=>gmdate('Y-m-d H:i:s',time()-5500),
+        'rule_version'=>CanonicalAttendanceRule::RULE_VERSION,
+        'threshold_seconds'=>CanonicalAttendanceRule::THRESHOLD_SECONDS,
+        'pre_grace_seconds'=>CanonicalAttendanceRule::PRE_GRACE_SECONDS,
+        'post_grace_seconds'=>CanonicalAttendanceRule::POST_GRACE_SECONDS,
+        'created_at'=>gmdate('Y-m-d H:i:s'),'created_by'=>1,
+    ));
+    dzn_mas_assert($v3PolicyInserted!==false,'v3 out-of-window fixture must insert an applicable v3 policy');
     $v3MappingOccurrence=$occurrence($histChain,'v3-out-of-window-mapping',5000);
     $v3MappingStartTs=strtotime((string)$v3MappingOccurrence['start'].' UTC');
     $v3OuterUpdate=$wpdb->update($p.'meet_workspace_connections',array(

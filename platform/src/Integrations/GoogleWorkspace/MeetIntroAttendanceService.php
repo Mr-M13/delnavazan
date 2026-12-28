@@ -102,9 +102,11 @@ final class MeetIntroAttendanceService {
                     $organizerReason,
                     $organizerReason===MeetOrganizerAuthority::REASON_SPACE||$organizerReason===MeetOrganizerAuthority::REASON_CONFERENCE
                         ?MeetOrganizerAuthority::MANUAL_REVIEW_GUIDANCE
-                        :($organizerReason===MeetOrganizerAuthority::REASON_COMPANION||$organizerReason===MeetOrganizerAuthority::REASON_STALE||$organizerReason===MeetOrganizerAuthority::REASON_OCCURRENCE
-                            ?'The recording companion joined but the organizer identity for this occurrence is not independently verified, so introductory presence cannot be counted.'
-                            :'Organizer or companion state is not safely verified, so introductory presence cannot be counted.')
+                        :($organizerReason===MeetOrganizerAuthority::REASON_LIAISON
+                            ?'Organizer identity for this occurrence is not independently verified, so introductory presence cannot count participants. Verify the organizer account and record it with organizer liaison mapping, or record the outcome manually.'
+                            :($organizerReason===MeetOrganizerAuthority::REASON_COMPANION||$organizerReason===MeetOrganizerAuthority::REASON_STALE||$organizerReason===MeetOrganizerAuthority::REASON_OCCURRENCE
+                                ?'The recording companion joined but the organizer identity for this occurrence is not independently verified, so introductory presence cannot be counted.'
+                                :'Organizer or companion state is not safely verified, so introductory presence cannot be counted.'))
                 );
                 return array('state'=>'liaison_unresolved','retry'=>true,'reason'=>$organizerReason);
             }

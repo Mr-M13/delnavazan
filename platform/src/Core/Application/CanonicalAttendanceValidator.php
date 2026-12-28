@@ -28,7 +28,7 @@ final class CanonicalAttendanceValidator {
     public const ANOMALY_CODES=array(
         'teacher_participation_unproven','student_participation_unproven','overlap_below_threshold',
         'presence_below_threshold','participants_below_two','liaison_unresolved',
-        'provider_evidence_missing','provider_evidence_incomplete','provider_evidence_conflicting',
+        'provider_evidence_missing','provider_evidence_incomplete','provider_evidence_conflicting','provider_conference_unverified',
         'participant_unknown','participant_ambiguous','participant_identity_unverified','participant_identity_mismatch','provider_identity_unmapped',
         'duplicate_event_conflict','impossible_interval',
         'late_evidence','provider_outage','lesson_cancelled','canonical_outcome_exists',

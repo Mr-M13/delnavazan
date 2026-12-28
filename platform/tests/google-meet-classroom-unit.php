@@ -456,7 +456,12 @@ $assert($liaisonRows === array() && $fake->updated === array(), 'A nearest arriv
 $occurrenceState = static fn(): array => $organizerAuthority()->forOccurrence(7, '2026-12-01 10:00:00', '2026-12-01 10:05:00');
 $occurrenceWithSpan = static fn(array $span): array => $organizerAuthority()->forOccurrence(7, '2026-12-01 10:00:00', '2026-12-01 10:05:00', \Delnavazan\Platform\Core\Application\CanonicalAttendanceRule::RULE_VERSION, array($span));
 $GLOBALS['wpdb'] = $fake = new DznMeetLiaisonFakeWpdb();
-$assert(empty($occurrenceState()['defer']), 'A valid occurrence organizer connection with no companion join is safe without a liaison.');
+$noLiaison = $occurrenceState();
+$assert(!empty($noLiaison['defer']) && ($noLiaison['reason'] ?? '') === 'organizer_liaison_unverified', 'A valid occurrence organizer connection without a verified liaison must defer; absence of a companion event is not proof the organizer is absent.');
+$validBindingDigest = \Delnavazan\Platform\Core\Application\CanonicalAttendanceIdempotency::evidence($fake->spaceOrganizerBinding);
+$fake->mappings = array((object) array('id' => 30, 'provider_code' => 'google_meet', 'provider_account_digest' => str_repeat('e', 64), 'participant_role' => 'liaison', 'state' => 'verified', 'revoked_at' => null, 'mapping_version' => 1, 'recorded_by' => 1, 'evidence_reference_digest' => $validBindingDigest));
+$state = $occurrenceState();
+$assert(empty($state['defer']) && $state['liaison'] === array(str_repeat('e', 64)), 'A current-authority verified liaison is required and trusted for automatic attendance.');
 $validSpan = array('start_utc' => '2026-12-01 10:00:00', 'end_utc' => '2026-12-01 10:05:00', 'record_id' => 21, 'space_name' => 'spaces/unit7');
 $state = $occurrenceWithSpan($validSpan);
 $assert(empty($state['defer']) && $state['conference_record_ids'] === array(21), 'A conference in the verified classroom space must be authorized with its record id.');
@@ -473,6 +478,7 @@ $fake->spaceOrganizerBinding = \Delnavazan\Platform\Integrations\GoogleWorkspace
 $state = $occurrenceState();
 $assert(!empty($state['defer']) && ($state['reason'] ?? '') === 'organizer_binding_stale', 'A space owned by a different organizer connection must defer as stale.');
 $fake->spaceOrganizerBinding = $validSpaceBinding;
+$fake->mappings = array();
 $fake->recorderJoinedAt = '2026-12-01 10:00:30';
 $state = $occurrenceState();
 $assert(!empty($state['defer']) && ($state['reason'] ?? '') === 'recorder_join_without_liaison', 'A companion join without an occurrence-authority liaison must defer.');

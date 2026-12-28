@@ -34,6 +34,7 @@ final class MeetOrganizerAuthority {
     public const REASON_POLICY='attendance_policy_unavailable';
     public const REASON_SPACE=GoogleWorkspaceClassroomRule::ORGANIZER_SPACE_OWNERSHIP_UNVERIFIED;
     public const REASON_CONFERENCE='organizer_conference_space_unverified';
+    public const REASON_LIAISON='organizer_liaison_unverified';
 
     public function __construct(
         private ?GoogleWorkspaceRepository $repository=null,
@@ -385,11 +386,18 @@ final class MeetOrganizerAuthority {
         return array_merge($state,array('liaison'=>array((string)$current[0])));
     }
 
-    /** Defer on an unreadable companion record or one that requires an organizer exclusion. */
+    /**
+     * Defer on an unreadable companion record, a companion join without a liaison, or any missing
+     * verified liaison identity.
+     *
+     * Absence of a companion event never proves the organizer is absent: a human organizer can join
+     * directly with the organizer account. Automatic claims and provider assessment require one
+     * trusted occurrence-authority liaison exclusion before they may count participants.
+     */
     private function checkCompanion(array $state,int $classroomId):array{
         try{$joined=$this->repository->recorderJoinedAt($classroomId);}
         catch(\Throwable){return array_merge($state,array('defer'=>true,'reason'=>self::REASON_RECORDER));}
         if($joined!==null)return array_merge($state,array('defer'=>true,'reason'=>self::REASON_COMPANION));
-        return $state;
+        return array_merge($state,array('defer'=>true,'reason'=>self::REASON_LIAISON));
     }
 }

@@ -518,15 +518,24 @@ final class CanonicalAttendanceIntakeService {
         // The liaison/organizer is excluded once, at provider ingestion: its sessions never become
         // evidence. The stored evidence set is therefore the complete presence authority, so a later
         // liaison discovery can never reinterpret an already admitted occurrence.
-        $participants=array();$anomalies=array();$providerSeen=0;
+        $participantsByScope=array();$anomalies=array();$providerSeen=0;
         foreach($evidence as$row){
             if((string)$row->evidence_kind!=='provider_interval')continue;
             $providerSeen++;
             $digest=(string)($row->provider_account_digest??'');
             $key=$digest!==''?$digest:'session:'.(string)($row->provider_session_digest??$row->id);
-            $participants[$key][]=array('join_at_utc'=>(string)($row->join_at_utc??''),'leave_at_utc'=>$row->leave_at_utc===null?null:(string)$row->leave_at_utc);
+            $scope=trim((string)($row->provenance_digest??''));
+            if(preg_match('/^[a-f0-9]{64}$/D',$scope)!==1){
+                // Historical/provider evidence without a durable conference/source identity can
+                // never be combined with another source; route it to administrator review.
+                $anomalies[]='provider_conference_unverified';
+                $scope='unverified';
+            }else{
+                $scope=(string)($row->provider_code??'').':'.$scope;
+            }
+            $participantsByScope[$scope][$key][]=array('join_at_utc'=>(string)($row->join_at_utc??''),'leave_at_utc'=>$row->leave_at_utc===null?null:(string)$row->leave_at_utc);
         }
-        $assessment=CanonicalAttendanceRule::presence($participants,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc);
+        $assessment=$this->assessScopedPresence($participantsByScope,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc);
         foreach($assessment['excluded'] as$excluded){
             $reason=(string)($excluded['reason']??'');
             if(in_array($reason,array(CanonicalAttendanceRule::EXCLUDED_IMPOSSIBLE_INTERVAL,CanonicalAttendanceRule::EXCLUDED_OPEN_INTERVAL,CanonicalAttendanceRule::EXCLUDED_INVALID_INTERVAL),true))$anomalies[]=$reason;
@@ -558,6 +567,67 @@ final class CanonicalAttendanceIntakeService {
             'participants'=>(int)$assessment['participants'],
             'segments'=>$assessment['segments'],'excluded'=>$assessment['excluded'],
             'anomalies'=>$anomalies,'term_closed'=>$termClosed,
+        );
+    }
+
+    /**
+     * Evaluate canonical v3 presence within each verified provider conference/source scope, then
+     * union only qualifying co-presence intervals across scopes. A solo attendee in one conference
+     * and a solo attendee in another can never satisfy the two-participant threshold; genuine
+     * reconnects/same-conference co-presence still aggregate.
+     *
+     * @param array<string,array<string,list<array{join_at_utc:string,leave_at_utc:?string}>>> $participantsByScope
+     * @return array{seconds:int,threshold_seconds:int,min_participants:int,participants:int,eligible:bool,segments:list<array{start_utc:string,end_utc:string}>,excluded:array,window:array}
+     */
+    private function assessScopedPresence(array $participantsByScope,string $startUtc,string $endUtc):array{
+        $segments=array();$excluded=array();$participants=0;
+        foreach($participantsByScope as$participantsForScope){
+            if($participantsForScope===array())continue;
+            $assessment=CanonicalAttendanceRule::presence($participantsForScope,$startUtc,$endUtc);
+            $participants=max($participants,(int)($assessment['participants']??0));
+            foreach((array)($assessment['segments']??array()) as$segment){
+                if(is_array($segment))$segments[]=$segment;
+            }
+            foreach((array)($assessment['excluded']??array()) as$row){
+                if(is_array($row))$excluded[]=$row;
+            }
+        }
+        $intervals=array();
+        foreach($segments as$segment){
+            $start=strtotime((string)($segment['start_utc']??'').' UTC');
+            $end=strtotime((string)($segment['end_utc']??'').' UTC');
+            if($start===false||$end===false||$end<=$start)continue;
+            $intervals[]=array('start_ts'=>$start,'end_ts'=>$end);
+        }
+        if($intervals===array()){
+            $merged=array();
+        }else{
+            usort($intervals,static fn(array $a,array $b):int=>$a['start_ts']<=>$b['start_ts']);
+            $merged=array();
+            foreach($intervals as$interval){
+                $last=count($merged)-1;
+                if($last>=0&&$interval['start_ts']<=$merged[$last]['end_ts']){
+                    if($interval['end_ts']>$merged[$last]['end_ts'])$merged[$last]['end_ts']=$interval['end_ts'];
+                    continue;
+                }
+                $merged[]=$interval;
+            }
+        }
+        $seconds=0;
+        foreach($merged as$interval)$seconds+=$interval['end_ts']-$interval['start_ts'];
+        $minimum=CanonicalAttendanceRule::MIN_PARTICIPANTS;
+        return array(
+            'seconds'=>$seconds,
+            'threshold_seconds'=>CanonicalAttendanceRule::THRESHOLD_SECONDS,
+            'min_participants'=>$minimum,
+            'participants'=>$participants,
+            'eligible'=>$participants>=$minimum&&$seconds>=CanonicalAttendanceRule::THRESHOLD_SECONDS,
+            'segments'=>array_map(static fn(array $interval):array=>array(
+                'start_utc'=>gmdate('Y-m-d H:i:s',$interval['start_ts']),
+                'end_utc'=>gmdate('Y-m-d H:i:s',$interval['end_ts']),
+            ),$merged),
+            'excluded'=>$excluded,
+            'window'=>CanonicalAttendanceRule::window($startUtc,$endUtc),
         );
     }
 

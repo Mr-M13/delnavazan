@@ -408,6 +408,21 @@ namespace {
     $assert(!isset($repoLegacyReady->referenceRow->references['space_organizer_binding']), 'A pre-change ready reference must remain unbound without current-grant backfill.');
     $assert(!empty($repoLegacyReady->alerts) && ($repoLegacyReady->alerts[0]['alert_code'] ?? '') === 'attendance_liaison_unresolved' && ($repoLegacyReady->alerts[0]['detail_code'] ?? '') === 'organizer_space_ownership_unverified' && str_contains((string) ($repoLegacyReady->alerts[0]['detail_text'] ?? ''), 'Attendance review'), 'A pre-change ready reference must raise explicit manual-review guidance.');
 
+    // 8c. A ready A-owned room under current organizer B preserves join access but reports recorded
+    // space ownership separately from attendance authority (never verified from binding presence alone).
+    $repoReadyA = new GoogleWorkspaceRepository(array((object) array_merge((array) $blockedRow(true), array(
+        'id' => 9, 'booking_confirmation_id' => 9, 'classroom_state' => 'ready', 'cohost_state' => 'verified',
+        'active_slot' => 1, 'failure_reason_code' => null, 'space_name' => 'spaces/AppSpace_123',
+    ))));
+    $readyARef = $readyReference(true);
+    $readyARef->references['space_organizer_binding'] = \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetOrganizerAuthority::TEST_BINDING;
+    $repoReadyA->referenceRow = $readyARef;
+    $apiReadyA = new GoogleWorkspaceApiClient();
+    $readyAResult = $service($repoReadyA, $apiReadyA)->ensureForBooking(9);
+    $assert(($readyAResult['state'] ?? '') === 'ready' && !empty($readyAResult['idempotent']) && ($readyAResult['join_uri_reference'] ?? '') === 'https://meet.google.com/abc-defg-hij', 'A ready A-owned room under current organizer B must preserve join access.');
+    $assert(($readyAResult['space_ownership'] ?? '') === 'recorded' && ($readyAResult['attendance_authority'] ?? '') === 'not_assessed' && ($readyAResult['attendance_authority'] ?? '') !== 'verified', 'Provisioning/readiness must report recorded ownership separately from occurrence attendance authority.');
+    $assert($apiReadyA->calls === array(), 'A ready A-owned room under B must not call the provider.');
+
     // 9. Historical Calendar-created bookings keep the event/invitation while replacing the space.
     $repoLegacy = new GoogleWorkspaceRepository(array($blockedRow(false)));
     $repoLegacy->referenceRow = $readyReference(false);

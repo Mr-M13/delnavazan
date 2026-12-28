@@ -1822,12 +1822,18 @@ final class GoogleWorkspaceClassroomService {
             'idempotent'=>$idempotent,
         );
         if($this->hasOrganizerBinding($references)){
-            $result['attendance_authority']='verified';
+            // Provisioning only records which organizer credential created the space. Attendance
+            // authority is an occurrence-time decision (lifecycle overlap, liaison registry,
+            // companion/space checks) and is never asserted as verified here.
+            $result['space_ownership']='recorded';
+            $result['attendance_authority']='not_assessed';
+            $result['attendance_authority_reason']='organizer_authority_evaluated_per_occurrence';
             return $result;
         }
         // Pre-change ready references keep their existing join link, but ownership is never
         // backfilled from the current organizer grant. Route attendance explicitly to manual review
         // until a classroom is provisioned with verified organizer-space provenance.
+        $result['space_ownership']='unverified';
         $result['attendance_authority']='manual_review_required';
         $result['attendance_reason']=GoogleWorkspaceClassroomRule::ORGANIZER_SPACE_OWNERSHIP_UNVERIFIED;
         $result['attendance_guidance']=GoogleWorkspaceClassroomRule::ORGANIZER_MANUAL_REVIEW_GUIDANCE;

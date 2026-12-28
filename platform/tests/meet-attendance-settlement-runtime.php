@@ -199,6 +199,7 @@ $meetTeacherAccount='users/meet-today-teacher-'.$runSuffix;
 $meetStudentAccount='users/meet-today-student-'.$runSuffix;
 $mapAccount((int)$meetOccurrence['teacher_id'],'teacher',$meetTeacherAccount,'meet-teacher');
 $mapAccount((int)$meetOccurrence['student_id'],'student',$meetStudentAccount,'meet-student');
+$mapLiaison('users/meet-runtime-organizer-'.$runSuffix,'runtime-organizer',$currentOrganizerBinding());
 $meetSpaceName='spaces/meet-settlement-'.$runSuffix;
 $meetClassroom=$workspace->insertClassroom(array(
     'uid'=>Identifier::uid(),'lesson_id'=>(int)$meetOccurrence['lesson_id'],'schedule_version_id'=>(int)$meetOccurrence['version_id'],
@@ -280,7 +281,7 @@ $providerIngest=function(array $o,string $role,string $account,string $label,str
             'provider_event_key'=>'meet-provider-event-'.$label.'-'.$runSuffix,
             'provider_payload_key'=>'meet-provider-payload-'.$label.'-'.$runSuffix,
             'observed_at'=>$leave,'join_at_utc'=>$join,'leave_at_utc'=>$leave,
-            'provenance_reference'=>'meet-provider-runtime-'.$label,
+            'provenance_reference'=>'meet-provider-conference:'.$o['lesson_id'].':'.$o['version_id'],
             'evidence_reference'=>'meet-provider-runtime-'.$label.'-'.$runSuffix,
         ),$commandKey);
     });
@@ -669,6 +670,7 @@ dzn_mas_assert($sessionStatesFor((int)$ambiguousOrgFixture['classroom'])===array
 
 // 5e. Base (pre-upgrade unsuffixed) identity replays unchanged observations with no extra writes.
 $clearLiaisonMappings();
+$mapLiaison('users/meet-positive-organizer-5e-'.$runSuffix,'positive-organizer-5e',$currentOrganizerBinding());
 $legacyReplayChain=$chain();
 $legacyReplayOccurrence=$occurrence($legacyReplayChain,'meet-legacy-replay',7200);
 $legacyReplayFixture=$meetFixture($legacyReplayChain,$legacyReplayOccurrence,'legacy-replay',array());
@@ -691,6 +693,7 @@ dzn_mas_assert(($legacyReplayRepeat['reconciled']??false)===true&&$evidenceCount
 
 // 5f. Late role discovery enriches a v3 case under a separate identity key; repeat polls add nothing.
 $clearLiaisonMappings();
+$mapLiaison('users/meet-positive-organizer-5f-'.$runSuffix,'positive-organizer-5f',$currentOrganizerBinding());
 $lateChain=$chain();
 $lateOccurrence=$occurrence($lateChain,'meet-late-role',7200);
 $lateTeacherOnly=$meetFixture($lateChain,$lateOccurrence,'late-role-teacher',array('student'=>false));
@@ -750,6 +753,7 @@ dzn_mas_assert(($lateRepeat['reconciled']??false)===true&&$evidenceCount((int)$l
 
 // 5g. Frozen legacy (v1/v2) case keeps its policy/evidence unchanged when a role is learned late.
 $clearLiaisonMappings();
+$mapLiaison('users/meet-positive-organizer-5g-'.$runSuffix,'positive-organizer-5g',$currentOrganizerBinding());
 $legacyPolicyInserted=$wpdb->insert($p.'canonical_attendance_cutover_policies',array(
     'uid'=>Identifier::uid(),'policy_version'=>'canonical_attendance_cutover_v1',
     'cutover_utc'=>gmdate('Y-m-d H:i:s',time()-8000),
@@ -783,6 +787,7 @@ dzn_mas_assert($openIntakeAlerts((int)$frozenFixture['classroom'])===0,'frozen l
 
 // 5h. Role enrichment is refused across occurrences/schedules and fails closed on a failed policy read.
 $clearLiaisonMappings();
+$mapLiaison('users/meet-positive-organizer-5h-'.$runSuffix,'positive-organizer-5h',$currentOrganizerBinding());
 $crossChain=$chain();
 $crossOccurrence=$occurrence($crossChain,'meet-cross-context',7200);
 $crossFixture=$meetFixture($crossChain,$crossOccurrence,'cross-context-target',array('student'=>false));
@@ -1865,6 +1870,7 @@ try{
 // attendees; it reports the canonical legacy assessment requirement instead.
 try{
     $clearLiaisonMappings();
+    $mapLiaison('users/meet-positive-organizer-5w-'.$runSuffix,'positive-organizer-5w',$currentOrganizerBinding());
     $legacySummaryOccurrence=$occurrence($histChain,'legacy-summary-status',7100);
     $legacySummaryStartTs=strtotime((string)$legacySummaryOccurrence['start'].' UTC');
     $wpdb->update($p.'meet_workspace_connections',array(
@@ -1929,6 +1935,7 @@ try{
 // each of two conferences at overlapping times is not confirmed attendance.
 try{
     $clearLiaisonMappings();
+    $mapLiaison('users/meet-positive-organizer-5y-'.$runSuffix,'positive-organizer-5y',$currentOrganizerBinding());
     $v3SummaryOccurrence=$occurrence($histChain,'v3-summary-separate-conferences',5000);
     $v3SummaryStartTs=strtotime((string)$v3SummaryOccurrence['start'].' UTC');
     $wpdb->update($p.'meet_workspace_connections',array(
@@ -1969,6 +1976,7 @@ try{
 // covered by the organizer decision; an older conference session cannot create a durable mapping.
 try{
     $clearLiaisonMappings();
+    $mapLiaison('users/meet-positive-organizer-5z-'.$runSuffix,'positive-organizer-5z',$currentOrganizerBinding());
     $retainedPollOccurrence=$occurrence($histChain,'b-poll-retained-a-conference',5000);
     $retainedPollStartTs=strtotime((string)$retainedPollOccurrence['start'].' UTC');
     $wpdb->update($p.'meet_workspace_connections',array(
@@ -2121,6 +2129,135 @@ try{
     dzn_mas_assert(($oldIntroResult['state']??'')==='conference_record_required','intro occurrence binding must ignore a conference record in a different space');
     dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d",(int)$oldIntroFixture['request']))===0,'old-space intro record must not produce a delivered outcome');
 }finally{
+    $clearLiaisonMappings();
+}
+
+// 5ad. Direct organizer join without a companion event must defer when organizer identity is not
+// independently verified, both with no liaison mapping and after revoking the sole mapping.
+try{
+    $wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>'2026-01-01 00:00:00','disconnected_at'=>'2026-02-01 00:00:00',
+    ),array('id'=>(int)$legacyOuterConnection->id));
+    $wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>'2026-10-07 09:40:00','disconnected_at'=>null,
+    ),array('id'=>(int)$legacyActiveConnection->id));
+    $clearLiaisonMappings();
+    $directNoLiaisonFixture=$createIntroGraceFixture(
+        'direct-organizer-no-liaison',
+        '2026-10-07 10:00:00','2026-10-07 10:30:00',
+        '2026-10-07 10:00:00','2026-10-07 10:25:00',
+        'users/meet-direct-organizer-no-liaison-'.$runSuffix,
+        'users/meet-direct-genuine-no-liaison-'.$runSuffix
+    );
+    $directNoLiaisonResult=(new MeetIntroAttendanceService())->settleClassroom((int)$directNoLiaisonFixture['classroom'],'2026-10-07 11:01:00');
+    dzn_mas_assert(($directNoLiaisonResult['state']??'')==='liaison_unresolved'&&($directNoLiaisonResult['reason']??'')===MeetOrganizerAuthority::REASON_LIAISON,'direct organizer join without a verified liaison must defer');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d",(int)$directNoLiaisonFixture['request']))===0,'direct organizer join without a verified liaison must not produce a delivered outcome');
+    dzn_mas_assert($mappingRoles($directNoLiaisonFixture,array($directNoLiaisonFixture['organizer_account'],$directNoLiaisonFixture['genuine_account']))===array(),'direct organizer join without a verified liaison must not map the organizer as a participant');
+
+    $clearLiaisonMappings();
+    $directOccurrence=$occurrence($histChain,'direct-organizer-revoked-liaison',7200);
+    $directStartTs=strtotime((string)$directOccurrence['start'].' UTC');
+    $wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>gmdate('Y-m-d H:i:s',$directStartTs-1000),'disconnected_at'=>null,
+    ),array('id'=>(int)$legacyActiveConnection->id));
+    $directFixture=$meetFixture($histChain,$directOccurrence,'direct-organizer-revoked',array(
+        'organizer'=>true,'student'=>false,'organizer_offset'=>0,'teacher_offset'=>60,'teacher_leave_offset'=>1400,
+    ));
+    $directLiaison=$mapLiaison('users/meet-direct-revoked-liaison-'.$runSuffix,'direct-revoked-liaison',$currentOrganizerBinding());
+    $identity->revokeLiaison((int)$directLiaison['mapping_id'],'google_meet','direct-revoked-liaison-'.$runSuffix,dzn_mas_key('direct-revoked-liaison'));
+    $directClaims=new MeetAttendanceClaimService($workspace);
+    $directClaims->record((int)$directFixture['classroom'],'teacher',(int)$directFixture['teacher_id'],(int)$directFixture['teacher_join_ts']);
+    wp_set_current_user(0);
+    $directResult=$directFixture['service']->reconcileClassroom((int)$directFixture['classroom']);
+    wp_set_current_user(1);
+    dzn_mas_assert(($directResult['reconciled']??false)===true,'revoked-liaison direct organizer reconciliation must exit cleanly deferred');
+    dzn_mas_assert($mappingRoles($directFixture,array($directFixture['organizer_account'],$directFixture['teacher_account']))===array(),'revoked-liaison direct organizer join must not map organizer or teacher');
+    dzn_mas_assert($caseFor((int)$directOccurrence['lesson_id'],(int)$directOccurrence['version_id'])===null,'revoked-liaison direct organizer join must not create a canonical case');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d",(int)$directOccurrence['lesson_id']))===0,'revoked-liaison direct organizer join must not produce a provider-confirmed outcome');
+    dzn_mas_assert($sessionStatesFor((int)$directFixture['classroom'])===array('liaison_unresolved','liaison_unresolved'),'revoked-liaison direct organizer sessions must stay liaison_unresolved');
+    $directAlert=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}meet_recording_alerts WHERE classroom_id=%d AND state='open' AND alert_code='attendance_liaison_unresolved' ORDER BY id DESC LIMIT 1",(int)$directFixture['classroom']));
+    dzn_mas_assert($directAlert!==null&&(string)$directAlert->detail_code===MeetOrganizerAuthority::REASON_LIAISON,'revoked-liaison direct organizer join must surface organizer_liaison_unverified');
+}finally{
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyOuterConnectedAt,'disconnected_at'=>$legacyOuterDisconnectedAt),array('id'=>(int)$legacyOuterConnection->id));
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyActiveConnectedAt,'disconnected_at'=>$legacyActiveDisconnectedAt),array('id'=>(int)$legacyActiveConnection->id));
+    $clearLiaisonMappings();
+}
+
+// 5ae. Canonical v3 assessment must measure co-presence within each conference: two authorized
+// conferences for one occurrence with one overlapping solo attendee each must not become eligible,
+// while genuine same-conference co-presence still settles.
+try{
+    $clearLiaisonMappings();
+    $splitOccurrence=$occurrence($histChain,'canonical-split-conferences',7200);
+    $splitStartTs=strtotime((string)$splitOccurrence['start'].' UTC');
+    $wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>'2026-01-01 00:00:00','disconnected_at'=>'2026-02-01 00:00:00',
+    ),array('id'=>(int)$legacyOuterConnection->id));
+    $wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>gmdate('Y-m-d H:i:s',$splitStartTs-1000),'disconnected_at'=>null,
+    ),array('id'=>(int)$legacyActiveConnection->id));
+    $mapLiaison('users/meet-positive-organizer-5ae-'.$runSuffix,'positive-organizer-5ae',$currentOrganizerBinding());
+    $splitFixture=$meetFixture($histChain,$splitOccurrence,'canonical-split-solo-a',array(
+        'student'=>false,'teacher_offset'=>0,'teacher_leave_offset'=>1400,
+    ));
+    $splitSecondRecordName='conferenceRecords/meet-canonical-split-second-'.$runSuffix;
+    $splitRecord=$workspace->insertConferenceRecord(array(
+        'uid'=>Identifier::uid(),'classroom_id'=>(int)$splitFixture['classroom'],
+        'conference_record_name'=>$splitSecondRecordName,
+        'space_name'=>(string)$splitFixture['space_name'],
+        'start_time'=>(string)$splitOccurrence['start'],'end_time'=>(string)$splitOccurrence['end'],
+        'recording_expected'=>0,'confirmation_version'=>null,'discovered_at'=>gmdate('Y-m-d H:i:s'),'created_at'=>gmdate('Y-m-d H:i:s'),
+    ));
+    wp_set_current_user(0);
+    $splitFirst=$splitFixture['service']->reconcileClassroom((int)$splitFixture['classroom'],(string)$splitFixture['record']);
+    wp_set_current_user(1);
+    dzn_mas_assert(($splitFirst['reconciled']??false)===true,'first solo conference poll must reconcile');
+    $splitSecondAccount='users/meet-canonical-split-solo-b-'.$runSuffix;
+    $splitParticipant=$splitSecondRecordName.'/participants/solo-b-'.$runSuffix;
+    $splitSession=$splitParticipant.'/participantSessions/solo-b-'.$runSuffix;
+    $splitRfcStart=gmdate('Y-m-d\TH:i:s\Z',$splitStartTs);
+    $splitRfcEnd=gmdate('Y-m-d\TH:i:s\Z',$splitStartTs+1400);
+    $splitParticipants=array($splitSecondRecordName=>array(
+        array('name'=>$splitParticipant,'signedinUser'=>array('user'=>$splitSecondAccount,'displayName'=>'Synthetic Split Solo B')),
+    ));
+    $splitSessions=array($splitParticipant=>array(array('name'=>$splitSession,'startTime'=>$splitRfcStart,'endTime'=>$splitRfcEnd)));
+    $splitTransport=static function(string $method,string $uri,array $headers,?string $body) use($splitParticipants,$splitSessions):array{
+        $path=(string)parse_url($uri,PHP_URL_PATH);
+        if(str_ends_with($path,'/participants')){
+            $rec=substr($path,strlen('/v2/'),-strlen('/participants'));
+            if(isset($splitParticipants[$rec]))return array('status'=>200,'body'=>array('participants'=>$splitParticipants[$rec]),'raw'=>'{}');
+        }
+        if(str_ends_with($path,'/participantSessions')){
+            $participant=substr($path,strlen('/v2/'),-strlen('/participantSessions'));
+            if(isset($splitSessions[$participant]))return array('status'=>200,'body'=>array('participantSessions'=>$splitSessions[$participant]),'raw'=>'{}');
+        }
+        return array('status'=>404,'body'=>array(),'raw'=>'');
+    };
+    $splitApi=new GoogleWorkspaceApiClient($workspace,null,null,$splitTransport);
+    $splitService=new MeetAttendanceService($workspace,$splitApi);
+    wp_set_current_user(0);
+    $splitSecond=$splitService->reconcileClassroom((int)$splitFixture['classroom'],$splitSecondRecordName);
+    wp_set_current_user(1);
+    dzn_mas_assert(($splitSecond['reconciled']??false)===true,'second solo conference poll must reconcile');
+    $splitCase=$caseFor((int)$splitOccurrence['lesson_id'],(int)$splitOccurrence['version_id']);
+    dzn_mas_assert($splitCase!==null&&!in_array((string)$splitCase->state,array('settlement_pending','settled'),true),'solo attendees in separate conferences must not become eligible or settle');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d",(int)$splitOccurrence['lesson_id']))===0,'split-conference solo attendees must not produce a delivered outcome');
+    $splitDecision=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment' ORDER BY id DESC LIMIT 1",(int)$splitCase->id));
+    dzn_mas_assert($splitDecision!==null&&(int)$splitDecision->qualifying_overlap_seconds===0,'split-conference solo attendees must record zero qualifying co-presence');
+
+    $coChain=$chain();
+    $coOccurrence=$occurrence($coChain,'canonical-same-conference-settle',7200);
+    $coFixture=$meetFixture($coChain,$coOccurrence,'canonical-same-conference',array('teacher_offset'=>0,'student_offset'=>60));
+    wp_set_current_user(0);
+    $coResult=$coFixture['service']->reconcileClassroom((int)$coFixture['classroom']);
+    wp_set_current_user(1);
+    dzn_mas_assert(($coResult['reconciled']??false)===true,'same-conference co-presence poll must reconcile');
+    $coCase=$caseFor((int)$coOccurrence['lesson_id'],(int)$coOccurrence['version_id']);
+    dzn_mas_assert($coCase!==null&&(string)$coCase->state==='settled','same-conference co-presence must still settle after per-conference assessment');
+    dzn_mas_assert($outcomeCount((int)$coOccurrence['lesson_id'])===1,'same-conference co-presence must record one delivered outcome');
+}finally{
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyOuterConnectedAt,'disconnected_at'=>$legacyOuterDisconnectedAt),array('id'=>(int)$legacyOuterConnection->id));
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyActiveConnectedAt,'disconnected_at'=>$legacyActiveDisconnectedAt),array('id'=>(int)$legacyActiveConnection->id));
     $clearLiaisonMappings();
 }
 

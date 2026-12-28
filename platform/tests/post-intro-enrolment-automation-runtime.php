@@ -1488,6 +1488,13 @@ if (!$organizerConnection) {
     dzn_pia_assert($organizerUpdated !== false, 'auto-attendance organizer connection alignment');
 }
 $organizerBinding = MeetOrganizerAuthority::bindingReference($organizerUid, $organizerIdentity);
+$organizerLiaison = $identities->record(array(
+    'provider_code' => 'google_meet', 'participant_role' => 'liaison', 'participant_id' => 0,
+    'provider_account_key' => 'users/auto-organizer-' . $suffix, 'state' => 'verified',
+    'provenance_reference' => 'runtime-auto-organizer-liaison',
+    'evidence_reference' => $organizerBinding,
+), 'runtime-auto-map-organizer-' . $suffix);
+dzn_pia_assert(($organizerLiaison['state'] ?? '') === 'verified', 'auto-attendance organizer liaison persistence');
 $autoSpaceName = 'spaces/runtime-auto-' . $suffix;
 $autoClassroomId = (int) $wpdb->insert($p . 'meet_classrooms', array(
     'uid' => \Delnavazan\Platform\Core\Support\Identifier::uid(),

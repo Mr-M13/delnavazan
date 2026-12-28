@@ -90,6 +90,23 @@ function dzn_snapshot_organizer_binding(): string {
         if ($updated === false) throw new RuntimeException('Snapshot organizer connection alignment failed: ' . $wpdb->last_error);
     }
     $binding = MeetOrganizerAuthority::bindingReference($uid, $identity);
+    $organizerAccountDigest = \Delnavazan\Platform\Core\Application\CanonicalAttendanceIdempotency::evidence('users/snapshot-organizer');
+    $hasLiaison = (int) $wpdb->get_var($wpdb->prepare(
+        "SELECT COUNT(*) FROM {$p}canonical_attendance_participant_mappings WHERE provider_code='google_meet' AND provider_account_digest=%s AND participant_role='liaison'",
+        $organizerAccountDigest
+    ));
+    if ($hasLiaison === 0) {
+        $insertedLiaison = $wpdb->insert($p . 'canonical_attendance_participant_mappings', array(
+            'uid' => dzn_snapshot_uid('organizer-liaison'), 'provider_code' => 'google_meet',
+            'provider_account_digest' => $organizerAccountDigest, 'participant_role' => 'liaison', 'participant_id' => 0,
+            'state' => 'verified',
+            'provenance_digest' => hash('sha256', 'academy-snapshot-organizer-liaison'),
+            'evidence_reference_digest' => \Delnavazan\Platform\Core\Application\CanonicalAttendanceIdempotency::evidence($binding),
+            'verified_at' => $now, 'revoked_at' => null, 'mapping_version' => 1,
+            'recorded_at' => $now, 'recorded_by' => 1, 'updated_at' => $now, 'updated_by' => 1,
+        ));
+        if ($insertedLiaison === false) throw new RuntimeException('Snapshot organizer liaison fixture failed: ' . $wpdb->last_error);
+    }
     return $binding;
 }
 

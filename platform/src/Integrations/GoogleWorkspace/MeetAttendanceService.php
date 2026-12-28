@@ -204,9 +204,11 @@ final class MeetAttendanceService {
             $reason=(string)($organizerState['reason']??MeetOrganizerAuthority::REASON_AUTHORITY);
             $detail=$reason===MeetOrganizerAuthority::REASON_SPACE||$reason===MeetOrganizerAuthority::REASON_CONFERENCE
                 ?MeetOrganizerAuthority::MANUAL_REVIEW_GUIDANCE
-                :($reason===MeetOrganizerAuthority::REASON_COMPANION||$reason===MeetOrganizerAuthority::REASON_STALE||$reason===MeetOrganizerAuthority::REASON_OCCURRENCE
-                    ?'The recording companion joined but the organizer identity for this occurrence is not independently verified, so attendance cannot be counted.'
-                    :'Organizer or companion state is not safely verified, so attendance cannot be counted.');
+                :($reason===MeetOrganizerAuthority::REASON_LIAISON
+                    ?'Organizer identity for this occurrence is not independently verified, so automatic attendance cannot count participants. Verify the organizer account and record it with organizer liaison mapping, or confirm attendance manually from the class / Attendance review.'
+                    :($reason===MeetOrganizerAuthority::REASON_COMPANION||$reason===MeetOrganizerAuthority::REASON_STALE||$reason===MeetOrganizerAuthority::REASON_OCCURRENCE
+                        ?'The recording companion joined but the organizer identity for this occurrence is not independently verified, so attendance cannot be counted.'
+                        :'Organizer or companion state is not safely verified, so attendance cannot be counted.'));
             $this->alert($classroom,'attendance_liaison_unresolved',$reason,$detail);
             $this->repository->updateParticipantSession((int)$row->id,array(
                 'mapping_state'=>'liaison_unresolved','mapped_role'=>null,'mapped_participant_id'=>null,

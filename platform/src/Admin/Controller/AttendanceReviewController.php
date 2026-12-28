@@ -94,6 +94,7 @@ final class AttendanceReviewController {
         $code=(string)$anomaly->code;
         $labels=array(
             'provider_evidence_missing'=>'No provider attendance evidence',
+            'provider_conference_unverified'=>'Provider evidence lacks a verified conference identity',
             'participants_below_two'=>'Fewer than two participants were seen',
             'presence_below_threshold'=>'Presence was below the required duration',
             'overlap_below_threshold'=>'Verified presence overlap was below the required duration',

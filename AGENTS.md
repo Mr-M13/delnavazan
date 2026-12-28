@@ -1093,9 +1093,11 @@ is optional strict parity. Docker is required only for the runtime suites.
   required `Post-intro runtime lifecycle` check (`DZN_RUNTIME_STATE_DIR=/tmp/dzn-restore-point-fallback-runtime`,
   `DZN_COMPOSE_PROJECT=dzn-restore-point-fallback-runtime`, `DZN_WP_PORT=18108`): with a WP-CLI
   wrapper that fails `db export`/`db import` like the hardened production CLI while returning the
-  stack's database settings, it proves real `mariadb-dump` and `mariadb` clients round-trip a probe
-  table (including utf8mb4 data) through a pre-restore safety copy and direct import into MariaDB
-  11.4, with `MYSQL_PWD`-only credentials, sidecar/gzip integrity and no password in argv/logs.
+  stack's database settings, it proves real `mariadb-dump` and `mariadb` clients invoked with
+  `--no-defaults` and an explicit `--protocol=TCP` round-trip a probe table (including utf8mb4
+  data) through a pre-restore safety copy and direct import into MariaDB 11.4, preserving argument
+  order and endpoint with `MYSQL_PWD`-only credentials, sidecar/gzip integrity and no password in
+  argv/logs.
   Running these suites inside the already-required
   `Post-intro runtime lifecycle` check makes it enforceable without changing the `Protect main`
   ruleset. No owner settings action is required, and no administrator bypass is used or needed.
@@ -1383,11 +1385,13 @@ is optional strict parity. Docker is required only for the runtime suites.
   checks, archive-vs-manifest strictly parsed unconditional single-declaration build/schema
   identity, and staged maintenance-barrier verification all complete before pre-restore
   export/import. The maintenance barrier is the WordPress root `.maintenance` file with a
-  persistent future `$upgrading` timestamp (matching WordPress's `> time()-600` rule so long
-  exports/imports/failures cannot expire it mid-restore; verified at staging, before/after swap
-  and around smoke), not `wp-content/.maintenance`; `--dry-run` invokes no WP-CLI for drills;
-  schema/build identity is parsed from plugin files without loading plugins and requires exactly
-  one complete unconditional top-level literal declaration (inactive/control-scope, mixed,
+  non-expiring operator-cleared `$upgrading = PHP_INT_MAX` value (matching WordPress's active
+  rule while never time-expiring; verified at staging, before/after swap and around smoke; failure
+  recovery leaves it active until an operator verifies/clears it), not
+  `wp-content/.maintenance`; `--dry-run` invokes no WP-CLI for drills; schema/build identity is
+  parsed from plugin files without loading plugins and validates the canonical top-level bootstrap
+  header (only the `defined('ABSPATH') || exit;` guard and complete literal `define` statements may
+  precede the single target declaration; early-return/unreachable, inactive/control-scope, mixed,
   concatenated, duplicate and conflicting declarations rejected); direct fallback clients use
   `--no-defaults` and explicit `--protocol=TCP`/`SOCKET` with no implicit host/transport; and
   `backup-point.sh` verifies captured-archive plugin identity, plugin schema, theme asset and tar

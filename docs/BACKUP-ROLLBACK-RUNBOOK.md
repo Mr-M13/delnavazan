@@ -476,7 +476,8 @@ The direct fallback needs `mariadb-dump` or `mysqldump` for export and `mariadb`
 import on the host. Both the offline `deployment/qa/backup-rollback-contract.sh` (WP-CLI export and
 import failure, safe argv/`MYSQL_PWD`, exact bytes, sidecar/manifest, fail-closed ordering) and the
 real-MariaDB `platform/runtime/bin/run-restore-point-fallback-runtime.sh` (MariaDB 11.4 with a
-`proc_open`-disabled WP-CLI wrapper) prove the fallback paths. The offline checks do not replace
+`proc_open`-disabled WP-CLI wrapper and direct clients invoked with `--no-defaults` plus an
+explicit protocol, preserving argument order and endpoint) prove the fallback paths. The offline checks do not replace
 the isolated production-parity restore rehearsal (§7 and the operator package); recovery readiness
 is not claimed until that rehearsal succeeds.
 
@@ -509,15 +510,18 @@ A private ownership-checked restore lock keyed to the target root parent (indepe
 storage) serializes mutations. File staging, archive regular-member/plugin-identity checks and
 staged maintenance-barrier activation/verification all complete before the pre-restore
 export/import. The authoritative barrier is the WordPress root `.maintenance` file (not
-`wp-content/.maintenance`) with a persistent future `$upgrading` timestamp matching WordPress's
-`$upgrading > time()-600` maintenance rule so long exports/imports or failure recovery cannot let
-the barrier expire mid-restore; the script verifies it at staging, before/after swap and around
-smoke (stale markers are refreshed), and failures are reported honestly with centralized recovery.
-Direct fallback clients use `--no-defaults` and explicit `--protocol=TCP`/`SOCKET`, so client
-option-file defaults cannot redirect the validated connection. `--dry-run` for drills invokes no
-WP-CLI; restore verifies strictly parsed single unconditional top-level archived plugin
-build/schema declarations against the manifest before any mutation (inactive/control-scope and
-mixed declarations rejected).
+`wp-content/.maintenance`) with `$upgrading = PHP_INT_MAX`, an operator-cleared barrier that
+cannot expire with time under WordPress's `$upgrading > time()-600` rule; the script verifies it at
+staging, before/after swap and around smoke (stale markers are replaced), only removes it after
+verified deactivation, and failure recovery leaves the site closed until an operator verifies and
+clears it, with failures reported honestly and centralized recovery. Direct fallback clients use
+`--no-defaults` and explicit `--protocol=TCP`/`SOCKET`, so client option-file defaults cannot
+redirect the validated connection. `--dry-run` for drills invokes no WP-CLI; restore verifies
+strictly parsed archived plugin build/schema declarations against the manifest before any mutation
+by validating the canonical top-level bootstrap header: only the `defined('ABSPATH') || exit;`
+guard and complete literal defines may precede the single target declaration; early-return or
+otherwise unreachable, inactive/control-scope, nonliteral, concatenated, duplicate and conflicting
+declarations are rejected.
 
 To run the isolated drill, export before invoking the restore tool:
 `WP_ENVIRONMENT_TYPE=production` (required explicitly for drills and set only inside the isolated

@@ -118,44 +118,79 @@ php_string_define(){
       while($j<$n&&is_array($tokens[$j])&&in_array($tokens[$j][0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){$j++;}
       return $j;
     };
-    $valid=0; $valueOut=null; $conflict=false; $refs=0; $prevSig=""; $depth=0; $sawControlOrBrace=false;
-    $controlTokens=array(T_IF,T_ELSEIF,T_ELSE,T_ENDIF,T_FOR,T_ENDFOR,T_FOREACH,T_ENDFOREACH,T_WHILE,T_ENDWHILE,T_DO,T_SWITCH,T_ENDSWITCH,T_CASE,T_DEFAULT,T_TRY,T_CATCH,T_FINALLY,T_FUNCTION,T_FN,T_CLASS,T_TRAIT,T_INTERFACE,T_NAMESPACE,T_DECLARE,T_GOTO);
-    for($i=0;$i<$n;$i++){
+    $parseDefine=function($i) use($tokens,$n,$skip){
+      $j=$skip($i+1);
+      if(($tokens[$j]??null)!=="(") return null;
+      $j=$skip($j+1);
+      if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING) return null;
+      $nameDec=dzn_id_string($tokens[$j][1]);
+      if(!isset($nameDec["ok"])) return null;
+      $j=$skip($j+1);
+      if(($tokens[$j]??null)!==",") return null;
+      $j=$skip($j+1);
+      if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING) return null;
+      $valDec=dzn_id_string($tokens[$j][1]);
+      if(!isset($valDec["ok"])) return null;
+      $j=$skip($j+1);
+      if(($tokens[$j]??null)!==")") return null;
+      $j=$skip($j+1);
+      if(($tokens[$j]??null)!==";") return null;
+      return array($nameDec["value"],$valDec["value"],$j+1);
+    };
+    $valid=0; $valueOut=null; $conflict=false; $i=0;
+    // The package identity must appear in the canonical top-level bootstrap
+    // header: only the ABSPATH guard and complete literal define statements may
+    // precede it. This rejects early return/exit or any other unreachable header.
+    while($i<$n){
+      $i=$skip($i);
+      if($i>=$n) break;
       $tok=$tokens[$i];
-      if(is_array($tok)&&in_array($tok[0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)){continue;}
-      if(is_array($tok)&&$tok[0]===T_OPEN_TAG){$prevSig="OPEN"; continue;}
-      if((is_string($tok)&&$tok==="{")||(is_array($tok)&&in_array($tok[0],array(T_CURLY_OPEN,T_DOLLAR_OPEN_CURLY_BRACES),true))){$depth++;$sawControlOrBrace=true;}
-      if(is_string($tok)&&$tok==="}"&&$depth>0){$depth--;}
-      if(is_array($tok)&&in_array($tok[0],$controlTokens,true)){$sawControlOrBrace=true;}
-      if(is_array($tok)&&$tok[0]===T_STRING&&strtolower($tok[1])==="define"){
+      if(is_array($tok)&&$tok[0]===T_OPEN_TAG){$i++; continue;}
+      if(!is_array($tok)||$tok[0]!==T_STRING){$conflict=true; break;}
+      $word=strtolower($tok[1]);
+      if($word==="defined"){
         $j=$skip($i+1);
-        if(($tokens[$j]??null)!=="("){continue;}
+        if(($tokens[$j]??null)!=="("){$conflict=true;break;}
         $j=$skip($j+1);
-        if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING){continue;}
-        $dec=dzn_id_string($tokens[$j][1]);
-        if(!isset($dec["ok"])||$dec["value"]!==$name){ $prevSig=$tok[1]; continue; }
-        $refs++;
+        if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING){$conflict=true;break;}
+        $g=dzn_id_string($tokens[$j][1]);
+        if(!isset($g["ok"])||$g["value"]!=="ABSPATH"){$conflict=true;break;}
         $j=$skip($j+1);
-        if(($tokens[$j]??null)!==","){$conflict=true;continue;}
+        if(($tokens[$j]??null)!==")"){$conflict=true;break;}
         $j=$skip($j+1);
-        if(!is_array($tokens[$j]??null)||$tokens[$j][0]!==T_CONSTANT_ENCAPSED_STRING){$conflict=true;continue;}
-        $valDec=dzn_id_string($tokens[$j][1]);
-        if(!isset($valDec["ok"])){$conflict=true;continue;}
+        $op=$tokens[$j]??null;
+        if(!(is_array($op)&&in_array($op[0],array(T_BOOLEAN_OR,T_LOGICAL_OR),true))){$conflict=true;break;}
         $j=$skip($j+1);
-        if(($tokens[$j]??null)!==")"){$conflict=true;continue;}
+        $ex=$tokens[$j]??null;
+        if(!(is_array($ex)&&$ex[0]===T_EXIT)){$conflict=true;break;}
         $j=$skip($j+1);
-        if(($tokens[$j]??null)!==";"){$conflict=true;continue;}
-        if($depth!==0||$sawControlOrBrace||!in_array($prevSig,array("","OPEN",";","}"),true)){$conflict=true;continue;}
-        $valid++; $valueOut=$valDec["value"];
-        $prevSig=";"; $i=$j; continue;
+        if(($tokens[$j]??null)!==";"){$conflict=true;break;}
+        $i=$j+1; continue;
       }
-      if(is_array($tok)&&$tok[0]===T_CONSTANT_ENCAPSED_STRING){
-        $dec=dzn_id_string($tok[1]);
-        if(isset($dec["ok"])&&$dec["value"]===$name){$refs++;}
+      if($word==="define"){
+        $parsed=$parseDefine($i);
+        if($parsed===null){$conflict=true;break;}
+        if($parsed[0]===$name){$valid++;$valueOut=$parsed[1];$i=$parsed[2];break;}
+        $i=$parsed[2]; continue;
       }
-      $prevSig=is_array($tok)?$tok[1]:$tok;
+      $conflict=true; break;
     }
-    if(!$conflict&&$valid===1&&$refs===1){echo $valueOut;exit(0);}
+    if($valid!==1){$conflict=true;}
+    if(!$conflict){
+      for(;$i<$n;$i++){
+        $tok=$tokens[$i];
+        if(!is_array($tok)||in_array($tok[0],array(T_WHITESPACE,T_COMMENT,T_DOC_COMMENT),true)) continue;
+        if($tok[0]===T_CONSTANT_ENCAPSED_STRING){
+          $dec=dzn_id_string($tok[1]);
+          if(isset($dec["ok"])&&$dec["value"]===$name){$conflict=true;break;}
+        }
+        if($tok[0]===T_STRING&&strtolower($tok[1])==="define"){
+          $parsed=$parseDefine($i);
+          if($parsed!==null && $parsed[0]===$name){$conflict=true;break;}
+        }
+      }
+    }
+    if(!$conflict&&$valid===1){echo $valueOut;exit(0);}
     exit(4);
   ' "$file" "$name" 2>/dev/null
 }

@@ -33,7 +33,7 @@ sha256_of(){
 write_plugin_identity(){
   local file="$1" build="${2:-main-aaaaaaaaaaaa}" schema="${3:-77}"
   mkdir -p "$(dirname "$file")"
-  printf '%s\n' '<?php' "define( 'DZN_PLATFORM_SCHEMA_VERSION', '$schema' );" "define( 'DZN_PLATFORM_BUILD_ID', '$build' );" > "$file"
+  printf '%s\n' '<?php' "defined( 'ABSPATH' ) || exit;" "define( 'DZN_PLATFORM_SCHEMA_VERSION', '$schema' );" "define( 'DZN_PLATFORM_BUILD_ID', '$build' );" > "$file"
 }
 
 write_contract_config(){
@@ -76,6 +76,8 @@ mutate_point_archive(){
     printf '%s\n' '<?php' "define( 'DZN_PLATFORM_SCHEMA_VERSION', '77' );" 'if ( false ) {' "  define( 'DZN_PLATFORM_BUILD_ID', 'main-aaaaaaaaaaaa' );" '}' > "$work/public_html/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
   elif [[ "$mode" == 'inactive-after-statement-build' ]]; then
     printf '%s\n' '<?php' "define( 'DZN_PLATFORM_SCHEMA_VERSION', '77' );" 'if ( false ) {' "  echo 'inactive';" "  define( 'DZN_PLATFORM_BUILD_ID', 'main-aaaaaaaaaaaa' );" '}' > "$work/public_html/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
+  elif [[ "$mode" == 'early-return-build' ]]; then
+    printf '%s\n' '<?php' 'return;' "define( 'DZN_PLATFORM_SCHEMA_VERSION', '77' );" "define( 'DZN_PLATFORM_BUILD_ID', 'main-aaaaaaaaaaaa' );" > "$work/public_html/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
   elif [[ "$mode" == 'mixed-build' ]]; then
     printf '%s\n' '<?php' "define( 'DZN_PLATFORM_SCHEMA_VERSION', '77' );" "define( 'DZN_PLATFORM_BUILD_ID', \$dynamic_build );" "define( 'DZN_PLATFORM_BUILD_ID', 'main-aaaaaaaaaaaa' );" > "$work/public_html/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
   fi
@@ -234,6 +236,10 @@ need "$workflow" 'bash deployment/qa/backup-rollback-contract.sh'
 need "$workflow" 'platform/runtime/bin/run-restore-point-fallback-runtime.sh'
 need "$agents" 'deployment/qa/backup-rollback-contract.sh'
 need "$agents" 'platform/runtime/bin/run-restore-point-fallback-runtime.sh'
+runtime_fallback="$ROOT/platform/runtime/bin/run-restore-point-fallback-runtime.sh"
+[[ -f "$runtime_fallback" ]] || fail 'the real-MariaDB restore fallback runtime script is missing'
+need "$runtime_fallback" 'mariadb-dump --no-defaults --protocol=TCP'
+need "$runtime_fallback" 'mariadb --no-defaults --protocol=TCP'
 readme="$ROOT/deployment/README.md"
 need "$readme" 'newest **1** complete deploy preflight directory'
 need "$readme" 'remove every older complete preflight directory **whole**'
@@ -339,15 +345,17 @@ case "$cmd" in
     head -c 8192 /dev/urandom | base64 >> "$out"
     exit 0 ;;
   'db import '*)
+    if [[ "${DZN_STUB_DROP_MAINTENANCE_BEFORE_IMPORT:-0}" == '1' && -n "$path" ]]; then
+      rm -f "$path/.maintenance"
+    fi
     if [[ "${DZN_STUB_VERIFY_PERSISTENT_MAINTENANCE:-0}" == '1' ]]; then
       if [[ -z "$path" || ! -f "$path/.maintenance" ]]; then
         printf 'stub wp: maintenance marker missing during database import\n' >&2
         exit 7
       fi
-      upg="$(sed -n 's/.*upgrading *= *\([0-9][0-9]*\).*/\1/p' "$path/.maintenance" | head -1)"
-      now="$(date +%s)"
-      if [[ ! "$upg" =~ ^[0-9]+$ ]] || (( upg <= now + 3600 )); then
-        printf 'stub wp: maintenance barrier is not persistent during database import (upgrading=%s now=%s)\n' "${upg:-unparsed}" "$now" >&2
+      upg="$(sed -n 's/.*upgrading *= *\([^;[:space:]]*\).*/\1/p' "$path/.maintenance" | head -1)"
+      if [[ "$upg" != 'PHP_INT_MAX' ]]; then
+        printf 'stub wp: maintenance barrier is not operator-cleared persistent during database import (upgrading=%s)\n' "${upg:-unparsed}" >&2
         exit 8
       fi
     fi
@@ -440,6 +448,18 @@ fi
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 cat > "$tmp"
+if [[ "${DZN_STUB_VERIFY_PERSISTENT_MAINTENANCE:-0}" == '1' ]]; then
+  root="${DZN_STUB_LIVE_ROOT:-}"
+  if [[ -z "$root" || ! -f "$root/.maintenance" ]]; then
+    printf 'stub mariadb: maintenance marker missing during direct database import\n' >&2
+    exit 7
+  fi
+  upg="$(sed -n 's/.*upgrading *= *\([^;[:space:]]*\).*/\1/p' "$root/.maintenance" | head -1)"
+  if [[ "$upg" != 'PHP_INT_MAX' ]]; then
+    printf 'stub mariadb: maintenance barrier is not operator-cleared persistent during direct database import (upgrading=%s)\n' "${upg:-unparsed}" >&2
+    exit 8
+  fi
+fi
 printf 'IMPORT_SHA=%s BYTES=%s\n' "$(sha256sum "$tmp" | awk '{print $1}')" "$(wc -c < "$tmp" | tr -d ' ')" >> "$log"
 if [[ "${DZN_IMPORT_FAIL:-0}" == '1' ]]; then
   printf 'stub mariadb: configured import failure\n' >&2
@@ -540,6 +560,8 @@ run_restore(){
     DZN_STUB_ACTIVATE_NO_MARKER="${STUB_ACTIVATE_NO_MARKER:-0}" \
     DZN_STUB_ACTIVATE_OLD_MARKER="${STUB_ACTIVATE_OLD_MARKER:-0}" \
     DZN_STUB_VERIFY_PERSISTENT_MAINTENANCE="${STUB_VERIFY_PERSISTENT_MAINTENANCE:-0}" \
+    DZN_STUB_DROP_MAINTENANCE_BEFORE_IMPORT="${STUB_DROP_MAINTENANCE_BEFORE_IMPORT:-0}" \
+    DZN_STUB_LIVE_ROOT="${STUB_WP_ROOT:-$home/domains/delnavazan.com/public_html}" \
     DZN_BACKUP_ROOT="${STUB_BACKUP_ROOT:-$home/backups}" \
     bash "$restore_sh" "$@"
 }
@@ -908,6 +930,7 @@ case "$smoke_out" in
 esac
 [[ -f "$smoke_home/stub-state/active" ]] || fail 'smoke failure must re-activate maintenance mode'
 [[ -f "$smoke_home/domains/delnavazan.com/public_html/.maintenance" ]] || fail 'smoke failure must leave the restored tree in maintenance mode'
+grep -Fq 'PHP_INT_MAX' "$smoke_home/domains/delnavazan.com/public_html/.maintenance" || fail 'smoke failure maintenance barrier is not the non-expiring operator-cleared marker'
 pass 'restore re-activates maintenance and fails closed on a failed smoke'
 
 # --------------------------------------------- import failure keeps the files --
@@ -1604,7 +1627,7 @@ fi
 pass 'backup verifies captured archive plugin identity against the recorded manifest identity'
 
 # Inactive/conditional and mixed nonliteral+literal identity declarations are rejected.
-for identity_case in inactive-build inactive-after-statement-build mixed-build; do
+for identity_case in inactive-build inactive-after-statement-build early-return-build mixed-build; do
   case_home="$(fresh_home "identity-$identity_case")"
   mutate_point_archive "$case_home/backups/points/20260101T000000Z" "$identity_case"
   if out="$(run_restore "$case_home" --point 20260101T000000Z --dry-run --confirm RESTORE 2>&1)"; then
@@ -1618,7 +1641,7 @@ for identity_case in inactive-build inactive-after-statement-build mixed-build; 
     fail "$identity_case identity refusal mutated state"
   fi
 done
-pass 'restore rejects inactive/conditional and mixed nonliteral/literal identity declarations before mutation'
+pass 'restore rejects inactive/conditional, early-return and mixed nonliteral/literal identity declarations before mutation'
 
 # Nonliteral/concatenated plugin identity must be rejected by strict parser during restore preflight.
 nonliteral_home="$(fresh_home 'nonliteral-identity')"
@@ -1644,7 +1667,7 @@ if ! out="$(STUB_ACTIVATE_OLD_MARKER=1 run_restore "$stale_home" --point 2026010
   fail "restore failed to refresh stale/old maintenance barrier: $out"
 fi
 [[ ! -e "$stale_home/domains/delnavazan.com/public_html/.maintenance" ]] || fail 'restore left maintenance marker after successful refresh'
-pass 'restore treats stale maintenance marker as inactive and refreshes a verified fresh barrier'
+pass 'restore treats stale maintenance marker as inactive and writes the operator-cleared non-expiring barrier'
 
 # Failed swap followed by failed move-back preserves original config and target lock.
 mv_fail_both="$tmp/mv-fail-both"
@@ -1698,14 +1721,31 @@ fi
 case "$out" in *'database target does not match'*) : ;; *) fail "escaped credential mismatch did not name parity: $out" ;; esac
 pass 'restore uses exact PHP single-quoted decoding for credential parity'
 
-# Persistent maintenance barrier remains active during database import (simulated long operation).
+# Operator-cleared non-expiring maintenance barrier remains active during database import on both primary and fallback paths.
 persist_home="$(fresh_home 'persistent-maintenance-import')"
 if ! out="$(STUB_VERIFY_PERSISTENT_MAINTENANCE=1 run_restore "$persist_home" --point 20260101T000000Z --confirm RESTORE 2>&1)"; then
-  fail "persistent maintenance barrier was not active during database import: $out"
+  fail "operator-cleared maintenance barrier was not active during database import: $out"
 fi
 case "$out" in *'RESTORE=ok'*) : ;; *) fail 'persistent maintenance restore did not complete' ;; esac
 [[ ! -e "$persist_home/domains/delnavazan.com/public_html/.maintenance" ]] || fail 'persistent maintenance restore left marker after success'
-pass 'persistent future-dated root maintenance barrier stays active through database import and is removed on success'
+persist_fb_home="$(fresh_home 'persistent-maintenance-fallback')"
+if ! out="$(STUB_VERIFY_PERSISTENT_MAINTENANCE=1 STUB_FAIL_IMPORT=1 run_restore "$persist_fb_home" --point 20260101T000000Z --confirm RESTORE 2>&1)"; then
+  fail "operator-cleared maintenance barrier did not survive direct import fallback: $out"
+fi
+case "$out" in *'RESTORE=ok'*'DB_IMPORT=direct-fallback'*|*'DB_IMPORT=direct-fallback'*'RESTORE=ok'*) : ;; *) fail "persistent maintenance fallback restore did not complete: $out" ;; esac
+[[ ! -e "$persist_fb_home/domains/delnavazan.com/public_html/.maintenance" ]] || fail 'persistent maintenance fallback restore left marker after success'
+pass 'operator-cleared non-expiring root maintenance barrier stays active through primary and fallback database import and is removed on success'
+
+# A lost/expired barrier during import must fail even when direct fallback is attempted.
+negative_home="$(fresh_home 'missing-maintenance-import')"
+if out="$(STUB_VERIFY_PERSISTENT_MAINTENANCE=1 STUB_FAIL_IMPORT=1 STUB_DROP_MAINTENANCE_BEFORE_IMPORT=1 run_restore "$negative_home" --point 20260101T000000Z --confirm RESTORE 2>&1)"; then
+  fail 'restore accepted a missing maintenance barrier during import via fallback'
+fi
+case "$out" in *'database import failed'*) : ;; *) fail "missing maintenance barrier was not reported as an import failure: $out" ;; esac
+grep -q '^ARGS=' "$negative_home/mariadb-import.log" || fail 'missing maintenance barrier did not reach direct fallback to prove it fails closed'
+[[ -f "$negative_home/domains/delnavazan.com/public_html/.maintenance" ]] || fail 'failed maintenance-negative import did not restore the maintenance barrier'
+grep -Fq 'PHP_INT_MAX' "$negative_home/domains/delnavazan.com/public_html/.maintenance" || fail 'failure recovery did not write the non-expiring maintenance barrier'
+pass 'missing maintenance barrier during import fails closed on both primary and direct fallback paths'
 
 # Force accepts the schema mismatch but still restores.
 force_home="$(fresh_home 'force')"

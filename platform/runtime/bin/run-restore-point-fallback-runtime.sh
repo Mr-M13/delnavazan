@@ -71,11 +71,11 @@ if [[ "\$*" == *'$db_password'* ]]; then echo 'password leaked into dump argv' >
 args=()
 for a in "\$@"; do
   case "\$a" in
-    --host=db|--port=3306) continue;;
+    --host=db) args+=("--host=127.0.0.1");;
     *) args+=("\$a");;
   esac
 done
-exec docker compose --project-directory '$runtime_dir' --project-name '$project' -f '$runtime_dir/compose.yaml' exec -T -e MYSQL_PWD db mariadb-dump --host=127.0.0.1 "\${args[@]}"
+exec docker compose --project-directory '$runtime_dir' --project-name '$project' -f '$runtime_dir/compose.yaml' exec -T -e MYSQL_PWD db mariadb-dump "\${args[@]}"
 STUB
 cat > "$work/bin/mariadb" <<STUB
 #!/usr/bin/env bash
@@ -86,11 +86,11 @@ if [[ "\$*" == *'$db_password'* ]]; then echo 'password leaked into import argv'
 args=()
 for a in "\$@"; do
   case "\$a" in
-    --host=db|--port=3306) continue;;
+    --host=db) args+=("--host=127.0.0.1");;
     *) args+=("\$a");;
   esac
 done
-exec docker compose --project-directory '$runtime_dir' --project-name '$project' -f '$runtime_dir/compose.yaml' exec -T -e MYSQL_PWD db mariadb --host=127.0.0.1 "\${args[@]}"
+exec docker compose --project-directory '$runtime_dir' --project-name '$project' -f '$runtime_dir/compose.yaml' exec -T -e MYSQL_PWD db mariadb "\${args[@]}"
 STUB
 chmod +x "$work/bin/wp" "$work/bin/mariadb-dump" "$work/bin/mariadb"
 : > "$work/wp.log"
@@ -114,7 +114,7 @@ grep -Fq 'DB_EXPORT=direct-fallback' "$work/pre-restore.out" \
   || { echo 'pre-restore export did not use the direct dump fallback.' >&2; cat "$work/pre-restore.out" >&2; exit 1; }
 grep -Fq 'wp db export ' "$work/wp.log" \
   || { echo 'pre-restore export did not attempt WP-CLI db export first.' >&2; exit 1; }
-grep -Fq 'mariadb-dump --add-drop-table --single-transaction --quick --default-character-set=utf8mb4 --host=db --port=3306 --user=wordpress wordpress' "$work/client.log" \
+grep -Fq 'mariadb-dump --no-defaults --protocol=TCP --add-drop-table --single-transaction --quick --default-character-set=utf8mb4 --host=db --port=3306 --user=wordpress wordpress' "$work/client.log" \
   || { echo 'pre-restore export did not invoke the real mariadb-dump client with the WP database settings.' >&2; exit 1; }
 grep -Fq 'config get DB_PASSWORD' "$work/wp.log" \
   || { echo 'pre-restore export did not read WordPress database settings.' >&2; exit 1; }
@@ -147,7 +147,7 @@ grep -Fq 'DB_IMPORT=direct-fallback' "$work/import.out" \
   || { echo 'database restore did not use the direct import fallback.' >&2; cat "$work/import.out" >&2; exit 1; }
 grep -Fq 'db import -' "$work/wp.log" \
   || { echo 'database restore did not attempt WP-CLI db import first.' >&2; exit 1; }
-grep -Fq 'mariadb --default-character-set=utf8mb4 --host=db --port=3306 --user=wordpress wordpress' "$work/client.log" \
+grep -Fq 'mariadb --no-defaults --protocol=TCP --default-character-set=utf8mb4 --host=db --port=3306 --user=wordpress wordpress' "$work/client.log" \
   || { echo 'database restore did not invoke the real mariadb client with the WP database settings.' >&2; exit 1; }
 
 restored_rows="$(dzn_wp eval 'global $wpdb; echo (string) $wpdb->get_var("SELECT COUNT(*) FROM wp_dzn_restore_probe");')"

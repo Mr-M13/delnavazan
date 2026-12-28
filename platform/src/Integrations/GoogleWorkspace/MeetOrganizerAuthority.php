@@ -5,13 +5,17 @@ use Delnavazan\Platform\Core\Application\CanonicalAttendanceIdempotency;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceRepository;
 
 /**
- * Single organizer/liaison safety decision bound to the current organizer OAuth authority.
+ * Single organizer/liaison safety decision bound to organizer OAuth authority.
  *
- * A verified liaison account is trusted only when (a) the active organizer connection has a
- * verified non-empty identity digest, (b) the liaison mapping's evidence digest is bound to that
- * current connection identity, (c) exactly one such binding exists and (d) that provider account is
- * not also verified as a Teacher or Student. Legacy timing-derived rows and stale rows bound to an
- * older organizer identity never satisfy the gate. Read failures are distinct from absence.
+ * Operational checks bind to the current verified organizer OAuth connection. Occurrence checks
+ * bind to the verified organizer connection whose lifecycle overlapped that occurrence, so a new
+ * organizer verification can never be substituted for the organizer of an older conference.
+ *
+ * A verified liaison account is trusted only when (a) the relevant organizer connection has a
+ * verified non-empty identity digest, (b) exactly one verified liaison mapping is bound to that
+ * connection identity, and (c) that provider account is not also verified as a Teacher or Student.
+ * Legacy timing-derived rows, stale bindings and ambiguous bindings never satisfy the gate. Read
+ * failures are distinct from absence.
  */
 final class MeetOrganizerAuthority {
     public const PROVIDER='google_meet';
@@ -23,6 +27,7 @@ final class MeetOrganizerAuthority {
     public const REASON_REGISTRY='liaison_registry_unavailable';
     public const REASON_RECORDER='recorder_state_unavailable';
     public const REASON_COMPANION='recorder_join_without_liaison';
+    public const REASON_OCCURRENCE='organizer_occurrence_identity_unverified';
 
     public function __construct(
         private ?GoogleWorkspaceRepository $repository=null,
@@ -50,31 +55,23 @@ final class MeetOrganizerAuthority {
         try{$connection=$this->repository->organizerConnection();}
         catch(\Throwable){return $empty;}
         if(!$connection)return $empty;
-        $identity=(string)($connection->identity_digest??'');
-        if((int)($connection->active_slot??0)!==1||(string)($connection->identity_state??'')!=='verified'||preg_match('/^([a-f0-9]{64})$/D',$identity)!==1){
-            return $empty;
-        }
-        try{
-            $reference=self::bindingReference((string)($connection->uid??''),$identity);
-            $binding=CanonicalAttendanceIdempotency::evidence($reference);
-        }catch(\Throwable){
-            return $empty;
-        }
-        return array('ok'=>true,'reason'=>null,'binding_reference'=>$reference,'binding_digest'=>$binding,'identity_digest'=>$identity,'connection_id'=>(int)($connection->id??0));
+        $binding=self::connectionBinding($connection);
+        if($binding===null)return $empty;
+        return array(
+            'ok'=>true,'reason'=>null,
+            'binding_reference'=>$binding['reference'],'binding_digest'=>$binding['digest'],
+            'identity_digest'=>$binding['identity_digest'],'connection_id'=>(int)($connection->id??0),
+        );
     }
 
     /**
-     * Resolve organizer authority without classroom recorder state.
+     * Resolve current organizer authority without classroom recorder state (operator checkpoint).
      *
      * @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string}
      */
     public function resolveAuthority():array{
         $binding=$this->currentBinding();
-        $empty=array(
-            'defer'=>false,'reason'=>null,'liaison'=>array(),'current_digests'=>array(),'stale_digests'=>array(),
-            'conflict_digests'=>array(),'ambiguous'=>false,'current_mapping_ids'=>array(),'stale_mapping_ids'=>array(),
-            'binding_digest'=>$binding['binding_digest'],
-        );
+        $empty=self::emptyState($binding['binding_digest']);
         if(!$binding['ok']){
             return array_merge($empty,array('defer'=>true,'reason'=>self::REASON_AUTHORITY));
         }
@@ -82,60 +79,61 @@ final class MeetOrganizerAuthority {
         catch(\Throwable){
             return array_merge($empty,array('defer'=>true,'reason'=>self::REASON_REGISTRY));
         }
-        $current=array();$stale=array();$currentIds=array();$staleIds=array();
-        foreach($rows as $row){
-            if((string)($row->participant_role??'')!=='liaison'||(string)($row->state??'')!=='verified'||($row->revoked_at??null)!==null||(int)($row->recorded_by??0)<1)continue;
-            $digest=(string)($row->provider_account_digest??'');
-            if(preg_match('/^[a-f0-9]{64}$/D',$digest)!==1)continue;
-            $id=(int)($row->id??0);
-            if(hash_equals((string)$binding['binding_digest'],(string)($row->evidence_reference_digest??''))){
-                $current[$digest]=true;
-                if($id>0)$currentIds[]=$id;
-            }else{
-                $stale[$digest]=true;
-                if($id>0)$staleIds[]=$id;
-            }
-        }
-        $state=array_merge($empty,array(
-            'current_digests'=>array_values(array_keys($current)),
-            'stale_digests'=>array_values(array_keys($stale)),
-            'current_mapping_ids'=>$currentIds,
-            'stale_mapping_ids'=>$staleIds,
-        ));
-        if($current===array())return $state;
-        try{$participantDigests=$this->identities->verifiedParticipantDigests(self::PROVIDER,array_keys($current));}
-        catch(\Throwable){
-            return array_merge($state,array('defer'=>true,'reason'=>self::REASON_REGISTRY));
-        }
-        $conflicts=array_values(array_intersect(array_keys($current),$participantDigests));
-        if($conflicts!==array()){
-            return array_merge($state,array('defer'=>true,'reason'=>self::REASON_CONFLICT,'conflict_digests'=>array_map('strval',$conflicts)));
-        }
-        if(count($current)!==1){
-            return array_merge($state,array('defer'=>true,'reason'=>self::REASON_AMBIGUOUS,'ambiguous'=>true));
-        }
-        $trusted=(string)array_key_first($current);
-        return array_merge($state,array('liaison'=>array($trusted)));
+        $state=$this->classify($empty,$rows,(string)$binding['binding_digest']);
+        return $this->trustSingleBinding($state);
     }
 
     /**
-     * One organizer decision for a classroom. Safe no-liaison state is returned only when the
-     * organizer authority is valid, no conflicting/ambiguous binding exists, and no companion join
-     * needs exclusion. A stale binding never passes as the current organizer.
+     * One organizer decision for an occurrence, bound to the organizer connection active then.
+     *
+     * The organizer connection is resolved from lifecycle rows overlapping the occurrence window
+     * (including historical disconnected/revoked connections). A liaison mapping is trusted only
+     * when its verification binding matches that occurrence connection, it is unique and not
+     * participant-conflicting, and the occurrence lies inside that connection's verified lifecycle
+     * overlap. A current organizer connection is never substituted for a historical occurrence's
+     * organizer identity. If a liaison mapping exists but no overlapping verified connection can be
+     * proven, the occurrence defers rather than trusting another organizer's liaison.
      *
      * @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string}
      */
-    public function forClassroom(int $classroomId):array{
-        $state=$this->resolveAuthority();
-        if($state['defer'])return $state;
-        if($state['liaison']!==array())return $state;
-        try{$joined=$this->repository->recorderJoinedAt($classroomId);}
-        catch(\Throwable){return array_merge($state,array('defer'=>true,'reason'=>self::REASON_RECORDER));}
-        if($joined!==null){
-            $reason=$state['stale_digests']!==array()?self::REASON_STALE:self::REASON_COMPANION;
-            return array_merge($state,array('defer'=>true,'reason'=>$reason));
+    public function forOccurrence(int $classroomId,string $startUtc,string $endUtc):array{
+        $state=self::emptyState(null);
+        if($classroomId<1||!GoogleWorkspaceClassroomRule::utc($startUtc)||!GoogleWorkspaceClassroomRule::utc($endUtc)||$endUtc<=$startUtc){
+            return array_merge($state,array('defer'=>true,'reason'=>self::REASON_AUTHORITY));
         }
-        return $state;
+        try{$rows=$this->identities->verifiedLiaisonMappings(self::PROVIDER);}
+        catch(\Throwable){return array_merge($state,array('defer'=>true,'reason'=>self::REASON_REGISTRY));}
+        try{$connections=$this->repository->organizerConnectionsForOccurrence($startUtc,$endUtc);}
+        catch(\Throwable){return array_merge($state,array('defer'=>true,'reason'=>self::REASON_AUTHORITY));}
+        $valid=array();
+        foreach($connections as $connection){
+            $binding=self::connectionBinding($connection);
+            if($binding===null){
+                return array_merge($state,array('defer'=>true,'reason'=>self::REASON_AUTHORITY));
+            }
+            $valid[]=array('connection'=>$connection,'binding'=>$binding);
+        }
+        if(count($valid)>1){
+            return array_merge($state,array('defer'=>true,'reason'=>self::REASON_AMBIGUOUS,'ambiguous'=>true));
+        }
+        if($valid===array()){
+            if($rows!==array()){
+                $state=$this->classify($state,$rows,null);
+                return array_merge($state,array('defer'=>true,'reason'=>self::REASON_STALE));
+            }
+            return $this->checkCompanion($state,$classroomId);
+        }
+        $connection=$valid[0];
+        $state['binding_digest']=$connection['binding']['digest'];
+        $state=$this->classify($state,$rows,$connection['binding']['digest']);
+        if($state['current_digests']!==array()){
+            $state=$this->trustSingleBinding($state);
+            return $state;
+        }
+        if($rows!==array()){
+            return array_merge($state,array('defer'=>true,'reason'=>self::REASON_STALE));
+        }
+        return $this->checkCompanion($state,$classroomId);
     }
 
     /** @return array<string,true> captured exclusion map for presence assessment. */
@@ -145,22 +143,88 @@ final class MeetOrganizerAuthority {
         return $map;
     }
 
-    /** @param array<int,int> $classroomIds @return array<int,true> checked classroom ids with a companion join. */
-    public function recorderJoinedClassrooms(array $classroomIds):array{
-        global $wpdb;
-        $ids=array();
-        foreach($classroomIds as $id){$id=(int)$id;if($id>0)$ids[$id]=$id;}
-        if($ids===array())return array();
-        $p=$wpdb->prefix.'dzn_';
-        $in=implode(',',array_fill(0,count($ids),'%d'));
-        $wpdb->last_error='';
-        $rows=$wpdb->get_col($wpdb->prepare(
-            "SELECT DISTINCT classroom_id FROM {$p}meet_classroom_events WHERE classroom_id IN ({$in}) AND operation='recorder_join' AND result_state='joined'",
-            ...array_values($ids)
+    /**
+     * Validate one connection row and derive its stable verification binding.
+     *
+     * @return array{reference:string,digest:string,identity_digest:string}|null
+     */
+    private static function connectionBinding(object $connection):?array{
+        $identity=(string)($connection->identity_digest??'');
+        if((string)($connection->identity_state??'')!=='verified'||preg_match('/^[a-f0-9]{64}$/D',$identity)!==1){
+            return null;
+        }
+        try{
+            $reference=self::bindingReference((string)($connection->uid??''),$identity);
+            $digest=CanonicalAttendanceIdempotency::evidence($reference);
+        }catch(\Throwable){
+            return null;
+        }
+        return array('reference'=>$reference,'digest'=>$digest,'identity_digest'=>$identity);
+    }
+
+    /** @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string} */
+    private static function emptyState(?string $bindingDigest):array{
+        return array(
+            'defer'=>false,'reason'=>null,'liaison'=>array(),'current_digests'=>array(),'stale_digests'=>array(),
+            'conflict_digests'=>array(),'ambiguous'=>false,'current_mapping_ids'=>array(),'stale_mapping_ids'=>array(),
+            'binding_digest'=>$bindingDigest,
+        );
+    }
+
+    /**
+     * Classify verified liaison rows against one binding digest (null means no occurrence authority).
+     *
+     * @param array<int,object> $rows
+     * @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string}
+     */
+    private function classify(array $state,array $rows,?string $bindingDigest):array{
+        $current=array();$stale=array();$currentIds=array();$staleIds=array();
+        foreach($rows as $row){
+            if((string)($row->participant_role??'')!=='liaison'||(string)($row->state??'')!=='verified'||($row->revoked_at??null)!==null||(int)($row->recorded_by??0)<1)continue;
+            $digest=(string)($row->provider_account_digest??'');
+            if(preg_match('/^[a-f0-9]{64}$/D',$digest)!==1)continue;
+            $id=(int)($row->id??0);
+            if($bindingDigest!==null&&hash_equals($bindingDigest,(string)($row->evidence_reference_digest??''))){
+                $current[$digest][]=$row;
+                if($id>0)$currentIds[]=$id;
+            }else{
+                $stale[$digest]=true;
+                if($id>0)$staleIds[]=$id;
+            }
+        }
+        return array_merge($state,array(
+            'current_digests'=>array_values(array_keys($current)),
+            'stale_digests'=>array_values(array_keys($stale)),
+            'current_mapping_ids'=>$currentIds,
+            'stale_mapping_ids'=>$staleIds,
         ));
-        if($wpdb->last_error!==''||!is_array($rows))throw new \RuntimeException('meet_recorder_status_read_failed');
-        $joined=array();
-        foreach($rows as $id)$joined[(int)$id]=true;
-        return $joined;
+    }
+
+    /**
+     * Prove the current-authority rows are unique, non-conflicting and trustworthy.
+     *
+     * @param array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string} $state
+     */
+    private function trustSingleBinding(array $state):array{
+        $current=(array)$state['current_digests'];
+        if($current===array())return $state;
+        try{$participantDigests=$this->identities->verifiedParticipantDigests(self::PROVIDER,$current);}
+        catch(\Throwable){return array_merge($state,array('defer'=>true,'reason'=>self::REASON_REGISTRY));}
+        $conflicts=array_values(array_intersect($current,$participantDigests));
+        if($conflicts!==array()){
+            return array_merge($state,array('defer'=>true,'reason'=>self::REASON_CONFLICT,'conflict_digests'=>array_map('strval',$conflicts)));
+        }
+        if(count($current)!==1||count($state['current_mapping_ids'])!==1){
+            return array_merge($state,array('defer'=>true,'reason'=>self::REASON_AMBIGUOUS,'ambiguous'=>true));
+        }
+        return array_merge($state,array('liaison'=>array((string)$current[0])));
+    }
+
+    /** Defer on an unreadable companion record or one that requires an organizer exclusion. */
+    private function checkCompanion(array $state,int $classroomId):array{
+        try{$joined=$this->repository->recorderJoinedAt($classroomId);}
+        catch(\Throwable){return array_merge($state,array('defer'=>true,'reason'=>self::REASON_RECORDER));}
+        if($joined!==null)return array_merge($state,array('defer'=>true,'reason'=>self::REASON_COMPANION));
+        return $state;
     }
 }

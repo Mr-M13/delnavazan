@@ -37,6 +37,25 @@ final class GoogleWorkspaceRepository {
         if($wpdb->last_error!=='')throw new \RuntimeException('meet_organizer_connection_read_failed');
         return $row?:null;
     }
+    /**
+     * Checked read of organizer connection lifecycles overlapping one occurrence window.
+     *
+     * Historical disconnected/revoked rows are included when their connected lifecycle overlapped
+     * the occurrence, and authorizing rows with no connected instant are excluded. A failed query
+     * throws so unreadable organizer history can never look like an occurrence without an organizer.
+     *
+     * @return array<int,object>
+     */
+    public function organizerConnectionsForOccurrence(string $startUtc,string $endUtc):array{
+        global $wpdb;
+        $wpdb->last_error='';
+        $rows=$wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$this->p}meet_workspace_connections WHERE connected_at IS NOT NULL AND connected_at<=%s AND (disconnected_at IS NULL OR disconnected_at>=%s) AND (revoked_at IS NULL OR revoked_at>=%s) ORDER BY id",
+            $endUtc,$startUtc,$startUtc
+        ));
+        if($wpdb->last_error!==''||!is_array($rows))throw new \RuntimeException('meet_organizer_connection_read_failed');
+        return $rows;
+    }
     public function connection(int $id,bool $lock=false):?object{
         return $this->row("SELECT * FROM {$this->p}meet_workspace_connections WHERE id=%d".($lock?' FOR UPDATE':''),$id);
     }

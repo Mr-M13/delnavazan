@@ -371,14 +371,6 @@ final class IntroAttendanceEvidenceService {
         }
 
         $authority=new MeetOrganizerAuthority($this->repository,$this->identities);
-        $organizerState=$authority->resolveAuthority();
-        if(!empty($organizerState['defer']))return array();
-        $liaison=$authority->liaisonMap($organizerState);
-        $companionJoinedClassrooms=array();
-        if($liaison===array()&&$classroomIds!==array()){
-            try{$companionJoinedClassrooms=$authority->recorderJoinedClassrooms(array_values($classroomIds));}
-            catch(\Throwable){return array();}
-        }
         $eligible=array();
         foreach($confirmations as $confirmation){
             $confirmationId=(int)$confirmation->id;
@@ -391,7 +383,13 @@ final class IntroAttendanceEvidenceService {
             if(!in_array((string)($classroom->classroom_state??''),array('ready','rescheduled'),true))continue;
             if((string)$classroom->starts_at_utc!==(string)$confirmation->starts_at_utc)continue;
             if((string)$classroom->ends_at_utc!==(string)$confirmation->ends_at_utc)continue;
-            if(isset($companionJoinedClassrooms[(int)$classroom->id]))continue;
+            $organizerState=$authority->forOccurrence(
+                (int)$classroom->id,
+                (string)$confirmation->starts_at_utc,
+                (string)$confirmation->ends_at_utc
+            );
+            if(!empty($organizerState['defer']))continue;
+            $liaison=$authority->liaisonMap($organizerState);
 
             $sessionsByConference=array();
             foreach(($boundByConfirmation[$confirmationId]??array()) as $record){

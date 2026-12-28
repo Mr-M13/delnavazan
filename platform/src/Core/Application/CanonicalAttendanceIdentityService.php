@@ -45,10 +45,18 @@ final class CanonicalAttendanceIdentityService {
         if(!in_array($state,array('verified','unverified'),true))throw new \InvalidArgumentException('Controlled mapping state required');
         $account=trim((string)($input['provider_account_key']??''));
         if($account==='')throw new \InvalidArgumentException('Provider account identity required');
+        $provenanceDigest=CanonicalAttendanceIdempotency::evidence((string)($input['provenance_reference']??('mapping-'.$providerCode.'-'.$role.'-'.$participantId)));
+        $evidenceReference=(string)($input['evidence_reference']??('mapping-authority-'.$providerCode.'-'.$role.'-'.$participantId));
+        $evidenceDigest=CanonicalAttendanceIdempotency::evidence($evidenceReference);
+        // For organizer liaisons the evidence digest is the verified OAuth connection binding.
+        // Including both digests in the command payload makes a reconnect/re-verification a new
+        // command rather than an old-binding replay, while an exact retry on the same connection
+        // still replays without writing again.
         $facts=array(
             'domain'=>'canonical_attendance_v1','operation'=>'record_participant_mapping',
             'provider_code'=>$providerCode,'provider_account_digest'=>CanonicalAttendanceIdempotency::evidence($account),
             'participant_role'=>$role,'participant_id'=>$participantId,'state'=>$state,
+            'provenance_digest'=>$provenanceDigest,'evidence_reference_digest'=>$evidenceDigest,
         );
         $payload=CanonicalAttendanceIdempotency::payload($facts);
         $digest=CanonicalAttendanceIdempotency::key($key);
@@ -64,8 +72,8 @@ final class CanonicalAttendanceIdentityService {
             $row=array(
                 'provider_code'=>$providerCode,'provider_account_digest'=>$facts['provider_account_digest'],
                 'participant_role'=>$role,'participant_id'=>$participantId,'state'=>$state,
-                'provenance_digest'=>CanonicalAttendanceIdempotency::evidence((string)($input['provenance_reference']??('mapping-'.$providerCode.'-'.$role.'-'.$participantId))),
-                'evidence_reference_digest'=>CanonicalAttendanceIdempotency::evidence((string)($input['evidence_reference']??('mapping-authority-'.$providerCode.'-'.$role.'-'.$participantId))),
+                'provenance_digest'=>$provenanceDigest,
+                'evidence_reference_digest'=>$evidenceDigest,
                 'verified_at'=>$now,'revoked_at'=>null,
                 'recorded_at'=>$now,'recorded_by'=>$actor,'updated_at'=>$now,'updated_by'=>$actor,
             );

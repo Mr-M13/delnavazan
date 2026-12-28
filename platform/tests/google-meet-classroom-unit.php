@@ -185,6 +185,7 @@ if (!class_exists('DznMeetLiaisonFakeWpdb')) {
                 'id' => 1, 'uid' => str_repeat('A', 26), 'active_slot' => 1,
                 'connection_state' => 'connected', 'identity_state' => 'verified',
                 'identity_digest' => str_repeat('a', 64),
+                'connected_at' => '2026-11-01 00:00:00', 'disconnected_at' => null, 'revoked_at' => null,
             );
         }
         public function prepare(string $sql, mixed ...$args): string { $this->args = $args; return $sql; }
@@ -286,6 +287,10 @@ if (!class_exists('DznMeetLiaisonFakeWpdb')) {
         }
         public function get_results(string $sql): array {
             if ($this->fail($sql)) return array();
+            if (str_contains($sql, 'meet_workspace_connections')) {
+                if (isset($this->results['connections']) && is_array($this->results['connections'])) return $this->results['connections'];
+                return isset($this->results['connection']) && $this->results['connection'] ? array($this->results['connection']) : array();
+            }
             if (str_contains($sql, 'meet_participant_sessions')) return $this->sessions;
             if (str_contains($sql, 'meet_conference_records')) return $this->results['records'] ?? array();
             if (str_contains($sql, 'canonical_attendance_participant_mappings')) {
@@ -418,12 +423,13 @@ $learnLiaison->invoke($liaisonService(), $classroom);
 $liaisonRows = array_values(array_filter($fake->mappings, static fn(object $row): bool => (string) $row->participant_role === 'liaison'));
 $assert($liaisonRows === array() && $fake->updated === array(), 'A nearest arrival inside the timing window must not be persisted as a verified organizer identity.');
 
-// Organizer authority: current connection identity binding, stale/conflict/ambiguous refusal and read failures.
+// Organizer authority: occurrence-bound connection identity, stale/conflict/ambiguous refusal and read failures.
+$occurrenceState = static fn(): array => $organizerAuthority()->forOccurrence(7, '2026-12-01 10:00:00', '2026-12-01 10:05:00');
 $GLOBALS['wpdb'] = $fake = new DznMeetLiaisonFakeWpdb();
-$assert(empty($organizerAuthority()->forClassroom(7)['defer']), 'A valid current organizer connection with no companion join is safe without a liaison.');
+$assert(empty($occurrenceState()['defer']), 'A valid occurrence organizer connection with no companion join is safe without a liaison.');
 $fake->recorderJoinedAt = '2026-12-01 10:00:30';
-$state = $organizerAuthority()->forClassroom(7);
-$assert(!empty($state['defer']) && ($state['reason'] ?? '') === 'recorder_join_without_liaison', 'A companion join without a current-authority liaison must defer.');
+$state = $occurrenceState();
+$assert(!empty($state['defer']) && ($state['reason'] ?? '') === 'recorder_join_without_liaison', 'A companion join without an occurrence-authority liaison must defer.');
 
 $GLOBALS['wpdb'] = $fake = new DznMeetLiaisonFakeWpdb();
 $binding = $organizerAuthority()->currentBinding();
@@ -433,18 +439,18 @@ $fake->mappings = array(
     (object) array('id' => 10, 'provider_code' => 'google_meet', 'provider_account_digest' => str_repeat('b', 64), 'participant_role' => 'liaison', 'state' => 'verified', 'revoked_at' => null, 'mapping_version' => 1, 'recorded_by' => 1, 'evidence_reference_digest' => $bindingDigest),
 );
 $fake->recorderJoinedAt = '2026-12-01 10:00:30';
-$state = $organizerAuthority()->forClassroom(7);
-$assert(empty($state['defer']) && $state['liaison'] === array(str_repeat('b', 64)) && !empty($state['current_mapping_ids']), 'A current-authority bound liaison must satisfy and exclude the organizer.');
+$state = $occurrenceState();
+$assert(empty($state['defer']) && $state['liaison'] === array(str_repeat('b', 64)) && !empty($state['current_mapping_ids']), 'An occurrence-authority bound liaison must satisfy and exclude the organizer.');
 
 $fake->mappings = array(
     (object) array('id' => 10, 'provider_code' => 'google_meet', 'provider_account_digest' => str_repeat('b', 64), 'participant_role' => 'liaison', 'state' => 'verified', 'revoked_at' => null, 'mapping_version' => 1, 'recorded_by' => 1, 'evidence_reference_digest' => str_repeat('c', 64)),
 );
-$state = $organizerAuthority()->forClassroom(7);
+$state = $occurrenceState();
 $assert(!empty($state['defer']) && ($state['reason'] ?? '') === 'organizer_binding_stale' && $state['stale_digests'] === array(str_repeat('b', 64)), 'A liaison bound to an old organizer connection identity must be refused as stale.');
 
 $fake->mappings[] = (object) array('id' => 11, 'provider_code' => 'google_meet', 'provider_account_digest' => str_repeat('b', 64), 'participant_role' => 'teacher', 'state' => 'verified', 'revoked_at' => null, 'mapping_version' => 1, 'recorded_by' => 1);
 $fake->mappings[0]->evidence_reference_digest = $bindingDigest;
-$state = $organizerAuthority()->forClassroom(7);
+$state = $occurrenceState();
 $assert(!empty($state['defer']) && ($state['reason'] ?? '') === 'organizer_liaison_participant_conflict' && $state['conflict_digests'] === array(str_repeat('b', 64)), 'A liaison account also verified as Teacher/Student must be refused as a conflict.');
 
 $fake->mappings = array(
@@ -454,25 +460,45 @@ $fake->mappings = array(
 $state = $organizerAuthority()->resolveAuthority();
 $assert(!empty($state['defer']) && ($state['reason'] ?? '') === 'organizer_liaison_ambiguous' && !empty($state['ambiguous']), 'Two current-authority liaison accounts must be refused as ambiguous.');
 
+// A newly verified organizer B cannot be substituted for the organizer of a conference held under
+// organizer A: the occurrence connection is historical A while the only liaison binding is B.
+$historicalConnection = (object) array(
+    'id' => 2, 'uid' => str_repeat('H', 26), 'active_slot' => null,
+    'connection_state' => 'disconnected', 'identity_state' => 'verified',
+    'identity_digest' => str_repeat('c', 64),
+    'connected_at' => '2026-11-30 00:00:00', 'disconnected_at' => '2026-12-02 00:00:00', 'revoked_at' => null,
+);
+$GLOBALS['wpdb'] = $fake = new DznMeetLiaisonFakeWpdb();
+$fake->results['connections'] = array($historicalConnection);
+$fake->recorderJoinedAt = '2026-12-01 10:00:30';
+$fake->mappings = array(
+    (object) array('id' => 20, 'provider_code' => 'google_meet', 'provider_account_digest' => str_repeat('e', 64), 'participant_role' => 'liaison', 'state' => 'verified', 'revoked_at' => null, 'mapping_version' => 1, 'recorded_by' => 1, 'evidence_reference_digest' => $bindingDigest),
+);
+$state = $occurrenceState();
+$assert(!empty($state['defer']) && ($state['reason'] ?? '') === 'organizer_binding_stale', 'A liaison bound to a later organizer connection must not satisfy an older occurrence.');
+
 $GLOBALS['wpdb'] = $fake = new DznMeetLiaisonFakeWpdb();
 $fake->results['connection'] = null;
-$state = $organizerAuthority()->forClassroom(7);
-$assert(!empty($state['defer']) && ($state['reason'] ?? '') === 'organizer_authority_unavailable', 'A missing organizer connection must fail closed.');
+$fake->mappings = array(
+    (object) array('id' => 21, 'provider_code' => 'google_meet', 'provider_account_digest' => str_repeat('f', 64), 'participant_role' => 'liaison', 'state' => 'verified', 'revoked_at' => null, 'mapping_version' => 1, 'recorded_by' => 1, 'evidence_reference_digest' => $bindingDigest),
+);
+$state = $occurrenceState();
+$assert(!empty($state['defer']) && ($state['reason'] ?? '') === 'organizer_binding_stale', 'A liaison without a matching occurrence organizer connection must fail closed.');
 
 $GLOBALS['wpdb'] = $fake = new DznMeetLiaisonFakeWpdb();
 $fake->results['connection']->identity_state = 'unverified';
-$state = $organizerAuthority()->forClassroom(7);
+$state = $occurrenceState();
 $assert(!empty($state['defer']) && ($state['reason'] ?? '') === 'organizer_authority_unavailable', 'An unverified organizer connection identity must fail closed.');
 
 $GLOBALS['wpdb'] = $fake = new DznMeetLiaisonFakeWpdb();
 $fake->failTable = 'canonical_attendance_participant_mappings';
-$state = $organizerAuthority()->forClassroom(7);
+$state = $occurrenceState();
 $assert(!empty($state['defer']) && ($state['reason'] ?? '') === 'liaison_registry_unavailable', 'A failed liaison registry read must defer rather than look like an empty registry.');
 
 $GLOBALS['wpdb'] = $fake = new DznMeetLiaisonFakeWpdb();
 $fake->recorderJoinedAt = '2026-12-01 10:00:30';
 $fake->failTable = 'meet_classroom_events';
-$state = $organizerAuthority()->forClassroom(7);
+$state = $occurrenceState();
 $assert(!empty($state['defer']) && ($state['reason'] ?? '') === 'recorder_state_unavailable', 'A failed recorder history read must defer rather than look like no companion joined.');
 
 // Intro settlement uses the same checked reads and defers before any assessment/outcome.

@@ -21,7 +21,7 @@ function dzn_mas_evidence(string $reference):array{return array('evidence_channe
 function dzn_mas_rejected(callable $call,string $expected,string $message):void{$caught=null;try{$call();}catch(Throwable$e){$caught=$e;}dzn_mas_assert($caught!==null,$message.' was accepted');dzn_mas_assert($caught->getMessage()===$expected,$message.' rejected with an unexpected error: '.$caught->getMessage());}
 
 $fixture=get_option('dzn_phase_2a2j_fixture');
-dzn_mas_assert(is_array($fixture)&&count($fixture['sources']??array())>=12,'Phase-J production fixture required');
+dzn_mas_assert(is_array($fixture)&&count($fixture['sources']??array())>=24,'Phase-J production fixture with at least 24 canonical sources required');
 add_filter('pre_wp_mail',static fn()=>true);
 wp_set_current_user(1);
 foreach(array('canonical_attendance_conflicts','canonical_attendance_case_anomalies','canonical_attendance_decisions','canonical_attendance_commands','canonical_attendance_evidence','canonical_attendance_cases','canonical_attendance_participant_mappings','canonical_attendance_cutover_policies')as$table)dzn_mas_assert($wpdb->query("DELETE FROM {$p}{$table}")!==false,'Failed to reset Phase-P storage: '.$table);
@@ -150,6 +150,7 @@ $mapLiaison=function(string $account,string $label,array $binding,?string $evide
 // ---------------------------------------------------------------------------
 $workspace=new GoogleWorkspaceRepository();
 $now=gmdate('Y-m-d H:i:s');
+$connectionStart=gmdate('Y-m-d H:i:s',time()-30*86400);
 $connection=$workspace->activeConnection();
 if(!$connection){
     $connectionId=$workspace->insertConnection(array(
@@ -159,7 +160,7 @@ if(!$connection){
         'consent_version'=>GoogleWorkspaceClassroomRule::CONSENT_VERSION,
         'identity_digest'=>hash('sha256','meet-settlement-runtime-organizer'),
         'identity_state'=>'verified','failure_reason_code'=>null,
-        'authorized_at'=>$now,'connected_at'=>$now,'last_checked_at'=>$now,
+        'authorized_at'=>$connectionStart,'connected_at'=>$connectionStart,'last_checked_at'=>$now,
         'disconnected_at'=>null,'revoked_at'=>null,
         'created_at'=>$now,'created_by'=>1,'updated_at'=>$now,'updated_by'=>1,
     ));
@@ -172,6 +173,8 @@ if(!$connection){
         'quarantined_at'=>null,'quarantine_reason_code'=>null,'revoked_at'=>null,
         'created_at'=>$now,'created_by'=>1,
     ));
+}elseif((string)($connection->connected_at??'')>$connectionStart){
+    $workspace->updateConnection((int)$connection->id,array('connected_at'=>$connectionStart),array('id'=>(int)$connection->id));
 }
 $meetChain=$chain();
 $meetOccurrence=$occurrence($meetChain,'meet-end-to-end',7200);
@@ -962,10 +965,11 @@ try{
     $liaisonRestored=$wpdb->query("RENAME TABLE {$p}canonical_attendance_participant_mappings_fault TO {$p}canonical_attendance_participant_mappings");
     dzn_mas_assert($liaisonRestored!==false,'liaison mapping table must be restored after fault injection');
 }
-dzn_mas_assert(($liaisonReadFailResult['reconciled']??false)===true,'liaison registry read failure must not crash reconciliation');
-dzn_mas_assert($allMappingRoles(array($liaisonReadFailFixture['teacher_account'],$liaisonReadFailFixture['student_account']))===array(),'liaison registry read failure must defer claim binding and intake');
-dzn_mas_assert($caseFor((int)$liaisonReadFailOccurrence['lesson_id'],(int)$liaisonReadFailOccurrence['version_id'])===null,'liaison registry read failure must not create a canonical case');
-dzn_mas_assert($sessionStatesFor((int)$liaisonReadFailFixture['classroom'])===array('liaison_unresolved','liaison_unresolved'),'liaison registry read failure must mark sessions liaison_unresolved');
+dzn_mas_assert(($liaisonReadFailResult['reconciled']??true)===false&&!empty($liaisonReadFailResult['blocked'])&&(string)($liaisonReadFailResult['reason']??'')==='liaison_registry_unavailable','liaison registry read failure must return the explicit blocking result before claim/evidence work');
+dzn_mas_assert((int)($liaisonReadFailResult['sessions']??0)===2,'liaison registry read failure must report the observed sessions without writing them');
+dzn_mas_assert($allMappingRoles(array($liaisonReadFailFixture['teacher_account'],$liaisonReadFailFixture['student_account']))===array(),'liaison registry read failure must not bind claims or create participant mappings');
+dzn_mas_assert($caseFor((int)$liaisonReadFailOccurrence['lesson_id'],(int)$liaisonReadFailOccurrence['version_id'])===null,'liaison registry read failure must not create a canonical case or evidence');
+dzn_mas_assert($sessionStatesFor((int)$liaisonReadFailFixture['classroom'])===array('unverified','unverified'),'liaison registry read failure must leave upserted session states unchanged');
 $liaisonFailAlert=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}meet_recording_alerts WHERE classroom_id=%d AND state='open' AND alert_code='attendance_liaison_unresolved' ORDER BY id DESC LIMIT 1",(int)$liaisonReadFailFixture['classroom']));
 dzn_mas_assert($liaisonFailAlert!==null&&(string)$liaisonFailAlert->detail_code==='liaison_registry_unavailable','liaison registry read failure must surface organizer-state unavailability');
 dzn_mas_assert($openIntakeAlerts((int)$liaisonReadFailFixture['classroom'])===0,'liaison registry read failure must not raise an intake-failed alert');
@@ -1397,5 +1401,92 @@ $cliCommand=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendanc
 dzn_mas_assert($cliCommand!==null&&(string)$cliCommand->result_state==='revoked'&&(int)$cliCommand->created_by===1,'revoke_liaison CLI must record the locked command row');
 $cliAudit=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}platform_audit_events WHERE aggregate_type='canonical_attendance_mapping' AND aggregate_id=%d AND event_type='canonical_attendance.liaison_revoked' ORDER BY id DESC LIMIT 1",$cliOrganizerMappingId));
 dzn_mas_assert($cliAudit!==null&&(string)$cliAudit->reason_code==='operator_liaison_revocation'&&(int)$cliAudit->actor_id===1&&str_contains((string)$cliAudit->safe_detail,$cliRevokeEvidence),'revoke_liaison CLI must preserve the operator evidence reference in platform audit');
+
+// Reconnect with the same organizer account and the same verification reference: the CLI command
+// identity is bound to the new verified connection and must update the persisted mapping rather
+// than replay success for the old binding. An exact retry on that same new connection writes nothing.
+$clearLiaisonMappings();
+$cliReconnectAccount='users/meet-cli-reconnect-'.$runSuffix;
+$cliReconnectEvidence='cli-reconnect-verification-'.$runSuffix;
+$cliReconnectBeforeBinding=$currentOrganizerBinding();
+$cliReconnectFirst=$runMeetCli(array('dzn-meet','map_liaison','--account_key='.$cliReconnectAccount,'--evidence_reference='.$cliReconnectEvidence,'--user=1'));
+dzn_mas_assert((int)$cliReconnectFirst['code']===0,'reconnect fixture initial map_liaison CLI must succeed');
+$cliReconnectDigest=CanonicalAttendanceIdempotency::evidence($cliReconnectAccount);
+$cliReconnectMapping=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_participant_mappings WHERE provider_code='google_meet' AND participant_role='liaison' AND provider_account_digest=%s ORDER BY id DESC LIMIT 1",$cliReconnectDigest));
+dzn_mas_assert($cliReconnectMapping!==null&&(string)$cliReconnectMapping->state==='verified'&&(int)$cliReconnectMapping->mapping_version===1&&hash_equals((string)$cliReconnectMapping->evidence_reference_digest,CanonicalAttendanceIdempotency::evidence((string)$cliReconnectBeforeBinding['binding_reference'])),'reconnect fixture mapping must bind the original organizer connection');
+$cliReconnectMappingId=(int)$cliReconnectMapping->id;
+$cliActiveConnection=$wpdb->get_row("SELECT * FROM {$p}meet_workspace_connections WHERE active_slot=1 AND connection_state='connected' ORDER BY id DESC LIMIT 1");
+dzn_mas_assert($cliActiveConnection!==null,'reconnect fixture active connection required');
+$cliReconnectUpdate=$wpdb->update($p.'meet_workspace_connections',array(
+    'uid'=>Identifier::uid(),'connection_version'=>(int)$cliActiveConnection->connection_version+1,'updated_at'=>gmdate('Y-m-d H:i:s'),'updated_by'=>1,
+),array('id'=>(int)$cliActiveConnection->id));
+dzn_mas_assert($cliReconnectUpdate===1,'reconnect fixture must install a new verified connection identity');
+$cliReconnectAfterBinding=$currentOrganizerBinding();
+dzn_mas_assert((string)$cliReconnectAfterBinding['binding_reference']!==(string)$cliReconnectBeforeBinding['binding_reference'],'reconnect fixture must change the current organizer authority binding');
+$cliBeforeReconnectMap=$cliCounts();
+$cliReconnectMap=$runMeetCli(array('dzn-meet','map_liaison','--account_key='.$cliReconnectAccount,'--evidence_reference='.$cliReconnectEvidence,'--user=1'));
+dzn_mas_assert((int)$cliReconnectMap['code']===0,'map_liaison CLI must succeed after organizer reconnect with the same account and evidence reference: '.$cliReconnectMap['stdout'].' '.$cliReconnectMap['stderr']);
+$cliReconnectAfter=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_participant_mappings WHERE id=%d",$cliReconnectMappingId));
+dzn_mas_assert($cliReconnectAfter!==null&&(string)$cliReconnectAfter->state==='verified'&&(int)$cliReconnectAfter->mapping_version===2&&hash_equals((string)$cliReconnectAfter->evidence_reference_digest,CanonicalAttendanceIdempotency::evidence((string)$cliReconnectAfterBinding['binding_reference'])),'map_liaison CLI after reconnect must rebind the existing mapping to the new connection');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_participant_mappings WHERE provider_code='google_meet' AND participant_role='liaison' AND provider_account_digest=%s",$cliReconnectDigest))===1,'reconnect re-verification must not duplicate the mapping row');
+$cliAfterReconnectMap=$cliCounts();
+dzn_mas_assert($cliAfterReconnectMap['commands']===$cliBeforeReconnectMap['commands']+1&&$cliAfterReconnectMap['audits']===$cliBeforeReconnectMap['audits'],'reconnect re-verification must write exactly one new command and no audit');
+$cliReconnectRetry=$runMeetCli(array('dzn-meet','map_liaison','--account_key='.$cliReconnectAccount,'--evidence_reference='.$cliReconnectEvidence,'--user=1'));
+dzn_mas_assert((int)$cliReconnectRetry['code']===0,'exact map_liaison retry on the new connection must succeed');
+$cliReconnectAfterRetry=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_participant_mappings WHERE id=%d",$cliReconnectMappingId));
+dzn_mas_assert($cliReconnectAfterRetry!==null&&(int)$cliReconnectAfterRetry->mapping_version===2&&hash_equals((string)$cliReconnectAfterRetry->evidence_reference_digest,CanonicalAttendanceIdempotency::evidence((string)$cliReconnectAfterBinding['binding_reference'])),'exact retry must keep the mapping bound to the new connection');
+dzn_mas_assert($cliCounts()===$cliAfterReconnectMap,'exact map_liaison retry on the new connection must not duplicate commands or audits');
+$clearLiaisonMappings();
+
+// 5p. A historical conference held under organizer A cannot use a newly verified organizer B's
+// liaison to exclude B and count A as a participant. The occurrence overlaps only connection A;
+// the sole verified liaison is bound to later connection B, so the old conference must defer.
+$histChain=$chain();
+$histOccurrence=$occurrence($histChain,'meet-historical-organizer-replacement',7200);
+$histStart=strtotime((string)$histOccurrence['start'].' UTC');
+$histFixture=$meetFixture($histChain,$histOccurrence,'historical-organizer-replacement',array(
+    'student'=>false,'organizer'=>true,'teacher_offset'=>0,'student_offset'=>60,'organizer_offset'=>0,'recorder_at'=>$histStart+5,
+));
+$histConnectionA=$wpdb->get_row("SELECT * FROM {$p}meet_workspace_connections WHERE active_slot=1 AND connection_state='connected' ORDER BY id DESC LIMIT 1");
+dzn_mas_assert($histConnectionA!==null,'historical organizer replacement fixture requires active connection A');
+$histNow=gmdate('Y-m-d H:i:s');
+$histDisconnect=$wpdb->update($p.'meet_workspace_connections',array(
+    'connection_state'=>'disconnected','active_slot'=>null,
+    'connection_version'=>(int)$histConnectionA->connection_version+1,
+    'disconnected_at'=>$histNow,'updated_at'=>$histNow,'updated_by'=>1,
+),array('id'=>(int)$histConnectionA->id));
+dzn_mas_assert($histDisconnect===1,'historical organizer replacement fixture must retire connection A');
+$histConnectionBId=$workspace->insertConnection(array(
+    'uid'=>Identifier::uid(),'organizer_email'=>GoogleWorkspaceClassroomRule::organizerEmail(),
+    'connection_state'=>'connected','connection_version'=>1,'active_slot'=>1,
+    'scope_snapshot'=>GoogleWorkspaceClassroomRule::scopeSnapshot(),
+    'consent_version'=>GoogleWorkspaceClassroomRule::CONSENT_VERSION,
+    'identity_digest'=>hash('sha256','meet-settlement-runtime-organizer-b-'.$runSuffix),
+    'identity_state'=>'verified','failure_reason_code'=>null,
+    'authorized_at'=>$histNow,'connected_at'=>$histNow,'last_checked_at'=>$histNow,
+    'disconnected_at'=>null,'revoked_at'=>null,
+    'created_at'=>$histNow,'created_by'=>1,'updated_at'=>$histNow,'updated_by'=>1,
+));
+dzn_mas_assert($histConnectionBId>0,'historical organizer replacement fixture must insert connection B');
+$histBindingB=$currentOrganizerBinding();
+dzn_mas_assert((string)$histBindingB['binding_reference']!==MeetOrganizerAuthority::bindingReference((string)$histConnectionA->uid,(string)$histConnectionA->identity_digest),'organizer B binding must differ from historical connection A');
+$histOrganizerBAccount='users/meet-historical-organizer-b-'.$runSuffix;
+$mapLiaison($histOrganizerBAccount,'historical-organizer-b',$histBindingB);
+$histLiaisonB=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_participant_mappings WHERE provider_code='google_meet' AND participant_role='liaison' AND provider_account_digest=%s AND recorded_by>0 ORDER BY id DESC LIMIT 1",CanonicalAttendanceIdempotency::evidence($histOrganizerBAccount)));
+dzn_mas_assert($histLiaisonB!==null&&(string)$histLiaisonB->state==='verified'&&hash_equals((string)$histLiaisonB->evidence_reference_digest,CanonicalAttendanceIdempotency::evidence((string)$histBindingB['binding_reference'])),'organizer B verification must be persisted before assessing the historical conference');
+$histClaims=new MeetAttendanceClaimService($workspace);
+$histClaims->record((int)$histFixture['classroom'],'teacher',(int)$histFixture['teacher_id'],(int)$histFixture['teacher_join_ts']);
+$histClaims->record((int)$histFixture['classroom'],'student',(int)$histFixture['student_id'],(int)$histFixture['student_join_ts']);
+wp_set_current_user(0);
+$histResult=$histFixture['service']->reconcileClassroom((int)$histFixture['classroom']);
+wp_set_current_user(1);
+dzn_mas_assert(($histResult['reconciled']??false)===true,'historical organizer replacement reconciliation must exit cleanly deferred');
+dzn_mas_assert($caseFor((int)$histOccurrence['lesson_id'],(int)$histOccurrence['version_id'])===null,'newly verified organizer B must not let a historical A conference create a case');
+dzn_mas_assert($mappingRoles($histFixture,array($histFixture['organizer_account'],$histFixture['teacher_account']))===array(),'historical organizer A must not be mapped and claim binding must defer under B');
+dzn_mas_assert($sessionStatesFor((int)$histFixture['classroom'])===array('liaison_unresolved','liaison_unresolved'),'historical A+one conference must be marked liaison_unresolved under new organizer B');
+$histAlert=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}meet_recording_alerts WHERE classroom_id=%d AND state='open' AND alert_code='attendance_liaison_unresolved' ORDER BY id DESC LIMIT 1",(int)$histFixture['classroom']));
+dzn_mas_assert($histAlert!==null&&(string)$histAlert->detail_code==='organizer_binding_stale','historical A conference must surface organizer_binding_stale under newly verified B');
+$histEvidence=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_evidence e INNER JOIN {$p}canonical_attendance_cases c ON c.id=e.case_id WHERE c.lesson_id=%d AND c.schedule_version_id=%d",(int)$histOccurrence['lesson_id'],(int)$histOccurrence['version_id']));
+dzn_mas_assert($histEvidence===0,'historical A conference must not admit attendance evidence under newly verified organizer B');
 
 echo "Meet attendance settlement runtime passed\n";

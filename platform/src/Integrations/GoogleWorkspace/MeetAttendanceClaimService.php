@@ -91,11 +91,15 @@ final class MeetAttendanceClaimService {
         }catch(\Throwable){return $result;}
         if(!$claims||!$sessions)return $result;
         $result['claims']=count($claims);
-        // One current-authority organizer decision governs claim binding. Any deferral (failed
+        // One occurrence-bound organizer decision governs claim binding. Any deferral (failed
         // read, unavailable/stale/conflicting/ambiguous authority, or companion join without an
-        // independently verified current organizer) refuses every claim binding; only the trusted
-        // current-authority liaison digest is excluded when binding is safe.
-        $organizerState??=$this->organizer->forClassroom($classroomId);
+        // independently verified occurrence organizer) refuses every claim binding; only the
+        // trusted occurrence-authority liaison digest is excluded when binding is safe.
+        $organizerState??=$this->organizer->forOccurrence(
+            $classroomId,
+            (string)($classroom->starts_at_utc??''),
+            (string)($classroom->ends_at_utc??'')
+        );
         $liaison=$this->organizer->liaisonMap($organizerState);
         if(!empty($organizerState['defer'])){
             foreach(array('teacher','student') as $role){

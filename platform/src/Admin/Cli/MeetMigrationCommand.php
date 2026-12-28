@@ -526,11 +526,25 @@ final class MeetMigrationCommand {
                 'provider_account_key'=>$account,'state'=>'verified',
                 'provenance_reference'=>'operator-meet-liaison-verification:'.$evidence,
                 'evidence_reference'=>(string)$binding['binding_reference'],
-            ),'meet-liaison-map-'.hash('sha256',$account.'|'.$evidence));
+            ),'meet-liaison-map-'.hash('sha256',$account.'|'.$evidence.'|'.(string)$binding['binding_reference']));
         }catch(\Throwable $error){
             \WP_CLI::error($error->getMessage());
         }
-        \WP_CLI::success('Mapped verified Meet organizer liaison mapping '.(int)$result['mapping_id'].'.');
+        $mappingId=(int)($result['mapping_id']??0);
+        $stored=$mappingId>0?$identities->mapping($mappingId):null;
+        $expectedDigest=\Delnavazan\Platform\Core\Application\CanonicalAttendanceIdempotency::evidence((string)$binding['binding_reference']);
+        if(!$stored
+            ||(string)($stored->provider_code??'')!=='google_meet'
+            ||(string)($stored->participant_role??'')!=='liaison'
+            ||(int)($stored->participant_id??-1)!==0
+            ||(string)($stored->state??'')!=='verified'
+            ||($stored->revoked_at??null)!==null
+            ||(int)($stored->recorded_by??0)<1
+            ||!hash_equals($accountDigest,(string)($stored->provider_account_digest??''))
+            ||!hash_equals($expectedDigest,(string)($stored->evidence_reference_digest??''))){
+            \WP_CLI::error('Organizer liaison mapping did not persist the current verified connection binding. No approval or current authority was established.');
+        }
+        \WP_CLI::success('Mapped verified Meet organizer liaison mapping '.$mappingId.' bound to the current verified organizer connection.');
     }
 
     /**
@@ -594,6 +608,7 @@ final class MeetMigrationCommand {
         $verificationState='unverified';
         if(empty($binding['ok']))$verificationState='unavailable';
         elseif(!empty($state['defer'])||!empty($state['ambiguous'])||!empty($state['conflict_digests']))$verificationState='blocked:'.(string)($state['reason']??'organizer_liaison_ambiguous');
+        elseif(!empty($state['stale_digests']))$verificationState='blocked:organizer_binding_stale';
         elseif(!empty($state['liaison']))$verificationState='verified';
         \WP_CLI::log('Organizer verification state: '.$verificationState);
         \WP_CLI::log('Verified organizer liaisons: '.count($state['liaison']));

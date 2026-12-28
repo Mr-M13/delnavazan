@@ -67,14 +67,14 @@ final class MeetAttendanceService {
         }
         // Retire legacy rows first; a retirement failure blocks claims and evidence until the
         // revocation and its audit commit atomically. Then resolve one organizer decision bound to
-        // the current organizer connection identity and use it for claims and every ingestion.
+        // the organizer connection active during this occurrence and use it for claims/ingestion.
         $retirement=$this->learnLiaison($classroom);
         if(empty($retirement['ok'])){
             $reason=(string)($retirement['reason']??'legacy_liaison_retirement_failed');
             $this->alert($classroom,'attendance_liaison_unresolved',$reason,'Legacy organizer liaison retirement failed; claims and attendance are blocked until retirement and its audit commit.');
             return array('reconciled'=>false,'reason'=>$reason,'blocked'=>true,'sessions'=>$sessions,'conference_record_id'=>(int)$record->id);
         }
-        $organizerState=$this->organizer->forClassroom((int)$classroom->id);
+        $organizerState=$this->organizerState($classroom);
         if(empty($organizerState['defer'])&&!empty($organizerState['liaison']))$this->clearAlert($classroom,'attendance_liaison_unresolved');
         $claimMapping=(new MeetAttendanceClaimService($this->repository,$this->identities,$this->organizer))->autoMap($classroom,$organizerState);
         foreach($discovered as $item){
@@ -199,11 +199,11 @@ final class MeetAttendanceService {
      */
     private function maybeIngest(object $classroom,object $row,array $shape,?object $mapping,?array $organizerState=null):string{
         $digest=(string)($shape['account_digest']??'');
-        $organizerState??=$this->organizer->forClassroom((int)$classroom->id);
+        $organizerState??=$this->organizerState($classroom);
         if(!empty($organizerState['defer'])){
             $reason=(string)($organizerState['reason']??MeetOrganizerAuthority::REASON_AUTHORITY);
-            $detail=$reason===MeetOrganizerAuthority::REASON_COMPANION||$reason===MeetOrganizerAuthority::REASON_STALE
-                ?'The recording companion joined but the current organizer identity is not independently verified, so attendance cannot be counted.'
+            $detail=$reason===MeetOrganizerAuthority::REASON_COMPANION||$reason===MeetOrganizerAuthority::REASON_STALE||$reason===MeetOrganizerAuthority::REASON_OCCURRENCE
+                ?'The recording companion joined but the organizer identity for this occurrence is not independently verified, so attendance cannot be counted.'
                 :'Organizer or companion state is not safely verified, so attendance cannot be counted.';
             $this->alert($classroom,'attendance_liaison_unresolved',$reason,$detail);
             $this->repository->updateParticipantSession((int)$row->id,array(
@@ -284,6 +284,19 @@ final class MeetAttendanceService {
             ),array('id'=>(int)$row->id));
             return 'deferred';
         }
+    }
+
+    /**
+     * Resolve organizer authority for this classroom occurrence.
+     *
+     * @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string}
+     */
+    private function organizerState(object $classroom):array{
+        return $this->organizer->forOccurrence(
+            (int)($classroom->id??0),
+            (string)($classroom->starts_at_utc??''),
+            (string)($classroom->ends_at_utc??'')
+        );
     }
 
     /**

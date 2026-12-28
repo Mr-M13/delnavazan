@@ -82,18 +82,24 @@ final class MeetIntroAttendanceService {
             $window=CanonicalAttendanceRule::window((string)$confirmation->starts_at_utc,(string)$confirmation->ends_at_utc);
             if((string)$window['window_end_utc']>$now&&!$assessBeforeWindowEnd)return array('state'=>'window_open','window_end_utc'=>(string)$window['window_end_utc'],'retry'=>true);
 
-            // One organizer-authority decision bound to the current OAuth connection identity governs
-            // both the guard and the exclusion map passed into assessment. Revocation or organizer
-            // replacement after this decision cannot silently remove the exclusion mid-assessment.
-            $organizerState=$this->organizer->forClassroom((int)$classroom->id);
+            // One organizer-authority decision bound to the organizer connection active during this
+            // occurrence governs both the guard and the exclusion map passed into assessment.
+            // Revocation or organizer replacement after this decision cannot silently remove the
+            // exclusion mid-assessment, and a newer organizer can never be substituted for the
+            // organizer of this historical occurrence.
+            $organizerState=$this->organizer->forOccurrence(
+                (int)$classroom->id,
+                (string)$confirmation->starts_at_utc,
+                (string)$confirmation->ends_at_utc
+            );
             if(!empty($organizerState['defer'])){
                 $organizerReason=(string)($organizerState['reason']??MeetOrganizerAuthority::REASON_AUTHORITY);
                 $this->alerts->raise(
                     (int)$classroom->id,
                     'attendance_liaison_unresolved',
                     $organizerReason,
-                    $organizerReason===MeetOrganizerAuthority::REASON_COMPANION||$organizerReason===MeetOrganizerAuthority::REASON_STALE
-                        ?'The recording companion joined but the current organizer identity is not independently verified, so introductory presence cannot be counted.'
+                    $organizerReason===MeetOrganizerAuthority::REASON_COMPANION||$organizerReason===MeetOrganizerAuthority::REASON_STALE||$organizerReason===MeetOrganizerAuthority::REASON_OCCURRENCE
+                        ?'The recording companion joined but the organizer identity for this occurrence is not independently verified, so introductory presence cannot be counted.'
                         :'Organizer or companion state is not safely verified, so introductory presence cannot be counted.'
                 );
                 return array('state'=>'liaison_unresolved','retry'=>true,'reason'=>$organizerReason);

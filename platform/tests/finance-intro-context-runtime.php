@@ -112,6 +112,7 @@ $createLegacyIntro = static function (string $status, ?int $overrideTeacherId = 
         'sequence_number' => null, 'current_schedule_version_id' => null,
         'replacement_for_lesson_id' => null,
         'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+        'completed_at' => $status === 'completed' ? $now : null,
         'archived_at' => null, 'archived_by' => null,
     ));
     dzn_intro_assert($inserted === 1, 'legacy capture Lesson insert failed: ' . $wpdb->last_error);

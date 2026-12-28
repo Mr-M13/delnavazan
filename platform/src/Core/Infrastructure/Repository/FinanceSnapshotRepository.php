@@ -20,6 +20,10 @@ final class FinanceSnapshotRepository extends FinanceRepository {
     public function applicableCorrection(int $snapshotId,bool $lock=false):?object{
         return $this->one("SELECT * FROM {$this->p}finance_snapshot_corrections WHERE snapshot_id=%d AND applicable_slot=1".($lock?' FOR UPDATE':''),$snapshotId);
     }
+    /** Decisive correction read: a failed query is never mistaken for an uncorrected snapshot. */
+    public function applicableCorrectionChecked(int $snapshotId,bool $lock=false):?object{
+        return $this->oneChecked("SELECT * FROM {$this->p}finance_snapshot_corrections WHERE snapshot_id=%d AND applicable_slot=1".($lock?' FOR UPDATE':''),$snapshotId);
+    }
     public function corrections(int $snapshotId,bool $lock=false):array{
         return $this->many("SELECT * FROM {$this->p}finance_snapshot_corrections WHERE snapshot_id=%d ORDER BY correction_sequence,id".($lock?' FOR UPDATE':''),$snapshotId);
     }

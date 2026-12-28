@@ -659,6 +659,14 @@ $swapWpdb = static function (string $mode, int $staleTeacherId = 0) use ($wpdb):
             }
             return parent::get_results($query, $output);
         }
+        public function get_row($query = null, $output = OBJECT, $y = 0) {
+            if ($this->swapMode === 'fail_correction_once' && $this->swapFailuresLeft > 0 && str_contains((string) $query, 'finance_snapshot_corrections')) {
+                $this->swapFailuresLeft--;
+                $this->last_error = 'simulated_correction_read_failure';
+                return null;
+            }
+            return parent::get_row($query, $output, $y);
+        }
         public function get_var($query = null, $x = 0, $y = 0) {
             if ($this->swapMode === 'fail_teacher_hint' && $this->swapFailuresLeft > 0 && str_contains((string) $query, 'teacher_id FROM') && str_contains((string) $query, 'lessons')) {
                 $this->swapFailuresLeft--;
@@ -1062,6 +1070,64 @@ try {
 dzn_intro_assert($thirdMissingRefusal !== null && $thirdMissingRefusal->getMessage() === 'finance_reconciliation_evidence_missing', 'lessonless resolution must still validate the remaining affected period');
 $thirdCapture = (new LessonFinanceOrchestrationService())->retryCapture($thirdLessonId);
 dzn_intro_assert($thirdCapture['state'] === 'captured' && (int) ($thirdCapture['snapshot_id'] ?? 0) > 0, 'the third affected period Lesson must be capturable: ' . json_encode($thirdCapture));
+
+// CM-05 P1: an unreadable effective snapshot correction must fail closed, not fall back to the
+// intact base snapshot and accept a clean-looking preview.
+$reconSnapshotRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d", $reconLessonId));
+dzn_intro_assert($reconSnapshotRow !== null, 'effective-correction fixture snapshot missing');
+$correctionValues = array(
+    'snapshot_id' => (int) $reconSnapshotRow->id, 'lesson_id' => $reconLessonId,
+    'corrected_rate_id' => (int) $reconSnapshotRow->rate_id, 'corrected_rate_version' => (int) $reconSnapshotRow->rate_version,
+    'corrected_rate_amount_minor' => (int) $reconSnapshotRow->rate_amount_minor,
+    'corrected_currency' => (string) $reconSnapshotRow->currency,
+    'corrected_derived_amount_minor' => (int) $reconSnapshotRow->derived_amount_minor,
+    'intro_policy_key' => $reconSnapshotRow->intro_policy_key === null ? null : (string) $reconSnapshotRow->intro_policy_key,
+    'intro_policy_version' => $reconSnapshotRow->intro_policy_version === null ? null : (int) $reconSnapshotRow->intro_policy_version,
+    'prior_snapshot_digest' => (string) $reconSnapshotRow->derivation_digest,
+);
+$correctionInserted = $wpdb->insert($p . 'finance_snapshot_corrections', array(
+    'snapshot_id' => (int) $reconSnapshotRow->id, 'lesson_id' => $reconLessonId,
+    'correction_sequence' => 1, 'applicable_slot' => 1,
+    'corrected_rate_id' => $correctionValues['corrected_rate_id'], 'corrected_rate_version' => $correctionValues['corrected_rate_version'],
+    'corrected_rate_amount_minor' => $correctionValues['corrected_rate_amount_minor'], 'corrected_currency' => $correctionValues['corrected_currency'],
+    'corrected_derived_amount_minor' => $correctionValues['corrected_derived_amount_minor'],
+    'intro_policy_key' => $correctionValues['intro_policy_key'], 'intro_policy_version' => $correctionValues['intro_policy_version'],
+    'prior_snapshot_digest' => $correctionValues['prior_snapshot_digest'],
+    'derivation_digest' => FinanceSupport::digest(\Delnavazan\Platform\Core\Application\Finance\FinanceRule::CORRECTION_DIGEST_FIELDS, $correctionValues),
+    'reason_code' => 'operator_decision', 'note' => 'Synthetic valid applicable correction for read-failure proof',
+    'evidence_channel' => 'staff_record', 'evidence_reference_digest' => hash('sha256', 'runtime-cm-effective-correction'),
+    'evidence_at' => $now, 'superseded_at' => null, 'superseded_by_correction_id' => null,
+    'recorded_at' => $now, 'recorded_by' => 1, 'created_at' => $now, 'created_by' => 1,
+));
+dzn_intro_assert($correctionInserted === 1, 'valid applicable correction fixture insert failed: ' . $wpdb->last_error);
+$correctionIdForFailure = (int) $wpdb->insert_id;
+$lessonlessRealWpdb = $wpdb;
+$GLOBALS['wpdb'] = $swapWpdb('fail_correction_once');
+$correctionCliFailure = null;
+try {
+    $reconciliation->lessonlessEvidence($lessonlessExceptionId, $batchRunId, $now);
+} catch (\InvalidArgumentException $error) {
+    $correctionCliFailure = $error;
+} finally {
+    $GLOBALS['wpdb'] = $lessonlessRealWpdb;
+    $wpdb = $lessonlessRealWpdb;
+}
+dzn_intro_assert($correctionCliFailure !== null && $correctionCliFailure->getMessage() === 'finance_reconciliation_evidence_unavailable', 'the read-only validator must refuse when the effective snapshot correction cannot be read: ' . ($correctionCliFailure?->getMessage() ?? 'no refusal'));
+$GLOBALS['wpdb'] = $swapWpdb('fail_correction_once');
+$correctionResolveFailure = null;
+try {
+    $reconciliation->resolveException($lessonlessExceptionId, array('resolution_note' => 'Correction read failure', 'evidence_batch_run_id' => $batchRunId), 'runtime-correction-read-failure-' . bin2hex(random_bytes(4)));
+} catch (\Throwable $error) {
+    $correctionResolveFailure = $error;
+} finally {
+    $GLOBALS['wpdb'] = $lessonlessRealWpdb;
+    $wpdb = $lessonlessRealWpdb;
+}
+dzn_intro_assert($correctionResolveFailure !== null && $correctionResolveFailure->getMessage() === 'finance_reconciliation_evidence_unavailable', 'resolution must refuse when the effective snapshot correction cannot be read: ' . ($correctionResolveFailure?->getMessage() ?? 'no refusal'));
+$correctionFailureException = $wpdb->get_row($wpdb->prepare("SELECT state FROM {$p}finance_exceptions WHERE id=%d", $lessonlessExceptionId));
+dzn_intro_assert($correctionFailureException !== null && (string) $correctionFailureException->state === 'open' && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='lessonless_resolution_evidence'", $lessonlessExceptionId)) === 0, 'a correction read failure must leave the exception open and write no resolution evidence');
+$wpdb->delete($p . 'finance_snapshot_corrections', array('id' => $correctionIdForFailure));
+
 $serviceEvidence = $reconciliation->lessonlessEvidence($lessonlessExceptionId, $batchRunId, $now);
 dzn_intro_assert(count((array) $serviceEvidence['affected_periods']) === 3 && strlen((string) $serviceEvidence['evidence_digest']) === 64, 'exact-exception evidence must cover all three affected periods with a full digest');
 $evidenceCli = new \Delnavazan\Platform\Admin\Cli\FinanceRecoveryCommand();
@@ -1138,25 +1204,67 @@ $manualPeriod = array(
     'timezone' => 'UTC', 'statement_timezone' => 'UTC', 'timezone_policy_version' => 1,
     'period_start' => $manualPeriodStart, 'period_end' => $manualPeriodEnd,
 );
+$manualCommandKey = 'runtime-manual-producer-' . bin2hex(random_bytes(4));
 $manualTrigger = 'dzn_cm_manual_' . bin2hex(random_bytes(4));
 $manualTriggerSql = "CREATE TRIGGER `{$manualTrigger}` BEFORE INSERT ON `{$p}finance_statement_commands` FOR EACH ROW SET @dzn_cm_sleep = IF(NEW.teacher_id = " . (int) $manualTeacherId . " AND NEW.reason_code = 'snapshot_missing_for_lesson', SLEEP(2), 0)";
 dzn_intro_assert($wpdb->query($manualTriggerSql) !== false, 'manual producer timing trigger creation failed: ' . $wpdb->last_error);
+$manualFailTrigger = 'dzn_cm_fail_' . bin2hex(random_bytes(4));
+$manualFailTriggerSql = "CREATE TRIGGER `{$manualFailTrigger}` BEFORE INSERT ON `{$p}finance_statement_batch_runs` FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'simulated_batch_result_interrupt'";
+dzn_intro_assert($wpdb->query($manualFailTriggerSql) !== false, 'manual producer interrupt trigger creation failed: ' . $wpdb->last_error);
+$manualInterrupted = null;
+$wpdb->suppress_errors(true);
 try {
-    $manualDraftResult = (new \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementBatchWorkflowService())->generateDrafts($manualPeriod, array($manualTeacherId), 'runtime-manual-producer-' . bin2hex(random_bytes(4)));
+    (new \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementBatchWorkflowService())->generateDrafts($manualPeriod, array($manualTeacherId), $manualCommandKey);
+} catch (\Throwable $error) {
+    $manualInterrupted = $error;
+} finally {
+    $wpdb->suppress_errors(false);
+    $wpdb->query("DROP TRIGGER IF EXISTS `{$manualFailTrigger}`");
+}
+dzn_intro_assert($manualInterrupted !== null, 'interrupted manual draft batch must fail when the batch result row cannot be persisted');
+$manualScopedBeforeRetry = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_exceptions WHERE teacher_id=%d AND lesson_id=%d AND reason_code='snapshot_missing_for_lesson' AND state='open' ORDER BY id DESC LIMIT 1", $manualTeacherId, $manualLessonId));
+dzn_intro_assert($manualScopedBeforeRetry !== null && (int) $manualScopedBeforeRetry->occurrence_count === 1, 'the interrupted real draft batch must persist one lesson-scoped refusal occurrence before its batch row');
+$manualScopedAuditBeforeRetry = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='snapshot_missing_for_lesson'", (int) $manualScopedBeforeRetry->id));
+dzn_intro_assert($manualScopedAuditBeforeRetry === 1, 'the interrupted real draft batch refusal must persist one attributable audit occurrence');
+$manualDraftResult = null;
+try {
+    $manualDraftResult = (new \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementBatchWorkflowService())->generateDrafts($manualPeriod, array($manualTeacherId), $manualCommandKey);
 } finally {
     $wpdb->query("DROP TRIGGER IF EXISTS `{$manualTrigger}`");
 }
 $manualRunId = (int) ($manualDraftResult['run_id'] ?? 0);
 $manualRun = $manualRunId > 0 ? $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_statement_batch_runs WHERE id=%d", $manualRunId)) : null;
-dzn_intro_assert($manualRun !== null && (string) $manualRun->mode === 'manual_drafts' && (string) $manualRun->state === 'completed', 'real manual draft producer must create one completed manual_drafts batch run');
+dzn_intro_assert($manualRun !== null && (string) $manualRun->mode === 'manual_drafts' && (string) $manualRun->state === 'completed', 'retried real manual draft producer must create one completed manual_drafts batch run');
 $manualCommand = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_statement_commands WHERE teacher_id=%d AND reason_code='snapshot_missing_for_lesson' ORDER BY id DESC LIMIT 1", $manualTeacherId));
 dzn_intro_assert($manualCommand !== null && (string) $manualRun->started_at > (string) $manualCommand->created_at, 'manual producer command must precede the later-recorded batch row across a clock tick: run=' . (string) $manualRun->started_at . ' command=' . (string) ($manualCommand->created_at ?? ''));
-$manualLessonlessId = FinanceSupport::exception('snapshot_missing_for_lesson', 'Synthetic manual producer lessonless exception', array('teacher_id' => $manualTeacherId), 1, (string) $manualCommand->created_at, 'runtime-manual-lessonless');
-FinanceSupport::audit('finance_exceptions', $manualLessonlessId, 'snapshot_missing_for_lesson', 1, (string) $manualCommand->command_key_digest, 'snapshot_missing_for_lesson', (string) $manualCommand->created_at, null);
+dzn_intro_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_statement_commands WHERE teacher_id=%d AND reason_code='snapshot_missing_for_lesson'", $manualTeacherId)) === 1, 'the interrupted and retried manual draft must reuse one refused command');
+$manualScopedAfterRetry = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_exceptions WHERE id=%d", (int) $manualScopedBeforeRetry->id));
+$manualScopedAuditAfterRetry = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='snapshot_missing_for_lesson'", (int) $manualScopedBeforeRetry->id));
+dzn_intro_assert($manualScopedAfterRetry !== null && (int) $manualScopedAfterRetry->occurrence_count === 2 && $manualScopedAuditAfterRetry === 2, 'the interrupted manual batch retry must keep occurrence_count and attributable audit occurrences coherent');
+$manualReplayAt = gmdate('Y-m-d H:i:s');
+dzn_intro_assert($manualReplayAt > (string) $manualCommand->created_at, 'manual replay occurrence timestamp must be later than the original refused command');
+$manualReplayRowTemplate = array(
+    'command_domain' => \Delnavazan\Platform\Core\Application\Finance\FinanceRule::DOMAIN,
+    'operation' => 'draft',
+    'command_key_digest' => (string) $manualCommand->command_key_digest,
+    'command_payload_digest' => (string) $manualCommand->command_payload_digest,
+    'teacher_id' => $manualTeacherId, 'statement_id' => null,
+    'result_state' => \Delnavazan\Platform\Core\Application\Finance\FinanceRule::COMMAND_REFUSAL_STATE,
+    'result_statement_id' => null, 'reason_code' => 'snapshot_missing_for_lesson', 'created_by' => 1,
+);
+$manualLock = static function () use ($manualTeacherId): void { FinanceSupport::lockTeacherRoot($manualTeacherId, 1); };
+FinanceSupport::commitRefusal($manualLock, 'finance_statement_commands', $manualReplayRowTemplate + array('created_at' => (string) $manualCommand->created_at), 'snapshot_missing_for_lesson', 'Synthetic manual legacy lessonless', array('teacher_id' => $manualTeacherId), 1, null);
+$manualLessonlessRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_exceptions WHERE teacher_id=%d AND lesson_id IS NULL AND reason_code='snapshot_missing_for_lesson' AND state='open' ORDER BY id DESC LIMIT 1", $manualTeacherId));
+dzn_intro_assert($manualLessonlessRow !== null && (int) $manualLessonlessRow->occurrence_count === 1, 'the first attributable manual-producer replay occurrence must create one lessonless exception occurrence');
+$manualLessonlessId = (int) $manualLessonlessRow->id;
+FinanceSupport::commitRefusal($manualLock, 'finance_statement_commands', $manualReplayRowTemplate + array('created_at' => $manualReplayAt), 'snapshot_missing_for_lesson', 'Synthetic manual legacy lessonless replay', array('teacher_id' => $manualTeacherId), 1, null);
+$manualLessonlessAfterReplay = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_exceptions WHERE id=%d", $manualLessonlessId));
+$manualLessonlessAudits = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='snapshot_missing_for_lesson'", $manualLessonlessId));
+dzn_intro_assert($manualLessonlessAfterReplay !== null && (int) $manualLessonlessAfterReplay->occurrence_count === 2 && $manualLessonlessAudits === 2, 'the replayed refusal occurrence must be separately attributable and keep occurrence_count/audit count coherent');
 $manualCapture = (new LessonFinanceOrchestrationService())->retryCapture($manualLessonId);
 dzn_intro_assert($manualCapture['state'] === 'captured' && (int) ($manualCapture['snapshot_id'] ?? 0) > 0, 'manual producer Lesson snapshot recovery failed: ' . json_encode($manualCapture));
 $manualResolved = $reconciliation->resolveException($manualLessonlessId, array('resolution_note' => 'Real manual producer exact evidence', 'evidence_batch_run_id' => $manualRunId), 'runtime-manual-resolved-' . bin2hex(random_bytes(4)));
-dzn_intro_assert((string) ($manualResolved['state'] ?? '') === 'resolved', 'a real manual-draft producer command recorded after a clock tick must resolve through durable batch command identity and period evidence');
+dzn_intro_assert((string) ($manualResolved['state'] ?? '') === 'resolved', 'a real manual-draft producer command recorded after a clock tick with a coherent replay occurrence must resolve through durable batch command identity and period evidence');
 
 // A fresh exact exception with no originating command/audit cannot be closed by a valid clean later
 // batch run (active Lesson present), proving provenance rejection not emptiness.

@@ -249,7 +249,7 @@ final class FinanceReconciliationService {
         // Exact exception occurrence history: command-derived audit rows linked to this exception id.
         global $wpdb;$p=$wpdb->prefix.'dzn_';$wpdb->last_error='';
         $auditRows=$wpdb->get_results($wpdb->prepare(
-            "SELECT id,actor_id,occurred_at,idempotency_key,reason_code,event_type FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='snapshot_missing_for_lesson' AND reason_code='snapshot_missing_for_lesson' ORDER BY occurred_at ASC,id ASC",
+            "SELECT id,actor_id,occurred_at,idempotency_key,reason_code,event_type,safe_detail FROM {$p}platform_audit_events WHERE aggregate_type='finance_exceptions' AND aggregate_id=%d AND event_type='snapshot_missing_for_lesson' AND reason_code='snapshot_missing_for_lesson' ORDER BY occurred_at ASC,id ASC",
             $exceptionId
         ));
         if($wpdb->last_error!==''||!is_array($auditRows)||$auditRows===array())throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
@@ -275,21 +275,41 @@ final class FinanceReconciliationService {
             $teacherId,FinanceRule::COMMAND_REFUSAL_STATE
         ));
         if($wpdb->last_error!==''||!is_array($candidates))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
-        $commandsByDigest=array();
+        $candidatesByDigest=array();$standardKeys=array();
         foreach($candidates as $command){
-            if(!is_object($command))continue;
+            if(!is_object($command))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
             $digest=(string)($command->command_key_digest??'');$payload=(string)($command->command_payload_digest??'');
             $at=(string)($command->created_at??'');$createdBy=(int)($command->created_by??0);
             if(preg_match('/^[a-f0-9]{64}$/D',$digest)!==1||preg_match('/^[a-f0-9]{64}$/D',$payload)!==1||!FinanceRule::utc($at)||$createdBy<1)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
             if((string)($command->command_domain??'')!==FinanceRule::DOMAIN||(string)($command->operation??'')!=='draft'||(int)($command->teacher_id??0)!==$teacherId||(string)($command->reason_code??'')!=='snapshot_missing_for_lesson'||(string)($command->result_state??'')!==FinanceRule::COMMAND_REFUSAL_STATE||$command->statement_id!==null||$command->result_statement_id!==null)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
-            $auditKey=FinanceIdempotency::auditKey($digest,'finance_exceptions',$exceptionId);
-            if(!isset($auditsByKey[$auditKey]))continue;
-            $audit=$auditsByKey[$auditKey];
-            if((string)$audit->occurred_at!==$at||(int)$audit->actor_id!==$createdBy)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
-            if(isset($commandsByDigest[$digest]))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+            if(isset($candidatesByDigest[$digest]))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+            $candidatesByDigest[$digest]=$command;
+            $standardKeys[FinanceIdempotency::auditKey($digest,'finance_exceptions',$exceptionId)]=$digest;
+        }
+        // Every audit occurrence must resolve to a typed refused draft command in exact scope. The
+        // first occurrence maps via the standard command-derived audit key; replay occurrences use a
+        // separately attributable sequence-bound marker naming the same command digest.
+        $mappedAuditRows=array();$commandsByDigest=array();$standardCommands=array();$standardMapped=0;
+        foreach($auditsByKey as $auditKey=>$audit){
+            $marker=trim((string)($audit->safe_detail??''));
+            if(isset($standardKeys[$auditKey])){
+                $digest=$standardKeys[$auditKey];
+                $standardMapped++;
+                $standardCommands[$digest]=true;
+            }elseif(preg_match('/^cmd=([a-f0-9]{64});n=([1-9][0-9]{0,8})$/D',$marker,$matched)!==1){
+                throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+            }else{
+                $digest=$matched[1];$sequence=(int)$matched[2];
+                if(!isset($candidatesByDigest[$digest])||$sequence<2||$sequence>$occurrenceCount||!hash_equals(FinanceIdempotency::refusalOccurrenceKey($digest,'finance_exceptions',$exceptionId,$sequence),$auditKey))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+            }
+            if(!isset($candidatesByDigest[$digest])||!isset($standardCommands[$digest]))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+            $command=$candidatesByDigest[$digest];
+            if((int)$audit->actor_id!==(int)$command->created_by)throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+            if(isset($mappedAuditRows[$auditKey]))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+            $mappedAuditRows[$auditKey]=true;
             $commandsByDigest[$digest]=$command;
         }
-        if(count($commandsByDigest)!==count($auditsByKey))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
+        if($standardMapped<1||count($mappedAuditRows)!==count($auditsByKey))throw new \InvalidArgumentException('finance_reconciliation_evidence_provenance_missing');
 
         // Durable command-to-batch identity and canonical period: the command key must name the exact
         // batch row and the payload digest must reproduce that batch's exact draft period.
@@ -335,8 +355,11 @@ final class FinanceReconciliationService {
         foreach($periods as $candidate){
             try{$preview=$this->statementService->previewPeriod($teacherId,$candidate['start'],$candidate['end']);}
             catch(\Throwable $error){throw new \InvalidArgumentException('finance_reconciliation_evidence_unavailable');}
-            $missing=array_keys((array)($preview['missing']??array()));
-            if(count($missing)>0||(int)($preview['pending_lessons']??0)>0)throw new \InvalidArgumentException('finance_reconciliation_evidence_missing');
+            $missing=array_values((array)($preview['missing']??array()));
+            if(count($missing)>0||(int)($preview['pending_lessons']??0)>0){
+                if(in_array('upstream_aggregate_invalid',$missing,true))throw new \InvalidArgumentException('finance_reconciliation_evidence_unavailable');
+                throw new \InvalidArgumentException('finance_reconciliation_evidence_missing');
+            }
             if((int)($preview['active_lessons']??0)<1)throw new \InvalidArgumentException('finance_reconciliation_evidence_empty');
             $runIds=array_keys($candidate['batch_run_ids']);sort($runIds,SORT_NUMERIC);
             $evidencePeriods[]=array('period_start'=>$candidate['start'],'period_end'=>$candidate['end'],'batch_run_ids'=>$runIds,'preview'=>$preview);
@@ -408,7 +431,7 @@ final class FinanceReconciliationService {
             $rate=$this->rates->byId((int)$snapshot->rate_id);
             if(!$rate||(int)$rate->rate_version!==(int)$snapshot->rate_version){$findings[]=$scope+array('finding_code'=>'rate_missing_for_snapshot','severity'=>'blocking','rate_id'=>$snapshot->rate_id===null?null:(int)$snapshot->rate_id);}
             try{FinanceSnapshotIntegrity::assertDigest($snapshot);}catch(\Throwable$e){$findings[]=$scope+array('finding_code'=>'snapshot_derivation_mismatch','severity'=>'blocking','snapshot_id'=>(int)$snapshot->id);}
-            $correction=$this->snapshots->applicableCorrection((int)$snapshot->id);
+            $correction=$this->snapshots->applicableCorrectionChecked((int)$snapshot->id);
             $evaluation=null;
             try{$evaluation=FinancePayabilityIntegrity::effective((int)$lessonId,$this->evaluations,$this->snapshots);}catch(\Throwable$e){$findings[]=$scope+array('finding_code'=>'payability_conflicts_with_delivery_fact','severity'=>'blocking','snapshot_id'=>(int)$snapshot->id);}
             if(!$evaluation)$findings[]=$scope+array('finding_code'=>'payability_pending','severity'=>'blocking','snapshot_id'=>(int)$snapshot->id);

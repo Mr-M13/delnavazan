@@ -39,6 +39,10 @@ final class FinanceIdempotency {
     public static function auditKey(string $commandKeyDigest,string $aggregate,int $aggregateId):string{
         return hash_hmac('sha256','audit:'.$commandKeyDigest.':'.$aggregate.':'.$aggregateId,wp_salt(self::DOMAIN));
     }
+    /** The attributable audit key of one refused-command replay occurrence on an existing exception. */
+    public static function refusalOccurrenceKey(string $commandKeyDigest,string $aggregate,int $aggregateId,int $occurrenceSequence):string{
+        return hash_hmac('sha256','refusal_occurrence:'.$commandKeyDigest.':'.$aggregate.':'.$aggregateId.':'.$occurrenceSequence,wp_salt(self::DOMAIN));
+    }
     /** §15.7/§17: the derived outbox key, the same idiom `RecurringOutboxRepository::intentKey()` uses. */
     public static function intentKey(string $aggregate,int $aggregateId,string $intent):string{
         return hash_hmac('sha256','finance_intent:'.$aggregate.':'.$aggregateId.':'.$intent,wp_salt(self::DOMAIN));

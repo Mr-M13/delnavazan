@@ -1386,8 +1386,10 @@ is optional strict parity. Docker is required only for the runtime suites.
   identity, and staged maintenance-barrier verification all complete before pre-restore
   export/import. The maintenance barrier is the WordPress root `.maintenance` file with a
   non-expiring operator-cleared `$upgrading = PHP_INT_MAX` value (matching WordPress's active
-  rule while never time-expiring; verified at staging, before/after swap and around smoke; failure
-  recovery leaves it active until an operator verifies/clears it), not
+  rule while never time-expiring; verified at staging, immediately before the primary import and
+  again before any direct fallback, before/after swap and around smoke; barrier loss stops the
+  restore without retrying, reports possible partial database state, and failure recovery
+  restores the persistent barrier until an operator verifies/clears it), not
   `wp-content/.maintenance`; `--dry-run` invokes no WP-CLI for drills; schema/build identity is
   parsed from plugin files without loading plugins and validates the canonical top-level bootstrap
   header (only the `defined('ABSPATH') || exit;` guard and complete literal `define` statements may

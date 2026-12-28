@@ -57,6 +57,7 @@ readonly SHA_RE='^[0-9a-f]{64}$'
 readonly STATIC_PROBE_FALLBACKS='assets/css/theme.css style.css'
 readonly DB_FILE='database.sql.gz'
 readonly FILES_FILE='public_html.tar.gz'
+readonly MAINTENANCE_BARRIER_LINE='<?php $upgrading = PHP_INT_MAX; // DZN-RESTORE-BARRIER'
 
 DZN_STAGE_DIR=''
 DZN_RESTORE_LOCK=''
@@ -257,14 +258,22 @@ maintenance_barrier_ok(){
   (( upgrading > now - 600 ))
 }
 
+restore_maintenance_barrier_exact(){
+  local root="${1:-}" file
+  [[ -n "$root" && -d "$root" ]] || return 1
+  file="$root/.maintenance"
+  [[ -f "$file" && ! -L "$file" ]] || return 1
+  [[ "$(cat -- "$file" 2>/dev/null || true)" == "$MAINTENANCE_BARRIER_LINE" ]]
+}
+
 write_persistent_maintenance_marker(){
   local root="$1" tmp
   tmp="$root/.maintenance.dzn-$$-$RANDOM"
-  if ! printf '<?php $upgrading = PHP_INT_MAX; // DZN-RESTORE-BARRIER\n' > "$tmp" || ! chmod 644 "$tmp" || ! mv -f -- "$tmp" "$root/.maintenance"; then
+  if ! printf '%s\n' "$MAINTENANCE_BARRIER_LINE" > "$tmp" || ! chmod 644 "$tmp" || ! mv -f -- "$tmp" "$root/.maintenance"; then
     rm -f -- "$tmp" 2>/dev/null || true
     return 1
   fi
-  maintenance_barrier_ok "$root"
+  maintenance_barrier_ok "$root" && restore_maintenance_barrier_exact "$root"
 }
 
 activate_maintenance_verified(){
@@ -644,11 +653,23 @@ direct_database_import(){
 
 restore_database(){
   local archive="$1"
+  if ! restore_maintenance_barrier_exact "$DZN_ROOT"; then
+    fail 'restore maintenance barrier is missing or was replaced before the primary database import; no import client was started'
+  fi
   if gzip -dc "$archive" | wp --path="$DZN_ROOT" --skip-plugins --skip-themes db import - >/dev/null 2>&1; then
+    if ! restore_maintenance_barrier_exact "$DZN_ROOT"; then
+      fail 'restore maintenance barrier was removed or replaced during the WP-CLI database import; restore stopped and recovery is restoring maintenance mode; database state may be partial'
+    fi
     return 0
   fi
-  warn 'WP-CLI db import failed; trying the direct database import fallback'
+  warn 'WP-CLI db import failed; checking the maintenance barrier before the direct database import fallback'
+  if ! restore_maintenance_barrier_exact "$DZN_ROOT"; then
+    fail 'restore maintenance barrier is missing or was replaced after the WP-CLI import attempt; direct fallback import was not started; database state may be partial and requires operator verification'
+  fi
   if direct_database_import "$archive"; then
+    if ! restore_maintenance_barrier_exact "$DZN_ROOT"; then
+      fail 'restore maintenance barrier was removed or replaced during the direct database import; restore stopped and recovery is restoring maintenance mode; database state may be partial'
+    fi
     printf 'DB_IMPORT=direct-fallback\n'
     return 0
   fi
@@ -1054,7 +1075,7 @@ main(){
         fi
       fi
       if (( DZN_MAINTENANCE_MANAGED == 1 )); then
-        if (( tree_recovery_failed == 0 )) && maintenance_barrier_ok "$DZN_ROOT"; then
+        if (( tree_recovery_failed == 0 )) && restore_maintenance_barrier_exact "$DZN_ROOT"; then
           printf 'FAIL  maintenance mode remains active; production is closed until an operator verifies it\n' >&2
         elif (( tree_recovery_failed == 0 )) && activate_maintenance_verified "$DZN_ROOT"; then
           printf 'FAIL  maintenance mode re-activated and verified after the failed restore\n' >&2

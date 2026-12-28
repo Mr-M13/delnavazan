@@ -157,6 +157,7 @@ need "$restore_sh" '--confirm'
 need "$restore_sh" 'maintenance-mode activate'
 need "$restore_sh" 'maintenance-mode deactivate'
 need "$restore_sh" 'maintenance_barrier_ok'
+need "$restore_sh" 'restore_maintenance_barrier_exact'
 need "$restore_sh" 'db import -'
 need "$restore_sh" 'mariadb-dump'
 need "$restore_sh" 'mysqldump'
@@ -343,6 +344,9 @@ case "$cmd" in
     printf 'CREATE TABLE dzn_stub (id int);\n' >> "$out"
     # Incompressible filler so the compressed export exercises the size floor.
     head -c 8192 /dev/urandom | base64 >> "$out"
+    if [[ "${DZN_STUB_DROP_MAINTENANCE_AFTER_EXPORT:-0}" == '1' && -n "$path" ]]; then
+      rm -f "$path/.maintenance"
+    fi
     exit 0 ;;
   'db import '*)
     if [[ "${DZN_STUB_DROP_MAINTENANCE_BEFORE_IMPORT:-0}" == '1' && -n "$path" ]]; then
@@ -561,6 +565,7 @@ run_restore(){
     DZN_STUB_ACTIVATE_OLD_MARKER="${STUB_ACTIVATE_OLD_MARKER:-0}" \
     DZN_STUB_VERIFY_PERSISTENT_MAINTENANCE="${STUB_VERIFY_PERSISTENT_MAINTENANCE:-0}" \
     DZN_STUB_DROP_MAINTENANCE_BEFORE_IMPORT="${STUB_DROP_MAINTENANCE_BEFORE_IMPORT:-0}" \
+    DZN_STUB_DROP_MAINTENANCE_AFTER_EXPORT="${STUB_DROP_MAINTENANCE_AFTER_EXPORT:-0}" \
     DZN_STUB_LIVE_ROOT="${STUB_WP_ROOT:-$home/domains/delnavazan.com/public_html}" \
     DZN_BACKUP_ROOT="${STUB_BACKUP_ROOT:-$home/backups}" \
     bash "$restore_sh" "$@"
@@ -1736,16 +1741,35 @@ case "$out" in *'RESTORE=ok'*'DB_IMPORT=direct-fallback'*|*'DB_IMPORT=direct-fal
 [[ ! -e "$persist_fb_home/domains/delnavazan.com/public_html/.maintenance" ]] || fail 'persistent maintenance fallback restore left marker after success'
 pass 'operator-cleared non-expiring root maintenance barrier stays active through primary and fallback database import and is removed on success'
 
-# A lost/expired barrier during import must fail even when direct fallback is attempted.
-negative_home="$(fresh_home 'missing-maintenance-import')"
-if out="$(STUB_VERIFY_PERSISTENT_MAINTENANCE=1 STUB_FAIL_IMPORT=1 STUB_DROP_MAINTENANCE_BEFORE_IMPORT=1 run_restore "$negative_home" --point 20260101T000000Z --confirm RESTORE 2>&1)"; then
-  fail 'restore accepted a missing maintenance barrier during import via fallback'
+# Barrier removed after the safety export: the restore script itself must refuse before either import client starts.
+lost_pre_home="$(fresh_home 'barrier-lost-before-import')"
+if out="$(STUB_DROP_MAINTENANCE_AFTER_EXPORT=1 run_restore "$lost_pre_home" --point 20260101T000000Z --confirm RESTORE 2>&1)"; then
+  fail 'restore started an import after the maintenance barrier was removed post-export'
 fi
-case "$out" in *'database import failed'*) : ;; *) fail "missing maintenance barrier was not reported as an import failure: $out" ;; esac
-grep -q '^ARGS=' "$negative_home/mariadb-import.log" || fail 'missing maintenance barrier did not reach direct fallback to prove it fails closed'
-[[ -f "$negative_home/domains/delnavazan.com/public_html/.maintenance" ]] || fail 'failed maintenance-negative import did not restore the maintenance barrier'
-grep -Fq 'PHP_INT_MAX' "$negative_home/domains/delnavazan.com/public_html/.maintenance" || fail 'failure recovery did not write the non-expiring maintenance barrier'
-pass 'missing maintenance barrier during import fails closed on both primary and direct fallback paths'
+case "$out" in *'maintenance barrier is missing or was replaced before the primary database import'*'no import client was started'*) : ;; *) fail "pre-import barrier loss was not refused by the script: $out" ;; esac
+if grep -q 'db import' "$lost_pre_home/stub.log"; then
+  fail 'pre-import barrier loss still started the WP-CLI import client'
+fi
+if [[ -e "$lost_pre_home/mariadb-import.log" && -s "$lost_pre_home/mariadb-import.log" ]]; then
+  fail 'pre-import barrier loss still started the direct import client'
+fi
+[[ -f "$lost_pre_home/domains/delnavazan.com/public_html/.maintenance" ]] || fail 'pre-import barrier loss did not restore maintenance'
+grep -Fq 'PHP_INT_MAX' "$lost_pre_home/domains/delnavazan.com/public_html/.maintenance" || fail 'pre-import barrier loss did not restore the persistent maintenance barrier'
+pass 'script refuses both import paths when the maintenance barrier is lost after the safety export and restores persistent maintenance'
+
+# Primary client removes the barrier and fails; the fallback client is capable but must not start.
+lost_primary_home="$(fresh_home 'barrier-lost-during-primary-import')"
+if out="$(STUB_FAIL_IMPORT=1 STUB_DROP_MAINTENANCE_BEFORE_IMPORT=1 run_restore "$lost_primary_home" --point 20260101T000000Z --confirm RESTORE 2>&1)"; then
+  fail 'restore retried through direct fallback after the primary import lost the maintenance barrier'
+fi
+case "$out" in *'maintenance barrier is missing or was replaced after the WP-CLI import attempt'*'direct fallback import was not started'*'database state may be partial'*) : ;; *) fail "post-primary barrier loss was not refused/reported correctly: $out" ;; esac
+grep -q 'db import' "$lost_primary_home/stub.log" || fail 'post-primary barrier loss test did not attempt the primary import first'
+if [[ -e "$lost_primary_home/mariadb-import.log" && -s "$lost_primary_home/mariadb-import.log" ]]; then
+  fail 'post-primary barrier loss still invoked the capable direct fallback client'
+fi
+[[ -f "$lost_primary_home/domains/delnavazan.com/public_html/.maintenance" ]] || fail 'post-primary barrier loss did not restore maintenance'
+grep -Fq 'PHP_INT_MAX' "$lost_primary_home/domains/delnavazan.com/public_html/.maintenance" || fail 'post-primary barrier loss did not restore the persistent maintenance barrier'
+pass 'script blocks direct fallback after barrier loss during a failed primary import and reports partial-database risk'
 
 # Force accepts the schema mismatch but still restores.
 force_home="$(fresh_home 'force')"

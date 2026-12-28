@@ -512,9 +512,12 @@ staged maintenance-barrier activation/verification all complete before the pre-r
 export/import. The authoritative barrier is the WordPress root `.maintenance` file (not
 `wp-content/.maintenance`) with `$upgrading = PHP_INT_MAX`, an operator-cleared barrier that
 cannot expire with time under WordPress's `$upgrading > time()-600` rule; the script verifies it at
-staging, before/after swap and around smoke (stale markers are replaced), only removes it after
-verified deactivation, and failure recovery leaves the site closed until an operator verifies and
-clears it, with failures reported honestly and centralized recovery. Direct fallback clients use
+staging, immediately before the primary database import and again before any direct fallback,
+before/after swap and around smoke (stale/replaced markers are replaced), and stops without
+retrying if it is lost, reporting possible partial database state when a client already ran. It
+only removes the barrier after verified deactivation, and failure recovery restores the persistent
+barrier and leaves the site closed until an operator verifies and clears it, with failures reported
+honestly and centralized recovery. Direct fallback clients use
 `--no-defaults` and explicit `--protocol=TCP`/`SOCKET`, so client option-file defaults cannot
 redirect the validated connection. `--dry-run` for drills invokes no WP-CLI; restore verifies
 strictly parsed archived plugin build/schema declarations against the manifest before any mutation

@@ -1367,7 +1367,13 @@ is optional strict parity. Docker is required only for the runtime suites.
   `--config-override <absolute-php-file>` with `--allow-alt-root` stages an isolated `wp-config.php`
   (fresh salts/DB config) before the restored tree moves into place; it is refused without
   `--allow-alt-root`, on the canonical production root, for relative/symlink/unreadable/invalid
-  files, or when the override resolves inside the canonical production tree. Its source contract is
+  files, when the override resolves inside the canonical production tree, or when the live
+  alt-root config and override do not define the same literal DB target before any pre-swap
+  maintenance/export/import. The archived `wp-config.php` is excluded during override extraction,
+  maintenance is activated in the staged tree before the swap, `--dry-run` verifies the archive
+  root/member/theme layout, schema/build identity is read from the plugin file without loading
+  plugins, and non-canonical drills require an explicit non-production `DZN_RESTORE_SMOKE_URL`.
+  Its source contract is
   `bash deployment/qa/backup-rollback-contract.sh`, which runs in the PR gate's production
   tooling step and is offline; the real-MariaDB proof runs via
   `platform/runtime/bin/run-restore-point-fallback-runtime.sh` in the required

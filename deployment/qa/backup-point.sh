@@ -77,6 +77,21 @@ dzn_canonical(){
   ( cd "$1" 2>/dev/null && pwd -P ) || printf '%s' "$1"
 }
 
+# Read a literal string define from a PHP file without executing it. Loading the
+# platform plugin merely to read its build identity can run plugins_loaded and
+# invoke Migrator::maybe_upgrade() before the backup point exists.
+php_string_define(){
+  local file="$1" name="$2"
+  php -r '
+    $file=(string)($argv[1]??""); $name=(string)($argv[2]??"");
+    $src=is_file($file)?@file_get_contents($file):false;
+    if(!is_string($src)){exit(2);}
+    $pattern="/define\\s*\\(\\s*[\x27\"]".preg_quote($name,"/")."[\x27\"]\\s*,\\s*[\x27\"]([^\x27\"]*)[\x27\"]\\s*\\)/";
+    if(preg_match($pattern,$src,$match)!==1){exit(3);}
+    echo $match[1];
+  ' "$file" "$name" 2>/dev/null
+}
+
 # Print the path of $1 relative to $2 when $1 is inside $2, else nothing.
 dzn_under(){
   local child="$1" parent="${2%/}"
@@ -223,7 +238,7 @@ main(){
   env_type="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes eval 'echo function_exists("wp_get_environment_type") ? wp_get_environment_type() : "unknown";')"
   [[ "$env_type" == 'production' ]] || fail "refusing: wp_get_environment_type() is '$env_type', not 'production'"
 
-  build="$(wp --path="$DZN_ROOT" eval 'echo defined("DZN_PLATFORM_BUILD_ID") ? (string) DZN_PLATFORM_BUILD_ID : "";' 2>/dev/null || true)"
+  build="$(php_string_define "$DZN_ROOT/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" DZN_PLATFORM_BUILD_ID || true)"
   [[ "$build" =~ $BUILD_RE ]] || fail "refusing: deployed build identity '$build' is not main-<12 hex>; deploy the current production build first"
 
   schema="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes eval 'echo (string) get_option("dzn_platform_schema_version", "");')"
@@ -309,9 +324,7 @@ main(){
   fi
   tar_args+=("$base")
   tar_rc=0
-  if ! tar "${tar_args[@]}"; then
-    tar_rc=$?
-  fi
+  tar "${tar_args[@]}" || tar_rc=$?
   # A live WordPress site always has writers inside wp-content (cron, uploads,
   # sessions), so tar routinely exits 1 with "file changed as we read it".
   # That archive is internally consistent and usable for restore, and the

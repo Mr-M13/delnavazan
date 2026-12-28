@@ -270,7 +270,27 @@ dzn_dt_assert($caught !== null && $caught->getMessage() === 'direct_term_checkou
 $caught = null;
 try { $cancelIntent(); } catch (\InvalidArgumentException $error) { $caught = $error; }
 dzn_dt_assert($caught !== null && $caught->getMessage() === 'direct_term_checkout_open', 'lesson cancellation must be refused while settled but not yet funded');
+// Simulate the production failure state: without the provisioned automation actor the worker
+// records a controlled failure. The operator retry command must report without writing by default,
+// then requeue and execute the one job after the actor is restored through the existing worker.
+$actorOption = (int) get_option(DirectTermSystemActor::USER_OPTION, 0);
+dzn_dt_assert($actorOption > 0, 'the provisioned automation actor option is required before the failure simulation');
+update_option(DirectTermSystemActor::USER_OPTION, 0, false);
 DirectTermActivationWorker::run();
+$failedJob = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}direct_term_activation_jobs WHERE id=%d", $jobId));
+dzn_dt_assert($failedJob !== null && (string) $failedJob->state === 'failed' && (string) $failedJob->last_error_code === 'direct_term_automation_unconfigured', 'an unconfigured actor must leave the job failed with the controlled error code');
+update_option(DirectTermSystemActor::USER_OPTION, $actorOption, false);
+wp_set_current_user($actor);
+$retryCommand = new \Delnavazan\Platform\Admin\Cli\DirectTermCommand();
+$retryCommand->retry_job(array((string) $jobId), array());
+$stillFailed = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}direct_term_activation_jobs WHERE id=%d", $jobId));
+dzn_dt_assert($stillFailed !== null && (string) $stillFailed->state === 'failed' && (int) $stillFailed->attempt_count === 1, 'report mode must not requeue or execute the failed job');
+$retryCommand->retry_job(array((string) $jobId), array('confirm' => \Delnavazan\Platform\Admin\Cli\DirectTermCommand::RETRY_CONFIRM));
+$completedJob = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}direct_term_activation_jobs WHERE id=%d", $jobId));
+dzn_dt_assert($completedJob !== null && (string) $completedJob->state === 'completed' && (int) $completedJob->attempt_count === 1, 'confirmed retry-job must requeue and execute the failed activation to completion');
+$retryCommand->retry_job(array((string) $jobId), array('confirm' => \Delnavazan\Platform\Admin\Cli\DirectTermCommand::RETRY_CONFIRM));
+$completedAgain = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}direct_term_activation_jobs WHERE id=%d", $jobId));
+dzn_dt_assert($completedAgain !== null && (string) $completedAgain->state === 'completed' && (int) $completedAgain->attempt_count === 1, 'retrying a completed job must be an idempotent no-op');
 dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial_capacity_claims WHERE entitlement_id=%d AND source_kind='direct_term'", $entitlementId)) > 0, 'a direct capacity claim must be established');
 dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}commercial_term_funding_plans WHERE entitlement_id=%d", $entitlementId)) > 0, 'the funding plan must bind to the existing Term');
 dzn_dt_assert((int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}recurring_enrolments WHERE enrolment_id=%d", $firstEnrolmentId)) > 0, 'a recurring enrolment must be established');

@@ -740,7 +740,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   `DirectTermActivationService` (claim → `bindEntitlementToExistingTerm` → `RecurringEnrolmentService::establish`
   with `collection_mode` `manual`). The automation actor is provisioned via
   `wp dzn-direct-term provision_actor` (WP-CLI), and the offer is issued through
-  `DirectTermContinuationService::sendPaymentLink` from the Enrolment Desk.
+  `DirectTermContinuationService::sendPaymentLink` from the Enrolment Desk. Failed or retryable
+  direct-Term activation jobs are retried explicitly by an authorised administrator with
+  `wp dzn-direct-term retry-job <job-id> --user=<administrator>` (report-only default;
+  `--confirm=RETRY_DIRECT_TERM_JOB` requeues and executes the one job through
+  `DirectTermActivationWorker`; it never edits the job directly and a missing actor leaves the job
+  failed with `direct_term_automation_unconfigured`).
   The full operator-creation chain is `DirectTermProvisioningService::provision` (direct enrolment
   → canonical Term create/activate → teacher assignment → twelve canonical sessions → direct
   recurring pattern), and the historical-enrolment import routes a zero-completed, twelve-remaining

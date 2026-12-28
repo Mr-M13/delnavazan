@@ -59,6 +59,7 @@ global $wpdb, $p;
 $p = $wpdb->prefix . 'dzn_';
 $suffix = strtolower(wp_generate_password(10, false, false));
 $now = gmdate('Y-m-d H:i:s');
+$financeEffective = gmdate('Y-m-d H:i:s', time() - 30 * 86400);
 
 function dzn_p6_assert(bool $ok, string $message): void {
     if (!$ok) throw new RuntimeException($message);
@@ -198,6 +199,13 @@ $makeTeacher = static function (string $label) use ($introCourse, $standardCours
 };
 $teacherOne = $makeTeacher('one');
 $teacherTwo = $makeTeacher('two');
+// A delivered legacy introductory Lesson now invokes Finance snapshot capture after its completion
+// commits, so the Teacher must have an effective rate before the outcome is recorded.
+(new TeacherRateService())->record((int) $teacherTwo['id'], array(
+    'scope_kind' => 'teacher', 'course_scope_id' => 0, 'amount_minor' => 5000, 'currency' => 'AUD',
+    'effective_from' => $financeEffective, 'compensation_basis' => 'per_session', 'rate_origin' => 'explicit',
+    'evidence_channel' => 'staff_record', 'evidence_reference' => 'phase6-rate-intro-' . $suffix, 'evidence_at' => $now,
+), dzn_p6_key('rate-intro'));
 $studentId = (new StudentService())->create(array(
     'display_name' => 'Phase Six Student ' . $suffix,
     'first_name' => 'Phase', 'last_name' => 'Six Student',
@@ -389,18 +397,19 @@ dzn_p6_assert((int) ($snapshot['terms']['active'] ?? 0) === 1, 'The active Term 
 $policyBase = (string) $wpdb->get_var("SELECT MAX(effective_from) FROM {$p}finance_policies WHERE policy_key IN ('STUDENT_NO_SHOW_COMPENSATION_POLICY','INTERRUPTION_COMPENSATION_POLICY') AND status='active'");
 $policyBaseTs = $policyBase !== '' ? strtotime($policyBase . ' UTC') : false;
 dzn_p6_assert($policyBaseTs !== false, 'Migration 030 must seed the compensation policy defaults before attendance Finance tests');
-$financeEffective = gmdate('Y-m-d H:i:s', time() - 30 * 86400);
 (new FinancePolicyService())->record('FINANCE_STATEMENT_TIMEZONE', array(
     'policy_value' => 'UTC', 'value_type' => 'timezone', 'effective_from' => $financeEffective,
     'evidence_channel' => 'staff_record', 'evidence_reference' => 'phase6-policy-timezone-' . $suffix, 'evidence_at' => $now,
 ), dzn_p6_key('policy-timezone'));
 $assignedTeacherId = (int) $wpdb->get_var($wpdb->prepare("SELECT teacher_id FROM {$p}lessons WHERE term_id=%d ORDER BY canonical_sequence,id LIMIT 1", $termId));
 dzn_p6_assert($assignedTeacherId > 0, 'Activation must assign the Term Teacher before attendance Finance tests');
-(new TeacherRateService())->record($assignedTeacherId, array(
-    'scope_kind' => 'teacher', 'course_scope_id' => 0, 'amount_minor' => 5000, 'currency' => 'AUD',
-    'effective_from' => $financeEffective, 'compensation_basis' => 'per_session', 'rate_origin' => 'explicit',
-    'evidence_channel' => 'staff_record', 'evidence_reference' => 'phase6-rate-' . $suffix, 'evidence_at' => $now,
-), dzn_p6_key('rate'));
+if ($assignedTeacherId !== (int) $teacherTwo['id']) {
+    (new TeacherRateService())->record($assignedTeacherId, array(
+        'scope_kind' => 'teacher', 'course_scope_id' => 0, 'amount_minor' => 5000, 'currency' => 'AUD',
+        'effective_from' => $financeEffective, 'compensation_basis' => 'per_session', 'rate_origin' => 'explicit',
+        'evidence_channel' => 'staff_record', 'evidence_reference' => 'phase6-rate-' . $suffix, 'evidence_at' => $now,
+    ), dzn_p6_key('rate'));
+}
 
 // ---------------------------------------------------------------------------
 // 8. Attendance: an ended class is not attendance until staff confirmation; replay is idempotent.

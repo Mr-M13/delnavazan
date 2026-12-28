@@ -58,12 +58,12 @@ final class FinanceRecoveryCommand {
         $snapshotId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d LIMIT 1", $lessonId));
         $model = (string) ($lesson->record_model ?? '');
         $state = (string) ($lesson->lifecycle_state ?? $lesson->status ?? '');
-        if ($snapshotId > 0) {
-            \WP_CLI::log('Lesson ' . $lessonId . ' already has immutable Finance snapshot #' . $snapshotId . '; no change made.');
-            return;
-        }
         $confirm = isset($assoc['confirm']) ? (string) $assoc['confirm'] : '';
         if ($confirm !== self::CONFIRM) {
+            if ($snapshotId > 0) {
+                \WP_CLI::log('Lesson ' . $lessonId . ' already has immutable Finance snapshot #' . $snapshotId . '; no change made. Re-run with --confirm=' . self::CONFIRM . ' to converge payability through the canonical Finance retry seam.');
+                return;
+            }
             \WP_CLI::log('DRY_RUN lesson=' . $lessonId
                 . ' teacher=' . (int) ($lesson->teacher_id ?? 0)
                 . ' record_model=' . preg_replace('/[^a-z0-9_]/', '', $model)

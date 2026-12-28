@@ -64,7 +64,7 @@ final class LessonFinanceSnapshotService {
         $payload=FinanceSupport::payload(array('lesson_id'=>$lessonId,'operation'=>'capture'));
         $command=array('command_domain'=>FinanceRule::DOMAIN,'operation'=>'capture','command_key_digest'=>$digest,'command_payload_digest'=>$payload,'teacher_id'=>$teacherId,'lesson_id'=>$lessonId,'snapshot_id'=>null,'correction_id'=>null,'result_state'=>FinanceRule::commandSuccessState('capture'),'result_snapshot_id'=>null,'result_correction_id'=>null,'reason_code'=>null,'created_at'=>$now,'created_by'=>$actor);
         $lock=static fn()=>FinanceSupport::lockPolicyRootThenTeacher($teacherId,$actor);
-        return FinanceSupport::runCommand($lock,'finance_snapshot_commands',$command,function()use($lessonId,$rawKey,$actor,$now,$payload,$digest,&$command){
+        return FinanceSupport::runCommand($lock,'finance_snapshot_commands',$command,function()use($lessonId,$rawKey,$actor,$now,$payload,$digest,$auditDetail,&$command){
             if($existing=$this->snapshots->command($digest))return $this->replay($existing,$payload,'capture');
             $context=$this->facts->context($lessonId,true);
             if(!$context['finalised'])throw new FinanceRefusalException('snapshot_lesson_not_finalised','A plan can still move under Phase N, so only a finalised Lesson is snapshotted',array('teacher_id'=>(int)$context['teacher_id'],'lesson_id'=>$lessonId));

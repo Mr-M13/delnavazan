@@ -23,7 +23,7 @@ use Delnavazan\Platform\Core\Support\Identifier;
  */
 final class CanonicalAttendanceIdentityService {
     public const CAPABILITY='dzn_manage_canonical_attendance_identity';
-    private const OPERATIONS=array('record_participant_mapping','revoke_participant_mapping');
+    private const OPERATIONS=array('record_participant_mapping','revoke_participant_mapping','revoke_organizer_liaison_mapping');
     public function __construct(private ?CanonicalAttendanceRepository $repository=null){
         $this->repository??=new CanonicalAttendanceRepository();
     }
@@ -98,6 +98,7 @@ final class CanonicalAttendanceIdentityService {
             if($winner=$this->repository->command($digest)){ $replay=$this->replay($winner,$payload,'revoke_participant_mapping'); $this->repository->commit(); return $replay; }
             $mapping=$this->repository->mapping($mappingId,true);
             if(!$mapping)throw new \InvalidArgumentException('canonical_attendance_mapping_required');
+            if((string)($mapping->participant_role??'')==='liaison')throw new \InvalidArgumentException('organizer_liaison_revocation_requires_typed_command');
             $now=gmdate('Y-m-d H:i:s');
             $this->repository->updateMappingState($mappingId,(int)$mapping->mapping_version,'revoked',$now,$now,$actor);
             $this->insertCommand($digest,$payload,'revoke_participant_mapping',$facts,$mappingId,'revoked',$now,$actor);
@@ -106,6 +107,56 @@ final class CanonicalAttendanceIdentityService {
         }catch(\Throwable$e){
             $this->repository->rollback();
             if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replay($winner,$payload,'revoke_participant_mapping');
+            throw $e;
+        }
+    }
+
+    /**
+     * Revoke one verified organizer/liaison mapping with strict target and evidence validation.
+     *
+     * The locked row must be the exact provider's liaison mapping with participant_id 0. A wrong,
+     * malformed, Teacher, Student or other-provider mapping id is refused before any write. The
+     * operator-supplied evidence reference is bound into the command payload and recorded as a
+     * platform audit event in the same transaction as the revocation update and command row.
+     */
+    public function revokeLiaison(int $mappingId,string $providerCode,string $evidenceReference,string $key):array{
+        $this->requireCapability();
+        if(!in_array($providerCode,CanonicalAttendanceIntakeService::PROVIDER_CODES,true))throw new \InvalidArgumentException('Controlled provider code required');
+        if($mappingId<1)throw new \InvalidArgumentException('Mapping id required');
+        $evidenceReference=trim($evidenceReference);
+        if(strlen($evidenceReference)<3||strlen($evidenceReference)>240||preg_match('/[\x00-\x1f\x7f]/',$evidenceReference)===1){
+            throw new \InvalidArgumentException('organizer_liaison_revocation_evidence_required');
+        }
+        $facts=array(
+            'domain'=>'canonical_attendance_v1','operation'=>'revoke_organizer_liaison_mapping',
+            'mapping_id'=>$mappingId,'provider_code'=>$providerCode,'participant_role'=>'liaison','participant_id'=>0,
+            'evidence_reference_digest'=>CanonicalAttendanceIdempotency::evidence($evidenceReference),
+        );
+        $payload=CanonicalAttendanceIdempotency::payload($facts);
+        $digest=CanonicalAttendanceIdempotency::key($key);
+        $actor=$this->actor();
+        $this->repository->begin();
+        try{
+            if($winner=$this->repository->command($digest)){ $replay=$this->replay($winner,$payload,'revoke_organizer_liaison_mapping'); $this->repository->commit(); return $replay; }
+            $mapping=$this->repository->mapping($mappingId,true);
+            if(!$mapping)throw new \InvalidArgumentException('canonical_attendance_mapping_required');
+            if((string)($mapping->provider_code??'')!==$providerCode
+                ||(string)($mapping->participant_role??'')!=='liaison'
+                ||(int)($mapping->participant_id??-1)!==0){
+                throw new \InvalidArgumentException('organizer_liaison_mapping_required');
+            }
+            if((string)($mapping->state??'')!=='verified'||($mapping->revoked_at??null)!==null){
+                throw new \InvalidArgumentException('organizer_liaison_mapping_not_active');
+            }
+            $now=gmdate('Y-m-d H:i:s');
+            $this->repository->updateMappingState($mappingId,(int)$mapping->mapping_version,'revoked',$now,$now,$actor);
+            $this->insertCommand($digest,$payload,'revoke_organizer_liaison_mapping',$facts,$mappingId,'revoked',$now,$actor);
+            $this->repository->insertLiaisonRevocationAudit($mappingId,$providerCode,$evidenceReference,$actor,$digest,$now);
+            $this->repository->commit();
+            return array('mapping_id'=>$mappingId,'state'=>'revoked','operation'=>'revoke_organizer_liaison_mapping','evidence_reference_digest'=>$facts['evidence_reference_digest']);
+        }catch(\Throwable$e){
+            $this->repository->rollback();
+            if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replay($winner,$payload,'revoke_organizer_liaison_mapping');
             throw $e;
         }
     }

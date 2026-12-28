@@ -24,6 +24,19 @@ final class GoogleWorkspaceRepository {
     public function activeConnection(bool $lock=false):?object{
         return $this->row("SELECT * FROM {$this->p}meet_workspace_connections WHERE active_slot=1 AND connection_state IN ('connected','refresh_failed') ORDER BY id DESC LIMIT 1".($lock?' FOR UPDATE':''));
     }
+    /**
+     * Checked read of the active organizer connection for organizer-safety decisions.
+     *
+     * A failed query throws instead of returning null, so a database failure can never look like
+     * an absent organizer authority.
+     */
+    public function organizerConnection():?object{
+        global $wpdb;
+        $wpdb->last_error='';
+        $row=$wpdb->get_row("SELECT * FROM {$this->p}meet_workspace_connections WHERE active_slot=1 AND connection_state IN ('connected','refresh_failed') ORDER BY id DESC LIMIT 1");
+        if($wpdb->last_error!=='')throw new \RuntimeException('meet_organizer_connection_read_failed');
+        return $row?:null;
+    }
     public function connection(int $id,bool $lock=false):?object{
         return $this->row("SELECT * FROM {$this->p}meet_workspace_connections WHERE id=%d".($lock?' FOR UPDATE':''),$id);
     }

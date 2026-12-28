@@ -27,10 +27,12 @@ final class MeetAttendanceClaimService {
 
     public function __construct(
         private ?GoogleWorkspaceRepository $repository=null,
-        private ?CanonicalAttendanceRepository $identities=null
+        private ?CanonicalAttendanceRepository $identities=null,
+        private ?MeetOrganizerAuthority $organizer=null
     ){
         $this->repository??=new GoogleWorkspaceRepository();
         $this->identities??=new CanonicalAttendanceRepository();
+        $this->organizer??=new MeetOrganizerAuthority($this->repository,$this->identities);
     }
 
     /** Record one portal join claim. Best-effort: a claim never blocks or slows a join. */
@@ -76,7 +78,7 @@ final class MeetAttendanceClaimService {
      *
      * @return array{mapped:int,skipped:int,ambiguous:int,claims:int}
      */
-    public function autoMap(object $classroom):array{
+    public function autoMap(object $classroom,?array $organizerState=null):array{
         $result=array('mapped'=>0,'skipped'=>0,'ambiguous'=>0,'claims'=>0);
         $classroomId=(int)($classroom->id??0);
         if($classroomId<1)return $result;
@@ -89,32 +91,17 @@ final class MeetAttendanceClaimService {
         }catch(\Throwable){return $result;}
         if(!$claims||!$sessions)return $result;
         $result['claims']=count($claims);
-        $liaison=array();
-        try{
-            foreach($this->identities->liaisonDigests('google_meet') as $digest)$liaison[(string)$digest]=true;
-        }catch(\Throwable){
-            // A failed registry read is not an empty registry: refuse every claim binding.
+        // One current-authority organizer decision governs claim binding. Any deferral (failed
+        // read, unavailable/stale/conflicting/ambiguous authority, or companion join without an
+        // independently verified current organizer) refuses every claim binding; only the trusted
+        // current-authority liaison digest is excluded when binding is safe.
+        $organizerState??=$this->organizer->forClassroom($classroomId);
+        $liaison=$this->organizer->liaisonMap($organizerState);
+        if(!empty($organizerState['defer'])){
             foreach(array('teacher','student') as $role){
                 if(($role==='teacher'?$teacherId:$studentId)>0)$result['skipped']++;
             }
             return $result;
-        }
-        if(!$liaison){
-            // A companion join proves that one signed-in account is the organizer/liaison, but if
-            // its account cannot be attributed yet, binding a portal claim to the nearest arrival
-            // could mistake that organizer for the Teacher. Defer all claim binding until liaison
-            // attribution is unambiguous instead of guessing; a failed recorder-status read is
-            // treated the same as an unresolved companion, never as proof that no companion joined.
-            $recorderJoined=null;
-            $recorderFailed=false;
-            try{$recorderJoined=$this->repository->recorderJoinedAt($classroomId);}
-            catch(\Throwable){$recorderFailed=true;}
-            if($recorderFailed||$recorderJoined!==null){
-                foreach(array('teacher','student') as $role){
-                    if(($role==='teacher'?$teacherId:$studentId)>0)$result['skipped']++;
-                }
-                return $result;
-            }
         }
         $claimed=array();
         foreach(array('teacher','student') as $role){

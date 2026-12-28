@@ -142,7 +142,7 @@ final class IntroAttendanceEvidenceService {
      * @param list<object> $records
      * @return array{assessment:array,record_ids:list<int>,primary_record_id:int,session_count:int}
      */
-    public function assessmentForRecords(object $confirmation,array $records):array{
+    public function assessmentForRecords(object $confirmation,array $records,array $liaisonDigests):array{
         $recordIds=array();
         foreach($records as $record){
             $id=(int)($record->id??0);
@@ -153,11 +153,13 @@ final class IntroAttendanceEvidenceService {
         foreach($sessions as $session){
             $sessionsByConference[(int)($session->conference_record_id??0)][]=$session;
         }
+        // Exclusion is the exact map captured by the caller's single organizer-authority decision;
+        // this method never rereads the registry and cannot diverge from the settlement guard.
         $assessment=self::assessmentForSessionsByConference(
             $sessionsByConference,
             (string)$confirmation->starts_at_utc,
             (string)$confirmation->ends_at_utc,
-            $this->liaisonDigests()
+            $liaisonDigests
         );
         return array(
             'assessment'=>$assessment,
@@ -368,18 +370,14 @@ final class IntroAttendanceEvidenceService {
             $sessionsByRecord[(int)$session->conference_record_id][]=$session;
         }
 
-        try{$liaison=$this->liaisonDigests();}
-        catch(\Throwable){return array();}
+        $authority=new MeetOrganizerAuthority($this->repository,$this->identities);
+        $organizerState=$authority->resolveAuthority();
+        if(!empty($organizerState['defer']))return array();
+        $liaison=$authority->liaisonMap($organizerState);
         $companionJoinedClassrooms=array();
         if($liaison===array()&&$classroomIds!==array()){
-            $wpdb->last_error='';
-            $in=implode(',',array_fill(0,count($classroomIds),'%d'));
-            $joined=$wpdb->get_col($wpdb->prepare(
-                "SELECT DISTINCT classroom_id FROM {$p}meet_classroom_events WHERE classroom_id IN ({$in}) AND operation='recorder_join' AND result_state='joined'",
-                ...array_values($classroomIds)
-            ));
-            if($wpdb->last_error!==''||!is_array($joined))return array();
-            foreach($joined as $joinedClassroomId)$companionJoinedClassrooms[(int)$joinedClassroomId]=true;
+            try{$companionJoinedClassrooms=$authority->recorderJoinedClassrooms(array_values($classroomIds));}
+            catch(\Throwable){return array();}
         }
         $eligible=array();
         foreach($confirmations as $confirmation){
@@ -410,14 +408,6 @@ final class IntroAttendanceEvidenceService {
             if(!empty($assessment['eligible']))$eligible[$confirmationId]=true;
         }
         return $eligible;
-    }
-
-    /** @return array<string,mixed> */
-    private function liaisonDigests():array{
-        $digests=$this->identities->liaisonDigests('google_meet');
-        $map=array();
-        foreach($digests as $digest)$map[(string)$digest]=true;
-        return $map;
     }
 
     /**

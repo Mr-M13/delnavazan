@@ -198,12 +198,38 @@ final class CanonicalAttendanceRepository {
      *
      * @return array<int,string>
      */
-    public function liaisonDigests(string $providerCode='google_meet'):array{
+    /** All independently recorded verified liaison rows, including stale bindings for conflict checks. */
+    public function verifiedLiaisonMappings(string $providerCode='google_meet'):array{
         global $wpdb;
         $wpdb->last_error='';
-        $digests=$wpdb->get_col($wpdb->prepare("SELECT provider_account_digest FROM {$this->p}canonical_attendance_participant_mappings WHERE provider_code=%s AND participant_role='liaison' AND state='verified' AND revoked_at IS NULL AND recorded_by>0",$providerCode));
-        if($wpdb->last_error!==''||!is_array($digests))throw new \RuntimeException('canonical_attendance_liaison_read_failed');
-        return array_values(array_unique(array_map('strval',$digests)));
+        $rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}canonical_attendance_participant_mappings WHERE provider_code=%s AND participant_role='liaison' AND state='verified' AND revoked_at IS NULL AND recorded_by>0 ORDER BY id",$providerCode));
+        if($wpdb->last_error!==''||!is_array($rows))throw new \RuntimeException('canonical_attendance_liaison_read_failed');
+        return $rows;
+    }
+    /** @param array<int,string> $digests @return array<int,string> verified Teacher/Student digests among the set */
+    public function verifiedParticipantDigests(string $providerCode,array $digests):array{
+        global $wpdb;
+        $digests=array_values(array_unique(array_filter(array_map('strval',$digests),static fn($d)=>$d!=='')));
+        if(!$digests)return array();
+        $in=implode(',',array_fill(0,count($digests),'%s'));
+        $wpdb->last_error='';
+        $rows=$wpdb->get_col($wpdb->prepare("SELECT DISTINCT provider_account_digest FROM {$this->p}canonical_attendance_participant_mappings WHERE provider_code=%s AND participant_role IN ('teacher','student') AND state='verified' AND revoked_at IS NULL AND provider_account_digest IN ({$in})",$providerCode,...$digests));
+        if($wpdb->last_error!==''||!is_array($rows))throw new \RuntimeException('canonical_attendance_participant_read_failed');
+        return array_values(array_unique(array_map('strval',$rows)));
+    }
+    /** Append the explicit operator revocation evidence for one liaison mapping (same transaction). */
+    public function insertLiaisonRevocationAudit(int $mappingId,string $providerCode,string $evidenceReference,int $actor,string $idempotencyKey,string $now):void{
+        global $wpdb;
+        $detail=array('mapping_id'=>$mappingId,'provider_code'=>$providerCode,'participant_role'=>'liaison','participant_id'=>0,'evidence_reference'=>$evidenceReference);
+        $encoded=function_exists('wp_json_encode')?wp_json_encode($detail,JSON_UNESCAPED_SLASHES):json_encode($detail,JSON_UNESCAPED_SLASHES);
+        $wpdb->last_error='';
+        $inserted=$wpdb->insert($this->p.'platform_audit_events',array(
+            'aggregate_type'=>'canonical_attendance_mapping','aggregate_id'=>$mappingId,
+            'event_type'=>'canonical_attendance.liaison_revoked','actor_type'=>'user','actor_id'=>$actor,
+            'reason_code'=>'operator_liaison_revocation','safe_detail'=>is_string($encoded)?$encoded:null,
+            'idempotency_key'=>$idempotencyKey,'occurred_at'=>$now,
+        ));
+        if($inserted!==1||$wpdb->last_error!=='')throw new \RuntimeException('canonical_attendance_mapping_audit_failed');
     }
     /** @return array<int,object> legacy system-created liaison rows to retire (never independently verified ones). */
     public function activeLiaisonMappings(string $providerCode='google_meet'):array{

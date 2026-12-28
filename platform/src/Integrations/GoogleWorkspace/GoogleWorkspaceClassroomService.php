@@ -1146,10 +1146,12 @@ final class GoogleWorkspaceClassroomService {
             throw new \RuntimeException('meet_space_identity_mismatch');
         }
         $now=gmdate('Y-m-d H:i:s');
+        $spaceOrganizerBinding=$this->spaceOrganizerBinding();
         $pending=array(
             'provider_object_reference'=>'','join_uri_reference'=>$join,
             'space_name'=>$space,'space_origin'=>MeetCoHostRule::SPACE_ORIGIN_APP,
             'space_organizer'=>GoogleWorkspaceClassroomRule::organizerEmail(),
+            'space_organizer_binding'=>$spaceOrganizerBinding,
         );
         if($replacementEventId!==''){
             $pending['replacement_event_reference']=$replacementEventId;
@@ -1167,7 +1169,7 @@ final class GoogleWorkspaceClassroomService {
             'updated_at'=>$now,
         ),array('id'=>(int)$classroom->id));
         $this->audit((int)$classroom->id,'create','space_created',null,$response);
-        return array('space_name'=>$space,'join_uri_reference'=>$join,'meeting_code'=>$meetingCode);
+        return array('space_name'=>$space,'join_uri_reference'=>$join,'meeting_code'=>$meetingCode,'space_organizer_binding'=>$spaceOrganizerBinding);
     }
 
     /**
@@ -1245,10 +1247,12 @@ final class GoogleWorkspaceClassroomService {
             throw new \RuntimeException('meet_calendar_conference_mismatch');
         }
 
+        $spaceOrganizerBinding=(string)($pending['space_organizer_binding']??'');
         $references=array(
             'provider_object_reference'=>$eventId,'join_uri_reference'=>$eventJoin,
             'space_name'=>$spaceName,'space_origin'=>MeetCoHostRule::SPACE_ORIGIN_APP,
             'space_organizer'=>GoogleWorkspaceClassroomRule::organizerEmail(),
+            'space_organizer_binding'=>$spaceOrganizerBinding,
         );
         $sealed=$this->vault->seal('meet_classroom',(int)$classroom->id,$references);
         $now=gmdate('Y-m-d H:i:s');
@@ -1293,7 +1297,7 @@ final class GoogleWorkspaceClassroomService {
             $this->recordProviderFailure($classroom,$response,'space_identity','space_identity_mismatch',null,'meet_space_identity_mismatch',false);
             throw new \RuntimeException('meet_space_identity_mismatch');
         }
-        return array('space_name'=>$expected,'join_uri_reference'=>$join,'meeting_code'=>GoogleWorkspaceClassroomRule::meetingCode($join));
+        return array('space_name'=>$expected,'join_uri_reference'=>$join,'meeting_code'=>GoogleWorkspaceClassroomRule::meetingCode($join),'space_organizer_binding'=>(string)($references['space_organizer_binding']??''));
     }
 
     private function createOrConvergeEvent(object $classroom,string $identity,array $facts,array $space):array{
@@ -1389,10 +1393,12 @@ final class GoogleWorkspaceClassroomService {
             $this->recordProviderFailure($classroom,$response,'calendar_conference','calendar_conference_mismatch',null,'meet_calendar_conference_mismatch',false);
             throw new \RuntimeException('meet_calendar_conference_mismatch');
         }
+        $spaceOrganizerBinding=(string)($space['space_organizer_binding']??'');
         $sealed=$this->vault->seal('meet_classroom',(int)$classroom->id,array(
             'provider_object_reference'=>$reference,'join_uri_reference'=>$eventJoin,
             'space_name'=>$spaceName,'space_origin'=>MeetCoHostRule::SPACE_ORIGIN_APP,
             'space_organizer'=>GoogleWorkspaceClassroomRule::organizerEmail(),
+            'space_organizer_binding'=>$spaceOrganizerBinding,
         ));
         $now=gmdate('Y-m-d H:i:s');
         $previous=$this->repository->reference((int)$classroom->id);
@@ -1411,7 +1417,18 @@ final class GoogleWorkspaceClassroomService {
             'provider_object_reference'=>$reference,'join_uri_reference'=>$eventJoin,
             'space_name'=>$spaceName,'space_origin'=>MeetCoHostRule::SPACE_ORIGIN_APP,
             'space_organizer'=>GoogleWorkspaceClassroomRule::organizerEmail(),
+            'space_organizer_binding'=>$spaceOrganizerBinding,
         );
+    }
+
+    /** Current verified organizer connection binding for durable organizer-to-space ownership. */
+    private function spaceOrganizerBinding():string{
+        try{
+            $binding=(new MeetOrganizerAuthority($this->repository))->currentBinding();
+            return !empty($binding['ok'])?(string)$binding['binding_reference']:'';
+        }catch(\Throwable){
+            return '';
+        }
     }
 
     /** The conference identity Calendar attached to an event, if it reports one. */

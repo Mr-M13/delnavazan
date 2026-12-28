@@ -16,6 +16,7 @@ $row = $vault->seal('meet_classroom', 42, array(
     'space_name' => 'spaces/AppSpace_123',
     'space_origin' => 'app',
     'space_organizer' => 'classroom@delnavazan.com',
+    'space_organizer_binding' => 'meet-organizer-authority:' . str_repeat('A', 26) . ':' . str_repeat('a', 64),
 ));
 $assert(!str_contains($row['ciphertext'], 'AppSpace_123'), 'Raw space name leaked into the ciphertext field.');
 $opened = $vault->open('meet_classroom', 42, $row);
@@ -23,12 +24,14 @@ $assert(($opened['join_uri_reference'] ?? '') === 'https://meet.google.com/abc-d
 $assert(($opened['space_name'] ?? '') === 'spaces/AppSpace_123', 'Exact app space name did not round-trip.');
 $assert(($opened['space_origin'] ?? '') === 'app', 'Space provenance did not round-trip.');
 $assert(($opened['space_organizer'] ?? '') === 'classroom@delnavazan.com', 'Organizer identity did not round-trip.');
+$assert(($opened['space_organizer_binding'] ?? '') === 'meet-organizer-authority:' . str_repeat('A', 26) . ':' . str_repeat('a', 64), 'Durable organizer binding did not round-trip.');
 $assert(!isset($opened['provider_object_reference']), 'An empty pending event reference must not be persisted as a fake id.');
 
 foreach (array(
     array('space_name' => 'spaces/../etc'),
     array('space_origin' => 'calendar-created'),
     array('space_organizer' => 'not-an-email'),
+    array('space_organizer_binding' => 'meet-organizer-authority:short:not-a-digest'),
 ) as $bad) {
     $rejected = false;
     try {

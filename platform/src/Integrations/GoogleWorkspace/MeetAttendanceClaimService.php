@@ -104,7 +104,7 @@ final class MeetAttendanceClaimService {
                 $ruleVersion=$resolved??'__policy_unavailable__';
             }
             try{$spans=MeetOrganizerAuthority::conferenceSpans($this->repository->conferenceRecordsForClassroom($classroomId));}
-            catch(\Throwable){$spans=array(array('start_utc'=>'','end_utc'=>''));}
+            catch(\Throwable){$spans=array(array('start_utc'=>'','end_utc'=>'','record_id'=>0));}
             $organizerState=$this->organizer->forOccurrence($classroomId,$start,$end,$ruleVersion,$spans);
         }
         if(!empty($organizerState['defer'])){
@@ -115,7 +115,15 @@ final class MeetAttendanceClaimService {
         }
         $windowStart=(string)($organizerState['window_start_utc']??'');
         $windowEnd=(string)($organizerState['window_end_utc']??'');
-        if(!GoogleWorkspaceClassroomRule::utc($windowStart)||!GoogleWorkspaceClassroomRule::utc($windowEnd)||$windowEnd<=$windowStart){
+        $authorizedConferenceIds=array_values(array_unique(array_filter(array_map('intval',(array)($organizerState['conference_record_ids']??array())),static fn(int $id):bool=>$id>0)));
+        if(!GoogleWorkspaceClassroomRule::utc($windowStart)||!GoogleWorkspaceClassroomRule::utc($windowEnd)||$windowEnd<=$windowStart||$authorizedConferenceIds===array()){
+            foreach(array('teacher','student') as $role){
+                if(($role==='teacher'?$teacherId:$studentId)>0)$result['skipped']++;
+            }
+            return $result;
+        }
+        $sessions=array_values(array_filter($sessions,static fn(object $session):bool=>in_array((int)($session->conference_record_id??0),$authorizedConferenceIds,true)));
+        if($sessions===array()){
             foreach(array('teacher','student') as $role){
                 if(($role==='teacher'?$teacherId:$studentId)>0)$result['skipped']++;
             }

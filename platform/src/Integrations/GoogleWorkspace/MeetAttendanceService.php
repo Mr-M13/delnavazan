@@ -294,7 +294,7 @@ final class MeetAttendanceService {
      * the occurrence; a missing/unreadable/unknown policy or rule defers rather than assuming v3
      * grace bounds.
      *
-     * @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string,rule_version:?string,window_start_utc:?string,window_end_utc:?string}
+     * @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string,rule_version:?string,window_start_utc:?string,window_end_utc:?string,conference_record_ids:array<int,int>}
      */
     private function organizerState(object $classroom,?object $record=null):array{
         $lessonId=(int)($classroom->lesson_id??0);

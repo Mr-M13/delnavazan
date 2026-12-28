@@ -3,6 +3,7 @@ namespace Delnavazan\Platform\Integrations\GoogleWorkspace;
 
 use Delnavazan\Platform\Core\Application\CanonicalAttendanceIdempotency;
 use Delnavazan\Platform\Core\Application\CanonicalAttendanceRule;
+use Delnavazan\Platform\Core\Application\ProviderReferenceVault;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceRepository;
 
 /**
@@ -30,13 +31,16 @@ final class MeetOrganizerAuthority {
     public const REASON_COMPANION='recorder_join_without_liaison';
     public const REASON_OCCURRENCE='organizer_occurrence_identity_unverified';
     public const REASON_POLICY='attendance_policy_unavailable';
+    public const REASON_SPACE='organizer_space_ownership_unverified';
 
     public function __construct(
         private ?GoogleWorkspaceRepository $repository=null,
-        private ?CanonicalAttendanceRepository $identities=null
+        private ?CanonicalAttendanceRepository $identities=null,
+        private ?ProviderReferenceVault $vault=null
     ){
         $this->repository??=new GoogleWorkspaceRepository();
         $this->identities??=new CanonicalAttendanceRepository();
+        $this->vault??=new ProviderReferenceVault();
     }
 
     /** Canonical reference stored as the liaison mapping's evidence binding. */
@@ -125,6 +129,7 @@ final class MeetOrganizerAuthority {
             $spans[]=array(
                 'start_utc'=>trim((string)($record->start_time??'')),
                 'end_utc'=>trim((string)($record->end_time??'')),
+                'record_id'=>(int)($record->id??0),
             );
         }
         return $spans;
@@ -148,8 +153,8 @@ final class MeetOrganizerAuthority {
      * conference span is malformed, or the frozen policy/rule cannot be established, the occurrence
      * defers rather than trusting another organizer's liaison.
      *
-     * @param list<array{start_utc?:string,end_utc?:string}> $conferenceSpans
-     * @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string,rule_version:?string,window_start_utc:?string,window_end_utc:?string}
+     * @param list<array{start_utc?:string,end_utc?:string,record_id?:int}> $conferenceSpans
+     * @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string,rule_version:?string,window_start_utc:?string,window_end_utc:?string,conference_record_ids:array<int,int>}
      */
     public function forOccurrence(int $classroomId,string $startUtc,string $endUtc,string $ruleVersion=CanonicalAttendanceRule::RULE_VERSION,array $conferenceSpans=array()):array{
         $state=self::emptyState(null);
@@ -168,14 +173,22 @@ final class MeetOrganizerAuthority {
         ));
         $scopeStart=(string)$qualifyingWindow['window_start_utc'];
         $scopeEnd=(string)$qualifyingWindow['window_end_utc'];
+        $conferenceIds=array();
         foreach($conferenceSpans as $span){
             $spanStart=trim((string)($span['start_utc']??''));
             $spanEnd=trim((string)($span['end_utc']??''));
-            if(!GoogleWorkspaceClassroomRule::utc($spanStart)||!GoogleWorkspaceClassroomRule::utc($spanEnd)||$spanEnd<=$spanStart){
+            $recordId=(int)($span['record_id']??0);
+            if(!GoogleWorkspaceClassroomRule::utc($spanStart)||!GoogleWorkspaceClassroomRule::utc($spanEnd)||$spanEnd<=$spanStart||$recordId<1){
                 return array_merge($state,array('defer'=>true,'reason'=>self::REASON_OCCURRENCE));
             }
             if($spanStart<$scopeStart)$scopeStart=$spanStart;
             if($spanEnd>$scopeEnd)$scopeEnd=$spanEnd;
+            $conferenceIds[]=$recordId;
+        }
+        $state['conference_record_ids']=$conferenceSpans===array()?array():array_values(array_unique($conferenceIds));
+        $ownerDigest=$this->spaceOwnerDigest($classroomId);
+        if($ownerDigest===null){
+            return array_merge($state,array('defer'=>true,'reason'=>self::REASON_SPACE));
         }
         try{$rows=$this->identities->verifiedLiaisonMappings(self::PROVIDER);}
         catch(\Throwable){return array_merge($state,array('defer'=>true,'reason'=>self::REASON_REGISTRY));}
@@ -197,9 +210,12 @@ final class MeetOrganizerAuthority {
                 $state=$this->classify($state,$rows,null);
                 return array_merge($state,array('defer'=>true,'reason'=>self::REASON_STALE));
             }
-            return $this->checkCompanion($state,$classroomId);
+            return array_merge($state,array('defer'=>true,'reason'=>self::REASON_STALE));
         }
         $connection=$valid[0];
+        if(!hash_equals($ownerDigest,(string)$connection['binding']['digest'])){
+            return array_merge($state,array('defer'=>true,'reason'=>self::REASON_STALE));
+        }
         $state['binding_digest']=$connection['binding']['digest'];
         $state=$this->classify($state,$rows,$connection['binding']['digest']);
         if($state['current_digests']!==array()){
@@ -210,6 +226,35 @@ final class MeetOrganizerAuthority {
             return array_merge($state,array('defer'=>true,'reason'=>self::REASON_STALE));
         }
         return $this->checkCompanion($state,$classroomId);
+    }
+
+    /**
+     * Durable organizer-to-space binding digest for this classroom's active sealed reference.
+     *
+     * The reference must be an app-owned space matching the classroom's stored space name and
+     * carry the organizer connection binding recorded at provisioning. Missing, legacy-unbound,
+     * mismatched or unreadable ownership returns null so the caller defers.
+     */
+    private function spaceOwnerDigest(int $classroomId):?string{
+        try{
+            $classroom=$this->repository->classroomChecked($classroomId);
+            if(!$classroom)return null;
+            $row=$this->repository->referenceChecked($classroomId);
+            if(!$row)return null;
+            $references=$this->vault->open('meet_classroom',$classroomId,$row);
+        }catch(\Throwable){
+            return null;
+        }
+        $binding=trim((string)($references['space_organizer_binding']??''));
+        $origin=trim((string)($references['space_origin']??''));
+        $space=trim((string)($references['space_name']??''));
+        $classroomSpace=trim((string)($classroom->space_name??''));
+        if($origin!=='app'||$space===''||$classroomSpace===''||!hash_equals($classroomSpace,$space)
+            ||preg_match('/^meet-organizer-authority:[A-Za-z0-9]{26}:[a-f0-9]{64}$/D',$binding)!==1){
+            return null;
+        }
+        try{return CanonicalAttendanceIdempotency::evidence($binding);}
+        catch(\Throwable){return null;}
     }
 
     /** @return array<string,true> captured exclusion map for presence assessment. */
@@ -238,12 +283,13 @@ final class MeetOrganizerAuthority {
         return array('reference'=>$reference,'digest'=>$digest,'identity_digest'=>$identity);
     }
 
-    /** @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string,rule_version:?string,window_start_utc:?string,window_end_utc:?string} */
+    /** @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string,rule_version:?string,window_start_utc:?string,window_end_utc:?string,conference_record_ids:array<int,int>} */
     private static function emptyState(?string $bindingDigest):array{
         return array(
             'defer'=>false,'reason'=>null,'liaison'=>array(),'current_digests'=>array(),'stale_digests'=>array(),
             'conflict_digests'=>array(),'ambiguous'=>false,'current_mapping_ids'=>array(),'stale_mapping_ids'=>array(),
             'binding_digest'=>$bindingDigest,'rule_version'=>null,'window_start_utc'=>null,'window_end_utc'=>null,
+            'conference_record_ids'=>array(),
         );
     }
 

@@ -8,7 +8,7 @@
  *   DZN_MEET_ATTENDANCE_SETTLEMENT_RUNTIME=authority wp eval-file .../meet-attendance-settlement-runtime.php
  */
 if(getenv('DZN_MEET_ATTENDANCE_SETTLEMENT_RUNTIME')!=='authority'||!defined('WP_CLI')||!WP_CLI||!in_array(wp_get_environment_type(),array('local','development'),true)){fwrite(STDERR,"Meet attendance settlement runtime refused.\n");exit(1);}
-use Delnavazan\Platform\Core\Application\{AttendanceEscalationWorker,CanonicalAttendanceIdempotency,CanonicalAttendanceIdentityService,CanonicalAttendanceIntakeService,CanonicalAttendanceReadService,CanonicalAttendanceRule,CanonicalAttendanceSettlementService,CanonicalAttendanceSettlementSystemActor,CanonicalEnrolmentLifecycleService,CanonicalLessonAuthorityService,CanonicalLessonDeliveryService,CanonicalLessonScheduleService,CanonicalTermAuthorityService,IntegrationSecretService,ProviderEvidenceSystemActor,TeacherAcceptingStateService,TeacherAssignmentService,TeacherAvailabilityService,TeacherService,TeachingEligibilityService};
+use Delnavazan\Platform\Core\Application\{AttendanceEscalationWorker,CanonicalAttendanceIdempotency,CanonicalAttendanceIdentityService,CanonicalAttendanceIntakeService,CanonicalAttendanceReadService,CanonicalAttendanceRule,CanonicalAttendanceSettlementService,CanonicalAttendanceSettlementSystemActor,CanonicalEnrolmentLifecycleService,CanonicalLessonAuthorityService,CanonicalLessonDeliveryService,CanonicalLessonScheduleService,CanonicalTermAuthorityService,IntegrationSecretService,ProviderEvidenceSystemActor,ProviderReferenceVault,TeacherAcceptingStateService,TeacherAssignmentService,TeacherAvailabilityService,TeacherService,TeachingEligibilityService};
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalAttendanceRepository,CanonicalLessonAuthorityRepository};
 use Delnavazan\Platform\Core\Support\Identifier;
 use Delnavazan\Platform\Integrations\GoogleWorkspace\{GoogleWorkspaceApiClient,GoogleWorkspaceClassroomRule,GoogleWorkspaceRepository,MeetAlertService,MeetAttendanceClaimService,MeetAttendanceService,MeetAttendanceSummaryService,MeetIntroAttendanceService,MeetOrganizerAuthority};
@@ -176,14 +176,33 @@ if(!$connection){
 }elseif((string)($connection->connected_at??'')>$connectionStart){
     $workspace->updateConnection((int)$connection->id,array('connected_at'=>$connectionStart),array('id'=>(int)$connection->id));
 }
+$bindSpaceReference=function(int $classroomId,string $spaceName,?string $organizerBindingReference=null) use($workspace):void{
+    if($organizerBindingReference===null){
+        $binding=(new MeetOrganizerAuthority($workspace))->currentBinding();
+        dzn_mas_assert(!empty($binding['ok']),'space reference binding requires current verified organizer authority');
+        $organizerBindingReference=(string)$binding['binding_reference'];
+    }
+    $sealed=(new ProviderReferenceVault())->seal('meet_classroom',$classroomId,array(
+        'space_name'=>$spaceName,'space_origin'=>'app',
+        'space_organizer'=>GoogleWorkspaceClassroomRule::organizerEmail(),
+        'space_organizer_binding'=>$organizerBindingReference,
+    ));
+    $now=gmdate('Y-m-d H:i:s');
+    $workspace->insertReference(array_merge($sealed,array(
+        'uid'=>Identifier::uid(),'classroom_id'=>$classroomId,'state'=>'active','active_slot'=>1,
+        'created_at'=>$now,'created_by'=>0,'retired_at'=>null,'retired_by'=>null,
+    )));
+};
 $meetChain=$chain();
 $meetOccurrence=$occurrence($meetChain,'meet-end-to-end',7200);
 $meetTeacherAccount='users/meet-today-teacher-'.$runSuffix;
 $meetStudentAccount='users/meet-today-student-'.$runSuffix;
 $mapAccount((int)$meetOccurrence['teacher_id'],'teacher',$meetTeacherAccount,'meet-teacher');
 $mapAccount((int)$meetOccurrence['student_id'],'student',$meetStudentAccount,'meet-student');
+$meetSpaceName='spaces/meet-settlement-'.$runSuffix;
 $meetClassroom=$workspace->insertClassroom(array(
     'uid'=>Identifier::uid(),'lesson_id'=>(int)$meetOccurrence['lesson_id'],'schedule_version_id'=>(int)$meetOccurrence['version_id'],
+    'space_name'=>$meetSpaceName,
     'booking_confirmation_id'=>null,'classroom_kind'=>'canonical_term_lesson',
     'teacher_id'=>(int)$meetOccurrence['teacher_id'],'student_id'=>(int)$meetOccurrence['student_id'],
     'teacher_email_digest'=>hash('sha256','meet-teacher-email-'.$runSuffix),
@@ -194,6 +213,7 @@ $meetClassroom=$workspace->insertClassroom(array(
     'schedule_timezone'=>'UTC','version'=>1,
     'created_at'=>$now,'created_by'=>1,'updated_at'=>$now,'updated_by'=>1,
 ));
+$bindSpaceReference((int)$meetClassroom,$meetSpaceName);
 $recordName='conferenceRecords/meet-settlement-'.$runSuffix;
 $workspace->insertConferenceRecord(array(
     'uid'=>Identifier::uid(),'classroom_id'=>$meetClassroom,'conference_record_name'=>$recordName,
@@ -426,7 +446,7 @@ dzn_mas_assert($alertCount($alertRaceCode,'open')===0&&$alertCount($alertRaceCod
 // 5. Organizer attribution, claim ordering, legacy identity, frozen policy and
 //    late role enrichment in Meet attendance reconciliation.
 // ---------------------------------------------------------------------------
-$meetFixture=function(array $chain,array $o,string $label,array $options=[]) use($workspace,$runSuffix):array{
+$meetFixture=function(array $chain,array $o,string $label,array $options=[]) use($workspace,$runSuffix,$bindSpaceReference):array{
     $now=gmdate('Y-m-d H:i:s');
     $includeStudent=(bool)($options['student']??true);
     $includeOrganizer=(bool)($options['organizer']??false);
@@ -439,8 +459,10 @@ $meetFixture=function(array $chain,array $o,string $label,array $options=[]) use
     $teacherAccount='users/meet-'.$label.'-teacher-'.$runSuffix;
     $studentAccount='users/meet-'.$label.'-student-'.$runSuffix;
     $organizerAccount='users/meet-'.$label.'-organizer-'.$runSuffix;
+    $spaceName='spaces/meet-'.$label.'-'.$runSuffix;
     $classroom=$workspace->insertClassroom(array(
         'uid'=>Identifier::uid(),'lesson_id'=>(int)$o['lesson_id'],'schedule_version_id'=>(int)$o['version_id'],
+        'space_name'=>$spaceName,
         'booking_confirmation_id'=>null,'classroom_kind'=>'canonical_term_lesson',
         'teacher_id'=>(int)$o['teacher_id'],'student_id'=>(int)$o['student_id'],
         'teacher_email_digest'=>hash('sha256','meet-'.$label.'-teacher-email-'.$runSuffix),
@@ -450,6 +472,7 @@ $meetFixture=function(array $chain,array $o,string $label,array $options=[]) use
         'starts_at_utc'=>(string)$o['start'],'ends_at_utc'=>(string)$o['end'],'schedule_timezone'=>'UTC','version'=>1,
         'created_at'=>$now,'created_by'=>1,'updated_at'=>$now,'updated_by'=>1,
     ));
+    $bindSpaceReference((int)$classroom,$spaceName);
     $recordName='conferenceRecords/meet-'.$label.'-'.$runSuffix;
     $workspace->insertConferenceRecord(array(
         'uid'=>Identifier::uid(),'classroom_id'=>$classroom,'conference_record_name'=>$recordName,
@@ -1258,8 +1281,10 @@ $raceConfirmationInsert=$wpdb->insert($p.'booking_request_confirmations',array(
 ));
 dzn_mas_assert($raceConfirmationInsert===1,'booking race confirmation fixture must insert');
 $raceConfirmationId=(int)$wpdb->insert_id;
+$raceSpaceName='spaces/meet-intro-race-'.$runSuffix;
 $raceClassroom=$workspace->insertClassroom(array(
     'uid'=>Identifier::uid(),'lesson_id'=>null,'schedule_version_id'=>null,'booking_confirmation_id'=>$raceConfirmationId,
+    'space_name'=>$raceSpaceName,
     'classroom_kind'=>'booking_confirmation','teacher_id'=>$raceTeacherId,'student_id'=>$raceStudentId,
     'teacher_email_digest'=>hash('sha256','intro-race-teacher-'.$runSuffix),'student_email_digest'=>hash('sha256','intro-race-student-'.$runSuffix),
     'organizer_email'=>GoogleWorkspaceClassroomRule::organizerEmail(),'calendar_id'=>'primary',
@@ -1267,6 +1292,7 @@ $raceClassroom=$workspace->insertClassroom(array(
     'starts_at_utc'=>$raceStart,'ends_at_utc'=>$raceEnd,'schedule_timezone'=>'UTC','version'=>1,
     'created_at'=>$raceNow,'created_by'=>1,'updated_at'=>$raceNow,'updated_by'=>1,
 ));
+$bindSpaceReference((int)$raceClassroom,$raceSpaceName);
 $raceRecord=$workspace->insertConferenceRecord(array(
     'uid'=>Identifier::uid(),'classroom_id'=>$raceClassroom,'conference_record_name'=>'conferenceRecords/meet-intro-race-'.$runSuffix,
     'space_name'=>null,'start_time'=>$raceStart,'end_time'=>$raceEnd,'recording_expected'=>0,
@@ -1506,7 +1532,7 @@ dzn_mas_assert($histEvidence===0,'historical A conference must not admit attenda
 
 // 5q. Organizer replacement inside the attendance pre-/post-grace window must never let the
 // scheduled-interval exclusion count a historical organizer plus one genuine participant.
-$createIntroGraceFixture=function(string $label,string $scheduledStart,string $scheduledEnd,string $join,string $leave,string $organizerAccount,string $genuineAccount) use($wpdb,$p,$fixture,$workspace,$runSuffix):array{
+$createIntroGraceFixture=function(string $label,string $scheduledStart,string $scheduledEnd,string $join,string $leave,string $organizerAccount,string $genuineAccount,?string $organizerBindingReference=null) use($wpdb,$p,$fixture,$workspace,$runSuffix,$bindSpaceReference):array{
     $now=gmdate('Y-m-d H:i:s');
     $source=(array)($fixture['sources'][0]??array());
     $studentId=(int)($source['student_id']??0);
@@ -1543,8 +1569,10 @@ $createIntroGraceFixture=function(string $label,string $scheduledStart,string $s
     ));
     dzn_mas_assert($confirmationInsert===1,'intro grace confirmation fixture must insert');
     $confirmationId=(int)$wpdb->insert_id;
+    $spaceName='spaces/intro-grace-'.$label.'-'.$runSuffix;
     $classroom=$workspace->insertClassroom(array(
         'uid'=>Identifier::uid(),'lesson_id'=>null,'schedule_version_id'=>null,'booking_confirmation_id'=>$confirmationId,
+        'space_name'=>$spaceName,
         'classroom_kind'=>'booking_confirmation','teacher_id'=>$teacherId,'student_id'=>$studentId,
         'teacher_email_digest'=>hash('sha256','intro-grace-teacher-'.$label.'-'.$runSuffix),
         'student_email_digest'=>hash('sha256','intro-grace-student-'.$label.'-'.$runSuffix),
@@ -1553,6 +1581,7 @@ $createIntroGraceFixture=function(string $label,string $scheduledStart,string $s
         'starts_at_utc'=>$scheduledStart,'ends_at_utc'=>$scheduledEnd,'schedule_timezone'=>'UTC','version'=>1,
         'created_at'=>$now,'created_by'=>1,'updated_at'=>$now,'updated_by'=>1,
     ));
+    $bindSpaceReference((int)$classroom,$spaceName,$organizerBindingReference);
     $record=$workspace->insertConferenceRecord(array(
         'uid'=>Identifier::uid(),'classroom_id'=>$classroom,
         'conference_record_name'=>'conferenceRecords/meet-intro-grace-'.$label.'-'.$runSuffix,
@@ -1837,6 +1866,13 @@ try{
 try{
     $clearLiaisonMappings();
     $legacySummaryOccurrence=$occurrence($histChain,'legacy-summary-status',7100);
+    $legacySummaryStartTs=strtotime((string)$legacySummaryOccurrence['start'].' UTC');
+    $wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>'2026-01-01 00:00:00','disconnected_at'=>'2026-02-01 00:00:00',
+    ),array('id'=>(int)$legacyOuterConnection->id));
+    $wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>gmdate('Y-m-d H:i:s',$legacySummaryStartTs-1000),'disconnected_at'=>null,
+    ),array('id'=>(int)$legacyActiveConnection->id));
     $legacySummaryFixture=$meetFixture($histChain,$legacySummaryOccurrence,'legacy-summary-status',array(
         'teacher_offset'=>0,'student_offset'=>60,
     ));
@@ -1850,6 +1886,128 @@ try{
     dzn_mas_assert(($legacySummary['state']??'')!=='confirmed','legacy v2 summary must not report two unmapped attendees as confirmed under v3 presence');
     dzn_mas_assert(($legacySummary['reason']??'')==='canonical_assessment_required'&&($legacySummary['rule_version']??'')==='canonical_attendance_overlap_v2','legacy v2 summary must report the canonical assessment requirement and legacy rule version');
 }finally{
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyOuterConnectedAt,'disconnected_at'=>$legacyOuterDisconnectedAt),array('id'=>(int)$legacyOuterConnection->id));
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyActiveConnectedAt,'disconnected_at'=>$legacyActiveDisconnectedAt),array('id'=>(int)$legacyActiveConnection->id));
+    $clearLiaisonMappings();
+}
+
+// 5x. A space provisioned under organizer A and reused by a later new conference under verified
+// organizer B must not be attributed to B: the sealed space reference is durably bound to A, so
+// organizer A-plus-one cannot produce a provider-confirmed outcome.
+$legacyOuterBindingReference=MeetOrganizerAuthority::bindingReference((string)$legacyOuterConnection->uid,(string)$legacyOuterConnection->identity_digest);
+try{
+    $clearLiaisonMappings();
+    $wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>'2026-10-04 08:00:00','disconnected_at'=>'2026-10-04 08:30:00',
+    ),array('id'=>(int)$legacyOuterConnection->id));
+    $wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>'2026-10-04 09:40:00','disconnected_at'=>null,
+    ),array('id'=>(int)$legacyActiveConnection->id));
+    $ownedSpaceBAccount='users/meet-owned-space-reused-b-'.$runSuffix;
+    $mapLiaison($ownedSpaceBAccount,'owned-space-reused-b',$currentOrganizerBinding());
+    $ownedSpaceFixture=$createIntroGraceFixture(
+        'owned-space-reused',
+        '2026-10-04 10:00:00',
+        '2026-10-04 10:30:00',
+        '2026-10-04 10:05:00',
+        '2026-10-04 10:35:00',
+        'users/meet-owned-space-organizer-a-'.$runSuffix,
+        'users/meet-owned-space-participant-a-'.$runSuffix,
+        $legacyOuterBindingReference
+    );
+    $ownedSpaceResult=(new MeetIntroAttendanceService())->settleClassroom((int)$ownedSpaceFixture['classroom'],'2026-10-04 11:01:00');
+    dzn_mas_assert(($ownedSpaceResult['state']??'')==='liaison_unresolved'&&($ownedSpaceResult['reason']??'')==='organizer_binding_stale','a space durably owned by organizer A must defer under later verified organizer B');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d",(int)$ownedSpaceFixture['request']))===0,'reusing an A-owned space under B must not produce a provider-confirmed outcome');
+    dzn_mas_assert($mappingRoles($ownedSpaceFixture,array($ownedSpaceFixture['organizer_account'],$ownedSpaceFixture['genuine_account']))===array(),'A-owned space reuse under B must not create an organizer claim mapping');
+}finally{
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyOuterConnectedAt,'disconnected_at'=>$legacyOuterDisconnectedAt),array('id'=>(int)$legacyOuterConnection->id));
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyActiveConnectedAt,'disconnected_at'=>$legacyActiveDisconnectedAt),array('id'=>(int)$legacyActiveConnection->id));
+    $clearLiaisonMappings();
+}
+
+// 5y. A v3 Teacher summary must measure co-presence per retained conference: one attendee alone in
+// each of two conferences at overlapping times is not confirmed attendance.
+try{
+    $clearLiaisonMappings();
+    $v3SummaryOccurrence=$occurrence($histChain,'v3-summary-separate-conferences',5000);
+    $v3SummaryStartTs=strtotime((string)$v3SummaryOccurrence['start'].' UTC');
+    $wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>'2026-01-01 00:00:00','disconnected_at'=>'2026-02-01 00:00:00',
+    ),array('id'=>(int)$legacyOuterConnection->id));
+    $wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>gmdate('Y-m-d H:i:s',$v3SummaryStartTs-1000),'disconnected_at'=>null,
+    ),array('id'=>(int)$legacyActiveConnection->id));
+    $v3SummaryFixture=$meetFixture($histChain,$v3SummaryOccurrence,'v3-summary-separate',array(
+        'student'=>false,'teacher_offset'=>0,'teacher_leave_offset'=>1400,
+    ));
+    $v3SummaryRecord=$workspace->insertConferenceRecord(array(
+        'uid'=>Identifier::uid(),'classroom_id'=>(int)$v3SummaryFixture['classroom'],
+        'conference_record_name'=>'conferenceRecords/meet-v3-summary-separate-second-'.$runSuffix,
+        'space_name'=>null,'start_time'=>(string)$v3SummaryOccurrence['start'],'end_time'=>(string)$v3SummaryOccurrence['end'],
+        'recording_expected'=>0,'confirmation_version'=>null,'discovered_at'=>gmdate('Y-m-d H:i:s'),'created_at'=>gmdate('Y-m-d H:i:s'),
+    ));
+    $v3SummarySecondAccount='users/meet-v3-summary-separate-student-'.$runSuffix;
+    $v3SummarySecondInsert=$wpdb->insert($p.'meet_participant_sessions',array(
+        'uid'=>Identifier::uid(),'classroom_id'=>(int)$v3SummaryFixture['classroom'],'conference_record_id'=>$v3SummaryRecord,
+        'participant_name'=>'participants/meet-v3-summary-separate-student-'.$runSuffix,'participant_type'=>'signedin',
+        'participant_account_digest'=>CanonicalAttendanceIdempotency::evidence($v3SummarySecondAccount),
+        'participant_session_name'=>'sessions/meet-v3-summary-separate-student-'.$runSuffix,
+        'join_at_utc'=>gmdate('Y-m-d H:i:s',$v3SummaryStartTs+60),'leave_at_utc'=>gmdate('Y-m-d H:i:s',$v3SummaryStartTs+1400),
+        'observed_at'=>gmdate('Y-m-d H:i:s'),'mapped_role'=>null,'mapped_participant_id'=>null,
+        'mapping_state'=>'unverified','created_at'=>gmdate('Y-m-d H:i:s'),
+    ));
+    dzn_mas_assert($v3SummarySecondInsert===1,'v3 summary second-conference session fixture must insert');
+    $v3Summary=(new MeetAttendanceSummaryService($workspace))->forClassroom((int)$v3SummaryFixture['classroom'],1,true);
+    dzn_mas_assert(($v3Summary['state']??'')!=='confirmed'&&($v3Summary['reason']??'')==='participants_below_two'&&($v3Summary['rule_version']??'')===CanonicalAttendanceRule::RULE_VERSION,'v3 summary must not combine solo attendees from separate conferences into confirmed presence');
+}finally{
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyOuterConnectedAt,'disconnected_at'=>$legacyOuterDisconnectedAt),array('id'=>(int)$legacyOuterConnection->id));
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyActiveConnectedAt,'disconnected_at'=>$legacyActiveDisconnectedAt),array('id'=>(int)$legacyActiveConnection->id));
+    $clearLiaisonMappings();
+}
+
+// 5z. A B poll with a retained A conference must constrain claim correlation to the conference
+// covered by the organizer decision; an older conference session cannot create a durable mapping.
+try{
+    $clearLiaisonMappings();
+    $retainedPollOccurrence=$occurrence($histChain,'b-poll-retained-a-conference',5000);
+    $retainedPollStartTs=strtotime((string)$retainedPollOccurrence['start'].' UTC');
+    $wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>'2026-01-01 00:00:00','disconnected_at'=>'2026-02-01 00:00:00',
+    ),array('id'=>(int)$legacyOuterConnection->id));
+    $wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>gmdate('Y-m-d H:i:s',$retainedPollStartTs-1000),'disconnected_at'=>null,
+    ),array('id'=>(int)$legacyActiveConnection->id));
+    $retainedPollFixture=$meetFixture($histChain,$retainedPollOccurrence,'b-poll-retained',array(
+        'student'=>false,'teacher_offset'=>300,'teacher_leave_offset'=>1400,
+    ));
+    $retainedRecord=$workspace->insertConferenceRecord(array(
+        'uid'=>Identifier::uid(),'classroom_id'=>(int)$retainedPollFixture['classroom'],
+        'conference_record_name'=>'conferenceRecords/meet-retained-a-'.$runSuffix,
+        'space_name'=>null,'start_time'=>(string)$retainedPollOccurrence['start'],'end_time'=>(string)$retainedPollOccurrence['end'],
+        'recording_expected'=>0,'confirmation_version'=>null,'discovered_at'=>gmdate('Y-m-d H:i:s'),'created_at'=>gmdate('Y-m-d H:i:s'),
+    ));
+    $retainedSessionAccount='users/meet-retained-a-session-'.$runSuffix;
+    $retainedSessionInsert=$wpdb->insert($p.'meet_participant_sessions',array(
+        'uid'=>Identifier::uid(),'classroom_id'=>(int)$retainedPollFixture['classroom'],'conference_record_id'=>$retainedRecord,
+        'participant_name'=>'participants/meet-retained-a-'.$runSuffix,'participant_type'=>'signedin',
+        'participant_account_digest'=>CanonicalAttendanceIdempotency::evidence($retainedSessionAccount),
+        'participant_session_name'=>'sessions/meet-retained-a-'.$runSuffix,
+        'join_at_utc'=>gmdate('Y-m-d H:i:s',$retainedPollStartTs),'leave_at_utc'=>gmdate('Y-m-d H:i:s',$retainedPollStartTs+1400),
+        'observed_at'=>gmdate('Y-m-d H:i:s'),'mapped_role'=>null,'mapped_participant_id'=>null,
+        'mapping_state'=>'unverified','created_at'=>gmdate('Y-m-d H:i:s'),
+    ));
+    dzn_mas_assert($retainedSessionInsert===1,'retained A conference session fixture must insert');
+    $retainedPollClaims=new MeetAttendanceClaimService($workspace);
+    $retainedPollClaims->record((int)$retainedPollFixture['classroom'],'student',(int)$retainedPollOccurrence['student_id'],$retainedPollStartTs);
+    wp_set_current_user(0);
+    $retainedPollResult=$retainedPollFixture['service']->reconcileClassroom((int)$retainedPollFixture['classroom'],(string)$retainedPollFixture['record']);
+    wp_set_current_user(1);
+    dzn_mas_assert(($retainedPollResult['reconciled']??false)===true,'B poll with retained A conference must exit cleanly');
+    dzn_mas_assert($mappingRoles($retainedPollFixture,array($retainedSessionAccount))===array(),'retained A conference session must not create a durable mapping during a B poll');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_participant_mappings WHERE provider_code='google_meet' AND provider_account_digest=%s",CanonicalAttendanceIdempotency::evidence($retainedSessionAccount)))===0,'retained A conference session must leave zero durable mapping rows after B poll');
+}finally{
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyOuterConnectedAt,'disconnected_at'=>$legacyOuterDisconnectedAt),array('id'=>(int)$legacyOuterConnection->id));
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyActiveConnectedAt,'disconnected_at'=>$legacyActiveDisconnectedAt),array('id'=>(int)$legacyActiveConnection->id));
     $clearLiaisonMappings();
 }
 

@@ -28,6 +28,14 @@ namespace Delnavazan\Platform\Integrations\GoogleWorkspace {
         public function health(): array { return array('state' => 'connected'); }
     }
 
+    final class MeetOrganizerAuthority {
+        public const TEST_BINDING = 'meet-organizer-authority:AAAAAAAAAAAAAAAAAAAAAAAAAA:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+        public function __construct($repository = null) {}
+        public function currentBinding(): array {
+            return array('ok' => true, 'binding_reference' => self::TEST_BINDING, 'binding_digest' => hash('sha256', self::TEST_BINDING));
+        }
+    }
+
     final class GoogleWorkspaceApiClient {
         public array $calls = array();
         public array $calendarBodies = array();
@@ -283,6 +291,7 @@ namespace {
     $refs = $repo->referenceRow->references;
     $assert(($refs['space_origin'] ?? '') === 'app' && ($refs['space_name'] ?? '') === 'spaces/AppSpace_123', 'The sealed reference must record the app-owned exact space.');
     $assert(($refs['space_organizer'] ?? '') === 'classroom@delnavazan.com', 'The sealed reference must bind the organizer identity.');
+    $assert(($refs['space_organizer_binding'] ?? '') === \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetOrganizerAuthority::TEST_BINDING, 'The sealed reference must record the verified organizer connection binding at provisioning.');
     $assert(($refs['provider_object_reference'] ?? '') !== '' && ($refs['join_uri_reference'] ?? '') !== '', 'The full reference must be sealed only after the Calendar event exists.');
 
     // 2. Duplicate run converges without another provider mutation.
@@ -399,6 +408,7 @@ namespace {
     $assert($count($apiLegacy->calls, 'createMember') === 1, 'Legacy recovery must assign and verify the Teacher as COHOST.');
     $legacyRefs = $repoLegacy->referenceRow?->references ?? array();
     $assert(($legacyRefs['provider_object_reference'] ?? '') === 'event9' && ($legacyRefs['space_origin'] ?? '') === 'app', 'Legacy recovery must seal the same event with app-owned space provenance.');
+    $assert(($legacyRefs['space_organizer_binding'] ?? '') === \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetOrganizerAuthority::TEST_BINDING, 'Legacy recovery must record durable organizer ownership on the replacement app space.');
 
     // 10. A transient Calendar replacement failure resumes the same event and app space.
     $repoLegacyRetry = new GoogleWorkspaceRepository(array($blockedRow(false)));

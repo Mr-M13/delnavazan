@@ -22,8 +22,11 @@ use Delnavazan\Platform\Core\Application\AcademySnapshotReadService;
 use Delnavazan\Platform\Core\Application\CanonicalAttendanceRule;
 use Delnavazan\Platform\Core\Application\CanonicalStandardClassCreationService;
 use Delnavazan\Platform\Core\Application\ProviderEvidenceSystemActor;
+use Delnavazan\Platform\Core\Application\ProviderReferenceVault;
 use Delnavazan\Platform\Core\Infrastructure\Migration\Migrator;
+use Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceClassroomRule;
 use Delnavazan\Platform\Integrations\GoogleWorkspace\MeetIntroAttendanceService;
+use Delnavazan\Platform\Integrations\GoogleWorkspace\MeetOrganizerAuthority;
 
 global $wpdb;
 $p = $wpdb->prefix . 'dzn_';
@@ -54,6 +57,40 @@ function dzn_snapshot_insert(string $table, array $data): int {
     $ok = $wpdb->insert($wpdb->prefix . 'dzn_' . $table, $data);
     if ($ok === false) throw new RuntimeException('Fixture insert failed for ' . $table . ': ' . $wpdb->last_error);
     return (int) $wpdb->insert_id;
+}
+
+function dzn_snapshot_organizer_binding(): string {
+    static $binding = null;
+    if (is_string($binding)) return $binding;
+    global $wpdb;
+    $p = $wpdb->prefix . 'dzn_';
+    $now = gmdate('Y-m-d H:i:s');
+    $identity = hash('sha256', 'academy-snapshot-organizer');
+    $connection = $wpdb->get_row("SELECT * FROM {$p}meet_workspace_connections WHERE active_slot=1 ORDER BY id DESC LIMIT 1");
+    if (!$connection) {
+        $uid = dzn_snapshot_uid('organizer');
+        $inserted = $wpdb->insert($p . 'meet_workspace_connections', array(
+            'uid' => $uid, 'organizer_email' => 'owner@example.test',
+            'connection_state' => 'connected', 'connection_version' => 1, 'active_slot' => 1,
+            'scope_snapshot' => GoogleWorkspaceClassroomRule::scopeSnapshot(),
+            'consent_version' => GoogleWorkspaceClassroomRule::CONSENT_VERSION,
+            'identity_digest' => $identity, 'identity_state' => 'verified', 'failure_reason_code' => null,
+            'authorized_at' => '2020-01-01 00:00:00', 'connected_at' => '2020-01-01 00:00:00', 'last_checked_at' => $now,
+            'disconnected_at' => null, 'revoked_at' => null,
+            'created_at' => $now, 'created_by' => 1, 'updated_at' => $now, 'updated_by' => 1,
+        ));
+        if ($inserted === false) throw new RuntimeException('Snapshot organizer connection fixture failed: ' . $wpdb->last_error);
+    } else {
+        $uid = (string) $connection->uid;
+        $updated = $wpdb->update($p . 'meet_workspace_connections', array(
+            'connection_state' => 'connected', 'identity_digest' => $identity, 'identity_state' => 'verified',
+            'connected_at' => '2020-01-01 00:00:00', 'disconnected_at' => null, 'revoked_at' => null,
+            'updated_at' => $now, 'updated_by' => 1,
+        ), array('id' => (int) $connection->id));
+        if ($updated === false) throw new RuntimeException('Snapshot organizer connection alignment failed: ' . $wpdb->last_error);
+    }
+    $binding = MeetOrganizerAuthority::bindingReference($uid, $identity);
+    return $binding;
 }
 
 /** @return array{start:string,end:string,occupied_end:string,local_date:string,local_time:string} */
@@ -187,6 +224,7 @@ function dzn_snapshot_meet_attendance(int $confirmationId, array $slot, ?array $
     $recordSlot ??= $slot;
     $segments ??= array(array('start' => $recordSlot['start'], 'end' => $recordSlot['end']));
     if ($classroomId === null) {
+        $spaceName = 'spaces/snapshot-' . dzn_snapshot_uid('space');
         $classroom = dzn_snapshot_insert('meet_classrooms', array(
             'uid' => dzn_snapshot_uid('classroom'),
             'lesson_id' => null,
@@ -200,7 +238,7 @@ function dzn_snapshot_meet_attendance(int $confirmationId, array $slot, ?array $
             'organizer_email' => 'owner@example.test',
             'calendar_id' => 'owner@example.test',
             'event_id_digest' => null,
-            'space_name' => null,
+            'space_name' => $spaceName,
             'meet_uri_digest' => null,
             'conference_record_name' => null,
             'classroom_state' => 'ready',
@@ -216,6 +254,16 @@ function dzn_snapshot_meet_attendance(int $confirmationId, array $slot, ?array $
             'updated_at' => $now,
             'updated_by' => 1,
         ));
+        $sealed = (new ProviderReferenceVault())->seal('meet_classroom', $classroom, array(
+            'space_name' => $spaceName, 'space_origin' => 'app',
+            'space_organizer' => 'owner@example.test',
+            'space_organizer_binding' => dzn_snapshot_organizer_binding(),
+        ));
+        dzn_snapshot_insert('meet_classroom_references', array_merge($sealed, array(
+            'uid' => dzn_snapshot_uid('meet-reference'), 'classroom_id' => $classroom,
+            'state' => 'active', 'active_slot' => 1, 'created_at' => $now, 'created_by' => 1,
+            'retired_at' => null, 'retired_by' => null,
+        )));
     } else {
         $classroom = $classroomId;
     }

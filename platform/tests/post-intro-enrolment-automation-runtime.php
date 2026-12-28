@@ -14,11 +14,11 @@ if (getenv('DZN_POST_INTRO_RUNTIME_TEST') !== 'authority' || !defined('WP_CLI') 
     exit(1);
 }
 
-use Delnavazan\Platform\Core\Application\{BookingRequestSubmissionService,CanonicalAttendanceIdempotency,CanonicalAttendanceIdentityService,CanonicalTermAuthorityService,CatalogueService,CommercialCatalogueService,CommercialOfferService,CommercialPatternService,CommercialPaymentService,CommercialPolicyService,CommercialSupport,InstalmentDeadlinePolicy,IntegrationSecretService,PostIntroContinuationService,PostIntroFulfilmentReadService,PostIntroPlanQuoteService,PostIntroPreparationService,PostIntroRecoveryService,PostIntroSystemActor,ProviderEvidenceSystemActor,ProviderIntegrationRule,ProviderIntegrationService,StudentAcceptanceAuthorityService,StudentIdentityResolutionService,TeachingEligibilityService,TeacherAvailabilityService};
+use Delnavazan\Platform\Core\Application\{BookingRequestSubmissionService,CanonicalAttendanceIdempotency,CanonicalAttendanceIdentityService,CanonicalTermAuthorityService,CatalogueService,CommercialCatalogueService,CommercialOfferService,CommercialPatternService,CommercialPaymentService,CommercialPolicyService,CommercialSupport,InstalmentDeadlinePolicy,IntegrationSecretService,PostIntroContinuationService,PostIntroFulfilmentReadService,PostIntroPlanQuoteService,PostIntroPreparationService,PostIntroRecoveryService,PostIntroSystemActor,ProviderEvidenceSystemActor,ProviderIntegrationRule,ProviderIntegrationService,ProviderReferenceVault,StudentAcceptanceAuthorityService,StudentIdentityResolutionService,TeachingEligibilityService,TeacherAvailabilityService};
 use Delnavazan\Platform\Core\Application\Checkout\{CheckoutSessionPort,StudentCheckoutInitiationService,StudentCommercialCheckoutReadService};
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CommercialAuthorityRepository,PostIntroRepository};
 use Delnavazan\Platform\Integrations\{ContractProviderAdapters,PostIntroActivationWorker,PostIntroSettlementHook};
-use Delnavazan\Platform\Integrations\GoogleWorkspace\MeetIntroAttendanceService;
+use Delnavazan\Platform\Integrations\GoogleWorkspace\{GoogleWorkspaceClassroomRule,MeetIntroAttendanceService,MeetOrganizerAuthority};
 use Delnavazan\Platform\Portals\PortalAuthenticatedReadService;
 
 global $wpdb;
@@ -1463,9 +1463,36 @@ $identities->record(array(
     'provenance_reference' => 'runtime-auto-student', 'evidence_reference' => 'runtime-auto-student-' . $suffix,
 ), 'runtime-auto-map-student-' . $suffix);
 
+$organizerConnection = $wpdb->get_row("SELECT * FROM {$p}meet_workspace_connections WHERE active_slot=1 ORDER BY id DESC LIMIT 1");
+$organizerIdentity = hash('sha256', 'runtime-auto-organizer-' . $suffix);
+if (!$organizerConnection) {
+    $organizerUid = \Delnavazan\Platform\Core\Support\Identifier::uid();
+    $organizerInserted = $wpdb->insert($p . 'meet_workspace_connections', array(
+        'uid' => $organizerUid, 'organizer_email' => GoogleWorkspaceClassroomRule::organizerEmail(),
+        'connection_state' => 'connected', 'connection_version' => 1, 'active_slot' => 1,
+        'scope_snapshot' => GoogleWorkspaceClassroomRule::scopeSnapshot(),
+        'consent_version' => GoogleWorkspaceClassroomRule::CONSENT_VERSION,
+        'identity_digest' => $organizerIdentity, 'identity_state' => 'verified', 'failure_reason_code' => null,
+        'authorized_at' => '2020-01-01 00:00:00', 'connected_at' => '2020-01-01 00:00:00', 'last_checked_at' => $now,
+        'disconnected_at' => null, 'revoked_at' => null,
+        'created_at' => $now, 'created_by' => $actor, 'updated_at' => $now, 'updated_by' => $actor,
+    ));
+    dzn_pia_assert($organizerInserted === 1, 'auto-attendance organizer connection persistence');
+} else {
+    $organizerUid = (string) $organizerConnection->uid;
+    $organizerUpdated = $wpdb->update($p . 'meet_workspace_connections', array(
+        'connection_state' => 'connected', 'identity_digest' => $organizerIdentity, 'identity_state' => 'verified',
+        'connected_at' => '2020-01-01 00:00:00', 'disconnected_at' => null, 'revoked_at' => null,
+        'updated_at' => $now, 'updated_by' => $actor,
+    ), array('id' => (int) $organizerConnection->id));
+    dzn_pia_assert($organizerUpdated !== false, 'auto-attendance organizer connection alignment');
+}
+$organizerBinding = MeetOrganizerAuthority::bindingReference($organizerUid, $organizerIdentity);
+$autoSpaceName = 'spaces/runtime-auto-' . $suffix;
 $autoClassroomId = (int) $wpdb->insert($p . 'meet_classrooms', array(
     'uid' => \Delnavazan\Platform\Core\Support\Identifier::uid(),
     'lesson_id' => null, 'schedule_version_id' => null, 'booking_confirmation_id' => (int) $autoConfirmation->id,
+    'space_name' => $autoSpaceName,
     'classroom_kind' => 'booking_confirmation', 'teacher_id' => $teacherId, 'student_id' => 0,
     'teacher_email_digest' => hash('sha256', 'runtime-auto-teacher-' . $suffix),
     'student_email_digest' => hash('sha256', 'runtime-auto-student-' . $suffix),
@@ -1476,6 +1503,17 @@ $autoClassroomId = (int) $wpdb->insert($p . 'meet_classrooms', array(
     'created_at' => $now, 'created_by' => $actor, 'updated_at' => $now, 'updated_by' => $actor,
 ));
 dzn_pia_assert($autoClassroomId > 0, 'auto-attendance classroom persistence');
+$autoSealed = (new ProviderReferenceVault())->seal('meet_classroom', $autoClassroomId, array(
+    'space_name' => $autoSpaceName, 'space_origin' => 'app',
+    'space_organizer' => GoogleWorkspaceClassroomRule::organizerEmail(),
+    'space_organizer_binding' => $organizerBinding,
+));
+$autoReferenceId = (int) $wpdb->insert($p . 'meet_classroom_references', array_merge($autoSealed, array(
+    'uid' => \Delnavazan\Platform\Core\Support\Identifier::uid(), 'classroom_id' => $autoClassroomId,
+    'state' => 'active', 'active_slot' => 1, 'created_at' => $now, 'created_by' => $actor,
+    'retired_at' => null, 'retired_by' => null,
+)));
+dzn_pia_assert($autoReferenceId > 0, 'auto-attendance classroom reference persistence');
 $autoRecordId = (int) $wpdb->insert($p . 'meet_conference_records', array(
     'uid' => \Delnavazan\Platform\Core\Support\Identifier::uid(), 'classroom_id' => $autoClassroomId,
     'conference_record_name' => 'conferenceRecords/runtime-auto-' . $suffix,

@@ -154,6 +154,7 @@ $assert(\Delnavazan\Platform\Core\Application\TeacherAttendanceFallbackRule::all
 require_once $root . '/src/Core/Support/Identifier.php';
 require_once $root . '/src/Integrations/GoogleWorkspace/GoogleWorkspaceRepository.php';
 require_once $root . '/src/Core/Application/CanonicalAttendanceRule.php';
+require_once $root . '/src/Core/Application/ProviderReferenceVault.php';
 require_once $root . '/src/Integrations/GoogleWorkspace/MeetOrganizerAuthority.php';
 require_once $root . '/src/Integrations/GoogleWorkspace/MeetAlertService.php';
 require_once $root . '/src/Integrations/GoogleWorkspace/MeetAttendanceClaimService.php';
@@ -177,6 +178,7 @@ if (!class_exists('DznMeetLiaisonFakeWpdb')) {
         public string $failTable = '';
         public bool $failEventInsert = false;
         public int $insert_id = 0;
+        public string $spaceOrganizerBinding = '';
         private array $args = array();
         private int $nextId = 100;
         private ?array $txSnapshot = null;
@@ -187,6 +189,8 @@ if (!class_exists('DznMeetLiaisonFakeWpdb')) {
                 'identity_digest' => str_repeat('a', 64),
                 'connected_at' => '2026-11-01 00:00:00', 'disconnected_at' => null, 'revoked_at' => null,
             );
+            $this->results['classroom'] = (object) array('id' => 7, 'space_name' => 'spaces/unit7');
+            $this->spaceOrganizerBinding = \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetOrganizerAuthority::bindingReference(str_repeat('A', 26), str_repeat('a', 64));
         }
         public function prepare(string $sql, mixed ...$args): string { $this->args = $args; return $sql; }
         public function suppress_errors(bool $value = true): bool { return false; }
@@ -248,6 +252,18 @@ if (!class_exists('DznMeetLiaisonFakeWpdb')) {
             if (str_contains($sql, 'meet_workspace_connections')) return $this->results['connection'] ?? null;
             if (str_contains($sql, 'meet_recording_alerts')) return null;
             if (str_contains($sql, 'booking_request_intro_outcomes')) return null;
+            if (str_contains($sql, 'meet_classroom_references')) {
+                $id = (int) ($this->args[0] ?? 0);
+                $classroom = $this->results['classroom'] ?? null;
+                $space = is_object($classroom) ? (string) ($classroom->space_name ?? '') : '';
+                if ($id < 1 || $space === '') return null;
+                $sealed = (new \Delnavazan\Platform\Core\Application\ProviderReferenceVault())->seal('meet_classroom', $id, array(
+                    'space_name' => $space, 'space_origin' => 'app',
+                    'space_organizer' => 'classroom@delnavazan.com',
+                    'space_organizer_binding' => $this->spaceOrganizerBinding,
+                ));
+                return (object) array_merge($sealed, array('id' => 1, 'classroom_id' => $id, 'state' => 'active', 'active_slot' => 1));
+            }
             if (str_contains($sql, 'meet_classrooms')) return $this->results['classroom'] ?? null;
             if (str_contains($sql, 'booking_request_confirmations c')) return $this->results['confirmation'] ?? null;
             if (str_contains($sql, 'canonical_attendance_participant_mappings') && str_contains($sql, 'WHERE id=%d')) {
@@ -427,6 +443,14 @@ $assert($liaisonRows === array() && $fake->updated === array(), 'A nearest arriv
 $occurrenceState = static fn(): array => $organizerAuthority()->forOccurrence(7, '2026-12-01 10:00:00', '2026-12-01 10:05:00');
 $GLOBALS['wpdb'] = $fake = new DznMeetLiaisonFakeWpdb();
 $assert(empty($occurrenceState()['defer']), 'A valid occurrence organizer connection with no companion join is safe without a liaison.');
+$validSpaceBinding = $fake->spaceOrganizerBinding;
+$fake->spaceOrganizerBinding = '';
+$state = $occurrenceState();
+$assert(!empty($state['defer']) && ($state['reason'] ?? '') === 'organizer_space_ownership_unverified', 'A provisioned space without a durable organizer binding must defer.');
+$fake->spaceOrganizerBinding = \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetOrganizerAuthority::bindingReference(str_repeat('B', 26), str_repeat('b', 64));
+$state = $occurrenceState();
+$assert(!empty($state['defer']) && ($state['reason'] ?? '') === 'organizer_binding_stale', 'A space owned by a different organizer connection must defer as stale.');
+$fake->spaceOrganizerBinding = $validSpaceBinding;
 $fake->recorderJoinedAt = '2026-12-01 10:00:30';
 $state = $occurrenceState();
 $assert(!empty($state['defer']) && ($state['reason'] ?? '') === 'recorder_join_without_liaison', 'A companion join without an occurrence-authority liaison must defer.');
@@ -524,7 +548,7 @@ $introService = static function () use ($introReflection): object {
 $introFixture = static function () use (&$fake): void {
     $GLOBALS['wpdb'] = $fake = new DznMeetLiaisonFakeWpdb();
     $fake->results = array_merge($fake->results, array(
-        'classroom' => (object) array('id' => 77, 'booking_confirmation_id' => 55, 'lesson_id' => 0, 'active_slot' => 1, 'classroom_state' => 'ready', 'starts_at_utc' => '2026-12-01 10:00:00', 'ends_at_utc' => '2026-12-01 10:05:00'),
+        'classroom' => (object) array('id' => 77, 'space_name' => 'spaces/unit-intro', 'booking_confirmation_id' => 55, 'lesson_id' => 0, 'active_slot' => 1, 'classroom_state' => 'ready', 'starts_at_utc' => '2026-12-01 10:00:00', 'ends_at_utc' => '2026-12-01 10:05:00'),
         'confirmation' => (object) array('id' => 55, 'uid' => 'uid-intro', 'booking_request_id' => 66, 'state' => 'confirmed', 'privacy_erased_at' => null, 'starts_at_utc' => '2026-12-01 10:00:00', 'ends_at_utc' => '2026-12-01 10:05:00', 'version' => 1),
         'records' => array((object) array('id' => 88, 'classroom_id' => 77, 'start_time' => '2026-12-01 10:00:00', 'end_time' => '2026-12-01 10:05:00', 'confirmation_version' => null)),
     ));

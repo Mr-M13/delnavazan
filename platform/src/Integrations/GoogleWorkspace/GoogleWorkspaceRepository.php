@@ -306,6 +306,29 @@ final class GoogleWorkspaceRepository {
     }
 
     // ---- Sealed references ------------------------------------------------------------------
+    /**
+     * Checked read of one classroom for organizer/space ownership decisions.
+     */
+    public function classroomChecked(int $classroomId):?object{
+        global $wpdb;
+        $wpdb->last_error='';
+        $row=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}meet_classrooms WHERE id=%d",$classroomId));
+        if($wpdb->last_error!=='')throw new \RuntimeException('meet_classroom_read_failed');
+        return $row?:null;
+    }
+    /**
+     * Checked read of the active sealed reference carrying the durable organizer-space binding.
+     */
+    public function referenceChecked(int $classroomId):?object{
+        global $wpdb;
+        $wpdb->last_error='';
+        $row=$wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$this->p}meet_classroom_references WHERE classroom_id=%d AND active_slot=1 ORDER BY id DESC LIMIT 1",
+            $classroomId
+        ));
+        if($wpdb->last_error!=='')throw new \RuntimeException('meet_classroom_reference_read_failed');
+        return $row?:null;
+    }
     public function reference(int $classroomId,bool $lock=false):?object{
         // The opened reference is the one that produces the join link, so it must be deterministic.
         // Retiring a previous row and inserting its replacement is not atomic; without an order an

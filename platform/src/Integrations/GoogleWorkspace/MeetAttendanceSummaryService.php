@@ -54,41 +54,52 @@ final class MeetAttendanceSummaryService {
         $ruleKnown=CanonicalAttendanceRule::policy($ruleVersion)!==null;
         $displayRule=$ruleKnown?$ruleVersion:CanonicalAttendanceRule::RULE_VERSION;
         try{$spans=MeetOrganizerAuthority::conferenceSpans($this->repository->conferenceRecordsForClassroom($classroomId));}
-        catch(\Throwable){$spans=array(array('start_utc'=>'','end_utc'=>''));}
+        catch(\Throwable){$spans=array(array('start_utc'=>'','end_utc'=>'','record_id'=>0));}
         $organizerState=$organizer->forOccurrence($classroomId,$start,$end,$ruleVersion,$spans);
         if(!empty($organizerState['defer'])){
             return array_merge($empty,array('state'=>'pending','reason'=>'organizer_state_unavailable','rule_version'=>$displayRule,'organizer_reason'=>(string)($organizerState['reason']??'organizer_state_unavailable')));
         }
-        if($ruleKnown&&CanonicalAttendanceRule::isLegacy($ruleVersion)){
+        if($ruleKnown&&$lessonId>0){
             try{$case=$this->identities->caseForChecked($lessonId,(int)$classroom->schedule_version_id);}
             catch(\Throwable){return array_merge($empty,array('state'=>'pending','reason'=>'canonical_assessment_unavailable','rule_version'=>$ruleVersion));}
-            if($case&&(string)($case->state??'')==='settled'){
-                $minutes=0;
-                try{$minutes=(int)floor(((int)$this->identities->maxAssessmentOverlap((int)$case->id))/60);}catch(\Throwable){$minutes=0;}
+            if($case){
+                if((string)($case->state??'')==='settled'){
+                    $minutes=0;
+                    try{$minutes=(int)floor(((int)$this->identities->maxAssessmentOverlap((int)$case->id))/60);}catch(\Throwable){$minutes=0;}
+                    return array(
+                        'state'=>'confirmed','minutes'=>$minutes,
+                        'threshold_minutes'=>(int)(CanonicalAttendanceRule::THRESHOLD_SECONDS/60),
+                        'reason'=>'canonical_assessment_confirmed','rule_version'=>$ruleVersion,
+                    );
+                }
                 return array(
-                    'state'=>'confirmed','minutes'=>$minutes,
+                    'state'=>'pending','minutes'=>0,
                     'threshold_minutes'=>(int)(CanonicalAttendanceRule::THRESHOLD_SECONDS/60),
-                    'reason'=>'canonical_assessment_confirmed','rule_version'=>$ruleVersion,
+                    'reason'=>CanonicalAttendanceRule::isLegacy($ruleVersion)?'canonical_assessment_required':'canonical_assessment_pending','rule_version'=>$ruleVersion,
                 );
             }
-            return array(
-                'state'=>'pending','minutes'=>0,
-                'threshold_minutes'=>(int)(CanonicalAttendanceRule::THRESHOLD_SECONDS/60),
-                'reason'=>'canonical_assessment_required','rule_version'=>$ruleVersion,
-            );
+            if(CanonicalAttendanceRule::isLegacy($ruleVersion)){
+                return array(
+                    'state'=>'pending','minutes'=>0,
+                    'threshold_minutes'=>(int)(CanonicalAttendanceRule::THRESHOLD_SECONDS/60),
+                    'reason'=>'canonical_assessment_required','rule_version'=>$ruleVersion,
+                );
+            }
         }
         $liaison=$organizer->liaisonMap($organizerState);
-        $participants=array();
+        $authorizedConferenceIds=array_values(array_unique(array_filter(array_map('intval',(array)($organizerState['conference_record_ids']??array())),static fn(int $id):bool=>$id>0)));
+        $sessionsByConference=array();
         foreach($sessions as $session){
+            $recordId=(int)($session->conference_record_id??0);
+            if(!in_array($recordId,$authorizedConferenceIds,true))continue;
             $join=trim((string)($session->join_at_utc??''));
             if($join==='')continue;
             $digest=(string)($session->participant_account_digest??'');
             if($digest!==''&&isset($liaison[$digest]))continue;
-            $leave=trim((string)($session->leave_at_utc??''));
-            $key=$digest!==''?$digest:'session:'.(string)($session->participant_session_name??$session->id);
-            $participants[$key][]=array('join_at_utc'=>$join,'leave_at_utc'=>$leave!==''?$leave:null);
+            $sessionsByConference[$recordId][]=$session;
         }
-        $assessment=CanonicalAttendanceRule::presence($participants,$start,$end);
+        if($sessionsByConference===array())return array_merge($empty,array('state'=>'pending','reason'=>'meet_evidence_missing','rule_version'=>$displayRule));
+        $assessment=IntroAttendanceEvidenceService::assessmentForSessionsByConference($sessionsByConference,$start,$end,$liaison);
         $minutes=(int)floor(((int)$assessment['seconds'])/60);
         if(!empty($assessment['eligible'])){
             return array(

@@ -367,7 +367,54 @@ if ($mode === 'setup') {
     ));
     dzn_release_diagnostic_runtime_assert($offerInserted !== false, 'student verification offer fixture failed: ' . $wpdb->last_error);
     $offerId = (int) $wpdb->insert_id;
-    echo json_encode(array('student_verification_fixture' => true, 'student_id' => $studentId, 'enrolment_id' => $enrolmentId, 'offer_id' => $offerId)), "\n";
+    $exceptionFingerprint = hash('sha256', 'release-diagnostic-finance-exception');
+    $exceptionInserted = $wpdb->insert($p . 'finance_exceptions', array(
+        'uid' => $uid('RDF'),
+        'reference_code' => null,
+        'reason_code' => 'snapshot_missing_for_lesson',
+        'severity' => 'blocking',
+        'state' => 'open',
+        'fingerprint' => $exceptionFingerprint,
+        'open_fingerprint' => $exceptionFingerprint,
+        'summary' => 'Synthetic release diagnostic missing-snapshot exception',
+        'safe_detail' => null,
+        'teacher_id' => 1,
+        'lesson_id' => null,
+        'statement_id' => null,
+        'snapshot_id' => null,
+        'detected_at' => $now,
+        'last_seen_at' => $now,
+        'occurrence_count' => 1,
+        'resolved_at' => null,
+        'resolved_by' => null,
+        'resolution_note' => null,
+        'created_at' => $now,
+        'created_by' => 1,
+        'updated_at' => $now,
+        'updated_by' => 1,
+    ));
+    dzn_release_diagnostic_runtime_assert($exceptionInserted !== false, 'student verification finance exception fixture failed: ' . $wpdb->last_error);
+    $exceptionId = (int) $wpdb->insert_id;
+    $jobInserted = $wpdb->insert($p . 'direct_term_activation_jobs', array(
+        'uid' => $uid('RDJ'),
+        'purchase_id' => 999991,
+        'term_id' => 999992,
+        'offer_id' => 999993,
+        'entitlement_id' => 999994,
+        'state' => 'failed',
+        'attempt_count' => 1,
+        'next_attempt_at' => null,
+        'lease_token_digest' => null,
+        'lease_expires_at' => null,
+        'last_error_code' => 'direct_term_automation_unconfigured',
+        'last_error_detail' => 'direct_term_automation_unconfigured',
+        'completed_at' => null,
+        'created_at' => $now,
+        'updated_at' => $now,
+    ));
+    dzn_release_diagnostic_runtime_assert($jobInserted !== false, 'student verification direct-term job fixture failed: ' . $wpdb->last_error);
+    $jobId = (int) $wpdb->insert_id;
+    echo json_encode(array('student_verification_fixture' => true, 'student_id' => $studentId, 'enrolment_id' => $enrolmentId, 'offer_id' => $offerId, 'exception_id' => $exceptionId, 'direct_term_job_id' => $jobId)), "\n";
 } elseif ($mode === 'snapshot_after_salt_delete') {
     $placeholders = implode(',', array_fill(0, count($saltOptions), '%s'));
     $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name IN ({$placeholders})", ...$saltOptions));

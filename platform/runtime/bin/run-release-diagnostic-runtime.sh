@@ -350,9 +350,16 @@ check(operational.get('read_only') is True, 'student_verification: operational s
 finance_ver = operational.get('finance_exception_verification') or {}
 attendance_ver = operational.get('attendance_delivery_verification') or {}
 student_ver = operational.get('student_payment_verification') or {}
+direct_term_ver = operational.get('direct_term_verification') or {}
 for section_name, section in (('finance', finance_ver), ('attendance', attendance_ver)):
     for key, value in (section.get('read_status') or {}).items():
         check(value == 'ok', 'student_verification: ' + section_name + ' read must be ok: ' + key)
+check(direct_term_ver.get('read_only') is True and (direct_term_ver.get('read_status') or {}).get('jobs') == 'ok', 'student_verification: direct-term read status')
+direct_jobs = direct_term_ver.get('activation_jobs') or []
+check(len(direct_jobs) == 1 and direct_jobs[0].get('state') == 'failed' and direct_jobs[0].get('last_error_code') == 'direct_term_automation_unconfigured', 'student_verification: direct-term activation job evidence wrong')
+candidate_rows = finance_ver.get('candidate_missing_snapshot_lessons') or []
+check(len(candidate_rows) == 1 and candidate_rows[0].get('read_status') == 'ok' and candidate_rows[0].get('all_finalised_read_status') == 'ok', 'student_verification: candidate missing-snapshot query read status')
+check(len(candidate_rows[0].get('exception_ids') or []) == 1, 'student_verification: candidate exception linkage missing')
 check(student_ver.get('requested') is True and student_ver.get('found') is True, 'student_verification: requested synthetic Student must be found')
 check(int((student_ver.get('student') or {}).get('student_id') or 0) > 0, 'student_verification: Student id missing')
 for key, value in (student_ver.get('read_status') or {}).items():

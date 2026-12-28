@@ -1749,6 +1749,110 @@ try{
     $clearLiaisonMappings();
 }
 
+// 5u. A conference that begins before the qualifying window and continues into it after organizer
+// A's grant is disconnected (and organizer B is verified) must not be attributed solely from the
+// window connection: the retained conference span overlaps connection A, so organizer ownership
+// cannot be established and no provider-confirmed delivery or organizer mapping occurs.
+try{
+    $clearLiaisonMappings();
+    $grantRetainedOuterUpdate=$wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>'2026-10-03 09:10:00','disconnected_at'=>'2026-10-03 09:25:00',
+    ),array('id'=>(int)$legacyOuterConnection->id));
+    dzn_mas_assert($grantRetainedOuterUpdate===1,'grant-retained fixture must place historical organizer connection before the qualifying window');
+    $grantRetainedActiveUpdate=$wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>'2026-10-03 09:40:00','disconnected_at'=>null,
+    ),array('id'=>(int)$legacyActiveConnection->id));
+    dzn_mas_assert($grantRetainedActiveUpdate===1,'grant-retained fixture must place active organizer connection inside the qualifying window');
+    $grantRetainedBAccount='users/meet-grant-retained-b-'.$runSuffix;
+    $mapLiaison($grantRetainedBAccount,'grant-retained-b',$currentOrganizerBinding());
+    $grantRetainedFixture=$createIntroGraceFixture(
+        'grant-retained',
+        '2026-10-03 10:00:00',
+        '2026-10-03 10:30:00',
+        '2026-10-03 09:20:00',
+        '2026-10-03 10:20:00',
+        'users/meet-grant-retained-organizer-a-'.$runSuffix,
+        'users/meet-grant-retained-participant-a-'.$runSuffix
+    );
+    $grantRetainedNow='2026-10-03 11:01:00';
+    $grantRetainedResult=(new MeetIntroAttendanceService())->settleClassroom((int)$grantRetainedFixture['classroom'],$grantRetainedNow);
+    dzn_mas_assert(($grantRetainedResult['state']??'')==='liaison_unresolved'&&($grantRetainedResult['reason']??'')==='organizer_liaison_ambiguous','a retained conference spanning before the qualifying window must defer when A disconnected and B was later verified');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d",(int)$grantRetainedFixture['request']))===0,'a retained organizer A-plus-one conference must not produce a provider-confirmed delivered outcome under organizer B');
+    dzn_mas_assert($mappingRoles($grantRetainedFixture,array($grantRetainedFixture['organizer_account'],$grantRetainedFixture['genuine_account']))===array(),'grant-retained organizer A conference must not create an organizer claim mapping');
+}finally{
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyOuterConnectedAt,'disconnected_at'=>$legacyOuterDisconnectedAt),array('id'=>(int)$legacyOuterConnection->id));
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyActiveConnectedAt,'disconnected_at'=>$legacyActiveDisconnectedAt),array('id'=>(int)$legacyActiveConnection->id));
+    $clearLiaisonMappings();
+}
+
+// 5v. A failed frozen-case read must defer before claim/evidence writes even when the cutover policy
+// table remains readable.
+$caseReadFault='';
+try{
+    $clearLiaisonMappings();
+    $caseFaultOccurrence=$occurrence($histChain,'case-query-failure',5000);
+    $caseFaultStartTs=strtotime((string)$caseFaultOccurrence['start'].' UTC');
+    $wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>'2026-01-01 00:00:00','disconnected_at'=>'2026-02-01 00:00:00',
+    ),array('id'=>(int)$legacyOuterConnection->id));
+    $wpdb->update($p.'meet_workspace_connections',array(
+        'connected_at'=>gmdate('Y-m-d H:i:s',$caseFaultStartTs-1000),'disconnected_at'=>null,
+    ),array('id'=>(int)$legacyActiveConnection->id));
+    $readablePolicy=(new CanonicalAttendanceRepository())->applicablePolicy((string)$caseFaultOccurrence['start']);
+    dzn_mas_assert($readablePolicy!==null&&(string)($readablePolicy->rule_version??'')===CanonicalAttendanceRule::RULE_VERSION,'case-query failure fixture requires a readable v3 cutover policy');
+    $caseFaultFixture=$meetFixture($histChain,$caseFaultOccurrence,'case-query-failure',array(
+        'teacher_offset'=>0,'student_offset'=>60,
+    ));
+    $caseFaultBAccount='users/meet-case-query-failure-b-'.$runSuffix;
+    $mapLiaison($caseFaultBAccount,'case-query-failure-b',$currentOrganizerBinding());
+    $caseFaultClaims=new MeetAttendanceClaimService($workspace);
+    $caseFaultClaims->record((int)$caseFaultFixture['classroom'],'teacher',(int)$caseFaultOccurrence['teacher_id'],(int)$caseFaultFixture['teacher_join_ts']);
+    $caseFaultClaims->record((int)$caseFaultFixture['classroom'],'student',(int)$caseFaultOccurrence['student_id'],(int)$caseFaultFixture['student_join_ts']);
+    $caseReadFault=$p.'canonical_attendance_cases_fault_'.substr($runSuffix,0,6);
+    $caseHidden=$wpdb->query("RENAME TABLE {$p}canonical_attendance_cases TO {$caseReadFault}");
+    dzn_mas_assert($caseHidden!==false,'case-query failure fixture must rename the cases table');
+    wp_set_current_user(0);
+    $caseFaultResult=$caseFaultFixture['service']->reconcileClassroom((int)$caseFaultFixture['classroom']);
+    wp_set_current_user(1);
+    $wpdb->query("RENAME TABLE {$caseReadFault} TO {$p}canonical_attendance_cases");
+    $caseReadFault='';
+    dzn_mas_assert(($caseFaultResult['reconciled']??false)===true,'case-query failure reconciliation must exit cleanly deferred');
+    dzn_mas_assert($mappingRoles($caseFaultFixture,array($caseFaultFixture['teacher_account'],$caseFaultFixture['student_account']))===array(),'case-query failure must not create durable participant mappings despite a readable policy');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_evidence WHERE lesson_id=%d AND schedule_version_id=%d",(int)$caseFaultOccurrence['lesson_id'],(int)$caseFaultOccurrence['version_id']))===0,'case-query failure must not write evidence');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_cases WHERE lesson_id=%d AND schedule_version_id=%d",(int)$caseFaultOccurrence['lesson_id'],(int)$caseFaultOccurrence['version_id']))===0,'case-query failure must not create a case');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d",(int)$caseFaultOccurrence['lesson_id']))===0,'case-query failure must not produce an outcome');
+    $caseFaultAlert=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}meet_recording_alerts WHERE classroom_id=%d AND state='open' AND alert_code='attendance_liaison_unresolved' ORDER BY id DESC LIMIT 1",(int)$caseFaultFixture['classroom']));
+    dzn_mas_assert($caseFaultAlert!==null&&(string)$caseFaultAlert->detail_code==='attendance_policy_unavailable','case-query failure must surface attendance_policy_unavailable');
+}finally{
+    if($caseReadFault!==''){
+        $wpdb->query("RENAME TABLE {$caseReadFault} TO {$p}canonical_attendance_cases");
+    }
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyOuterConnectedAt,'disconnected_at'=>$legacyOuterDisconnectedAt),array('id'=>(int)$legacyOuterConnection->id));
+    $wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$legacyActiveConnectedAt,'disconnected_at'=>$legacyActiveDisconnectedAt),array('id'=>(int)$legacyActiveConnection->id));
+    $clearLiaisonMappings();
+}
+
+// 5w. A frozen v1/v2 Teacher summary must not recompute v3 presence as confirmed for two unmapped
+// attendees; it reports the canonical legacy assessment requirement instead.
+try{
+    $clearLiaisonMappings();
+    $legacySummaryOccurrence=$occurrence($histChain,'legacy-summary-status',7100);
+    $legacySummaryFixture=$meetFixture($histChain,$legacySummaryOccurrence,'legacy-summary-status',array(
+        'teacher_offset'=>0,'student_offset'=>60,
+    ));
+    wp_set_current_user(0);
+    $legacySummaryFirst=$legacySummaryFixture['service']->reconcileClassroom((int)$legacySummaryFixture['classroom']);
+    wp_set_current_user(1);
+    $legacySummaryCase=$caseFor((int)$legacySummaryOccurrence['lesson_id'],(int)$legacySummaryOccurrence['version_id']);
+    dzn_mas_assert($legacySummaryCase!==null&&(string)$legacySummaryCase->rule_version==='canonical_attendance_overlap_v2','legacy summary fixture must create a frozen v2 case');
+    dzn_mas_assert($mappingRoles($legacySummaryFixture,array($legacySummaryFixture['teacher_account'],$legacySummaryFixture['student_account']))===array(),'legacy summary fixture must keep both attendees unmapped');
+    $legacySummary=(new MeetAttendanceSummaryService($workspace))->forClassroom((int)$legacySummaryFixture['classroom'],1,true);
+    dzn_mas_assert(($legacySummary['state']??'')!=='confirmed','legacy v2 summary must not report two unmapped attendees as confirmed under v3 presence');
+    dzn_mas_assert(($legacySummary['reason']??'')==='canonical_assessment_required'&&($legacySummary['rule_version']??'')==='canonical_attendance_overlap_v2','legacy v2 summary must report the canonical assessment requirement and legacy rule version');
+}finally{
+    $clearLiaisonMappings();
+}
+
 // 5r. Pre-upgrade Teacher/Student mapping receipts keep their original payload shape and replay
 // exactly without writing or rewriting the stored mapping.
 foreach(array(

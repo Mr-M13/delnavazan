@@ -51,9 +51,31 @@ final class MeetAttendanceSummaryService {
             $resolved=$organizer->canonicalRuleVersion($lessonId,(int)($classroom->schedule_version_id??0),$start);
             $ruleVersion=$resolved??'__policy_unavailable__';
         }
-        $organizerState=$organizer->forOccurrence($classroomId,$start,$end,$ruleVersion);
+        $ruleKnown=CanonicalAttendanceRule::policy($ruleVersion)!==null;
+        $displayRule=$ruleKnown?$ruleVersion:CanonicalAttendanceRule::RULE_VERSION;
+        try{$spans=MeetOrganizerAuthority::conferenceSpans($this->repository->conferenceRecordsForClassroom($classroomId));}
+        catch(\Throwable){$spans=array(array('start_utc'=>'','end_utc'=>''));}
+        $organizerState=$organizer->forOccurrence($classroomId,$start,$end,$ruleVersion,$spans);
         if(!empty($organizerState['defer'])){
-            return array_merge($empty,array('state'=>'pending','reason'=>'organizer_state_unavailable','organizer_reason'=>(string)($organizerState['reason']??'organizer_state_unavailable')));
+            return array_merge($empty,array('state'=>'pending','reason'=>'organizer_state_unavailable','rule_version'=>$displayRule,'organizer_reason'=>(string)($organizerState['reason']??'organizer_state_unavailable')));
+        }
+        if($ruleKnown&&CanonicalAttendanceRule::isLegacy($ruleVersion)){
+            try{$case=$this->identities->caseForChecked($lessonId,(int)$classroom->schedule_version_id);}
+            catch(\Throwable){return array_merge($empty,array('state'=>'pending','reason'=>'canonical_assessment_unavailable','rule_version'=>$ruleVersion));}
+            if($case&&(string)($case->state??'')==='settled'){
+                $minutes=0;
+                try{$minutes=(int)floor(((int)$this->identities->maxAssessmentOverlap((int)$case->id))/60);}catch(\Throwable){$minutes=0;}
+                return array(
+                    'state'=>'confirmed','minutes'=>$minutes,
+                    'threshold_minutes'=>(int)(CanonicalAttendanceRule::THRESHOLD_SECONDS/60),
+                    'reason'=>'canonical_assessment_confirmed','rule_version'=>$ruleVersion,
+                );
+            }
+            return array(
+                'state'=>'pending','minutes'=>0,
+                'threshold_minutes'=>(int)(CanonicalAttendanceRule::THRESHOLD_SECONDS/60),
+                'reason'=>'canonical_assessment_required','rule_version'=>$ruleVersion,
+            );
         }
         $liaison=$organizer->liaisonMap($organizerState);
         $participants=array();

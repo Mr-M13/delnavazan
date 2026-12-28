@@ -95,7 +95,7 @@ final class MeetOrganizerAuthority {
     public function canonicalRuleVersion(int $lessonId,int $scheduleVersionId,string $occurrenceStartUtc):?string{
         if($lessonId<1||$scheduleVersionId<1||!GoogleWorkspaceClassroomRule::utc($occurrenceStartUtc))return null;
         try{
-            $case=$this->identities->caseFor($lessonId,$scheduleVersionId);
+            $case=$this->identities->caseForChecked($lessonId,$scheduleVersionId);
             if($case){
                 $ruleVersion=(string)($case->rule_version??'');
                 return CanonicalAttendanceRule::policy($ruleVersion)!==null?$ruleVersion:null;
@@ -110,23 +110,48 @@ final class MeetOrganizerAuthority {
     }
 
     /**
+     * Normalize provider conference record spans for organizer-ownership checking.
+     *
+     * Missing or malformed bounds remain in the returned span so forOccurrence can defer rather
+     * than silently checking only the scheduled window.
+     *
+     * @param array<int,object> $records
+     * @return list<array{start_utc:string,end_utc:string}>
+     */
+    public static function conferenceSpans(array $records):array{
+        $spans=array();
+        foreach($records as $record){
+            if(!is_object($record))continue;
+            $spans[]=array(
+                'start_utc'=>trim((string)($record->start_time??'')),
+                'end_utc'=>trim((string)($record->end_time??'')),
+            );
+        }
+        return $spans;
+    }
+
+    /**
      * One organizer decision for an occurrence, bound to the organizer connection active then.
      *
-     * The organizer connection is resolved from lifecycle rows overlapping the full qualifying
-     * attendance window [scheduled start - pre-grace, scheduled end + post-grace) for the exact
-     * frozen rule version being assessed (v3 ±30 minutes, frozen v1/v2 ±60 minutes; including
-     * historical disconnected/revoked connections). The returned state includes that exact rule
-     * version and window so claim correlation cannot use sessions outside the verified scope. A
-     * liaison mapping is trusted only when its verification binding matches the sole occurrence
-     * connection, it is unique and not participant-conflicting, and no second organizer connection
-     * overlaps that qualifying window. A current organizer connection is never substituted for a
-     * historical occurrence's organizer identity. If a liaison mapping exists but no overlapping
-     * verified connection can be proven, or the frozen policy/rule cannot be established, the
-     * occurrence defers rather than trusting another organizer's liaison.
+     * The organizer connection is resolved from lifecycle rows overlapping the union of the full
+     * qualifying attendance window [scheduled start - pre-grace, scheduled end + post-grace) for
+     * the exact frozen rule version being assessed (v3 ±30 minutes, frozen v1/v2 ±60 minutes) and
+     * every provider conference span being assessed (including historical disconnected/revoked
+     * connections). This prevents an organizer that opened a conference before the window and
+     * disconnected its grant from being overlooked, and prevents a later organizer from being
+     * treated as owner of a retained conference. The returned state includes the exact rule
+     * version and qualifying window so claim correlation cannot use sessions outside the verified
+     * scope. A liaison mapping is trusted only when its verification binding matches the sole
+     * organizer connection over that combined scope, it is unique and not participant-conflicting.
+     * A current organizer connection is never substituted for a historical occurrence's organizer
+     * identity. If a liaison mapping exists but no overlapping verified connection can be proven,
+     * conference span is malformed, or the frozen policy/rule cannot be established, the occurrence
+     * defers rather than trusting another organizer's liaison.
      *
+     * @param list<array{start_utc?:string,end_utc?:string}> $conferenceSpans
      * @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string,rule_version:?string,window_start_utc:?string,window_end_utc:?string}
      */
-    public function forOccurrence(int $classroomId,string $startUtc,string $endUtc,string $ruleVersion=CanonicalAttendanceRule::RULE_VERSION):array{
+    public function forOccurrence(int $classroomId,string $startUtc,string $endUtc,string $ruleVersion=CanonicalAttendanceRule::RULE_VERSION,array $conferenceSpans=array()):array{
         $state=self::emptyState(null);
         if($classroomId<1||!GoogleWorkspaceClassroomRule::utc($startUtc)||!GoogleWorkspaceClassroomRule::utc($endUtc)||$endUtc<=$startUtc){
             return array_merge($state,array('defer'=>true,'reason'=>self::REASON_AUTHORITY));
@@ -141,9 +166,20 @@ final class MeetOrganizerAuthority {
             'window_start_utc'=>(string)$qualifyingWindow['window_start_utc'],
             'window_end_utc'=>(string)$qualifyingWindow['window_end_utc'],
         ));
+        $scopeStart=(string)$qualifyingWindow['window_start_utc'];
+        $scopeEnd=(string)$qualifyingWindow['window_end_utc'];
+        foreach($conferenceSpans as $span){
+            $spanStart=trim((string)($span['start_utc']??''));
+            $spanEnd=trim((string)($span['end_utc']??''));
+            if(!GoogleWorkspaceClassroomRule::utc($spanStart)||!GoogleWorkspaceClassroomRule::utc($spanEnd)||$spanEnd<=$spanStart){
+                return array_merge($state,array('defer'=>true,'reason'=>self::REASON_OCCURRENCE));
+            }
+            if($spanStart<$scopeStart)$scopeStart=$spanStart;
+            if($spanEnd>$scopeEnd)$scopeEnd=$spanEnd;
+        }
         try{$rows=$this->identities->verifiedLiaisonMappings(self::PROVIDER);}
         catch(\Throwable){return array_merge($state,array('defer'=>true,'reason'=>self::REASON_REGISTRY));}
-        try{$connections=$this->repository->organizerConnectionsForOccurrence((string)$qualifyingWindow['window_start_utc'],(string)$qualifyingWindow['window_end_utc']);}
+        try{$connections=$this->repository->organizerConnectionsForOccurrence($scopeStart,$scopeEnd);}
         catch(\Throwable){return array_merge($state,array('defer'=>true,'reason'=>self::REASON_AUTHORITY));}
         $valid=array();
         foreach($connections as $connection){

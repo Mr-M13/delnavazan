@@ -103,7 +103,9 @@ final class MeetAttendanceClaimService {
                 $resolved=$this->organizer->canonicalRuleVersion($lessonId,(int)($classroom->schedule_version_id??0),$start);
                 $ruleVersion=$resolved??'__policy_unavailable__';
             }
-            $organizerState=$this->organizer->forOccurrence($classroomId,$start,$end,$ruleVersion);
+            try{$spans=MeetOrganizerAuthority::conferenceSpans($this->repository->conferenceRecordsForClassroom($classroomId));}
+            catch(\Throwable){$spans=array(array('start_utc'=>'','end_utc'=>''));}
+            $organizerState=$this->organizer->forOccurrence($classroomId,$start,$end,$ruleVersion,$spans);
         }
         if(!empty($organizerState['defer'])){
             foreach(array('teacher','student') as $role){

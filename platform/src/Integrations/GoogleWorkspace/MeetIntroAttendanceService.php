@@ -90,7 +90,9 @@ final class MeetIntroAttendanceService {
             $organizerState=$this->organizer->forOccurrence(
                 (int)$classroom->id,
                 (string)$confirmation->starts_at_utc,
-                (string)$confirmation->ends_at_utc
+                (string)$confirmation->ends_at_utc,
+                CanonicalAttendanceRule::RULE_VERSION,
+                MeetOrganizerAuthority::conferenceSpans($records)
             );
             if(!empty($organizerState['defer'])){
                 $organizerReason=(string)($organizerState['reason']??MeetOrganizerAuthority::REASON_AUTHORITY);

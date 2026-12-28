@@ -386,7 +386,9 @@ final class IntroAttendanceEvidenceService {
             $organizerState=$authority->forOccurrence(
                 (int)$classroom->id,
                 (string)$confirmation->starts_at_utc,
-                (string)$confirmation->ends_at_utc
+                (string)$confirmation->ends_at_utc,
+                CanonicalAttendanceRule::RULE_VERSION,
+                MeetOrganizerAuthority::conferenceSpans($boundByConfirmation[$confirmationId]??array())
             );
             if(!empty($organizerState['defer']))continue;
             $liaison=$authority->liaisonMap($organizerState);

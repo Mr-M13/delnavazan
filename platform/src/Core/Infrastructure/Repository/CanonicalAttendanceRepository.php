@@ -19,6 +19,22 @@ final class CanonicalAttendanceRepository {
     public function caseFor(int $lessonId,int $scheduleVersionId,bool $lock=false):?object{
         return $this->one("SELECT * FROM {$this->p}canonical_attendance_cases WHERE lesson_id=%d AND schedule_version_id=%d".($lock?' FOR UPDATE':''),$lessonId,$scheduleVersionId);
     }
+    /**
+     * Checked read of the frozen case for one occurrence.
+     *
+     * A failed query throws instead of returning null, so organizer/policy resolution can never
+     * mistake an unreadable case for "no case yet" and fall back to a different rule.
+     */
+    public function caseForChecked(int $lessonId,int $scheduleVersionId):?object{
+        global $wpdb;
+        $wpdb->last_error='';
+        $row=$wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$this->p}canonical_attendance_cases WHERE lesson_id=%d AND schedule_version_id=%d",
+            $lessonId,$scheduleVersionId
+        ));
+        if($wpdb->last_error!=='')throw new \RuntimeException('canonical_attendance_case_read_failed');
+        return $row?:null;
+    }
     public function caseById(int $caseId,bool $lock=false):?object{
         return $this->one("SELECT * FROM {$this->p}canonical_attendance_cases WHERE id=%d".($lock?' FOR UPDATE':''),$caseId);
     }

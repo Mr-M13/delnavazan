@@ -74,7 +74,7 @@ final class MeetAttendanceService {
             $this->alert($classroom,'attendance_liaison_unresolved',$reason,'Legacy organizer liaison retirement failed; claims and attendance are blocked until retirement and its audit commit.');
             return array('reconciled'=>false,'reason'=>$reason,'blocked'=>true,'sessions'=>$sessions,'conference_record_id'=>(int)$record->id);
         }
-        $organizerState=$this->organizerState($classroom);
+        $organizerState=$this->organizerState($classroom,$record);
         if(empty($organizerState['defer'])&&!empty($organizerState['liaison']))$this->clearAlert($classroom,'attendance_liaison_unresolved');
         $claimMapping=(new MeetAttendanceClaimService($this->repository,$this->identities,$this->organizer))->autoMap($classroom,$organizerState);
         foreach($discovered as $item){
@@ -296,7 +296,7 @@ final class MeetAttendanceService {
      *
      * @return array{defer:bool,reason:?string,liaison:array<int,string>,current_digests:array<int,string>,stale_digests:array<int,string>,conflict_digests:array<int,string>,ambiguous:bool,current_mapping_ids:array<int,int>,stale_mapping_ids:array<int,int>,binding_digest:?string,rule_version:?string,window_start_utc:?string,window_end_utc:?string}
      */
-    private function organizerState(object $classroom):array{
+    private function organizerState(object $classroom,?object $record=null):array{
         $lessonId=(int)($classroom->lesson_id??0);
         $ruleVersion=CanonicalAttendanceRule::RULE_VERSION;
         if($lessonId>0){
@@ -307,11 +307,13 @@ final class MeetAttendanceService {
             );
             $ruleVersion=$resolved??'__policy_unavailable__';
         }
+        $spans=$record===null?array():MeetOrganizerAuthority::conferenceSpans(array($record));
         return $this->organizer->forOccurrence(
             (int)($classroom->id??0),
             (string)($classroom->starts_at_utc??''),
             (string)($classroom->ends_at_utc??''),
-            $ruleVersion
+            $ruleVersion,
+            $spans
         );
     }
 

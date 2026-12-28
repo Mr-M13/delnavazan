@@ -41,6 +41,10 @@ final class LessonFinanceSnapshotService {
     public function existingSnapshot(int $lessonId): ?object {
         return $this->snapshots->byLesson($lessonId);
     }
+    /** Number of recorded capture refusals for this Lesson; advances the convergence retry key. */
+    public function refusedCaptureCount(int $lessonId): int {
+        return $this->snapshots->refusedCaptureCount($lessonId);
+    }
     /** §8.2 `capture`: the one immutable snapshot of a Lesson, or a recorded blocker. */
     public function capture(int $lessonId,string $rawKey,?string $auditReason=null):array{
         FinanceSupport::requireCapability(self::CAPABILITY);
@@ -76,6 +80,11 @@ final class LessonFinanceSnapshotService {
         return FinanceSupport::runCommand($lock,'finance_snapshot_commands',$command,function()use($lessonId,$rawKey,$actor,$now,$payload,$digest,$auditDetail,&$command){
             if($existing=$this->snapshots->command($digest))return $this->replay($existing,$payload,'capture');
             $context=$this->facts->context($lessonId,true);
+            // A withdrawn introductory Lesson is historical evidence, not a new capture target.
+            // The caller revalidates under the same Teacher root and treats this as a no-debt skip.
+            if((string)$context['kind']==='introductory'&&((string)$context['state']==='cancelled'||(string)$context['state']==='archived'||!empty($context['archived']))){
+                return array('snapshot_id'=>0,'lesson_id'=>$lessonId,'withdrawn'=>true,'reason'=>'snapshot_lesson_not_finalised');
+            }
             if(!$context['finalised'])throw new FinanceRefusalException('snapshot_lesson_not_finalised','A plan can still move under Phase N, so only a finalised Lesson is snapshotted',array('teacher_id'=>(int)$context['teacher_id'],'lesson_id'=>$lessonId));
             if(!FinanceRule::member((string)$context['kind'],array('standard','replacement','introductory')))throw new FinanceRefusalException('finance_lesson_kind_not_allowed','The Lesson kind is not one of the three canonical kinds',array('teacher_id'=>(int)$context['teacher_id'],'lesson_id'=>$lessonId));
             $instant=(string)$context['occurrence_starts_at_utc'];

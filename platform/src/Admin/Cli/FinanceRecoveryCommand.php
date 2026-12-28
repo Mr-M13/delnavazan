@@ -165,33 +165,19 @@ final class FinanceRecoveryCommand {
         $p = $wpdb->prefix . 'dzn_';
         $teacher = $wpdb->get_row($wpdb->prepare("SELECT id,status,archived_at FROM {$p}teachers WHERE id=%d", $teacherId));
         if (!$teacher || $teacher->archived_at !== null || (string) $teacher->status === 'archived') \WP_CLI::error('A live Teacher is required for lessonless resolution evidence.');
-        $batch = $wpdb->get_row($wpdb->prepare("SELECT id,result_json,state,completed_at FROM {$p}finance_statement_batch_runs WHERE id=%d", $batchRunId));
-        $period = FinanceReconciliationService::batchRunPeriod($batch);
-        if (!$batch || (string) $batch->state !== 'completed' || $period === null) \WP_CLI::error('A completed statement batch run with a recorded period is required.');
-        if (!FinanceReconciliationService::batchRunRecordedSnapshotGap($batch, $teacherId)) \WP_CLI::error('The selected completed batch run does not record a snapshot-missing gap for this Teacher; choose the batch run that reported the missing snapshots.');
-        [$start, $end] = $period;
         $now = gmdate('Y-m-d H:i:s');
-        if (!FinanceRule::utc($start) || !FinanceRule::utc($end) || $end <= $start || $end > $now) \WP_CLI::error('finance_reconciliation_evidence_period_invalid');
         try {
-            $preview = (new \Delnavazan\Platform\Core\Application\Finance\TeacherStatementService())->previewPeriod($teacherId, $start, $end);
-        } catch (\Throwable $error) {
-            \WP_CLI::error('finance_reconciliation_evidence_unavailable');
+            $evidence = (new FinanceReconciliationService())->buildLessonlessEvidence($teacherId, $batchRunId, $now);
+        } catch (\InvalidArgumentException $error) {
+            $code = trim($error->getMessage()) !== '' ? trim($error->getMessage()) : 'finance_reconciliation_evidence_invalid';
+            \WP_CLI::error($code);
             return;
         }
-        $missing = array_keys((array) ($preview['missing'] ?? array()));
-        sort($missing, SORT_NUMERIC);
-        if (count($missing) > 0 || (int) ($preview['pending_lessons'] ?? 0) > 0) \WP_CLI::error('finance_reconciliation_evidence_missing:lesson_ids=' . implode(',', array_map('intval', $missing)));
-        if ((int) ($preview['active_lessons'] ?? 0) < 1) \WP_CLI::error('finance_reconciliation_evidence_empty');
-        $digest = FinanceReconciliationService::lessonlessEvidenceDigest($teacherId, $batchRunId, $start, $end, $preview);
         \WP_CLI::success('Lessonless resolution evidence: teacher=' . $teacherId
             . ' batch_run=' . $batchRunId
-            . ' period=' . $start . '..' . $end
-            . ' active_lessons=' . (int) $preview['active_lessons']
-            . ' archived_lessons=' . (int) $preview['archived_lessons']
-            . ' payable_lessons=' . (int) $preview['payable_lessons']
-            . ' non_payable_lessons=' . (int) $preview['non_payable_lessons']
-            . ' pending_lessons=' . (int) $preview['pending_lessons']
-            . ' missing=0 evidence_digest=' . $digest . '.');
+            . ' period=' . $evidence['period_start'] . '..' . $evidence['period_end']
+            . ' affected_periods=' . $evidence['periods_label']
+            . ' evidence_digest=' . $evidence['evidence_digest'] . '.');
     }
 
     /** Separate snapshot/payability evidence for an existing snapshot; read-only. */

@@ -25,12 +25,27 @@ final class LessonFinanceCaptureRecoveryService {
      * @param string $rawKey the deterministic capture key of the attempt, used only as the audit digest.
      */
     public function recordPending(int $lessonId,string $trigger,string $cause,int $actor,string $rawKey):int{
+        global $wpdb;$p=$wpdb->prefix.'dzn_';
         $teacherId=$this->teacherId($lessonId);
         $digest=FinanceSupport::key($rawKey===''?'lesson-finance-capture-debt:'.$lessonId.':'.$trigger:$rawKey);
         $occurredAt=FinanceSupport::now();
         try{
             FinanceSupport::begin();
             if($teacherId>0)FinanceSupport::lockTeacherRoot($teacherId,$actor);else FinanceSupport::lockPolicyRoot(false);
+            // Known absence is proved under the same Teacher root every capture writer takes. A
+            // withdrawn introductory Lesson is not a new debt target, and an existing snapshot is
+            // historical evidence that can never be recorded as missing debt.
+            $wpdb->last_error='';
+            $lesson=$wpdb->get_row($wpdb->prepare("SELECT id,lesson_type,record_model,status,archived_at FROM {$p}lessons WHERE id=%d FOR UPDATE",$lessonId));
+            if($wpdb->last_error!==''||!is_object($lesson))throw new \RuntimeException('finance_capture_debt_lesson_unavailable');
+            if((string)($lesson->lesson_type??'')==='introductory'&&((string)($lesson->status??'')==='cancelled'||(string)($lesson->status??'')==='archived'||$lesson->archived_at!==null)){
+                FinanceSupport::commit();
+                return 0;
+            }
+            $wpdb->last_error='';
+            $snapshot=$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d LIMIT 1",$lessonId));
+            if($wpdb->last_error!==''||$snapshot===false)throw new \RuntimeException('finance_capture_debt_snapshot_read_failed');
+            if($snapshot!==null&&(string)$snapshot!==''){FinanceSupport::commit();return 0;}
             $id=FinanceSupport::exception(self::DEBT_REASON,
                 'Lesson finance snapshot is pending after '.$trigger.' ('.$cause.')',
                 array('teacher_id'=>$teacherId>0?$teacherId:null,'lesson_id'=>$lessonId),

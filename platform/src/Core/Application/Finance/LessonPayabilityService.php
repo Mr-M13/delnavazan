@@ -110,6 +110,18 @@ final class LessonPayabilityService {
     }
 
     /**
+     * Initialize payability only when no effective evaluation exists, under the same policy ->
+     * Teacher lock every evaluation writer takes. An existing evaluation (including an authorised
+     * override recorded under another key) is returned untouched and never superseded; a withdrawn
+     * introductory Lesson with no evaluation is skipped rather than newly derived. A failed read
+     * propagates fail-closed and is never mistaken for an absent row.
+     */
+    public function initializeIfMissing(int $lessonId,string $rawKey):array{
+        FinanceSupport::requireCapability(self::CAPABILITY);
+        return $this->appendDerived($lessonId,$rawKey,'operator_decision',null,true);
+    }
+
+    /**
      * The audited operator re-derivation (§9.2/§9.4): the same derivation, one operator reason and one
      * evidence triple. It appends a new evaluation instead of editing the recorded chain, so an operator
      * can re-derive a Lesson that a delivery change, a policy version or a repaired snapshot fact moved.
@@ -151,7 +163,7 @@ final class LessonPayabilityService {
     }
 
     /** §9.2 in one place: the append-only derivation, with an optional operator proof. */
-    private function appendDerived(int $lessonId,string $rawKey,string $reasonCode,?array $proof):array{
+    private function appendDerived(int $lessonId,string $rawKey,string $reasonCode,?array $proof,bool $initializeOnly=false):array{
         $actor=FinanceSupport::actor();$now=FinanceSupport::now();$digest=FinanceSupport::key($rawKey);
         $hint=$this->facts->lesson($lessonId);
         if(!$hint)throw new FinanceRefusalException('finance_parent_not_live','The canonical Lesson does not exist');
@@ -159,9 +171,14 @@ final class LessonPayabilityService {
         $payload=FinanceSupport::payload(array('lesson_id'=>$lessonId,'operation'=>'evaluate'));
         $command=array('command_domain'=>FinanceRule::DOMAIN,'operation'=>'evaluate','command_key_digest'=>$digest,'command_payload_digest'=>$payload,'teacher_id'=>$teacherId,'lesson_id'=>$lessonId,'evaluation_id'=>null,'override_id'=>null,'result_state'=>FinanceRule::commandSuccessState('evaluate'),'result_evaluation_id'=>null,'result_override_id'=>null,'reason_code'=>null,'created_at'=>$now,'created_by'=>$actor);
         $lock=static fn()=>FinanceSupport::lockPolicyRootThenTeacher($teacherId,$actor);
-        return FinanceSupport::runCommand($lock,'finance_payability_commands',$command,function()use($lessonId,$actor,$now,$payload,$digest,$reasonCode,$proof,&$command){
+        return FinanceSupport::runCommand($lock,'finance_payability_commands',$command,function()use($lessonId,$actor,$now,$payload,$digest,$reasonCode,$proof,$initializeOnly,&$command){
             if($existing=$this->evaluations->command($digest))return $this->replay($existing,$payload,'evaluate');
             $context=$this->facts->context($lessonId,true);
+            if($initializeOnly){
+                $existingEffective=FinancePayabilityIntegrity::effective($lessonId,$this->evaluations,$this->snapshots);
+                if($existingEffective!==null)return array('evaluation_id'=>(int)$existingEffective->id,'lesson_id'=>$lessonId,'disposition'=>(string)$existingEffective->disposition,'basis_code'=>(string)$existingEffective->basis_code,'appended'=>false,'idempotent'=>true,'existing'=>true);
+                if((string)$context['kind']==='introductory'&&((string)$context['state']==='cancelled'||(string)$context['state']==='archived'||!empty($context['archived'])))return array('evaluation_id'=>null,'lesson_id'=>$lessonId,'disposition'=>'pending','basis_code'=>null,'appended'=>false,'skipped'=>'snapshot_lesson_not_finalised');
+            }
             $effective=FinanceSnapshotIntegrity::effective($lessonId,$this->snapshots);
             $snapshot=$effective['snapshot'];
             $instant=(string)$snapshot->snapshot_instant_utc;

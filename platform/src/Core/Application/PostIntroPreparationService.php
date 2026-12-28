@@ -279,12 +279,17 @@ final class PostIntroPreparationService {
         if ($lesson->archived_at !== null) return array('lesson_id' => $lessonId, 'residual_slot_authority_ids' => array_map('intval', $residualSlotAuthorities));
         (new IntroOutcomeFinanceEvidenceService())->assertUncompensatedAndAuditUnderTeacherRoot($lessonId, $teacherId, $actor, 'intro-outcome-correction:' . $lessonId . ':' . $requestId, $now);
         $financeTables = array_map(static fn(string $name): string => $p . $name, IntroOutcomeFinanceEvidenceService::financeLessonReferenceTables());
-        $tables = (array) $wpdb->get_col("SELECT DISTINCT TABLE_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_NAME='lesson_id'");
+        $wpdb->last_error = '';
+        $tables = $wpdb->get_col("SELECT DISTINCT TABLE_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_NAME='lesson_id'");
+        if ($wpdb->last_error !== '' || !is_array($tables)) throw new \RuntimeException('intro_correction_finance_evidence_failed');
         foreach ($tables as $table) {
             $table = (string) $table;
             if (strpos($table, $p) !== 0 || $table === $p . 'lessons' || $table === $p . 'lesson_schedule_versions') continue;
             if (in_array($table, $financeTables, true)) continue;
-            if ((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$table} WHERE lesson_id=%d", $lessonId)) > 0) throw new \InvalidArgumentException('intro_correction_outside_scope');
+            $wpdb->last_error = '';
+            $referenceCount = $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$table} WHERE lesson_id=%d", $lessonId));
+            if ($wpdb->last_error !== '' || $referenceCount === null || $referenceCount === false || preg_match('/^[0-9]+$/D', (string) $referenceCount) !== 1) throw new \RuntimeException('intro_correction_finance_evidence_failed');
+            if ((int) $referenceCount > 0) throw new \InvalidArgumentException('intro_correction_outside_scope');
         }
         $changed = $wpdb->query($wpdb->prepare(
             "UPDATE {$p}lessons SET status='cancelled',lifecycle_state=CASE WHEN lifecycle_state='completed' THEN 'cancelled' ELSE lifecycle_state END,cancelled_at=%s,archived_at=%s,archived_by=%d,updated_at=%s,updated_by=%d WHERE id=%d",

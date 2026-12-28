@@ -68,7 +68,53 @@ add_filter('pre_wp_mail', static function ($null, $atts) use (&$capturedMail) {
 $authority = new CommercialAuthorityRepository();
 $schedules = new CanonicalLessonScheduleRepository();
 
-// A. The automation identity is provisioned only by an explicit administrator.
+// A. The automation identity is provisioned only by an explicit administrator, and provisioning
+// must refuse an unverified reserved-login account without changing role, principal, option or job.
+$reservedExisting = get_user_by('login', DirectTermSystemActor::LOGIN);
+$originalActorOption = (int) get_option(DirectTermSystemActor::USER_OPTION, 0);
+$createdUnverified = false;
+if ($reservedExisting instanceof WP_User) {
+    $preflightActor = $reservedExisting;
+    $originalPreflightMarker = (string) get_user_meta((int) $preflightActor->ID, DirectTermSystemActor::USER_MARKER, true);
+} else {
+    $unverifiedId = wp_insert_user(array(
+        'user_login' => DirectTermSystemActor::LOGIN,
+        'user_pass' => wp_generate_password(32, true, true),
+        'user_email' => DirectTermSystemActor::LOGIN . '@example.invalid',
+        'display_name' => 'Unverified reserved account',
+        'role' => 'subscriber',
+    ));
+    dzn_dt_assert(!is_wp_error($unverifiedId) && (int) $unverifiedId > 0, 'unverified reserved-login fixture creation failed');
+    $preflightActor = get_user_by('id', (int) $unverifiedId);
+    $originalPreflightMarker = '';
+    $createdUnverified = true;
+}
+$preflightActorId = (int) $preflightActor->ID;
+$roleBeforePreflight = get_role(DirectTermSystemActor::ROLE);
+$roleCapsBefore = $roleBeforePreflight ? $roleBeforePreflight->capabilities : null;
+$userCapsBefore = (array) get_userdata($preflightActorId)->caps;
+$jobsBeforePreflight = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}direct_term_activation_jobs");
+update_user_meta($preflightActorId, DirectTermSystemActor::USER_MARKER, '0');
+update_option(DirectTermSystemActor::USER_OPTION, $preflightActorId, false);
+$preflightRefusal = null;
+try { DirectTermSystemActor::provision(); }
+catch (\Throwable $error) { $preflightRefusal = $error; }
+dzn_dt_assert($preflightRefusal !== null && $preflightRefusal->getMessage() === 'direct_term_automation_actor_conflict', 'provisioning must refuse an unverified reserved-login account even when the option points to it');
+dzn_dt_assert((string) get_user_meta($preflightActorId, DirectTermSystemActor::USER_MARKER, true) === '0', 'refused provisioning must not mark the unverified account as the actor');
+dzn_dt_assert((array) get_userdata($preflightActorId)->caps === $userCapsBefore, 'refused provisioning must not change the unverified account role or capabilities');
+$roleAfterPreflight = get_role(DirectTermSystemActor::ROLE);
+dzn_dt_assert($roleBeforePreflight === null ? $roleAfterPreflight === null : ($roleAfterPreflight !== null && $roleAfterPreflight->capabilities === $roleCapsBefore), 'refused provisioning must not create or change the automation role');
+dzn_dt_assert((int) get_option(DirectTermSystemActor::USER_OPTION, 0) === $preflightActorId, 'refused provisioning must not overwrite the actor option');
+dzn_dt_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}direct_term_activation_jobs") === $jobsBeforePreflight, 'refused provisioning must not change activation jobs');
+if ($createdUnverified) {
+    require_once ABSPATH . 'wp-admin/includes/user.php';
+    dzn_dt_assert(wp_delete_user($preflightActorId) !== false, 'unverified fixture account cleanup failed');
+    update_option(DirectTermSystemActor::USER_OPTION, 0, false);
+} else {
+    update_user_meta($preflightActorId, DirectTermSystemActor::USER_MARKER, $originalPreflightMarker);
+    update_option(DirectTermSystemActor::USER_OPTION, $originalActorOption, false);
+}
+
 $actorId = DirectTermSystemActor::provision();
 dzn_dt_assert($actorId > 0 && (int) get_option(DirectTermSystemActor::USER_OPTION) === $actorId, 'the actor must provision idempotently');
 

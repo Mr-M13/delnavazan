@@ -74,6 +74,11 @@ final class LessonFinanceOrchestrationService {
                 $capture = $this->snapshots->captureForCompletion($lessonId, $rawKey, $proof);
                 $teacherId = (int) $proof->teacherId;
             }
+            if (!empty($capture['withdrawn'])) {
+                $pending['reason'] = (string) ($capture['reason'] ?? 'snapshot_lesson_not_finalised');
+                if ($existingSnapshot !== null) $pending['snapshot_id'] = (int) $existingSnapshot->id;
+                return $pending;
+            }
             $snapshotId = (int) ($capture['snapshot_id'] ?? 0);
             if ($snapshotId < 1) {
                 $pending['reason'] = 'snapshot_missing_for_lesson';
@@ -105,8 +110,11 @@ final class LessonFinanceOrchestrationService {
                     $refusedEvaluations = $this->payability->refusedEvaluationCount($lessonId);
                     $evaluateKey = 'lesson-payability-evaluate:' . $lessonId . ':' . $snapshotId
                         . ($refusedEvaluations > 0 ? ':retry:' . $refusedEvaluations : '');
-                    $evaluation = $this->payability->evaluate($lessonId, $evaluateKey);
+                    // Initialize-only under policy -> Teacher lock: a concurrent authorised override
+                    // committed first is returned as-is and is never superseded or re-derived.
+                    $evaluation = $this->payability->initializeIfMissing($lessonId, $evaluateKey);
                     $disposition = (string) ($evaluation['disposition'] ?? '');
+                    if (!empty($evaluation['skipped']) && empty($evaluation['evaluation_id'])) $disposition = 'pending';
                     if ($disposition === '') {
                         // A replay of the recorded evaluation returns its ids without restating the
                         // disposition; read the effective evaluation so reporting stays truthful.
@@ -129,10 +137,13 @@ final class LessonFinanceOrchestrationService {
             );
         } catch (\Throwable $error) {
             $pending['reason'] = $this->safeReason($error);
-            try {
-                $snapshotNow = $this->snapshots->existingSnapshotId($lessonId);
-            } catch (\Throwable $ignored) {
-                $snapshotNow = null;
+            $snapshotNow = $existingSnapshot !== null ? (int) $existingSnapshot->id : null;
+            if ($snapshotNow === null) {
+                try {
+                    $snapshotNow = $this->snapshots->existingSnapshotId($lessonId);
+                } catch (\Throwable $ignored) {
+                    $snapshotNow = null;
+                }
             }
             if ($snapshotNow !== null) {
                 // A snapshot already exists: a validation or convergence refusal is not a missing
@@ -161,6 +172,9 @@ final class LessonFinanceOrchestrationService {
         $context = $this->facts->context($lessonId);
         if (!$context['finalised']) {
             throw new FinanceRefusalException('snapshot_lesson_not_finalised', 'Only a finalised Lesson may be backfilled', array('teacher_id' => (int) $context['teacher_id'], 'lesson_id' => $lessonId));
+        }
+        if ((string) $context['kind'] === 'introductory' && (!empty($context['archived']) || in_array((string) $context['state'], array('cancelled', 'archived'), true))) {
+            throw new FinanceRefusalException('snapshot_lesson_not_finalised', 'A withdrawn introductory Lesson is not newly capturable', array('teacher_id' => (int) $context['teacher_id'], 'lesson_id' => $lessonId));
         }
         return $this->captureAfterCompletion($lessonId, 'operator_backfill');
     }

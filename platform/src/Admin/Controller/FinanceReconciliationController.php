@@ -215,6 +215,7 @@ final class FinanceReconciliationController {
             'finance_reconciliation_evidence_unavailable'=>'The Teacher/period preview could not be read; nothing was resolved.',
             'finance_reconciliation_evidence_empty'=>'The selected batch period has no active Lessons for this Teacher; choose the authoritative batch period.',
             'finance_reconciliation_evidence_period_invalid'=>'The selected batch run has no valid historical period.',
+            'finance_reconciliation_evidence_provenance_missing'=>'No completed statement batch run records this Teacher\'s snapshot-missing gap with a traceable period; leave this legacy exception open and escalate.',
             'finance_parent_not_live'=>'This exception changed while you were working. Reload and review it.',
             'finance_vocabulary_member_not_allowed'=>'Record a short note that explains the resolution.',
             'snapshot_lesson_not_finalised'=>'Only a completed, finalised Lesson can have its snapshot captured. Complete or finalise the Lesson first, then retry.',

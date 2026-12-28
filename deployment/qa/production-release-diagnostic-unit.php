@@ -573,6 +573,12 @@ namespace {
                 if (str_contains($sql, 'FROM wp_dzn_payment_execution_commands c')) {
                     return array(array('id' => 86, 'provider_key' => 'manual', 'mode' => 'manual', 'amount_minor' => 10800000, 'currency' => 'IRR', 'obligation_id' => 60, 'purchase_id' => 70, 'authorised_at' => '2026-10-02 10:50:00', 'result_state' => 'accepted', 'result_reason_code' => null, 'outcome_state' => 'confirmed', 'outcome_reason_code' => null));
                 }
+                if (str_contains($sql, 'direct_term_activation_jobs') && str_contains($sql, 'GROUP BY state')) {
+                    return array(array('label' => 'failed', 'total' => 1));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_direct_term_activation_jobs ORDER BY id DESC')) {
+                    return array(array('id' => 5, 'purchase_id' => 11, 'term_id' => 13, 'offer_id' => 36, 'entitlement_id' => 11, 'state' => 'failed', 'attempt_count' => 1, 'next_attempt_at' => null, 'last_error_code' => 'direct_term_automation_unconfigured', 'created_at' => '2026-12-16 05:51:19', 'updated_at' => '2026-12-16 05:51:19', 'completed_at' => null));
+                }
             }
             if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'failed_reads'
                 && (str_contains($sql, 'commercial_payment_evidence')
@@ -1143,7 +1149,8 @@ namespace {
     $financeVerification = $operational['finance_exception_verification'] ?? array();
     $attendanceVerification = $operational['attendance_delivery_verification'] ?? array();
     $studentVerification = $operational['student_payment_verification'] ?? array();
-    $assert(($financeVerification['read_only'] ?? false) === true && ($attendanceVerification['read_only'] ?? false) === true && ($studentVerification['read_only'] ?? false) === true, 'Operational verification subsections must be explicitly read-only.');
+    $directTermVerification = $operational['direct_term_verification'] ?? array();
+    $assert(($financeVerification['read_only'] ?? false) === true && ($attendanceVerification['read_only'] ?? false) === true && ($studentVerification['read_only'] ?? false) === true && ($directTermVerification['read_only'] ?? false) === true, 'Operational verification subsections must be explicitly read-only.');
     if ($mode === 'operational_verification') {
         $assert(($financeVerification['read_status'] ?? array()) === array('open_exceptions' => 'ok', 'resolved_exceptions' => 'ok', 'batch_runs' => 'ok', 'draft_refusals' => 'ok'), 'Finance exception verification read status must be ok.');
         $assert(count($financeVerification['open_exception_rows'] ?? array()) === 2 && array_key_exists('lesson_id', $financeVerification['open_exception_rows'][0] ?? array()) && $financeVerification['open_exception_rows'][0]['lesson_id'] === null && ($financeVerification['open_exception_rows'][1]['lesson_id'] ?? 0) === 502, 'Finance exception rows must expose Lesson scope truthfully.');
@@ -1154,6 +1161,8 @@ namespace {
         $attendanceCase = $attendanceVerification['cases'][0] ?? array();
         $assert(($attendanceCase['case_id'] ?? 0) === 21 && ($attendanceCase['snapshot_present'] ?? false) === true && ($attendanceCase['payability_disposition'] ?? '') === 'payable' && ($attendanceCase['statement_line_present'] ?? false) === true, 'Attendance case end-to-end linkage is wrong.');
         $assert(($attendanceVerification['completed_lessons_missing_snapshot'][0]['lesson_id'] ?? 0) === 777 && ($attendanceVerification['past_ended_authorised_without_case'][0]['lesson_id'] ?? 0) === 888, 'Attendance missing-snapshot/ended-lesson details are wrong.');
+        $assert(($directTermVerification['read_status']['jobs'] ?? '') === 'ok' && ($directTermVerification['activation_jobs'][0]['state'] ?? '') === 'failed' && ($directTermVerification['activation_jobs'][0]['last_error_code'] ?? '') === 'direct_term_automation_unconfigured' && ($directTermVerification['actor_option_configured'] ?? true) === false, 'Direct-term activation diagnostics are wrong.');
+        $assert(($financeVerification['candidate_missing_snapshot_lessons'][0]['exception_ids'] ?? array()) === array(12) && ($financeVerification['candidate_missing_snapshot_lessons'][0]['exception_references'] ?? array()) === array('FINEX-12'), 'Candidate missing-snapshot entries must name their source exceptions.');
         $assert(($studentVerification['requested'] ?? false) === true && ($studentVerification['found'] ?? false) === true && ($studentVerification['student']['student_id'] ?? 0) === 35, 'Student payment verification lookup is wrong.');
         foreach (($studentVerification['read_status'] ?? array()) as $sectionKey => $sectionStatus) {
             $assert($sectionStatus === 'ok', 'Student payment verification read must be ok: ' . $sectionKey);

@@ -120,13 +120,17 @@ final class Fake114Wpdb {
 
 function fixture114(): Fake114Wpdb {
     $db = new Fake114Wpdb();
-    $db->rows['booking_allocation_notifications'][] = array('id'=>1,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'sms_send_refused','reference_id'=>10,'updated_at'=>'2026-12-27 00:00:00');
-    $db->rows['booking_request_student_notifications'][] = array('id'=>2,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'mobile_send_refused','notification_kind'=>'term_payment_teacher','updated_at'=>'2026-12-27 00:00:00');
-    $db->rows['booking_request_student_notifications'][] = array('id'=>3,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'mobile_send_refused','notification_kind'=>'requested_teacher','updated_at'=>'2026-12-27 00:00:00');
-    $db->rows['notification_rule_deliveries'][] = array('id'=>4,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'retry_exhausted','event_key'=>'lesson.reminder.student','expires_at'=>null,'updated_at'=>'2026-12-27 00:00:00');
-    $db->rows['notification_rule_deliveries'][] = array('id'=>5,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'channel_failed','event_key'=>'post_intro.invitation.student','expires_at'=>'2026-12-28 00:00:00','updated_at'=>'2026-12-27 00:00:00');
-    $db->rows['notification_rule_deliveries'][] = array('id'=>6,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'send_refused','event_key'=>'booking.new.teacher','expires_at'=>null,'updated_at'=>'2026-12-27 00:00:00');
-    $db->rows['notification_rule_deliveries'][] = array('id'=>7,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'retry_exhausted','event_key'=>'lesson.reminder.student','expires_at'=>'2026-12-20 00:00:00','updated_at'=>'2026-12-27 00:00:00');
+    // Expiry fixtures are relative to the current instant so the test does not become time-dependent.
+    $recent = gmdate('Y-m-d H:i:s', time() - 3600);
+    $future = gmdate('Y-m-d H:i:s', time() + 86400);
+    $past = gmdate('Y-m-d H:i:s', time() - 604800);
+    $db->rows['booking_allocation_notifications'][] = array('id'=>1,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'sms_send_refused','reference_id'=>10,'updated_at'=>$recent);
+    $db->rows['booking_request_student_notifications'][] = array('id'=>2,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'mobile_send_refused','notification_kind'=>'term_payment_teacher','updated_at'=>$recent);
+    $db->rows['booking_request_student_notifications'][] = array('id'=>3,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'mobile_send_refused','notification_kind'=>'requested_teacher','updated_at'=>$recent);
+    $db->rows['notification_rule_deliveries'][] = array('id'=>4,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'retry_exhausted','event_key'=>'lesson.reminder.student','expires_at'=>null,'updated_at'=>$recent);
+    $db->rows['notification_rule_deliveries'][] = array('id'=>5,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'channel_failed','event_key'=>'post_intro.invitation.student','expires_at'=>$future,'updated_at'=>$recent);
+    $db->rows['notification_rule_deliveries'][] = array('id'=>6,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'send_refused','event_key'=>'booking.new.teacher','expires_at'=>null,'updated_at'=>$recent);
+    $db->rows['notification_rule_deliveries'][] = array('id'=>7,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'retry_exhausted','event_key'=>'lesson.reminder.student','expires_at'=>$past,'updated_at'=>$recent);
     $db->rows['notification_rule_attempts'][] = array('id'=>1,'delivery_id'=>4,'attempt_sequence'=>1,'channel'=>'sms','state'=>'failed','outcome_code'=>'parameter_validation_114');
     $db->rows['notification_rule_attempts'][] = array('id'=>2,'delivery_id'=>5,'attempt_sequence'=>1,'channel'=>'email','state'=>'failed','outcome_code'=>'send_refused');
     return $db;

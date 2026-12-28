@@ -1448,7 +1448,7 @@ $financeOpenRows = array_map($mapFinanceException, $financeOpenRowsRaw);
 $financeResolvedRowsRaw = array();
 $financeResolvedRowsRead = false;
 list($financeResolvedRowsRaw, $financeResolvedRowsRead) = $readOperationalRows(
-    "SELECT e.id,e.reference_code,e.reason_code,e.severity,e.state,e.teacher_id,e.lesson_id,e.statement_id,e.snapshot_id,e.occurrence_count,e.detected_at,e.resolved_at,
+    "SELECT e.id,e.reference_code,e.reason_code,e.severity,e.state,e.teacher_id,e.lesson_id,e.statement_id,e.snapshot_id,e.summary,e.safe_detail,e.occurrence_count,e.detected_at,e.last_seen_at,e.resolved_at,e.created_at,e.created_by,
             CASE WHEN e.resolution_note IS NULL OR TRIM(e.resolution_note)='' THEN 0 ELSE 1 END resolution_note_present,
             CASE WHEN e.lesson_id IS NULL THEN NULL WHEN EXISTS (SELECT 1 FROM {$p}finance_lesson_snapshots snapshot WHERE snapshot.lesson_id=e.lesson_id) THEN 1 ELSE 0 END lesson_snapshot_present,
             CASE WHEN EXISTS (SELECT 1 FROM {$p}platform_audit_events audit WHERE audit.aggregate_type='finance_exceptions' AND audit.aggregate_id=e.id AND audit.event_type='capture_recovered') THEN 1 ELSE 0 END capture_recovered_audit
@@ -1472,7 +1472,6 @@ list($financeBatchRowsRaw, $financeBatchRowsRead) = $readOperationalRows(
      FROM {$p}finance_statement_batch_runs ORDER BY id DESC LIMIT 12"
 );
 $financeBatchRuns = array();
-$financeBatchPeriods = array();
 foreach ($financeBatchRowsRaw as $row) {
     $decoded = json_decode((string) ($row['result_json'] ?? ''), true);
     $decoded = is_array($decoded) ? $decoded : array();
@@ -1520,7 +1519,6 @@ foreach ($financeBatchRowsRaw as $row) {
         'completed_at' => $operationalSafeUtc($row['completed_at'] ?? null),
     );
     $financeBatchRuns[] = $run;
-    $financeBatchPeriods[$batchRunId] = array('period_start' => $periodStart, 'period_end' => $periodEnd, 'started_at' => $run['started_at'], 'completed_at' => $run['completed_at']);
 }
 
 $financeTeacherCandidatePeriods = array();
@@ -1528,9 +1526,13 @@ $financeTeacherIdsWithoutLesson = array();
 foreach ($financeOpenRows as $row) {
     if ($row['lesson_id'] !== null || $row['teacher_id'] === null || $row['teacher_id'] < 1) continue;
     $teacherId = (int) $row['teacher_id'];
-    $financeTeacherIdsWithoutLesson[$teacherId] = true;
+    if (!isset($financeTeacherIdsWithoutLesson[$teacherId])) {
+        $financeTeacherIdsWithoutLesson[$teacherId] = array('exception_ids' => array(), 'exception_references' => array());
+    }
+    $financeTeacherIdsWithoutLesson[$teacherId]['exception_ids'][] = (int) $row['id'];
+    if ($row['reference_code'] !== null) $financeTeacherIdsWithoutLesson[$teacherId]['exception_references'][] = (string) $row['reference_code'];
     $detectedAt = $row['detected_at'];
-    if ($detectedAt !== null) {
+    if ($detectedAt !== null && !isset($financeTeacherCandidatePeriods[$teacherId])) {
         foreach ($financeBatchRuns as $run) {
             if ($run['period_start'] === null || $run['period_end'] === null || $run['started_at'] === null) continue;
             $lower = gmdate('Y-m-d H:i:s', (int) strtotime($run['started_at'] . ' UTC') - 300);
@@ -1543,54 +1545,75 @@ foreach ($financeOpenRows as $row) {
         }
     }
 }
-$financeCandidateMissingLessons = array();
-foreach (array_keys($financeTeacherIdsWithoutLesson) as $teacherId) {
-    $period = $financeTeacherCandidatePeriods[$teacherId] ?? null;
-    $whereSql = "l.teacher_id=%d AND l.record_model='canonical_term_lesson_v1' AND l.archived_at IS NULL AND l.activity_type<>'test' AND l.lifecycle_state IN ('completed','cancelled') AND snapshot.id IS NULL";
-    $args = array((int) $teacherId);
-    if ($period !== null) {
-        $whereSql .= " AND COALESCE(outcome.occurrence_starts_at_utc,schedule.starts_at_utc)>=%s AND COALESCE(outcome.occurrence_starts_at_utc,schedule.starts_at_utc)<%s";
-        $args[] = $period['period_start'];
-        $args[] = $period['period_end'];
-    }
-    list($candidateRows, $candidateRead) = $readOperationalRows(
-        "SELECT l.id lesson_id,l.teacher_id,l.term_id,l.lifecycle_state,l.lesson_type,l.completed_at,l.cancelled_at,
-                schedule.id schedule_version_id,schedule.starts_at_utc,schedule.ends_at_utc,
-                CASE WHEN pay.id IS NULL THEN 0 ELSE 1 END payability_present,pay.disposition payability_disposition
-         FROM {$p}lessons l
-         LEFT JOIN {$p}canonical_lesson_schedule_versions schedule ON schedule.lesson_id=l.id AND schedule.applicable_slot=1
-         LEFT JOIN {$p}canonical_lesson_delivery_outcomes outcome ON outcome.lesson_id=l.id AND outcome.applicable_slot=1
-         LEFT JOIN {$p}finance_lesson_snapshots snapshot ON snapshot.lesson_id=l.id
-         LEFT JOIN {$p}finance_payability_evaluations pay ON pay.lesson_id=l.id AND pay.applicable_slot=1
-         WHERE {$whereSql}
-         ORDER BY COALESCE(outcome.occurrence_starts_at_utc,schedule.starts_at_utc),l.id LIMIT 50",
-        $args
+$mapMissingSnapshotLesson = static function (array $candidate) use ($operationalSafeInt, $operationalSafeCode, $operationalSafeUtc): array {
+    return array(
+        'lesson_id' => (int) ($candidate['lesson_id'] ?? 0),
+        'teacher_id' => (int) ($candidate['teacher_id'] ?? 0),
+        'term_id' => $operationalSafeInt($candidate['term_id'] ?? null),
+        'enrolment_id' => $operationalSafeInt($candidate['enrolment_id'] ?? null),
+        'record_model' => $operationalSafeCode($candidate['record_model'] ?? null),
+        'lifecycle_state' => $operationalSafeCode($candidate['lifecycle_state'] ?? null),
+        'legacy_status' => $operationalSafeCode($candidate['status'] ?? null),
+        'lesson_type' => $operationalSafeCode($candidate['lesson_type'] ?? null),
+        'canonical_sequence' => $operationalSafeInt($candidate['canonical_sequence'] ?? null),
+        'schedule_version_id' => $operationalSafeInt($candidate['schedule_version_id'] ?? null),
+        'occurrence_starts_at_utc' => $operationalSafeUtc($candidate['occurrence_starts_at_utc'] ?? null),
+        'occurrence_ends_at_utc' => $operationalSafeUtc($candidate['occurrence_ends_at_utc'] ?? null),
+        'completed_at' => $operationalSafeUtc($candidate['completed_at'] ?? null),
+        'cancelled_at' => $operationalSafeUtc($candidate['cancelled_at'] ?? null),
+        'payability_present' => (int) ($candidate['payability_present'] ?? 0) === 1,
+        'payability_disposition' => $operationalSafeCode($candidate['payability_disposition'] ?? null),
     );
-    $lessons = array();
-    foreach ($candidateRows as $candidate) {
-        $lessons[] = array(
-            'lesson_id' => (int) ($candidate['lesson_id'] ?? 0),
-            'teacher_id' => (int) ($candidate['teacher_id'] ?? 0),
-            'term_id' => $operationalSafeInt($candidate['term_id'] ?? null),
-            'lifecycle_state' => $operationalSafeCode($candidate['lifecycle_state'] ?? null),
-            'lesson_type' => $operationalSafeCode($candidate['lesson_type'] ?? null),
-            'schedule_version_id' => $operationalSafeInt($candidate['schedule_version_id'] ?? null),
-            'starts_at_utc' => $operationalSafeUtc($candidate['starts_at_utc'] ?? null),
-            'ends_at_utc' => $operationalSafeUtc($candidate['ends_at_utc'] ?? null),
-            'completed_at' => $operationalSafeUtc($candidate['completed_at'] ?? null),
-            'cancelled_at' => $operationalSafeUtc($candidate['cancelled_at'] ?? null),
-            'payability_present' => (int) ($candidate['payability_present'] ?? 0) === 1,
-            'payability_disposition' => $operationalSafeCode($candidate['payability_disposition'] ?? null),
+};
+$financeCandidateMissingLessons = array();
+foreach ($financeTeacherIdsWithoutLesson as $teacherId => $exceptionRefs) {
+    $period = $financeTeacherCandidatePeriods[$teacherId] ?? null;
+    $baseWhereForTeacher = "l.teacher_id=%d AND l.archived_at IS NULL AND l.activity_type<>'test' AND snapshot.id IS NULL
+        AND ((l.record_model='canonical_term_lesson_v1' AND l.lesson_type IN ('standard','replacement') AND l.lifecycle_state IN ('completed','cancelled'))
+             OR (l.record_model='legacy_phase1' AND l.lesson_type='introductory' AND l.term_id IS NULL AND l.status IN ('completed','cancelled')))
+        AND NOT EXISTS (SELECT 1 FROM {$p}commercial_term_funding_plans plan
+            WHERE plan.term_id=l.term_id AND EXISTS (
+                SELECT 1 FROM {$p}commercial_obligation_settlements settlement
+                INNER JOIN {$p}commercial_offer_obligations obligation ON obligation.id=settlement.obligation_id
+                WHERE obligation.offer_id=plan.offer_id AND settlement.provider_mode NOT IN ('live','manual','platform')))";
+    $queryForTeacher = static function (string $whereSql, array $args) use ($wpdb, $p, $readOperationalRows, $mapMissingSnapshotLesson): array {
+        list($rows, $read) = $readOperationalRows(
+            "SELECT l.id lesson_id,l.teacher_id,l.term_id,l.enrolment_id,l.record_model,l.lifecycle_state,l.status,l.lesson_type,l.canonical_sequence,l.completed_at,l.cancelled_at,
+                    COALESCE(outcome.occurrence_starts_at_utc,schedule.starts_at_utc,legacy_schedule.starts_at_utc) occurrence_starts_at_utc,
+                    COALESCE(outcome.occurrence_ends_at_utc,schedule.ends_at_utc,legacy_schedule.ends_at_utc) occurrence_ends_at_utc,
+                    COALESCE(outcome.schedule_version_id,schedule.id,legacy_schedule.id) schedule_version_id,
+                    CASE WHEN pay.id IS NULL THEN 0 ELSE 1 END payability_present,pay.disposition payability_disposition
+             FROM {$p}lessons l
+             LEFT JOIN {$p}canonical_lesson_schedule_versions schedule ON schedule.lesson_id=l.id AND schedule.applicable_slot=1
+             LEFT JOIN {$p}canonical_lesson_delivery_outcomes outcome ON outcome.lesson_id=l.id AND outcome.applicable_slot=1
+             LEFT JOIN {$p}lesson_schedule_versions legacy_schedule ON legacy_schedule.lesson_id=l.id AND legacy_schedule.id=l.current_schedule_version_id AND legacy_schedule.superseded_at IS NULL
+             LEFT JOIN {$p}finance_lesson_snapshots snapshot ON snapshot.lesson_id=l.id
+             LEFT JOIN {$p}finance_payability_evaluations pay ON pay.lesson_id=l.id AND pay.applicable_slot=1
+             WHERE {$whereSql}
+             ORDER BY occurrence_starts_at_utc,l.id LIMIT 50",
+            $args
         );
+        return array(array_map($mapMissingSnapshotLesson, $rows), $read);
+    };
+    list($allLessons, $allRead) = $queryForTeacher($baseWhereForTeacher, array((int) $teacherId));
+    $periodLessons = $allLessons;
+    $periodRead = $allRead;
+    if ($period !== null) {
+        $periodWhere = $baseWhereForTeacher . " AND COALESCE(outcome.occurrence_starts_at_utc,schedule.starts_at_utc,legacy_schedule.starts_at_utc)>=%s AND COALESCE(outcome.occurrence_starts_at_utc,schedule.starts_at_utc,legacy_schedule.starts_at_utc)<%s";
+        list($periodLessons, $periodRead) = $queryForTeacher($periodWhere, array((int) $teacherId, $period['period_start'], $period['period_end']));
     }
     $financeCandidateMissingLessons[] = array(
         'teacher_id' => (int) $teacherId,
+        'exception_ids' => $exceptionRefs['exception_ids'],
+        'exception_references' => $exceptionRefs['exception_references'],
         'scope' => $period === null ? 'all_finalised_lessons' : 'matched_batch_period',
         'batch_run_id' => $period['batch_run_id'] ?? null,
         'period_start' => $period['period_start'] ?? null,
         'period_end' => $period['period_end'] ?? null,
-        'read_status' => $candidateRead ? 'ok' : 'read_failed',
-        'lessons' => $lessons,
+        'read_status' => $periodRead ? 'ok' : 'read_failed',
+        'lessons' => $periodLessons,
+        'all_finalised_missing_snapshot_lessons' => $allLessons,
+        'all_finalised_read_status' => $allRead ? 'ok' : 'read_failed',
     );
 }
 
@@ -1758,14 +1781,63 @@ $attendanceDeliveryVerification = array(
     ),
 );
 
+$directTermJobRowsRaw = array();
+$directTermJobsRead = false;
+list($directTermJobRowsRaw, $directTermJobsRead) = $readOperationalRows(
+    "SELECT id,purchase_id,term_id,offer_id,entitlement_id,state,attempt_count,next_attempt_at,last_error_code,created_at,updated_at,completed_at
+     FROM {$p}direct_term_activation_jobs ORDER BY id DESC LIMIT 20"
+);
+$directTermJobs = array();
+foreach ($directTermJobRowsRaw as $row) {
+    $directTermJobs[] = array(
+        'id' => (int) ($row['id'] ?? 0),
+        'purchase_id' => $operationalSafeInt($row['purchase_id'] ?? null),
+        'term_id' => $operationalSafeInt($row['term_id'] ?? null),
+        'offer_id' => $operationalSafeInt($row['offer_id'] ?? null),
+        'entitlement_id' => $operationalSafeInt($row['entitlement_id'] ?? null),
+        'state' => $operationalSafeCode($row['state'] ?? null),
+        'attempt_count' => (int) ($row['attempt_count'] ?? 0),
+        'next_attempt_at' => $operationalSafeUtc($row['next_attempt_at'] ?? null),
+        'last_error_code' => $operationalSafeCodeOrNull($row['last_error_code'] ?? null),
+        'created_at' => $operationalSafeUtc($row['created_at'] ?? null),
+        'updated_at' => $operationalSafeUtc($row['updated_at'] ?? null),
+        'completed_at' => $operationalSafeUtc($row['completed_at'] ?? null),
+    );
+}
+$directTermWorkerScheduled = null;
+if ($cronReadStatus === 'ok') {
+    $directTermWorkerScheduled = false;
+    foreach ($cronParsedEntries as $entry) {
+        if ((string) ($entry['hook'] ?? '') === 'dzn_direct_term_activation_dispatch') {
+            $directTermWorkerScheduled = true;
+            break;
+        }
+    }
+} elseif ($cronReadStatus === 'absent') {
+    $directTermWorkerScheduled = false;
+}
+$directTermVerification = array(
+    'read_only' => true,
+    'activation_jobs' => $directTermJobs,
+    'activation_job_states' => $group('direct_term_activation_jobs', 'state'),
+    'actor_option_configured' => (int) get_option('dzn_direct_term_automation_user_id', 0) > 0,
+    'worker_scheduled' => $directTermWorkerScheduled,
+    'read_status' => array(
+        'jobs' => $directTermJobsRead ? 'ok' : 'read_failed',
+        'cron' => $cronReadStatus === 'ok' ? 'ok' : $cronReadStatus,
+    ),
+);
+
 $studentReference = trim((string) (getenv('DZN_DIAGNOSTIC_STUDENT_REFERENCE') ?: ''));
+$studentReferenceValid = $studentReference !== '' && preg_match('/^DZN-STU-[0-9]{6}$/D', $studentReference) === 1;
 $studentPaymentVerification = array(
     'read_only' => true,
     'requested' => $studentReference !== '',
-    'reference' => $studentReference !== '' ? $studentReference : null,
+    'reference' => $studentReferenceValid ? $studentReference : null,
+    'invalid_reference_rejected' => $studentReference !== '' && !$studentReferenceValid,
     'found' => false,
 );
-if ($studentReference !== '' && preg_match('/^DZN-STU-[0-9]{6}$/D', $studentReference) === 1) {
+if ($studentReferenceValid) {
     $readStatus = array();
     list($studentRow, $studentRead) = $readOperationalRow(
         "SELECT id,reference_code,status,archived_at,created_at FROM {$p}students WHERE reference_code=%s LIMIT 1",
@@ -1836,7 +1908,6 @@ if ($studentReference !== '' && preg_match('/^DZN-STU-[0-9]{6}$/D', $studentRefe
         $enrolmentIds = array_values(array_unique($enrolmentIds));
 
         $terms = array();
-        $termIds = array();
         $assignmentRows = array();
         if ($enrolmentIds === array()) {
             $readStatus['terms'] = 'ok';
@@ -1848,11 +1919,9 @@ if ($studentReference !== '' && preg_match('/^DZN-STU-[0-9]{6}$/D', $studentRefe
                  FROM {$p}terms WHERE enrolment_id IN ({$enrolmentIn}) ORDER BY enrolment_id,sequence_number,id"
             );
             $readStatus['terms'] = $termRead ? 'ok' : 'read_failed';
-            $terms = $mapRows($termRowsRaw, static function (array $row) use (&$termIds, $operationalSafeRef, $operationalSafeCode, $operationalSafeInt, $operationalSafeUtc): array {
-                $id = (int) ($row['id'] ?? 0);
-                if ($id > 0) $termIds[] = $id;
+            $terms = $mapRows($termRowsRaw, static function (array $row) use ($operationalSafeRef, $operationalSafeCode, $operationalSafeInt, $operationalSafeUtc): array {
                 return array(
-                    'id' => $id,
+                    'id' => (int) ($row['id'] ?? 0),
                     'reference_code' => $operationalSafeRef($row['reference_code'] ?? null),
                     'enrolment_id' => $operationalSafeInt($row['enrolment_id'] ?? null),
                     'sequence_number' => $operationalSafeInt($row['sequence_number'] ?? null),
@@ -1886,7 +1955,6 @@ if ($studentReference !== '' && preg_match('/^DZN-STU-[0-9]{6}$/D', $studentRefe
                 );
             });
         }
-        $termIds = array_values(array_unique($termIds));
 
         list($offerRowsRaw, $offerRead) = $readOperationalRows(
             "SELECT id,reference_code,state,plan_kind,currency,base_amount_minor,discount_total_minor,amount_due_minor,promotion_id,promotion_amount_minor,account_adjustment_id,account_adjustment_amount_minor,committed_sessions,source_kind,authority_basis,course_id,teacher_id,issued_at,expires_at
@@ -2279,6 +2347,7 @@ $operationalVerification = array(
     'read_only' => true,
     'finance_exception_verification' => $financeExceptionVerification,
     'attendance_delivery_verification' => $attendanceDeliveryVerification,
+    'direct_term_verification' => $directTermVerification,
     'student_payment_verification' => $studentPaymentVerification,
 );
 

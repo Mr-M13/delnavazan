@@ -1059,10 +1059,11 @@ is optional strict parity. Docker is required only for the runtime suites.
   the credential/reference decryption paths or write salts, an inconsistent booking confirmation is
   assessed with organizer OAuth health disabled rather than decrypting the Google secret, and the
   read-only `operational_verification` section reports sanitized Finance exception Lesson/period
-  linkage, attendance-case delivery/completion/snapshot/payability linkage, and (only when the
-  protected diagnostic workflow's optional validated `student_reference` input `^DZN-STU-[0-9]{6}$`
-  is supplied) that Student's payment/entitlement/lesson facts without names, contacts, secrets,
-  provider references or free-text notes; the same
+  linkage (including finalised canonical/legacy candidate Lessons and all-period candidates),
+  attendance-case delivery/completion/snapshot/payability linkage, direct-term activation job/actor/
+  worker state, and (only when the protected diagnostic workflow's optional validated
+  `student_reference` input `^DZN-STU-[0-9]{6}$` is supplied) that Student's payment/entitlement/
+  lesson facts without names, contacts, secrets, provider references or free-text notes; the same
   fixture against a prior-plugin copy lacking the dedicated isolated booking method fails closed
   without invoking the decrypting path, a versionless legacy cron option is reported unparsed and
   left byte-for-byte unchanged (the runner installs a process-local WP-CLI `--exec` guard

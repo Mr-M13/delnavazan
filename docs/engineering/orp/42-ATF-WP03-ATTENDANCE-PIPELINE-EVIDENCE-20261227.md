@@ -104,8 +104,9 @@ state directly). A zero value is compatible with all of the following:
    schedule version is historical and excluded from the current-applicable pending counter.
 5. **Settlement/finalisation happened partially or outside attendance.** Completed Lessons may
    lack an immutable Finance snapshot or payable evaluation (the 7 open
-   `snapshot_missing_for_lesson` exceptions are the known aggregate case; their exact Lesson
-   relation is unverified pending O-2). Presumed completion is deliberately pending-review rather
+   `snapshot_missing_for_lesson` exceptions are the known aggregate case; diagnostic `52196088059`
+   and record `45` supersede the earlier unverified relation with 19 legacy Introductory Lessons
+   and canonical Lesson 42). Presumed completion is deliberately pending-review rather
    than payable; production currently reports `presumed_completion_review: 0`.
 
 Therefore the missing settlement actor remains a real operational gap (O-1) and must be provisioned

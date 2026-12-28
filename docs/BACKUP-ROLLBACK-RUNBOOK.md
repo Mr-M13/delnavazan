@@ -66,9 +66,11 @@ changes constantly. Uploads and everything else are inside the archive.
    `deployment/qa/prune-production-backups.sh` and is not the one-step points below.
 3. **Never restore without reading the point first.** Run `--dry-run`; it verifies the manifest,
    both checksums, gzip/tar integrity and the schema pairing, and changes nothing.
-4. **Read the recorded build identity.** A point belongs to the code that produced it. If the
-   point is older than the deployed code, the tool refuses unless `--force`, and it prints the
-   `main-<12 SHA>` to redeploy.
+4. **Read the recorded build identity and schema pairing.** A point belongs to the code that
+   produced it. The tool checks the point's schema against the deployed code's schema constant (not
+   build freshness): if the point's schema is older or newer it refuses unless `--force`, and it
+   prints the `main-<12 SHA>` to redeploy. Deploy matching build code before restoring; use
+   `--force` only for the documented recovery exception.
 5. **Production is closed while a restore runs.** The tool enables maintenance mode itself,
    preserves an existing maintenance window, and only deactivates it after the restore verifies.
    If any step fails it leaves or re-enables maintenance mode; do not disable it by hand.
@@ -494,7 +496,8 @@ To run the isolated drill, export before invoking the restore tool:
 `WP_ENVIRONMENT_TYPE=production` (required by the tool and set only inside the isolated target),
 `DZN_BACKUP_ROOT=/srv/dzn-isolated/backups`, `DZN_BACKUP_WP_ROOT=/srv/dzn-isolated/site/public_html`
 (a non-production path whose final component must be `public_html` because the archive top-level
-directory and manifest `wordpress_root` are `public_html`; a root at
+directory is `public_html` and `restore-point.sh` extracts/requires
+`$stage/$(basename "$DZN_ROOT")/wp-config.php` and `wp-load.php`; a root at
 `~/domains/delnavazan.com/public_html`, even on the isolated VM, is treated as canonical production
 and refuses `--config-override`) and `DZN_RESTORE_SMOKE_URL=http://127.0.0.1:<isolated-port>` (never
 the production URL; with blocked egress the default production smoke would fail after the

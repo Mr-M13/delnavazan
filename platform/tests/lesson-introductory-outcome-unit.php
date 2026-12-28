@@ -6,6 +6,15 @@
  * standalone introductory Lesson can be completed by the authorised Lesson command. Both paths
  * use the same atomic Lesson transition and neither may touch a canonical Term Lesson.
  */
+namespace Delnavazan\Platform\Core\Application\Finance {
+    final class LessonFinanceOrchestrationService {
+        public function captureAfterCompletion(int $lessonId, string $trigger = 'completion'): array {
+            $GLOBALS['dzn_intro_outcome_capture'][] = array($lessonId, $trigger);
+            return array('state' => 'captured');
+        }
+    }
+}
+
 namespace {
     final class DznIntroOutcomeFakeWpdb {
         public string $prefix = 'wp_';
@@ -44,10 +53,12 @@ namespace {
         return $row;
     };
 
+    $GLOBALS['dzn_intro_outcome_capture'] = array();
     $GLOBALS['wpdb'] = new DznIntroOutcomeFakeWpdb();
     $service = new \Delnavazan\Platform\Core\Application\LessonService();
 
-    // A standalone introductory Lesson completes atomically through Lesson authority.
+    // A standalone introductory Lesson completes atomically through Lesson authority and then asks
+    // the Finance orchestration seam to capture its snapshot without coupling completion to success.
     $refresh();
     $service->completeScheduledIntroductory(41, 73);
     $assert(count($GLOBALS['wpdb']->updates) === 1, 'standalone completion must perform exactly one Lesson update');
@@ -55,6 +66,14 @@ namespace {
     $assert($update[1]['status'] === 'completed', 'standalone completion must record completed status');
     $assert(isset($update[1]['completed_at']) && (int) $update[1]['updated_by'] === 7, 'completion must stamp the completion instant and actor');
     $assert($update[2] === array('id' => 41, 'current_schedule_version_id' => 73, 'status' => 'scheduled'), 'completion must be fenced by the expected occurrence and prior state');
+    $assert($GLOBALS['dzn_intro_outcome_capture'] === array(array(41, 'legacy_intro_completion')), 'standalone completion must invoke Finance capture after commit with the legacy intro trigger');
+
+    // Replaying an already-completed legacy introductory Lesson converges without another Lesson
+    // update, while still offering the orchestration seam a chance to repair a missing snapshot.
+    $refresh(array('status' => 'completed'));
+    $service->completeScheduledIntroductory(41, 73);
+    $assert(count($GLOBALS['wpdb']->updates) === 1, 'an already-completed Lesson must not be updated again');
+    $assert(count($GLOBALS['dzn_intro_outcome_capture']) === 2, 'a completed replay must still invoke Finance capture convergence');
 
     // A booking-linked Lesson may not bypass the post-intro authority.
     $refresh(array('booking_request_id' => 91));
@@ -76,6 +95,7 @@ namespace {
     try { $service->completeScheduledIntroductory(41, 73); }
     catch (\InvalidArgumentException $error) { $blocked = $error->getMessage() === 'confirmed_intro_lesson_required'; }
     $assert($blocked && count($GLOBALS['wpdb']->updates) === 1, 'the legacy introductory command must not mutate a canonical Term Lesson');
+    $assert(count($GLOBALS['dzn_intro_outcome_capture']) === 2, 'refused completion attempts must not invoke Finance capture');
 
     echo "PASS introductory Lesson completion separates booking and standalone authority\n";
 }

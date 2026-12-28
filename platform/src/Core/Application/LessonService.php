@@ -24,11 +24,17 @@ final class LessonService { public function create(array $d,bool $withinTransact
 			if($bookingConfirmed&&$bookingRequestId<1)throw new \InvalidArgumentException('confirmed_intro_lesson_required');
 			if(!$bookingConfirmed&&$bookingRequestId>0)throw new \InvalidArgumentException('booking_linked_intro_requires_post_intro_outcome');
 			if((int)$lesson->current_schedule_version_id!==$expectedScheduleVersionId)throw new \InvalidArgumentException('confirmed_occurrence_required');
-			if((string)$lesson->status==='completed'){$wpdb->query('COMMIT');return;}
-			if(!in_array((string)$lesson->status,array('draft','scheduled'),true))throw new \InvalidArgumentException('Lesson not completable');
-			$changed=$wpdb->update($table,array('status'=>'completed','completed_at'=>$now,'updated_at'=>$now,'updated_by'=>$actor),array('id'=>$lessonId,'current_schedule_version_id'=>$expectedScheduleVersionId,'status'=>$lesson->status));
-			if($changed!==1)throw new \RuntimeException('Introductory Lesson completion changed concurrently');
+			if((string)$lesson->status!=='completed'){
+				if(!in_array((string)$lesson->status,array('draft','scheduled'),true))throw new \InvalidArgumentException('Lesson not completable');
+				$changed=$wpdb->update($table,array('status'=>'completed','completed_at'=>$now,'updated_at'=>$now,'updated_by'=>$actor),array('id'=>$lessonId,'current_schedule_version_id'=>$expectedScheduleVersionId,'status'=>$lesson->status));
+				if($changed!==1)throw new \RuntimeException('Introductory Lesson completion changed concurrently');
+			}
 			$wpdb->query('COMMIT');
 		}catch(\Throwable$e){$wpdb->query('ROLLBACK');throw$e;}
+		// Finance is a separate orchestration seam after the completion transaction. A missing rate
+		// or policy leaves the Lesson Finance pending with durable evidence and never reverses the
+		// completion; a replay converges on the one immutable snapshot.
+		try{(new Finance\LessonFinanceOrchestrationService())->captureAfterCompletion($lessonId,'legacy_intro_completion');}
+		catch(\Throwable $error){error_log('[Delnavazan finance] legacy introductory snapshot capture failed: '.$error->getMessage());}
 	}
 }

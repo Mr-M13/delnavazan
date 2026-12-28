@@ -402,6 +402,9 @@ $check(LessonFinanceCaptureContext::acceptsCompletionReason('presumed_completion
 $check(!LessonFinanceCaptureContext::acceptsCompletionReason('presumed_completion', 'canonical_lesson_completed'), 'Presumed completion must not claim an unrelated normal completion.');
 $check(!LessonFinanceCaptureContext::acceptsCompletionReason('teacher_confirmation', 'lesson_cancelled'), 'An unrelated lifecycle reason must never satisfy the capture proof.');
 $check(!LessonFinanceCaptureContext::acceptsCompletionReason('unknown_trigger', 'canonical_lesson_completed'), 'An unknown capture trigger must never satisfy the proof.');
+$check(LessonFinanceCaptureContext::acceptsCompletionReason('legacy_intro_completion', 'legacy_intro_completed'), 'Legacy introductory completion must capture against its durable legacy completion proof.');
+$check(!LessonFinanceCaptureContext::acceptsCompletionReason('legacy_intro_completion', 'canonical_lesson_completed'), 'A legacy introductory completion must not claim a canonical lifecycle reason.');
+$check(!LessonFinanceCaptureContext::acceptsCompletionReason('teacher_confirmation', 'legacy_intro_completed'), 'A canonical completion seam must not accept a legacy introductory completion reason.');
 
 if ($failures !== array()) {
     fwrite(STDERR, "Golden-hour pay unit failures:\n - " . implode("\n - ", $failures) . "\n");

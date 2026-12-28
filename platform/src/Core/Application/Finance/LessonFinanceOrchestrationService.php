@@ -121,7 +121,22 @@ final class LessonFinanceOrchestrationService {
         foreach ($this->schedules->versionsForLesson($lessonId) as $candidate) {
             if ((int) ($candidate->applicable_slot ?? 0) === 1) return $candidate;
         }
-        return null;
+        // A legacy-classified introductory Lesson has no canonical schedule-version row; its
+        // authoritative occurrence is the current, unsuperseded legacy schedule version that
+        // FinanceFacts::introContext() already reads. Returning that exact anchor lets automatic
+        // capture and the operator backfill seam use the same deterministic key and snapshot
+        // schedule_version_id without fabricating a canonical schedule row.
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        $legacy = $wpdb->get_row($wpdb->prepare(
+            "SELECT version_row.* FROM {$p}lesson_schedule_versions version_row
+             INNER JOIN {$p}lessons lesson ON lesson.id=version_row.lesson_id AND lesson.current_schedule_version_id=version_row.id
+             WHERE version_row.lesson_id=%d AND version_row.superseded_at IS NULL
+               AND lesson.record_model='legacy_phase1' AND lesson.lesson_type='introductory' AND lesson.term_id IS NULL
+             LIMIT 1",
+            $lessonId
+        ));
+        return is_object($legacy) ? $legacy : null;
     }
 
     private function teacherId(int $lessonId): int {

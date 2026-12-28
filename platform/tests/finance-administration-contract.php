@@ -1106,4 +1106,21 @@ $contains($financeAdmin, array(
     'Not configured · suggested ',
 ), 'Every unpriced region must be prefilled with its suggested amount in the regional price settings');
 
+// Legacy introductory Lessons complete through the legacy Lesson authority, never the canonical
+// lifecycle, so their Finance snapshot needs the same durable completion proof and legacy schedule
+// anchor. The operator recovery command is report-first and delegates entirely to the canonical
+// retry seam; it performs no direct database mutation itself.
+$lessonService = $read('src/Core/Application/LessonService.php');
+$orchestration = $read('src/Core/Application/Finance/LessonFinanceOrchestrationService.php');
+$captureContext = $read('src/Core/Application/Finance/LessonFinanceCaptureContext.php');
+$recoveryCommand = $read('src/Admin/Cli/FinanceRecoveryCommand.php');
+$contains($lessonService, array('captureAfterCompletion($lessonId,\'legacy_intro_completion\')', 'error_log(\'[Delnavazan finance] legacy introductory snapshot capture failed:'), 'Legacy introductory completion must invoke Finance capture after commit without reversing completion');
+$contains($orchestration, array('lesson_schedule_versions', 'current_schedule_version_id', "lesson.record_model='legacy_phase1'", "lesson.lesson_type='introductory'", 'lesson.term_id IS NULL'), 'Legacy introductory capture must use the current unsuperseded legacy schedule anchor');
+$contains($captureContext, array("'legacy_intro_completion'=>'legacy_intro_completed'", "record_model??'')!=='legacy_phase1'", "status??'')!=='completed'", 'lesson_schedule_versions'), 'The legacy intro completion proof must require durable legacy completion facts');
+$contains($recoveryCommand, array("add_command('dzn-finance'", 'function backfill_snapshot(', "CONFIRM = 'BACKFILL_FINANCE_SNAPSHOT'", "current_user_can('manage_options')", "current_user_can('dzn_manage_finance_statements')", 'retryCapture($lessonId)', 'No change made.'), 'Finance recovery must be admin-authorised, report-first and delegate to retryCapture');
+$contains($platform, array('FinanceRecoveryCommand::register()'), 'The Finance recovery CLI must be registered with the other WP-CLI operator commands');
+foreach (array('UPDATE ', 'INSERT INTO', 'DELETE FROM') as $forbiddenWrite) {
+    $assert(!str_contains($recoveryCommand, $forbiddenWrite), 'Finance recovery CLI must not write directly: ' . $forbiddenWrite);
+}
+
 echo "finance-administration-contract: OK\n";

@@ -20,9 +20,29 @@ final class FinanceGoldenHourRepository extends FinanceRepository {
         );
     }
 
+    /** Decisive snapshot-version detail read: failure is never mistaken for no committed bonus. */
+    public function bySnapshotVersionChecked(int $snapshotId, int $correctionId = 0, bool $lock = false): ?object {
+        return $this->oneChecked(
+            "SELECT * FROM {$this->p}finance_golden_hour_details WHERE snapshot_version_reference=%s" . ($lock ? ' FOR UPDATE' : ''),
+            'S' . $snapshotId . ':C' . $correctionId
+        );
+    }
+
     /** The detail of the effective snapshot/correction version of a Lesson. */
     public function byLessonEffective(int $lessonId, bool $lock = false): ?object {
         return $this->one(
+            "SELECT detail.* FROM {$this->p}finance_golden_hour_details detail
+             INNER JOIN {$this->p}finance_lesson_snapshots snapshot ON snapshot.id=detail.snapshot_id
+             LEFT JOIN {$this->p}finance_snapshot_corrections correction ON correction.snapshot_id=snapshot.id AND correction.applicable_slot=1
+             WHERE snapshot.lesson_id=%d AND detail.snapshot_version_reference=CONCAT('S',snapshot.id,':C',COALESCE(correction.id,0))
+             ORDER BY detail.id DESC LIMIT 1" . ($lock ? ' FOR UPDATE' : ''),
+            $lessonId
+        );
+    }
+
+    /** Decisive effective-detail read: failure is never mistaken for an absent committed bonus. */
+    public function byLessonEffectiveChecked(int $lessonId, bool $lock = false): ?object {
+        return $this->oneChecked(
             "SELECT detail.* FROM {$this->p}finance_golden_hour_details detail
              INNER JOIN {$this->p}finance_lesson_snapshots snapshot ON snapshot.id=detail.snapshot_id
              LEFT JOIN {$this->p}finance_snapshot_corrections correction ON correction.snapshot_id=snapshot.id AND correction.applicable_slot=1

@@ -1,6 +1,8 @@
 <?php
 namespace Delnavazan\Platform\Core\Infrastructure\Repository;
 
+use Delnavazan\Platform\Core\Application\Finance\FinanceRule;
+
 /** Persistence boundary for the Phase 2A.2-U per-Lesson snapshots and their correction chain. */
 final class FinanceSnapshotRepository extends FinanceRepository {
     public function __construct(){parent::__construct();}
@@ -17,6 +19,10 @@ final class FinanceSnapshotRepository extends FinanceRepository {
     /** The newest applicable correction of a snapshot, or `null` when the snapshot stands uncorrected. */
     public function applicableCorrection(int $snapshotId,bool $lock=false):?object{
         return $this->one("SELECT * FROM {$this->p}finance_snapshot_corrections WHERE snapshot_id=%d AND applicable_slot=1".($lock?' FOR UPDATE':''),$snapshotId);
+    }
+    /** Decisive correction read: a failed query is never mistaken for an uncorrected snapshot. */
+    public function applicableCorrectionChecked(int $snapshotId,bool $lock=false):?object{
+        return $this->oneChecked("SELECT * FROM {$this->p}finance_snapshot_corrections WHERE snapshot_id=%d AND applicable_slot=1".($lock?' FOR UPDATE':''),$snapshotId);
     }
     public function corrections(int $snapshotId,bool $lock=false):array{
         return $this->many("SELECT * FROM {$this->p}finance_snapshot_corrections WHERE snapshot_id=%d ORDER BY correction_sequence,id".($lock?' FOR UPDATE':''),$snapshotId);
@@ -48,6 +54,10 @@ final class FinanceSnapshotRepository extends FinanceRepository {
     }
     public function correctionsForLesson(int $lessonId):array{
         return $this->many("SELECT * FROM {$this->p}finance_snapshot_corrections WHERE lesson_id=%d ORDER BY id",$lessonId);
+    }
+    /** Number of recorded capture refusals for this Lesson; used to advance the convergence retry key. */
+    public function refusedCaptureCount(int $lessonId):int{
+        return (int)$this->value("SELECT COUNT(*) FROM {$this->p}finance_snapshot_commands WHERE lesson_id=%d AND operation='capture' AND result_state=%s",$lessonId,FinanceRule::COMMAND_REFUSAL_STATE);
     }
     public function command(string $digest):?object{return $this->one("SELECT * FROM {$this->p}finance_snapshot_commands WHERE command_key_digest=%s",$digest);}
     public function commandById(int $id):?object{return $this->one("SELECT * FROM {$this->p}finance_snapshot_commands WHERE id=%d",$id);}

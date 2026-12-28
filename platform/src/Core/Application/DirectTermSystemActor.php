@@ -73,6 +73,16 @@ final class DirectTermSystemActor {
         }
     }
 
+    /** Whether a valid, narrowly scoped direct-Term automation principal is configured. */
+    public static function isConfigured(): bool {
+        try {
+            self::ensure();
+            return true;
+        } catch (\Throwable $error) {
+            return false;
+        }
+    }
+
     /** Resolve and validate the configured principal (read-only, fail-closed). */
     public static function ensure(): int {
         $userId = (int) get_option(self::USER_OPTION, 0);
@@ -98,6 +108,22 @@ final class DirectTermSystemActor {
     }
 
     private static function applyProvision(): int {
+        // Ownership preflight BEFORE any role, user or option write. The configured option alone is
+        // not proof of ownership: an existing reserved-login account must already carry the trusted
+        // plugin marker, and a configured non-reserved account must be a marked principal too.
+        $configuredUserId = (int) get_option(self::USER_OPTION, 0);
+        $existingUser = get_user_by('login', self::LOGIN);
+        if ($existingUser instanceof \WP_User && get_user_meta((int) $existingUser->ID, self::USER_MARKER, true) !== '1') {
+            throw new \RuntimeException('direct_term_automation_actor_conflict');
+        }
+        if ($configuredUserId > 0) {
+            $configuredUser = get_user_by('id', $configuredUserId);
+            if ($configuredUser instanceof \WP_User
+                && get_user_meta($configuredUserId, self::USER_MARKER, true) !== '1'
+                && (!$existingUser instanceof \WP_User || (int) $existingUser->ID !== $configuredUserId)) {
+                throw new \RuntimeException('direct_term_automation_actor_conflict');
+            }
+        }
         $role = get_role(self::ROLE);
         if (!$role) {
             $role = add_role(self::ROLE, 'Delnavazan Direct-Term Automation', array_fill_keys(self::CAPABILITIES, true));
@@ -111,12 +137,8 @@ final class DirectTermSystemActor {
         }
         self::assertRoleCapabilities($role);
 
-        $configuredUserId = (int) get_option(self::USER_OPTION, 0);
-        $user = get_user_by('login', self::LOGIN);
+        $user = $existingUser;
         if ($user instanceof \WP_User) {
-            if (get_user_meta((int) $user->ID, self::USER_MARKER, true) !== '1' && $configuredUserId !== (int) $user->ID) {
-                throw new \RuntimeException('direct_term_automation_actor_conflict');
-            }
             $userId = (int) $user->ID;
             $user->set_role(self::ROLE);
             foreach ((array) ($user->caps ?? array()) as $capability => $granted) {

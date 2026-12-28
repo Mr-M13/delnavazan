@@ -27,7 +27,7 @@ dzn_u_fix_settle(array($lessonA,$lessonB));
 $policies->record('FINANCE_STATEMENT_TIMEZONE',array('policy_value'=>'UTC','value_type'=>'timezone','effective_from'=>gmdate('Y-m-d H:i:s',$now-7200),'evidence_channel'=>'staff_record','evidence_reference'=>'u-conc-timezone','evidence_at'=>gmdate('Y-m-d H:i:s')),dzn_u_fix_key('conc-timezone'));
 $statement=$statements->draft((int)$first['teacher_id'],$periodStart,$periodEnd,dzn_u_fix_key('conc-draft'));
 $issued=$statements->issue((int)$statement['statement_id'],dzn_u_fix_key('conc-issue'));
-$teacherException=FinanceSupport::exception('snapshot_missing_for_lesson','Concurrency fixture: teacher-scoped exception',array('teacher_id'=>(int)$first['teacher_id']),1,gmdate('Y-m-d H:i:s'),null);
+$teacherException=FinanceSupport::exception('reconciliation_finding_open','Concurrency fixture: teacher-scoped exception',array('teacher_id'=>(int)$first['teacher_id']),1,gmdate('Y-m-d H:i:s'),null);
 $teacherless=FinanceSupport::exception('policy_effective_from_precedes_recorded_consumption','Concurrency fixture: teacher-less exception',array(),1,gmdate('Y-m-d H:i:s'),null);
 // A policy key nothing has consumed yet, for the policy races.
 $state=array(

@@ -31,6 +31,14 @@ namespace {
 namespace Delnavazan\Platform\Core\Application {
     final class DirectTermSystemActor {
         public const USER_OPTION = 'dzn_direct_term_automation_user_id';
+        public static bool $configured = true;
+        public static array $ensureCalls = array();
+        public static function isConfigured(): bool { return self::$configured; }
+        public static function ensure(): int {
+            self::$ensureCalls[] = 1;
+            if (!self::$configured) throw new \RuntimeException('direct_term_automation_actor_invalid');
+            return 1;
+        }
     }
 }
 
@@ -230,7 +238,8 @@ namespace {
         'id' => 1, 'entitlement_id' => 11, 'term_id' => 13, 'offer_id' => 36, 'purchase_id' => 11,
         'state' => $state, 'attempt_count' => $attempts, 'last_error_code' => $error,
     );
-    $resetCli = static function (array $jobs) use ($repoClass, $workerClass): void {
+    $actorClass = \Delnavazan\Platform\Core\Application\DirectTermSystemActor::class;
+    $resetCli = static function (array $jobs) use ($repoClass, $workerClass, $actorClass): void {
         $repoClass::$jobs = $jobs;
         $workerClass::$requeueCalls = array();
         $workerClass::$runCalls = array();
@@ -238,6 +247,8 @@ namespace {
         $workerClass::$runThrow = null;
         WP_CLI::$logs = array();
         WP_CLI::$successes = array();
+        $actorClass::$configured = true;
+        $actorClass::$ensureCalls = array();
     };
 
     $resetCli(array(1 => $job('failed', 'direct_term_automation_unconfigured')));
@@ -288,6 +299,28 @@ namespace {
     $caught = null;
     try { $command->retry_job(array('1'), array('confirm' => 'RETRY_DIRECT_TERM_JOB')); } catch (DznDtFakeWpCliExit $error) { $caught = $error; }
     $assert($caught !== null && $caught->getMessage() === 'direct_term_retry_failed', 'Raw worker exception text must be sanitized to a controlled code.');
+
+    // CM-20261228-06: actor principal validation happens before requeue, so an invalid actor
+    // cannot reset attempt/error evidence, and malformed identifiers are refused before reads.
+    $resetCli(array(1 => $job('failed', 'direct_term_automation_unconfigured')));
+    $actorClass::$configured = false;
+    $caught = null;
+    try { $command->retry_job(array('1'), array('confirm' => 'RETRY_DIRECT_TERM_JOB')); } catch (DznDtFakeWpCliExit $error) { $caught = $error; }
+    $assert($caught !== null && $caught->getMessage() === 'direct_term_automation_actor_invalid', 'Confirmed retry must validate the actor principal and report its controlled error.');
+    $assert(count($actorClass::$ensureCalls) === 1 && $workerClass::$requeueCalls === array() && $workerClass::$runCalls === array(), 'An invalid actor must be rejected before requeue and never reset the job.');
+
+    $resetCli(array(1 => $job('failed', 'direct_term_automation_unconfigured')));
+    $actorClass::$configured = false;
+    $command->retry_job(array('1'), array());
+    $assert(str_contains(implode("\n", WP_CLI::$logs), 'Actor configured: unconfigured.') && $workerClass::$requeueCalls === array() && $workerClass::$runCalls === array(), 'Report mode must report an invalid actor as unconfigured without touching the job.');
+
+    foreach (array('0', '01', '1.0', '1e2', '-1', 'abc', '9223372036854775808', '99999999999999999999', ' 1') as $malformedId) {
+        $resetCli(array(1 => $job('failed', 'direct_term_automation_unconfigured')));
+        $caught = null;
+        try { $command->retry_job(array($malformedId), array()); } catch (DznDtFakeWpCliExit $error) { $caught = $error; }
+        $assert($caught !== null && str_starts_with($caught->getMessage(), 'A positive direct-Term activation job id is required'), 'Malformed Direct-Term job id must be refused: ' . $malformedId);
+        $assert($workerClass::$requeueCalls === array() && $workerClass::$runCalls === array(), 'Malformed Direct-Term job id must not reach the worker.');
+    }
 
     echo "Direct no-intro Term renewal unit passed\n";
 }

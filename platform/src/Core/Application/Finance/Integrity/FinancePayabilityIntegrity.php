@@ -20,7 +20,18 @@ final class FinancePayabilityIntegrity {
     public static function effective(int $lessonId,?FinancePayabilityRepository $evaluations=null,?FinanceSnapshotRepository $snapshots=null):?object{
         $evaluations??=new FinancePayabilityRepository();
         $snapshots??=new FinanceSnapshotRepository();
-        $rows=$evaluations->evaluations($lessonId);
+        $rows=$evaluations->evaluationsChecked($lessonId);
+        return self::effectiveFromRows($lessonId,$rows,$evaluations,$snapshots);
+    }
+
+    /**
+     * Validate an already-read evaluation chain. The caller supplies checked rows when it needs a
+     * decisive read (a failed query must throw rather than look like an absent evaluation); empty
+     * rows still mean no recorded evaluation.
+     */
+    public static function effectiveFromRows(int $lessonId,array $rows,?FinancePayabilityRepository $evaluations=null,?FinanceSnapshotRepository $snapshots=null):?object{
+        $evaluations??=new FinancePayabilityRepository();
+        $snapshots??=new FinanceSnapshotRepository();
         if($rows===array())return null;
         $applicable=null;$previous=null;
         foreach($rows as $index=>$row){

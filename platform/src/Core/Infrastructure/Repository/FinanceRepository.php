@@ -23,6 +23,20 @@ abstract class FinanceRepository {
     protected function one(string $sql,...$args):?object{global $wpdb;return $wpdb->get_row($args===array()?$sql:$wpdb->prepare($sql,...$args));}
     protected function many(string $sql,...$args):array{global $wpdb;$rows=$wpdb->get_results($args===array()?$sql:$wpdb->prepare($sql,...$args));return is_array($rows)?$rows:array();}
     protected function value(string $sql,...$args):mixed{global $wpdb;return $wpdb->get_var($args===array()?$sql:$wpdb->prepare($sql,...$args));}
+    /** Decisive single-row read: a failed query is never mistaken for an absent row. */
+    protected function oneChecked(string $sql,...$args):?object{
+        global $wpdb;$wpdb->last_error='';
+        $row=$wpdb->get_row($args===array()?$sql:$wpdb->prepare($sql,...$args));
+        if($wpdb->last_error!==''||($row!==null&&!is_object($row)))throw new \RuntimeException('upstream_aggregate_invalid');
+        return is_object($row)?$row:null;
+    }
+    /** Decisive multi-row read: a failed query is never mistaken for an empty result set. */
+    protected function manyChecked(string $sql,...$args):array{
+        global $wpdb;$wpdb->last_error='';
+        $rows=$wpdb->get_results($args===array()?$sql:$wpdb->prepare($sql,...$args));
+        if($wpdb->last_error!==''||!is_array($rows))throw new \RuntimeException('upstream_aggregate_invalid');
+        return $rows;
+    }
     protected function insert(string $table,array $data,string $message):int{return FinanceSupport::insertRow($table,$data,$message);}
     protected function cas(string $table,array $values,array $where,string $message):int{return FinanceSupport::compareAndSwap($table,$values,$where,$message);}
     /** Assign the stable public handle of a row once, immediately after its first insert. */

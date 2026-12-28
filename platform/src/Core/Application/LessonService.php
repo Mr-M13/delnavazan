@@ -16,7 +16,7 @@ final class LessonService { public function create(array $d,bool $withinTransact
 		if(!current_user_can('dzn_manage_lessons'))throw new \RuntimeException('Unauthorized');
 		if($lessonId<1||$expectedScheduleVersionId<1)throw new \InvalidArgumentException('Introductory Lesson and occurrence required');
 		global $wpdb;$table=$wpdb->prefix.'dzn_lessons';$now=gmdate('Y-m-d H:i:s');$actor=get_current_user_id();
-		$wpdb->query('START TRANSACTION');
+		if($wpdb->query('START TRANSACTION')===false)throw new \RuntimeException('intro_lesson_transaction_failed');
 		try{
 			$lesson=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$table} WHERE id=%d FOR UPDATE",$lessonId));
 			if(!$lesson||($lesson->record_model??null)!=='legacy_phase1'||(string)$lesson->lesson_type!=='introductory'||$lesson->enrolment_id!==null||$lesson->term_id!==null||$lesson->archived_at!==null)throw new \InvalidArgumentException('confirmed_intro_lesson_required');
@@ -29,7 +29,7 @@ final class LessonService { public function create(array $d,bool $withinTransact
 				$changed=$wpdb->update($table,array('status'=>'completed','completed_at'=>$now,'updated_at'=>$now,'updated_by'=>$actor),array('id'=>$lessonId,'current_schedule_version_id'=>$expectedScheduleVersionId,'status'=>$lesson->status));
 				if($changed!==1)throw new \RuntimeException('Introductory Lesson completion changed concurrently');
 			}
-			$wpdb->query('COMMIT');
+			if($wpdb->query('COMMIT')===false)throw new \RuntimeException('intro_lesson_commit_failed');
 		}catch(\Throwable$e){$wpdb->query('ROLLBACK');throw$e;}
 		// Finance is a separate orchestration seam after the completion transaction. A missing rate
 		// or policy leaves the Lesson Finance pending with durable evidence and never reverses the

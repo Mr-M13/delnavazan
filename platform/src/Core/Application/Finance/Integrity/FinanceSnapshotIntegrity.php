@@ -50,7 +50,7 @@ final class FinanceSnapshotIntegrity {
         if((int)$context['teacher_id']!==(int)$snapshot->teacher_id||(int)$context['course_id']!==(int)$snapshot->course_id)throw new \RuntimeException('snapshot_derivation_mismatch');
         if($context['occurrence_starts_at_utc']!==(string)$snapshot->snapshot_instant_utc)throw new \RuntimeException('snapshot_derivation_mismatch');
         if((string)$context['kind']!==(string)$snapshot->lesson_kind)throw new \RuntimeException('snapshot_derivation_mismatch');
-        $correction=$snapshots->applicableCorrection((int)$snapshot->id);
+        $correction=$snapshots->applicableCorrectionChecked((int)$snapshot->id);
         if($correction){
             if((int)$correction->snapshot_id!==(int)$snapshot->id||(int)$correction->lesson_id!==(int)$snapshot->lesson_id)throw new \RuntimeException('snapshot_derivation_mismatch');
             if(!hash_equals((string)$snapshot->derivation_digest,(string)$correction->prior_snapshot_digest))throw new \RuntimeException('snapshot_derivation_mismatch');

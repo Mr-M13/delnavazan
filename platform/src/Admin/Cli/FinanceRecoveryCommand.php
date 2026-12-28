@@ -2,6 +2,8 @@
 namespace Delnavazan\Platform\Admin\Cli;
 
 use Delnavazan\Platform\Core\Application\Finance\FinanceFacts;
+use Delnavazan\Platform\Core\Application\Finance\FinanceRule;
+use Delnavazan\Platform\Core\Application\Finance\FinanceReconciliationService;
 use Delnavazan\Platform\Core\Application\Finance\FinancePolicyService;
 use Delnavazan\Platform\Core\Application\Finance\LessonPayabilityService;
 use Delnavazan\Platform\Core\Application\Finance\TeacherRateService;
@@ -19,6 +21,15 @@ final class FinanceRecoveryCommand {
 
     public static function register(): void {
         if (class_exists('\WP_CLI')) \WP_CLI::add_command('dzn-finance', __CLASS__);
+    }
+
+    /** Strict canonical positive identifier argument; rejects signs, leading zeros, text and overflow. */
+    private static function positiveIdArgument(mixed $raw, string $message): int {
+        $value = is_string($raw) ? $raw : '';
+        if ($value === '' || preg_match('/^[1-9][0-9]{0,18}$/D', $value) !== 1) \WP_CLI::error($message);
+        $id = filter_var($value, FILTER_VALIDATE_INT, array('options' => array('min_range' => 1)));
+        if (!is_int($id) || (string) $id !== $value) \WP_CLI::error($message);
+        return $id;
     }
 
     /** Every mutating manual command must run as a real administrator with statement authority. */
@@ -50,8 +61,7 @@ final class FinanceRecoveryCommand {
      */
     public function backfill_snapshot(array $args, array $assoc): void {
         self::requireOperator();
-        $lessonId = isset($args[0]) ? (int) $args[0] : 0;
-        if ($lessonId < 1) \WP_CLI::error('A positive Lesson id is required: wp dzn-finance backfill-snapshot <lesson-id> --user=<administrator_id>');
+        $lessonId = self::positiveIdArgument($args[0] ?? null, 'A positive Lesson id is required: wp dzn-finance backfill-snapshot <lesson-id> --user=<administrator_id>');
         global $wpdb;
         $p = $wpdb->prefix . 'dzn_';
         $lesson = $wpdb->get_row($wpdb->prepare(
@@ -70,8 +80,21 @@ final class FinanceRecoveryCommand {
         }
         if ($confirm !== self::CONFIRM) {
             if ($snapshotId > 0) {
-                \WP_CLI::log('Lesson ' . $lessonId . ' already has immutable Finance snapshot #' . $snapshotId . '; no change made. Re-run with --confirm=' . self::CONFIRM . ' to converge payability through the canonical Finance retry seam.');
+                $payabilityFact = self::effectivePayability($lessonId);
+                \WP_CLI::log('Lesson ' . $lessonId . ' already has immutable Finance snapshot #' . $snapshotId . '. No missing-snapshot recovery is offered or performed for an existing snapshot; the immutable snapshot and any effective payability evaluation (including an authorised override) are never overwritten.');
+                \WP_CLI::log('Existing snapshot payability=' . $payabilityFact['state']
+                    . ($payabilityFact['disposition'] !== null ? ' (' . $payabilityFact['disposition'] . ')' : '')
+                    . ' open_capture_debt=' . (self::openCaptureDebtCount($lessonId) > 0 ? 'yes' : 'no') . '.');
                 \WP_CLI::log(self::preflight($lessonId));
+                if ($payabilityFact['state'] === 'present' && self::openCaptureDebtCount($lessonId) === 0) {
+                    \WP_CLI::log('No change made and no confirmation is needed: the snapshot and effective payability already exist. Do not re-run with --confirm on this Lesson.');
+                } elseif ($payabilityFact['state'] === 'missing') {
+                    \WP_CLI::log('No change made. Effective payability is genuinely missing; --confirm=' . self::CONFIRM . ' only verifies the existing snapshot and initializes payability through the canonical Finance retry seam.');
+                } elseif ($payabilityFact['state'] === 'present') {
+                    \WP_CLI::log('No change made. An open capture debt exists for this existing snapshot; --confirm=' . self::CONFIRM . ' verifies the snapshot and clears that debt without re-evaluating the effective payability.');
+                } else {
+                    \WP_CLI::log('No change made. Effective payability could not be read; resolve the read failure before any confirmation.');
+                }
                 return;
             }
             \WP_CLI::log('DRY_RUN lesson=' . $lessonId
@@ -85,6 +108,17 @@ final class FinanceRecoveryCommand {
             \WP_CLI::log(self::preflight($lessonId));
             \WP_CLI::log('No change made. Re-run with --confirm=' . self::CONFIRM . ' to capture the immutable snapshot through the canonical Finance retry seam.');
             return;
+        }
+        if ($snapshotId > 0) {
+            $payabilityFact = self::effectivePayability($lessonId);
+            if ($payabilityFact['state'] === 'present' && self::openCaptureDebtCount($lessonId) === 0) {
+                \WP_CLI::success('Immutable Finance snapshot #' . $snapshotId . ' and effective payability (' . $payabilityFact['disposition'] . ') already exist for Lesson ' . $lessonId . '; no change made. No snapshot, evaluation or override was written.');
+                return;
+            }
+            if ($payabilityFact['state'] === 'unavailable') {
+                \WP_CLI::error('Effective payability could not be read for Lesson ' . $lessonId . '; no change was made.');
+                return;
+            }
         }
         $result = array();
         try {
@@ -108,6 +142,64 @@ final class FinanceRecoveryCommand {
             . ' (payability=' . preg_replace('/[^a-z0-9_]/', '', (string) ($result['payability'] ?? 'unknown')) . ').');
     }
 
+    /**
+     * Report authoritative exact-exception/per-Teacher/per-period reconciliation evidence for resolving
+     * a lessonless snapshot exception. Read-only: it never creates a run, resolves an exception or changes
+     * a Finance fact. Uses the same exact-exception validator as resolution.
+     *
+     * ## OPTIONS
+     *
+     * <exception-id>
+     * : Positive lesson-less snapshot exception id.
+     *
+     * <batch-run-id>
+     * : Completed statement batch run id that originated the exception's Teacher snapshot gap.
+     *
+     * ## EXAMPLE
+     *     wp dzn-finance lessonless-evidence 12 11 --user=1
+     */
+    public function lessonless_evidence(array $args, array $assoc): void {
+        self::requireOperator();
+        $exceptionId = self::positiveIdArgument($args[0] ?? null, 'A positive lessonless snapshot exception id is required: wp dzn-finance lessonless-evidence <exception-id> <batch-run-id> --user=<administrator_id>');
+        $batchRunId = self::positiveIdArgument($args[1] ?? null, 'A positive completed statement batch run id is required: wp dzn-finance lessonless-evidence <exception-id> <batch-run-id> --user=<administrator_id>');
+        $now = gmdate('Y-m-d H:i:s');
+        try {
+            $evidence = (new FinanceReconciliationService())->lessonlessEvidence($exceptionId, $batchRunId, $now);
+        } catch (\InvalidArgumentException $error) {
+            $code = trim($error->getMessage()) !== '' ? trim($error->getMessage()) : 'finance_reconciliation_evidence_invalid';
+            \WP_CLI::error($code);
+            return;
+        }
+        \WP_CLI::success('Lessonless resolution evidence: exception=' . $exceptionId
+            . ' teacher=' . $evidence['teacher_id']
+            . ' batch_run=' . $batchRunId
+            . ' period=' . $evidence['period_start'] . '..' . $evidence['period_end']
+            . ' affected_periods=' . $evidence['periods_label']
+            . ' evidence_digest=' . $evidence['evidence_digest'] . '.');
+    }
+
+    /** Separate snapshot/payability evidence for an existing snapshot; read-only. */
+    private static function effectivePayability(int $lessonId): array {
+        try {
+            $payability = (new LessonPayabilityService())->effective($lessonId);
+            if ($payability === null) return array('state' => 'missing', 'disposition' => null);
+            $disposition = preg_replace('/[^a-z0-9_]/', '', (string) ($payability['disposition'] ?? ''));
+            return array('state' => 'present', 'disposition' => $disposition === '' ? 'unknown' : $disposition);
+        } catch (\Throwable $error) {
+            return array('state' => 'unavailable', 'disposition' => null);
+        }
+    }
+
+    /** Number of open exact-Lesson snapshot capture debts; read-only. */
+    private static function openCaptureDebtCount(int $lessonId): int {
+        global $wpdb;
+        $p = $wpdb->prefix . 'dzn_';
+        return (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$p}finance_exceptions WHERE reason_code='snapshot_missing_for_lesson' AND lesson_id=%d AND state='open'",
+            $lessonId
+        ));
+    }
+
     /** Read-only capture-readiness facts for report mode; never writes or exposes amounts/rates. */
     private static function preflight(int $lessonId): string {
         try {
@@ -121,7 +213,7 @@ final class FinanceRecoveryCommand {
             $rate = (new TeacherRateService())->resolveFor((int) $facts['teacher_id'], (int) $facts['course_id'], $instant);
             $rateState = !empty($rate['resolved']) ? 'ok' : 'gap';
             $payability = (new LessonPayabilityService())->effective($lessonId);
-            $payabilityState = $payability === null ? 'pending' : preg_replace('/[^a-z0-9_]/', '', (string) ($payability['disposition'] ?? 'pending'));
+            $payabilityState = $payability === null ? 'not_evaluated' : preg_replace('/[^a-z0-9_]/', '', (string) ($payability['disposition'] ?? 'pending'));
             return 'preflight=ok intro_policy=' . $introPolicy
                 . ' rate=' . $rateState
                 . ' payability=' . ($payabilityState !== '' ? $payabilityState : 'pending')

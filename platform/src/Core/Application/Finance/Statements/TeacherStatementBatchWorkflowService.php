@@ -50,7 +50,10 @@ final class TeacherStatementBatchWorkflowService {
             $decoded = json_decode((string) $existing->result_json, true);
             if (is_array($decoded)) return $decoded + array('idempotent' => true, 'run_id' => (int) $existing->id);
         }
-        $result = $this->batch->runPeriod($period, array('issue' => '', 'email' => '', 'teacher_ids' => $teacherIds), $key . ':drafts');
+        // The batch key is derived from the durable batch run_key rather than the operator's
+        // free-text command key, so every draft refusal command is durably bound to this exact
+        // manual draft batch row (manual_drafts mode) for later Finance evidence verification.
+        $result = $this->batch->runPeriod($period, array('issue' => '', 'email' => '', 'teacher_ids' => $teacherIds), 'manual-draft:' . $runKey);
         $result['run_id'] = $this->record($runKey, $period, 'manual_drafts', $result);
         return $result;
     }

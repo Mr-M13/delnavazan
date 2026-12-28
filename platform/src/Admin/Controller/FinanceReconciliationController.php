@@ -43,11 +43,12 @@ final class FinanceReconciliationController {
         check_admin_referer(self::RESOLVE_ACTION);
         $exceptionId=absint($_POST['exception_id']??0);
         $note=trim(sanitize_textarea_field((string)wp_unslash($_POST['resolution_note']??'')));
+        $evidenceBatchRunId=absint($_POST['evidence_batch_run_id']??0);
         $commandKey=sanitize_text_field((string)wp_unslash($_POST['command_key']??''));
         if($commandKey==='')$commandKey='finance-exception-'.wp_generate_uuid4();
         try{
             if($exceptionId<1)throw new \InvalidArgumentException('finance_exception_required');
-            (new FinanceReconciliationService())->resolveException($exceptionId,array('resolution_note'=>$note),$commandKey);
+            (new FinanceReconciliationService())->resolveException($exceptionId,array('resolution_note'=>$note,'evidence_batch_run_id'=>$evidenceBatchRunId),$commandKey);
             $notice=array('ok'=>true,'message'=>'Exception resolved and audited. Nothing was repaired automatically.');
         }catch(\Throwable $error){
             error_log('[Delnavazan finance] exception resolution refused: '.get_class($error).' '.$error->getMessage());
@@ -208,6 +209,13 @@ final class FinanceReconciliationController {
         }
         return match($code){
             'finance_exception_required'=>'Choose the exception to resolve.',
+            'finance_reconciliation_evidence_required'=>'Resolving a lesson-less snapshot exception requires the completed statement batch run ID and a fresh Teacher/period preview.',
+            'finance_reconciliation_evidence_invalid'=>'The selected batch run is not a completed Teacher/period evidence run covering this exception.',
+            'finance_reconciliation_evidence_missing'=>'The Teacher/period preview still reports missing or pending Finance facts; recover them before resolving this exception.',
+            'finance_reconciliation_evidence_unavailable'=>'The Teacher/period preview could not be read; nothing was resolved.',
+            'finance_reconciliation_evidence_empty'=>'The selected batch period has no active Lessons for this Teacher; choose the authoritative batch period.',
+            'finance_reconciliation_evidence_period_invalid'=>'The selected batch run has no valid historical period.',
+            'finance_reconciliation_evidence_provenance_missing'=>'No completed statement batch run records this Teacher\'s snapshot-missing gap with a traceable period; leave this legacy exception open and escalate.',
             'finance_parent_not_live'=>'This exception changed while you were working. Reload and review it.',
             'finance_vocabulary_member_not_allowed'=>'Record a short note that explains the resolution.',
             'snapshot_lesson_not_finalised'=>'Only a completed, finalised Lesson can have its snapshot captured. Complete or finalise the Lesson first, then retry.',
@@ -234,7 +242,7 @@ final class FinanceReconciliationController {
         $notice=self::notice();
         if(is_array($notice))echo '<div class="notice '.($notice['ok']?'notice-success':'notice-error').' inline is-dismissible"><p>'.esc_html((string)$notice['message']).'</p></div>';
         echo '<div class="notice notice-info"><p><strong>Pending Lesson snapshots:</strong> where an exception names a Lesson and is not attached to a Statement, use <em>Retry snapshot capture</em>. The retry creates the missing snapshot and clears the exception when it succeeds; it is safe to repeat and never double-counts. Rows without a Lesson ID cannot be retried because no exact Lesson can be targeted. Statement-scoped exceptions cannot be cleared by Retry capture alone; review or withdraw/re-draft the Statement. <strong>Resolve without repair</strong> is not a retry: it closes the exception with a note and does not create a snapshot or change an amount. If the retry says the Lesson is not finalised, complete or finalise the Lesson first.</p>'
-            .'<p>Runs and findings are read-only and repair nothing. A blocking finding keeps the Teacher\'s statement refused for the period it covers until that exception is resolved.</p></div>';
+            .'<p>Runs and findings are read-only and repair nothing. A blocking finding keeps the Teacher\'s statement refused for the period it covers until that exception is resolved.</p><p><strong>Lesson-less snapshot exceptions</strong> require the ID of a completed statement batch run plus a fresh per-Teacher/per-period preview with zero missing snapshots/payability facts; the resolution revalidates that evidence live and records its digest. Use <code>wp dzn-finance lessonless-evidence &lt;exception-id&gt; &lt;batch-run-id&gt; --user=&lt;administrator-id&gt;</code> to inspect the authoritative preview before resolving.</p></div>';
         $exceptions=(array)$wpdb->get_results("SELECT reason_code,severity,state,COUNT(*) AS total FROM {$p}finance_exceptions GROUP BY reason_code,severity,state ORDER BY reason_code");
         echo '<h2>Exceptions by reason</h2><table class="widefat"><thead><tr><th>Reason</th><th>Severity</th><th>State</th><th>Count</th></tr></thead><tbody>';
         foreach($exceptions as $row)echo '<tr><td>'.esc_html((string)$row->reason_code).'</td><td>'.esc_html((string)$row->severity).'</td><td>'.esc_html((string)$row->state).'</td><td>'.esc_html((string)$row->total).'</td></tr>';
@@ -266,6 +274,7 @@ final class FinanceReconciliationController {
                         .'<input type="hidden" name="exception_id" value="'.esc_attr((string)$row->id).'">'
                         .'<input type="hidden" name="command_key" value="'.esc_attr('finance-exception-'.$row->id.'-'.wp_generate_uuid4()).'">'
                         .wp_nonce_field(self::RESOLVE_ACTION,'_wpnonce',true,false)
+                        .($isSnapshot&&!$hasLesson?'<label>Completed statement batch run ID<input type="number" name="evidence_batch_run_id" min="1" required></label> ':'')
                         .'<label>Resolution note<input type="text" name="resolution_note" maxlength="190" required></label> '
                         .'<button class="button button-small">Resolve without repair</button></form>';
                     if($isSnapshot&&$hasLesson&&!$hasStatement){
@@ -284,7 +293,7 @@ final class FinanceReconciliationController {
                 echo '</tr>';
             }
             echo '</tbody></table>';
-            if($missingSnapshotWithoutLesson>0)echo '<div class="notice notice-warning inline"><p><strong>Retry is unavailable for '.esc_html((string)$missingSnapshotWithoutLesson).' pending-snapshot exception(s) shown here:</strong> no Lesson ID is recorded, so Retry cannot target an exact Lesson. Do not use Resolve without repair unless the missing snapshot is otherwise resolved through an authoritative path; use the exception reference, detail and read-only reconciliation evidence to identify the affected Lesson first.</p></div>';
+            if($missingSnapshotWithoutLesson>0)echo '<div class="notice notice-warning inline"><p><strong>Retry is unavailable for '.esc_html((string)$missingSnapshotWithoutLesson).' pending-snapshot exception(s) shown here:</strong> no Lesson ID is recorded, so Retry cannot target an exact Lesson. Resolve requires a completed statement batch run ID and a fresh per-Teacher/per-period preview with zero missing snapshots/payability facts; use <code>wp dzn-finance lessonless-evidence</code> to inspect that evidence and leave ambiguous cases open.</p></div>';
             if(!$canResolve)echo '<p class="description">Resolving an exception needs the statement-management authority.</p>';
         }
 

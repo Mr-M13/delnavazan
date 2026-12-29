@@ -77,4 +77,50 @@ dzn_lk_threshold_assert(CanonicalAttendanceRule::PRE_GRACE_SECONDS===1800,'pre-s
 dzn_lk_threshold_assert(CanonicalAttendanceRule::POST_GRACE_SECONDS===1800,'post-end grace must remain 30 minutes');
 dzn_lk_threshold_assert(CanonicalAttendanceRule::MIN_PARTICIPANTS===2,'two participants must remain the presence minimum');
 
+// Verified provider scope grouping: immutable per-event provenance is not the conference scope.
+$scopeA='s'.str_repeat('a',63);
+$scopeB='s'.str_repeat('b',63);
+$livekitRow=static function(string $account,?string $scope,string $join='2026-10-31 10:00:00',string $leave='2026-10-31 10:20:00') use($scopeA):object{
+    return (object)array(
+        'id'=>1,'evidence_kind'=>'provider_interval','provider_code'=>'livekit',
+        'provider_account_digest'=>hash('sha256',$account),
+        'provider_session_digest'=>$scope,
+        'provenance_digest'=>hash('sha256','livekit-interval:room:'.$account.':'.$scope),
+        'join_at_utc'=>$join,'leave_at_utc'=>$leave,
+    );
+};
+$sameRoom=CanonicalAttendanceRule::assessScopedPresence(array($livekitRow('teacher',$scopeA),$livekitRow('student',$scopeA)),'2026-10-31 10:00:00','2026-10-31 10:05:00');
+dzn_lk_threshold_assert($sameRoom['eligible']===true&&$sameRoom['seconds']===1200,'two distinct connections in one verified room instance must qualify');
+$separateRooms=CanonicalAttendanceRule::assessScopedPresence(array($livekitRow('teacher',$scopeA),$livekitRow('student',$scopeB)),'2026-10-31 10:00:00','2026-10-31 10:05:00');
+dzn_lk_threshold_assert($separateRooms['eligible']===false&&$separateRooms['seconds']===0,'solo attendees in separate room instances must not qualify');
+dzn_lk_threshold_assert(in_array('participants_below_two',$separateRooms['anomalies'],true),'separate scope singles must raise participants_below_two');
+$unscopedLivekit=CanonicalAttendanceRule::assessScopedPresence(array($livekitRow('teacher',null),$livekitRow('student',null)),'2026-10-31 10:00:00','2026-10-31 10:05:00');
+dzn_lk_threshold_assert($unscopedLivekit['eligible']===false&&in_array('provider_conference_unverified',$unscopedLivekit['anomalies'],true),'unverified room-instance evidence must route to review');
+$meetScope=hash('sha256','google-meet-conference:record-1');
+$meetRow=static function(string $account,string $session,string $provenance):object{
+    return (object)array(
+        'id'=>1,'evidence_kind'=>'provider_interval','provider_code'=>'google_meet',
+        'provider_account_digest'=>hash('sha256',$account),
+        'provider_session_digest'=>$session,'provenance_digest'=>$provenance,
+        'join_at_utc'=>'2026-10-31 10:00:00','leave_at_utc'=>'2026-10-31 10:20:00',
+    );
+};
+$explicitMeetScope='s'.str_repeat('c',63);
+$sharedMeetProvenance=hash('sha256','shared-meet-provenance');
+dzn_lk_threshold_assert(CanonicalAttendanceRule::providerScope($meetRow('t',$explicitMeetScope,$sharedMeetProvenance))==='google_meet:'.substr($explicitMeetScope,1),'explicit marked Meet scope must be authoritative over differing provenance');
+$legacyMeetTeacher=$meetRow('t',hash('sha256','session-t'),$meetScope);
+$legacyMeetStudent=$meetRow('s',hash('sha256','session-s'),$meetScope);
+dzn_lk_threshold_assert(CanonicalAttendanceRule::providerScope($legacyMeetTeacher)==='google_meet:'.substr($meetScope,0,63)&&CanonicalAttendanceRule::providerScope($legacyMeetStudent)==='google_meet:'.substr($meetScope,0,63),'legacy Meet rows must share the authorized conference provenance scope');
+$legacyRows=array(
+    (object)array('evidence_kind'=>'provider_interval','provider_code'=>'google_meet','participant_role'=>'teacher','verification_state'=>'verified','participant_identity_state'=>'resolved','resolved_teacher_id'=>7,'resolved_student_id'=>null,'provider_account_digest'=>hash('sha256','t'),'provider_session_digest'=>$legacyMeetTeacher->provider_session_digest,'provenance_digest'=>$meetScope,'join_at_utc'=>'2026-10-31 10:00:00','leave_at_utc'=>'2026-10-31 10:20:00'),
+    (object)array('evidence_kind'=>'provider_interval','provider_code'=>'google_meet','participant_role'=>'student','verification_state'=>'verified','participant_identity_state'=>'resolved','resolved_teacher_id'=>null,'resolved_student_id'=>8,'provider_account_digest'=>hash('sha256','s'),'provider_session_digest'=>$legacyMeetStudent->provider_session_digest,'provenance_digest'=>$meetScope,'join_at_utc'=>'2026-10-31 10:00:00','leave_at_utc'=>'2026-10-31 10:20:00'),
+);
+$legacySame=CanonicalAttendanceRule::legacyScopedAssessment($legacyRows,'2026-10-31 10:00:00','2026-10-31 10:05:00',7,8);
+dzn_lk_threshold_assert($legacySame['eligible']===true&&$legacySame['seconds']===1200,'legacy same-conference Teacher/Student overlap must remain eligible');
+$legacySplitRows=$legacyRows;
+$legacySplitRows[1]=clone $legacyRows[1];
+$legacySplitRows[1]->provenance_digest=hash('sha256','google-meet-conference:record-2');
+$legacySplit=CanonicalAttendanceRule::legacyScopedAssessment($legacySplitRows,'2026-10-31 10:00:00','2026-10-31 10:05:00',7,8);
+dzn_lk_threshold_assert($legacySplit['eligible']===false&&$legacySplit['seconds']===0,'legacy split-conference Teacher/Student presence must stay in review');
+
 echo "LiveKit attendance threshold unit passed\n";

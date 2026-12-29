@@ -28,7 +28,8 @@ final class MeetIntroAttendanceService {
         private ?CanonicalAttendanceRepository $identities=null,
         private ?PostIntroPreparationService $preparation=null,
         private ?MeetAlertService $alerts=null,
-        private ?IntroAttendanceEvidenceService $evidence=null
+        private ?IntroAttendanceEvidenceService $evidence=null,
+        private ?MeetOrganizerAuthority $organizer=null
     ){
         $this->repository??=new GoogleWorkspaceRepository();
         $this->postIntro??=new PostIntroRepository();
@@ -36,6 +37,7 @@ final class MeetIntroAttendanceService {
         $this->preparation??=new PostIntroPreparationService();
         $this->alerts??=new MeetAlertService($this->repository);
         $this->evidence??=new IntroAttendanceEvidenceService($this->repository,$this->identities);
+        $this->organizer??=new MeetOrganizerAuthority($this->repository,$this->identities);
     }
 
     /**
@@ -80,19 +82,37 @@ final class MeetIntroAttendanceService {
             $window=CanonicalAttendanceRule::window((string)$confirmation->starts_at_utc,(string)$confirmation->ends_at_utc);
             if((string)$window['window_end_utc']>$now&&!$assessBeforeWindowEnd)return array('state'=>'window_open','window_end_utc'=>(string)$window['window_end_utc'],'retry'=>true);
 
-            // The organizer/liaison must be attributable before presence is counted: with a confirmed
-            // companion join and no learned liaison, the organizer could be mistaken for a second
-            // participant. Defer to the next reconciliation instead of guessing.
-            if(!$this->identities->liaisonDigests(self::PROVIDER)&&$this->repository->recorderJoinedAt((int)$classroom->id)!==null){
+            // One organizer-authority decision bound to the organizer connection active during this
+            // occurrence governs both the guard and the exclusion map passed into assessment.
+            // Revocation or organizer replacement after this decision cannot silently remove the
+            // exclusion mid-assessment, and a newer organizer can never be substituted for the
+            // organizer of this historical occurrence.
+            $organizerState=$this->organizer->forOccurrence(
+                (int)$classroom->id,
+                (string)$confirmation->starts_at_utc,
+                (string)$confirmation->ends_at_utc,
+                CanonicalAttendanceRule::RULE_VERSION,
+                MeetOrganizerAuthority::conferenceSpans($records)
+            );
+            if(!empty($organizerState['defer'])){
+                $organizerReason=(string)($organizerState['reason']??MeetOrganizerAuthority::REASON_AUTHORITY);
                 $this->alerts->raise(
                     (int)$classroom->id,
                     'attendance_liaison_unresolved',
-                    'recorder_join_without_liaison',
-                    'The recording companion joined but no attendee account could be correlated as its organizer, so introductory presence cannot be counted.'
+                    $organizerReason,
+                    $organizerReason===MeetOrganizerAuthority::REASON_SPACE||$organizerReason===MeetOrganizerAuthority::REASON_CONFERENCE
+                        ?MeetOrganizerAuthority::MANUAL_REVIEW_GUIDANCE
+                        :($organizerReason===MeetOrganizerAuthority::REASON_LIAISON
+                            ?'Organizer identity for this occurrence is not independently verified, so introductory presence cannot count participants. Verify the organizer account and record it with organizer liaison mapping, or record the outcome manually.'
+                            :($organizerReason===MeetOrganizerAuthority::REASON_COMPANION||$organizerReason===MeetOrganizerAuthority::REASON_STALE||$organizerReason===MeetOrganizerAuthority::REASON_OCCURRENCE
+                                ?'The recording companion joined but the organizer identity for this occurrence is not independently verified, so introductory presence cannot be counted.'
+                                :'Organizer or companion state is not safely verified, so introductory presence cannot be counted.'))
                 );
-                return array('state'=>'liaison_unresolved','retry'=>true);
+                return array('state'=>'liaison_unresolved','retry'=>true,'reason'=>$organizerReason);
             }
-            $assessment=$this->assess($confirmation,$records);
+            $liaisonDigests=$this->organizer->liaisonMap($organizerState);
+            if(function_exists('do_action'))do_action('dzn_meet_intro_organizer_state_resolved',(int)$classroom->id,$organizerState);
+            $assessment=$this->assess($confirmation,$records,$liaisonDigests);
             if(empty($assessment['eligible']))return array('state'=>'not_eligible','retry'=>false,'assessment'=>$assessment);
             if(!ProviderEvidenceSystemActor::isConfigured()){
                 $this->alerts->raise(
@@ -161,8 +181,8 @@ final class MeetIntroAttendanceService {
      *
      * @param list<object> $records
      */
-    private function assess(object $confirmation,array $records):array{
-        $assessed=$this->evidence->assessmentForRecords($confirmation,$records);
+    private function assess(object $confirmation,array $records,array $liaisonDigests):array{
+        $assessed=$this->evidence->assessmentForRecords($confirmation,$records,$liaisonDigests);
         $assessment=$assessed['assessment'];
         $anomalies=array();
         if($assessment['participants']<CanonicalAttendanceRule::MIN_PARTICIPANTS)$anomalies[]='participants_below_two';

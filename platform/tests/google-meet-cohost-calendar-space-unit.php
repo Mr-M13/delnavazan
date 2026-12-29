@@ -28,6 +28,17 @@ namespace Delnavazan\Platform\Integrations\GoogleWorkspace {
         public function health(): array { return array('state' => 'connected'); }
     }
 
+    final class MeetOrganizerAuthority {
+        public const TEST_BINDING = 'meet-organizer-authority:AAAAAAAAAAAAAAAAAAAAAAAAAA:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+        public const DIFFERENT_BINDING = 'meet-organizer-authority:BBBBBBBBBBBBBBBBBBBBBBBBBB:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+        public function __construct($repository = null) {}
+        public function currentBinding(): array {
+            // Deliberately different from the create response provenance: provisioning must seal the
+            // credential that created the space, never a later active-connection lookup.
+            return array('ok' => true, 'binding_reference' => self::DIFFERENT_BINDING, 'binding_digest' => hash('sha256', self::DIFFERENT_BINDING));
+        }
+    }
+
     final class GoogleWorkspaceApiClient {
         public array $calls = array();
         public array $calendarBodies = array();
@@ -45,13 +56,14 @@ namespace Delnavazan\Platform\Integrations\GoogleWorkspace {
         public int $configStatus = 200;
         public array $members = array();
 
+        public ?string $organizerBindingReference = MeetOrganizerAuthority::TEST_BINDING;
         public function createSpace(): array {
             $this->calls[] = array('createSpace');
             return array('status' => $this->createSpaceStatus, 'body' => $this->createSpaceStatus >= 200 && $this->createSpaceStatus < 300 ? array(
                 'name' => $this->spaceName,
                 'meetingUri' => 'https://meet.google.com/' . $this->meetingCode,
                 'meetingCode' => $this->meetingCode,
-            ) : array(), 'error_class' => $this->createSpaceStatus >= 200 && $this->createSpaceStatus < 300 ? null : 'permission_denied');
+            ) : array(), 'error_class' => $this->createSpaceStatus >= 200 && $this->createSpaceStatus < 300 ? null : 'permission_denied', 'organizer_binding_reference' => $this->organizerBindingReference);
         }
         public function getSpace(string $spaceOrCode): array {
             $this->calls[] = array('getSpace', $spaceOrCode);
@@ -59,6 +71,10 @@ namespace Delnavazan\Platform\Integrations\GoogleWorkspace {
                 'name' => $this->getSpaceName ?? $this->spaceName,
                 'meetingUri' => 'https://meet.google.com/' . $this->meetingCode,
                 'meetingCode' => $this->meetingCode,
+                'config' => array('artifactConfig' => array(
+                    'recordingConfig' => array('autoRecordingGeneration' => 'OFF'),
+                    'transcriptionConfig' => array('autoTranscriptionGeneration' => 'OFF'),
+                )),
             ) : array(), 'error_class' => $this->spaceStatus >= 200 && $this->spaceStatus < 300 ? null : 'permission_denied');
         }
         public function createCalendarEvent(array $event): array {
@@ -145,6 +161,10 @@ namespace Delnavazan\Platform\Integrations\GoogleWorkspace {
         }
         public function activeClassroomForBooking(int $confirmationId, bool $lock = false): ?object {
             foreach ($this->rows as $row) if ((int) ($row->booking_confirmation_id ?? 0) === $confirmationId && (int) ($row->active_slot ?? 0) === 1) return $row;
+            return null;
+        }
+        public function activeClassroomForTestSession(int $testSessionId, bool $lock = false): ?object {
+            foreach ($this->rows as $row) if ((int) ($row->test_session_id ?? 0) === $testSessionId && (int) ($row->active_slot ?? 0) === 1) return $row;
             return null;
         }
         public function latestClassroomForBooking(int $confirmationId): ?object {
@@ -258,7 +278,7 @@ namespace {
     $assert(($body['conferenceData']['conferenceId'] ?? '') === 'abc-defg-hij', 'The Calendar event must carry the app space meeting code.');
     $assert(($body['conferenceData']['conferenceSolution']['key']['type'] ?? '') === 'hangoutsMeet', 'The Calendar event must use the Meet conference solution.');
     $assert(($body['conferenceData']['entryPoints'][0]['uri'] ?? '') === 'https://meet.google.com/abc-defg-hij', 'The Calendar event must attach the app space join URI.');
-    $assert(!isset($body['attendees']), 'The Calendar event must not add participants as attendees by default; the Meet link stays in the authenticated portal.');
+    $assert(isset($body['attendees']) && count($body['attendees']) === 1 && ($body['attendees'][0]['email'] ?? '') === 'teacher@example.test', 'The Calendar event must invite only the Teacher so a non-recorded class can open without the organizer; the Student stays out of the calendar.');
     $memberCall = null;
     foreach ($api->calls as $call) if (($call[0] ?? '') === 'createMember') $memberCall = $call;
     $assert($memberCall !== null && $memberCall[1] === 'spaces/AppSpace_123' && $memberCall[2] === 'teacher@example.test' && $memberCall[3] === 'COHOST', 'The teacher must be assigned COHOST on the exact app space resource name.');
@@ -271,10 +291,11 @@ namespace {
     $assert($patchIndex !== null && $memberIndex !== null && $patchIndex < $memberIndex, 'Moderation and access must be configured before COHOST assignment.');
     $patch = $api->calls[$patchIndex];
     $assert(($patch[2]['config']['moderation'] ?? '') === \Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceClassroomRule::moderation(), 'Moderation must come from the documented rule, not an inline value.');
-    $assert(($patch[2]['config']['artifactConfig']['recordingConfig']['autoRecordingGeneration'] ?? '') === 'ON', 'A booking must enable automatic recording by default.');
+    $assert(($patch[2]['config']['artifactConfig']['recordingConfig']['autoRecordingGeneration'] ?? '') === 'OFF', 'Automated Meet recording must remain forcibly OFF under consent containment.');
     $refs = $repo->referenceRow->references;
     $assert(($refs['space_origin'] ?? '') === 'app' && ($refs['space_name'] ?? '') === 'spaces/AppSpace_123', 'The sealed reference must record the app-owned exact space.');
     $assert(($refs['space_organizer'] ?? '') === 'classroom@delnavazan.com', 'The sealed reference must bind the organizer identity.');
+    $assert(($refs['space_organizer_binding'] ?? '') === \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetOrganizerAuthority::TEST_BINDING, 'The sealed reference must record the organizer connection binding from the successful create response, never a later active-connection lookup.');
     $assert(($refs['provider_object_reference'] ?? '') !== '' && ($refs['join_uri_reference'] ?? '') !== '', 'The full reference must be sealed only after the Calendar event exists.');
 
     // 2. Duplicate run converges without another provider mutation.
@@ -371,6 +392,37 @@ namespace {
     $assert($count($apiRecover->calls, 'createMember') === 1, 'Blocked recovery must verify COHOST membership again.');
     $assert($repoRecover->rows[0]->failure_reason_code === null && (string) $repoRecover->rows[0]->cohost_state === 'verified', 'Recovery must clear the block only after provider verification.');
 
+    // 8b. Pre-change ready reference without durable ownership preserves join access, never backfills
+    // from the current grant, and clearly routes attendance to manual review.
+    $repoLegacyReady = new GoogleWorkspaceRepository(array((object) array_merge((array) $blockedRow(true), array(
+        'id' => 9, 'booking_confirmation_id' => 9, 'classroom_state' => 'ready', 'cohost_state' => 'verified',
+        'active_slot' => 1, 'failure_reason_code' => null, 'space_name' => 'spaces/AppSpace_123',
+    ))));
+    $repoLegacyReady->referenceRow = $readyReference(true);
+    $apiLegacyReady = new GoogleWorkspaceApiClient();
+    $legacyReady = $service($repoLegacyReady, $apiLegacyReady)->ensureForBooking(9);
+    $assert(($legacyReady['state'] ?? '') === 'ready' && !empty($legacyReady['idempotent']), 'A pre-change ready reference must keep reporting ready.');
+    $assert(($legacyReady['join_uri_reference'] ?? '') === 'https://meet.google.com/abc-defg-hij', 'A pre-change ready reference must preserve its exact join URI.');
+    $assert(($legacyReady['attendance_authority'] ?? '') === 'manual_review_required' && ($legacyReady['attendance_reason'] ?? '') === 'organizer_space_ownership_unverified', 'A pre-change unbound reference must route attendance to manual review.');
+    $assert($apiLegacyReady->calls === array(), 'A pre-change ready reference must not call the provider or backfill from the current grant.');
+    $assert(!isset($repoLegacyReady->referenceRow->references['space_organizer_binding']), 'A pre-change ready reference must remain unbound without current-grant backfill.');
+    $assert(!empty($repoLegacyReady->alerts) && ($repoLegacyReady->alerts[0]['alert_code'] ?? '') === 'attendance_liaison_unresolved' && ($repoLegacyReady->alerts[0]['detail_code'] ?? '') === 'organizer_space_ownership_unverified' && str_contains((string) ($repoLegacyReady->alerts[0]['detail_text'] ?? ''), 'Attendance review'), 'A pre-change ready reference must raise explicit manual-review guidance.');
+
+    // 8c. A ready A-owned room under current organizer B preserves join access but reports recorded
+    // space ownership separately from attendance authority (never verified from binding presence alone).
+    $repoReadyA = new GoogleWorkspaceRepository(array((object) array_merge((array) $blockedRow(true), array(
+        'id' => 9, 'booking_confirmation_id' => 9, 'classroom_state' => 'ready', 'cohost_state' => 'verified',
+        'active_slot' => 1, 'failure_reason_code' => null, 'space_name' => 'spaces/AppSpace_123',
+    ))));
+    $readyARef = $readyReference(true);
+    $readyARef->references['space_organizer_binding'] = \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetOrganizerAuthority::TEST_BINDING;
+    $repoReadyA->referenceRow = $readyARef;
+    $apiReadyA = new GoogleWorkspaceApiClient();
+    $readyAResult = $service($repoReadyA, $apiReadyA)->ensureForBooking(9);
+    $assert(($readyAResult['state'] ?? '') === 'ready' && !empty($readyAResult['idempotent']) && ($readyAResult['join_uri_reference'] ?? '') === 'https://meet.google.com/abc-defg-hij', 'A ready A-owned room under current organizer B must preserve join access.');
+    $assert(($readyAResult['space_ownership'] ?? '') === 'recorded' && ($readyAResult['attendance_authority'] ?? '') === 'not_assessed' && ($readyAResult['attendance_authority'] ?? '') !== 'verified', 'Provisioning/readiness must report recorded ownership separately from occurrence attendance authority.');
+    $assert($apiReadyA->calls === array(), 'A ready A-owned room under B must not call the provider.');
+
     // 9. Historical Calendar-created bookings keep the event/invitation while replacing the space.
     $repoLegacy = new GoogleWorkspaceRepository(array($blockedRow(false)));
     $repoLegacy->referenceRow = $readyReference(false);
@@ -391,6 +443,7 @@ namespace {
     $assert($count($apiLegacy->calls, 'createMember') === 1, 'Legacy recovery must assign and verify the Teacher as COHOST.');
     $legacyRefs = $repoLegacy->referenceRow?->references ?? array();
     $assert(($legacyRefs['provider_object_reference'] ?? '') === 'event9' && ($legacyRefs['space_origin'] ?? '') === 'app', 'Legacy recovery must seal the same event with app-owned space provenance.');
+    $assert(($legacyRefs['space_organizer_binding'] ?? '') === \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetOrganizerAuthority::TEST_BINDING, 'Legacy recovery must record durable organizer ownership on the replacement app space.');
 
     // 10. A transient Calendar replacement failure resumes the same event and app space.
     $repoLegacyRetry = new GoogleWorkspaceRepository(array($blockedRow(false)));
@@ -425,10 +478,10 @@ namespace {
     $repoRecording->referenceRow = $readyReference(true);
     $apiRecording = new GoogleWorkspaceApiClient();
     $recordingResult = $service($repoRecording, $apiRecording, $recording)->syncRecordingConfiguration(9);
-    $assert(!empty($recordingResult['updated']) && ($recordingResult['recording_state'] ?? '') === 'configured', 'Recording eligibility must still configure the app space.');
+    $assert(!empty($recordingResult['updated']) && ($recordingResult['recording_state'] ?? '') === 'disabled', 'Production capture containment must keep recording disabled even when a fake decision service reports eligible.');
     $recordingPatch = null;
     foreach ($apiRecording->calls as $call) if (($call[0] ?? '') === 'patchSpace') $recordingPatch = $call;
-    $assert($recordingPatch !== null && ($recordingPatch[2]['config']['artifactConfig']['recordingConfig']['autoRecordingGeneration'] ?? '') === 'ON', 'Current recording consent must enable auto-recording.');
+    $assert($recordingPatch !== null && ($recordingPatch[2]['config']['artifactConfig']['recordingConfig']['autoRecordingGeneration'] ?? '') === 'OFF', 'Capture containment must keep auto-recording OFF.');
     $assert($recordingPatch[1] === 'spaces/AppSpace_123', 'Recording configuration must target the exact app space.');
 
     // 12. Reschedule and cancellation keep the same Calendar event and app space.
@@ -448,6 +501,59 @@ namespace {
     $assert(!empty($cancelled['cancelled']) && (string) $repoMove->rows[0]->classroom_state === 'cancelled', 'Cancellation must preserve the row and mark it cancelled.');
     $assert($count($apiMove->calls, 'cancelCalendarEvent') === 1 && $count($apiMove->calls, 'endActiveConference') === 1, 'Cancellation must cancel the same event and end its active conference.');
     $assert($count($apiMove->calls, 'createSpace') === 0 && $count($apiMove->calls, 'createCalendarEvent') === 0, 'Cancellation must not create a second meeting.');
+
+    // 13. Booking and test readiness cannot reuse a co-host verdict for a different space.
+    // A ready booking whose stored space_name disagrees with its active reference must be
+    // reprovisioned for the referenced space rather than returned idempotently.
+    $repoBookingMismatch = new GoogleWorkspaceRepository(array((object) array_merge((array) $blockedRow(true), array(
+        'id' => 9, 'booking_confirmation_id' => 9, 'classroom_state' => 'ready', 'cohost_state' => 'verified',
+        'active_slot' => 1, 'failure_reason_code' => null, 'space_name' => 'spaces/StaleSpace_999',
+    ))));
+    $repoBookingMismatch->referenceRow = $readyReference(true);
+    $apiBookingMismatch = new GoogleWorkspaceApiClient();
+    $bookingMismatch = $service($repoBookingMismatch, $apiBookingMismatch)->ensureForBooking(9);
+    $assert(($bookingMismatch['state'] ?? '') === 'ready' && empty($bookingMismatch['idempotent']), 'A mismatched ready booking must not be returned idempotently.');
+    $assert((string) $repoBookingMismatch->rows[0]->space_name === 'spaces/AppSpace_123', 'Booking readiness must converge space_name to the active reference space.');
+    $assert($count($apiBookingMismatch->calls, 'getSpace') === 1 && $count($apiBookingMismatch->calls, 'patchSpace') === 1 && $count($apiBookingMismatch->calls, 'createMember') === 1, 'A mismatched booking must re-prove COHOST on the referenced app space.');
+    $assert($count($apiBookingMismatch->calls, 'createSpace') === 0 && $count($apiBookingMismatch->calls, 'createCalendarEvent') === 0, 'Booking mismatch repair must reuse the existing space and Calendar event.');
+    $apiBookingMismatch->calls = array();
+    $bookingAgain = $service($repoBookingMismatch, $apiBookingMismatch)->ensureForBooking(9);
+    $assert(!empty($bookingAgain['idempotent']) && $apiBookingMismatch->calls === array(), 'After convergence the matching ready booking is idempotent.');
+
+    // A reactivated ready booking with a stale space verdict follows the same rule.
+    $repoReactivateMismatch = new GoogleWorkspaceRepository(array((object) array_merge((array) $blockedRow(true), array(
+        'id' => 9, 'booking_confirmation_id' => 9, 'classroom_state' => 'ready', 'cohost_state' => 'verified',
+        'active_slot' => null, 'failure_reason_code' => null, 'space_name' => 'spaces/StaleSpace_999',
+    ))));
+    $repoReactivateMismatch->referenceRow = $readyReference(true);
+    $apiReactivateMismatch = new GoogleWorkspaceApiClient();
+    $reactivatedMismatch = $service($repoReactivateMismatch, $apiReactivateMismatch)->ensureForBooking(9);
+    $assert(($reactivatedMismatch['state'] ?? '') === 'ready' && empty($reactivatedMismatch['idempotent']) && (int) $repoReactivateMismatch->rows[0]->active_slot === 1, 'Reactivated booking readiness must converge a mismatched space.');
+    $assert((string) $repoReactivateMismatch->rows[0]->space_name === 'spaces/AppSpace_123' && $count($apiReactivateMismatch->calls, 'createMember') === 1, 'Reactivated booking readiness must re-verify COHOST for the referenced space.');
+
+    // God Mode test classroom readiness uses the same space-match requirement and join path.
+    $testSession = array(
+        'activity_type' => 'test', 'starts_at_utc' => gmdate('Y-m-d H:i:s', time() + 3600),
+        'ends_at_utc' => gmdate('Y-m-d H:i:s', time() + 5400), 'schedule_timezone' => 'UTC',
+        'teacher_id' => 10, 'student_id' => 11, 'tester_email' => 'tester@example.test',
+        'reference_code' => 'TEST-DZN-1', 'teacher_name' => 'Teacher', 'student_name' => 'Tester', 'course_name' => 'Delnavazan test',
+    );
+    $repoTestMismatch = new GoogleWorkspaceRepository(array((object) array_merge((array) $blockedRow(true), array(
+        'id' => 42, 'test_session_id' => 555, 'lesson_id' => null, 'booking_confirmation_id' => null,
+        'classroom_kind' => 'god_mode_test', 'classroom_state' => 'ready', 'cohost_state' => 'verified',
+        'active_slot' => 1, 'failure_reason_code' => null, 'space_name' => 'spaces/StaleSpace_999',
+    ))));
+    $repoTestMismatch->referenceRow = $readyReference(true);
+    $apiTestMismatch = new GoogleWorkspaceApiClient();
+    $testMismatch = $service($repoTestMismatch, $apiTestMismatch)->ensureForTestSession(555, $testSession);
+    $assert(($testMismatch['state'] ?? '') === 'ready' && empty($testMismatch['idempotent']) && (string) $repoTestMismatch->rows[0]->space_name === 'spaces/AppSpace_123', 'Test-session readiness must converge a mismatched space before reporting ready.');
+    $assert($count($apiTestMismatch->calls, 'getSpace') === 1 && $count($apiTestMismatch->calls, 'createMember') === 1 && $count($apiTestMismatch->calls, 'createSpace') === 0, 'Test-session mismatch repair must re-verify COHOST on the referenced app space.');
+    $assert($service($repoTestMismatch, new GoogleWorkspaceApiClient())->joinUriForTestSession(555) === 'https://meet.google.com/abc-defg-hij', 'A matching test classroom keeps the join URI available.');
+    $repoTestMismatch->rows[0]->space_name = 'spaces/StaleSpace_999';
+    $testJoinRejected = false;
+    try { $service($repoTestMismatch, new GoogleWorkspaceApiClient())->joinUriForTestSession(555); }
+    catch (RuntimeException $error) { $testJoinRejected = $error->getMessage() === 'meet_classroom_unavailable'; }
+    $assert($testJoinRejected, 'Test-session join URI must fail closed on a space mismatch.');
 
     echo "Google Meet co-host Calendar-space unit passed\n";
 }

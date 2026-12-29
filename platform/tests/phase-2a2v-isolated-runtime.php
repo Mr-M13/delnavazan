@@ -264,6 +264,10 @@ $refusal=clone $outcome;$refusal->outcome='refused';$refusal->reason_code='evide
 $assert(ProviderIntegrationValidator::ingestOutcomeShape($refusal),'a refused handoff outcome must carry its reason');
 $refusal=clone $outcome;$refusal->outcome='refused';$refusal->reason_code='';$refusal->intake_result_digest=null;
 $assert(!ProviderIntegrationValidator::ingestOutcomeShape($refusal),'a refusal without a reason must fail closed');
+$deferred=clone $outcome;$deferred->outcome='deferred';$deferred->reason_code='legacy_handoff_evidence_unverified';$deferred->intake_result_digest=null;
+$assert(ProviderIntegrationValidator::ingestOutcomeShape($deferred),'a deferred handoff outcome must carry its explicit reason');
+$deferred=clone $outcome;$deferred->outcome='deferred';$deferred->reason_code='';$deferred->intake_result_digest=null;
+$assert(!ProviderIntegrationValidator::ingestOutcomeShape($deferred),'a deferred outcome without a reason must fail closed');
 $refusal=clone $outcome;$refusal->outcome='maybe';
 $assert(!ProviderIntegrationValidator::ingestOutcomeShape($refusal),'an uncontrolled handoff outcome must fail closed');
 $refusal=clone $outcome;$refusal->handoff_attempt=0;

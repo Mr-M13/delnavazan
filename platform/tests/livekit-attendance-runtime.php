@@ -338,8 +338,14 @@ dzn_lka_assert((string)$t1->room_sid_digest!==(string)$t2->room_sid_digest,'Reus
 $send(dzn_lka_left($sidGrant,'PA_T_INSTANCE_1',$sidOccurrence['start_ts']+120,'EV_T_INSTANCE_1_LEAVE',$sidA),'sid_t1_leave');
 $t1=$connectionBySid($sidRoom,(string)$sidGrant['identity'],'PA_T_INSTANCE_1');
 dzn_lka_assert($t1!==null&&(string)$t1->state==='closed'&&(string)$t1->room_instance_state==='verified','The matching room SID must close the original connection');
-$sidCase=$case($o['sid']);dzn_lka_assert($sidCase!==null&&(string)$sidCase->state==='ready_for_review','The teacher-only instance proof must remain review-only');
-dzn_lka_assert($outcome($o['sid'])===null,'The teacher-only instance proof must not settle');
+$sidStudentGrant=$grantsBy['sid']['student'];
+$bind($sidStudentGrant);
+$send(dzn_lka_join($sidStudentGrant,'PA_S_INSTANCE_D',$sidOccurrence['start_ts'],'EV_S_INSTANCE_D_JOIN','RM_INSTANCE_D'),'sid_s_join_d');
+$send(dzn_lka_left($sidStudentGrant,'PA_S_INSTANCE_D',$sidOccurrence['start_ts']+120,'EV_S_INSTANCE_D_LEAVE','RM_INSTANCE_D'),'sid_s_left_d');
+$sidCase=$case($o['sid']);dzn_lka_assert($sidCase!==null&&(string)$sidCase->state==='ready_for_review','Solo participants in separate room instances must remain review-only');
+$sidDecision=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment' ORDER BY id DESC LIMIT 1",(int)$sidCase->id));
+dzn_lka_assert($sidDecision!==null&&(int)$sidDecision->qualifying_overlap_seconds===0,'Separate room instances must not combine into qualifying co-presence');
+dzn_lka_assert($outcome($o['sid'])===null,'The separate room-instance proof must not settle');
 
 // Missing leave: a join with no trusted leave must never become a qualifying interval.
 $openOccurrence=$o['open'];$openGrant=$grantsBy['open'];
@@ -431,6 +437,7 @@ $settleTeacherConn=$connection((string)$sg['teacher']['room'],(string)$sg['teach
 $settleStudentConn=$connection((string)$sg['student']['room'],(string)$sg['student']['identity']);
 dzn_lka_assert($settleTeacherConn!==null&&(string)$settleTeacherConn->room_instance_state==='verified'&&$settleTeacherConn->room_sid_digest!==null,'A matching Teacher room SID must verify the interval');
 dzn_lka_assert($settleStudentConn!==null&&(string)$settleStudentConn->room_instance_state==='verified'&&$settleStudentConn->room_sid_digest!==null,'A matching Student room SID must verify the interval');
+dzn_lka_assert(hash_equals((string)$settleTeacherConn->room_sid_digest,(string)$settleStudentConn->room_sid_digest),'Distinct Teacher and Student connections in one verified room instance must share the scope digest');
 
 $belowCase=$case($b);dzn_lka_assert($belowCase!==null&&(string)$belowCase->state==='ready_for_review','1199 seconds must remain in review');
 dzn_lka_assert($outcome($b)===null&&$lessonState($b)==='authorised','1199 seconds must not create truth or complete the Lesson');

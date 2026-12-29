@@ -37,7 +37,8 @@ try{
                 'provider_event_key'=>$eventKey,'provider_payload_key'=>$payloadKey,
                 'participant_role'=>'teacher',
                 'join_at_utc'=>$occurrence['start'],'leave_at_utc'=>gmdate('Y-m-d H:i:s',strtotime($occurrence['start'].' UTC')+60),
-                'observed_at'=>$at,'provenance_reference'=>'prov-'.$reference,'evidence_reference'=>'ref-'.$reference,
+                'observed_at'=>$at,'provider_scope_key'=>'google-meet-conference:'.$occurrence['lesson_id'].':'.$occurrence['version_id'],'provider_scope_verified'=>true,
+                'provenance_reference'=>'google-meet-conference:'.$occurrence['lesson_id'].':'.$occurrence['version_id'],'evidence_reference'=>'ref-'.$reference,
             );
             if(isset($state['overrides'][$worker])&&is_array($state['overrides'][$worker]))$input=array_merge($input,$state['overrides'][$worker]);
             return $intake->ingestProviderEvidence((int)$occurrence['lesson_id'],(int)$occurrence['version_id'],$input,$key);

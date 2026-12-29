@@ -35,7 +35,7 @@ final class ProviderIntegrationRule {
     /** Receipt states: a receipt is always written in its receive state and never mutated afterwards. */
     public const INGEST_STATES=array('received','admitted','converged','conflicted','refused');
     /** The append-only handoff outcomes a provider-event receipt may accumulate, in order. */
-    public const INGEST_OUTCOMES=array('admitted','refused');
+    public const INGEST_OUTCOMES=array('admitted','refused','deferred');
     public const CONFLICT_KINDS=array('changed_payload','cross_lesson','cross_schedule_version','cross_context','cross_participant','cross_interval');
     /** Controlled provenance channels for Phase-V commands. A free-form channel is never accepted. */
     public const EVIDENCE_CHANNELS=array('staff_record','authenticated_platform','document_reference','provider_callback','system_ingest');

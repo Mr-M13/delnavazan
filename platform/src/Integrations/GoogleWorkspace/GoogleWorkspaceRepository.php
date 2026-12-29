@@ -24,6 +24,38 @@ final class GoogleWorkspaceRepository {
     public function activeConnection(bool $lock=false):?object{
         return $this->row("SELECT * FROM {$this->p}meet_workspace_connections WHERE active_slot=1 AND connection_state IN ('connected','refresh_failed') ORDER BY id DESC LIMIT 1".($lock?' FOR UPDATE':''));
     }
+    /**
+     * Checked read of the active organizer connection for organizer-safety decisions.
+     *
+     * A failed query throws instead of returning null, so a database failure can never look like
+     * an absent organizer authority.
+     */
+    public function organizerConnection():?object{
+        global $wpdb;
+        $wpdb->last_error='';
+        $row=$wpdb->get_row("SELECT * FROM {$this->p}meet_workspace_connections WHERE active_slot=1 AND connection_state IN ('connected','refresh_failed') ORDER BY id DESC LIMIT 1");
+        if($wpdb->last_error!=='')throw new \RuntimeException('meet_organizer_connection_read_failed');
+        return $row?:null;
+    }
+    /**
+     * Checked read of organizer connection lifecycles overlapping one occurrence window.
+     *
+     * Historical disconnected/revoked rows are included when their connected lifecycle overlapped
+     * the occurrence, and authorizing rows with no connected instant are excluded. A failed query
+     * throws so unreadable organizer history can never look like an occurrence without an organizer.
+     *
+     * @return array<int,object>
+     */
+    public function organizerConnectionsForOccurrence(string $startUtc,string $endUtc):array{
+        global $wpdb;
+        $wpdb->last_error='';
+        $rows=$wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$this->p}meet_workspace_connections WHERE connected_at IS NOT NULL AND connected_at<=%s AND (disconnected_at IS NULL OR disconnected_at>=%s) AND (revoked_at IS NULL OR revoked_at>=%s) ORDER BY id",
+            $endUtc,$startUtc,$startUtc
+        ));
+        if($wpdb->last_error!==''||!is_array($rows))throw new \RuntimeException('meet_organizer_connection_read_failed');
+        return $rows;
+    }
     public function connection(int $id,bool $lock=false):?object{
         return $this->row("SELECT * FROM {$this->p}meet_workspace_connections WHERE id=%d".($lock?' FOR UPDATE':''),$id);
     }
@@ -274,6 +306,44 @@ final class GoogleWorkspaceRepository {
     }
 
     // ---- Sealed references ------------------------------------------------------------------
+    /**
+     * Checked read of one classroom for organizer/space ownership decisions.
+     */
+    public function classroomChecked(int $classroomId):?object{
+        global $wpdb;
+        $wpdb->last_error='';
+        $row=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}meet_classrooms WHERE id=%d",$classroomId));
+        if($wpdb->last_error!=='')throw new \RuntimeException('meet_classroom_read_failed');
+        return $row?:null;
+    }
+    /**
+     * Checked read of every sealed classroom reference (active and retired) for space ownership.
+     *
+     * @return list<object>
+     */
+    public function referencesForClassroom(int $classroomId):array{
+        global $wpdb;
+        $wpdb->last_error='';
+        $rows=$wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$this->p}meet_classroom_references WHERE classroom_id=%d ORDER BY id",
+            $classroomId
+        ));
+        if($wpdb->last_error!==''||!is_array($rows))throw new \RuntimeException('meet_classroom_reference_read_failed');
+        return $rows;
+    }
+    /**
+     * Checked read of the active sealed reference carrying the durable organizer-space binding.
+     */
+    public function referenceChecked(int $classroomId):?object{
+        global $wpdb;
+        $wpdb->last_error='';
+        $row=$wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$this->p}meet_classroom_references WHERE classroom_id=%d AND active_slot=1 ORDER BY id DESC LIMIT 1",
+            $classroomId
+        ));
+        if($wpdb->last_error!=='')throw new \RuntimeException('meet_classroom_reference_read_failed');
+        return $row?:null;
+    }
     public function reference(int $classroomId,bool $lock=false):?object{
         // The opened reference is the one that produces the join link, so it must be deterministic.
         // Retiring a previous row and inserting its replacement is not atomic; without an order an
@@ -392,10 +462,17 @@ final class GoogleWorkspaceRepository {
     public function insertParticipantSession(array $data):int{return $this->insert('meet_participant_sessions',$data);}
     public function updateParticipantSession(int $id,array $data,array $where):int{return $this->update('meet_participant_sessions',$data,array_merge(array('id'=>$id),$where));}
 
-    /** Timestamp the recording companion reported it had joined a classroom, if it ever did. */
+    /**
+     * Timestamp the recording companion reported it had joined a classroom, if it ever did.
+     *
+     * Absence (null) is distinct from a read failure: a failed query throws so organizer safety
+     * never mistakes an unreadable history for proof that no companion joined.
+     */
     public function recorderJoinedAt(int $classroomId):?string{
         global $wpdb;
+        $wpdb->last_error='';
         $value=$wpdb->get_var($wpdb->prepare("SELECT created_at FROM {$this->p}meet_classroom_events WHERE classroom_id=%d AND operation='recorder_join' AND result_state='joined' ORDER BY id DESC LIMIT 1",$classroomId));
+        if($wpdb->last_error!=='')throw new \RuntimeException('meet_recorder_status_read_failed');
         return $value===null?null:(string)$value;
     }
     public function participantSessionsForClassroom(int $classroomId):array{
@@ -421,6 +498,33 @@ final class GoogleWorkspaceRepository {
         return $this->row("SELECT * FROM {$this->p}meet_recording_alerts WHERE classroom_id=%d AND alert_code=%s AND state='open'",$classroomId,$code);
     }
     public function insertAlert(array $data):int{return $this->insert('meet_recording_alerts',$data);}
+    /**
+     * Atomically close one open alert, keeping exactly the latest resolved row.
+     *
+     * The open row is locked before the prior resolved row is pruned, so two concurrent resolvers
+     * serialize: the second finds no open row and performs no delete. Any failed transition rolls
+     * back the prune, preserving the previous resolution record and the open state.
+     */
+    public function resolveAlert(int $classroomId,string $code,string $now):bool{
+        if($classroomId<1||$code==='')return false;
+        global $wpdb;
+        $this->begin();
+        try{
+            $open=$this->row("SELECT * FROM {$this->p}meet_recording_alerts WHERE classroom_id=%d AND alert_code=%s AND state='open' ORDER BY id ASC LIMIT 1 FOR UPDATE",$classroomId,$code);
+            if(!$open){$this->commit();return true;}
+            $deleted=$wpdb->query($wpdb->prepare("DELETE FROM {$this->p}meet_recording_alerts WHERE classroom_id=%d AND alert_code=%s AND state='resolved'",$classroomId,$code));
+            if($deleted===false)throw new \RuntimeException('meet_persistence_failed:meet_recording_alerts');
+            $changed=$this->update('meet_recording_alerts',array(
+                'state'=>'resolved','acknowledged_at'=>$now,'acknowledged_by'=>0,
+            ),array('id'=>(int)$open->id,'state'=>'open'));
+            if($changed!==1)throw new \RuntimeException('meet_persistence_failed:meet_recording_alerts');
+            $this->commit();
+            return true;
+        }catch(\Throwable){
+            $this->rollback();
+            return false;
+        }
+    }
     public function updateAlert(int $id,array $data,array $where):int{return $this->update('meet_recording_alerts',$data,array_merge(array('id'=>$id),$where));}
     public function alerts(string $state='open',int $limit=50):array{
         $limit=max(1,min(200,$limit));

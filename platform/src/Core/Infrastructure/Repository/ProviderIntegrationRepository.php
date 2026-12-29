@@ -269,7 +269,7 @@ final class ProviderIntegrationRepository {
         $this->begin();
         try{
             if(!$this->ingestEventById($eventId,true))throw new \InvalidArgumentException('provider_event_receipt_required');
-            if((string)($data['outcome']??'')==='refused'&&$this->admittedOutcome($eventId)){$this->commit();return 0;}
+            if(in_array((string)($data['outcome']??''),array('refused','deferred'),true)&&$this->admittedOutcome($eventId)){$this->commit();return 0;}
             $data['provider_ingest_event_id']=$eventId;
             $data['handoff_attempt']=$this->maxHandoffAttempt($eventId)+1;
             $id=$this->insert('provider_ingest_outcomes',$data);

@@ -145,6 +145,7 @@ final class ContractProviderAdapters implements ProviderOAuthPort,ProviderCalend
             // An occurrence binding only ever comes from the authenticated body, never from a hint.
             'lesson_id'=>isset($decoded['lesson_id'])?(int)$decoded['lesson_id']:null,
             'schedule_version_id'=>isset($decoded['schedule_version_id'])?(int)$decoded['schedule_version_id']:null,
+            'provider_scope_key'=>(string)($decoded['provider_scope_key']??''),
             'provenance_reference'=>(string)($decoded['provenance_reference']??('provider-event-'.$eventKey)),
             'evidence_reference'=>(string)($decoded['evidence_reference']??('provider-event-ref-'.$eventKey)),
         );

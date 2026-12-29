@@ -36,7 +36,19 @@ final class MeetMigrationCommand {
         \WP_CLI::log('Blocked/failed classrooms: '.(int)($report['counts']['blocked_or_failed_classrooms']??0));
         \WP_CLI::log('Automatic discovery: '.(!empty($report['automatic_reconciliation'])?$report['automatic_reconciliation']:'disabled'));
         \WP_CLI::log('Open Meet alerts: '.count($repository->alerts('open',200)));
-        \WP_CLI::log('Organizer liaisons: '.count((new \Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceRepository())->liaisonDigests('google_meet')).' (an account bound here is excluded from presence)');
+        try{
+            $liaisonRepository=new \Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceRepository();
+            $authority=new \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetOrganizerAuthority($repository,$liaisonRepository);
+            $binding=$authority->currentBinding();
+            $state=$authority->resolveAuthority();
+            \WP_CLI::log('Organizer authority: '.(!empty($binding['ok'])?'ready':'unavailable'));
+            \WP_CLI::log('Verified organizer liaisons: '.count($state['liaison']));
+            \WP_CLI::log('Stale organizer liaisons: '.count($state['stale_digests']));
+            \WP_CLI::log('Conflicting organizer liaisons: '.count($state['conflict_digests']));
+            \WP_CLI::log('Legacy organizer liaisons pending retirement: '.count($liaisonRepository->activeLiaisonMappings('google_meet')));
+        }catch(\Throwable){
+            \WP_CLI::warning('Organizer liaison counts could not be read safely.');
+        }
         \WP_CLI::log('Worker scheduled: '.(wp_next_scheduled(\Delnavazan\Platform\Integrations\GoogleWorkspace\GoogleWorkspaceWorker::HOOK)?'yes':'no'));
         \WP_CLI::log('Booking projection worker scheduled: '.(wp_next_scheduled(\Delnavazan\Platform\Integrations\BookingCalendarProjectionWorker::HOOK)?'yes':'no'));
         \WP_CLI::log('Provider evidence actor: '.(ProviderEvidenceSystemActor::isConfigured()?'ready':'unconfigured'));
@@ -447,6 +459,7 @@ final class MeetMigrationCommand {
             );
         }
         \WP_CLI::log('Map a signed-in account with: wp dzn-meet map_account --role=teacher|student --participant_id=<id> --account_key=<users/id> --user=<administrator_id>');
+        \WP_CLI::log('After independently verifying the organizer account and current organizer OAuth identity, map it with: wp dzn-meet map_liaison --account_key=<users/id> --evidence_reference=<verification-reference> --user=<administrator_id>');
     }
 
     /**
@@ -470,6 +483,143 @@ final class MeetMigrationCommand {
             'evidence_reference'=>'operator-meet-account-mapping-'.$participantId,
         ),'meet-account-map-'.$role.'-'.$participantId.'-'.hash('sha256',$account));
         \WP_CLI::success('Mapped Meet account to '.$role.' '.(int)$result['participant_id'].'.');
+    }
+
+    /**
+     * Record one independently verified organizer/liaison Meet account (never a Teacher or Student).
+     *
+     * The mapping is bound to the current verified organizer OAuth connection identity digest;
+     * changing the organizer identity makes the old binding stale rather than trusted. Read
+     * `participant_accounts` and verify the organizer account through provider/OAuth evidence first.
+     * The mapping is recorded by the authenticated administrator with participant_id 0; timing-based
+     * attribution is never performed and conflicting/ambiguous bindings are refused.
+     *
+     * ## OPTIONS
+     * --account_key=<users/id>
+     * --evidence_reference=<verification-reference>
+     */
+    public function map_liaison(array $args,array $assoc):void{
+        self::requireOperator();
+        $account=trim((string)($assoc['account_key']??''));
+        $evidence=trim((string)($assoc['evidence_reference']??''));
+        if(preg_match('/^users\/[A-Za-z0-9._-]{1,128}$/D',$account)!==1)\WP_CLI::error('--account_key must be a signed-in Meet account key (users/<id>).');
+        if(strlen($evidence)<3||strlen($evidence)>240||preg_match('/[\x00-\x1f\x7f]/',$evidence)===1)\WP_CLI::error('--evidence_reference must be a 3 to 240 character verification reference.');
+        $repository=new GoogleWorkspaceRepository();
+        $identities=new CanonicalAttendanceRepository();
+        $authority=new \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetOrganizerAuthority($repository,$identities);
+        $binding=$authority->currentBinding();
+        if(empty($binding['ok']))\WP_CLI::error('Organizer OAuth connection identity is unavailable or unverified. Reconnect the organizer account before recording a liaison.');
+        $state=$authority->resolveAuthority();
+        if(!empty($state['defer'])){
+            \WP_CLI::error('Organizer verification is blocked ('.(string)($state['reason']??'organizer_authority_unavailable').'). Resolve the existing liaison state with revoke_liaison or reconnect the organizer account before mapping.');
+        }
+        $accountDigest=\Delnavazan\Platform\Core\Application\CanonicalAttendanceIdempotency::evidence($account);
+        try{$participants=$identities->verifiedParticipantDigests('google_meet',array($accountDigest));}
+        catch(\Throwable){$participants=array();\WP_CLI::error('Participant identity registry could not be read safely.');}
+        if($participants!==array())\WP_CLI::error('That account is already verified as a Teacher or Student; never map a participant account as organizer liaison.');
+        if(!empty($state['current_digests'])&&!in_array($accountDigest,$state['current_digests'],true)){
+            \WP_CLI::error('Another organizer liaison is already verified for the current organizer connection. Revoke it with revoke_liaison before mapping a replacement.');
+        }
+        try{
+            $result=(new \Delnavazan\Platform\Core\Application\CanonicalAttendanceIdentityService($identities))->record(array(
+                'provider_code'=>'google_meet','participant_role'=>'liaison','participant_id'=>0,
+                'provider_account_key'=>$account,'state'=>'verified',
+                'provenance_reference'=>'operator-meet-liaison-verification:'.$evidence,
+                'evidence_reference'=>(string)$binding['binding_reference'],
+            ),'meet-liaison-map-'.hash('sha256',$account.'|'.$evidence.'|'.(string)$binding['binding_reference']));
+        }catch(\Throwable $error){
+            \WP_CLI::error($error->getMessage());
+        }
+        $mappingId=(int)($result['mapping_id']??0);
+        $stored=$mappingId>0?$identities->mapping($mappingId):null;
+        $expectedDigest=\Delnavazan\Platform\Core\Application\CanonicalAttendanceIdempotency::evidence((string)$binding['binding_reference']);
+        if(!$stored
+            ||(string)($stored->provider_code??'')!=='google_meet'
+            ||(string)($stored->participant_role??'')!=='liaison'
+            ||(int)($stored->participant_id??-1)!==0
+            ||(string)($stored->state??'')!=='verified'
+            ||($stored->revoked_at??null)!==null
+            ||(int)($stored->recorded_by??0)<1
+            ||!hash_equals($accountDigest,(string)($stored->provider_account_digest??''))
+            ||!hash_equals($expectedDigest,(string)($stored->evidence_reference_digest??''))){
+            \WP_CLI::error('Organizer liaison mapping did not persist the current verified connection binding. No approval or current authority was established.');
+        }
+        \WP_CLI::success('Mapped verified Meet organizer liaison mapping '.$mappingId.' bound to the current verified organizer connection.');
+    }
+
+    /**
+     * Revoke one mistaken organizer/liaison mapping by exact mapping id with explicit audit evidence.
+     *
+     * Validates the mapping target inside the locked identity command: a Teacher, Student or
+     * other-provider mapping id is refused with no write. The supplied evidence reference is
+     * stored in the same transaction's command payload and platform audit event.
+     *
+     * ## OPTIONS
+     * --mapping_id=<id>
+     * --evidence_reference=<revocation-reference>
+     */
+    public function revoke_liaison(array $args,array $assoc):void{
+        self::requireOperator();
+        $mappingRaw=(string)($assoc['mapping_id']??'');
+        $evidence=trim((string)($assoc['evidence_reference']??''));
+        if(preg_match('/^[1-9][0-9]{0,17}$/D',$mappingRaw)!==1)\WP_CLI::error('--mapping_id must be a positive mapping id.');
+        $mappingId=(int)$mappingRaw;
+        if(strlen($evidence)<3||strlen($evidence)>240||preg_match('/[\x00-\x1f\x7f]/',$evidence)===1)\WP_CLI::error('--evidence_reference must be a 3 to 240 character revocation reference.');
+        try{
+            $result=(new \Delnavazan\Platform\Core\Application\CanonicalAttendanceIdentityService())->revokeLiaison(
+                $mappingId,'google_meet',$evidence,'meet-liaison-revoke-'.$mappingId.'-'.hash('sha256',$evidence)
+            );
+        }catch(\Throwable $error){
+            \WP_CLI::error($error->getMessage());
+        }
+        \WP_CLI::success('Revoked Meet mapping '.(int)$result['mapping_id'].'.');
+    }
+
+    /**
+     * Read-only sanitized organizer-verification checkpoint for O-1 operator release.
+     *
+     * Prints counts and opaque mapping ids only: current organizer authority readiness, verified
+     * current-authority liaisons, stale liaisons (old organizer identity), conflicting liaisons
+     * (also bound as Teacher/Student), ambiguity, legacy rows pending retirement, liaison-unresolved
+     * sessions and open liaison alerts. No account keys, display names, emails or credentials are
+     * printed.
+     */
+    public function liaison_status(array $args,array $assoc):void{
+        self::requireOperator();
+        global $wpdb;
+        $repository=new GoogleWorkspaceRepository();
+        $identities=new CanonicalAttendanceRepository();
+        $authority=new \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetOrganizerAuthority($repository,$identities);
+        try{
+            $binding=$authority->currentBinding();
+            $state=$authority->resolveAuthority();
+            $legacyRows=$identities->activeLiaisonMappings('google_meet');
+        }catch(\Throwable){
+            \WP_CLI::error('Organizer liaison registry could not be read safely.');
+        }
+        $p=$wpdb->prefix.'dzn_';
+        $wpdb->last_error='';
+        $unresolved=$wpdb->get_var("SELECT COUNT(*) FROM {$p}meet_participant_sessions WHERE mapping_state='liaison_unresolved'");
+        if($wpdb->last_error!==''||$unresolved===null)\WP_CLI::error('Liaison-unresolved session count could not be read.');
+        $wpdb->last_error='';
+        $alerts=$wpdb->get_var("SELECT COUNT(*) FROM {$p}meet_recording_alerts WHERE alert_code='attendance_liaison_unresolved' AND state='open'");
+        if($wpdb->last_error!==''||$alerts===null)\WP_CLI::error('Open liaison alert count could not be read.');
+        \WP_CLI::log('Organizer authority: '.(!empty($binding['ok'])?'ready':'unavailable'));
+        $verificationState='unverified';
+        if(empty($binding['ok']))$verificationState='unavailable';
+        elseif(!empty($state['defer'])||!empty($state['ambiguous'])||!empty($state['conflict_digests']))$verificationState='blocked:'.(string)($state['reason']??'organizer_liaison_ambiguous');
+        elseif(!empty($state['stale_digests']))$verificationState='blocked:organizer_binding_stale';
+        elseif(!empty($state['liaison']))$verificationState='verified';
+        \WP_CLI::log('Organizer verification state: '.$verificationState);
+        \WP_CLI::log('Verified organizer liaisons: '.count($state['liaison']));
+        \WP_CLI::log('Stale organizer liaisons: '.count($state['stale_digests']));
+        \WP_CLI::log('Conflicting organizer liaisons: '.count($state['conflict_digests']));
+        \WP_CLI::log('Organizer liaison ambiguity: '.(!empty($state['ambiguous'])?'yes':'no'));
+        \WP_CLI::log('Legacy organizer liaisons pending retirement: '.count($legacyRows));
+        if(!empty($state['current_mapping_ids']))\WP_CLI::log('Verified organizer liaison mapping IDs: '.implode(',',array_map('intval',(array)$state['current_mapping_ids'])));
+        if(!empty($state['stale_mapping_ids']))\WP_CLI::log('Stale organizer liaison mapping IDs: '.implode(',',array_map('intval',(array)$state['stale_mapping_ids'])));
+        \WP_CLI::log('Liaison-unresolved sessions: '.(int)$unresolved);
+        \WP_CLI::log('Open liaison alerts: '.(int)$alerts);
     }
 
     /** Print the exact secret-free reconciliation report. */

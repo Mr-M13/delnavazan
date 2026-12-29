@@ -39,7 +39,8 @@ final class IntroAttendanceEvidenceService {
             $history['starts'],
             (int)($confirmation->version??0),
             (bool)$history['recorded'],
-            (bool)$history['complete']
+            (bool)$history['complete'],
+            (string)($classroom->space_name??'')
         );
     }
 
@@ -57,10 +58,12 @@ final class IntroAttendanceEvidenceService {
      * @param list<int> $previousStarts
      * @return list<object>
      */
-    public static function bindConferenceRecords(array $records,string $startUtc,string $endUtc,array $previousStarts=array(),int $confirmationVersion=0,bool $rescheduleRecorded=false,bool $historyComplete=true):array{
+    public static function bindConferenceRecords(array $records,string $startUtc,string $endUtc,array $previousStarts=array(),int $confirmationVersion=0,bool $rescheduleRecorded=false,bool $historyComplete=true,?string $expectedSpace=null):array{
         $start=(int)strtotime($startUtc.' UTC');
         $end=(int)strtotime($endUtc.' UTC');
         if($start<1||$end<=$start)return array();
+        $expectedSpace=$expectedSpace===null?null:trim($expectedSpace);
+        if($expectedSpace==='')return array();
         $previous=array();
         foreach($previousStarts as $candidate){
             $candidate=(int)$candidate;
@@ -71,6 +74,10 @@ final class IntroAttendanceEvidenceService {
         $bound=array();
         foreach($records as $record){
             if(trim((string)($record->start_time??''))===''||trim((string)($record->end_time??''))==='')continue;
+            if($expectedSpace!==null){
+                $recordSpace=trim((string)($record->space_name??''));
+                if($recordSpace===''||!hash_equals($expectedSpace,$recordSpace))continue;
+            }
             if($previous===array()){
                 $bound[]=$record;
                 continue;
@@ -142,7 +149,7 @@ final class IntroAttendanceEvidenceService {
      * @param list<object> $records
      * @return array{assessment:array,record_ids:list<int>,primary_record_id:int,session_count:int}
      */
-    public function assessmentForRecords(object $confirmation,array $records):array{
+    public function assessmentForRecords(object $confirmation,array $records,array $liaisonDigests):array{
         $recordIds=array();
         foreach($records as $record){
             $id=(int)($record->id??0);
@@ -153,11 +160,13 @@ final class IntroAttendanceEvidenceService {
         foreach($sessions as $session){
             $sessionsByConference[(int)($session->conference_record_id??0)][]=$session;
         }
+        // Exclusion is the exact map captured by the caller's single organizer-authority decision;
+        // this method never rereads the registry and cannot diverge from the settlement guard.
         $assessment=self::assessmentForSessionsByConference(
             $sessionsByConference,
             (string)$confirmation->starts_at_utc,
             (string)$confirmation->ends_at_utc,
-            $this->liaisonDigests()
+            $liaisonDigests
         );
         return array(
             'assessment'=>$assessment,
@@ -343,7 +352,8 @@ final class IntroAttendanceEvidenceService {
                 $history['starts'],
                 (int)($confirmation->version??0),
                 (bool)$history['recorded'],
-                (bool)$history['complete']
+                (bool)$history['complete'],
+                (string)($classroom->space_name??'')
             );
             if($bound===array())continue;
             $boundByConfirmation[$confirmationId]=$bound;
@@ -368,7 +378,7 @@ final class IntroAttendanceEvidenceService {
             $sessionsByRecord[(int)$session->conference_record_id][]=$session;
         }
 
-        $liaison=$this->liaisonDigests();
+        $authority=new MeetOrganizerAuthority($this->repository,$this->identities);
         $eligible=array();
         foreach($confirmations as $confirmation){
             $confirmationId=(int)$confirmation->id;
@@ -381,6 +391,15 @@ final class IntroAttendanceEvidenceService {
             if(!in_array((string)($classroom->classroom_state??''),array('ready','rescheduled'),true))continue;
             if((string)$classroom->starts_at_utc!==(string)$confirmation->starts_at_utc)continue;
             if((string)$classroom->ends_at_utc!==(string)$confirmation->ends_at_utc)continue;
+            $organizerState=$authority->forOccurrence(
+                (int)$classroom->id,
+                (string)$confirmation->starts_at_utc,
+                (string)$confirmation->ends_at_utc,
+                CanonicalAttendanceRule::RULE_VERSION,
+                MeetOrganizerAuthority::conferenceSpans($boundByConfirmation[$confirmationId]??array())
+            );
+            if(!empty($organizerState['defer']))continue;
+            $liaison=$authority->liaisonMap($organizerState);
 
             $sessionsByConference=array();
             foreach(($boundByConfirmation[$confirmationId]??array()) as $record){
@@ -397,14 +416,6 @@ final class IntroAttendanceEvidenceService {
             if(!empty($assessment['eligible']))$eligible[$confirmationId]=true;
         }
         return $eligible;
-    }
-
-    /** @return array<string,mixed> */
-    private function liaisonDigests():array{
-        $digests=$this->identities->liaisonDigests('google_meet');
-        $map=array();
-        foreach($digests as $digest)$map[(string)$digest]=true;
-        return $map;
     }
 
     /**

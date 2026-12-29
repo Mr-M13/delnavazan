@@ -74,6 +74,10 @@ final class ProviderEventIngestService {
         if($lessonId<1||$scheduleVersionId<1)throw new \InvalidArgumentException('exact_occurrence_required');
         $context=$this->contextFacts($facts,$lessonId,$scheduleVersionId);
         $eventFactDigest=ProviderIntegrationIdempotency::payload($context);
+        $legacyEventFactDigest=ProviderIntegrationIdempotency::payload($this->contextFacts($facts,$lessonId,$scheduleVersionId,false));
+        $rawScopeKey=trim((string)($facts['provider_scope_key']??''));
+        $provenanceReference=trim((string)($facts['provenance_reference']??''));
+        $evidenceReference=(string)($facts['evidence_reference']??$eventKey);
         $digest=ProviderIntegrationIdempotency::key($key);
         $now=gmdate('Y-m-d H:i:s');
         $eventId=0;$duplicate=false;$sequenceLocked=false;
@@ -94,7 +98,13 @@ final class ProviderEventIngestService {
                 $existing=$this->repository->ingestEvent($providerCode,$eventKeyDigest,true);
             }
             if($existing){
-                if(!hash_equals((string)$existing->event_fact_digest,$eventFactDigest)){
+                $match=$this->receiptMatchStatus($existing,$eventFactDigest,$legacyEventFactDigest,$providerCode,$eventKey,$lessonId,$scheduleVersionId,$rawScopeKey,$provenanceReference,$evidenceReference);
+                if($match==='deferred'){
+                    $eventId=(int)$existing->id;
+                    $this->repository->commit();
+                    return $this->deferredLegacyReceipt($eventId,$providerCode,$eventKeyDigest,$actor);
+                }
+                if($match==='conflict'){
                     $kind=$this->conflictKind($existing,$context,$lessonId,$scheduleVersionId);
                     $conflictId=$this->recordConflict($existing,$providerCode,$eventKeyDigest,$kind,$eventFactDigest,$lessonId,$scheduleVersionId,(string)$facts['observed_at'],$now,$actor);
                     $this->repository->commit();
@@ -146,7 +156,9 @@ final class ProviderEventIngestService {
             // materially changed context is recorded, never merely rejected.
             $winner=$this->repository->duplicate($e)==='provider_event'?$this->repository->ingestEvent($providerCode,$eventKeyDigest):null;
             if(!$winner)throw $e;
-            if(!hash_equals((string)$winner->event_fact_digest,$eventFactDigest))
+            $match=$this->receiptMatchStatus($winner,$eventFactDigest,$legacyEventFactDigest,$providerCode,$eventKey,$lessonId,$scheduleVersionId,$rawScopeKey,$provenanceReference,$evidenceReference);
+            if($match==='deferred')return $this->deferredLegacyReceipt((int)$winner->id,$providerCode,$eventKeyDigest,$actor);
+            if($match==='conflict')
                 return $this->conflictReceipt($winner,$providerCode,$eventKeyDigest,$eventFactDigest,$context,$lessonId,$scheduleVersionId,(string)$facts['observed_at'],$actor);
             $eventId=(int)$winner->id;$duplicate=true;
         }finally{
@@ -160,6 +172,11 @@ final class ProviderEventIngestService {
         // before this handoff: an interruption here leaves durable evidence and the next request
         // repeats the handoff (Phase P is idempotent on the provider event key) instead of reporting
         // an admission that never reached Phase P.
+        // An authenticated generic provider delivery proves only what the transport received. It is
+        // not organizer, conference-ownership or room-instance verification, so automatic scope is
+        // withheld and Phase-P admits this evidence for administrator review only; the trusted Meet
+        // and LiveKit integrations attest their verified scope directly. The receipt context above
+        // still binds the asserted scope/references for exact-replay and conflict detection.
         $intakeInput=array(
             'provider_code'=>$providerCode,
             'provider_account_key'=>(string)$facts['provider_account_key'],
@@ -169,8 +186,10 @@ final class ProviderEventIngestService {
             'observed_at'=>(string)$facts['observed_at'],
             'join_at_utc'=>$facts['join_at_utc']??null,
             'leave_at_utc'=>$facts['leave_at_utc']??null,
-            'provenance_reference'=>(string)($facts['provenance_reference']??$eventKey),
-            'evidence_reference'=>(string)($facts['evidence_reference']??$eventKey),
+            'provider_scope_key'=>'',
+            'provider_scope_verified'=>false,
+            'provenance_reference'=>(string)($facts['provenance_reference']??''),
+            'evidence_reference'=>$evidenceReference,
         );
         try{
             $result=$this->intake->ingestProviderEvidence($lessonId,$scheduleVersionId,$intakeInput,$key);
@@ -210,6 +229,49 @@ final class ProviderEventIngestService {
     }
 
     /**
+     * Decide whether incoming facts match an existing receipt, a corroborated pre-upgrade legacy
+     * receipt, or are a conflict / unverifiable legacy deferral.
+     *
+     * The current digest binds every forwarded fact including scope and references. A legacy digest
+     * omitted them, so any legacy match is corroborated against immutable Phase-P evidence for the
+     * same provider event and occurrence: an existing record must prove the same provenance and
+     * evidence reference; a missing record is deferred rather than granted scope or recorded as a
+     * confirmed context change. Adding an explicit scope key to a legacy receipt is always a conflict.
+     */
+    private function receiptMatchStatus(object $existing,string $eventFactDigest,string $legacyEventFactDigest,string $providerCode,string $rawEventKey,int $lessonId,int $scheduleVersionId,string $rawScopeKey,string $provenanceReference,string $evidenceReference):string{
+        if(hash_equals((string)$existing->event_fact_digest,$eventFactDigest))return 'current';
+        if($rawScopeKey!=='')return 'conflict';
+        if(!hash_equals((string)$existing->event_fact_digest,$legacyEventFactDigest))return 'conflict';
+        $proof=$this->intake->legacyProviderEventProof($providerCode,$rawEventKey,$lessonId,$scheduleVersionId,$provenanceReference,$evidenceReference);
+        if($proof==='matched')return 'legacy';
+        if($proof==='absent')return 'deferred';
+        return 'conflict';
+    }
+
+    /**
+     * Explicitly defer an unverifiable pre-upgrade legacy handoff without granting automatic scope or
+     * recording a false conflict. A durable deferred outcome records the reason; a receipt already
+     * carrying an admission without corroborating immutable evidence fails closed.
+     */
+    private function deferredLegacyReceipt(int $eventId,string $providerCode,string $eventKeyDigest,int $actor):array{
+        $recorded=$this->repository->latestIngestOutcome($eventId);
+        if($recorded&&!ProviderIntegrationValidator::ingestOutcomeShape($recorded))throw new \RuntimeException('provider_event_outcome_corrupt');
+        if($recorded&&(string)$recorded->outcome==='admitted')throw new \RuntimeException('provider_event_admission_unverified');
+        if($recorded&&(string)$recorded->outcome==='deferred')return $this->deferredResult($eventId,(string)$recorded->reason_code,true);
+        $outcomeId=$this->recordOutcome($eventId,$providerCode,$eventKeyDigest,'deferred','legacy_handoff_evidence_unverified',null,$actor);
+        if($outcomeId<1){
+            $latest=$this->repository->latestIngestOutcome($eventId);
+            if($latest&&ProviderIntegrationValidator::ingestOutcomeShape($latest)&&(string)$latest->outcome==='deferred')return $this->deferredResult($eventId,(string)$latest->reason_code,true);
+            throw new \RuntimeException('provider_event_outcome_unavailable');
+        }
+        return $this->deferredResult($eventId,'legacy_handoff_evidence_unverified',false);
+    }
+
+    private function deferredResult(int $eventId,string $reason,bool $idempotent):array{
+        return array('ingest_event_id'=>$eventId,'processing_state'=>'deferred','conflict'=>false,'deferred'=>true,'reason_code'=>$reason,'idempotent'=>$idempotent,'operation'=>'ingest_provider_event');
+    }
+
+    /**
      * Resolve the occurrence binding of one delivery.
      *
      * An authenticated body that names an occurrence wins over a caller-supplied hint, and a delivery
@@ -231,7 +293,7 @@ final class ProviderEventIngestService {
      * Every field that could change the meaning of the event is part of the digest, so a changed
      * payload, a moved occurrence, a different participant or a shifted interval can never converge.
      */
-    private function contextFacts(array $facts,int $lessonId,int $scheduleVersionId):array{
+    private function contextFacts(array $facts,int $lessonId,int $scheduleVersionId,bool $includeScopeContext=true):array{
         $account=trim((string)($facts['provider_account_key']??''));
         $role=(string)($facts['participant_role']??'');
         $observed=(string)($facts['observed_at']??'');
@@ -240,13 +302,22 @@ final class ProviderEventIngestService {
         if(!ProviderIntegrationRule::utc($observed))throw new \InvalidArgumentException('Valid UTC observed time required');
         $join=$facts['join_at_utc']??null;$leave=$facts['leave_at_utc']??null;
         foreach(array($join,$leave) as $instant)if($instant!==null&&!ProviderIntegrationRule::utc($instant))throw new \InvalidArgumentException('Valid UTC join instant required');
-        return array(
+        $context=array(
             'provider_code'=>ProviderIntegrationRule::evidenceProviderCode((string)$facts['provider_code']),
             'lesson_id'=>$lessonId,'schedule_version_id'=>$scheduleVersionId,'participant_role'=>$role,
             'provider_account_digest'=>ProviderIntegrationIdempotency::evidence($account),
             'provider_payload_digest'=>ProviderIntegrationIdempotency::providerPayload((string)($facts['provider_payload_key']??$facts['provider_event_key'])),
             'observed_at'=>$observed,'join_at_utc'=>$join,'leave_at_utc'=>$leave,
         );
+        // Versioned receipt context: new receipts bind the verified scope and forwarded canonical
+        // references. Pre-scope receipts keep their legacy digest and replay exactly only when no
+        // scope is supplied; a changed/new scope can never inherit a legacy receipt.
+        if($includeScopeContext){
+            $context['provider_scope_key']=(string)($facts['provider_scope_key']??'');
+            $context['provenance_reference']=(string)($facts['provenance_reference']??'');
+            $context['evidence_reference']=(string)($facts['evidence_reference']??($facts['provider_event_key']??''));
+        }
+        return $context;
     }
 
     /** Classify the divergence so the receipt is actionable without ever being a silent overwrite. */

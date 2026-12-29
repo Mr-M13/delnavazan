@@ -54,10 +54,11 @@ final class CanonicalAttendanceReadService {
         $outcomes=$this->delivery->outcomesForLesson($lessonId);
         $term=(string)$this->termState((int)$case->term_id);
         $latestDecision=$decisions?$decisions[count($decisions)-1]:null;
-        $provider=array();$claims=array();$intervals=array();$presence=array();
+        $provider=array();$claims=array();$intervals=array();$historicalEvidence=false;
         $counts=array('provider_interval'=>0,'human_claim'=>0,'verified'=>0,'unverified'=>0,'resolved'=>0,'unresolved'=>0,'ambiguous'=>0,'mismatch'=>0,'conflict'=>count($conflicts));
         foreach($evidence as$row){
             if((string)$row->evidence_kind==='provider_interval'){
+                if(!CanonicalAttendanceIdempotency::isProviderScopeDigest((string)($row->provider_session_digest??'')))$historicalEvidence=true;
                 $counts['provider_interval']++;
                 $identity=(string)$row->participant_identity_state;
                 $verification=(string)$row->verification_state;
@@ -80,12 +81,8 @@ final class CanonicalAttendanceReadService {
                 if($verification==='verified'&&$identity==='resolved'&&!$mismatch){
                     $intervals[]=array('role'=>$role,'join_at_utc'=>$row->join_at_utc,'leave_at_utc'=>$row->leave_at_utc);
                 }
-                // Presence rule: every provider interval counts, resolved or not. The liaison is
-                // excluded at ingestion, so the stored evidence set is the complete presence authority.
-                if((string)($case->rule_version??'')==='canonical_attendance_presence_v3'){
-                    $digest=(string)($row->provider_account_digest??'');
-                    $presence[$digest!==''?$digest:'session:'.(string)($row->provider_session_digest??$row->id)][]=array('join_at_utc'=>$row->join_at_utc,'leave_at_utc'=>$row->leave_at_utc);
-                }
+                // Presence rule: every provider interval counts, resolved or not, within its
+                // verified provider scope. The liaison is excluded at ingestion.
             }else{
                 $counts['human_claim']++;
                 $claims[]=array(
@@ -96,16 +93,21 @@ final class CanonicalAttendanceReadService {
                 );
             }
         }
-        $teacher=array();$student=array();
-        foreach($intervals as$interval)if($interval['role']==='teacher')$teacher[]=$interval;else $student[]=$interval;
-        $assessment=(string)($case->rule_version??'')==='canonical_attendance_presence_v3'
-            ? CanonicalAttendanceRule::presence($presence??array(),(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc)
-            : CanonicalAttendanceRule::assess($teacher,$student,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc);
-        // The stored decision chain must agree with the stored evidence: a divergence is corruption,
-        // never a silently recomputed "trusted" answer.
-        $recordedOverlap=null;
-        foreach($decisions as$decision)if((string)$decision->decision_kind==='assessment'&&$decision->qualifying_overlap_seconds!==null)$recordedOverlap=(int)$decision->qualifying_overlap_seconds;
-        if($recordedOverlap!==null&&$recordedOverlap!==(int)$assessment['seconds'])throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
+        $assessment=CanonicalAttendanceRule::isLegacy((string)($case->rule_version??''))
+            ? CanonicalAttendanceRule::legacyScopedAssessment($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,(int)$case->teacher_id,(int)$case->student_id)
+            : CanonicalAttendanceRule::assessScopedPresence($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc);
+        // The stored decision chain must agree with the stored evidence for current scoped-format
+        // evidence. Historical pre-scope decisions are presented alongside the current reassessment
+        // instead of being misreported as corrupt, so reviewers retain access to valid old cases.
+        $recordedOverlap=null;$latestAssessmentDecision=null;
+        foreach($decisions as$decision){
+            if((string)$decision->decision_kind!=='assessment')continue;
+            $latestAssessmentDecision=$decision;
+            if($decision->qualifying_overlap_seconds!==null)$recordedOverlap=(int)$decision->qualifying_overlap_seconds;
+        }
+        $historicalAssessmentFormat=$latestAssessmentDecision!==null&&in_array((string)($latestAssessmentDecision->decision_basis??''),array('automatically_eligible','review'),true);
+        $reassessmentMatchesRecorded=$recordedOverlap===null||$recordedOverlap===(int)$assessment['seconds'];
+        if(!$reassessmentMatchesRecorded&&!$historicalAssessmentFormat)throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
         $decisionAnomalies=array();$decisionKinds=array();
         foreach($anomalies as$anomaly)$decisionAnomalies[]=(string)$anomaly->code;
         foreach($decisions as$decision)$decisionKinds[]=(string)$decision->decision_kind;
@@ -142,8 +144,20 @@ final class CanonicalAttendanceReadService {
                 'post_grace_seconds'=>(int)($limits['post_grace_seconds']??CanonicalAttendanceRule::POST_GRACE_SECONDS),
                 'qualifying_overlap_seconds'=>(int)$assessment['seconds'],
                 'recorded_overlap_seconds'=>$recordedOverlap,
+                'recorded_assessment'=>$latestAssessmentDecision===null?null:array(
+                    'decision_id'=>(int)$latestAssessmentDecision->id,
+                    'qualifying_overlap_seconds'=>$latestAssessmentDecision->qualifying_overlap_seconds===null?null:(int)$latestAssessmentDecision->qualifying_overlap_seconds,
+                    'decision_basis'=>(string)($latestAssessmentDecision->decision_basis??''),
+                    'state_after'=>(string)($latestAssessmentDecision->state_after??''),
+                    'rule_version'=>(string)($latestAssessmentDecision->rule_version??''),
+                    'created_at'=>(string)($latestAssessmentDecision->created_at??''),
+                ),
+                'historical_assessment_format'=>$historicalAssessmentFormat,
+                'legacy_scope_evidence'=>$historicalEvidence,
+                'reassessment_matches_recorded'=>$reassessmentMatchesRecorded,
                 'segments'=>$assessment['segments'],
-                'automatic_success_eligible'=>(bool)$assessment['eligible'],
+                'automatic_success_eligible'=>(bool)$assessment['eligible']&&empty($assessment['anomalies']),
+                'reassessment_anomalies'=>array_values(array_unique((array)($assessment['anomalies']??array()))),
                 'anomaly_codes'=>array_values(array_unique($decisionAnomalies)),
                 'evidence_set_digest'=>$this->evidenceSetDigest($evidence),
             ),

@@ -156,8 +156,10 @@ final class GoogleWorkspaceClassroomService {
             ),array('id'=>(int)$latest->id));
             $existing=$this->repository->classroom((int)$latest->id);
             $references=$existing?$this->openReferences($existing):null;
-            if($references!==null)return $this->result($existing,$references,true);
-            $selection=MeetClassroomRetryRule::RESET_LATEST;
+            if($references!==null&&$existing
+                &&MeetCoHostRule::isReady((string)$existing->classroom_state,(string)$existing->cohost_state)
+                &&MeetCoHostRule::spaceMatches($existing,$references))return $this->result($existing,$references,true);
+            if($references===null)$selection=MeetClassroomRetryRule::RESET_LATEST;
         }
         if($selection===MeetClassroomRetryRule::RETRY_EXISTING&&$active!==null){
             $existing=$active;
@@ -172,7 +174,7 @@ final class GoogleWorkspaceClassroomService {
             $this->assertNotPermanentlyBlocked($existing);
             if(MeetCoHostRule::isReady((string)$existing->classroom_state,(string)$existing->cohost_state)){
                 $references=$this->openReferences($existing);
-                if($references!==null)return $this->result($existing,$references,true);
+                if($references!==null&&MeetCoHostRule::spaceMatches($existing,$references))return $this->result($existing,$references,true);
             }
         }
         $teacherEmail=(string)($confirmation->teacher_email??'');
@@ -224,7 +226,7 @@ final class GoogleWorkspaceClassroomService {
             if(in_array((string)$existing->classroom_state,array('ready','rescheduled'),true)
                 &&MeetCoHostRule::isReady((string)$existing->classroom_state,(string)$existing->cohost_state)){
                 $references=$this->openReferences($existing);
-                if($references!==null){
+                if($references!==null&&MeetCoHostRule::spaceMatches($existing,$references)){
                     $result=$this->result($existing,$references,true);
                     $result['recording_configured']=(string)$existing->recording_state==='configured';
                     return $result;
@@ -305,7 +307,7 @@ final class GoogleWorkspaceClassroomService {
         $classroom=$this->repository->activeClassroomForTestSession($testSessionId);
         if(!$classroom||!MeetCoHostRule::isReady((string)$classroom->classroom_state,(string)($classroom->cohost_state??'')))throw new \RuntimeException('meet_classroom_unavailable');
         $uri=$this->openReferences($classroom);
-        if($uri===null)throw new \RuntimeException('meet_classroom_unavailable');
+        if($uri===null||!MeetCoHostRule::spaceMatches($classroom,$uri))throw new \RuntimeException('meet_classroom_unavailable');
         return (string)$uri['join_uri_reference'];
     }
 
@@ -1144,10 +1146,12 @@ final class GoogleWorkspaceClassroomService {
             throw new \RuntimeException('meet_space_identity_mismatch');
         }
         $now=gmdate('Y-m-d H:i:s');
+        $spaceOrganizerBinding=$this->responseOrganizerBinding($response);
         $pending=array(
             'provider_object_reference'=>'','join_uri_reference'=>$join,
             'space_name'=>$space,'space_origin'=>MeetCoHostRule::SPACE_ORIGIN_APP,
             'space_organizer'=>GoogleWorkspaceClassroomRule::organizerEmail(),
+            'space_organizer_binding'=>$spaceOrganizerBinding,
         );
         if($replacementEventId!==''){
             $pending['replacement_event_reference']=$replacementEventId;
@@ -1165,7 +1169,7 @@ final class GoogleWorkspaceClassroomService {
             'updated_at'=>$now,
         ),array('id'=>(int)$classroom->id));
         $this->audit((int)$classroom->id,'create','space_created',null,$response);
-        return array('space_name'=>$space,'join_uri_reference'=>$join,'meeting_code'=>$meetingCode);
+        return array('space_name'=>$space,'join_uri_reference'=>$join,'meeting_code'=>$meetingCode,'space_organizer_binding'=>$spaceOrganizerBinding);
     }
 
     /**
@@ -1243,10 +1247,12 @@ final class GoogleWorkspaceClassroomService {
             throw new \RuntimeException('meet_calendar_conference_mismatch');
         }
 
+        $spaceOrganizerBinding=(string)($pending['space_organizer_binding']??'');
         $references=array(
             'provider_object_reference'=>$eventId,'join_uri_reference'=>$eventJoin,
             'space_name'=>$spaceName,'space_origin'=>MeetCoHostRule::SPACE_ORIGIN_APP,
             'space_organizer'=>GoogleWorkspaceClassroomRule::organizerEmail(),
+            'space_organizer_binding'=>$spaceOrganizerBinding,
         );
         $sealed=$this->vault->seal('meet_classroom',(int)$classroom->id,$references);
         $now=gmdate('Y-m-d H:i:s');
@@ -1291,7 +1297,7 @@ final class GoogleWorkspaceClassroomService {
             $this->recordProviderFailure($classroom,$response,'space_identity','space_identity_mismatch',null,'meet_space_identity_mismatch',false);
             throw new \RuntimeException('meet_space_identity_mismatch');
         }
-        return array('space_name'=>$expected,'join_uri_reference'=>$join,'meeting_code'=>GoogleWorkspaceClassroomRule::meetingCode($join));
+        return array('space_name'=>$expected,'join_uri_reference'=>$join,'meeting_code'=>GoogleWorkspaceClassroomRule::meetingCode($join),'space_organizer_binding'=>(string)($references['space_organizer_binding']??''));
     }
 
     private function createOrConvergeEvent(object $classroom,string $identity,array $facts,array $space):array{
@@ -1387,10 +1393,12 @@ final class GoogleWorkspaceClassroomService {
             $this->recordProviderFailure($classroom,$response,'calendar_conference','calendar_conference_mismatch',null,'meet_calendar_conference_mismatch',false);
             throw new \RuntimeException('meet_calendar_conference_mismatch');
         }
+        $spaceOrganizerBinding=(string)($space['space_organizer_binding']??'');
         $sealed=$this->vault->seal('meet_classroom',(int)$classroom->id,array(
             'provider_object_reference'=>$reference,'join_uri_reference'=>$eventJoin,
             'space_name'=>$spaceName,'space_origin'=>MeetCoHostRule::SPACE_ORIGIN_APP,
             'space_organizer'=>GoogleWorkspaceClassroomRule::organizerEmail(),
+            'space_organizer_binding'=>$spaceOrganizerBinding,
         ));
         $now=gmdate('Y-m-d H:i:s');
         $previous=$this->repository->reference((int)$classroom->id);
@@ -1409,7 +1417,27 @@ final class GoogleWorkspaceClassroomService {
             'provider_object_reference'=>$reference,'join_uri_reference'=>$eventJoin,
             'space_name'=>$spaceName,'space_origin'=>MeetCoHostRule::SPACE_ORIGIN_APP,
             'space_organizer'=>GoogleWorkspaceClassroomRule::organizerEmail(),
+            'space_organizer_binding'=>$spaceOrganizerBinding,
         );
+    }
+
+    /**
+     * Non-secret organizer provenance from the provider response that created this exact space.
+     *
+     * The API client carries the binding of the connection whose credential authenticated the
+     * successful request. Never read the currently active connection here: an organizer could
+     * switch between the create request and sealing, which would assign the space to the wrong
+     * organizer. Missing/invalid provenance seals no owner (attendance then defers safely).
+     */
+    private function responseOrganizerBinding(array $response):string{
+        $binding=trim((string)($response['organizer_binding_reference']??''));
+        return $binding!==''&&GoogleWorkspaceClassroomRule::validOrganizerBindingReference($binding)?$binding:'';
+    }
+
+    /** Whether a sealed reference carries a syntactically valid durable organizer binding. */
+    private function hasOrganizerBinding(array $references):bool{
+        $binding=trim((string)($references['space_organizer_binding']??''));
+        return $binding!==''&&GoogleWorkspaceClassroomRule::validOrganizerBindingReference($binding);
     }
 
     /** The conference identity Calendar attached to an event, if it reports one. */
@@ -1783,7 +1811,7 @@ final class GoogleWorkspaceClassroomService {
     }
 
     private function result(object $classroom,array $references,bool $idempotent):array{
-        return array(
+        $result=array(
             'classroom_id'=>(int)$classroom->id,'classroom_uid'=>(string)$classroom->uid,
             'state'=>(string)$classroom->classroom_state,
             'provider_object_reference'=>(string)$references['provider_object_reference'],
@@ -1793,6 +1821,24 @@ final class GoogleWorkspaceClassroomService {
             'cohost_ready'=>MeetCoHostRule::isReady((string)$classroom->classroom_state,(string)($classroom->cohost_state??'')),
             'idempotent'=>$idempotent,
         );
+        if($this->hasOrganizerBinding($references)){
+            // Provisioning only records which organizer credential created the space. Attendance
+            // authority is an occurrence-time decision (lifecycle overlap, liaison registry,
+            // companion/space checks) and is never asserted as verified here.
+            $result['space_ownership']='recorded';
+            $result['attendance_authority']='not_assessed';
+            $result['attendance_authority_reason']='organizer_authority_evaluated_per_occurrence';
+            return $result;
+        }
+        // Pre-change ready references keep their existing join link, but ownership is never
+        // backfilled from the current organizer grant. Route attendance explicitly to manual review
+        // until a classroom is provisioned with verified organizer-space provenance.
+        $result['space_ownership']='unverified';
+        $result['attendance_authority']='manual_review_required';
+        $result['attendance_reason']=GoogleWorkspaceClassroomRule::ORGANIZER_SPACE_OWNERSHIP_UNVERIFIED;
+        $result['attendance_guidance']=GoogleWorkspaceClassroomRule::ORGANIZER_MANUAL_REVIEW_GUIDANCE;
+        $this->raiseClassroomAlert((int)$classroom->id,'attendance_liaison_unresolved',GoogleWorkspaceClassroomRule::ORGANIZER_SPACE_OWNERSHIP_UNVERIFIED,GoogleWorkspaceClassroomRule::ORGANIZER_MANUAL_REVIEW_GUIDANCE);
+        return $result;
     }
 
     private function assertOk(array $response,string $code):void{

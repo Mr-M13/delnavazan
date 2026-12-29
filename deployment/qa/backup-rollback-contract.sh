@@ -928,6 +928,21 @@ done
 (( flush_line < deactivate_line )) || fail 'maintenance must stay active until the restore is verified'
 (( deactivate_line < home_smoke_line )) || fail 'the homepage smoke must run after maintenance is deactivated'
 pass 'restore orders verification, maintenance, database-before-files, flush, deactivate and smoke'
+# Explicit point pinning: with a newer complete point present, dry-run and restore must both stay
+# on the explicitly approved older point selected by --point.
+pin_home="$(fresh_home 'point-pinning')"
+make_point "$pin_home/backups/points/20260102T000000Z" 20260102T000000Z main-aaaaaaaaaaaa 77 newer-point-marker
+if ! pin_dry="$(run_restore "$pin_home" --point 20260101T000000Z --dry-run --confirm RESTORE 2>&1)"; then
+  fail "point-pinned dry-run failed: $pin_dry"
+fi
+case "$pin_dry" in *'DRY_RUN=ok point=20260101T000000Z'*) : ;; *) fail "point-pinned dry-run did not report the explicit point: $pin_dry" ;; esac
+if ! pin_ok="$(run_restore "$pin_home" --point 20260101T000000Z --confirm RESTORE 2>&1)"; then
+  fail "point-pinned restore failed: $pin_ok"
+fi
+case "$pin_ok" in *'RESTORE=ok point=20260101T000000Z'*) : ;; *) fail "point-pinned restore did not report the explicit point: $pin_ok" ;; esac
+grep -Fq 'RESTORED_MARKER=restored-old' "$pin_home/domains/delnavazan.com/public_html/rollback-marker.txt" || fail 'point-pinned restore used the newer point instead of the approved explicit point'
+pass 'explicit --point keeps dry-run and restore pinned to the approved point when a newer complete point exists'
+
 
 # ----------------------------------------------- restore fails closed on smoke --
 smoke_home="$(fresh_home 'smoke-fail')"

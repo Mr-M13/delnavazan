@@ -55,14 +55,16 @@ $account=static fn(string $label):string=>'acct-'.$label.'-'.$runSuffix;
 $map=function(string $role,int $participantId,string $accountKey,string $state='verified') use($identity):array{
     return $identity->record(array('provider_code'=>'google_meet','provider_account_key'=>$accountKey,'participant_role'=>$role,'participant_id'=>$participantId,'state'=>$state,'provenance_reference'=>'prov-'.$accountKey,'evidence_reference'=>'ref-'.$accountKey),dzn_p_key('map-'.$accountKey.'-'.$state));
 };
-$ingest=function(array $o,string $role,int $joinOffset,int $leaveOffset,string $label,?string $accountKey=null,?string $eventKey=null,?string $payloadKey=null,?string $commandKey=null,?string $observedAt=null) use($intake,$plus,$runSuffix):array{
+$ingest=function(array $o,string $role,int $joinOffset,int $leaveOffset,string $label,?string $accountKey=null,?string $eventKey=null,?string $payloadKey=null,?string $commandKey=null,?string $observedAt=null,?string $provenanceReference=null) use($intake,$plus,$runSuffix):array{
     $accountKey??='acct-'.$label;
+    $scopeReference='google-meet-conference:'.$o['lesson_id'].':'.$o['version_id'];
     return $intake->ingestProviderEvidence((int)$o['lesson_id'],(int)$o['version_id'],array(
         'provider_code'=>'google_meet','provider_account_key'=>$accountKey,
         'provider_event_key'=>$eventKey??('event-'.$label.'-'.$runSuffix),'provider_payload_key'=>$payloadKey??('payload-'.$label.'-'.$runSuffix),
         'participant_role'=>$role,
         'join_at_utc'=>$plus($o['start'],$joinOffset),'leave_at_utc'=>$plus($o['start'],$leaveOffset),'observed_at'=>$observedAt??gmdate('Y-m-d H:i:s'),
-        'provenance_reference'=>'prov-'.$label,'evidence_reference'=>'ref-'.$label,
+        'provider_scope_key'=>$scopeReference,'provider_scope_verified'=>true,
+        'provenance_reference'=>$provenanceReference??$scopeReference,'evidence_reference'=>'ref-'.$label,
     ),$commandKey??dzn_p_key('provider-'.$label));
 };
 /** Map a provider account to the exact canonical participant, then ingest through the public seam. */
@@ -302,7 +304,7 @@ $identityCases=array(
         $intake->ingestProviderEvidence((int)$o['lesson_id'],(int)$o['version_id'],array(
             'provider_code'=>'google_meet','provider_account_key'=>'acct-id-claims-teacher','provider_event_key'=>'event-id-claims-'.$runSuffix,'provider_payload_key'=>'payload-id-claims-'.$runSuffix,
             'participant_role'=>'teacher','participant_identity_state'=>'resolved','verification_state'=>'verified','resolved_teacher_id'=>(int)$o['teacher_id'],
-            'join_at_utc'=>$o['start'],'leave_at_utc'=>$plus($o['start'],1300),'observed_at'=>gmdate('Y-m-d H:i:s'),'provenance_reference'=>'prov-id-claims','evidence_reference'=>'ref-id-claims',
+            'join_at_utc'=>$o['start'],'leave_at_utc'=>$plus($o['start'],1300),'observed_at'=>gmdate('Y-m-d H:i:s'),'provider_scope_key'=>'google-meet-conference:'.$o['lesson_id'].':'.$o['version_id'],'provider_scope_verified'=>true,'provenance_reference'=>'google-meet-conference:'.$o['lesson_id'].':'.$o['version_id'],'evidence_reference'=>'ref-id-claims',
         ),dzn_p_key('id-claims-teacher'));
         return $o;
     },
@@ -501,7 +503,7 @@ $dupVariants=array(
     'changed account'=>array('teacher',0,600,'dup-a-teacher','acct-dup-a-teacher-alt','event-dup-'.$runSuffix,'payload-dup-'.$runSuffix,$dupKey,$dupObserved),
     'changed interval'=>array('teacher',0,900,'dup-a-teacher','acct-dup-a-teacher','event-dup-'.$runSuffix,'payload-dup-'.$runSuffix,$dupKey,$dupObserved),
     'changed observation'=>array('teacher',0,600,'dup-a-teacher','acct-dup-a-teacher','event-dup-'.$runSuffix,'payload-dup-'.$runSuffix,$dupKey,gmdate('Y-m-d H:i:s',strtotime($dupObserved.' UTC')-1)),
-    'changed provenance'=>array('teacher',0,600,'dup-a-teacher-alt','acct-dup-a-teacher','event-dup-'.$runSuffix,'payload-dup-'.$runSuffix,$dupKey,$dupObserved),
+    'changed provenance'=>array('teacher',0,600,'dup-a-teacher-alt','acct-dup-a-teacher','event-dup-'.$runSuffix,'payload-dup-'.$runSuffix,$dupKey,$dupObserved,'dup-provenance-changed'),
 );
 foreach($dupVariants as$variantLabel=>$variant){
     $caught=null;try{$ingest($dupA,...$variant);}catch(\Throwable$e){$caught=$e->getMessage();}

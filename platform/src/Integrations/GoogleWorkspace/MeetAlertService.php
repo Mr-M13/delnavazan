@@ -39,12 +39,10 @@ final class MeetAlertService {
     public function resolve(int $classroomId,string $code):void{
         if($classroomId<1||$code==='')return;
         try{
-            $open=$this->repository->openAlert($classroomId,$code);
-            if(!$open)return;
-            $now=gmdate('Y-m-d H:i:s');
-            $this->repository->updateAlert((int)$open->id,array(
-                'state'=>'resolved','acknowledged_at'=>$now,'acknowledged_by'=>0,
-            ),array('id'=>(int)$open->id));
+            // Atomic locked transition: serializes concurrent resolvers, prunes the previous
+            // resolved row, and rolls the prune back if the state transition fails so a prior
+            // resolution record can never be lost.
+            $this->repository->resolveAlert($classroomId,$code,gmdate('Y-m-d H:i:s'));
         }catch(\Throwable){}
     }
 

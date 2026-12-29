@@ -253,6 +253,7 @@ final class MeetAttendanceService {
                 'provider_event_key'=>$eventKey,
                 'provider_payload_key'=>$payloadKey,
                 'provider_scope_key'=>'google-meet-conference:'.(string)$row->conference_record_id,
+                'provider_scope_verified'=>true,
                 // The observation instant is part of the evidence context, so it must be derived
                 // from the durable session facts. Using the poll clock would make an identical
                 // replay look like a conflicting report.

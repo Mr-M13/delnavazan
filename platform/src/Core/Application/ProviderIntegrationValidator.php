@@ -90,7 +90,7 @@ final class ProviderIntegrationValidator {
         if(!in_array($state,ProviderIntegrationRule::INGEST_OUTCOMES,true))return false;
         if((int)($outcome->handoff_attempt??0)<1)return false;
         if(!ProviderIntegrationRule::utc($outcome->recorded_at??null))return false;
-        if($state==='refused')return trim((string)($outcome->reason_code??''))!=='';
+        if(in_array($state,array('refused','deferred'),true))return trim((string)($outcome->reason_code??''))!=='';
         return ProviderIntegrationRule::digest($outcome->intake_result_digest??null);
     }
 

@@ -52,6 +52,7 @@ final class OperatorRefusalCopy {
         'commercial_pattern_not_before_unreachable'   => 'The requested schedule start is too far ahead of the authorised weekly slot, so no recurring pattern was scheduled. Review the slot authority and retry.',
         'canonical_attendance_integrity_conflict'     => 'The attendance record fails its integrity check. Review the case in Attendance review; nothing was changed.',
         'attendance_settlement_review_required'       => 'The attendance evidence no longer proves automatic eligibility under a verified provider scope, so it was returned to Attendance review. Review the case and adjudicate it from the class or review queue.',
+        'provider_event_admission_unverified'        => 'The recorded provider-event receipt could not be corroborated against immutable attendance evidence, so it was not reported as admitted. Review the receipt and Attendance review before retrying.',
         'canonical_attendance_liaison_read_failed'    => 'The organizer liaison registry could not be read safely, so attendance stayed deferred. Retry after the database read succeeds.',
         'meet_recorder_status_read_failed'            => 'The recording companion history could not be read safely, so organizer attribution is deferred. Retry after the database read succeeds.',
         'meet_organizer_connection_read_failed'       => 'The organizer OAuth connection identity could not be read safely, so organizer verification is unavailable. Retry after the database read succeeds.',

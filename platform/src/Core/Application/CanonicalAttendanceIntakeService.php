@@ -97,6 +97,31 @@ final class CanonicalAttendanceIntakeService {
         }
     }
 
+    /**
+     * Corroborate a pre-upgrade provider receipt's omitted provenance and evidence references
+     * against immutable evidence already recorded for the same provider event.
+     *
+     * Read-only. Returns `matched` when canonical evidence exists for this exact occurrence and
+     * provider event and stores the same keyed provenance and evidence-reference digests, `mismatch`
+     * when canonical evidence exists but proves the incoming omitted facts changed, and `absent`
+     * when no canonical evidence exists (an interrupted legacy handoff with no corroborating proof).
+     */
+    public function legacyProviderEventProof(string $providerCode,string $rawEventKey,int $lessonId,int $scheduleVersionId,string $provenanceReference,string $evidenceReference):string{
+        if(!in_array($providerCode,self::PROVIDER_CODES,true))return 'mismatch';
+        $rawEventKey=trim($rawEventKey);
+        if($rawEventKey==='')return 'mismatch';
+        $evidence=$this->repository->evidenceByEventKey(CanonicalAttendanceIdempotency::providerEventKey($rawEventKey));
+        if(!$evidence)return 'absent';
+        if((string)($evidence->provider_code??'')!==$providerCode)return 'mismatch';
+        if((int)($evidence->lesson_id??0)!==$lessonId||(int)($evidence->schedule_version_id??0)!==$scheduleVersionId)return 'mismatch';
+        $provenanceReference=trim($provenanceReference);
+        $expectedProvenance=$provenanceReference!==''?CanonicalAttendanceIdempotency::evidence($provenanceReference):'';
+        $expectedEvidence=CanonicalAttendanceIdempotency::evidence($evidenceReference!==''?$evidenceReference:$rawEventKey);
+        if(!hash_equals((string)($evidence->provenance_digest??''),$expectedProvenance))return 'mismatch';
+        if(!hash_equals((string)($evidence->evidence_reference_digest??''),$expectedEvidence))return 'mismatch';
+        return 'matched';
+    }
+
     /** Ingest trusted provider evidence for one exact Lesson occurrence, then assess. */
     public function ingestProviderEvidence(int $lessonId,int $scheduleVersionId,array $input,string $key):array{
         $this->requireCapability(self::PROVIDER_CAPABILITY);
@@ -876,11 +901,16 @@ final class CanonicalAttendanceIntakeService {
         if($leave!==null&&!CanonicalAttendanceValidator::utc($leave))throw new \InvalidArgumentException('Valid UTC leave instant required');
         // The verified provider scope is distinct from per-event provenance. Meet carries the
         // authorized conference record reference; LiveKit carries a verified room-instance scope.
-        // A missing or malformed scope never falls back to the per-event key or an arbitrary
-        // provenance digest: the evidence is admitted for administrator review only.
+        // Automatic scope is accepted only when a trusted integration authority explicitly attests
+        // that it verified the conference/room and applied organizer exclusion; generic provider-event
+        // deliveries are admitted for administrator review only. A missing, unverified or malformed
+        // scope never falls back to the per-event key or an arbitrary provenance digest.
         $provenanceReference=trim((string)($input['provenance_reference']??''));
         $scopeReference=trim((string)($input['provider_scope_key']??''));
-        if($providerCode==='google_meet'){
+        $scopeVerified=($input['provider_scope_verified']??false)===true;
+        if(!$scopeVerified){
+            $scopeReference='';
+        }elseif($providerCode==='google_meet'){
             if($scopeReference===''&&preg_match('/^google-meet-conference:.+$/D',$provenanceReference))$scopeReference=$provenanceReference;
             if(preg_match('/^google-meet-conference:.+$/D',$scopeReference)!==1)$scopeReference='';
         }elseif($providerCode==='livekit'){

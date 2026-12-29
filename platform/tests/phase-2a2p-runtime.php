@@ -63,7 +63,7 @@ $ingest=function(array $o,string $role,int $joinOffset,int $leaveOffset,string $
         'provider_event_key'=>$eventKey??('event-'.$label.'-'.$runSuffix),'provider_payload_key'=>$payloadKey??('payload-'.$label.'-'.$runSuffix),
         'participant_role'=>$role,
         'join_at_utc'=>$plus($o['start'],$joinOffset),'leave_at_utc'=>$plus($o['start'],$leaveOffset),'observed_at'=>$observedAt??gmdate('Y-m-d H:i:s'),
-        'provider_scope_key'=>$scopeReference,
+        'provider_scope_key'=>$scopeReference,'provider_scope_verified'=>true,
         'provenance_reference'=>$provenanceReference??$scopeReference,'evidence_reference'=>'ref-'.$label,
     ),$commandKey??dzn_p_key('provider-'.$label));
 };
@@ -304,7 +304,7 @@ $identityCases=array(
         $intake->ingestProviderEvidence((int)$o['lesson_id'],(int)$o['version_id'],array(
             'provider_code'=>'google_meet','provider_account_key'=>'acct-id-claims-teacher','provider_event_key'=>'event-id-claims-'.$runSuffix,'provider_payload_key'=>'payload-id-claims-'.$runSuffix,
             'participant_role'=>'teacher','participant_identity_state'=>'resolved','verification_state'=>'verified','resolved_teacher_id'=>(int)$o['teacher_id'],
-            'join_at_utc'=>$o['start'],'leave_at_utc'=>$plus($o['start'],1300),'observed_at'=>gmdate('Y-m-d H:i:s'),'provider_scope_key'=>'google-meet-conference:'.$o['lesson_id'].':'.$o['version_id'],'provenance_reference'=>'google-meet-conference:'.$o['lesson_id'].':'.$o['version_id'],'evidence_reference'=>'ref-id-claims',
+            'join_at_utc'=>$o['start'],'leave_at_utc'=>$plus($o['start'],1300),'observed_at'=>gmdate('Y-m-d H:i:s'),'provider_scope_key'=>'google-meet-conference:'.$o['lesson_id'].':'.$o['version_id'],'provider_scope_verified'=>true,'provenance_reference'=>'google-meet-conference:'.$o['lesson_id'].':'.$o['version_id'],'evidence_reference'=>'ref-id-claims',
         ),dzn_p_key('id-claims-teacher'));
         return $o;
     },

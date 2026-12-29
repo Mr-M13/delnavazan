@@ -282,7 +282,7 @@ $providerIngest=function(array $o,string $role,string $account,string $label,str
             'provider_session_key'=>'participantSessions/'.$label.'-'.$runSuffix,
             'provider_event_key'=>'meet-provider-event-'.$label.'-'.$runSuffix,
             'provider_payload_key'=>'meet-provider-payload-'.$label.'-'.$runSuffix,
-            'provider_scope_key'=>$scopeReference,
+            'provider_scope_key'=>$scopeReference,'provider_scope_verified'=>true,
             'observed_at'=>$leave,'join_at_utc'=>$join,'leave_at_utc'=>$leave,
             'provenance_reference'=>$scopeReference,
             'evidence_reference'=>'meet-provider-runtime-'.$label.'-'.$runSuffix,
@@ -2281,7 +2281,7 @@ $directProviderInput=function(array $o,string $provider,string $role,string $acc
         'provider_code'=>$provider,'participant_role'=>$role,'provider_account_key'=>$account,
         'provider_session_key'=>'direct-session-'.$label,
         'provider_event_key'=>'direct-event-'.$label,'provider_payload_key'=>'direct-payload-'.$label,
-        'provider_scope_key'=>$scope,'observed_at'=>$observed,
+        'provider_scope_key'=>$scope,'provider_scope_verified'=>true,'observed_at'=>$observed,
         'join_at_utc'=>(string)$o['start'],'leave_at_utc'=>gmdate('Y-m-d H:i:s',$startTs+1400),
         'provenance_reference'=>$scope,'evidence_reference'=>'direct-evidence-'.$label,
     );
@@ -2700,11 +2700,12 @@ $currentUnscopedReadError=null;
 try{$read->forOccurrence((int)$currentUnscopedOccurrence['lesson_id'],(int)$currentUnscopedOccurrence['version_id']);}catch(Throwable$error){$currentUnscopedReadError=$error;}
 dzn_mas_assert($currentUnscopedReadError instanceof InvalidArgumentException&&$currentUnscopedReadError->getMessage()==='canonical_attendance_integrity_conflict','a current scoped assessment must fail closed on inconsistent recorded overlap even with an unscoped evidence row');
 
-// 5al. Provider receipt context binds the verified conference scope across admission and interruption.
-$providerDelivery=function(string $eventKey,string $account,int $lessonId,int $versionId,string $scope,string $label,string $observed,string $join,string $leave,string $provenance,string $evidenceReference):array{
+// 5al. Generic provider-event gateway proof is review-only; receipt context binds scope; legacy
+// receipts replay only from corroborated immutable evidence and unverifiable interrupted handoffs defer.
+$providerDelivery=function(string $eventKey,string $account,int $lessonId,int $versionId,string $scope,string $label,string $observed,string $join,string $leave,string $provenance,string $evidenceReference,string $role='teacher'):array{
     $facts=array(
         'provider_code'=>'google_meet','provider_event_key'=>$eventKey,'provider_payload_key'=>'provider-payload-'.$label,
-        'participant_role'=>'teacher','provider_account_key'=>$account,'observed_at'=>$observed,
+        'participant_role'=>$role,'provider_account_key'=>$account,'observed_at'=>$observed,
         'join_at_utc'=>$join,'leave_at_utc'=>$leave,'lesson_id'=>$lessonId,'schedule_version_id'=>$versionId,
         'provider_scope_key'=>$scope,'provenance_reference'=>$provenance,'evidence_reference'=>$evidenceReference,
     );
@@ -2712,28 +2713,46 @@ $providerDelivery=function(string $eventKey,string $account,int $lessonId,int $v
     return array('provider_code'=>'google_meet','lesson_id'=>$lessonId,'schedule_version_id'=>$versionId,'transport'=>'deployment_gateway','authenticated'=>true,'authenticated_at'=>$observed,'raw_body'=>$body,'body_digest'=>hash('sha256',$body),'proof_reference'=>'proof-'.$label.'-00000000');
 };
 $providerIngestService=new ProviderEventIngestService(null,new ContractProviderAdapters(array()),null);
+$providerReceipt=function(string $digest) use($wpdb,$p):?object{return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}provider_ingest_events WHERE provider_code='google_meet' AND provider_event_key_digest=%s",$digest));};
+$providerCanonicalRows=function(string $digest) use($wpdb,$p):int{return(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_evidence WHERE provider_event_key_digest=%s",$digest));};
+$providerConflictCount=function(int $lessonId) use($wpdb,$p):int{return(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}provider_event_conflicts WHERE lesson_id=%d",$lessonId));};
+
 $providerScopeOccurrence=$occurrence($holdChain,'provider-receipt-scope-admitted',1425);
 $providerEventKey='provider-scope-admitted-'.$runSuffix;
 $providerAccount='acct-provider-scope-admitted-'.$runSuffix;
+$providerStudentAccount='acct-provider-scope-student-'.$runSuffix;
 $providerObserved=gmdate('Y-m-d H:i:s');
 $providerLeave=gmdate('Y-m-d H:i:s',strtotime((string)$providerScopeOccurrence['start'].' UTC')+1400);
 $providerScopeA='google-meet-conference:provider-scope-a-'.$runSuffix;
 $providerScopeB='google-meet-conference:provider-scope-b-'.$runSuffix;
-$providerAdmitted=$providerIngestService->ingest($providerDelivery($providerEventKey,$providerAccount,(int)$providerScopeOccurrence['lesson_id'],(int)$providerScopeOccurrence['version_id'],$providerScopeA,'provider-scope', $providerObserved,(string)$providerScopeOccurrence['start'],$providerLeave,$providerScopeA,'provider-scope-evidence-'.$runSuffix),dzn_mas_key('provider-scope-admit'));
-dzn_mas_assert(($providerAdmitted['processing_state']??'')==='admitted'&&empty($providerAdmitted['conflict']),'provider event admission fixture must record admitted receipt');
+$directMapAccount('google_meet','teacher',(int)$providerScopeOccurrence['teacher_id'],$providerAccount,'provider-scope-t');
+$directMapAccount('google_meet','student',(int)$providerScopeOccurrence['student_id'],$providerStudentAccount,'provider-scope-s');
+$providerAdmitted=$providerIngestService->ingest($providerDelivery($providerEventKey,$providerAccount,(int)$providerScopeOccurrence['lesson_id'],(int)$providerScopeOccurrence['version_id'],$providerScopeA,'provider-scope',$providerObserved,(string)$providerScopeOccurrence['start'],$providerLeave,$providerScopeA,'provider-scope-evidence-'.$runSuffix),dzn_mas_key('provider-scope-admit'));
+dzn_mas_assert(($providerAdmitted['processing_state']??'')==='admitted'&&empty($providerAdmitted['conflict']),'generic provider gateway admission fixture must record admitted receipt');
 $providerEventDigest=ProviderIntegrationIdempotency::providerEventKey($providerEventKey);
-$providerReceipt=function(string $digest) use($wpdb,$p):?object{return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}provider_ingest_events WHERE provider_code='google_meet' AND provider_event_key_digest=%s",$digest));};
 $providerCanonicalDigest=CanonicalAttendanceIdempotency::providerEventKey($providerEventKey);
-$providerCanonicalRows=function(string $digest) use($wpdb,$p):int{return(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_evidence WHERE provider_event_key_digest=%s",$digest));};
 $providerAdmittedReceipt=$providerReceipt($providerEventDigest);
-dzn_mas_assert($providerAdmittedReceipt!==null&&$providerCanonicalRows($providerCanonicalDigest)===1,'admitted provider scope event must create one receipt and one canonical evidence row');
+dzn_mas_assert($providerAdmittedReceipt!==null&&$providerCanonicalRows($providerCanonicalDigest)===1,'generic provider gateway admission must create one receipt and one canonical evidence row');
 $providerEvidence=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_evidence WHERE provider_event_key_digest=%s",$providerCanonicalDigest));
-dzn_mas_assert($providerEvidence!==null&&hash_equals(CanonicalAttendanceIdempotency::providerScope('google_meet',$providerScopeA),(string)$providerEvidence->provider_session_digest),'provider scope must reach canonical evidence as marked scope metadata');
+dzn_mas_assert($providerEvidence!==null&&trim((string)($providerEvidence->provider_session_digest??''))===''&&hash_equals(CanonicalAttendanceIdempotency::evidence($providerScopeA),(string)$providerEvidence->provenance_digest),'generic provider gateway must admit conference-claimed evidence review-only without marked scope');
+dzn_mas_assert((string)$providerEvidence->participant_identity_state==='resolved'&&(int)$providerEvidence->resolved_teacher_id===(int)$providerScopeOccurrence['teacher_id'],'gateway review-only fixture must resolve the known teacher identity');
+$providerStudentEvent='provider-scope-student-'.$runSuffix;
+$providerStudentAdmitted=$providerIngestService->ingest($providerDelivery($providerStudentEvent,$providerStudentAccount,(int)$providerScopeOccurrence['lesson_id'],(int)$providerScopeOccurrence['version_id'],$providerScopeA,'provider-scope-student',$providerObserved,(string)$providerScopeOccurrence['start'],$providerLeave,$providerScopeA,'provider-scope-student-evidence-'.$runSuffix,'student'),dzn_mas_key('provider-scope-student'));
+dzn_mas_assert(($providerStudentAdmitted['processing_state']??'')==='admitted'&&empty($providerStudentAdmitted['conflict']),'second generic gateway attendee must also record an admitted receipt');
+$providerGatewayCase=$caseFor((int)$providerScopeOccurrence['lesson_id'],(int)$providerScopeOccurrence['version_id']);
+dzn_mas_assert($providerGatewayCase!==null&&(string)$providerGatewayCase->state==='ready_for_review','two overlapping gateway intervals without verified organizer/conference authority must stay review-only');
+dzn_mas_assert($outcomeCount((int)$providerScopeOccurrence['lesson_id'])===0&&$lessonState((int)$providerScopeOccurrence['lesson_id'])==='authorised','gateway review-only evidence must not produce an eligible assessment or delivered outcome');
+$providerGatewayEvidence=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_evidence WHERE case_id=%d AND evidence_kind='provider_interval' ORDER BY id",(int)$providerGatewayCase->id))?:array();
+dzn_mas_assert(count($providerGatewayEvidence)===2,'gateway fixture must retain both canonical evidence rows');
+foreach($providerGatewayEvidence as$row)dzn_mas_assert(trim((string)($row->provider_session_digest??''))===''&&(string)$row->verification_state==='verified','gateway evidence must stay unscoped and review-only even when participant identities are verified');
+dzn_mas_assert(in_array('provider_conference_unverified',$wpdb->get_col($wpdb->prepare("SELECT code FROM {$p}canonical_attendance_case_anomalies WHERE case_id=%d",(int)$providerGatewayCase->id)),true),'gateway evidence without verified scope must record provider_conference_unverified');
+$providerGatewayDecision=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment' ORDER BY id DESC LIMIT 1",(int)$providerGatewayCase->id));
+dzn_mas_assert($providerGatewayDecision!==null&&(int)$providerGatewayDecision->qualifying_overlap_seconds===0&&(string)$providerGatewayDecision->decision_basis==='scoped_review','gateway evidence must record zero qualifying overlap under current scoped review metadata');
 $providerChangedScope=$providerIngestService->ingest($providerDelivery($providerEventKey,$providerAccount,(int)$providerScopeOccurrence['lesson_id'],(int)$providerScopeOccurrence['version_id'],$providerScopeB,'provider-scope',$providerObserved,(string)$providerScopeOccurrence['start'],$providerLeave,$providerScopeA,'provider-scope-evidence-'.$runSuffix),dzn_mas_key('provider-scope-admit-changed'));
 dzn_mas_assert(!empty($providerChangedScope['conflict'])&&($providerChangedScope['processing_state']??'')==='conflicted','changed conference scope retry after admission must be a durable conflict, not an exact duplicate');
 dzn_mas_assert($providerCanonicalRows($providerCanonicalDigest)===1&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}provider_ingest_events WHERE provider_event_key_digest=%s",$providerEventDigest))===1,'changed scope retry must not create canonical evidence or a second receipt');
 $providerEvidenceAfter=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_evidence WHERE provider_event_key_digest=%s",$providerCanonicalDigest));
-dzn_mas_assert($providerEvidenceAfter!==null&&hash_equals(CanonicalAttendanceIdempotency::providerScope('google_meet',$providerScopeA),(string)$providerEvidenceAfter->provider_session_digest),'changed scope retry must not rewrite stored canonical scope');
+dzn_mas_assert($providerEvidenceAfter!==null&&trim((string)($providerEvidenceAfter->provider_session_digest??''))===''&&hash_equals(CanonicalAttendanceIdempotency::evidence($providerScopeA),(string)$providerEvidenceAfter->provenance_digest),'changed scope retry must not rewrite stored canonical evidence');
 
 $providerInterruptOccurrence=$occurrence($holdChain,'provider-receipt-scope-interrupted',1410);
 $providerInterruptEvent='provider-scope-interrupted-'.$runSuffix;
@@ -2777,14 +2796,45 @@ $legacyContext=array(
 $legacyEventDigest=ProviderIntegrationIdempotency::payload($legacyContext);
 $wpdb->update($p.'provider_ingest_events',array('event_fact_digest'=>$legacyEventDigest),array('id'=>(int)$legacyReceiptRow->id));
 $legacyEvidenceBefore=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_evidence WHERE lesson_id=%d AND schedule_version_id=%d",(int)$providerInterruptOccurrence['lesson_id'],(int)$providerInterruptOccurrence['version_id']));
+$legacyConflictBefore=$providerConflictCount((int)$providerInterruptOccurrence['lesson_id']);
 $legacyProviderReplay=$providerIngestService->ingest($legacyProviderDelivery,dzn_mas_key('provider-legacy-replay'));
-dzn_mas_assert(($legacyProviderReplay['processing_state']??'')==='admitted'&&!empty($legacyProviderReplay['idempotent'])&&(int)($legacyProviderReplay['ingest_event_id']??0)===(int)$legacyReceiptRow->id,'pre-scope legacy receipt without a supplied scope must replay exactly');
-dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_evidence WHERE lesson_id=%d AND schedule_version_id=%d",(int)$providerInterruptOccurrence['lesson_id'],(int)$providerInterruptOccurrence['version_id']))===$legacyEvidenceBefore,'legacy receipt exact replay must not duplicate canonical evidence');
+dzn_mas_assert(($legacyProviderReplay['processing_state']??'')==='admitted'&&!empty($legacyProviderReplay['idempotent'])&&(int)($legacyProviderReplay['ingest_event_id']??0)===(int)$legacyReceiptRow->id,'pre-scope legacy receipt without a supplied scope must replay exactly from corroborated canonical evidence');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_evidence WHERE lesson_id=%d AND schedule_version_id=%d",(int)$providerInterruptOccurrence['lesson_id'],(int)$providerInterruptOccurrence['version_id']))===$legacyEvidenceBefore&&$providerConflictCount((int)$providerInterruptOccurrence['lesson_id'])===$legacyConflictBefore,'legacy receipt exact replay must not duplicate canonical evidence or record a conflict');
 $legacyScopeAdded=$providerIngestService->ingest($providerDelivery($legacyProviderEvent,$legacyProviderAccount,(int)$providerInterruptOccurrence['lesson_id'],(int)$providerInterruptOccurrence['version_id'],$providerScopeA,'provider-legacy',$legacyProviderObserved,(string)$providerInterruptOccurrence['start'],$legacyProviderLeave,$providerScopeA,'provider-event-ref-'.$legacyProviderEvent),dzn_mas_key('provider-legacy-scope-added'));
 dzn_mas_assert(!empty($legacyScopeAdded['conflict'])&&($legacyScopeAdded['processing_state']??'')==='conflicted','a legacy receipt must never accept an added conference scope key');
 $legacyProvenanceScopeAdded=$providerIngestService->ingest($providerDelivery($legacyProviderEvent,$legacyProviderAccount,(int)$providerInterruptOccurrence['lesson_id'],(int)$providerInterruptOccurrence['version_id'],'','provider-legacy',$legacyProviderObserved,(string)$providerInterruptOccurrence['start'],$legacyProviderLeave,$providerScopeA,'provider-event-ref-'.$legacyProviderEvent),dzn_mas_key('provider-legacy-provenance-scope-added'));
-dzn_mas_assert(!empty($legacyProvenanceScopeAdded['conflict'])&&($legacyProvenanceScopeAdded['processing_state']??'')==='conflicted','a legacy receipt must never inherit a scope supplied through Meet provenance');
-dzn_mas_assert($providerCanonicalRows(CanonicalAttendanceIdempotency::providerEventKey($legacyProviderEvent))===1&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_evidence WHERE lesson_id=%d AND schedule_version_id=%d",(int)$providerInterruptOccurrence['lesson_id'],(int)$providerInterruptOccurrence['version_id']))===$legacyEvidenceBefore,'legacy receipt scope additions must conflict without writing canonical evidence');
+dzn_mas_assert(!empty($legacyProvenanceScopeAdded['conflict'])&&($legacyProvenanceScopeAdded['processing_state']??'')==='conflicted','a legacy receipt must never accept a changed conference provenance');
+dzn_mas_assert($providerCanonicalRows(CanonicalAttendanceIdempotency::providerEventKey($legacyProviderEvent))===1&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_evidence WHERE lesson_id=%d AND schedule_version_id=%d",(int)$providerInterruptOccurrence['lesson_id'],(int)$providerInterruptOccurrence['version_id']))===$legacyEvidenceBefore,'legacy receipt scope/provenance changes must conflict without writing canonical evidence');
+
+$legacyConferenceEvent='provider-legacy-conference-'.$runSuffix;
+$legacyConferenceAccount='acct-provider-legacy-conference-'.$runSuffix;
+$legacyConferenceObserved=gmdate('Y-m-d H:i:s');
+$legacyConferenceLeave=gmdate('Y-m-d H:i:s',strtotime((string)$providerInterruptOccurrence['start'].' UTC')+1400);
+$legacyConferenceProvenance=$providerScopeA;
+$legacyConferenceEvidenceRef='provider-legacy-conference-evidence-'.$runSuffix;
+$legacyConferenceDelivery=$providerDelivery($legacyConferenceEvent,$legacyConferenceAccount,(int)$providerInterruptOccurrence['lesson_id'],(int)$providerInterruptOccurrence['version_id'],'','provider-legacy-conference',$legacyConferenceObserved,(string)$providerInterruptOccurrence['start'],$legacyConferenceLeave,$legacyConferenceProvenance,$legacyConferenceEvidenceRef);
+$legacyConferenceAdmitted=$providerIngestService->ingest($legacyConferenceDelivery,dzn_mas_key('provider-legacy-conference-first'));
+dzn_mas_assert(($legacyConferenceAdmitted['processing_state']??'')==='admitted','conference-provenance legacy fixture must admit once');
+$legacyConferenceDigest=ProviderIntegrationIdempotency::providerEventKey($legacyConferenceEvent);
+$legacyConferenceRow=$providerReceipt($legacyConferenceDigest);
+dzn_mas_assert($legacyConferenceRow!==null,'conference-provenance legacy receipt fixture must exist');
+$legacyConferenceContext=array(
+    'provider_code'=>'google_meet','lesson_id'=>(int)$providerInterruptOccurrence['lesson_id'],'schedule_version_id'=>(int)$providerInterruptOccurrence['version_id'],
+    'participant_role'=>'teacher','provider_account_digest'=>ProviderIntegrationIdempotency::evidence($legacyConferenceAccount),
+    'provider_payload_digest'=>ProviderIntegrationIdempotency::providerPayload('provider-payload-provider-legacy-conference'),
+    'observed_at'=>$legacyConferenceObserved,'join_at_utc'=>(string)$providerInterruptOccurrence['start'],'leave_at_utc'=>$legacyConferenceLeave,
+);
+$wpdb->update($p.'provider_ingest_events',array('event_fact_digest'=>ProviderIntegrationIdempotency::payload($legacyConferenceContext)),array('id'=>(int)$legacyConferenceRow->id));
+$legacyConferenceEvidenceBefore=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_evidence WHERE lesson_id=%d AND schedule_version_id=%d",(int)$providerInterruptOccurrence['lesson_id'],(int)$providerInterruptOccurrence['version_id']));
+$legacyConferenceConflictsBefore=$providerConflictCount((int)$providerInterruptOccurrence['lesson_id']);
+$legacyConferenceReplay=$providerIngestService->ingest($legacyConferenceDelivery,dzn_mas_key('provider-legacy-conference-replay'));
+dzn_mas_assert(($legacyConferenceReplay['processing_state']??'')==='admitted'&&!empty($legacyConferenceReplay['idempotent'])&&(int)($legacyConferenceReplay['ingest_event_id']??0)===(int)$legacyConferenceRow->id,'unchanged original conference provenance on an admitted legacy receipt must replay exactly');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_evidence WHERE lesson_id=%d AND schedule_version_id=%d",(int)$providerInterruptOccurrence['lesson_id'],(int)$providerInterruptOccurrence['version_id']))===$legacyConferenceEvidenceBefore&&$providerConflictCount((int)$providerInterruptOccurrence['lesson_id'])===$legacyConferenceConflictsBefore,'conference-provenance legacy replay must add no evidence or conflict');
+$legacyConferenceChanged=$providerIngestService->ingest($providerDelivery($legacyConferenceEvent,$legacyConferenceAccount,(int)$providerInterruptOccurrence['lesson_id'],(int)$providerInterruptOccurrence['version_id'],'','provider-legacy-conference',$legacyConferenceObserved,(string)$providerInterruptOccurrence['start'],$legacyConferenceLeave,'google-meet-conference:changed-'.$runSuffix,$legacyConferenceEvidenceRef),dzn_mas_key('provider-legacy-conference-changed'));
+dzn_mas_assert(!empty($legacyConferenceChanged['conflict'])&&($legacyConferenceChanged['processing_state']??'')==='conflicted','changed conference provenance on an admitted legacy receipt must be refused');
+$legacyConferenceChangedPlain=$providerIngestService->ingest($providerDelivery($legacyConferenceEvent,$legacyConferenceAccount,(int)$providerInterruptOccurrence['lesson_id'],(int)$providerInterruptOccurrence['version_id'],'','provider-legacy-conference',$legacyConferenceObserved,(string)$providerInterruptOccurrence['start'],$legacyConferenceLeave,'provider-event-changed-'.$runSuffix,$legacyConferenceEvidenceRef),dzn_mas_key('provider-legacy-conference-changed-plain'));
+dzn_mas_assert(!empty($legacyConferenceChangedPlain['conflict'])&&($legacyConferenceChangedPlain['processing_state']??'')==='conflicted','any changed provenance on an admitted legacy receipt must be refused');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_evidence WHERE lesson_id=%d AND schedule_version_id=%d",(int)$providerInterruptOccurrence['lesson_id'],(int)$providerInterruptOccurrence['version_id']))===$legacyConferenceEvidenceBefore&&$providerCanonicalRows(CanonicalAttendanceIdempotency::providerEventKey($legacyConferenceEvent))===1,'changed legacy provenance must never write or rewrite canonical evidence');
 
 $legacyInterruptEvent='provider-legacy-interrupted-'.$runSuffix;
 $legacyInterruptAccount='acct-provider-legacy-interrupted-'.$runSuffix;
@@ -2812,11 +2862,47 @@ $legacyInterruptContext=array(
     'observed_at'=>$legacyInterruptObserved,'join_at_utc'=>(string)$providerInterruptOccurrence['start'],'leave_at_utc'=>$legacyInterruptLeave,
 );
 $wpdb->update($p.'provider_ingest_events',array('event_fact_digest'=>ProviderIntegrationIdempotency::payload($legacyInterruptContext)),array('id'=>(int)$legacyInterruptReceipt->id));
+$legacyInterruptConflictsBefore=$providerConflictCount((int)$providerInterruptOccurrence['lesson_id']);
 $legacyInterruptReplay=$providerIngestService->ingest($legacyInterruptDelivery,dzn_mas_key('provider-legacy-int-replay'));
-dzn_mas_assert(($legacyInterruptReplay['processing_state']??'')==='admitted'&&!empty($legacyInterruptReplay['idempotent'])&&(int)($legacyInterruptReplay['ingest_event_id']??0)===(int)$legacyInterruptReceipt->id,'a pre-scope legacy receipt interrupted before handoff must replay and admit exactly once');
-dzn_mas_assert($providerCanonicalRows($legacyInterruptCanonicalDigest)===1&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}provider_ingest_events WHERE provider_event_key_digest=%s",$legacyInterruptReceiptDigest))===1,'legacy interrupted replay must create one canonical evidence row and keep one receipt');
-$legacyInterruptLatest=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}provider_ingest_outcomes WHERE provider_ingest_event_id=%d AND outcome='admitted'",(int)$legacyInterruptReceipt->id));
-dzn_mas_assert($legacyInterruptLatest===1,'legacy interrupted replay must append exactly one admission outcome');
+dzn_mas_assert(($legacyInterruptReplay['processing_state']??'')==='deferred'&&!empty($legacyInterruptReplay['deferred'])&&empty($legacyInterruptReplay['conflict'])&&($legacyInterruptReplay['reason_code']??'')==='legacy_handoff_evidence_unverified','an interrupted legacy receipt without immutable evidence proof must defer explicitly, not conflict or admit');
+dzn_mas_assert($providerCanonicalRows($legacyInterruptCanonicalDigest)===0&&$providerConflictCount((int)$providerInterruptOccurrence['lesson_id'])===$legacyInterruptConflictsBefore,'deferred interrupted legacy handoff must leave zero canonical evidence and no conflict receipt');
+$legacyInterruptDeferredRows=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}provider_ingest_outcomes WHERE provider_ingest_event_id=%d AND outcome='deferred' AND reason_code='legacy_handoff_evidence_unverified'",(int)$legacyInterruptReceipt->id));
+$legacyInterruptAdmittedRows=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}provider_ingest_outcomes WHERE provider_ingest_event_id=%d AND outcome='admitted'",(int)$legacyInterruptReceipt->id));
+dzn_mas_assert($legacyInterruptDeferredRows===1&&$legacyInterruptAdmittedRows===0,'deferred interrupted legacy handoff must record one deferred outcome and no admission');
+$legacyInterruptReplayAgain=$providerIngestService->ingest($legacyInterruptDelivery,dzn_mas_key('provider-legacy-int-replay-again'));
+dzn_mas_assert(($legacyInterruptReplayAgain['processing_state']??'')==='deferred'&&!empty($legacyInterruptReplayAgain['idempotent']),'repeated unverifiable legacy handoff must stay deferred idempotently');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}provider_ingest_outcomes WHERE provider_ingest_event_id=%d AND outcome='deferred'",(int)$legacyInterruptReceipt->id))===1,'repeated deferred handoff must not append duplicate deferred outcomes');
+
+$legacyConferenceInterruptEvent='provider-legacy-conference-interrupted-'.$runSuffix;
+$legacyConferenceInterruptAccount='acct-provider-legacy-conference-int-'.$runSuffix;
+$legacyConferenceInterruptObserved=gmdate('Y-m-d H:i:s');
+$legacyConferenceInterruptLeave=gmdate('Y-m-d H:i:s',strtotime((string)$providerInterruptOccurrence['start'].' UTC')+1400);
+$legacyConferenceInterruptDelivery=$providerDelivery($legacyConferenceInterruptEvent,$legacyConferenceInterruptAccount,(int)$providerInterruptOccurrence['lesson_id'],(int)$providerInterruptOccurrence['version_id'],'','provider-legacy-conference-int',$legacyConferenceInterruptObserved,(string)$providerInterruptOccurrence['start'],$legacyConferenceInterruptLeave,$legacyConferenceProvenance,'provider-legacy-conference-int-evidence-'.$runSuffix);
+$legacyConferenceInterruptFired=false;
+$legacyConferenceInterruptHook=function() use(&$legacyConferenceInterruptFired):void{
+    if($legacyConferenceInterruptFired)return;
+    $legacyConferenceInterruptFired=true;
+    throw new RuntimeException('injected_legacy_conference_interruption');
+};
+add_action('dzn_phase_2a2p_after_evidence_insert',$legacyConferenceInterruptHook,1);
+$legacyConferenceInterruptCaught=null;
+try{$providerIngestService->ingest($legacyConferenceInterruptDelivery,dzn_mas_key('provider-legacy-conference-int-first'));}catch(Throwable$error){$legacyConferenceInterruptCaught=$error;}finally{remove_action('dzn_phase_2a2p_after_evidence_insert',$legacyConferenceInterruptHook,1);}
+dzn_mas_assert($legacyConferenceInterruptFired===true&&$legacyConferenceInterruptCaught!==null,'interrupted conference-provenance legacy handoff must surface the injected failure');
+$legacyConferenceInterruptDigest=ProviderIntegrationIdempotency::providerEventKey($legacyConferenceInterruptEvent);
+$legacyConferenceInterruptCanonical=CanonicalAttendanceIdempotency::providerEventKey($legacyConferenceInterruptEvent);
+$legacyConferenceInterruptReceipt=$providerReceipt($legacyConferenceInterruptDigest);
+dzn_mas_assert($legacyConferenceInterruptReceipt!==null&&$providerCanonicalRows($legacyConferenceInterruptCanonical)===0,'interrupted conference-provenance legacy handoff must leave no canonical evidence');
+$legacyConferenceInterruptContext=array(
+    'provider_code'=>'google_meet','lesson_id'=>(int)$providerInterruptOccurrence['lesson_id'],'schedule_version_id'=>(int)$providerInterruptOccurrence['version_id'],
+    'participant_role'=>'teacher','provider_account_digest'=>ProviderIntegrationIdempotency::evidence($legacyConferenceInterruptAccount),
+    'provider_payload_digest'=>ProviderIntegrationIdempotency::providerPayload('provider-payload-provider-legacy-conference-int'),
+    'observed_at'=>$legacyConferenceInterruptObserved,'join_at_utc'=>(string)$providerInterruptOccurrence['start'],'leave_at_utc'=>$legacyConferenceInterruptLeave,
+);
+$wpdb->update($p.'provider_ingest_events',array('event_fact_digest'=>ProviderIntegrationIdempotency::payload($legacyConferenceInterruptContext)),array('id'=>(int)$legacyConferenceInterruptReceipt->id));
+$legacyConferenceInterruptConflictBefore=$providerConflictCount((int)$providerInterruptOccurrence['lesson_id']);
+$legacyConferenceInterruptReplay=$providerIngestService->ingest($legacyConferenceInterruptDelivery,dzn_mas_key('provider-legacy-conference-int-replay'));
+dzn_mas_assert(($legacyConferenceInterruptReplay['processing_state']??'')==='deferred'&&!empty($legacyConferenceInterruptReplay['deferred'])&&empty($legacyConferenceInterruptReplay['conflict'])&&($legacyConferenceInterruptReplay['reason_code']??'')==='legacy_handoff_evidence_unverified','interrupted conference-provenance legacy handoff without corroboration must defer explicitly');
+dzn_mas_assert($providerCanonicalRows($legacyConferenceInterruptCanonical)===0&&$providerConflictCount((int)$providerInterruptOccurrence['lesson_id'])===$legacyConferenceInterruptConflictBefore,'interrupted conference-provenance legacy deferral must leave zero evidence and no conflict');
 
 // 5r. Pre-upgrade Teacher/Student mapping receipts keep their original payload shape and replay
 // exactly without writing or rewriting the stored mapping.

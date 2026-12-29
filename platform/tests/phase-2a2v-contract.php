@@ -62,7 +62,7 @@ foreach(array(
     "PURPOSES=array('connection_identity','calendar_event','meeting_conference')",
     "CONNECTION_STATES=array('disconnected','authorizing','connected','refresh_failed','revoking','revoke_failed','revoked')",
     "CREDENTIAL_STATES=array('active','quarantined','revoked')","MAPPING_STATES=array('pending','verified','unverified','revoked')",
-    "INGEST_STATES=array('received','admitted','converged','conflicted','refused')","INGEST_OUTCOMES=array('admitted','refused')",
+    "INGEST_STATES=array('received','admitted','converged','conflicted','refused')","INGEST_OUTCOMES=array('admitted','refused','deferred')",
     "PROOF_TRANSPORTS=array('google_channel_jwt','google_pubsub_oidc','deployment_gateway')",
     "'acknowledge_calendar_projection','acknowledge_meeting_projection'",
     "CONFLICT_KINDS=array('changed_payload','cross_lesson','cross_schedule_version','cross_context','cross_participant','cross_interval')",
@@ -129,6 +129,9 @@ if(str_contains($ingest,'$wpdb->update')||str_contains($ingest,'dzn_provider_ing
 if(!str_contains($ingest,'recordOutcome')||!str_contains($repository,'insertIngestOutcome'))throw new RuntimeException('Admission must be recorded as an appended handoff outcome');
 if(!str_contains($migration,'provider_ingest_outcomes'))throw new RuntimeException('The handoff outcome storage must exist');
 if(!str_contains($validator,'ingestOutcomeShape'))throw new RuntimeException('A handoff outcome must be validated fail-closed');
+if(!str_contains($validator,"array('refused','deferred')"))throw new RuntimeException('A deferred handoff must require its explicit reason like a refusal');
+if(!str_contains($ingest,"'provider_scope_verified'=>false")||!str_contains($ingest,"'provider_scope_key'=>''"))throw new RuntimeException('Generic provider-event evidence must be admitted review-only without verified scope');
+if(!str_contains($ingest,'legacyProviderEventProof')||!str_contains($ingest,'legacy_handoff_evidence_unverified')||!str_contains($ingest,'deferredLegacyReceipt'))throw new RuntimeException('Legacy provider receipts must corroborate immutable evidence and defer explicitly when unprovable');
 
 // Consent identity: every authorization intent is bound to exactly the lifecycle it was created for.
 if(!str_contains($migration,'connection_authorization'))throw new RuntimeException('An authorization intent must be bound to its exact connection');

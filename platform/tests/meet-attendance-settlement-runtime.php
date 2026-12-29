@@ -2457,7 +2457,7 @@ dzn_mas_assert($explicitScopeCase!==null&&(string)$explicitScopeCase->state==='r
 dzn_mas_assert($outcomeCount((int)$explicitScopeOccurrence['lesson_id'])===0,'distinct explicit Meet scopes with shared provenance must not settle');
 $explicitScopeDigests=$wpdb->get_col($wpdb->prepare("SELECT DISTINCT provider_session_digest FROM {$p}canonical_attendance_evidence WHERE case_id=%d AND evidence_kind='provider_interval' ORDER BY id",(int)$explicitScopeCase->id));
 dzn_mas_assert(count($explicitScopeDigests)===2,'explicit Meet scope metadata must be stored separately per conference');
-foreach($explicitScopeDigests as$digest)dzn_mas_assert(preg_match('/^s[a-f0-9]{63}$/D',(string)$digest)===1,'explicit Meet scope must carry its marked domain-separated scope digest');
+foreach($explicitScopeDigests as$digest)dzn_mas_assert(preg_match('/^s[a-f0-9]{63}$/D',(string)$digest)===1,'explicit Meet scope must carry its marked keyed scope digest');
 $explicitDecision=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment' ORDER BY id DESC LIMIT 1",(int)$explicitScopeCase->id));
 dzn_mas_assert($explicitDecision!==null&&(int)$explicitDecision->qualifying_overlap_seconds===0,'shared provenance must not override distinct explicit Meet scopes');
 dzn_mas_assert(in_array('participants_below_two',$wpdb->get_col($wpdb->prepare("SELECT code FROM {$p}canonical_attendance_case_anomalies WHERE case_id=%d",(int)$explicitScopeCase->id)),true),'distinct explicit Meet scopes must record participants_below_two');

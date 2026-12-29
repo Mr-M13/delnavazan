@@ -105,7 +105,7 @@ final class CanonicalAttendanceReadService {
             $latestAssessmentDecision=$decision;
             if($decision->qualifying_overlap_seconds!==null)$recordedOverlap=(int)$decision->qualifying_overlap_seconds;
         }
-        $historicalAssessmentFormat=$latestAssessmentDecision!==null&&!str_starts_with((string)($latestAssessmentDecision->decision_basis??''),'scoped_');
+        $historicalAssessmentFormat=$latestAssessmentDecision!==null&&in_array((string)($latestAssessmentDecision->decision_basis??''),array('automatically_eligible','review'),true);
         $reassessmentMatchesRecorded=$recordedOverlap===null||$recordedOverlap===(int)$assessment['seconds'];
         if(!$reassessmentMatchesRecorded&&!$historicalAssessmentFormat)throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
         $decisionAnomalies=array();$decisionKinds=array();

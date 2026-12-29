@@ -74,6 +74,13 @@ final class ProviderEventIngestService {
         if($lessonId<1||$scheduleVersionId<1)throw new \InvalidArgumentException('exact_occurrence_required');
         $context=$this->contextFacts($facts,$lessonId,$scheduleVersionId);
         $eventFactDigest=ProviderIntegrationIdempotency::payload($context);
+        $legacyEventFactDigest=ProviderIntegrationIdempotency::payload($this->contextFacts($facts,$lessonId,$scheduleVersionId,false));
+        // A legacy pre-scope receipt never bound scope or canonical references. It may replay only
+        // when the incoming facts carry no scope-bearing context at all: a direct scope key, or the
+        // Meet provenance reference canonical intake would treat as a conference scope.
+        $scopeProvided=trim((string)($facts['provider_scope_key']??''))!=='';
+        $provenanceReference=trim((string)($facts['provenance_reference']??''));
+        $scopeContextSupplied=$scopeProvided||($providerCode==='google_meet'&&preg_match('/^google-meet-conference:.+$/D',$provenanceReference)===1);
         $digest=ProviderIntegrationIdempotency::key($key);
         $now=gmdate('Y-m-d H:i:s');
         $eventId=0;$duplicate=false;$sequenceLocked=false;
@@ -94,7 +101,9 @@ final class ProviderEventIngestService {
                 $existing=$this->repository->ingestEvent($providerCode,$eventKeyDigest,true);
             }
             if($existing){
-                if(!hash_equals((string)$existing->event_fact_digest,$eventFactDigest)){
+                $matchesCurrent=hash_equals((string)$existing->event_fact_digest,$eventFactDigest);
+                $matchesLegacy=!$matchesCurrent&&!$scopeContextSupplied&&hash_equals((string)$existing->event_fact_digest,$legacyEventFactDigest);
+                if(!$matchesCurrent&&!$matchesLegacy){
                     $kind=$this->conflictKind($existing,$context,$lessonId,$scheduleVersionId);
                     $conflictId=$this->recordConflict($existing,$providerCode,$eventKeyDigest,$kind,$eventFactDigest,$lessonId,$scheduleVersionId,(string)$facts['observed_at'],$now,$actor);
                     $this->repository->commit();
@@ -146,7 +155,8 @@ final class ProviderEventIngestService {
             // materially changed context is recorded, never merely rejected.
             $winner=$this->repository->duplicate($e)==='provider_event'?$this->repository->ingestEvent($providerCode,$eventKeyDigest):null;
             if(!$winner)throw $e;
-            if(!hash_equals((string)$winner->event_fact_digest,$eventFactDigest))
+            $matches=hash_equals((string)$winner->event_fact_digest,$eventFactDigest)||(!$scopeContextSupplied&&hash_equals((string)$winner->event_fact_digest,$legacyEventFactDigest));
+            if(!$matches)
                 return $this->conflictReceipt($winner,$providerCode,$eventKeyDigest,$eventFactDigest,$context,$lessonId,$scheduleVersionId,(string)$facts['observed_at'],$actor);
             $eventId=(int)$winner->id;$duplicate=true;
         }finally{
@@ -232,7 +242,7 @@ final class ProviderEventIngestService {
      * Every field that could change the meaning of the event is part of the digest, so a changed
      * payload, a moved occurrence, a different participant or a shifted interval can never converge.
      */
-    private function contextFacts(array $facts,int $lessonId,int $scheduleVersionId):array{
+    private function contextFacts(array $facts,int $lessonId,int $scheduleVersionId,bool $includeScopeContext=true):array{
         $account=trim((string)($facts['provider_account_key']??''));
         $role=(string)($facts['participant_role']??'');
         $observed=(string)($facts['observed_at']??'');
@@ -241,13 +251,22 @@ final class ProviderEventIngestService {
         if(!ProviderIntegrationRule::utc($observed))throw new \InvalidArgumentException('Valid UTC observed time required');
         $join=$facts['join_at_utc']??null;$leave=$facts['leave_at_utc']??null;
         foreach(array($join,$leave) as $instant)if($instant!==null&&!ProviderIntegrationRule::utc($instant))throw new \InvalidArgumentException('Valid UTC join instant required');
-        return array(
+        $context=array(
             'provider_code'=>ProviderIntegrationRule::evidenceProviderCode((string)$facts['provider_code']),
             'lesson_id'=>$lessonId,'schedule_version_id'=>$scheduleVersionId,'participant_role'=>$role,
             'provider_account_digest'=>ProviderIntegrationIdempotency::evidence($account),
             'provider_payload_digest'=>ProviderIntegrationIdempotency::providerPayload((string)($facts['provider_payload_key']??$facts['provider_event_key'])),
             'observed_at'=>$observed,'join_at_utc'=>$join,'leave_at_utc'=>$leave,
         );
+        // Versioned receipt context: new receipts bind the verified scope and forwarded canonical
+        // references. Pre-scope receipts keep their legacy digest and replay exactly only when no
+        // scope is supplied; a changed/new scope can never inherit a legacy receipt.
+        if($includeScopeContext){
+            $context['provider_scope_key']=(string)($facts['provider_scope_key']??'');
+            $context['provenance_reference']=(string)($facts['provenance_reference']??'');
+            $context['evidence_reference']=(string)($facts['evidence_reference']??($facts['provider_event_key']??''));
+        }
+        return $context;
     }
 
     /** Classify the divergence so the receipt is actionable without ever being a silent overwrite. */

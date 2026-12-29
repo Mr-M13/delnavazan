@@ -534,10 +534,11 @@ final class CanonicalAttendanceIntakeService {
             &&(!$effective||(string)$effective->outcome_code==='delivered');
         $anomalies=array_values(array_unique($anomalies));
         $stateAfter=$eligible?'settlement_pending':'ready_for_review';
-        $decisionId=$this->recordDecision($case,'assessment',$stateAfter,$assessment['seconds'],$eligible?'automatically_eligible':'review',array(),$now,$this->actor());
+        $assessmentBasis='scoped_'.($eligible?'automatically_eligible':'review');
+        $decisionId=$this->recordDecision($case,'assessment',$stateAfter,$assessment['seconds'],$assessmentBasis,array(),$now,$this->actor());
         if(!$eligible){
             foreach($anomalies as$code)$this->openAnomaly($case,$code,$now,$this->actor(),$decisionId);
-            $decisionId=$this->recordDecision($case,'anomaly_opened','ready_for_review',$assessment['seconds'],'review',$anomalies,$now,$this->actor());
+            $decisionId=$this->recordDecision($case,'anomaly_opened','ready_for_review',$assessment['seconds'],'scoped_review',$anomalies,$now,$this->actor());
         }
         return array(
             'eligible'=>(bool)$eligible,'state'=>$stateAfter,'decision_id'=>$decisionId,
@@ -569,10 +570,11 @@ final class CanonicalAttendanceIntakeService {
             &&(!$effective||(string)$effective->outcome_code==='delivered');
         $anomalies=array_values(array_unique($anomalies));
         $stateAfter=$eligible?'settlement_pending':'ready_for_review';
-        $decisionId=$this->recordDecision($case,'assessment',$stateAfter,$assessment['seconds'],$eligible?'automatically_eligible':'review',array(),$now,$this->actor());
+        $assessmentBasis='scoped_'.($eligible?'automatically_eligible':'review');
+        $decisionId=$this->recordDecision($case,'assessment',$stateAfter,$assessment['seconds'],$assessmentBasis,array(),$now,$this->actor());
         if(!$eligible){
             foreach($anomalies as$code)$this->openAnomaly($case,$code,$now,$this->actor(),$decisionId);
-            $decisionId=$this->recordDecision($case,'anomaly_opened','ready_for_review',$assessment['seconds'],'review',$anomalies,$now,$this->actor());
+            $decisionId=$this->recordDecision($case,'anomaly_opened','ready_for_review',$assessment['seconds'],'scoped_review',$anomalies,$now,$this->actor());
         }
         return array(
             'eligible'=>(bool)$eligible,'state'=>$stateAfter,'decision_id'=>$decisionId,

@@ -141,13 +141,15 @@ final class CanonicalAttendanceRule {
         $session=trim((string)($row->provider_session_digest??''));
         $validScope=static fn(string $digest):bool=>preg_match('/^s[a-f0-9]{63}$/D',$digest)===1;
         $validLegacy=static fn(string $digest):bool=>preg_match('/^[a-f0-9]{64}$/D',$digest)===1;
-        // New scope metadata is a marked domain-separated digest and is authoritative for every
-        // provider; it is never overridden by immutable per-event provenance.
-        if($validScope($session))return $provider.':'.$session;
+        // New scope metadata is a marked keyed digest and is authoritative for every provider; it is
+        // never overridden by immutable per-event provenance. The marked tail is the normalized scope
+        // key, matching the legacy Meet authorized conference-reference digest prefix for the same
+        // conference reference so mixed legacy+marked evidence stays in one group.
+        if($validScope($session))return $provider.':'.substr($session,1);
         // Pre-upgrade Meet rows only stored the participant session digest in provider_session_digest;
         // their provenance digest is the authorized conference-record reference and is the sole
         // legacy scope accepted. Legacy non-Meet rows lack verified scope metadata and stay review-only.
-        if($provider==='google_meet'&&$validLegacy($session)&&$validLegacy($provenance))return 'google_meet:'.$provenance;
+        if($provider==='google_meet'&&$validLegacy($session)&&$validLegacy($provenance))return 'google_meet:'.substr($provenance,0,63);
         return null;
     }
 

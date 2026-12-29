@@ -107,10 +107,10 @@ $meetRow=static function(string $account,string $session,string $provenance):obj
 };
 $explicitMeetScope='s'.str_repeat('c',63);
 $sharedMeetProvenance=hash('sha256','shared-meet-provenance');
-dzn_lk_threshold_assert(CanonicalAttendanceRule::providerScope($meetRow('t',$explicitMeetScope,$sharedMeetProvenance))==='google_meet:'.$explicitMeetScope,'explicit marked Meet scope must be authoritative over differing provenance');
+dzn_lk_threshold_assert(CanonicalAttendanceRule::providerScope($meetRow('t',$explicitMeetScope,$sharedMeetProvenance))==='google_meet:'.substr($explicitMeetScope,1),'explicit marked Meet scope must be authoritative over differing provenance');
 $legacyMeetTeacher=$meetRow('t',hash('sha256','session-t'),$meetScope);
 $legacyMeetStudent=$meetRow('s',hash('sha256','session-s'),$meetScope);
-dzn_lk_threshold_assert(CanonicalAttendanceRule::providerScope($legacyMeetTeacher)==='google_meet:'.$meetScope&&CanonicalAttendanceRule::providerScope($legacyMeetStudent)==='google_meet:'.$meetScope,'legacy Meet rows must share the authorized conference provenance scope');
+dzn_lk_threshold_assert(CanonicalAttendanceRule::providerScope($legacyMeetTeacher)==='google_meet:'.substr($meetScope,0,63)&&CanonicalAttendanceRule::providerScope($legacyMeetStudent)==='google_meet:'.substr($meetScope,0,63),'legacy Meet rows must share the authorized conference provenance scope');
 $legacyRows=array(
     (object)array('evidence_kind'=>'provider_interval','provider_code'=>'google_meet','participant_role'=>'teacher','verification_state'=>'verified','participant_identity_state'=>'resolved','resolved_teacher_id'=>7,'resolved_student_id'=>null,'provider_account_digest'=>hash('sha256','t'),'provider_session_digest'=>$legacyMeetTeacher->provider_session_digest,'provenance_digest'=>$meetScope,'join_at_utc'=>'2026-10-31 10:00:00','leave_at_utc'=>'2026-10-31 10:20:00'),
     (object)array('evidence_kind'=>'provider_interval','provider_code'=>'google_meet','participant_role'=>'student','verification_state'=>'verified','participant_identity_state'=>'resolved','resolved_teacher_id'=>null,'resolved_student_id'=>8,'provider_account_digest'=>hash('sha256','s'),'provider_session_digest'=>$legacyMeetStudent->provider_session_digest,'provenance_digest'=>$meetScope,'join_at_utc'=>'2026-10-31 10:00:00','leave_at_utc'=>'2026-10-31 10:20:00'),

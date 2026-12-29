@@ -133,6 +133,7 @@ final class GoogleCalendarMeetAdapter implements ProviderCalendarPort,ProviderMe
             'leave_at_utc'=>$leave,
             'lesson_id'=>$lessonId===null?null:(int)$lessonId,
             'schedule_version_id'=>$versionId===null?null:(int)$versionId,
+            'provider_scope_key'=>(string)($decoded['provider_scope_key']??''),
             'provenance_reference'=>(string)($decoded['provenance_reference']??('google-meet-'.$eventKey)),
             'evidence_reference'=>(string)($decoded['evidence_reference']??('google-meet-event-'.$eventKey)),
         );

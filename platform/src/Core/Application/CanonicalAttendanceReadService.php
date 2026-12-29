@@ -105,8 +105,9 @@ final class CanonicalAttendanceReadService {
             $latestAssessmentDecision=$decision;
             if($decision->qualifying_overlap_seconds!==null)$recordedOverlap=(int)$decision->qualifying_overlap_seconds;
         }
+        $historicalAssessmentFormat=$latestAssessmentDecision!==null&&!str_starts_with((string)($latestAssessmentDecision->decision_basis??''),'scoped_');
         $reassessmentMatchesRecorded=$recordedOverlap===null||$recordedOverlap===(int)$assessment['seconds'];
-        if(!$reassessmentMatchesRecorded&&!$historicalEvidence)throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
+        if(!$reassessmentMatchesRecorded&&!$historicalAssessmentFormat)throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
         $decisionAnomalies=array();$decisionKinds=array();
         foreach($anomalies as$anomaly)$decisionAnomalies[]=(string)$anomaly->code;
         foreach($decisions as$decision)$decisionKinds[]=(string)$decision->decision_kind;
@@ -151,7 +152,8 @@ final class CanonicalAttendanceReadService {
                     'rule_version'=>(string)($latestAssessmentDecision->rule_version??''),
                     'created_at'=>(string)($latestAssessmentDecision->created_at??''),
                 ),
-                'historical_evidence_format'=>$historicalEvidence,
+                'historical_assessment_format'=>$historicalAssessmentFormat,
+                'legacy_scope_evidence'=>$historicalEvidence,
                 'reassessment_matches_recorded'=>$reassessmentMatchesRecorded,
                 'segments'=>$assessment['segments'],
                 'automatic_success_eligible'=>(bool)$assessment['eligible']&&empty($assessment['anomalies']),

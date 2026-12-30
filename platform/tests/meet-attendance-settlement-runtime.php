@@ -4651,7 +4651,7 @@ dzn_mas_assert($closeRaceCaught instanceof InvalidArgumentException&&$closeRaceC
 $closeRaceCaseAfter=$caseFor($closeRaceLessonId,(int)$closeRaceOccurrence['version_id']);
 $closeRaceEffective=$outcome($closeRaceLessonId);
 $closeRacePinId=(int)$wpdb->get_var($wpdb->prepare("SELECT result_outcome_id FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested' AND decision_basis='administrative_settle_delivered' AND state_after='settlement_pending' LIMIT 1",$closeRaceCaseId));
-$closeRaceCompletionCommands=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_commands WHERE lesson_id=%d AND operation='complete'",$closeRaceLessonId));
+$closeRaceCompletionCommands=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_commands WHERE result_lesson_id=%d AND operation='complete'",$closeRaceLessonId));
 $closeRaceFinanceSnapshots=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d",$closeRaceLessonId));
 $closeRaceFinanceCommands=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_snapshot_commands WHERE lesson_id=%d",$closeRaceLessonId));
 $closeRaceFinanceExceptions=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE lesson_id=%d AND state='open'",$closeRaceLessonId));
@@ -4701,7 +4701,7 @@ dzn_mas_assert($autoRaceError===null&&is_array($autoRaceResult)&&!empty($autoRac
 $autoRaceCaseAfter=$caseFor($autoRaceLessonId,(int)$autoRaceOccurrence['version_id']);
 $autoRaceEffective=$outcome($autoRaceLessonId);
 $autoRaceReviewOutcomeId=$autoRaceEffective===null?0:(int)$autoRaceEffective->id;
-$autoRaceCompletionCommands=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_commands WHERE lesson_id=%d AND operation='complete'",$autoRaceLessonId));
+$autoRaceCompletionCommands=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_commands WHERE result_lesson_id=%d AND operation='complete'",$autoRaceLessonId));
 $autoRaceFinanceSnapshots=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d",$autoRaceLessonId));
 $autoRaceFinanceCommands=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_snapshot_commands WHERE lesson_id=%d",$autoRaceLessonId));
 dzn_mas_assert($autoRaceCaseAfter!==null&&(string)$autoRaceCaseAfter->state==='adjudicated'&&$autoRaceEffective!==null&&(string)$autoRaceEffective->outcome_code==='review_required'&&$outcomeCount($autoRaceLessonId)===1,'stale automatic settlement must preserve the newer administrative review outcome without correction or duplication');
@@ -4735,15 +4735,24 @@ $samePinPaused=$caseFor($samePinLessonId,(int)$samePinOccurrence['version_id']);
 $samePinDecision=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested' AND decision_basis='administrative_settle_delivered' LIMIT 1",$samePinCaseId));
 $samePinOutcomeId=$samePinDecision===null?0:(int)$samePinDecision->result_outcome_id;
 dzn_mas_assert($samePinPaused!==null&&(string)$samePinPaused->state==='settlement_pending'&&(int)$samePinPaused->latest_decision_id===(int)$samePinDecision->id&&$samePinOutcomeId>0&&$outcomeCount($samePinLessonId)===1&&$lessonState($samePinLessonId)==='authorised','same-pin fixture must hold a pending pinned delivered outcome with an authorised Lesson');
-$samePinWinner=null;$samePinFirst=null;$samePinHookFired=false;$samePinFinanceCalls=0;
+$samePinWinner=null;$samePinFirst=null;$samePinHookFired=false;$samePinFinanceCalls=0;$samePinFinanceAfterWinner=null;
 $samePinFinanceHook=function(int $lessonId,string $trigger) use(&$samePinFinanceCalls,$samePinLessonId):void{
     if($lessonId===$samePinLessonId)$samePinFinanceCalls++;
 };
 add_action('dzn_lesson_finance_orchestration_completed',$samePinFinanceHook,10,2);
-$samePinSecondHook=function(int $caseId,int $outcomeId) use(&$samePinHookFired,&$samePinWinner,$samePinCaseId,$samePinOutcomeId,$intake):void{
+$samePinFinanceCounts=function() use($wpdb,$p,$samePinLessonId,&$samePinFinanceCalls):array{
+    return array(
+        'snapshots'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d",$samePinLessonId)),
+        'commands'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_snapshot_commands WHERE lesson_id=%d",$samePinLessonId)),
+        'exceptions'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE lesson_id=%d",$samePinLessonId)),
+        'calls'=>$samePinFinanceCalls,
+    );
+};
+$samePinSecondHook=function(int $caseId,int $outcomeId) use(&$samePinHookFired,&$samePinWinner,&$samePinFinanceAfterWinner,$samePinCaseId,$samePinOutcomeId,$intake,$samePinFinanceCounts):void{
     if($caseId!==$samePinCaseId||$outcomeId!==$samePinOutcomeId||$samePinHookFired)return;
     $samePinHookFired=true;
     $samePinWinner=$intake->settlePending($samePinCaseId);
+    $samePinFinanceAfterWinner=$samePinFinanceCounts();
 };
 add_action('dzn_phase_2a2p_before_completion_check',$samePinSecondHook,10,2);
 $samePinError=null;
@@ -4762,7 +4771,7 @@ $samePinCaseAfter=$caseFor($samePinLessonId,(int)$samePinOccurrence['version_id'
 $samePinEffective=$outcome($samePinLessonId);
 dzn_mas_assert($samePinCaseAfter!==null&&(string)$samePinCaseAfter->state==='settled'&&$samePinEffective!==null&&(int)$samePinEffective->id===$samePinOutcomeId&&(string)$samePinEffective->outcome_code==='delivered'&&$outcomeCount($samePinLessonId)===1&&$lessonState($samePinLessonId)==='completed'&&$lifecycleEvents($samePinLessonId)===2,'same-pin concurrent convergence must preserve one delivered outcome and one completion');
 dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$samePinCaseId))===1&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='settlement_completed'",$samePinCaseId))===1&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='adjudicate' AND result_state='settlement_pending'",$samePinCaseId))===1,'same-pin concurrent convergence must append no duplicate settlement decision, settlement command or adjudication command');
-dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d",$samePinLessonId))===1&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_snapshot_commands WHERE lesson_id=%d",$samePinLessonId))===1&&$samePinFinanceCalls===1,'same-pin concurrent convergence must not run Finance capture again or append duplicate capture evidence');
-dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_commands WHERE lesson_id=%d AND operation='complete'",$samePinLessonId))===1,'same-pin concurrent convergence must append no duplicate Lesson completion command');
+dzn_mas_assert(is_array($samePinFinanceAfterWinner)&&$samePinFinanceCounts()===$samePinFinanceAfterWinner,'same-pin concurrent convergence must not run Finance capture again or append duplicate capture evidence');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_commands WHERE result_lesson_id=%d AND operation='complete'",$samePinLessonId))===1,'same-pin concurrent convergence must append no duplicate Lesson completion command');
 
 echo "Meet attendance settlement runtime passed\n";

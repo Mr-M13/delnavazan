@@ -15,7 +15,7 @@ final class NotificationWorkflowRepository {
     public function commit():void{global $wpdb;if($wpdb->query('COMMIT')===false)throw new \RuntimeException('Transaction commit failed');}
     public function rollback():void{global $wpdb;$wpdb->query('ROLLBACK');}
 
-    public function workflow(int $id,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}notification_workflows WHERE id=%d".($lock?' FOR UPDATE':''),$id);}
+    public function workflow(int $id,bool $lock=false):?object{return $this->oneChecked("SELECT * FROM {$this->p}notification_workflows WHERE id=%d".($lock?' FOR UPDATE':''),$id);}
     public function workflowByKey(string $key,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}notification_workflows WHERE workflow_key=%s".($lock?' FOR UPDATE':''),$key);}
     public function workflows():array{global $wpdb;$rows=$wpdb->get_results("SELECT * FROM {$this->p}notification_workflows ORDER BY id");if(!is_array($rows)||(isset($wpdb->last_error)&&(string)$wpdb->last_error!==''))throw new \RuntimeException('diagnostic_query_failed');return $rows;}
     public function insertWorkflow(array $data):int{return $this->insert('notification_workflows',$data,'Notification workflow persistence failed');}
@@ -26,7 +26,7 @@ final class NotificationWorkflowRepository {
         if($changed!==1)throw new \RuntimeException('Stale notification workflow');
     }
 
-    public function version(int $id,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}notification_workflow_versions WHERE id=%d".($lock?' FOR UPDATE':''),$id);}
+    public function version(int $id,bool $lock=false):?object{return $this->oneChecked("SELECT * FROM {$this->p}notification_workflow_versions WHERE id=%d".($lock?' FOR UPDATE':''),$id);}
     public function versionsFor(int $workflowId):array{global $wpdb;return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}notification_workflow_versions WHERE workflow_id=%d ORDER BY version_number",$workflowId))?:array();}
     /** The single active version routed to one consumed intent, read through the routing slot's index. */
     public function activeVersionForIntent(string $intent,bool $lock=false):?object{global $wpdb;$row=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}notification_workflow_versions WHERE intent_key=%s AND state='active'".($lock?' FOR UPDATE':''),$intent));if(isset($wpdb->last_error)&&(string)$wpdb->last_error!=='')throw new \RuntimeException('diagnostic_query_failed');return $row?:null;}
@@ -50,7 +50,12 @@ final class NotificationWorkflowRepository {
         if($changed!==1)throw new \RuntimeException('Stale notification workflow version retirement');
     }
 
-    public function rulesFor(int $versionId):array{global $wpdb;return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}notification_workflow_rules WHERE workflow_version_id=%d ORDER BY rule_kind,rule_code,ordinal",$versionId))?:array();}
+    public function rulesFor(int $versionId):array{
+        global $wpdb;
+        $rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}notification_workflow_rules WHERE workflow_version_id=%d ORDER BY rule_kind,rule_code,ordinal",$versionId));
+        if(!is_array($rows)||(isset($wpdb->last_error)&&(string)$wpdb->last_error!==''))throw new \RuntimeException('diagnostic_query_failed');
+        return $rows;
+    }
     /**
      * The draft-only, freeze-point guarded rule insert (§6.2). A version that is not `draft`, or whose
      * `rule_frozen_at` is already set, can never gain a rule: the guarded write itself fails closed.
@@ -71,6 +76,12 @@ final class NotificationWorkflowRepository {
         return in_array($key,array('command_key_digest','uid','reference_code','workflow_key','workflow_version','workflow_active','intent_active','version_rule'),true)?$key:null;
     }
     private function one(string $sql,...$args):?object{global $wpdb;return $wpdb->get_row($wpdb->prepare($sql,...$args));}
+    private function oneChecked(string $sql,...$args):?object{
+        global $wpdb;
+        $row=$wpdb->get_row($wpdb->prepare($sql,...$args));
+        if(isset($wpdb->last_error)&&(string)$wpdb->last_error!=='')throw new \RuntimeException('diagnostic_query_failed');
+        return $row?:null;
+    }
     private function insert(string $table,array $data,string $message):int{
         global $wpdb;
         $old=$wpdb->suppress_errors(true);

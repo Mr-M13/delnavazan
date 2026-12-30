@@ -26,6 +26,7 @@ final class DznAmbiguityFakeWpdb {
     public string $last_error = '';
     public array $tables = array();
     public bool $failAttemptEventReads = false;
+    public bool $failWorkflowRuleReads = false;
     private array $sequences = array();
 
     public function reset(): void {
@@ -34,6 +35,7 @@ final class DznAmbiguityFakeWpdb {
         $this->insert_id = 0;
         $this->last_error = '';
         $this->failAttemptEventReads = false;
+        $this->failWorkflowRuleReads = false;
     }
     public function suppress_errors($value = true) { return false; }
     public function prepare($sql, ...$args) {
@@ -100,6 +102,10 @@ final class DznAmbiguityFakeWpdb {
         $this->last_error = '';
         if ($this->failAttemptEventReads && str_contains($sql, 'notification_attempt_events')) {
             $this->last_error = 'injected_event_read_failure';
+            return array();
+        }
+        if ($this->failWorkflowRuleReads && str_contains($sql, 'notification_workflow_rules')) {
+            $this->last_error = 'injected_workflow_rule_read_failure';
             return array();
         }
         $now = gmdate('Y-m-d H:i:s');
@@ -618,6 +624,31 @@ $healthyOutbox = $db->findRow('platform_outbox', 2);
 $fail((string) $malformedNotification['state'] === 'failed' && (string) $malformedNotification['failure_reason_code'] === 'provider_outcome_unknown', 'the malformed item must be isolated into terminal review state');
 $fail($db->findRow('notification_attempts', 1) === $malformedAttempt && array_values(array_filter($db->rowsFor('notification_attempt_events'), static fn(array $r): bool => (int) $r['attempt_id'] === 1)) === $malformedEvents, 'isolating the malformed item must preserve its attempt evidence');
 $fail((string) $healthyNotification['state'] === 'dispatched' && (string) $healthyOutbox['status'] === 'dispatched', 'the healthy notification must complete normally');
+
+/* 4e. A workflow-rule read failure is storage-wide: no lease, call, quarantine command or terminal
+      transition, and the healthy item dispatches normally after the read recovers. */
+dzn_amb_seed($db);
+$ruleFailurePort = new DznAmbPort(array('acknowledged' => true, 'permanent_failure' => null));
+$ruleFailureWorker = dzn_amb_worker($db, $ruleFailurePort);
+$db->failWorkflowRuleReads = true;
+$ruleFailureError = null;
+try { $ruleFailureWorker->runOnce(); } catch (Throwable $e) { $ruleFailureError = $e->getMessage(); }
+$fail($ruleFailureError === 'diagnostic_query_failed', 'a workflow-rule read failure must be classified as storage-unavailable: ' . var_export($ruleFailureError, true));
+$fail($ruleFailurePort->calls === 0, 'a workflow-rule read failure must make zero provider calls');
+$ruleFailureNotification = $db->findRow('notifications', 1);
+$ruleFailureOutbox = $db->findRow('platform_outbox', 1);
+$fail((string) $ruleFailureNotification['state'] === 'queued' && $ruleFailureNotification['failure_reason_code'] === null, 'a workflow-rule read failure must not terminally transition the notification');
+$fail((string) $ruleFailureOutbox['status'] === 'queued' && (int) $ruleFailureOutbox['attempt_count'] === 0, 'a workflow-rule read failure must not acquire a lease');
+$fail($db->rowsFor('notification_attempts') === array(), 'a workflow-rule read failure must not create an attempt');
+$fail($db->rowsFor('notification_commands') === array(), 'a workflow-rule read failure must not record a quarantine command');
+$db->failWorkflowRuleReads = false;
+$ruleRecovered = $ruleFailureWorker->runOnce();
+$fail(($ruleRecovered['claim']['claimed'] ?? false) === true && $ruleFailurePort->calls === 1, 'the healthy notification must dispatch once the rule read recovers');
+$ruleRecoveredNotification = $db->findRow('notifications', 1);
+$ruleRecoveredOutbox = $db->findRow('platform_outbox', 1);
+$ruleRecoveredAttempt = $db->findRow('notification_attempts', 1);
+$fail((string) $ruleRecoveredNotification['state'] === 'dispatched' && (string) $ruleRecoveredOutbox['status'] === 'dispatched' && (string) $ruleRecoveredAttempt['state'] === 'acknowledged', 'recovered healthy work must complete normally');
+$fail(!in_array('provider_outcome_unknown', array_column($db->rowsFor('notification_events'), 'reason_code'), true), 'healthy recovery must never carry a false provider ambiguity outcome');
 
 /* 5. Release and abandonment never rearm an attempt that crossed the hand-off boundary; the same
       release before hand-off remains a positive control. */

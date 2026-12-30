@@ -514,7 +514,8 @@ final class NotificationIntegrity {
             );
         }
         usort($expected,static fn(array $left,array $right):int=>$left['sequence']<=>$right['sequence']);
-        $events=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$table} WHERE notification_id=%d ORDER BY event_sequence",(int)$notification->id))?:array();
+        $events=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$table} WHERE notification_id=%d ORDER BY event_sequence",(int)$notification->id));
+        if(!is_array($events)||(isset($wpdb->last_error)&&(string)$wpdb->last_error!==''))throw new \RuntimeException('diagnostic_query_failed');
         $previous=null;$index=0;
         foreach($events as $event){
             if((string)$event->event_type===NotificationRule::RETRY_SCHEDULED_EVENT){

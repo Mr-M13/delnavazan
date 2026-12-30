@@ -12,8 +12,8 @@ final class NotificationHandoffAmbiguity {
     public const EXACT_CODES = array('handoff_outcome_unknown', 'handoff_unknown', 'sms_outcome_unknown');
     /** Explicit positive marker persisted only when a retry attempt proved no transport accepted. */
     public const PRE_SEND_RETRY_CODE = 'pre_send_retryable';
-    /** Explicit marker written by the governed operator SMS-114 recovery command. */
-    public const PROTECTED_SMS114_REQUEUE_CODE = 'requeued_after_sms_114_fix';
+    /** Distinct marker written only by the verified operator SMS-114 recovery command. */
+    public const PROTECTED_SMS114_REQUEUE_CODE = 'requeued_after_verified_sms_114_refusal';
 
     public static function isCode(?string $code): bool {
         $code = trim((string) $code);
@@ -28,6 +28,30 @@ final class NotificationHandoffAmbiguity {
             || str_contains($code, 'ambiguous')
             || str_contains($code, 'conflicting')
             || str_contains($code, 'unconfirmed');
+    }
+
+    /** True only for explicit positive retry evidence written by this release or the verified recovery command. */
+    public static function hasPositiveRetryEvidence(?string $code): bool {
+        $code = trim((string) $code);
+        if ($code === '') return false;
+        return $code === self::PRE_SEND_RETRY_CODE
+            || str_starts_with($code, self::PRE_SEND_RETRY_CODE . '_')
+            || $code === self::PROTECTED_SMS114_REQUEUE_CODE;
+    }
+
+    /**
+     * Shared gate for ordinary operator requeue (Post-intro resend/reminder and generic recovery).
+     * A row with no recorded attempt is safe; any attempted legacy row requires explicit positive
+     * evidence or a proven terminal refusal, never a bare generic diagnostic.
+     */
+    public static function permitsManualRequeue(?string $code, string $state, int $attemptCount): bool {
+        $code = trim((string) $code);
+        if (self::isCode($code)) return false;
+        if ($attemptCount < 1) return true;
+        if (self::hasPositiveRetryEvidence($code)) return true;
+        if (str_starts_with($code, 'refused_')) return true;
+        if ($state === 'failed' && $code === 'contact_unusable') return true;
+        return false;
     }
 
     /**

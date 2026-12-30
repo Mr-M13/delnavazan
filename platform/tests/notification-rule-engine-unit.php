@@ -1319,6 +1319,30 @@ $legacyValidationAttempts = $legacyValidationId > 0 ? $GLOBALS['wpdb']->get_resu
 $legacyValidationLog = $legacyValidationId > 0 ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_logs WHERE delivery_id=" . $legacyValidationId . " AND code='handoff_review_required' ORDER BY id DESC LIMIT 1") : null;
 check('ORP-NOT-005: requeued legacy parameter_validation_114 attempt is unverifiable and blocked', $legacyValidationResult === false && count($GLOBALS['dzn_http_calls']) === $httpBeforeLegacyValidation && is_object($legacyValidationRow) && (string) $legacyValidationRow->state === 'failed' && (string) $legacyValidationRow->last_error_code === 'handoff_outcome_unknown' && count($legacyValidationAttempts) === 1 && (string) $legacyValidationAttempts[0]->outcome_code === 'parameter_validation_114' && is_object($legacyValidationLog) && str_contains((string) $legacyValidationLog->detail, 'prior_attempt_not_proven_non_accepted'));
 
+/* ORP-NOT-005: ordinary Post-intro resend/reminder use the shared positive-evidence gate. */
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_post_intro_preparations SET state='checkout_pending',student_action_at=NULL,offer_id=NULL WHERE booking_request_id IN (201,202)");
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',attempt_count=1,next_attempt_at=NULL,lease_token_digest=NULL,lease_expires_at=NULL,last_error_code='mobile_no_enabled_mobile_channel',updated_at='2026-01-01 00:00:00' WHERE id=202");
+$auditBeforeLegacyResend = $auditCount('post_intro.payment_link_resend');
+$legacyResendRefused = false;
+try { $postIntroAdmin->resendPaymentLink(202, 'orp-not-005-legacy-resend'); }
+catch (\InvalidArgumentException $error) { $legacyResendRefused = $error->getMessage() === 'notification_ambiguity_review_required'; }
+$legacyResendRow = $notificationRow(202, 'post_intro_invitation');
+check('ORP-NOT-005: Post-intro resend refuses legacy row without proof of non-acceptance', $legacyResendRefused && $auditCount('post_intro.payment_link_resend') === $auditBeforeLegacyResend && is_object($legacyResendRow) && (string) $legacyResendRow->state === 'failed' && (string) $legacyResendRow->last_error_code === 'mobile_no_enabled_mobile_channel' && (int) $legacyResendRow->attempt_count === 1 && (string) $legacyResendRow->updated_at === '2026-01-01 00:00:00');
+
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',attempt_count=1,last_error_code='mobile_no_enabled_mobile_channel',updated_at='2026-01-01 00:00:00' WHERE id=201");
+$auditBeforeLegacyReminder = $auditCount('post_intro.payment_reminder');
+$legacyReminderRefused = false;
+try { $postIntroAdmin->sendReminder(201, 'orp-not-005-legacy-reminder'); }
+catch (\InvalidArgumentException $error) { $legacyReminderRefused = $error->getMessage() === 'notification_ambiguity_review_required'; }
+$legacyInvitationRow = $notificationRow(201, 'post_intro_invitation');
+check('ORP-NOT-005: Post-intro reminder refuses legacy invitation without proof of non-acceptance', $legacyReminderRefused && $auditCount('post_intro.payment_reminder') === $auditBeforeLegacyReminder && is_object($legacyInvitationRow) && (string) $legacyInvitationRow->state === 'failed' && (string) $legacyInvitationRow->last_error_code === 'mobile_no_enabled_mobile_channel' && (int) $legacyInvitationRow->attempt_count === 1);
+
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',attempt_count=1,last_error_code='refused_mobile_failed_parameter_validation_114',updated_at='2026-01-01 00:00:00' WHERE id=202");
+$auditBeforeVerifiedResend = $auditCount('post_intro.payment_link_resend');
+$verifiedResend = $postIntroAdmin->resendPaymentLink(202, 'orp-not-005-verified-refusal-resend');
+$verifiedResendRow = $notificationRow(202, 'post_intro_invitation');
+check('ORP-NOT-005: Post-intro resend positive control accepts proven verified refusal evidence', ($verifiedResend['state'] ?? '') === 'queued' && $auditCount('post_intro.payment_link_resend') === $auditBeforeVerifiedResend + 1 && is_object($verifiedResendRow) && (string) $verifiedResendRow->state === 'queued');
+
 $engineReflection = new \ReflectionClass(\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEngine::class);
 $engineProbe = $engineReflection->newInstanceWithoutConstructor();
 $normaliseProbe = $engineReflection->getMethod('normaliseProviderResult');

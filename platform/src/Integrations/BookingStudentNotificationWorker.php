@@ -79,10 +79,7 @@ final class BookingStudentNotificationWorker {
             // of replaying an email whose prior outcome was never recorded.
             if(!$stale&&$state==='retryable'){
                 $lastCode=(string)($row->last_error_code??'');
-                $retryAllowed=$lastCode===NotificationHandoffAmbiguity::PRE_SEND_RETRY_CODE
-                    || str_starts_with($lastCode,NotificationHandoffAmbiguity::PRE_SEND_RETRY_CODE.'_')
-                    || $lastCode===NotificationHandoffAmbiguity::PROTECTED_SMS114_REQUEUE_CODE;
-                if(!$retryAllowed){
+                if(!NotificationHandoffAmbiguity::hasPositiveRetryEvidence($lastCode)){
                     $blocked=NotificationHandoffAmbiguity::isCode($lastCode)?$lastCode:NotificationHandoffAmbiguity::combine('handoff_outcome_unknown',$lastCode);
                     $repository->updateNotification($notificationId,'retryable',array('state'=>'failed','next_attempt_at'=>null,'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>$blocked,'updated_at'=>$now));
                     $repository->commit();return array('notification_id'=>$notificationId,'state'=>'failed','recipient_delivery_confirmed'=>false);

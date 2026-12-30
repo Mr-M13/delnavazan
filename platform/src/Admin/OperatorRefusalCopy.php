@@ -230,6 +230,7 @@ final class OperatorRefusalCopy {
         'notification_action_idempotency_conflict'     => 'This action key was already used for a different booking request or record. Reload the record before trying again.',
         'notification_action_duplicate_command'        => 'This notification action was already recorded; no duplicate notification was queued.',
         'notification_ambiguity_review_required'       => 'The previous delivery outcome is unknown or ambiguous, so nothing was re-sent automatically. Review the provider delivery evidence and escalate before any manual retry.',
+        'notification_rule_attempt_history_unreadable' => 'The previous notification attempt history could not be read safely, so nothing was re-sent automatically. Check the worker log and retry after storage is healthy.',
         'post_intro_transaction_start_failed'          => 'The notification action could not start a safe transaction, so nothing was changed. Retry in a moment.',
         'post_intro_transaction_commit_failed'         => 'The notification action could not be confirmed as saved. Reload the record and check the notification state before trying again.',
         'post_intro_purchase_lookup_failed'            => 'The paid-offer check could not be read safely, so no payment prompt was sent. Retry in a moment.',

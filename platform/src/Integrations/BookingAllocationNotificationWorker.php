@@ -48,7 +48,7 @@ final class BookingAllocationNotificationWorker {
             // allow retry only with the explicit new pre-send/confirmed marker.
             if((string)$row->state==='retryable'){
                 $lastCode=(string)($row->last_error_code??'');
-                if(!str_starts_with($lastCode,NotificationHandoffAmbiguity::PRE_SEND_RETRY_CODE)){
+                if(!NotificationHandoffAmbiguity::hasPositiveRetryEvidence($lastCode)){
                     $blocked=NotificationHandoffAmbiguity::isCode($lastCode)?$lastCode:NotificationHandoffAmbiguity::combine('handoff_outcome_unknown',$lastCode);
                     $repo->updateNotification($id,'retryable',array('state'=>'failed','last_error_code'=>$blocked,'next_attempt_at'=>null,'lease_expires_at'=>null,'updated_at'=>$now));
                     $repo->commit();return;

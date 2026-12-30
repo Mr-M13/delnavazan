@@ -176,9 +176,18 @@ namespace {
     \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=true;
     $GLOBALS['mailAccepts']=true;
     \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'accepted','channel'=>'whatsapp');
+    $oldMarker=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository('retryable',1);
+    $oldMarker->row->notification_kind='term_payment_teacher';
+    $oldMarker->row->last_error_code='requeued_after_sms_114_fix';
+    $oldMarker->row->next_attempt_at=null;
+    $oldMarkerMailBefore=count($mailCalls);$oldMarkerMobileBefore=count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls);
+    $oldMarkerResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$oldMarker);
+    $assert($oldMarkerResult['state']==='failed'&&str_starts_with((string)$oldMarker->row->last_error_code,'handoff_outcome_unknown')&&str_contains((string)$oldMarker->row->last_error_code,'requeued_after_sms_114_fix'),'An old SMS-114 marker without verified provenance must block for review while preserving the marker diagnostic.');
+    $assert(count($mailCalls)===$oldMarkerMailBefore&&count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls)===$oldMarkerMobileBefore&&(int)$oldMarker->row->attempt_count===1,'An old SMS-114 marker row must not reach transport or erase attempts.');
+
     $smsRecovered=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository('retryable',3);
     $smsRecovered->row->notification_kind='term_payment_teacher';
-    $smsRecovered->row->last_error_code='requeued_after_sms_114_fix';
+    $smsRecovered->row->last_error_code='requeued_after_verified_sms_114_refusal';
     $smsRecovered->row->next_attempt_at=null;
     $smsRecoveredResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$smsRecovered);
     $assert($smsRecoveredResult['state']==='handed_off'&&$smsRecovered->row->handed_off_at!==null,'A governed SMS-114 recovery requeue must remain retryable.');

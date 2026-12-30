@@ -28,6 +28,8 @@ final class DznAmbiguityFakeWpdb {
     public bool $failAttemptEventReads = false;
     public bool $failWorkflowRuleReads = false;
     public bool $failSubjectInstantReads = false;
+    public bool $failSchemaProbeReads = false;
+    public bool $schemaColumnPresent = true;
     private array $sequences = array();
 
     public function reset(): void {
@@ -38,6 +40,8 @@ final class DznAmbiguityFakeWpdb {
         $this->failAttemptEventReads = false;
         $this->failWorkflowRuleReads = false;
         $this->failSubjectInstantReads = false;
+        $this->failSchemaProbeReads = false;
+        $this->schemaColumnPresent = true;
     }
     public function suppress_errors($value = true) { return false; }
     public function prepare($sql, ...$args) {
@@ -95,9 +99,14 @@ final class DznAmbiguityFakeWpdb {
     }
     public function get_row($sql) {
         $sql = preg_replace('/\s+FOR UPDATE\s*$/i', '', trim((string) $sql));
+        $this->last_error = '';
         if (preg_match("/^SHOW COLUMNS FROM\s+(\S+)\s+LIKE\s+'([a-z_]+)'/i", $sql, $m)) {
             $table = $this->table($m[1]);
-            if ($table === 'renewal_cycles' && in_array($m[2], array('automatic_charge_at', 'guarantee_deadline_at', 'boundary_derived_at'), true)) return (object) array('Field' => $m[2]);
+            if ($table === 'renewal_cycles' && in_array($m[2], array('automatic_charge_at', 'guarantee_deadline_at', 'boundary_derived_at'), true)) {
+                if ($this->failSchemaProbeReads) { $this->last_error = 'injected_schema_probe_failure'; return null; }
+                if (!$this->schemaColumnPresent) return null;
+                return (object) array('Field' => $m[2]);
+            }
             return null;
         }
         if (!preg_match('/FROM\s+(\S+)(?:\s+WHERE\s+(.*?))?(?:\s+ORDER BY\s+.*?)?(?:\s+LIMIT\s+\d+)?$/i', $sql, $m)) return null;
@@ -793,6 +802,46 @@ $fail((string) $missingOutbox['status'] === 'failed' && (string) $missingOutbox[
 $fail(!in_array('provider_outcome_unknown', array_column(array_values(array_filter($db->rowsFor('notification_events'), static fn(array $r): bool => (int) $r['notification_id'] === 1)), 'reason_code'), true), 'a notification that never reached transport must not record provider ambiguity');
 $fail($db->rowsFor('notification_attempts') === array() || !in_array(1, array_map(static fn(array $r): int => (int) $r['notification_id'], $db->rowsFor('notification_attempts')), true), 'the missing-instant notification must acquire no attempt');
 $fail((string) $healthyTierFNotification['state'] === 'dispatched' && (string) $healthyTierFOutbox['status'] === 'dispatched', 'the healthy tier-F notification must complete normally');
+
+/* 4h. A failed tier-F schema probe is shared storage unavailability: no lease/call/quarantine or
+      terminal transition, and dispatch succeeds after the metadata read recovers. */
+$tierFSchema = dzn_amb_seed_tier_f($db, true);
+$schemaFailurePort = new DznAmbPort(array('acknowledged' => true, 'permanent_failure' => null));
+$schemaFailureWorker = dzn_amb_worker($db, $schemaFailurePort, array('whatsapp'), $tierFSchema['subject_instant']);
+$db->failSchemaProbeReads = true;
+$schemaFailureError = null;
+try { $schemaFailureWorker->runOnce(); } catch (Throwable $e) { $schemaFailureError = $e->getMessage(); }
+$fail($schemaFailureError === 'diagnostic_query_failed', 'a schema-probe read failure must be storage-unavailable: ' . var_export($schemaFailureError, true));
+$fail($schemaFailurePort->calls === 0, 'a schema-probe read failure must make zero provider calls');
+$schemaFailureNotification = $db->findRow('notifications', 1);
+$schemaFailureOutbox = $db->findRow('platform_outbox', 1);
+$fail((string) $schemaFailureNotification['state'] === 'queued' && $schemaFailureNotification['failure_reason_code'] === null, 'a schema-probe read failure must not terminally transition the notification');
+$fail((string) $schemaFailureOutbox['status'] === 'queued' && (int) $schemaFailureOutbox['attempt_count'] === 0, 'a schema-probe read failure must not acquire a lease');
+$fail($db->rowsFor('notification_attempts') === array() && $db->rowsFor('notification_commands') === array(), 'a schema-probe read failure must not create attempts or quarantine commands');
+$db->failSchemaProbeReads = false;
+$schemaRecovered = $schemaFailureWorker->runOnce();
+$fail(($schemaRecovered['claim']['claimed'] ?? false) === true && $schemaFailurePort->calls === 1, 'the tier-F item must dispatch once the schema probe recovers');
+$fail((string) $db->findRow('notifications', 1)['state'] === 'dispatched' && (string) $db->findRow('platform_outbox', 1)['status'] === 'dispatched', 'recovered tier-F schema work must complete normally');
+
+/* 4i. A successful schema probe with no matching column is a shared dependency refusal, not an
+      individual quarantine; the row stays queued and dispatches after the column is restored. */
+$tierFColumn = dzn_amb_seed_tier_f($db, true);
+$columnMissingPort = new DznAmbPort(array('acknowledged' => true, 'permanent_failure' => null));
+$columnMissingWorker = dzn_amb_worker($db, $columnMissingPort, array('whatsapp'), $tierFColumn['subject_instant']);
+$db->schemaColumnPresent = false;
+$columnMissingError = null;
+try { $columnMissingWorker->runOnce(); } catch (Throwable $e) { $columnMissingError = $e->getMessage(); }
+$fail($columnMissingError === 'tier_f_source_unavailable', 'a missing tier-F schema column must be a distinct shared refusal: ' . var_export($columnMissingError, true));
+$fail($columnMissingPort->calls === 0, 'a missing tier-F schema column must make zero provider calls');
+$columnMissingNotification = $db->findRow('notifications', 1);
+$columnMissingOutbox = $db->findRow('platform_outbox', 1);
+$fail((string) $columnMissingNotification['state'] === 'queued' && $columnMissingNotification['failure_reason_code'] === null, 'a missing schema column must not quarantine the individual notification');
+$fail((string) $columnMissingOutbox['status'] === 'queued' && (int) $columnMissingOutbox['attempt_count'] === 0, 'a missing schema column must not acquire a lease');
+$fail($db->rowsFor('notification_attempts') === array() && $db->rowsFor('notification_commands') === array(), 'a missing schema column must not create attempts or quarantine commands');
+$db->schemaColumnPresent = true;
+$columnRecovered = $columnMissingWorker->runOnce();
+$fail(($columnRecovered['claim']['claimed'] ?? false) === true && $columnMissingPort->calls === 1, 'the tier-F item must dispatch once the schema column is present');
+$fail((string) $db->findRow('notifications', 1)['state'] === 'dispatched' && (string) $db->findRow('platform_outbox', 1)['status'] === 'dispatched', 'restored tier-F schema work must complete normally');
 
 /* 5. Release and abandonment never rearm an attempt that crossed the hand-off boundary; the same
       release before hand-off remains a positive control. */

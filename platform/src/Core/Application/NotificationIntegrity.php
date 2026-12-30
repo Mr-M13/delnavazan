@@ -78,7 +78,10 @@ final class NotificationIntegrity {
         if($column===null)throw new \RuntimeException('intent_unbound');
         global $wpdb;$prefix=$wpdb->prefix.'dzn_';
         $subject=NotificationRule::SUBJECT_TABLES[NotificationRule::boundAggregate($intent)];
-        if(!$wpdb->get_row("SHOW COLUMNS FROM {$prefix}{$subject} LIKE '{$column}'"))throw new \RuntimeException('tier_f_instant_unavailable');
+        $row=$wpdb->get_row("SHOW COLUMNS FROM {$prefix}{$subject} LIKE '{$column}'");
+        if(isset($wpdb->last_error)&&(string)$wpdb->last_error!=='')throw new \RuntimeException('diagnostic_query_failed');
+        if($row===false)throw new \RuntimeException('diagnostic_query_failed');
+        if(!$row)throw new \RuntimeException('tier_f_source_unavailable');
     }
     /**
      * §6.3/§6.5 — the notification's shape: a known state, digest widths, and the locked

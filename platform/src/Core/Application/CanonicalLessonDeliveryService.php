@@ -178,7 +178,7 @@ final class CanonicalLessonDeliveryService {
                 $this->assertOccurrenceEnded($version,$now);
                 $profile=CanonicalLessonDeliveryValidator::profile('delivered');
                 if(!$profile)throw new \InvalidArgumentException('Controlled delivery outcome code required');
-                $facts=$this->facts('record_outcome',$lesson,0,$intent);
+                $facts=$this->facts('record_outcome',$lesson,0,$intent+array('expected_lesson_state'=>$state));
                 $payload=CanonicalLessonDeliveryIdempotency::payload($facts);
                 if($this->repository->command($digest))throw new \InvalidArgumentException('stale_delivery_outcome');
                 $outcomeId=$this->insertOutcome($lesson,$profile,$version,$facts,null,$now,$actor);
@@ -198,7 +198,7 @@ final class CanonicalLessonDeliveryService {
                 if($reconciled!==null&&!CanonicalLessonDeliveryValidator::blocksCompletion('delivered'))$reconciled=null;
                 $version=$this->applicableVersionFor($effective,$versions);
                 $this->assertOccurrenceEnded($version,$now);
-                $facts=$this->facts('correct_outcome',$lesson,$effectiveId,$intent);
+                $facts=$this->facts('correct_outcome',$lesson,$effectiveId,$intent+array('expected_lesson_state'=>null));
                 $payload=CanonicalLessonDeliveryIdempotency::payload($facts);
                 if($this->repository->command($digest))throw new \InvalidArgumentException('stale_delivery_outcome');
                 $this->repository->supersede($effectiveId,$now,null);

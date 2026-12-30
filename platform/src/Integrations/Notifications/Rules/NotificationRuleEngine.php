@@ -376,8 +376,13 @@ final class NotificationRuleEngine {
                 if (!empty($result['terminal'])) {
                     $outcome = 'parameter_validation' . (!empty($result['provider_code']) ? '_' . (int) $result['provider_code'] : '');
                     $terminalReason = $outcome;
-                } elseif ($failureReason === null) {
-                    $failureReason = (string) ($result['reason'] ?? $outcome);
+                } else {
+                    // Mark a newly established confirmed refusal distinctly from legacy bare
+                    // send_refused, which did not prove non-acceptance before this release.
+                    $outcome = 'refused_' . $outcome;
+                    if ($failureReason === null) {
+                        $failureReason = $failure !== '' ? $failure : (string) ($result['reason'] ?? $outcome);
+                    }
                 }
             }
             $results[$channel] = $result;
@@ -514,7 +519,32 @@ final class NotificationRuleEngine {
         if (NotificationHandoffAmbiguity::isCode($last) || in_array($last, array('channel_partial_acceptance', 'attempt_finalization_failed', 'attempt_start_failed'), true)) {
             return 'prior_delivery_requires_review';
         }
-        if ($attempts === array()) return null;
+        $attemptCount = (int) ($row->attempt_count ?? 0);
+        $decodedChannels = json_decode((string) ($row->channels ?? ''), true);
+        $channels = is_array($decodedChannels)
+            ? array_values(array_unique(array_filter(array_map('strval', $decodedChannels), static fn(string $channel): bool => $channel !== '')))
+            : array();
+        if ($channels === array()) return 'delivery_channels_unreadable';
+        if ($attemptCount < 0) return 'attempt_count_invalid';
+        if ($attempts === array()) return $attemptCount > 0 ? 'attempt_history_missing' : null;
+        if ($attemptCount === 0) return 'attempt_history_unexpected';
+        $expected = array();
+        for ($sequence = 1; $sequence <= $attemptCount; $sequence++) {
+            foreach ($channels as $channel) $expected[$sequence . ':' . $channel] = true;
+        }
+        $actual = array();
+        foreach ($attempts as $attempt) {
+            $sequence = (int) ($attempt->attempt_sequence ?? 0);
+            $channel = (string) ($attempt->channel ?? '');
+            $key = $sequence . ':' . $channel;
+            if ($sequence < 1 || $sequence > $attemptCount || !in_array($channel, $channels, true) || isset($actual[$key])) {
+                return 'attempt_history_incomplete_or_mismatched';
+            }
+            $actual[$key] = true;
+        }
+        if (array_diff_key($expected, $actual) !== array() || array_diff_key($actual, $expected) !== array()) {
+            return 'attempt_history_incomplete_or_mismatched';
+        }
         foreach ($attempts as $attempt) {
             $state = strtolower(trim((string) ($attempt->state ?? '')));
             $outcome = strtolower(trim((string) ($attempt->outcome_code ?? '')));
@@ -529,14 +559,17 @@ final class NotificationRuleEngine {
         if ($outcome === '') return false;
         if (NotificationHandoffAmbiguity::isCode($outcome)) return false;
         if (str_contains($outcome, 'acknowledged') || str_contains($outcome, 'accepted')) return false;
-        if (in_array($outcome, array('wp_mail_failed', 'provider_failed', 'handoff_error', 'unknown', 'channel_failed', 'retry_exhausted', 'retry_window_exhausted'), true)) return false;
+        if (in_array($outcome, array('wp_mail_failed', 'provider_failed', 'handoff_error', 'unknown', 'channel_failed', 'retry_exhausted', 'retry_window_exhausted', 'send_refused'), true)) return false;
         if (str_starts_with($outcome, 'handoff_error')) return false;
+        // New attempts explicitly mark confirmed refusals with the refused_ prefix; legacy
+        // pre-send/pre-provider refusals remain safe only for these exact codes/prefixes.
+        if (str_starts_with($outcome, 'refused_')) return true;
+        if (in_array($outcome, array('parameter_validation', 'parameter_validation_114'), true)) return true;
         $confirmed = array(
             'contact_unusable', 'website_unavailable', 'website_render_failed', 'sms_render_failed',
             'sms_copy_unavailable', 'template_not_mapped', 'variable_contract_mismatch', 'unknown_channel',
-            'inbox_refused', 'send_refused', 'parameter_validation', 'parameter_validation_114',
-            'copy_unavailable', 'copy_missing_for_lifecycle_event', 'empty_body', 'whatsapp_body_too_long',
-            'sms_exceeds_two_segments', 'website_body_too_long',
+            'inbox_refused', 'copy_unavailable', 'copy_missing_for_lifecycle_event', 'empty_body',
+            'whatsapp_body_too_long', 'sms_exceeds_two_segments', 'website_body_too_long',
         );
         if (in_array($outcome, $confirmed, true)) return true;
         foreach (array('required_variable_empty:', 'template_variable_missing:', 'unknown_variable:', 'render_failed (') as $prefix) {

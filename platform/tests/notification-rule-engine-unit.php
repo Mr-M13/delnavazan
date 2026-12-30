@@ -105,6 +105,7 @@ final class SqliteWpdb {
     public ?string $failNextInsertTable = null;
     public string $failNextInsertMessage = '';
     public bool $failNextAttemptUpdate = false;
+    public bool $failNextAttemptHistoryRead = false;
     private $suppressedErrors = false;
     public function suppress_errors($suppress = true) { $this->suppressedErrors = (bool) $suppress; return $this->suppressedErrors; }
     private $pdo;
@@ -184,6 +185,11 @@ final class SqliteWpdb {
         return $row === false ? null : $row[$x];
     }
     public function get_results($sql = null, $output = 'OBJECT') {
+        if ($this->failNextAttemptHistoryRead && str_contains((string) $sql, 'wp_dzn_notification_rule_attempts') && str_contains((string) $sql, 'WHERE delivery_id=')) {
+            $this->failNextAttemptHistoryRead = false;
+            $this->last_error = 'injected_attempt_history_read_failure';
+            return null;
+        }
         $stmt = $this->query($sql);
         if ($stmt === false) return array();
         $rows = $stmt->fetchAll($output === 'ARRAY_A' ? PDO::FETCH_ASSOC : PDO::FETCH_ASSOC);
@@ -1216,6 +1222,86 @@ check('ORP-NOT-005: attempt finalization failure keeps the provider send visible
 check('ORP-NOT-005: finalization failure does not overwrite known acceptance with failed attempt evidence', count($finalizationAttempts) === 1 && (string) $finalizationAttempts[0]->state === 'handed_off' && $finalizationAttempts[0]->outcome_code === null && str_contains($finalizationLogText, 'attempt_finalization_failed:known_outcomes=email:acknowledged'));
 $finalizationMailBefore = count($GLOBALS['dzn_wp_mail_calls']);
 check('ORP-NOT-005: finalization-failed delivery cannot be replayed', $finalizationId > 0 && $eng->handOffDelivery($finalizationId) === false && count($GLOBALS['dzn_wp_mail_calls']) === $finalizationMailBefore);
+
+/* ORP-NOT-005: attempt-history reads fail closed and legacy send_refused is not proof of non-acceptance. */
+$eng = engine();
+NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
+$ridHistoryFail = $eng->createRule(ruleInput('booking.confirmed.student', array('name' => 'ORP-NOT-005 history read failure', 'channels' => array('email'))), 1);
+NotificationRuleEventPublisher::dispatch('booking.confirmed.student', 'booking', 7, array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-21 10:00', 'portal_url' => home_url('/student-portal/')), 'orp_not_005_history_fail:1');
+$eng->processPendingEvents(200);
+$historyFailRows = deliveriesFor('booking.confirmed.student', $ridHistoryFail);
+$historyFailId = count($historyFailRows) === 1 ? (int) $historyFailRows[0]->id : 0;
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_notification_rule_deliveries SET state='queued', attempt_count=1, last_error_code='channel_failed', scheduled_for='2000-01-01 00:00:00' WHERE id=" . $historyFailId);
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_notification_rule_attempts (delivery_id,attempt_sequence,channel,state,outcome_code,attempted_at,finished_at,created_at,updated_at) VALUES (" . $historyFailId . ",1,'email','failed','refused_required_variable_empty:when','2026-01-01 00:00:00','2026-01-01 00:00:00','2026-01-01 00:00:00','2026-01-01 00:00:00')");
+$GLOBALS['dzn_wp_mail_calls'] = array();
+$GLOBALS['wpdb']->failNextAttemptHistoryRead = true;
+$historyFailResult = $historyFailId > 0 ? $eng->handOffDelivery($historyFailId) : null;
+$historyFailRow = $historyFailId > 0 ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_deliveries WHERE id=" . $historyFailId) : null;
+$historyFailAttempts = $historyFailId > 0 ? $GLOBALS['wpdb']->get_results("SELECT * FROM wp_dzn_notification_rule_attempts WHERE delivery_id=" . $historyFailId) : array();
+check('ORP-NOT-005: attempt-history read failure fails closed before any provider call', $historyFailResult === false && count($GLOBALS['dzn_wp_mail_calls']) === 0 && is_object($historyFailRow) && (string) $historyFailRow->state === 'queued' && count($historyFailAttempts) === 1);
+
+$eng = engine();
+NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
+$ridEmptyHistory = $eng->createRule(ruleInput('booking.confirmed.student', array('name' => 'ORP-NOT-005 empty history', 'channels' => array('email'))), 1);
+NotificationRuleEventPublisher::dispatch('booking.confirmed.student', 'booking', 7, array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-21 10:00', 'portal_url' => home_url('/student-portal/')), 'orp_not_005_empty_history:1');
+$eng->processPendingEvents(200);
+$emptyHistoryRows = deliveriesFor('booking.confirmed.student', $ridEmptyHistory);
+$emptyHistoryId = count($emptyHistoryRows) === 1 ? (int) $emptyHistoryRows[0]->id : 0;
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_notification_rule_deliveries SET state='queued', attempt_count=1, last_error_code='channel_failed', scheduled_for='2000-01-01 00:00:00' WHERE id=" . $emptyHistoryId);
+$GLOBALS['dzn_wp_mail_calls'] = array();
+$emptyHistoryResult = $emptyHistoryId > 0 ? $eng->handOffDelivery($emptyHistoryId) : null;
+$emptyHistoryRow = $emptyHistoryId > 0 ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_deliveries WHERE id=" . $emptyHistoryId) : null;
+$emptyHistoryAttempts = $emptyHistoryId > 0 ? $GLOBALS['wpdb']->get_results("SELECT * FROM wp_dzn_notification_rule_attempts WHERE delivery_id=" . $emptyHistoryId) : array();
+$emptyHistoryLog = $emptyHistoryId > 0 ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_logs WHERE delivery_id=" . $emptyHistoryId . " AND code='handoff_review_required' ORDER BY id DESC LIMIT 1") : null;
+check('ORP-NOT-005: attempted delivery with empty history fails closed for review', $emptyHistoryResult === false && count($GLOBALS['dzn_wp_mail_calls']) === 0 && is_object($emptyHistoryRow) && (string) $emptyHistoryRow->state === 'failed' && (string) $emptyHistoryRow->last_error_code === 'handoff_outcome_unknown' && count($emptyHistoryAttempts) === 0 && is_object($emptyHistoryLog) && str_contains((string) $emptyHistoryLog->detail, 'attempt_history_missing'));
+
+$eng = engine();
+NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
+$ridIncompleteHistory = $eng->createRule(ruleInput('booking.confirmed.student', array('name' => 'ORP-NOT-005 incomplete sequence', 'channels' => array('email'))), 1);
+NotificationRuleEventPublisher::dispatch('booking.confirmed.student', 'booking', 7, array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-21 10:00', 'portal_url' => home_url('/student-portal/')), 'orp_not_005_incomplete_seq:1');
+$eng->processPendingEvents(200);
+$incompleteSeqRows = deliveriesFor('booking.confirmed.student', $ridIncompleteHistory);
+$incompleteSeqId = count($incompleteSeqRows) === 1 ? (int) $incompleteSeqRows[0]->id : 0;
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_notification_rule_deliveries SET state='queued', attempt_count=2, last_error_code='channel_failed', scheduled_for='2000-01-01 00:00:00' WHERE id=" . $incompleteSeqId);
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_notification_rule_attempts (delivery_id,attempt_sequence,channel,state,outcome_code,attempted_at,finished_at,created_at,updated_at) VALUES (" . $incompleteSeqId . ",1,'email','failed','refused_required_variable_empty:when','2026-01-01 00:00:00','2026-01-01 00:00:00','2026-01-01 00:00:00','2026-01-01 00:00:00')");
+$GLOBALS['dzn_wp_mail_calls'] = array();
+$incompleteSeqResult = $incompleteSeqId > 0 ? $eng->handOffDelivery($incompleteSeqId) : null;
+$incompleteSeqRow = $incompleteSeqId > 0 ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_deliveries WHERE id=" . $incompleteSeqId) : null;
+$incompleteSeqAttempts = $incompleteSeqId > 0 ? $GLOBALS['wpdb']->get_results("SELECT * FROM wp_dzn_notification_rule_attempts WHERE delivery_id=" . $incompleteSeqId) : array();
+$incompleteSeqLog = $incompleteSeqId > 0 ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_logs WHERE delivery_id=" . $incompleteSeqId . " AND code='handoff_review_required' ORDER BY id DESC LIMIT 1") : null;
+check('ORP-NOT-005: attempt history missing a recorded sequence fails closed for review', $incompleteSeqResult === false && count($GLOBALS['dzn_wp_mail_calls']) === 0 && is_object($incompleteSeqRow) && (string) $incompleteSeqRow->state === 'failed' && (string) $incompleteSeqRow->last_error_code === 'handoff_outcome_unknown' && count($incompleteSeqAttempts) === 1 && is_object($incompleteSeqLog) && str_contains((string) $incompleteSeqLog->detail, 'attempt_history_incomplete_or_mismatched'));
+
+$eng = engine();
+NotificationRuleCutoverService::set('lesson.cancelled.teacher', true, 1, 'test');
+$ridIncompleteChannels = $eng->createRule(ruleInput('lesson.cancelled.teacher', array('name' => 'ORP-NOT-005 incomplete channels', 'channels' => array('email', 'sms'), 'recipients' => array('teacher'))), 1);
+NotificationRuleEventPublisher::dispatch('lesson.cancelled.teacher', 'lesson', 3, $lessonFacts, 'orp_not_005_incomplete_chan:1');
+$eng->processPendingEvents(200);
+$incompleteChanRows = deliveriesFor('lesson.cancelled.teacher', $ridIncompleteChannels);
+$incompleteChanId = count($incompleteChanRows) === 1 ? (int) $incompleteChanRows[0]->id : 0;
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_notification_rule_deliveries SET state='queued', attempt_count=1, last_error_code='channel_failed', scheduled_for='2000-01-01 00:00:00' WHERE id=" . $incompleteChanId);
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_notification_rule_attempts (delivery_id,attempt_sequence,channel,state,outcome_code,attempted_at,finished_at,created_at,updated_at) VALUES (" . $incompleteChanId . ",1,'email','failed','refused_required_variable_empty:when','2026-01-01 00:00:00','2026-01-01 00:00:00','2026-01-01 00:00:00','2026-01-01 00:00:00')");
+$GLOBALS['dzn_wp_mail_calls'] = array();
+$httpBeforeIncompleteChan = count($GLOBALS['dzn_http_calls']);
+$incompleteChanResult = $incompleteChanId > 0 ? $eng->handOffDelivery($incompleteChanId) : null;
+$incompleteChanRow = $incompleteChanId > 0 ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_deliveries WHERE id=" . $incompleteChanId) : null;
+$incompleteChanAttempts = $incompleteChanId > 0 ? $GLOBALS['wpdb']->get_results("SELECT * FROM wp_dzn_notification_rule_attempts WHERE delivery_id=" . $incompleteChanId) : array();
+check('ORP-NOT-005: attempt history missing a frozen channel fails closed for review', $incompleteChanResult === false && count($GLOBALS['dzn_wp_mail_calls']) === 0 && count($GLOBALS['dzn_http_calls']) === $httpBeforeIncompleteChan && is_object($incompleteChanRow) && (string) $incompleteChanRow->state === 'failed' && (string) $incompleteChanRow->last_error_code === 'handoff_outcome_unknown' && count($incompleteChanAttempts) === 1);
+
+$eng = engine();
+NotificationRuleCutoverService::set('lesson.cancelled.teacher', true, 1, 'test');
+$ridLegacySmsRefused = $eng->createRule(ruleInput('lesson.cancelled.teacher', array('name' => 'ORP-NOT-005 legacy sms send_refused', 'channels' => array('sms'), 'recipients' => array('teacher'))), 1);
+NotificationRuleEventPublisher::dispatch('lesson.cancelled.teacher', 'lesson', 3, $lessonFacts, 'orp_not_005_legacy_sms_refused:1');
+$eng->processPendingEvents(200);
+$legacySmsRows = deliveriesFor('lesson.cancelled.teacher', $ridLegacySmsRefused);
+$legacySmsId = count($legacySmsRows) === 1 ? (int) $legacySmsRows[0]->id : 0;
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_notification_rule_deliveries SET state='queued', attempt_count=1, last_error_code='channel_failed', scheduled_for='2000-01-01 00:00:00' WHERE id=" . $legacySmsId);
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_notification_rule_attempts (delivery_id,attempt_sequence,channel,state,outcome_code,attempted_at,finished_at,created_at,updated_at) VALUES (" . $legacySmsId . ",1,'sms','failed','send_refused','2026-01-01 00:00:00','2026-01-01 00:00:00','2026-01-01 00:00:00','2026-01-01 00:00:00')");
+$httpBeforeLegacy = count($GLOBALS['dzn_http_calls']);
+$legacySmsResult = $legacySmsId > 0 ? $eng->handOffDelivery($legacySmsId) : null;
+$legacySmsRow = $legacySmsId > 0 ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_deliveries WHERE id=" . $legacySmsId) : null;
+$legacySmsAttempts = $legacySmsId > 0 ? $GLOBALS['wpdb']->get_results("SELECT * FROM wp_dzn_notification_rule_attempts WHERE delivery_id=" . $legacySmsId) : array();
+$legacySmsLog = $legacySmsId > 0 ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_logs WHERE delivery_id=" . $legacySmsId . " AND code='handoff_review_required' ORDER BY id DESC LIMIT 1") : null;
+check('ORP-NOT-005: legacy SMS send_refused is unverifiable and blocked from resend', $legacySmsResult === false && count($GLOBALS['dzn_http_calls']) === $httpBeforeLegacy && is_object($legacySmsRow) && (string) $legacySmsRow->state === 'failed' && (string) $legacySmsRow->last_error_code === 'handoff_outcome_unknown' && count($legacySmsAttempts) === 1 && is_object($legacySmsLog) && str_contains((string) $legacySmsLog->detail, 'prior_attempt_not_proven_non_accepted'));
 
 $engineReflection = new \ReflectionClass(\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEngine::class);
 $engineProbe = $engineReflection->newInstanceWithoutConstructor();

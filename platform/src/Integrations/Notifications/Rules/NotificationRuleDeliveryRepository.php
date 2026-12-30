@@ -147,13 +147,17 @@ final class NotificationRuleDeliveryRepository {
     public function attempt(int $deliveryId, int $sequence, string $channel): ?object {
         return $this->one("SELECT * FROM {$this->p}notification_rule_attempts WHERE delivery_id=%d AND attempt_sequence=%d AND channel=%s", $deliveryId, $sequence, $channel);
     }
-    /** @return object[] complete durable attempt history for one delivery */
+    /** @return object[] complete durable attempt history for one delivery; fails closed on read error */
     public function attemptsForDelivery(int $deliveryId, bool $lock = false): array {
         global $wpdb;
-        return $wpdb->get_results($wpdb->prepare(
+        $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT * FROM {$this->p}notification_rule_attempts WHERE delivery_id=%d ORDER BY attempt_sequence ASC, channel ASC, id ASC" . ($lock ? ' FOR UPDATE' : ''),
             $deliveryId
-        )) ?: array();
+        ));
+        if (!is_array($rows) || (string) $wpdb->last_error !== '') {
+            throw new \RuntimeException('notification_rule_attempt_history_unreadable');
+        }
+        return $rows;
     }
     public function insertAttempt(array $data): int {
         return $this->insert('notification_rule_attempts', $data, 'Notification rule attempt persistence failed');

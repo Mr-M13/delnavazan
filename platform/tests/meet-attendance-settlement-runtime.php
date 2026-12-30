@@ -3041,7 +3041,7 @@ try{
     dzn_mas_assert($outcomeCount((int)$legacyPositive['occurrence']['lesson_id'])===1&&$lessonState((int)$legacyPositive['occurrence']['lesson_id'])==='completed','corroborated legacy evidence must record delivered truth and complete the Lesson');
 
     $legacyNegativeRecovery=$legacyMeetCase('legacy-uncorroborated-recovery',1200,array(
-        array('role'=>'attendee','account'=>'acct-legacy-recovery-organizer-'.$runSuffix,'map'=>false),
+        array('role'=>'attendee','account'=>'users/legacy-uncorroborated-recovery-organizer-'.$runSuffix,'map'=>false),
         array('role'=>'attendee','account'=>'acct-legacy-recovery-genuine-'.$runSuffix,'map'=>false),
     ));
     $legacySetConnections((string)$legacyNegativeRecovery['occurrence']['start']);
@@ -3054,7 +3054,7 @@ try{
     dzn_mas_assert(in_array('provider_organizer_exclusion_unverified',$wpdb->get_col($wpdb->prepare("SELECT code FROM {$p}canonical_attendance_case_anomalies WHERE case_id=%d",(int)$legacyNegativeRecovery['case']->id)),true),'legacy organizer-plus-one recovery must record the organizer-exclusion anomaly');
 
     $legacyNegativeReplay=$legacyMeetCase('legacy-uncorroborated-replay',1100,array(
-        array('role'=>'attendee','account'=>'acct-legacy-replay-organizer-'.$runSuffix,'map'=>false),
+        array('role'=>'attendee','account'=>'users/legacy-uncorroborated-replay-organizer-'.$runSuffix,'map'=>false),
         array('role'=>'attendee','account'=>'acct-legacy-replay-genuine-'.$runSuffix,'map'=>false),
     ));
     $legacySetConnections((string)$legacyNegativeReplay['occurrence']['start']);

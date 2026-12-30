@@ -162,7 +162,7 @@ final class BookingAllocationNotificationWorker {
             }
             return array('state'=>'retryable','diagnostic'=>'sms_retryable');
         }catch(\Throwable $error){
-            do_action('dzn_booking_allocation_sms_failed',(int)$row->id,get_class($error));
+            try{do_action('dzn_booking_allocation_sms_failed',(int)$row->id,get_class($error));}catch(\Throwable){}
             return array('state'=>'unknown','diagnostic'=>'sms_outcome_unknown');
         }
     }

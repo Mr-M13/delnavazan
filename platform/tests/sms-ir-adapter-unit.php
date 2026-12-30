@@ -190,9 +190,19 @@ if ((int)($errorCode114->sendBookingNotification('+989121234567', 97, 'ignored',
     throw new RuntimeException('errorCode 114 must be recognised');
 }
 $persian114 = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>400, 'body'=>'{"message":"طول رشته مقدار پارامتر، بیش از حد مجاز (25 کاراکتر) میباشد"}'));
-if (($persian114->sendBookingNotification('+989121234567', 98, 'ignored', 'booking.new.teacher', array('teacher'=>'ندا'))['permanent_failure']??'') !== 'parameter_validation') {
-    throw new RuntimeException('Persian 114 message must be recognised');
+$persian114Result=$persian114->sendBookingNotification('+989121234567', 98, 'ignored', 'booking.new.teacher', array('teacher'=>'ندا'));
+if (($persian114Result['permanent_failure']??'') !== 'send_refused' || (int)($persian114Result['provider_code']??0) !== 0 || !empty($persian114Result['ambiguous'])) {
+    throw new RuntimeException('Free-text-only 114 must not be promoted to verified parameter validation');
 }
+$non2xxSuccessAdapter = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>400, 'body'=>'{"status":1}'));
+$non2xxSuccessResult = $non2xxSuccessAdapter->sendBookingNotification('+989121234567', 110, 'non2xx-success');
+if (empty($non2xxSuccessResult['ambiguous']) || !array_key_exists('permanent_failure',$non2xxSuccessResult) || $non2xxSuccessResult['permanent_failure'] !== null || ($non2xxSuccessResult['reason']??'') !== 'provider_response_conflicting') throw new RuntimeException('HTTP 400 with a recognized success body must be a conflicting ambiguous response');
+$non2xxSuccess114Adapter = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>400, 'body'=>'{"status":1,"errorCode":114}'));
+$non2xxSuccess114Result = $non2xxSuccess114Adapter->sendBookingNotification('+989121234567', 111, 'non2xx-success-114');
+if (empty($non2xxSuccess114Result['ambiguous']) || !array_key_exists('permanent_failure',$non2xxSuccess114Result) || $non2xxSuccess114Result['permanent_failure'] !== null || ($non2xxSuccess114Result['reason']??'') !== 'provider_response_conflicting') throw new RuntimeException('HTTP 400 success body with structured 114 must stay conflicting and not become verified 114 evidence');
+$non2xxConflictAdapter = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>400, 'body'=>'{"IsSuccessful":true,"status":0}'));
+$non2xxConflictResult = $non2xxConflictAdapter->sendBookingNotification('+989121234567', 112, 'non2xx-conflict');
+if (empty($non2xxConflictResult['ambiguous']) || !array_key_exists('permanent_failure',$non2xxConflictResult) || $non2xxConflictResult['permanent_failure'] !== null) throw new RuntimeException('HTTP 400 with contradictory success/failure body must stay ambiguous');
 foreach (array('', '   ', "bad\nvalue", "\xFF\xFE") as $badValue) {
     $check = SmsParameterValidator::validateParameters(array(array('name'=>'NAME','value'=>$badValue)));
     if ($check['ok']) throw new RuntimeException('Empty, control-character and invalid UTF-8 SMS parameters must fail validation');

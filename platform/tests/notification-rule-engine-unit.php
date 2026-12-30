@@ -1392,6 +1392,27 @@ $preSendContactResend = $postIntroAdmin->resendPaymentLink(202, 'orp-not-005-pre
 $preSendContactRow = $notificationRow(202, 'post_intro_invitation');
 check('ORP-NOT-005: explicit pre-send marker remains a positive ordinary resend control', ($preSendContactResend['state'] ?? '') === 'queued' && $auditCount('post_intro.payment_link_resend') === $auditBeforePreSendContact + 1 && is_object($preSendContactRow) && (string) $preSendContactRow->state === 'queued');
 
+/* ORP-NOT-005: conflicting SMS.ir response is ambiguous, terminal and never retried. */
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_teachers SET phone='+989121234567' WHERE id=3");
+$smsConflictSettings = new \Delnavazan\Platform\Core\Application\IntegrationSettingsService();
+$smsConflictSettings->save('sms_ir', array('api_key' => 'test-key', 'sender_id' => '3000', 'template_teacher_class_cancelled_id' => '77'));
+$eng = engine();
+NotificationRuleCutoverService::set('lesson.cancelled.teacher', true, 1, 'test');
+$ridSmsConflict = $eng->createRule(ruleInput('lesson.cancelled.teacher', array('name' => 'ORP-NOT-005 conflicting SMS response', 'channels' => array('sms'), 'recipients' => array('teacher'))), 1);
+NotificationRuleEventPublisher::dispatch('lesson.cancelled.teacher', 'lesson', 3, $lessonFacts, 'orp_not_005_sms_conflict:1');
+$eng->processPendingEvents(200);
+$smsConflictRows = deliveriesFor('lesson.cancelled.teacher', $ridSmsConflict);
+$GLOBALS['dzn_http_queue'] = array(array('response' => array('code' => 400), 'body' => '{"status":1}'));
+$httpBeforeConflict = count($GLOBALS['dzn_http_calls']);
+if (count($smsConflictRows) === 1) $eng->handOffDelivery((int) $smsConflictRows[0]->id);
+$smsConflictRow = count($smsConflictRows) === 1 ? deliveriesFor('lesson.cancelled.teacher', $ridSmsConflict)[0] : null;
+$smsConflictAttempt = count($smsConflictRows) === 1 ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_attempts WHERE delivery_id = " . (int) $smsConflictRows[0]->id . " ORDER BY id DESC LIMIT 1") : null;
+check('ORP-NOT-005: conflicting non-2xx SMS success body fails closed without retry', is_object($smsConflictRow) && (string) $smsConflictRow->state === 'failed' && (string) $smsConflictRow->last_error_code === 'sms_outcome_unknown' && $smsConflictRow->next_attempt_at === null);
+check('ORP-NOT-005: conflicting SMS evidence is preserved as ambiguous diagnostic', is_object($smsConflictAttempt) && (string) $smsConflictAttempt->outcome_code === 'sms_provider_response_conflicting');
+$httpAfterConflict = count($GLOBALS['dzn_http_calls']);
+check('ORP-NOT-005: conflicting SMS response cannot trigger a second provider call', count($smsConflictRows) === 1 && $eng->handOffDelivery((int) $smsConflictRows[0]->id) === false && count($GLOBALS['dzn_http_calls']) === $httpAfterConflict && $httpAfterConflict === $httpBeforeConflict + 1);
+$smsConflictSettings->save('sms_ir', array('api_key' => '', 'sender_id' => '', 'template_teacher_class_cancelled_id' => ''));
+
 $engineReflection = new \ReflectionClass(\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEngine::class);
 $engineProbe = $engineReflection->newInstanceWithoutConstructor();
 $normaliseProbe = $engineReflection->getMethod('normaliseProviderResult');

@@ -463,6 +463,7 @@ final class EnrolmentWorkspaceController {
                         'invitation_stale' => 'The invitation is cancelled, resolved or no longer relevant; recovery was refused.',
                         'recipient_contact_unusable' => 'The current canonical recipient address is missing or invalid. Update the contact record before retrying.',
                         'notification_not_retryable' => 'Only a failed notification can be recovered.',
+                        'notification_ambiguity_review_required' => 'The previous delivery outcome is unknown or ambiguous, so recovery was refused. Review the provider delivery evidence and escalate before any manual retry.',
                     );
                     return (string) ($reasons[(string) ($result['reason'] ?? '')] ?? 'Notification recovery was refused.');
                 }

@@ -1,6 +1,8 @@
 <?php
 namespace Delnavazan\Platform\Core\Application;
 
+require_once __DIR__.'/NotificationHandoffAmbiguity.php';
+
 use Delnavazan\Platform\Core\Infrastructure\Repository\PostIntroRepository;
 
 /**
@@ -44,6 +46,7 @@ final class PostIntroNotificationAdministrationService {
             }
             $notification = $this->repository->notificationForBookingKind($bookingRequestId, 'post_intro_invitation', true);
             if (!$notification) throw new \InvalidArgumentException('No post-intro invitation notification exists to resend');
+            $this->assertRequeueEligible($notification);
             $state = (string) $notification->state;
             if (in_array($state, array('queued', 'sending'), true)) {
                 $message = 'The invitation is already queued; no second send was created.';
@@ -101,9 +104,12 @@ final class PostIntroNotificationAdministrationService {
                 $this->repository->commit();
                 return $replay;
             }
+            $invitation = $this->repository->notificationForBookingKind($bookingRequestId, 'post_intro_invitation', true);
+            $this->assertRequeueEligible($invitation);
             $existing = $this->repository->notificationForBookingKind($bookingRequestId, 'post_intro_reminder', true);
             $priorState = null;
             if ($existing) {
+                $this->assertRequeueEligible($existing);
                 $last = (string) $existing->updated_at;
                 if ($last !== '' && strtotime($last . ' UTC') > time() - self::REMINDER_INTERVAL_SECONDS) {
                     throw new \InvalidArgumentException('A payment reminder was already created in the last 24 hours');
@@ -246,6 +252,22 @@ final class PostIntroNotificationAdministrationService {
         }
         if ((string) $prep->state === 'expired') throw new \InvalidArgumentException('The continuation reservation has expired');
         return $prep;
+    }
+
+    private function assertRequeueEligible(?object $notification): void {
+        if ($notification === null) return;
+        $code = $notification->last_error_code ?? null;
+        $state = (string) ($notification->state ?? '');
+        if (NotificationHandoffAmbiguity::isCode($code)) {
+            throw new \InvalidArgumentException('notification_ambiguity_review_required');
+        }
+        if (in_array($state, array('failed', 'retryable'), true)
+            && !NotificationHandoffAmbiguity::permitsManualRequeue($code, $state, (int) ($notification->attempt_count ?? 0))) {
+            throw new \InvalidArgumentException('notification_ambiguity_review_required');
+        }
+        if ($state === 'handed_off' && !NotificationHandoffAmbiguity::hasPositiveHandoffEvidence($code)) {
+            throw new \InvalidArgumentException('notification_ambiguity_review_required');
+        }
     }
 
     private function guard(): void {

@@ -25,7 +25,7 @@ final class CompositeNotificationTransport implements NotificationTransportPort 
   $route=(string)($contact['route']??'mobile');
   $bindings=$this->allowed($this->router->route($route,$contact),$command);
   if($bindings===array())return array('acknowledged'=>false,'permanent_failure'=>'no_route');
-  $results=array();$acknowledged=false;$retryable=false;$failure=null;
+  $results=array();$acknowledged=false;$retryable=false;$ambiguous=false;$failure=null;
   foreach($bindings as $binding){
    $channel=(string)$binding['channel'];
    $rendered=$this->copy->render((int)$command['template_version_id'],$channel,(string)($contact['locale']??''),(array)($command['parameters']??array()));
@@ -36,10 +36,17 @@ final class CompositeNotificationTransport implements NotificationTransportPort 
    $result=(array)$binding['port']->handoff($transportCommand);
    $results[$channel]=$result;
    if(!empty($result['acknowledged']))$acknowledged=true;
-   elseif(($result['permanent_failure']??null)===null)$retryable=true;
+   elseif(!empty($result['ambiguous'])||(($result['permanent_failure']??null)===null&&empty($result['pre_send_retryable'])))$ambiguous=true;
+   elseif(($result['permanent_failure']??null)===null&&!empty($result['pre_send_retryable']))$retryable=true;
    else $failure=(string)$result['permanent_failure'];
   }
-  return array('acknowledged'=>$acknowledged,'permanent_failure'=>$acknowledged||$retryable?null:($failure??'send_refused'),'channels'=>$results);
+  return array(
+   'acknowledged'=>$acknowledged,
+   'permanent_failure'=>$acknowledged||$ambiguous||$retryable?null:($failure??'send_refused'),
+   'ambiguous'=>$ambiguous,
+   'retryable'=>$retryable,
+   'channels'=>$results,
+  );
  }
  private function allowed(array $bindings,array $command):array{
   if(!is_callable($this->channelPolicy))return $bindings;

@@ -301,6 +301,7 @@ $operatorCopy = $read('src/Admin/OperatorRefusalCopy.php');
 $contains($operatorCopy, array(
     "'notification_action_idempotency_key_required'",
     "'notification_action_idempotency_conflict'",
+    "'notification_ambiguity_review_required'",
     "'post_intro_transaction_start_failed'",
     "'post_intro_transaction_commit_failed'",
     "'post_intro_purchase_lookup_failed'",

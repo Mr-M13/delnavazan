@@ -17,7 +17,12 @@ final class NotificationAttemptRepository {
 
     public function find(int $id,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}notification_attempts WHERE id=%d".($lock?' FOR UPDATE':''),$id);}
     public function bySequence(int $notificationId,int $sequence,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}notification_attempts WHERE notification_id=%d AND attempt_sequence=%d".($lock?' FOR UPDATE':''),$notificationId,$sequence);}
-    public function attemptsFor(int $notificationId):array{global $wpdb;return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}notification_attempts WHERE notification_id=%d ORDER BY attempt_sequence",$notificationId))?:array();}
+    public function attemptsFor(int $notificationId):array{
+        global $wpdb;
+        $rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}notification_attempts WHERE notification_id=%d ORDER BY attempt_sequence",$notificationId));
+        if(!is_array($rows)||(isset($wpdb->last_error)&&(string)$wpdb->last_error!==''))throw new \RuntimeException('diagnostic_query_failed');
+        return $rows;
+    }
     /** The open attempt of one notification: at most one row may ever be open (§6.6). */
     public function openForNotification(int $notificationId,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}notification_attempts WHERE notification_id=%d AND finished_at IS NULL".($lock?' FOR UPDATE':''),$notificationId);}
     /** The highest-sequence attempt, which is the row that closed the notification. */
@@ -55,7 +60,13 @@ final class NotificationAttemptRepository {
         $changed=$wpdb->update($this->p.'notification_attempts',$fields,array('id'=>$id,'finished_at'=>null));
         if($changed!==1)throw new \RuntimeException('notification_attempt_already_closed');
     }
-    public function events(int $attemptId):array{global $wpdb;return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}notification_attempt_events WHERE attempt_id=%d ORDER BY event_sequence",$attemptId))?:array();}
+    /** Strict append-only history read: an unreadable history is refused, never treated as empty. */
+    public function events(int $attemptId):array{
+        global $wpdb;
+        $rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}notification_attempt_events WHERE attempt_id=%d ORDER BY event_sequence",$attemptId));
+        if(!is_array($rows)||(isset($wpdb->last_error)&&(string)$wpdb->last_error!==''))throw new \RuntimeException('diagnostic_query_failed');
+        return $rows;
+    }
     public function nextSequence(int $attemptId):int{global $wpdb;return 1+(int)$wpdb->get_var($wpdb->prepare("SELECT COALESCE(MAX(event_sequence),0) FROM {$this->p}notification_attempt_events WHERE attempt_id=%d",$attemptId));}
     public function insertEvent(array $data):int{return $this->insert('notification_attempt_events',$data,'Notification attempt event persistence failed');}
     /** The `available_at` a retry closure persisted on the attempt that last re-armed the outbox row. */

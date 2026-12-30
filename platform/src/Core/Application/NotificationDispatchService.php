@@ -54,6 +54,7 @@ final class NotificationDispatchService {
         // §6.5/§9: a queued notification whose mandatory window has already closed is expired before any
         // claim set is read, so it can never be leased and sent outside its window.
         $this->expireOverdue($evidence,$now,$actor);
+        for($pass=0;$pass<3;$pass++){
         $candidates=$this->outbox->claimable($now,1);
         if($candidates===array())return array('claimed'=>false,'reason'=>'no_claimable_work');
         $row=$candidates[0];
@@ -70,11 +71,9 @@ final class NotificationDispatchService {
                 ||$locked->scheduled_for===null||(string)$locked->available_at>$now)throw new \RuntimeException('notification_lease_not_acquired');
             $version=$this->workflows->version((int)$notification->workflow_version_id,true);
             $this->requireFrozenVersion($version);
-            // §7.3/§10: while the aggregate and its outbox row are locked and *before* any eligibility
-            // verdict or lease, the claim re-derives the frozen composition, the persisted tier-F instant,
-            // the frozen identity and the attempt history and runs the shared aggregate verification, so a
-            // corrupted schedule, mirror or prior closure refuses the claim whole.
+            // §7.3/§10: prove the aggregate, mirror and attempt history under lock before any eligibility/lease.
             $integrity=$this->aggregateGuard($notification,$version,$locked);
+            if($retryRefusal=$integrity['retry_refusal']??null)return $this->refuseRetry($notification,$locked,$evidence,$digest,$now,$actor,$retryRefusal);
             $policy=$integrity['policy'];
             // §9: the claim re-evaluates the complete frozen required set and the suppression check before
             // any lease exists, and a notification that is no longer eligible is closed terminally here.
@@ -110,8 +109,32 @@ final class NotificationDispatchService {
             $this->repository->rollback();
             if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return array('claimed'=>false,'reason'=>'idempotent_replay','attempt_id'=>(int)$winner->result_id,'state'=>(string)$winner->result_state);
             if(str_contains($e->getMessage(),'notification_lease_not_acquired'))return array('claimed'=>false,'reason'=>'lost_race');
+            if($this->isRowLocalIntegrityFailure($e)){
+                $refusal=in_array($e->getMessage(),array('tier_f_instant_unavailable','tier_f_instant_divergence'),true)?$e->getMessage():'provider_outcome_unknown';
+                if($this->quarantineCorruptRow($notificationId,(int)$row->id,$evidence,$digest,$now,$actor,$refusal))continue;
+            }
             throw $e;
         }
+        }
+        return array('claimed'=>false,'reason'=>'no_claimable_work');
+    }
+    /** ORP-NOT-005: row-local corruption vs storage-wide unavailability. */
+    private function isRowLocalIntegrityFailure(\Throwable $error):bool{
+        return in_array($error->getMessage(),array('attempt_lifecycle_invalid','workflow_rule_set_mutated','terminal_reason_invalid','retry_exhaustion_invalid','retry_window_exhaustion_invalid','retry_schedule_divergence','eligibility_abort_invalid','lease_cancellation_invalid','schedule_derivation_divergence','tier_f_instant_unavailable','tier_f_instant_divergence'),true);
+    }
+    /** Isolate one corrupt queued row for review without touching its attempt evidence. */
+    private function quarantineCorruptRow(int $notificationId,int $outboxId,array $evidence,string $digest,string $now,int $actor,string $refusalCode='provider_outcome_unknown'):bool{
+        $this->repository->begin();
+        try{
+            $notification=$this->repository->find($notificationId,true);
+            $row=$this->outbox->row($outboxId,true);
+            if(!$notification||!$row||(string)$notification->state!=='queued'||(string)$row->status!=='queued'||$row->leased_at!==null){
+                $this->repository->rollback();return false;
+            }
+            $quarantineDigest=hash_hmac('sha256','notification_row_quarantine:'.$notificationId.':'.$outboxId.':'.$digest,NotificationSupport::salt());
+            $this->refuseClaim($notification,$row,array('outcome'=>array('outcome'=>$refusalCode,'code'=>$refusalCode),'suppression_id'=>null,'bound_digest'=>null),$evidence,$quarantineDigest,$now,$actor);
+            return true;
+        }catch(\Throwable $e){$this->repository->rollback();throw $e;}
     }
 
     /**
@@ -214,11 +237,49 @@ final class NotificationDispatchService {
         }
         // The attempt stays open until the outcome is recorded: `handed_off → acknowledged | failed`.
         $response=$this->transport->handoff($command);
-        $result=array('attempt_id'=>$attemptId,'state'=>'handed_off','handed_off'=>true,'acknowledged'=>(bool)($response['acknowledged']??false),'permanent_failure'=>$response['permanent_failure']??null);
-        foreach(array('provider_attempted','provider_evidence_digest','provider_evidence_at','provider_outcome','ambiguous','channel') as $key){
+        $result=array(
+            'attempt_id'=>$attemptId,'state'=>'handed_off','handed_off'=>true,
+            'acknowledged'=>(bool)($response['acknowledged']??false),
+            'permanent_failure'=>$response['permanent_failure']??null,
+            'ambiguous'=>!empty($response['ambiguous']),
+            'retryable'=>!empty($response['retryable']),
+        );
+        foreach(array('provider_attempted','provider_evidence_digest','provider_evidence_at','provider_outcome','channel') as $key){
             if(array_key_exists($key,$response))$result[$key]=$response[$key];
         }
+        // ORP-NOT-005: only closed per-channel outcome codes cross the service boundary. Raw adapter
+        // responses, provider payloads and channel identifiers outside the bounded shape are discarded.
+        $outcomes=self::safeChannelOutcomes($response['channels']??($response['channel_outcomes']??array()));
+        if($outcomes!==array())$result['channel_outcomes']=$outcomes;
+        // ORP-NOT-005: only a transport outcome that explicitly proves pre-send non-acceptance for this
+        // exact attempt can authorize the durable verified-retry marker. The proof is bound to the attempt.
+        $preSend=empty($response['acknowledged'])&&empty($response['ambiguous'])&&!empty($response['retryable'])
+            &&($response['permanent_failure']??null)===null
+            &&($outcomes===array()||array_values(array_unique($outcomes))===array('retryable'));
+        if($preSend)$result['pre_send_retry_proof']=self::preSendRetryProof($liveAttempt);
         return $result;
+    }
+    /** Exact-attempt proof issued only from a verified pre-send transport result. */
+    private static function preSendRetryProof(object $attempt):string{
+        return hash_hmac('sha256','notification_pre_send_retry:'.(int)$attempt->id.':'.(int)$attempt->notification_id.':'.(int)$attempt->attempt_sequence.':'.(string)$attempt->lease_token_digest,NotificationSupport::salt());
+    }
+    /** Normalise a transport result map to bounded channel keys and closed outcome codes. */
+    private static function safeChannelOutcomes($channels):array{
+        if(!is_array($channels))return array();
+        $outcomes=array();
+        foreach($channels as $channel=>$result){
+            $name=strtolower(trim((string)$channel));
+            if(preg_match('/^[a-z][a-z0-9_]{0,15}$/',$name)!==1)continue;
+            if(is_string($result)&&in_array($result,NotificationRule::CHANNEL_OUTCOMES,true)){$outcomes[$name]=$result;continue;}
+            if(!is_array($result))continue;
+            if(!empty($result['acknowledged']))$outcomes[$name]='acknowledged';
+            elseif(!empty($result['ambiguous']))$outcomes[$name]='ambiguous';
+            elseif(!empty($result['retryable'])||!empty($result['pre_send_retryable']))$outcomes[$name]='retryable';
+            elseif(trim((string)($result['permanent_failure']??''))!=='')$outcomes[$name]='refused';
+            else $outcomes[$name]='unknown';
+        }
+        ksort($outcomes);
+        return $outcomes;
     }
 
     /**
@@ -293,7 +354,10 @@ final class NotificationDispatchService {
         $acknowledged=!empty($input['acknowledged']);
         $failureClass=trim((string)($input['failure_class']??''));
         $reason=trim((string)($input['reason_code']??''));
+        $preSendProof=trim((string)($input['pre_send_retry_proof']??''));
+        $ackDiagnostic=trim((string)($input['acknowledgement_diagnostic']??''));
         if(!$acknowledged&&!in_array($failureClass,NotificationRule::FAILURE_CLASSES,true))throw new \InvalidArgumentException('terminal_reason_invalid');
+        if($ackDiagnostic!==''&&!NotificationRule::acknowledgementDiagnostic($ackDiagnostic))throw new \InvalidArgumentException('terminal_reason_invalid');
         $this->repository->begin();
         try{
             if($winner=$this->repository->command($digest)){$this->repository->commit();return array('attempt_id'=>$attemptId,'state'=>(string)$winner->result_state,'created'=>false,'idempotent'=>true);}
@@ -318,19 +382,34 @@ final class NotificationDispatchService {
             }elseif(!in_array($source,NotificationRule::ATTEMPT_OPEN_STATES,true)){
                 throw new \RuntimeException('notification_attempt_state_conflict');
             }
+            // ORP-NOT-005: ordinary release/abandonment never rearms an attempt that crossed the hand-off
+            // boundary; an unresolved handed-off attempt stays open for evidence review/reconciliation.
+            if(in_array($operation,array('release_lease','abandon_lease'),true)&&$source==='handed_off'){
+                throw new \RuntimeException('notification_attempt_state_conflict');
+            }
+            // ORP-NOT-005: the verified pre-send marker is accepted only from the authoritative transport
+            // hand-off outcome for this exact attempt, never from a caller-supplied label alone.
+            if($reason===NotificationRule::PRE_SEND_RETRY_OUTCOME){
+                if($operation!=='record_outcome'||$acknowledged||$failureClass!=='retryable'||$source!=='handed_off'
+                    ||$preSendProof===''||!hash_equals(self::preSendRetryProof($attempt),$preSendProof)){
+                    throw new \RuntimeException('notification_attempt_state_conflict');
+                }
+            }
             $policy=$this->retryPolicy($this->workflows->version((int)$notification->workflow_version_id,true));
             $now=NotificationSupport::now();
             if($acknowledged){
                 // §6.5: the hand-off acknowledgement moves the notification to `dispatched`; delivery itself
-                // is only ever written from a verified, normalised delivery fact.
+                // is only ever written from a verified, normalised delivery fact. A partial-outcome
+                // diagnostic stays beside the acknowledgement without changing the closure shape or rearming.
+                $ackReason=$ackDiagnostic!==''?$ackDiagnostic:NotificationRule::ACKNOWLEDGED_OUTCOME;
                 $this->attempts->closeAttempt($attemptId,array('state'=>'acknowledged','finished_at'=>$now,'outcome_code'=>NotificationRule::ACKNOWLEDGED_OUTCOME,'failure_class'=>null,'updated_at'=>$now,'updated_by'=>$actor));
-                $this->attempts->insertEvent($this->attemptEvent($attemptId,'acknowledged',(string)$attempt->state,'acknowledged','acknowledged',$now,$actor));
+                $this->attempts->insertEvent($this->attemptEvent($attemptId,'acknowledged',(string)$attempt->state,'acknowledged',$ackReason,$now,$actor));
                 $this->repository->transition((int)$notification->id,(string)$notification->state,array('state'=>'dispatched','updated_at'=>$now,'updated_by'=>$actor));
-                $this->repository->insertEvent($this->eventRow((int)$notification->id,'dispatched',(string)$notification->state,'dispatched','acknowledged',$evidence,$now,$actor));
+                $this->repository->insertEvent($this->eventRow((int)$notification->id,'dispatched',(string)$notification->state,'dispatched',$ackReason,$evidence,$now,$actor));
                 $this->outbox->markAcknowledged((int)$row->id,$now);
                 $this->recordDispatchCommand($digest,$operation,(int)$notification->id,'dispatched',$now,$actor);
                 $this->repository->commit();
-                return array('attempt_id'=>$attemptId,'notification_id'=>(int)$notification->id,'state'=>'dispatched','created'=>true);
+                return array('attempt_id'=>$attemptId,'notification_id'=>(int)$notification->id,'state'=>'dispatched','outcome_diagnostic'=>$ackReason,'created'=>true);
             }
             if($failureClass==='terminal'){
                 // The single authoritative normaliser: the port's normalised cause maps onto the vocabulary,
@@ -346,6 +425,7 @@ final class NotificationDispatchService {
                 return array('attempt_id'=>$attemptId,'notification_id'=>(int)$notification->id,'state'=>'failed','failure_reason_code'=>$code,'class'=>'terminal','created'=>true);
             }
             $outcome=NotificationRule::nonTerminalClosureCode($failureClass)??'retryable';
+            if($failureClass==='retryable'&&$reason===NotificationRule::PRE_SEND_RETRY_OUTCOME)$outcome=NotificationRule::PRE_SEND_RETRY_OUTCOME;
             $closure=NotificationRetry::closure($policy,array(
                 'attempt_sequence'=>(int)$attempt->attempt_sequence,'finished_at'=>$now,
                 'expires_at'=>$notification->expires_at,'notification_key_digest'=>(string)$notification->notification_key_digest,
@@ -532,16 +612,73 @@ final class NotificationDispatchService {
             ?NotificationIntegrity::persistedInstant((string)$binding['aggregate'],(int)$notification->subject_aggregate_id,$binding['instant'])
             :null;
         $workflow=$this->workflows->workflow((int)$version->workflow_id);
+        $attempts=$this->attempts->attemptsFor((int)$notification->id);
         NotificationIntegrity::aggregateIntegrity(
             $notification,$composition,$policy,$subjectInstant,$row,
-            $this->attempts->attemptsFor((int)$notification->id),(int)$version->version_number,
+            $attempts,(int)$version->version_number,
             array(
                 'workflow_key'=>$workflow?(string)$workflow->workflow_key:'',
                 'workflow_version'=>(int)$version->version_number,
                 'intent_key'=>(string)$version->intent_key,'audience'=>(string)$version->audience,'outbox'=>$row,
             )
         );
-        return array('composition'=>$composition,'policy'=>$policy,'subject_instant'=>$subjectInstant);
+        $unproven=$this->unprovenRetryOutcome($notification,$attempts);
+        if($unproven!==null)return array('retry_refusal'=>$unproven);
+        return array('composition'=>$composition,'policy'=>$policy,'subject_instant'=>$subjectInstant,'attempts'=>$attempts);
+    }
+    /** ORP-NOT-005: close an unprovable legacy retry refusal before any lease exists. */
+    private function refuseRetry(object $notification,object $row,array $evidence,string $digest,string $now,int $actor,string $code):array{
+        return $this->refuseClaim($notification,$row,array('outcome'=>array('outcome'=>$code,'code'=>$code),'suppression_id'=>null,'bound_digest'=>null),$evidence,$digest,$now,$actor);
+    }
+    /**
+     * ORP-NOT-005: prove every prior re-arming closure did not leave an unverifiable provider hand-off.
+     * Returns the closed terminal code to refuse a legacy/unproven retry, or null when every prior
+     * non-terminal closure is positively proven non-accepting.
+     */
+    private function unprovenRetryOutcome(object $notification,array $attempts):?string{
+        if((string)$notification->state!=='queued'||$attempts===array())return null;
+        foreach($attempts as $attempt){
+            if($attempt->finished_at===null)continue;
+            $class=(string)($attempt->failure_class??'');
+            if(!in_array($class,array('retryable','defer'),true))continue;
+            $outcome=(string)($attempt->outcome_code??'');
+            $handedOff=false;
+            try{
+                $events=$this->attempts->events((int)$attempt->id);
+                if($events===array())return 'provider_outcome_unknown';
+                $previous=null;$index=0;
+                foreach($events as $event){
+                    $index++;
+                    if((int)($event->event_sequence??0)!==$index)return 'provider_outcome_unknown';
+                    $type=(string)($event->event_type??'');
+                    if(!in_array($type,NotificationRule::ATTEMPT_EVENT_TYPES,true))return 'provider_outcome_unknown';
+                    $from=$event->from_state===null?null:(string)$event->from_state;
+                    $to=(string)($event->to_state??'');
+                    if($from!==$previous)return 'provider_outcome_unknown';
+                    if($type===NotificationRule::RETRY_SCHEDULED_EVENT){
+                        if($to!==$from)return 'provider_outcome_unknown';
+                    }elseif(!NotificationRule::legalAttemptTransition($from,$to)){
+                        return 'provider_outcome_unknown';
+                    }
+                    if($type==='handed_off'||$to==='handed_off'||$from==='handed_off')$handedOff=true;
+                    $previous=$to;
+                }
+                if($previous!==(string)($attempt->state??''))return 'provider_outcome_unknown';
+            }catch(\Throwable $e){
+                if($e->getMessage()==='diagnostic_query_failed')throw $e;
+                return 'provider_outcome_unknown';
+            }
+            if($outcome===NotificationRule::LEASE_EXPIRED_OUTCOME){
+                if($handedOff)return 'provider_outcome_unknown';
+                continue;
+            }
+            if($outcome===NotificationRule::PRE_SEND_RETRY_OUTCOME){
+                if(!$handedOff)return 'provider_outcome_unknown';
+                continue;
+            }
+            if($handedOff)return 'provider_outcome_unknown';
+        }
+        return null;
     }
     /** The frozen rule set of one version, proved against its stored digest before any decision uses it. */
     private function requireFrozenVersion(?object $version):object{

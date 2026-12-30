@@ -97,11 +97,37 @@ namespace {
     $result = $dispatcher->dispatch($student, 'booking.confirmed.student', $confirmedVariables);
     $assert(($result['state'] ?? '') === 'skipped' && count($sms) === 0, 'a student event must not fall back to SMS');
 
-    // 5. A transient WhatsApp failure remains retryable when SMS is disabled for the event.
+    // 5. An ambiguous WhatsApp transport outcome must remain unknown and never auto-retry.
     $waTransient = static fn(string $to, int $notificationId, string $eventKey, array $parameters): array => array('acknowledged' => false, 'permanent_failure' => null, 'ambiguous' => true);
     $dispatcher = new BookingNotificationMobileDispatcher($settings, $configuration, $policy, $notSuppressed, $waTransient, $noSms);
     $result = $dispatcher->dispatch($student, 'booking.confirmed.student', $confirmedVariables);
-    $assert(($result['state'] ?? '') === 'retryable', 'transient WhatsApp failure must stay retryable');
+    $assert(($result['state'] ?? '') === 'unknown' && ($result['reason'] ?? '') === 'provider_outcome_unknown' && !empty($result['channels']['whatsapp']['ambiguous']), 'ambiguous WhatsApp failure must stay an unknown outcome');
+
+    // 5b. An ambiguous SMS transport outcome must also stay unknown with its channel evidence.
+    $teacherSmsAmbiguous = static fn(string $to, int $notificationId, string $body): array => array('acknowledged' => false, 'permanent_failure' => null, 'ambiguous' => true);
+    $dispatcher = new BookingNotificationMobileDispatcher($settings, $configuration, $smsOnlyTeacher, $notSuppressed, $wa, $teacherSmsAmbiguous);
+    $teacherAmbiguous = $dispatcher->dispatch($student, 'booking.new.teacher', $teacherVariables);
+    $assert(($teacherAmbiguous['state'] ?? '') === 'unknown' && ($teacherAmbiguous['reason'] ?? '') === 'provider_outcome_unknown' && !empty($teacherAmbiguous['channels']['sms']['ambiguous']), 'ambiguous SMS failure must stay an unknown outcome');
+
+    // 5c. A result without any permanent failure is unknown even when the sender omitted the flag;
+    // the dispatcher normalizes the channel ambiguity so durable diagnostics keep the unknown state.
+    $waUnflagged = static fn(string $to, int $notificationId, string $eventKey, array $parameters): array => array('acknowledged' => false);
+    $dispatcher = new BookingNotificationMobileDispatcher($settings, $configuration, $policy, $notSuppressed, $waUnflagged, $noSms);
+    $result = $dispatcher->dispatch($student, 'booking.confirmed.student', $confirmedVariables);
+    $assert(($result['state'] ?? '') === 'unknown' && ($result['reason'] ?? '') === 'provider_outcome_unknown' && !empty($result['channels']['whatsapp']['ambiguous']), 'an unflagged missing permanent failure must remain unknown with channel ambiguity');
+
+    // 5d. A transport exception may occur after provider invocation and must be unknown, not a
+    // confirmed permanent failure eligible for automatic retry.
+    $waThrows = static function (string $to, int $notificationId, string $eventKey, array $parameters): array { throw new RuntimeException('post-send receipt failure'); };
+    $dispatcher = new BookingNotificationMobileDispatcher($settings, $configuration, $policy, $notSuppressed, $waThrows, $noSms);
+    $result = $dispatcher->dispatch($student, 'booking.confirmed.student', $confirmedVariables);
+    $assert(($result['state'] ?? '') === 'unknown' && ($result['reason'] ?? '') === 'provider_outcome_unknown' && !empty($result['channels']['whatsapp']['ambiguous']) && empty($result['channels']['whatsapp']['permanent_failure']), 'a provider exception must stay an unknown outcome');
+
+    // 5e. Acceptance remains accepted when local receipt persistence failed, and the failure is surfaced.
+    $waReceiptFailure = static fn(string $to, int $notificationId, string $eventKey, array $parameters): array => array('acknowledged' => true, 'permanent_failure' => null, 'receipt_persistence_failed' => true);
+    $dispatcher = new BookingNotificationMobileDispatcher($settings, $configuration, $policy, $notSuppressed, $waReceiptFailure, $noSms);
+    $result = $dispatcher->dispatch($student, 'booking.confirmed.student', $confirmedVariables);
+    $assert(($result['state'] ?? '') === 'accepted' && !empty($result['receipt_persistence_failed']), 'known acceptance with a local receipt failure must stay accepted and surface the receipt failure');
 
     // 6. A suppression blocks mobile hand-off.
     $suppressed = static fn(string $audience, int $id, string $eventKey): bool => true;

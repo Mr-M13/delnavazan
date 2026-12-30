@@ -64,7 +64,7 @@ final class BookingNotificationMobileDispatcher {
             $parameters = $this->parameters($eventKey, $variables);
             if ($parameters === null) $results['whatsapp'] = array('acknowledged' => false, 'permanent_failure' => 'variable_contract_mismatch');
             else try {$results['whatsapp'] = $this->sendWhatsApp((string) $contact['whatsapp'], (int) $row->id, $eventKey, $parameters);}
-            catch (\Throwable $error) {$this->report('whatsapp_exception', (int) $row->id, get_class($error));$results['whatsapp'] = array('acknowledged' => false, 'permanent_failure' => 'whatsapp_exception');}
+            catch (\Throwable $error) {$this->report('whatsapp_exception', (int) $row->id, get_class($error));$results['whatsapp'] = array('acknowledged' => false, 'permanent_failure' => null, 'failure' => 'whatsapp_exception', 'ambiguous' => true);}
         }
         // Student SMS is a pre-send choice only when WhatsApp is absent or ineligible. A failed
         // WhatsApp attempt is never a reason to send a second copy by SMS.
@@ -74,11 +74,23 @@ final class BookingNotificationMobileDispatcher {
             $body = $this->smsBody($eventKey, $variables);
             if ($body === null) $results['sms'] = array('acknowledged' => false, 'permanent_failure' => 'sms_copy_unavailable');
             else try {$results['sms'] = $this->sendSms((string) $contact['sms'], (int) $row->id, $body, $smsProvider, $eventKey, $variables);}
-            catch (\Throwable $error) {$this->report('sms_exception', (int) $row->id, get_class($error));$results['sms'] = array('acknowledged' => false, 'permanent_failure' => 'sms_exception');}
+            catch (\Throwable $error) {$this->report('sms_exception', (int) $row->id, get_class($error));$results['sms'] = array('acknowledged' => false, 'permanent_failure' => null, 'failure' => 'sms_exception', 'ambiguous' => true);}
         }
         if ($results === array()) return self::skipped('no_enabled_mobile_channel');
-        foreach ($results as $result) if (!empty($result['acknowledged'])) return array('state' => 'accepted', 'channels' => $results);
-        foreach ($results as $result) if (($result['permanent_failure'] ?? null) === null) return array('state' => 'retryable', 'channels' => $results);
+        foreach ($results as $result) if (!empty($result['acknowledged'])) {
+            $receiptFailure = !empty($result['receipt_persistence_failed']);
+            return array('state' => 'accepted', 'channels' => $results, 'receipt_persistence_failed' => $receiptFailure);
+        }
+        // An absent permanent failure (or explicit ambiguity) cannot be proven unaccepted:
+        // carrier/API transport errors, timeouts and 5xx/429 responses may have reached the
+        // provider. Preserve that unknown outcome (including a recognized channel ambiguity
+        // flag) so the worker blocks it for review instead of scheduling a blind resend.
+        foreach ($results as $channel => $result) {
+            if (!empty($result['ambiguous']) || trim((string) ($result['permanent_failure'] ?? '')) === '') {
+                $results[$channel]['ambiguous'] = true;
+                return array('state' => 'unknown', 'reason' => 'provider_outcome_unknown', 'channels' => $results);
+            }
+        }
         return array('state' => 'failed', 'channels' => $results);
     }
 

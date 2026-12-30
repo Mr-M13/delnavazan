@@ -1,7 +1,10 @@
 <?php
 namespace Delnavazan\Platform\Integrations;
 
+require_once dirname(__DIR__).'/Core/Application/NotificationHandoffAmbiguity.php';
+
 use Delnavazan\Platform\Core\Application\BookingNotificationRecipient;
+use Delnavazan\Platform\Core\Application\NotificationHandoffAmbiguity;
 use Delnavazan\Platform\Core\Application\BookingNotificationRelevance;
 use Delnavazan\Platform\Core\Support\BrandIdentity;
 use Delnavazan\Platform\Core\Support\CalendarPreference;
@@ -70,14 +73,32 @@ final class BookingStudentNotificationWorker {
                 $repository->commit();
                 return array('notification_id'=>$notificationId,'state'=>'cancelled','recipient_delivery_confirmed'=>false);
             }
+            // A previously attempted Student retry is safe only with explicit positive evidence:
+            // a new pre-send-only retry marker or the governed operator SMS-114 requeue marker.
+            // Legacy rows without per-channel history are preserved for ambiguity review instead
+            // of replaying an email whose prior outcome was never recorded.
+            if(!$stale&&$state==='retryable'){
+                $lastCode=(string)($row->last_error_code??'');
+                if(!NotificationHandoffAmbiguity::hasPositiveRetryEvidence($lastCode)){
+                    $blocked=NotificationHandoffAmbiguity::isCode($lastCode)?$lastCode:NotificationHandoffAmbiguity::combine('handoff_outcome_unknown',$lastCode);
+                    $repository->updateNotification($notificationId,'retryable',array('state'=>'failed','next_attempt_at'=>null,'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>$blocked,'updated_at'=>$now));
+                    $repository->commit();return array('notification_id'=>$notificationId,'state'=>'failed','recipient_delivery_confirmed'=>false);
+                }
+            }
+            // An expired sending lease proves only that the worker stopped before recording the
+            // result. The provider may already have accepted the email or mobile hand-off, and
+            // neither channel offers a verified exact-request provider idempotency guarantee.
+            // Block the row for explicit review before contact validation can overwrite the
+            // unknown outcome (resilience §5).
+            if($stale){$staleError=NotificationHandoffAmbiguity::combine('handoff_outcome_unknown',(string)($row->last_error_code??''));$repository->updateNotification($notificationId,'sending',array('state'=>'failed','next_attempt_at'=>null,'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>$staleError,'updated_at'=>$now),(string)$row->lease_token_digest);$repository->commit();return array('notification_id'=>$notificationId,'state'=>'failed','recipient_delivery_confirmed'=>false);}
             $smsOnly=(string)$row->notification_kind==='term_payment_teacher';
-            if(!$smsOnly&&!is_email(self::recipientEmail($row))){$repository->updateNotification($notificationId,$state,array('state'=>'failed','attempt_count'=>(int)$row->attempt_count+1,'next_attempt_at'=>null,'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>'contact_unusable','updated_at'=>$now));$repository->commit();return array('notification_id'=>$notificationId,'state'=>'failed','recipient_delivery_confirmed'=>false);}
-            if($stale&&(int)$row->attempt_count>=self::MAX_ATTEMPTS){$repository->updateNotification($notificationId,'sending',array('state'=>'failed','next_attempt_at'=>null,'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>'handoff_outcome_unknown','updated_at'=>$now),(string)$row->lease_token_digest);$repository->commit();return array('notification_id'=>$notificationId,'state'=>'failed','recipient_delivery_confirmed'=>false);}
+            if(!$smsOnly&&!is_email(self::recipientEmail($row))){$contactError=NotificationHandoffAmbiguity::combine(NotificationHandoffAmbiguity::PRE_SEND_RETRY_CODE,'contact_unusable');$repository->updateNotification($notificationId,$state,array('state'=>'failed','attempt_count'=>(int)$row->attempt_count+1,'next_attempt_at'=>null,'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>$contactError,'updated_at'=>$now));$repository->commit();return array('notification_id'=>$notificationId,'state'=>'failed','recipient_delivery_confirmed'=>false);}
             $lease=bin2hex(random_bytes(32));$leaseDigest=hash('sha256',$lease);$attempt=(int)$row->attempt_count+1;
-            $repository->updateNotification($notificationId,$state,array('state'=>'sending','attempt_count'=>$attempt,'next_attempt_at'=>null,'lease_token_digest'=>$leaseDigest,'lease_expires_at'=>gmdate('Y-m-d H:i:s',time()+self::LEASE_SECONDS),'last_error_code'=>$stale?'previous_handoff_outcome_unknown':null,'updated_at'=>$now),$stale?(string)$row->lease_token_digest:null);$repository->commit();
+            $repository->updateNotification($notificationId,$state,array('state'=>'sending','attempt_count'=>$attempt,'next_attempt_at'=>null,'lease_token_digest'=>$leaseDigest,'lease_expires_at'=>gmdate('Y-m-d H:i:s',time()+self::LEASE_SECONDS),'last_error_code'=>null,'updated_at'=>$now));$repository->commit();
         }catch(\Throwable $error){$repository->rollback();throw $error;}
         $mobile=array('state'=>'skipped','reason'=>'not_attempted');
         $emailSuppressed=false;
+        $emailUnknown=false;
         $accepted=false;
         try{
             [$subject,$body,$variables]=self::message($row);
@@ -105,13 +126,19 @@ final class BookingStudentNotificationWorker {
                         $accepted=class_exists(DelnavazanEmailRenderer::class)
                             ?DelnavazanEmailRenderer::send(self::recipientEmail($row),$copy['subject'],$copy['body'],array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>$audience,'button_parts'=>$copy['button_parts']??null,'cta'=>array('url'=>(string)($copy['cta_url']??''),'label'=>self::portalLabel($row))),self::headers($row))
                             :wp_mail(self::recipientEmail($row),$copy['subject'],$copy['body'],self::headers($row));
-                    }catch(\Throwable){$accepted=false;}
+                        if(!$accepted){$accepted=false;$emailUnknown=true;}
+                    }catch(\Throwable){$accepted=false;$emailUnknown=true;}
                 }
             }
             // The sms-only term-payment notice has no email or portal leg; every other row keeps
             // the existing email plus mobile hand-off.
             $mobile=self::mobile($row,$eventKey,$variables);
-        }catch(\Throwable){$accepted=false;}
+        }catch(\Throwable){
+            // A later failure must never erase a known email acceptance. If the exception happened
+            // before the mobile leg, keep the delivery non-retryable and visible for review.
+            if(!$accepted)$emailUnknown=!$smsOnly;
+            $mobile=array('state'=>'unknown','reason'=>'provider_outcome_unknown');
+        }
         $repository->begin();
         try{
             $locked=$repository->notificationPayload($notificationId,true);if(!$locked||(string)$locked->state!=='sending'||!hash_equals($leaseDigest,(string)$locked->lease_token_digest))throw new \RuntimeException('Booking notification lease changed concurrently');$now=gmdate('Y-m-d H:i:s');
@@ -126,22 +153,26 @@ final class BookingStudentNotificationWorker {
             // as cancelled because email is disabled, and it must not be retried because email
             // was refused.
             $mobileAccepted=(string)($mobile['state']??'')==='accepted';
+            $mobileUnknown=(string)($mobile['state']??'')==='unknown';
             $mobileParameterValidation=(string)($mobile['state']??'')==='failed'&&(
                 str_contains((string)$mobileDiagnostic,'parameter_validation')
                 || array_filter((array)($mobile['channels']??array()),static fn($channel):bool=>is_array($channel)&&(int)($channel['provider_code']??0)===114)!==array()
             );
             if($smsOnly){
-                if($mobileAccepted){$state='handed_off';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$mobileDiagnostic),$leaseDigest);}
+                if($mobileAccepted){$state='handed_off';$handoffError=$mobileDiagnostic?:NotificationHandoffAmbiguity::POSITIVE_HANDOFF_CODE;$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$handoffError),$leaseDigest);}
+                elseif($mobileUnknown){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'mobile_unknown'),$leaseDigest);}
                 elseif((string)($mobile['state']??'')==='skipped'){$state='cancelled';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'mobile_skipped'),$leaseDigest);}
-                elseif((string)($mobile['state']??'')==='retryable'&&(int)$locked->attempt_count<self::MAX_ATTEMPTS){$state='retryable';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>gmdate('Y-m-d H:i:s',time()+300),'last_error_code'=>$mobileDiagnostic),$leaseDigest);}
-                else{$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'send_refused'),$leaseDigest);}
+                elseif((string)($mobile['state']??'')==='retryable'){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'mobile_retryable'),$leaseDigest);}
+                else{$state='failed';$error=($mobileParameterValidation&&$mobileDiagnostic)?('refused_'.$mobileDiagnostic):($mobileDiagnostic?:'send_refused');$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$error),$leaseDigest);}
                 $repository->commit();return array('notification_id'=>$notificationId,'state'=>$state,'transport_accepted'=>$mobileAccepted,'recipient_delivery_confirmed'=>false,'mobile'=>$mobile);
             }
-            if($emailSuppressed&&!$mobileAccepted){$state='cancelled';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>'email_disabled_by_administrator'),$leaseDigest);}
-            elseif($accepted||$mobileAccepted){$state='handed_off';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$mobileDiagnostic),$leaseDigest);}
-            elseif($mobileParameterValidation){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'send_refused'),$leaseDigest);}
+            if($accepted||$mobileAccepted){$state='handed_off';$error=$emailUnknown?'email_outcome_unknown':$mobileDiagnostic;if(!$emailUnknown){if($error===null||$error==='')$error=NotificationHandoffAmbiguity::POSITIVE_HANDOFF_CODE;elseif(!NotificationHandoffAmbiguity::isCode($error))$error=NotificationHandoffAmbiguity::positiveHandoffCode($error);}$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$error),$leaseDigest);}
+            elseif($mobileParameterValidation){$state='failed';$error=$mobileDiagnostic?:'send_refused';if($emailUnknown)$error=NotificationHandoffAmbiguity::combine('email_outcome_unknown',$error);$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$error),$leaseDigest);}
+            elseif($emailUnknown){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>'email_outcome_unknown'),$leaseDigest);}
+            elseif($mobileUnknown){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'mobile_unknown'),$leaseDigest);}
+            elseif($emailSuppressed){$state='cancelled';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>'email_disabled_by_administrator'),$leaseDigest);}
             elseif((int)$locked->attempt_count>=self::MAX_ATTEMPTS){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'send_refused'),$leaseDigest);}
-            else{$state='retryable';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>gmdate('Y-m-d H:i:s',time()+300),'last_error_code'=>$mobileDiagnostic?:'send_refused'),$leaseDigest);}
+            else{$state='retryable';$retryCode=NotificationHandoffAmbiguity::combine(NotificationHandoffAmbiguity::PRE_SEND_RETRY_CODE,$mobileDiagnostic);$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>gmdate('Y-m-d H:i:s',time()+300),'last_error_code'=>$retryCode),$leaseDigest);}
             $repository->commit();return array('notification_id'=>$notificationId,'state'=>$state,'transport_accepted'=>$accepted||$mobileAccepted,'recipient_delivery_confirmed'=>false,'mobile'=>$mobile);
         }catch(\Throwable $error){$repository->rollback();throw $error;}
     }
@@ -168,25 +199,42 @@ final class BookingStudentNotificationWorker {
     private static function mobile(object $row,string $eventKey,array $variables):array{
         if(!class_exists(BookingNotificationMobileDispatcher::class))return array('state'=>'skipped','reason'=>'runtime_unavailable');
         try{return (new BookingNotificationMobileDispatcher())->dispatch($row,$eventKey,$variables);}
-        catch(\Throwable $error){do_action('dzn_booking_mobile_notification_failed',(int)$row->id,get_class($error));return array('state'=>'failed','reason'=>'runtime_exception');}
+        catch(\Throwable $error){
+            try{do_action('dzn_booking_mobile_notification_failed',(int)$row->id,get_class($error));}catch(\Throwable){}
+            return array('state'=>'unknown','reason'=>'provider_outcome_unknown');
+        }
     }
 
     /** A bounded, contact-free mobile outcome for the existing booking queue diagnostic field. */
     private static function mobileDiagnostic(array $mobile):?string{
-        if((string)($mobile['state']??'')==='accepted')return null;
+        if((string)($mobile['state']??'')==='accepted'){
+            return !empty($mobile['receipt_persistence_failed'])?'mobile_receipt_persistence_failed':null;
+        }
         $reason=(string)($mobile['reason']??'');
         if($reason==='')$reason=(string)($mobile['state']??'unknown');
+        // Preserve the ambiguous channel name so the queue row keeps the unknown outcome after
+        // another transport accepted or when the row is blocked for review.
+        if((string)($mobile['state']??'')==='unknown'){
+            foreach((array)($mobile['channels']??array()) as $channel=>$result){
+                if(is_array($result)){
+                    $reason='unknown_'.preg_replace('/[^a-z0-9_]+/','_',strtolower((string)$channel));
+                    break;
+                }
+            }
+        }
         // Prefer the provider's own refusal code over the generic dispatcher state so the queue row
         // explains why the hand-off failed instead of only that it failed.
-        foreach((array)($mobile['channels']??array()) as $result){
-            if(!is_array($result))continue;
-            $failure=trim((string)($result['permanent_failure']??''));
-            $code=trim((string)($result['provider_code']??''));
-            $selected=$failure!==''?$failure:($code!==''?$code:'');
-            if($selected==='')continue;
-            if($code!==''&&$code!==$selected)$selected.='_'.$code;
-            $reason=$reason.'_'.$selected;
-            break;
+        if((string)($mobile['state']??'')!=='unknown'){
+            foreach((array)($mobile['channels']??array()) as $result){
+                if(!is_array($result))continue;
+                $failure=trim((string)($result['permanent_failure']??''));
+                $code=trim((string)($result['provider_code']??''));
+                $selected=$failure!==''?$failure:($code!==''?$code:'');
+                if($selected==='')continue;
+                if($code!==''&&$code!==$selected)$selected.='_'.$code;
+                $reason=$reason.'_'.$selected;
+                break;
+            }
         }
         $reason=preg_replace('/[^a-z0-9_]+/','_',strtolower($reason))??'unknown';
         return substr('mobile_'.trim($reason,'_'),0,64);

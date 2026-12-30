@@ -78,7 +78,10 @@ final class NotificationIntegrity {
         if($column===null)throw new \RuntimeException('intent_unbound');
         global $wpdb;$prefix=$wpdb->prefix.'dzn_';
         $subject=NotificationRule::SUBJECT_TABLES[NotificationRule::boundAggregate($intent)];
-        if(!$wpdb->get_row("SHOW COLUMNS FROM {$prefix}{$subject} LIKE '{$column}'"))throw new \RuntimeException('tier_f_instant_unavailable');
+        $row=$wpdb->get_row("SHOW COLUMNS FROM {$prefix}{$subject} LIKE '{$column}'");
+        if(isset($wpdb->last_error)&&(string)$wpdb->last_error!=='')throw new \RuntimeException('diagnostic_query_failed');
+        if($row===false)throw new \RuntimeException('diagnostic_query_failed');
+        if(!$row)throw new \RuntimeException('tier_f_source_unavailable');
     }
     /**
      * §6.3/§6.5 — the notification's shape: a known state, digest widths, and the locked
@@ -226,6 +229,7 @@ final class NotificationIntegrity {
             return;
         }
         $expectedClosure=NotificationRule::nonTerminalClosureCode((string)$failureClass);
+        if($outcome===NotificationRule::PRE_SEND_RETRY_OUTCOME&&(string)$failureClass!=='retryable')throw new \RuntimeException('attempt_lifecycle_invalid');
         if($outcome!==null&&(NotificationRule::terminalReason($outcome)||$outcome===NotificationRule::CEILING_EXHAUSTION_CODE))throw new \RuntimeException('retry_exhaustion_invalid');
         if($sequence===$maxAttempts){
             if((string)$notification->state!=='failed'||$reason!==NotificationRule::CEILING_EXHAUSTION_CODE)throw new \RuntimeException('retry_exhaustion_invalid');
@@ -235,7 +239,9 @@ final class NotificationIntegrity {
         // Below the ceiling a non-terminal closure either re-armed with the persisted quadruple, or is
         // window exhaustion: `expired`/`retry_window_exhausted` with nothing derived and nothing re-armed.
         if($persisted){
-            if($expectedClosure!==null&&$outcome!==$expectedClosure&&$outcome!==NotificationRule::LEASE_EXPIRED_OUTCOME)throw new \RuntimeException('retry_schedule_divergence');
+            $allowed=array($expectedClosure,NotificationRule::LEASE_EXPIRED_OUTCOME);
+            if((string)$failureClass==='retryable')$allowed[]=NotificationRule::PRE_SEND_RETRY_OUTCOME;
+            if($expectedClosure!==null&&!in_array($outcome,$allowed,true))throw new \RuntimeException('retry_schedule_divergence');
             return;
         }
         if((string)$notification->state!=='expired'||$reason!==NotificationRule::WINDOW_EXHAUSTION_CODE)throw new \RuntimeException('retry_window_exhaustion_invalid');
@@ -338,6 +344,8 @@ final class NotificationIntegrity {
         if($column===null||!isset(NotificationRule::SUBJECT_TABLES[$aggregate]))return null;
         global $wpdb;$table=$wpdb->prefix.'dzn_'.NotificationRule::SUBJECT_TABLES[$aggregate];
         $value=$wpdb->get_var($wpdb->prepare("SELECT {$column} FROM {$table} WHERE id=%d",$aggregateId));
+        if(isset($wpdb->last_error)&&(string)$wpdb->last_error!=='')throw new \RuntimeException('diagnostic_query_failed');
+        if($value===false)throw new \RuntimeException('diagnostic_query_failed');
         return $value===null?null:(string)$value;
     }
 
@@ -423,7 +431,8 @@ final class NotificationIntegrity {
             $isOpen=$attempt->finished_at===null;
             if($isOpen&&!in_array($state,NotificationRule::ATTEMPT_OPEN_STATES,true))throw new \RuntimeException('attempt_lifecycle_invalid');
             if(!$isOpen&&!in_array($state,NotificationRule::ATTEMPT_CLOSED_STATES,true))throw new \RuntimeException('attempt_lifecycle_invalid');
-            $events=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$table} WHERE attempt_id=%d ORDER BY event_sequence",(int)$attempt->id))?:array();
+            $events=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$table} WHERE attempt_id=%d ORDER BY event_sequence",(int)$attempt->id));
+            if(!is_array($events)||(isset($wpdb->last_error)&&(string)$wpdb->last_error!==''))throw new \RuntimeException('diagnostic_query_failed');
             if($events===array())throw new \RuntimeException('attempt_lifecycle_invalid');
             $previous=null;$index=0;$total=count($events);$retryRows=0;$retryEvent=null;
             foreach($events as $event){
@@ -510,7 +519,8 @@ final class NotificationIntegrity {
             );
         }
         usort($expected,static fn(array $left,array $right):int=>$left['sequence']<=>$right['sequence']);
-        $events=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$table} WHERE notification_id=%d ORDER BY event_sequence",(int)$notification->id))?:array();
+        $events=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$table} WHERE notification_id=%d ORDER BY event_sequence",(int)$notification->id));
+        if(!is_array($events)||(isset($wpdb->last_error)&&(string)$wpdb->last_error!==''))throw new \RuntimeException('diagnostic_query_failed');
         $previous=null;$index=0;
         foreach($events as $event){
             if((string)$event->event_type===NotificationRule::RETRY_SCHEDULED_EVENT){

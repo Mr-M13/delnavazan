@@ -42,13 +42,15 @@ final class NotificationOutboxRepository {
      */
     public function claimable(string $now,int $limit=50):array{
         global $wpdb;$limit=max(1,min($limit,200));
-        return $wpdb->get_results($wpdb->prepare(
+        $rows=$wpdb->get_results($wpdb->prepare(
             "SELECT o.* FROM {$this->p}platform_outbox o JOIN {$this->p}notifications n ON n.id=o.notification_id
              WHERE n.state='queued' AND o.status='queued' AND o.scheduled_for IS NOT NULL AND o.expires_at IS NOT NULL
                AND o.expires_at>%s AND o.available_at<=%s AND o.leased_at IS NULL
              ORDER BY o.available_at ASC, o.id ASC LIMIT %d",
             $now,$now,$limit
-        ))?:array();
+        ));
+        if(!is_array($rows)||(isset($wpdb->last_error)&&(string)$wpdb->last_error!==''))throw new \RuntimeException('diagnostic_query_failed');
+        return $rows;
     }
     /**
      * Queued S-owned work whose mandatory window has already closed before any lease: the `queued` state
@@ -56,12 +58,14 @@ final class NotificationOutboxRepository {
      */
     public function overdue(string $now,int $limit=50):array{
         global $wpdb;$limit=max(1,min($limit,200));
-        return $wpdb->get_results($wpdb->prepare(
+        $rows=$wpdb->get_results($wpdb->prepare(
             "SELECT o.* FROM {$this->p}platform_outbox o JOIN {$this->p}notifications n ON n.id=o.notification_id
              WHERE n.state='queued' AND o.status='queued' AND o.leased_at IS NULL AND o.expires_at IS NOT NULL AND o.expires_at<=%s
              ORDER BY o.expires_at ASC, o.id ASC LIMIT %d",
             $now,$limit
-        ))?:array();
+        ));
+        if(!is_array($rows)||(isset($wpdb->last_error)&&(string)$wpdb->last_error!==''))throw new \RuntimeException('diagnostic_query_failed');
+        return $rows;
     }
     /** Close an overdue queued row in place: it left its window before any lease, so it is never claimable. */
     public function expireOverdue(int $rowId,string $reasonCode):void{

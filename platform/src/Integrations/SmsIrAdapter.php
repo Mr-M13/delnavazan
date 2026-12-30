@@ -95,20 +95,54 @@ final class SmsIrAdapter {
             ? ($this->http)($endpoint, array('timeout'=>20,'redirection'=>0,'headers'=>array('x-api-key'=>(string)$this->settings->value('sms_ir','api_key'),'Content-Type'=>'application/json'),'body'=>wp_json_encode($payload)))
             : wp_remote_post($endpoint, array('timeout'=>20,'redirection'=>0,'headers'=>array('x-api-key'=>(string)$this->settings->value('sms_ir','api_key'),'Content-Type'=>'application/json'),'body'=>wp_json_encode($payload)));
         if (is_wp_error($response)) return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'transport','ambiguous'=>true);
-        $status=(int)wp_remote_retrieve_response_code($response);
+        $rawStatus=wp_remote_retrieve_response_code($response);
+        $statusValid=(is_int($rawStatus)||(is_float($rawStatus)&&floor($rawStatus)==$rawStatus)||(is_string($rawStatus)&&ctype_digit(trim($rawStatus)))) && (int)$rawStatus>=100 && (int)$rawStatus<=599;
+        if (!$statusValid) {
+            // Missing or invalid HTTP status cannot establish refusal or verified 114 evidence.
+            return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'provider_status_unconfirmed','http'=>null,'reason'=>'provider_status_unconfirmed','ambiguous'=>true);
+        }
+        $status=(int)$rawStatus;
         $body=wp_remote_retrieve_body($response);
         $decoded=is_string($body)?json_decode($body,true):null;
-        $providerCode=SmsParameterValidator::providerErrorCode($decoded);
-        if ($providerCode===SmsParameterValidator::PROVIDER_ERROR_PARAMETER_LENGTH) {
-            return array('acknowledged'=>false,'permanent_failure'=>'parameter_validation','provider_code'=>$providerCode,'http'=>$status,'reason'=>'provider_parameter_validation','ambiguous'=>false);
+        $ambiguousStatus=$status===408||$status===425||$status===429||$status>=500;
+        if ($ambiguousStatus) {
+            return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'transport','http'=>$status,'reason'=>'provider_status_ambiguous','ambiguous'=>true);
         }
-        if ($status<200||$status>=300) return array('acknowledged'=>false,'permanent_failure'=>$status>=500||$status===429?null:'send_refused','provider_code'=>$providerCode,'http'=>$status,'ambiguous'=>$status>=500||$status===429);
-        $successful=is_array($decoded)&&(
+        $providerCode=SmsParameterValidator::providerStructuredErrorCode($decoded);
+        $explicitSuccess=is_array($decoded)&&(
             ($decoded['IsSuccessful']??null)===true
             ||($decoded['isSuccessful']??null)===true
             ||($decoded['status']??null)===1
         );
-        if(!$successful)return array('acknowledged'=>false,'permanent_failure'=>'send_refused','http'=>$status,'reason'=>'provider_response_not_successful');
+        $explicitFailure=is_array($decoded)&&(
+            (array_key_exists('IsSuccessful',$decoded)&&in_array($decoded['IsSuccessful'],array(false,0,'0'),true))
+            ||(array_key_exists('isSuccessful',$decoded)&&in_array($decoded['isSuccessful'],array(false,0,'0'),true))
+            ||(array_key_exists('status',$decoded)&&in_array($decoded['status'],array(0,'0'),true))
+        );
+        if ($status<200||$status>=300) {
+            // A non-2xx HTTP status must never turn a recognized success body (with or without a
+            // structured 114 code) into a confirmed refusal or verified recovery evidence.
+            if ($explicitSuccess) {
+                return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'conflicting_response','http'=>$status,'provider_code'=>$providerCode,'reason'=>'provider_response_conflicting','ambiguous'=>true);
+            }
+            if ($providerCode===SmsParameterValidator::PROVIDER_ERROR_PARAMETER_LENGTH) {
+                return array('acknowledged'=>false,'permanent_failure'=>'parameter_validation','provider_code'=>$providerCode,'http'=>$status,'reason'=>'provider_parameter_validation','ambiguous'=>false);
+            }
+            return array('acknowledged'=>false,'permanent_failure'=>'send_refused','provider_code'=>$providerCode,'http'=>$status,'reason'=>'provider_response_not_successful','ambiguous'=>false);
+        }
+        if ($providerCode===SmsParameterValidator::PROVIDER_ERROR_PARAMETER_LENGTH&&$explicitSuccess) {
+            return array('acknowledged'=>false,'permanent_failure'=>null,'provider_code'=>$providerCode,'failure'=>'conflicting_response','http'=>$status,'reason'=>'provider_response_conflicting','ambiguous'=>true);
+        }
+        if ($explicitSuccess&&$explicitFailure) {
+            return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'conflicting_response','http'=>$status,'reason'=>'provider_response_conflicting','ambiguous'=>true);
+        }
+        if ($providerCode===SmsParameterValidator::PROVIDER_ERROR_PARAMETER_LENGTH) {
+            return array('acknowledged'=>false,'permanent_failure'=>'parameter_validation','provider_code'=>$providerCode,'http'=>$status,'reason'=>'provider_parameter_validation','ambiguous'=>false);
+        }
+        if (!$explicitSuccess) {
+            if ($explicitFailure) return array('acknowledged'=>false,'permanent_failure'=>'send_refused','provider_code'=>$providerCode,'http'=>$status,'reason'=>'provider_response_not_successful','ambiguous'=>false);
+            return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'unconfirmed_response','http'=>$status,'provider_code'=>$providerCode,'reason'=>'provider_response_unconfirmed','ambiguous'=>true);
+        }
         return array('acknowledged'=>true,'permanent_failure'=>null,'provider'=>'sms_ir','channel'=>'sms','provider_response'=>array('is_successful'=>true));
     }
 }

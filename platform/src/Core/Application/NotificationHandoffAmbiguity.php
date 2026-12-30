@@ -20,7 +20,10 @@ final class NotificationHandoffAmbiguity {
         // Any provider_outcome_unknown diagnostic also stays an ambiguity block.
         return str_starts_with($code, 'mobile_unknown')
             || str_starts_with($code, 'mobile_retryable')
-            || str_contains($code, 'outcome_unknown');
+            || str_contains($code, 'outcome_unknown')
+            || str_contains($code, 'ambiguous')
+            || str_contains($code, 'conflicting')
+            || str_contains($code, 'unconfirmed');
     }
 
     /**

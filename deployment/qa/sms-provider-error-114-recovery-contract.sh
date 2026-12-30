@@ -77,6 +77,8 @@ must_contain "$payload" "prior_attempt_non_acceptance_unproven" "prior attempt n
 must_contain "$payload" "handed_off_evidence_present_do_not_requeue" "student acceptance evidence refusal"
 must_contain "$payload" "candidate_scan_failed" "structured candidate scan read failure"
 must_contain "$payload" "candidate_scan_incomplete" "structured incomplete candidate scan"
+must_contain "$payload" "recovery_locked_read_failed" "locking read failure aborts batch"
+must_contain "$payload" "prior_attempt_non_acceptance_unproven" "prior attempt proof"
 must_contain "$payload" "multi_channel_rule_delivery_do_not_replay" "no multi-channel replay"
 must_contain "$payload" "dzn_sms114_rule_attempts" "complete attempt history read"
 must_contain "$payload" "FOR UPDATE" "locked attempt history read"

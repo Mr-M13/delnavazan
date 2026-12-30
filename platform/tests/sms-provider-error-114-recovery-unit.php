@@ -25,6 +25,7 @@ final class Fake114Wpdb {
     public int $insert_id = 0;
     public string $last_error = '';
     public array $failReadTables = array();
+    public ?int $failLockReadOnId = null;
     public ?array $failUpdate = null;
     public ?array $mutateOnGetRow = null;
     public ?array $mutateAttemptsOnLock = null;
@@ -79,28 +80,33 @@ final class Fake114Wpdb {
                 if (!($error === '' || str_starts_with($error, 'sms_'))) continue;
                 $out[] = $row;
             }
-            return $out;
+            usort($out, static fn(array $a, array $b): int => (int) $a['id'] <=> (int) $b['id']);
+            return array_slice($out, 0, 501);
         }
         if ($table === 'booking_request_student_notifications') {
             $out = array();
             foreach ($this->rows[$table] as $row) {
                 $state = (string) ($row['state'] ?? '');
-                $error = (string) ($row['last_error_code'] ?? '');
+                $error = strtolower((string) ($row['last_error_code'] ?? ''));
                 if (!in_array($state, array('failed', 'retryable'), true)) continue;
-                if (!(str_starts_with($error, 'mobile_') || str_starts_with($error, 'sms_') || str_starts_with($error, 'refused_') || str_starts_with($error, 'requeued_after_') || $error === 'send_refused')) continue;
+                $common = str_contains($error, '114') || str_contains($error, 'parameter') || str_starts_with($error, 'requeued_after_') || str_contains($error, 'ambiguous') || str_contains($error, 'conflicting') || str_contains($error, 'outcome_unknown') || str_contains($error, 'unconfirmed');
+                if (!($common || str_starts_with($error, 'mobile_unknown') || in_array($error, array('send_refused', 'mobile_send_refused'), true))) continue;
                 $out[] = $row;
             }
             usort($out, static fn(array $a, array $b): int => (int) $a['id'] <=> (int) $b['id']);
-            return $out;
+            return array_slice($out, 0, 501);
         }
         if ($table === 'notification_rule_deliveries') {
             $out = array();
             foreach ($this->rows[$table] as $row) {
                 if ((string) ($row['state'] ?? '') !== 'failed') continue;
+                $error = strtolower((string) ($row['last_error_code'] ?? ''));
+                $common = str_contains($error, '114') || str_contains($error, 'parameter') || str_starts_with($error, 'requeued_after_') || str_contains($error, 'ambiguous') || str_contains($error, 'conflicting') || str_contains($error, 'outcome_unknown') || str_contains($error, 'unconfirmed');
+                if (!$common) continue;
                 $out[] = $row;
             }
             usort($out, static fn(array $a, array $b): int => (int) $a['id'] <=> (int) $b['id']);
-            return $out;
+            return array_slice($out, 0, 501);
         }
         if ($table === 'notification_rule_attempts') {
             $deliveryId = preg_match('/delivery_id=(\d+)/', $sql, $m) ? (int) $m[1] : 0;
@@ -121,9 +127,14 @@ final class Fake114Wpdb {
     }
 
     public function get_row(string $sql, $output = null) {
+        $this->last_error = '';
         if (!preg_match('/FROM (\S+) WHERE id=(\d+) FOR UPDATE/', $sql, $m)) return null;
         $table = $this->tableFromSql($sql);
         $id = (int) $m[2];
+        if ($this->failLockReadOnId !== null && $this->failLockReadOnId === $id) {
+            $this->last_error = 'injected_locking_read_failure';
+            return null;
+        }
         foreach ($this->rows[$table] as $i => $row) {
             if ((int) $row['id'] !== $id) continue;
             if ($this->mutateOnGetRow !== null && (string) ($this->mutateOnGetRow['table'] ?? '') === $table && (int) ($this->mutateOnGetRow['id'] ?? 0) === $id) {
@@ -194,6 +205,7 @@ function fixture114(): Fake114Wpdb {
     $db->rows['booking_request_student_notifications'][] = $studentBase + array('id'=>7,'state'=>'failed','attempt_count'=>2,'last_error_code'=>'mobile_failed_parameter_validation_114','notification_kind'=>'term_payment_teacher');
     $db->rows['booking_request_student_notifications'][] = $studentBase + array('id'=>8,'state'=>'retryable','attempt_count'=>2,'last_error_code'=>'requeued_after_sms_114_fix','notification_kind'=>'term_payment_teacher');
     $db->rows['booking_request_student_notifications'][] = array_merge($studentBase, array('id'=>9,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'refused_mobile_failed_parameter_validation_114','notification_kind'=>'term_payment_teacher','handed_off_at'=>$recent));
+    $db->rows['booking_request_student_notifications'][] = array_merge($studentBase, array('id'=>10,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'refused_mobile_failed_parameter-validation_114','notification_kind'=>'term_payment_teacher'));
     $ruleBase = array('rule_id'=>1,'version_id'=>1,'event_id'=>5,'event_key'=>'post_intro.term_payment.teacher','channels'=>'["sms"]','state'=>'failed','next_attempt_at'=>null,'updated_at'=>$recent);
     $rule = static fn(array $over): array => array_merge($ruleBase, $over);
     $newRuleCode = 'refused_parameter_validation_114';
@@ -211,6 +223,7 @@ function fixture114(): Fake114Wpdb {
     $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>21,'expires_at'=>$future,'delivery_version'=>1,'attempt_count'=>2,'last_error_code'=>$newRuleCode));
     $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>22,'expires_at'=>$future,'delivery_version'=>1,'attempt_count'=>2,'last_error_code'=>$newRuleCode));
     $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>23,'expires_at'=>$future,'delivery_version'=>1,'attempt_count'=>2,'last_error_code'=>$newRuleCode));
+    $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>24,'expires_at'=>$future,'delivery_version'=>1,'attempt_count'=>1,'last_error_code'=>'refused_parameter-validation_114'));
     $attempt = static fn(int $id, int $delivery, int $seq, string $channel, string $state, ?string $outcome): array => array(
         'id'=>$id,'delivery_id'=>$delivery,'attempt_sequence'=>$seq,'channel'=>$channel,'state'=>$state,
         'outcome_code'=>$outcome,'attempted_at'=>$recent,'finished_at'=>$recent,
@@ -235,6 +248,7 @@ function fixture114(): Fake114Wpdb {
         $attempt(17, 22, 1, 'sms', 'failed', 'handoff_error'),
         $attempt(18, 22, 2, 'sms', 'failed', 'refused_parameter_validation_114'),
         $attempt(19, 23, 2, 'sms', 'failed', 'refused_parameter_validation_114'),
+        $attempt(20, 24, 1, 'sms', 'failed', 'refused_parameter-validation_114'),
     );
     return $db;
 }
@@ -253,7 +267,7 @@ $checksum = str_repeat('a', 64);
 $wpdb = fixture114();
 $report = dzn_sms114_report();
 $assert('report is read-only and fingerprinted', $report['ok'] && $report['mutation_performed'] === false && preg_match('/^[0-9a-f]{64}$/', $report['fingerprint']) === 1 && ($report['scan']['complete'] ?? false) === true && ($report['scan']['limit_per_table'] ?? 0) === 500);
-$assert('report inspects all candidate rows and complete attempt histories', $report['counts']['candidates'] === 23);
+$assert('report inspects all candidate rows and complete attempt histories', $report['counts']['candidates'] === 25);
 $assert('only exact single-channel terminal 114 rows are recoverable', $report['counts']['relevant'] === 2);
 $student = candidateByKey($report, 'booking_request_student_notifications:2');
 $assert('student exact 114 row is relevant with attempt and parameter-contract binding', is_array($student) && $student['relevant'] === true && ($student['channel'] ?? '') === 'sms' && ($student['attempt_identity']['attempt_count'] ?? 0) === 3 && ($student['parameter_contract']['template_key'] ?? '') === 'teacher_term_payment' && preg_match('/^[0-9a-f]{64}$/', (string) ($student['parameter_contract']['digest'] ?? '')) === 1);
@@ -280,6 +294,8 @@ $assert('student exact 114 with handed_off evidence is refused', (candidateByKey
 $assert('rule with earlier provider_failed then verified 114 is refused', (candidateByKey($report, 'notification_rule_deliveries:21')['relevant'] ?? true) === false && (candidateByKey($report, 'notification_rule_deliveries:21')['decision'] ?? '') === 'prior_attempt_non_acceptance_unproven');
 $assert('rule with earlier handoff_error then verified 114 is refused', (candidateByKey($report, 'notification_rule_deliveries:22')['relevant'] ?? true) === false && (candidateByKey($report, 'notification_rule_deliveries:22')['decision'] ?? '') === 'prior_attempt_non_acceptance_unproven');
 $assert('rule with missing attempt sequence is refused', (candidateByKey($report, 'notification_rule_deliveries:23')['relevant'] ?? true) === false && (candidateByKey($report, 'notification_rule_deliveries:23')['decision'] ?? '') === 'attempt_history_inconsistent');
+$assert('malformed punctuation student code is not treated as exact 114', (candidateByKey($report, 'booking_request_student_notifications:10')['relevant'] ?? true) === false && (candidateByKey($report, 'booking_request_student_notifications:10')['decision'] ?? '') === 'lookalike_114_evidence_refused');
+$assert('malformed punctuation rule code is not treated as exact 114', (candidateByKey($report, 'notification_rule_deliveries:24')['relevant'] ?? true) === false && (candidateByKey($report, 'notification_rule_deliveries:24')['decision'] ?? '') === 'lookalike_114_evidence_refused');
 $fingerprintBefore = $report['fingerprint'];
 $wpdb->rows['notification_rule_deliveries'][0]['delivery_version'] = 3;
 $assert('report fingerprint binds delivery version and evidence', dzn_sms114_report()['fingerprint'] !== $fingerprintBefore);
@@ -292,7 +308,7 @@ $assert('fingerprint mismatch refuses recovery', $threw);
 $recovered = dzn_sms114_recover('RECOVER_SMS_ERROR_114', 'token', $report['fingerprint'], $checksum);
 $assert('relevant exact 114 rows requeued transactionally', $recovered['ok'] && $recovered['mutation_performed'] && count($recovered['requeued']) === 2);
 $assert('post verification is computed', $recovered['post_verification']['duplicate_prevented'] === true && $recovered['post_verification']['original_failure_preserved_in_audit'] === true && $recovered['post_verification']['verified_requeued'] === 2);
-$assert('refused rows produce no queue mutation or audit', count($wpdb->rows['platform_audit_events']) === 2 && count($wpdb->rows['notification_rule_deliveries']) === 14);
+$assert('refused rows produce no queue mutation or audit', count($wpdb->rows['platform_audit_events']) === 2 && count($wpdb->rows['notification_rule_deliveries']) === 15);
 $details = implode("\n", array_column($wpdb->rows['platform_audit_events'], 'safe_detail'));
 $assert('audit preserves failure, channel, attempt, parameter contract and incident evidence', str_contains($details, 'channel=sms') && str_contains($details, 'previous_error=refused_mobile_failed_parameter_validation_114') && str_contains($details, 'previous_error=refused_parameter_validation_114') && str_contains($details, 'attempt=3:') && str_contains($details, 'attempt=1:1') && str_contains($details, 'parameter_contract=') && str_contains($details, 'incident=sms_provider_error_114') && !str_contains($details, 'provider_error=114'));
 $studentRow = null; $ruleRow = null; $ruleAttempts = array();
@@ -421,5 +437,63 @@ $assert('scoped candidate overflow is explicit and incomplete', $overflow['ok'] 
 $threw = false;
 try { dzn_sms114_recover('RECOVER_SMS_ERROR_114', 'token', $overflow['fingerprint'], $checksum); } catch (Throwable $e) { $threw = $e->getMessage() === 'candidate_scan_incomplete'; }
 $assert('recovery refuses an incomplete candidate scan with no mutation or audit', $threw && count($wpdb->rows['platform_audit_events']) === 0 && (string) $wpdb->rows['booking_request_student_notifications'][0]['state'] === 'failed');
+
+
+// Lossy normalization must never authorize replay or hide a raw evidence change under lock.
+$wpdb = fixture114();
+$report = dzn_sms114_report();
+$wpdb->mutateOnGetRow = array('table'=>'notification_rule_deliveries','id'=>10,'set'=>array('last_error_code'=>'refused_parameter-validation_114'));
+$punctRule = dzn_sms114_recover('RECOVER_SMS_ERROR_114', 'token', $report['fingerprint'], $checksum);
+$punctRuleSkip = array_values(array_filter($punctRule['skipped'], static fn(array $r): bool => $r['table'] === 'notification_rule_deliveries' && $r['id'] === 10));
+$rule10 = null;
+foreach ($wpdb->rows['notification_rule_deliveries'] as $row) if ((int) $row['id'] === 10) $rule10 = $row;
+$assert('punctuation-only rule error change under lock is refused without rewrite', count($punctRuleSkip) === 1 && $punctRuleSkip[0]['decision'] === 'lookalike_114_evidence_refused' && is_array($rule10) && (string) $rule10['state'] === 'failed' && (string) $rule10['last_error_code'] === 'refused_parameter-validation_114' && count($wpdb->rows['platform_audit_events']) === 1);
+
+$wpdb = fixture114();
+$report = dzn_sms114_report();
+$wpdb->mutateOnGetRow = array('table'=>'booking_request_student_notifications','id'=>2,'set'=>array('last_error_code'=>'refused_mobile_failed_parameter-validation_114'));
+$punctStudent = dzn_sms114_recover('RECOVER_SMS_ERROR_114', 'token', $report['fingerprint'], $checksum);
+$punctStudentSkip = array_values(array_filter($punctStudent['skipped'], static fn(array $r): bool => $r['table'] === 'booking_request_student_notifications' && $r['id'] === 2));
+$student2 = null;
+foreach ($wpdb->rows['booking_request_student_notifications'] as $row) if ((int) $row['id'] === 2) $student2 = $row;
+$assert('punctuation-only student error change under lock is refused without rewrite', count($punctStudentSkip) === 1 && $punctStudentSkip[0]['decision'] === 'lookalike_114_evidence_refused' && is_array($student2) && (string) $student2['state'] === 'failed' && (string) $student2['last_error_code'] === 'refused_mobile_failed_parameter-validation_114' && count($wpdb->rows['platform_audit_events']) === 1);
+
+// A locking-read failure after an earlier candidate wrote must abort and roll back everything.
+$wpdb = fixture114();
+$report = dzn_sms114_report();
+$wpdb->failLockReadOnId = 10;
+$lockError = null;
+try { dzn_sms114_recover('RECOVER_SMS_ERROR_114', 'token', $report['fingerprint'], $checksum); } catch (Throwable $e) { $lockError = $e->getMessage(); }
+$wpdb->failLockReadOnId = null;
+$student2 = null; $rule10 = null;
+foreach ($wpdb->rows['booking_request_student_notifications'] as $row) if ((int) $row['id'] === 2) $student2 = $row;
+foreach ($wpdb->rows['notification_rule_deliveries'] as $row) if ((int) $row['id'] === 10) $rule10 = $row;
+$assert('locking-read failure after earlier write aborts and rolls back the batch', is_string($lockError) && str_contains($lockError, 'recovery_rolled_back:recovery_locked_read_failed') && $wpdb->rows['platform_audit_events'] === array() && is_array($student2) && (string) $student2['state'] === 'failed' && (string) $student2['last_error_code'] === 'refused_mobile_failed_parameter_validation_114' && is_array($rule10) && (string) $rule10['state'] === 'failed' && (string) $rule10['last_error_code'] === 'refused_parameter_validation_114');
+
+// A full SQL sentinel page containing malformed matches ahead of a verified refusal must be incomplete (never silently complete).
+$wpdb = fixture114();
+for ($i = 0; $i < 501; $i++) {
+    $wpdb->rows['notification_rule_deliveries'][] = array(
+        'id' => 4000 + $i, 'uid' => 'malformed-overflow-' . $i, 'rule_id' => 1, 'version_id' => 1, 'event_id' => 5,
+        'event_key' => 'post_intro.term_payment.teacher', 'channels' => '["sms"]', 'state' => 'failed',
+        'attempt_count' => 1, 'last_error_code' => 'parameterXvalidation_114',
+        'expires_at' => gmdate('Y-m-d H:i:s', time() + 86400), 'next_attempt_at' => null, 'delivery_version' => 1,
+        'updated_at' => gmdate('Y-m-d H:i:s', time() - 3600),
+    );
+}
+$wpdb->rows['notification_rule_deliveries'][] = array(
+    'id' => 5000, 'uid' => 'verified-after-malformed', 'rule_id' => 1, 'version_id' => 1, 'event_id' => 5,
+    'event_key' => 'post_intro.term_payment.teacher', 'channels' => '["sms"]', 'state' => 'failed',
+    'attempt_count' => 1, 'last_error_code' => 'refused_parameter_validation_114',
+    'expires_at' => gmdate('Y-m-d H:i:s', time() + 86400), 'next_attempt_at' => null, 'delivery_version' => 1,
+    'updated_at' => gmdate('Y-m-d H:i:s', time() - 3600),
+);
+$wpdb->rows['notification_rule_attempts'][] = array(
+    'id' => 600, 'delivery_id' => 5000, 'attempt_sequence' => 1, 'channel' => 'sms', 'state' => 'failed',
+    'outcome_code' => 'refused_parameter_validation_114', 'attempted_at' => gmdate('Y-m-d H:i:s', time() - 3600),
+    'finished_at' => gmdate('Y-m-d H:i:s', time() - 3600),
+);
+$fullPage = dzn_sms114_report();
+$assert('full SQL sentinel page ahead of verified candidate is incomplete, not silently complete', $fullPage['ok'] === false && ($fullPage['error'] ?? '') === 'candidate_scan_incomplete' && ($fullPage['scan']['complete'] ?? true) === false && !empty($fullPage['scan']['truncated_tables']['notification_rule_deliveries']) && candidateByKey($fullPage, 'notification_rule_deliveries:5000') === null);
 
 echo "SMS provider error 114 recovery unit passed\n";

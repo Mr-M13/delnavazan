@@ -89,6 +89,37 @@ function dzn_s114_rule_fixture(object $wpdb, string $prefix, string $suffix, str
     return $deliveryId;
 }
 
+function dzn_s114_rule_delivery_fixture(object $wpdb, string $prefix, string $suffix, int $index, string $now, string $expiresAt, string $errorCode): int {
+    $ok = $wpdb->insert($prefix . 'notification_rule_deliveries', array(
+        'uid' => substr('r114x' . $suffix . $index . bin2hex(random_bytes(4)), 0, 26),
+        'rule_id' => 1,
+        'version_id' => 1,
+        'event_id' => 1,
+        'event_key' => 'post_intro.term_payment.teacher',
+        'recipient_kind' => 'teacher',
+        'recipient_id' => 1,
+        'recipient_digest' => hash('sha256', 'runtime-recipient-' . $suffix . '-' . $index),
+        'contact_digest' => hash('sha256', 'runtime-contact-' . $suffix . '-' . $index),
+        'locale' => 'fa-IR',
+        'timezone' => 'UTC',
+        'channels' => '["sms"]',
+        'scheduled_for' => $now,
+        'state' => 'failed',
+        'observed_at' => $now,
+        'expires_at' => $expiresAt,
+        'facts_snapshot' => '{}',
+        'idempotency_key' => hash('sha256', 'runtime-sms114-bulk-' . $suffix . '-' . $index . '-' . bin2hex(random_bytes(4))),
+        'attempt_count' => 1,
+        'next_attempt_at' => null,
+        'last_error_code' => $errorCode,
+        'delivery_version' => 1,
+        'created_at' => $now,
+        'updated_at' => $now,
+    ));
+    if ($ok !== 1) throw new RuntimeException('rule_delivery_fixture_insert_failed');
+    return (int) $wpdb->insert_id;
+}
+
 function dzn_s114_candidate(array $report, int $id, string $table): ?array {
     foreach ($report['sms_provider_error_114_candidates'] as $candidate) {
         if ((int) $candidate['id'] === $id && (string) $candidate['table'] === $table) return $candidate;
@@ -175,7 +206,7 @@ $assert(dzn_s114_audit_count($wpdb, $p, $ruleExpiry) === 0, 'Expired rule delive
 // ---------------------------------------------------------------------------
 // 1b. Unchanged expiry passing during the lock wait must be refused after a fresh clock read.
 // ---------------------------------------------------------------------------
-$soon = gmdate('Y-m-d H:i:s', time() + 2);
+$soon = gmdate('Y-m-d H:i:s', time() + 5);
 $ruleHold = dzn_s114_rule_fixture($wpdb, $p, $suffix . 'e', $now, $soon);
 $reportHold = dzn_sms114_report();
 $candHold = dzn_s114_candidate($reportHold, $ruleHold, 'notification_rule_deliveries');
@@ -186,7 +217,7 @@ $childHold = dzn_s114_start_child('mutate_lock', array(
     'DZN_SMS114_LOCK_TABLE' => 'rule',
     'DZN_SMS114_LOCK_ID' => (string) $ruleHold,
     'DZN_SMS114_MUTATION' => 'hold',
-    'DZN_SMS114_HOLD_US' => '3000000',
+    'DZN_SMS114_HOLD_US' => '6500000',
     'DZN_SMS114_READY_FILE' => $readyHold,
 ), $pipesHold);
 $assert(is_resource($childHold), 'Hold lock child must start');
@@ -311,7 +342,58 @@ $assert((string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}notificati
 $assert((int) $wpdb->get_var($wpdb->prepare("SELECT attempt_count FROM {$p}notification_rule_deliveries WHERE id=%d", $ruleRace)) === 1, 'Winning recovery must preserve attempt count');
 $assert(dzn_s114_audit_count($wpdb, $p, $ruleRace) === 1, 'Concurrent recovery must write exactly one recovery audit');
 $assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}notification_rule_attempts WHERE delivery_id=%d", $ruleRace)) === 1, 'Concurrent recovery must preserve the attempt history');
-@unlink($ready1); @unlink($readyHold); @unlink($ready2); @unlink($ready3);
+// ---------------------------------------------------------------------------
+// 5. Locking-read failure after an earlier candidate wrote: lock wait timeout rolls back the whole batch.
+// ---------------------------------------------------------------------------
+$studentLockWait = dzn_s114_student_fixture($wpdb, $p, $suffix . 'f', $now);
+$ruleLockWait = dzn_s114_rule_fixture($wpdb, $p, $suffix . 'g', $now, $future);
+$report5 = dzn_sms114_report();
+$candStudent5 = dzn_s114_candidate($report5, $studentLockWait, 'booking_request_student_notifications');
+$candRule5 = dzn_s114_candidate($report5, $ruleLockWait, 'notification_rule_deliveries');
+$assert(is_array($candStudent5) && !empty($candStudent5['relevant']) && is_array($candRule5) && !empty($candRule5['relevant']), 'Locking-read failure fixtures must both be relevant before the race');
+$readyWait = $runDir . '/ready-lockwait';
+$pipesWait = array();
+$childWait = dzn_s114_start_child('mutate_lock', array(
+    'DZN_SMS114_LOCK_TABLE' => 'rule',
+    'DZN_SMS114_LOCK_ID' => (string) $ruleLockWait,
+    'DZN_SMS114_MUTATION' => 'hold',
+    'DZN_SMS114_HOLD_US' => '3500000',
+    'DZN_SMS114_READY_FILE' => $readyWait,
+), $pipesWait);
+$assert(is_resource($childWait), 'Lock wait child must start');
+$assert(dzn_s114_wait_file($readyWait) && (string) file_get_contents($readyWait) === 'ready', 'Lock wait child must acquire the rule row lock');
+$assert($wpdb->query('SET SESSION innodb_lock_wait_timeout=1') !== false, 'Lock wait timeout must be configurable');
+$lockWaitError = null;
+$lockWaitStarted = microtime(true);
+try { dzn_sms114_recover('RECOVER_SMS_ERROR_114', 'runtime-attestation', $report5['fingerprint'], $backup); } catch (Throwable $e) { $lockWaitError = $e->getMessage(); }
+$lockWaitElapsed = microtime(true) - $lockWaitStarted;
+$waitDone = dzn_s114_finish_child($childWait, $pipesWait);
+$assert($wpdb->query('SET SESSION innodb_lock_wait_timeout=50') !== false, 'Lock wait timeout must restore');
+$assert($waitDone['exit'] === 0, 'Lock wait child must commit cleanly: ' . $waitDone['stderr']);
+$assert($lockWaitElapsed >= 0.8, 'Recovery must wait on the locked rule row before failing');
+$assert(is_string($lockWaitError) && str_contains($lockWaitError, 'recovery_rolled_back:recovery_locked_read_failed'), 'Locking-read failure must throw recovery_locked_read_failed, got ' . var_export($lockWaitError, true));
+$assert((string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}booking_request_student_notifications WHERE id=%d", $studentLockWait)) === 'failed' && (string) $wpdb->get_var($wpdb->prepare("SELECT last_error_code FROM {$p}booking_request_student_notifications WHERE id=%d", $studentLockWait)) === 'refused_mobile_failed_parameter_validation_114', 'Earlier student requeue must be rolled back with the failed transaction');
+$assert((string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}notification_rule_deliveries WHERE id=%d", $ruleLockWait)) === 'failed', 'Lock-read failure must leave the locked rule delivery failed');
+$assert(dzn_s114_audit_count($wpdb, $p, $studentLockWait) === 0 && dzn_s114_audit_count($wpdb, $p, $ruleLockWait) === 0, 'Locking-read failure must roll back all audit rows');
+
+// ---------------------------------------------------------------------------
+// 6. Actual SQL limit with malformed SQL-matching rows ahead of a verified refusal must be incomplete.
+// ---------------------------------------------------------------------------
+for ($index = 0; $index < 501; $index++) {
+    dzn_s114_rule_delivery_fixture($wpdb, $p, $suffix . 'h', $index, $now, $future, 'parameterXvalidation_114');
+}
+$verifiedBeyond = dzn_s114_rule_fixture($wpdb, $p, $suffix . 'i', $now, $future);
+$report6 = dzn_sms114_report();
+$assert($report6['ok'] === false && ($report6['error'] ?? '') === 'candidate_scan_incomplete' && ($report6['scan']['complete'] ?? true) === false && !empty($report6['scan']['truncated_tables']['notification_rule_deliveries']), 'Full SQL sentinel page must be reported incomplete');
+$assert(dzn_s114_candidate($report6, $verifiedBeyond, 'notification_rule_deliveries') === null, 'Verified refusal beyond a full SQL sentinel page must not be reported complete');
+$auditBefore6 = count((array) $wpdb->get_results("SELECT id FROM {$p}platform_audit_events WHERE event_type='sms_provider_error_114.recovery_requeued'"));
+$bulkError = null;
+try { dzn_sms114_recover('RECOVER_SMS_ERROR_114', 'runtime-attestation', $report6['fingerprint'], $backup); } catch (Throwable $e) { $bulkError = $e->getMessage(); }
+$assert($bulkError === 'candidate_scan_incomplete', 'Recovery must refuse an incomplete SQL sentinel scan, got ' . var_export($bulkError, true));
+$auditAfter6 = count((array) $wpdb->get_results("SELECT id FROM {$p}platform_audit_events WHERE event_type='sms_provider_error_114.recovery_requeued'"));
+$assert($auditAfter6 === $auditBefore6, 'Incomplete SQL sentinel recovery must not write any audit row');
+
+@unlink($ready1); @unlink($readyHold); @unlink($ready2); @unlink($ready3); @unlink($readyWait);
 foreach ($raceReady as $f) @unlink($f);
 foreach ($raceResult as $f) @unlink($f);
 @rmdir($runDir);

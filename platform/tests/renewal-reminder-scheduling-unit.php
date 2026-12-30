@@ -57,8 +57,8 @@ namespace {
        public function get_results(string $sql):array { $this->lastSql[]=$sql; return $this->rows; }
        public function get_var(string $sql) {
           if (str_contains($sql,'wp_dzn_portal_notifications')) {
-             if (preg_match("/event_key='([^']+)'/",$sql,$m)) {
-                foreach($GLOBALS['dzn_reminder_portal_rows'] as $row) if($row['event_key']===$m[1] && $row['audience']==='student' && $row['source_kind']==='renewal_reminder') return (string)$row['id'];
+             if (preg_match("/event_key='([^']+)'/",$sql,$m) && preg_match('/source_id=(\d+)/',$sql,$source)) {
+                foreach($GLOBALS['dzn_reminder_portal_rows'] as $row) if($row['event_key']===$m[1] && $row['audience']==='student' && $row['source_kind']==='renewal_reminder' && (int)$row['source_id']===(int)$source[1]) return (string)$row['id'];
              }
              return null;
           }
@@ -85,5 +85,8 @@ namespace {
     $GLOBALS['wpdb']->rows=array((object)array_merge((array)$row,array('term_end_utc'=>gmdate('Y-m-d 12:00:00',time()+7*86400))));
     $third=RenewalReminderWorker::run();
     $assert('existing recorded 7d reminder prevents duplicate email after term-end shift', $third['examined']===1 && $third['sent']===0 && $third['skipped']===1 && count($GLOBALS['dzn_reminder_emails'])===1 && count(array_filter($GLOBALS['dzn_reminder_portal_rows'],fn($r)=>$r['event_key']==='renewal.reminder_7d.student' && $r['source_id']===70))===1);
+    $GLOBALS['wpdb']->rows=array((object)array_merge((array)$row,array('term_id'=>71,'student_id'=>9,'email'=>'student2@example.invalid','term_end_utc'=>gmdate('Y-m-d 12:00:00',time()+7*86400))));
+    $fourth=RenewalReminderWorker::run();
+    $assert('existing reminder for one Term does not suppress the same interval for another Term', $fourth['examined']===1 && $fourth['sent']===1 && $fourth['skipped']===0 && count($GLOBALS['dzn_reminder_emails'])===2 && count($GLOBALS['dzn_reminder_portal_rows'])===3 && count(array_filter($GLOBALS['dzn_reminder_portal_rows'],fn($r)=>$r['event_key']==='renewal.reminder_7d.student' && (int)$r['source_id']===71))===1);
     echo "renewal reminder scheduling unit passed\n";
 }

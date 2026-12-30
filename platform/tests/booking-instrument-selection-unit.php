@@ -13,6 +13,8 @@ namespace Delnavazan\Platform\Core\Application {
 				array( 'id' => 15, 'slug' => '%d8%b3%d9%87-%d8%aa%d8%a7%d8%b1', 'name_fa' => 'سه تار', 'name_en' => 'سه تار' ),
 				array( 'id' => 17, 'slug' => '%d8%aa%d9%85%d8%a8%da%a9', 'name_fa' => 'تمبک', 'name_en' => 'تمبک' ),
 				array( 'id' => 22, 'slug' => '%d8%aa%d9%86%d8%a8%d9%88%d8%b1', 'name_fa' => 'تنبور', 'name_en' => 'تنبور' ),
+				array( 'id' => 21, 'slug' => '%d8%af%d9%81', 'name_fa' => 'دف', 'name_en' => 'دف' ),
+				array( 'id' => 25, 'slug' => '%d8%a2%d9%88%d8%a7%d8%b2', 'name_fa' => 'آواز سنتی', 'name_en' => 'آواز' ),
 			);
 		}
 	}
@@ -44,6 +46,18 @@ namespace {
 	$tanboor = $query( dzn_theme_booking_enrol_url( 'تنبور', 'tanboor' ) );
 	if ( ( $tanboor['instrument_name'] ?? '' ) !== 'تنبور' ) {
 		$fail( 'the تنبور tile label must resolve to the catalogue name «تنبور»' );
+	}
+	$ordered = array_column( dzn_theme_ordered_booking_options(), 'name_fa' );
+	if ( $ordered !== array( 'تمبک', 'سه تار', 'دف', 'آواز سنتی', 'تنبور' ) ) {
+		$fail( 'the renamed آواز سنتی offer must keep its original static booking position between دف and تنبور' );
+	}
+	$avaz = $query( dzn_theme_booking_enrol_url( 'آواز سنتی', 'avaz' ) );
+	if ( ( $avaz['instrument_name'] ?? '' ) !== 'آواز سنتی' ) {
+		$fail( 'the renamed آواز سنتی tile label must resolve to the catalogue name «آواز سنتی»' );
+	}
+	$legacy_avaz = $query( dzn_theme_booking_enrol_url( 'آواز', 'avaz' ) );
+	if ( ( $legacy_avaz['instrument_name'] ?? '' ) !== 'آواز سنتی' ) {
+		$fail( 'the legacy آواز alias must resolve to the renamed catalogue name «آواز سنتی»' );
 	}
 	$fallback = $query( dzn_theme_booking_enrol_url( 'ساز ناشناخته', 'unknown' ) );
 	if ( ( $fallback['instrument'] ?? '' ) !== 'unknown' || ( $fallback['instrument_name'] ?? '' ) !== 'ساز ناشناخته' ) {

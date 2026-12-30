@@ -232,6 +232,7 @@ require_once dirname(__DIR__) . '/src/Core/Application/NotificationRule.php';
 require_once dirname(__DIR__) . '/src/Core/Application/NotificationSupport.php';
 require_once dirname(__DIR__) . '/src/Core/Application/NotificationSchedule.php';
 require_once dirname(__DIR__) . '/src/Core/Application/NotificationRetry.php';
+require_once dirname(__DIR__) . '/src/Core/Application/NotificationRetry.php';
 require_once dirname(__DIR__) . '/src/Core/Application/NotificationEligibility.php';
 require_once dirname(__DIR__) . '/src/Core/Application/NotificationIntegrity.php';
 require_once dirname(__DIR__) . '/src/Core/Application/StudentAccountClaimNotificationGuard.php';
@@ -249,6 +250,7 @@ require_once dirname(__DIR__) . '/src/Core/Infrastructure/Repository/Notificatio
 require_once dirname(__DIR__) . '/src/Core/Application/NotificationDispatchService.php';
 require_once dirname(__DIR__) . '/src/Core/Application/NotificationSystemActor.php';
 require_once dirname(__DIR__) . '/src/Core/Application/NotificationDispatchWorker.php';
+require_once dirname(__DIR__) . '/src/Core/Application/NotificationReadService.php';
 require_once dirname(__DIR__) . '/src/Integrations/Notifications/CompositeNotificationTransport.php';
 
 use Delnavazan\Platform\Core\Application\NotificationCopyPort;
@@ -257,6 +259,8 @@ use Delnavazan\Platform\Core\Application\NotificationDispatchWorker;
 use Delnavazan\Platform\Core\Application\NotificationIntegrity;
 use Delnavazan\Platform\Core\Application\NotificationRecipientReadPort;
 use Delnavazan\Platform\Core\Application\NotificationRule;
+use Delnavazan\Platform\Core\Application\NotificationRetry;
+use Delnavazan\Platform\Core\Application\NotificationReadService;
 use Delnavazan\Platform\Core\Application\NotificationSchedule;
 use Delnavazan\Platform\Core\Application\NotificationSubjectReadPort;
 use Delnavazan\Platform\Core\Application\NotificationSupport;
@@ -315,6 +319,11 @@ function dzn_amb_seed(DznAmbiguityFakeWpdb $db): void {
     $add('eligibility', 'not_suppressed');
     $add('schedule', 'immediate');
     $add('schedule', 'expiry', 1, '1440');
+    $add('retry', 'retry', 1, '3');
+    $add('retry', 'retry', 2, '1');
+    $add('retry', 'retry', 3, '10000');
+    $add('retry', 'retry', 4, '1');
+    $add('retry', 'retry', 5, '0');
     $scheduleRows = array_values(array_filter($rules, static fn(array $r): bool => $r['rule_kind'] === 'schedule'));
     $composition = NotificationSchedule::validateComposition($scheduleRows, 'P');
     $derived = NotificationSchedule::derive($composition, array('observed_at' => $observed, 'timezone' => '', 'deferral_count' => 0, 'subject_instant' => null));
@@ -350,7 +359,7 @@ function dzn_amb_seed(DznAmbiguityFakeWpdb $db): void {
     ));
     $db->tables['notifications'] = array(array(
         'id' => 1, 'state' => 'queued', 'intent_key' => 'TERM_LAPSED', 'audience' => 'student', 'recipient_kind' => 'student',
-        'workflow_version_id' => 1, 'template_version_id' => 1, 'rendered_snapshot_id' => 1, 'outbox_id' => 1,
+        'workflow_id' => 1, 'workflow_version_id' => 1, 'recipient_contact_envelope' => null, 'template_version_id' => 1, 'rendered_snapshot_id' => 1, 'outbox_id' => 1,
         'subject_aggregate' => 'renewal_cycle', 'subject_aggregate_id' => 1,
         'subject_reference_digest' => str_repeat('d', 64), 'recipient_digest' => $recipientDigest,
         'notification_key_digest' => $keyDigest, 'reference_code' => null,
@@ -372,7 +381,7 @@ function dzn_amb_seed(DznAmbiguityFakeWpdb $db): void {
     $db->tables['notification_events'] = array();
     $db->tables['notification_commands'] = array();
 }
-function dzn_amb_worker(DznAmbiguityFakeWpdb $db, NotificationTransportPort $transport, array $channels = array('whatsapp')): NotificationDispatchWorker {
+function dzn_amb_service(DznAmbiguityFakeWpdb $db, NotificationTransportPort $transport, array $channels = array('whatsapp')): NotificationDispatchService {
     $bindings = array();
     $contact = array('route' => 'mobile', 'locale' => 'fa-IR', 'whatsapp' => '+61400123456', 'sms' => '+61400123456');
     foreach ($channels as $channel) {
@@ -384,10 +393,12 @@ function dzn_amb_worker(DznAmbiguityFakeWpdb $db, NotificationTransportPort $tra
         new DznAmbCopy(),
         static fn(array $command): array => $contact
     );
-    $service = new NotificationDispatchService(
+    return new NotificationDispatchService(
         null, null, null, null, $composite, new DznAmbSubjects(), new DznAmbContacts(), new NotificationSuppressionRepository()
     );
-    return new NotificationDispatchWorker($service);
+}
+function dzn_amb_worker(DznAmbiguityFakeWpdb $db, NotificationTransportPort $transport, array $channels = array('whatsapp')): NotificationDispatchWorker {
+    return new NotificationDispatchWorker(dzn_amb_service($db, $transport, $channels));
 }
 
 /* 1. WhatsApp-only ambiguity never rearms and a later worker pass never calls the provider again. */
@@ -456,13 +467,14 @@ $notification = $db->findRow('notifications', 1);
 $attempt = $db->findRow('notification_attempts', 1);
 $outbox = $db->findRow('platform_outbox', 1);
 $fail((string) $notification['state'] === 'queued', 'a proven pre-send retry must rearm the notification to queued');
-$fail((string) $attempt['state'] === 'failed' && (string) $attempt['failure_class'] === 'retryable' && (string) $attempt['outcome_code'] === 'retryable', 'the pre-send retry attempt must close retryable');
+$fail((string) $attempt['state'] === 'failed' && (string) $attempt['failure_class'] === 'retryable' && (string) $attempt['outcome_code'] === NotificationRule::PRE_SEND_RETRY_OUTCOME, 'the verified pre-send retry attempt must close with explicit non-acceptance proof');
 $fail($attempt['next_available_at'] !== null && (string) $attempt['next_available_at'] > gmdate('Y-m-d H:i:s'), 'the rearmed retry must persist a future next_available_at');
 $fail((string) $outbox['status'] === 'queued' && (string) $outbox['available_at'] === (string) $attempt['next_available_at'], 'the outbox rearm must move available_at to the persisted instant');
 $fail($retryWorker->runOnce()['claim']['claimed'] === false && $retryPort->calls === 1, 'before the rearmed instant the worker must not call the provider again');
-/* Simulate the due retry instant: the mirrored scheduled_for is past, so restoring it to the allowed
-   mirror value makes the single row claimable again without editing an attempt or notification. */
-foreach ($db->tables['platform_outbox'] as $i => $row) $db->tables['platform_outbox'][$i]['available_at'] = $db->findRow('notifications', 1)['scheduled_for'];
+/* Wait for the persisted rearm instant to become due; no mirrored value is rewritten. */
+$deadline = microtime(true) + 5.0;
+while (gmdate('Y-m-d H:i:s') < (string) $attempt['next_available_at'] && microtime(true) < $deadline) usleep(100000);
+$fail(gmdate('Y-m-d H:i:s') >= (string) $attempt['next_available_at'], 'the short retry policy must become due inside the test window');
 $retryPort->result = array('acknowledged' => true, 'permanent_failure' => null);
 $retrySecond = $retryWorker->runOnce();
 $fail(($retrySecond['claim']['claimed'] ?? false) === true && ($retrySecond['claim']['attempt_sequence'] ?? 0) === 2, 'the due rearmed retry must claim attempt 2');
@@ -471,5 +483,95 @@ $notification = $db->findRow('notifications', 1);
 $attempts = $db->rowsFor('notification_attempts');
 $fail(count($attempts) === 2 && (string) $notification['state'] === 'dispatched', 'the retried notification must close dispatched after attempt 2');
 $fail((string) $attempts[1]['state'] === 'acknowledged' && (string) $attempts[1]['outcome_code'] === 'acknowledged', 'attempt 2 must close acknowledged');
+
+/* 4. A due legacy generic retry that followed a hand-off is refused before leasing; no provider call,
+      no new attempt and the original attempt/evidence history stays intact and readable for review. */
+dzn_amb_seed($db);
+$legacyNow = gmdate('Y-m-d H:i:s');
+$legacyFinished = NotificationSupport::addSeconds($legacyNow, -10);
+$legacyNotification = $db->findRow('notifications', 1);
+$legacyPolicy = array('retry_max_attempts' => 3, 'retry_initial_backoff_seconds' => 1, 'retry_backoff_multiplier_bp' => 10000, 'retry_max_backoff_seconds' => 1, 'retry_jitter_bp' => 0);
+$legacyClosure = NotificationRetry::closure($legacyPolicy, array(
+    'attempt_sequence' => 1, 'finished_at' => $legacyFinished,
+    'expires_at' => $legacyNotification['expires_at'],
+    'notification_key_digest' => $legacyNotification['notification_key_digest'], 'workflow_version' => 1,
+));
+$fail($legacyClosure['re_arm'] === true, 'the legacy retry fixture must derive a rearm schedule');
+$legacyEvidence = NotificationSupport::retryEvidenceDigest($legacyNotification['notification_key_digest'], 1, (int) $legacyClosure['applied_jitter_bp'], (int) $legacyClosure['backoff_seconds']);
+$db->tables['notification_attempts'] = array(array(
+    'id' => 1, 'uid' => 'legacyattempt00000000000001', 'notification_id' => 1, 'outbox_id' => 1, 'attempt_sequence' => 1,
+    'lease_token_digest' => str_repeat('a', 64), 'state' => 'failed', 'leased_at' => $legacyFinished, 'lease_expires_at' => $legacyFinished,
+    'finished_at' => $legacyFinished, 'outcome_code' => 'retryable', 'failure_class' => 'retryable', 'duration_ms' => null,
+    'applied_jitter_bp' => $legacyClosure['applied_jitter_bp'], 'base_backoff_seconds' => $legacyClosure['base_backoff_seconds'],
+    'backoff_seconds' => $legacyClosure['backoff_seconds'], 'next_available_at' => $legacyClosure['next_available_at'],
+    'attempt_version' => 2, 'created_at' => $legacyFinished, 'updated_at' => $legacyFinished, 'created_by' => 1, 'updated_by' => 1,
+));
+$legacyEventBase = array('attempt_id' => 1, 'occurred_at' => $legacyFinished, 'recorded_at' => $legacyFinished, 'recorded_by' => 1, 'created_at' => $legacyFinished, 'created_by' => 1);
+$db->tables['notification_attempt_events'] = array(
+    array('id' => 1, 'uid' => 'legacyev000000000000000001', 'event_sequence' => 1, 'event_type' => 'leased', 'from_state' => null, 'to_state' => 'leased', 'reason_code' => 'leased', 'evidence_reference_digest' => null) + $legacyEventBase,
+    array('id' => 2, 'uid' => 'legacyev000000000000000002', 'event_sequence' => 2, 'event_type' => 'handed_off', 'from_state' => 'leased', 'to_state' => 'handed_off', 'reason_code' => 'handed_off', 'evidence_reference_digest' => null) + $legacyEventBase,
+    array('id' => 3, 'uid' => 'legacyev000000000000000003', 'event_sequence' => 3, 'event_type' => 'failed', 'from_state' => 'handed_off', 'to_state' => 'failed', 'reason_code' => 'retryable', 'evidence_reference_digest' => null) + $legacyEventBase,
+    array('id' => 4, 'uid' => 'legacyev000000000000000004', 'event_sequence' => 4, 'event_type' => 'retry_scheduled', 'from_state' => 'failed', 'to_state' => 'failed', 'reason_code' => 'retryable', 'evidence_reference_digest' => $legacyEvidence) + $legacyEventBase,
+);
+$db->tables['notification_events'] = array(
+    array('id' => 1, 'uid' => 'legacynoticeev000000000001', 'notification_id' => 1, 'event_sequence' => 1, 'event_type' => 'queued', 'from_state' => 'dispatching', 'to_state' => 'queued', 'reason_code' => 'retryable', 'evidence_channel' => 'system', 'evidence_reference_digest' => str_repeat('f', 64), 'evidence_at' => $legacyFinished, 'occurred_at' => $legacyFinished, 'recorded_at' => $legacyFinished, 'recorded_by' => 1, 'created_at' => $legacyFinished, 'created_by' => 1),
+    array('id' => 2, 'uid' => 'legacynoticeev000000000002', 'notification_id' => 1, 'event_sequence' => 2, 'event_type' => 'retry_scheduled', 'from_state' => 'queued', 'to_state' => 'queued', 'reason_code' => 'retryable', 'evidence_channel' => 'system', 'evidence_reference_digest' => $legacyEvidence, 'evidence_at' => $legacyFinished, 'occurred_at' => $legacyFinished, 'recorded_at' => $legacyFinished, 'recorded_by' => 1, 'created_at' => $legacyFinished, 'created_by' => 1),
+);
+$legacyAttemptBefore = $db->findRow('notification_attempts', 1);
+$legacyAttemptEventsBefore = $db->rowsFor('notification_attempt_events');
+$legacyPort = new DznAmbPort(array('acknowledged' => true, 'permanent_failure' => null));
+$legacyWorker = dzn_amb_worker($db, $legacyPort);
+$legacyFirst = $legacyWorker->runOnce();
+$fail(($legacyFirst['claim']['claimed'] ?? true) === false && ($legacyFirst['claim']['reason'] ?? '') === 'provider_outcome_unknown', 'a due legacy hand-off retry must be refused before leasing: ' . json_encode($legacyFirst));
+$fail($legacyPort->calls === 0, 'a refused legacy retry must make zero provider calls');
+$fail(count($db->rowsFor('notification_attempts')) === 1 && $db->findRow('notification_attempts', 1) === $legacyAttemptBefore, 'the legacy attempt row must remain untouched for review');
+$fail($db->rowsFor('notification_attempt_events') === $legacyAttemptEventsBefore, 'the legacy attempt event evidence must remain untouched for review');
+$legacyNotificationAfter = $db->findRow('notifications', 1);
+$fail((string) $legacyNotificationAfter['state'] === 'failed' && (string) $legacyNotificationAfter['failure_reason_code'] === 'provider_outcome_unknown', 'the unproven legacy retry must close terminal provider_outcome_unknown for review');
+$legacyRead = (new NotificationReadService())->one(1);
+$fail(($legacyRead['state'] ?? '') === 'failed' && (int) count($db->rowsFor('notification_attempts')) === 1, 'the refused legacy aggregate and its preserved attempt history must remain readable through the protected seam');
+$legacyLater = $legacyWorker->runOnce();
+$fail(($legacyLater['claim']['claimed'] ?? true) === false && $legacyPort->calls === 0, 'a later worker pass must never resend the refused legacy retry');
+
+/* 5. Release and abandonment never rearm an attempt that crossed the hand-off boundary; the same
+      release before hand-off remains a positive control. */
+dzn_amb_seed($db);
+$handoffPort = new DznAmbPort(array('acknowledged' => false, 'permanent_failure' => null, 'ambiguous' => true));
+$handoffService = dzn_amb_service($db, $handoffPort);
+$handoffEvidence = array('evidence_channel' => 'system', 'evidence_reference' => 'test-handoff-claim', 'evidence_at' => gmdate('Y-m-d H:i:s'));
+$handoffClaim = $handoffService->claimLease($handoffEvidence, 'test-handoff-claim');
+$fail(($handoffClaim['claimed'] ?? false) === true, 'the hand-off release fixture must acquire its lease');
+$handoffAttemptId = (int) $handoffClaim['attempt_id'];
+$handoffResult = $handoffService->handOff($handoffAttemptId, array('evidence_channel' => 'system', 'evidence_reference' => 'test-handoff-send', 'evidence_at' => gmdate('Y-m-d H:i:s')), 'test-handoff-send');
+$fail(($handoffResult['handed_off'] ?? false) === true && $handoffPort->calls === 1, 'the hand-off fixture must reserve and call the provider once');
+$releaseRefused = null;
+try { $handoffService->releaseLease($handoffAttemptId, array('evidence_channel' => 'system', 'evidence_reference' => 'test-release', 'evidence_at' => gmdate('Y-m-d H:i:s')), 'test-release'); }
+catch (Throwable $e) { $releaseRefused = $e->getMessage(); }
+$fail($releaseRefused === 'notification_attempt_state_conflict', 'release after hand-off must be refused by the shared closure');
+$abandonRefused = null;
+try { $handoffService->abandonLease($handoffAttemptId, array('evidence_channel' => 'system', 'evidence_reference' => 'test-abandon', 'evidence_at' => gmdate('Y-m-d H:i:s')), 'test-abandon'); }
+catch (Throwable $e) { $abandonRefused = $e->getMessage(); }
+$fail($abandonRefused === 'notification_attempt_state_conflict', 'abandonment after hand-off must be refused by the shared closure');
+$handoffAttempt = $db->findRow('notification_attempts', $handoffAttemptId);
+$handoffNotification = $db->findRow('notifications', 1);
+$handoffOutbox = $db->findRow('platform_outbox', 1);
+$fail((string) $handoffAttempt['state'] === 'handed_off' && $handoffAttempt['finished_at'] === null, 'refused release/abandonment must leave the handed-off attempt open and unchanged');
+$fail((string) $handoffNotification['state'] === 'dispatching' && (string) $handoffOutbox['status'] === 'leased', 'refused release/abandonment must not rearm the notification or outbox');
+$handoffWorker = new NotificationDispatchWorker($handoffService);
+$handoffLater = $handoffWorker->runOnce();
+$fail(($handoffLater['claim']['claimed'] ?? true) === false && $handoffPort->calls === 1, 'a later worker pass must not send the unresolved handed-off attempt again');
+
+dzn_amb_seed($db);
+$releasePort = new DznAmbPort(array('acknowledged' => true, 'permanent_failure' => null));
+$releaseService = dzn_amb_service($db, $releasePort);
+$releaseClaim = $releaseService->claimLease(array('evidence_channel' => 'system', 'evidence_reference' => 'test-release-claim', 'evidence_at' => gmdate('Y-m-d H:i:s')), 'test-release-claim');
+$fail(($releaseClaim['claimed'] ?? false) === true, 'the pre-handoff release fixture must acquire its lease');
+$released = $releaseService->releaseLease((int) $releaseClaim['attempt_id'], array('evidence_channel' => 'system', 'evidence_reference' => 'test-release-before', 'evidence_at' => gmdate('Y-m-d H:i:s')), 'test-release-before');
+$fail(($released['state'] ?? '') === 'queued' && ($released['re_arm'] ?? false) === true, 'release before hand-off must still rearm through the bounded closure');
+$fail($releasePort->calls === 0, 'release before hand-off must never call the provider');
+$releaseAttempt = $db->findRow('notification_attempts', (int) $releaseClaim['attempt_id']);
+$releaseEvents = $db->rowsFor('notification_attempt_events');
+$fail(!in_array('handed_off', array_column($releaseEvents, 'event_type'), true), 'release before hand-off must not fabricate a hand-off event');
+$fail((string) $releaseAttempt['state'] === 'failed' && (string) $releaseAttempt['failure_class'] === 'retryable', 'release before hand-off closes the attempt retryable');
 
 echo "Notification canonical dispatch ambiguity unit passed\n";

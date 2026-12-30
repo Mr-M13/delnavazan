@@ -70,11 +70,9 @@ final class NotificationDispatchService {
                 ||$locked->scheduled_for===null||(string)$locked->available_at>$now)throw new \RuntimeException('notification_lease_not_acquired');
             $version=$this->workflows->version((int)$notification->workflow_version_id,true);
             $this->requireFrozenVersion($version);
-            // §7.3/§10: while the aggregate and its outbox row are locked and *before* any eligibility
-            // verdict or lease, the claim re-derives the frozen composition, the persisted tier-F instant,
-            // the frozen identity and the attempt history and runs the shared aggregate verification, so a
-            // corrupted schedule, mirror or prior closure refuses the claim whole.
+            // §7.3/§10: prove the aggregate, mirror and attempt history under lock before any eligibility/lease.
             $integrity=$this->aggregateGuard($notification,$version,$locked);
+            if($retryRefusal=$integrity['retry_refusal']??null)return $this->refuseRetry($notification,$locked,$evidence,$digest,$now,$actor,$retryRefusal);
             $policy=$integrity['policy'];
             // §9: the claim re-evaluates the complete frozen required set and the suppression check before
             // any lease exists, and a notification that is no longer eligible is closed terminally here.
@@ -348,6 +346,11 @@ final class NotificationDispatchService {
             }elseif(!in_array($source,NotificationRule::ATTEMPT_OPEN_STATES,true)){
                 throw new \RuntimeException('notification_attempt_state_conflict');
             }
+            // ORP-NOT-005: ordinary release/abandonment never rearms an attempt that crossed the hand-off
+            // boundary; an unresolved handed-off attempt stays open for evidence review/reconciliation.
+            if(in_array($operation,array('release_lease','abandon_lease'),true)&&$source==='handed_off'){
+                throw new \RuntimeException('notification_attempt_state_conflict');
+            }
             $policy=$this->retryPolicy($this->workflows->version((int)$notification->workflow_version_id,true));
             $now=NotificationSupport::now();
             if($acknowledged){
@@ -378,6 +381,7 @@ final class NotificationDispatchService {
                 return array('attempt_id'=>$attemptId,'notification_id'=>(int)$notification->id,'state'=>'failed','failure_reason_code'=>$code,'class'=>'terminal','created'=>true);
             }
             $outcome=NotificationRule::nonTerminalClosureCode($failureClass)??'retryable';
+            if($failureClass==='retryable'&&$reason===NotificationRule::PRE_SEND_RETRY_OUTCOME)$outcome=NotificationRule::PRE_SEND_RETRY_OUTCOME;
             $closure=NotificationRetry::closure($policy,array(
                 'attempt_sequence'=>(int)$attempt->attempt_sequence,'finished_at'=>$now,
                 'expires_at'=>$notification->expires_at,'notification_key_digest'=>(string)$notification->notification_key_digest,
@@ -564,16 +568,44 @@ final class NotificationDispatchService {
             ?NotificationIntegrity::persistedInstant((string)$binding['aggregate'],(int)$notification->subject_aggregate_id,$binding['instant'])
             :null;
         $workflow=$this->workflows->workflow((int)$version->workflow_id);
+        $attempts=$this->attempts->attemptsFor((int)$notification->id);
         NotificationIntegrity::aggregateIntegrity(
             $notification,$composition,$policy,$subjectInstant,$row,
-            $this->attempts->attemptsFor((int)$notification->id),(int)$version->version_number,
+            $attempts,(int)$version->version_number,
             array(
                 'workflow_key'=>$workflow?(string)$workflow->workflow_key:'',
                 'workflow_version'=>(int)$version->version_number,
                 'intent_key'=>(string)$version->intent_key,'audience'=>(string)$version->audience,'outbox'=>$row,
             )
         );
-        return array('composition'=>$composition,'policy'=>$policy,'subject_instant'=>$subjectInstant);
+        $unproven=$this->unprovenRetryOutcome($notification,$attempts);
+        if($unproven!==null)return array('retry_refusal'=>$unproven);
+        return array('composition'=>$composition,'policy'=>$policy,'subject_instant'=>$subjectInstant,'attempts'=>$attempts);
+    }
+    /** ORP-NOT-005: close an unprovable legacy retry refusal before any lease exists. */
+    private function refuseRetry(object $notification,object $row,array $evidence,string $digest,string $now,int $actor,string $code):array{
+        return $this->refuseClaim($notification,$row,array('outcome'=>array('outcome'=>$code,'code'=>$code),'suppression_id'=>null,'bound_digest'=>null),$evidence,$digest,$now,$actor);
+    }
+    /**
+     * ORP-NOT-005: prove every prior re-arming closure did not leave an unverifiable provider hand-off.
+     * Returns the closed terminal code to refuse a legacy/unproven retry, or null when every prior
+     * non-terminal closure is positively proven non-accepting.
+     */
+    private function unprovenRetryOutcome(object $notification,array $attempts):?string{
+        if((string)$notification->state!=='queued'||$attempts===array())return null;
+        foreach($attempts as $attempt){
+            if($attempt->finished_at===null)continue;
+            $class=(string)($attempt->failure_class??'');
+            if(!in_array($class,array('retryable','defer'),true))continue;
+            $outcome=(string)($attempt->outcome_code??'');
+            if(in_array($outcome,array(NotificationRule::PRE_SEND_RETRY_OUTCOME,NotificationRule::LEASE_EXPIRED_OUTCOME),true))continue;
+            $handedOff=false;
+            foreach($this->attempts->events((int)$attempt->id) as $event){
+                if((string)($event->event_type??'')==='handed_off'||(string)($event->to_state??'')==='handed_off'){$handedOff=true;break;}
+            }
+            if($handedOff)return 'provider_outcome_unknown';
+        }
+        return null;
     }
     /** The frozen rule set of one version, proved against its stored digest before any decision uses it. */
     private function requireFrozenVersion(?object $version):object{

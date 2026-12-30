@@ -226,6 +226,7 @@ final class NotificationIntegrity {
             return;
         }
         $expectedClosure=NotificationRule::nonTerminalClosureCode((string)$failureClass);
+        if($outcome===NotificationRule::PRE_SEND_RETRY_OUTCOME&&(string)$failureClass!=='retryable')throw new \RuntimeException('attempt_lifecycle_invalid');
         if($outcome!==null&&(NotificationRule::terminalReason($outcome)||$outcome===NotificationRule::CEILING_EXHAUSTION_CODE))throw new \RuntimeException('retry_exhaustion_invalid');
         if($sequence===$maxAttempts){
             if((string)$notification->state!=='failed'||$reason!==NotificationRule::CEILING_EXHAUSTION_CODE)throw new \RuntimeException('retry_exhaustion_invalid');
@@ -235,7 +236,9 @@ final class NotificationIntegrity {
         // Below the ceiling a non-terminal closure either re-armed with the persisted quadruple, or is
         // window exhaustion: `expired`/`retry_window_exhausted` with nothing derived and nothing re-armed.
         if($persisted){
-            if($expectedClosure!==null&&$outcome!==$expectedClosure&&$outcome!==NotificationRule::LEASE_EXPIRED_OUTCOME)throw new \RuntimeException('retry_schedule_divergence');
+            $allowed=array($expectedClosure,NotificationRule::LEASE_EXPIRED_OUTCOME);
+            if((string)$failureClass==='retryable')$allowed[]=NotificationRule::PRE_SEND_RETRY_OUTCOME;
+            if($expectedClosure!==null&&!in_array($outcome,$allowed,true))throw new \RuntimeException('retry_schedule_divergence');
             return;
         }
         if((string)$notification->state!=='expired'||$reason!==NotificationRule::WINDOW_EXHAUSTION_CODE)throw new \RuntimeException('retry_window_exhaustion_invalid');

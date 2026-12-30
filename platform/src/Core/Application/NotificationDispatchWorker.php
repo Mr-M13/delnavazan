@@ -31,7 +31,7 @@ final class NotificationDispatchWorker {
    }elseif($classification['outcome']==='terminal'){
     $outcome=$this->dispatch->recordOutcome($attempt,$evidence+$provider+array('acknowledged'=>false,'failure_class'=>'terminal','reason_code'=>$classification['reason_code']),'worker:outcome:'.$attempt.':'.$stamp);
    }else{
-    $outcome=$this->dispatch->recordOutcome($attempt,$evidence+$provider+array('acknowledged'=>false,'failure_class'=>'retryable','reason_code'=>'retryable'),'worker:outcome:'.$attempt.':'.$stamp);
+    $outcome=$this->dispatch->recordOutcome($attempt,$evidence+$provider+array('acknowledged'=>false,'failure_class'=>'retryable','reason_code'=>NotificationRule::PRE_SEND_RETRY_OUTCOME),'worker:outcome:'.$attempt.':'.$stamp);
    }
    return array('recovery'=>$recovery,'claim'=>$claim,'handoff'=>$handoff,'outcome'=>$outcome);
   });

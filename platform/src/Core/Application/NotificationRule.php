@@ -285,6 +285,8 @@ final class NotificationRule {
     public const NON_TERMINAL_CLOSURE_CODES=array('retryable'=>'retryable','defer'=>'deferred');
     public const LEASE_EXPIRED_CLASS='retryable';
     public const LEASE_EXPIRED_OUTCOME='lease_expired';
+    /** ORP-NOT-005: explicit proof a retrying attempt never reached provider acceptance. */
+    public const PRE_SEND_RETRY_OUTCOME='pre_send_retryable';
     /**
      * §6.6/§9 — the fourth, audited closure class: an **already-open** attempt whose dispatch-time
      * re-evaluation refused the notification. It is deliberately outside `FAILURE_CLASSES` (the closed

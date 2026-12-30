@@ -904,7 +904,11 @@ final class CanonicalAttendanceIntakeService {
                 if($kind==='settlement_requested'&&$after==='settlement_pending'&&$basis==='administrative_settle_delivered'){
                     // Exact pinned administrative convergence only; never acknowledge a different outcome.
                     $latestOk=((int)($latest->result_outcome_id??0)===$outcomeId);
-                }elseif($kind==='assessment'&&$after==='settlement_pending'){
+                }elseif(in_array($kind,array('assessment','anomaly_opened'),true)
+                    &&in_array($after,array('settlement_pending','ready_for_review','open'),true)){
+                    // Ordinary settlement or completion-only recovery of already-recorded delivered
+                    // truth (including a pre-upgrade stale pending case whose latest decision is an
+                    // ineligible assessment/anomaly) may acknowledge only the exact verified outcome.
                     $latestOk=true;
                 }
                 // An unpinned administrative intent or any newer disposition must be refused here.

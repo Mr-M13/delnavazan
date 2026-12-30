@@ -34,7 +34,11 @@ try {
     $caseId = (int) getenv('DZN_SETTLEMENT_AUTOMATIC_CASE');
     $barrier = (string) getenv('DZN_SETTLEMENT_AUTOMATIC_BARRIER');
     $release = (string) getenv('DZN_SETTLEMENT_AUTOMATIC_RELEASE');
+    $mode = (string) (getenv('DZN_SETTLEMENT_AUTOMATIC_MODE') ?: 'convergence');
+    $completionBarrier = (string) getenv('DZN_SETTLEMENT_AUTOMATIC_COMPLETION_BARRIER');
+    $completionRelease = (string) getenv('DZN_SETTLEMENT_AUTOMATIC_COMPLETION_RELEASE');
     $gatePassed = false;
+    $completionPaused = false;
     add_action('dzn_phase_2a2p_before_settlement_convergence', function (int $lockedCaseId, int $lessonId) use ($caseId, $barrier, $release, &$gatePassed): void {
         if ($lockedCaseId !== $caseId || $gatePassed) {
             return;
@@ -46,6 +50,19 @@ try {
             usleep(25000);
         }
     }, 10, 2);
+    if ($mode === 'completion' && $completionBarrier !== '' && $completionRelease !== '') {
+        add_action('dzn_phase_2a2p_before_lesson_completion', function (int $lockedCaseId, int $lessonId, int $outcomeId) use ($caseId, $completionBarrier, $completionRelease, &$completionPaused): void {
+            if ($lockedCaseId !== $caseId || $completionPaused) {
+                return;
+            }
+            $completionPaused = true;
+            file_put_contents($completionBarrier, (string) getmypid());
+            $deadline = microtime(true) + 20.0;
+            while (!is_file($completionRelease) && microtime(true) < $deadline) {
+                usleep(25000);
+            }
+        }, 10, 3);
+    }
     $result = \Delnavazan\Platform\Core\Application\CanonicalAttendanceSettlementSystemActor::run(
         fn () => (new \Delnavazan\Platform\Core\Application\CanonicalAttendanceIntakeService())->settlePending($caseId)
     );
@@ -54,6 +71,7 @@ try {
         'connection_id' => $connectionId,
         'database' => $database,
         'gate_passed' => $gatePassed,
+        'completion_paused' => $completionPaused,
         'state' => (string) ($result['state'] ?? ''),
         'requires_review' => !empty($result['requires_review']),
         'already_settled' => !empty($result['already_settled']),

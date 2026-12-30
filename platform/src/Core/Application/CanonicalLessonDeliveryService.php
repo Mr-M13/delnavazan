@@ -101,6 +101,29 @@ final class CanonicalLessonDeliveryService {
     }
 
     /**
+     * Return the durable UTC evidence time of the exact effective delivered outcome. Both
+     * concurrent settlement workers derive completion evidence_at from this shared recorded fact
+     * so the deterministic completion command payload never depends on a worker's wall clock.
+     */
+    public function deliveredOutcomeEvidenceTime(int $lessonId,int $expectedOutcomeId):string{
+        $this->capability();
+        if($expectedOutcomeId<1)throw new \InvalidArgumentException('attendance_settlement_review_required');
+        $this->repository->begin();
+        try{
+            [, , , , $outcomes] = $this->lockAggregate($lessonId,'delivery_outcome_evidence_time');
+            $effective=CanonicalLessonDeliveryValidator::effective($outcomes);
+            if(!$effective||(int)$effective->id!==$expectedOutcomeId||(string)$effective->outcome_code!=='delivered')throw new \InvalidArgumentException('attendance_settlement_review_required');
+            $at=(string)($effective->recorded_at??'');
+            if(!preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D',$at))throw new \InvalidArgumentException('attendance_settlement_review_required');
+            $this->repository->commit();
+            return $at;
+        }catch(\Throwable$e){
+            $this->repository->rollback();
+            throw $e;
+        }
+    }
+
+    /**
      * Transaction-aware delivery verification seam.
      *
      * Locks the complete canonical delivery aggregate in the established authority order (identity
@@ -186,33 +209,23 @@ final class CanonicalLessonDeliveryService {
             $effective=CanonicalLessonDeliveryValidator::effective($outcomes);
             $effectiveId=$effective?(int)$effective->id:0;
             if($expectedPredecessorId>0){
+                if((!$effective||$effectiveId!==$expectedPredecessorId)
+                    &&$validateSameIntentWinner!==null&&$effective!==null
+                    &&$this->sameIntentWinnerCommandMatches($effective,$outcomes,$lessonId,$expectedPredecessorId,$effectiveId,$intent,$digest)){
+                    $validateSameIntentWinner($effective,$lesson);
+                    $this->repository->commit();
+                    return array('lesson_id'=>$lessonId,'outcome_id'=>$effectiveId,'predecessor_id'=>$effectiveId,'created'=>false,'operation'=>'converge_same_intent','converged'=>true);
+                }
                 if(!$effective||$effectiveId!==$expectedPredecessorId)throw new \InvalidArgumentException('stale_delivery_outcome');
             }elseif($effective!==null){
                 // A concurrent worker for the exact same deterministic intent key may already have
                 // published this effective delivered outcome. Adopt it only after proving the command
                 // identity/outcome linkage and the locked attendance authority for this attempt.
-                if($validateSameIntentWinner!==null){
-                    $winnerCommand=$this->repository->command($digest);
-                    $sameIntentWinner=$winnerCommand
-                        &&(int)$winnerCommand->lesson_id===$lessonId
-                        &&(int)($winnerCommand->result_outcome_id??0)===$effectiveId
-                        &&(string)($winnerCommand->command_domain??'')===self::DOMAIN
-                        &&(string)($winnerCommand->operation??'')==='record_outcome'
-                        &&(string)($winnerCommand->result_state??'')==='recorded'
-                        &&($winnerCommand->supersedes_outcome_id??null)===null
-                        &&(string)($winnerCommand->outcome_code??'')==='delivered'
-                        &&(string)($winnerCommand->reason_code??'')===(string)$intent['reason_code']
-                        &&(string)($winnerCommand->evidence_channel??'')===(string)$intent['evidence_channel']
-                        &&hash_equals((string)($winnerCommand->evidence_reference_digest??''),(string)$intent['evidence_reference_digest'])
-                        &&(string)$effective->outcome_code==='delivered'
-                        &&(string)($effective->reason_code??'')===(string)$intent['reason_code']
-                        &&(string)($effective->evidence_channel??'')===(string)$intent['evidence_channel']
-                        &&hash_equals((string)($effective->evidence_reference_digest??''),(string)$intent['evidence_reference_digest']);
-                    if($sameIntentWinner){
-                        $validateSameIntentWinner($effective,$lesson);
-                        $this->repository->commit();
-                        return array('lesson_id'=>$lessonId,'outcome_id'=>$effectiveId,'predecessor_id'=>$effectiveId,'created'=>false,'operation'=>'converge_same_intent','converged'=>true);
-                    }
+                if($validateSameIntentWinner!==null
+                    &&$this->sameIntentWinnerCommandMatches($effective,$outcomes,$lessonId,0,$effectiveId,$intent,$digest)){
+                    $validateSameIntentWinner($effective,$lesson);
+                    $this->repository->commit();
+                    return array('lesson_id'=>$lessonId,'outcome_id'=>$effectiveId,'predecessor_id'=>$effectiveId,'created'=>false,'operation'=>'converge_same_intent','converged'=>true);
                 }
                 throw new \InvalidArgumentException('stale_delivery_outcome');
             }
@@ -273,6 +286,42 @@ final class CanonicalLessonDeliveryService {
         }
         if($created)$this->rederivePayability($result);
         return $result;
+    }
+
+    /**
+     * True only when the deterministic command for this exact attempted intent key produced the
+     * effective delivered outcome, either by first publication (record_outcome) or by correcting
+     * the exact expected predecessor (correct_outcome). Never matches unrelated successors.
+     */
+    private function sameIntentWinnerCommandMatches(object $effective,array $outcomes,int $lessonId,int $expectedPredecessorId,int $effectiveId,array $intent,string $digest):bool{
+        if($effectiveId<1||(string)($effective->outcome_code??'')!=='delivered')return false;
+        $winnerCommand=$this->repository->command($digest);
+        if(!$winnerCommand
+            ||(int)$winnerCommand->lesson_id!==$lessonId
+            ||(int)($winnerCommand->result_outcome_id??0)!==$effectiveId
+            ||(string)($winnerCommand->command_domain??'')!==self::DOMAIN
+            ||(string)($winnerCommand->outcome_code??'')!=='delivered'
+            ||(string)($winnerCommand->reason_code??'')!==(string)$intent['reason_code']
+            ||(string)($winnerCommand->evidence_channel??'')!==(string)$intent['evidence_channel']
+            ||!hash_equals((string)($winnerCommand->evidence_reference_digest??''),(string)$intent['evidence_reference_digest'])
+            ||(string)($effective->reason_code??'')!==(string)$intent['reason_code']
+            ||(string)($effective->evidence_channel??'')!==(string)$intent['evidence_channel']
+            ||!hash_equals((string)($effective->evidence_reference_digest??''),(string)$intent['evidence_reference_digest']))return false;
+        if($expectedPredecessorId===0){
+            return (string)($winnerCommand->operation??'')==='record_outcome'
+                &&(string)($winnerCommand->result_state??'')==='recorded'
+                &&($winnerCommand->supersedes_outcome_id??null)===null;
+        }
+        if((string)($winnerCommand->operation??'')!=='correct_outcome'
+            ||(string)($winnerCommand->result_state??'')!=='corrected'
+            ||($winnerCommand->supersedes_outcome_id??null)===null
+            ||(int)$winnerCommand->supersedes_outcome_id!==$expectedPredecessorId
+            ||(int)($winnerCommand->expected_outcome_id??0)!==$expectedPredecessorId)return false;
+        $predecessor=null;
+        foreach($outcomes as$outcome)if((int)$outcome->id===$expectedPredecessorId){$predecessor=$outcome;break;}
+        return $predecessor!==null
+            &&($predecessor->applicable_slot??null)===null
+            &&(int)($predecessor->superseded_by_outcome_id??0)===$effectiveId;
     }
 
     /**

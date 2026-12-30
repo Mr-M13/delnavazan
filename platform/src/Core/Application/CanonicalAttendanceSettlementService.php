@@ -238,7 +238,7 @@ final class CanonicalAttendanceSettlementService {
             do_action('dzn_phase_2a2p_before_lesson_completion',$caseId,$lessonId,$deliveredOutcomeId);
             $this->authority->completeDelivered($lessonId,'authorised',array(
                 'evidence_channel'=>'authenticated_platform','evidence_reference'=>$evidenceReference,
-                'evidence_at'=>gmdate('Y-m-d H:i:s'),
+                'evidence_at'=>$this->delivery->deliveredOutcomeEvidenceTime($lessonId,$deliveredOutcomeId),
             ),'attendance-settlement-complete-'.$uid,$deliveredOutcomeId,$completionGuard);
         }
         if($adminPinDecisionId>0){

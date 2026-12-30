@@ -5079,11 +5079,18 @@ dzn_mas_assert($pinReplaceLatest!==null&&$pinReplacePinB!==null&&(string)$pinRep
 dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested' AND decision_basis='administrative_settle_delivered' AND result_outcome_id=%d",$pinReplaceCaseId,$pinReplaceOutcomeId))===2&&$outcomeCount($pinReplaceLessonId)===1&&$lessonState($pinReplaceLessonId)==='completed','distinct pins A and B must share the exact delivered outcome without stale pin A convergence');
 
 
-// 5bq/5br. Two automatic workers that both pass the gate before any delivery publication must
-// converge on the exact attempted assessment: resume the loser after the winner publishes but
-// before completion (after_publish) and after the winner acknowledges (after_ack). Each race must
-// produce one outcome, one completion and one acknowledgement with no replacement assessment.
-foreach(array('after_publish'=>$meetChain,'after_ack'=>$claimChain) as $autoRaceMode=>$autoRaceChain){
+// 5bq/5br/5bs/5bt. Two automatic workers that both pass the gate before any delivery publication
+// must converge on the exact attempted assessment: first publication (5bq/5br) and correction of an
+// existing review_required predecessor (5bs/5bt), resuming the loser both after publication before
+// completion and after acknowledgement. Each race must produce the expected outcomes, one completion
+// and one acknowledgement with no replacement assessment.
+foreach(array(
+    'after_publish'=>array('chain'=>$meetChain,'release'=>'completion','predecessor'=>false),
+    'after_ack'=>array('chain'=>$claimChain,'release'=>'ack','predecessor'=>false),
+    'review_before_completion'=>array('chain'=>$tieChain,'release'=>'completion','predecessor'=>true),
+    'review_after_ack'=>array('chain'=>$recoveryChain,'release'=>'ack','predecessor'=>true),
+) as $autoRaceMode=>$autoRaceConfig){
+    $autoRaceChain=$autoRaceConfig['chain'];$autoRaceHasPredecessor=$autoRaceConfig['predecessor'];$autoRaceReleaseAtCompletion=$autoRaceConfig['release']==='completion';
     [$autoRaceOccurrence,$autoRaceCase]=$pendingSettlementRaceFixture('automatic-same-assessment-race-'.$autoRaceMode,500,$autoRaceChain);
     $autoRaceCaseId=(int)$autoRaceCase->id;
     $autoRaceLessonId=(int)$autoRaceOccurrence['lesson_id'];
@@ -5092,6 +5099,17 @@ foreach(array('after_publish'=>$meetChain,'after_ack'=>$claimChain) as $autoRace
     $autoRaceAssessmentBefore=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment'",$autoRaceCaseId));
     $autoRaceInitialRow=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE id=%d",$autoRaceInitialDecisionId));
     dzn_mas_assert($autoRaceInitialDecisionId>0&&$autoRaceAssessmentBefore>=1&&$autoRaceInitialRow!==null&&(string)$autoRaceInitialRow->decision_kind==='assessment'&&(string)$autoRaceInitialRow->state_after==='settlement_pending','automatic same-assessment race fixture must begin from an eligible pending assessment ('.$autoRaceMode.')');
+    $autoRacePredecessorId=0;
+    if($autoRaceHasPredecessor){
+        $delivery->record($autoRaceLessonId,'authorised',array(
+            'outcome_code'=>'review_required','reason_code'=>'synthetic_automatic_review_predecessor',
+            'evidence_channel'=>'authenticated_platform','evidence_reference'=>'auto-race-review-predecessor-'.$autoRaceMode.'-'.$runSuffix,
+            'evidence_at'=>gmdate('Y-m-d H:i:s'),
+        ),dzn_mas_key('auto-race-predecessor-'.$autoRaceMode));
+        $autoRacePredecessor=$outcome($autoRaceLessonId);
+        dzn_mas_assert($autoRacePredecessor!==null&&(int)$autoRacePredecessor->id>0&&(string)$autoRacePredecessor->outcome_code==='review_required'&&$outcomeCount($autoRaceLessonId)===1&&$lessonState($autoRaceLessonId)==='authorised','automatic same-assessment correction fixture must hold one review_required predecessor on an authorised Lesson ('.$autoRaceMode.')');
+        $autoRacePredecessorId=(int)$autoRacePredecessor->id;
+    }
     $autoRaceDir=sys_get_temp_dir().'/dzn-settlement-automatic-race-'.substr($runSuffix,0,8).'-'.getmypid().'-'.$autoRaceMode;
     @mkdir($autoRaceDir,0700,true);
     $autoRaceBarrier=$autoRaceDir.'/barrier';$autoRaceRelease=$autoRaceDir.'/release';$autoRaceDone=$autoRaceDir.'/done';
@@ -5119,7 +5137,7 @@ foreach(array('after_publish'=>$meetChain,'after_ack'=>$claimChain) as $autoRace
     };
     add_action('dzn_phase_2a2p_before_settlement_convergence',$autoRaceParentConvergenceHook,10,2);
     $autoRaceCompletionHook=null;
-    if($autoRaceMode==='after_publish'){
+    if($autoRaceReleaseAtCompletion){
         $autoRaceCompletionHook=function(int $caseId,int $outcomeId) use(&$autoRaceReleaserFired,$autoRaceCaseId,$autoRaceRelease,$autoRaceDone):void{
             if($caseId!==$autoRaceCaseId||$autoRaceReleaserFired)return;
             $autoRaceReleaserFired=true;
@@ -5138,7 +5156,7 @@ foreach(array('after_publish'=>$meetChain,'after_ack'=>$claimChain) as $autoRace
         remove_action('dzn_phase_2a2p_before_settlement_convergence',$autoRaceParentConvergenceHook,10);
         if($autoRaceCompletionHook!==null)remove_action('dzn_phase_2a2p_before_completion_check',$autoRaceCompletionHook,10);
     }
-    if($autoRaceMode==='after_ack'){
+    if(!$autoRaceReleaseAtCompletion){
         file_put_contents($autoRaceRelease,'1');
         $deadline=microtime(true)+15.0;
         while(!is_file($autoRaceDone)&&microtime(true)<$deadline)usleep(25000);
@@ -5157,14 +5175,115 @@ foreach(array('after_publish'=>$meetChain,'after_ack'=>$claimChain) as $autoRace
     $autoRaceCaseAfter=$caseFor($autoRaceLessonId,$autoRaceVersionId);
     $autoRaceOutcome=$outcome($autoRaceLessonId);
     $autoRaceLatest=$autoRaceCaseAfter===null?null:$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE id=%d",(int)$autoRaceCaseAfter->latest_decision_id));
-    dzn_mas_assert($autoRaceCaseAfter!==null&&(string)$autoRaceCaseAfter->state==='settled'&&$autoRaceOutcome!==null&&(string)$autoRaceOutcome->outcome_code==='delivered'&&$outcomeCount($autoRaceLessonId)===1&&$lessonState($autoRaceLessonId)==='completed','automatic same-assessment race must preserve one delivered outcome and completion ('.$autoRaceMode.')');
+    $autoRaceExpectedOutcomes=$autoRaceHasPredecessor?2:1;
+    dzn_mas_assert($autoRaceCaseAfter!==null&&(string)$autoRaceCaseAfter->state==='settled'&&$autoRaceOutcome!==null&&(string)$autoRaceOutcome->outcome_code==='delivered'&&$outcomeCount($autoRaceLessonId)===$autoRaceExpectedOutcomes&&$lessonState($autoRaceLessonId)==='completed','automatic same-assessment race must preserve the exact expected outcomes and completion ('.$autoRaceMode.')');
+    if($autoRaceHasPredecessor){
+        $autoRacePredecessorRow=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_lesson_delivery_outcomes WHERE id=%d",$autoRacePredecessorId));
+        dzn_mas_assert($autoRacePredecessorRow!==null&&(string)$autoRacePredecessorRow->outcome_code==='review_required'&&($autoRacePredecessorRow->applicable_slot??null)===null&&(int)($autoRacePredecessorRow->superseded_by_outcome_id??0)===(int)$autoRaceOutcome->id,'automatic correction race must supersede only the exact review_required predecessor with the delivered winner ('.$autoRaceMode.')');
+        dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_commands WHERE lesson_id=%d AND operation='correct_outcome' AND supersedes_outcome_id=%d AND result_outcome_id=%d",$autoRaceLessonId,$autoRacePredecessorId,(int)$autoRaceOutcome->id))===1&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_commands WHERE lesson_id=%d AND operation='record_outcome' AND outcome_code='delivered'",$autoRaceLessonId))===0,'automatic correction race must record one exact correct_outcome winner command and no first-publication delivered command ('.$autoRaceMode.')');
+    }else{
+        dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_commands WHERE lesson_id=%d AND operation='record_outcome' AND outcome_code='delivered'",$autoRaceLessonId))===1&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_commands WHERE lesson_id=%d AND operation='correct_outcome'",$autoRaceLessonId))===0,'automatic same-assessment race must record one delivered outcome command ('.$autoRaceMode.')');
+    }
     dzn_mas_assert($autoRaceLatest!==null&&(string)$autoRaceLatest->decision_kind==='settlement_completed'&&(string)$autoRaceLatest->state_after==='settled'&&(int)$autoRaceLatest->result_outcome_id===(int)$autoRaceOutcome->id&&(int)$autoRaceLatest->decision_sequence===(int)$autoRaceInitialRow->decision_sequence+1,'one exact settlement acknowledgement must immediately follow the attempted automatic assessment ('.$autoRaceMode.')');
     dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment'",$autoRaceCaseId))===$autoRaceAssessmentBefore&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$autoRaceCaseId))===1&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='settlement_completed'",$autoRaceCaseId))===1,'automatic same-assessment race must append no replacement assessment and exactly one settlement decision/command ('.$autoRaceMode.')');
     dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_commands WHERE result_lesson_id=%d AND operation='complete'",$autoRaceLessonId))===1&&$lifecycleEvents($autoRaceLessonId)===2,'automatic same-assessment race must append one completion command and lifecycle event ('.$autoRaceMode.')');
-    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_commands WHERE lesson_id=%d AND operation='record_outcome'",$autoRaceLessonId))===1,'automatic same-assessment race must record one delivered outcome command ('.$autoRaceMode.')');
     dzn_mas_assert((int)($autoRaceParentResult['decision_id']??0)===(int)$autoRaceLatest->id&&(int)($autoRaceDecoded['decision_id']??0)===(int)$autoRaceLatest->id&&(int)($autoRaceDecoded['settlement_outcome_id']??0)===(int)$autoRaceOutcome->id,'both automatic workers must report the exact recorded settlement decision and outcome ('.$autoRaceMode.')');
     foreach((array)glob($autoRaceDir.'/*') as$file)if(is_file($file))@unlink($file);
     @rmdir($autoRaceDir);
 }
+
+// 5bu. Two automatic workers that both read an authorised Lesson before completion must converge
+// through one exact completion command even when the loser submits after a UTC-second boundary.
+[$boundaryOccurrence,$boundaryCase]=$pendingSettlementRaceFixture('automatic-completion-second-boundary',500,$lateReportChain);
+$boundaryCaseId=(int)$boundaryCase->id;
+$boundaryLessonId=(int)$boundaryOccurrence['lesson_id'];
+$boundaryVersionId=(int)$boundaryOccurrence['version_id'];
+$boundaryInitialDecisionId=(int)$boundaryCase->latest_decision_id;
+$boundaryAssessmentBefore=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment'",$boundaryCaseId));
+$boundaryInitialRow=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE id=%d",$boundaryInitialDecisionId));
+dzn_mas_assert($boundaryInitialDecisionId>0&&$boundaryAssessmentBefore>=1&&$boundaryInitialRow!==null&&(string)$boundaryInitialRow->decision_kind==='assessment'&&(string)$boundaryInitialRow->state_after==='settlement_pending','completion boundary race fixture must begin from an eligible pending assessment');
+$boundaryDir=sys_get_temp_dir().'/dzn-settlement-automatic-boundary-'.substr($runSuffix,0,8).'-'.getmypid();
+@mkdir($boundaryDir,0700,true);
+$boundaryGateBarrier=$boundaryDir.'/gate';$boundaryGateRelease=$boundaryDir.'/gate-release';$boundaryDone=$boundaryDir.'/done';
+$boundaryCompletionBarrier=$boundaryDir.'/completion';$boundaryCompletionRelease=$boundaryDir.'/completion-release';
+$boundaryEnv=getenv();$boundaryEnv=is_array($boundaryEnv)?$boundaryEnv:array();
+$boundaryEnv['DZN_SETTLEMENT_AUTOMATIC_RACE']='worker';
+$boundaryEnv['DZN_SETTLEMENT_AUTOMATIC_MODE']='completion';
+$boundaryEnv['DZN_WP_ROOT']=rtrim(ABSPATH,'/');
+$boundaryEnv['DZN_SETTLEMENT_AUTOMATIC_CASE']=(string)$boundaryCaseId;
+$boundaryEnv['DZN_SETTLEMENT_AUTOMATIC_BARRIER']=$boundaryGateBarrier;
+$boundaryEnv['DZN_SETTLEMENT_AUTOMATIC_RELEASE']=$boundaryGateRelease;
+$boundaryEnv['DZN_SETTLEMENT_AUTOMATIC_COMPLETION_BARRIER']=$boundaryCompletionBarrier;
+$boundaryEnv['DZN_SETTLEMENT_AUTOMATIC_COMPLETION_RELEASE']=$boundaryCompletionRelease;
+$boundaryEnv['DZN_SETTLEMENT_AUTOMATIC_DONE']=$boundaryDone;
+$boundaryEnv['PATH']=(string)getenv('PATH');
+$boundaryEnv['WP_ENVIRONMENT_TYPE']=getenv('WP_ENVIRONMENT_TYPE')!==false?(string)getenv('WP_ENVIRONMENT_TYPE'):'local';
+$boundaryParentConnection=(int)$wpdb->get_var('SELECT CONNECTION_ID()');
+$boundaryDatabase=(string)$wpdb->get_var('SELECT DATABASE()');
+$boundaryChild=null;$boundaryChildPipes=array();$boundaryChildOut='';$boundaryChildErr='';$boundaryChildExit=-1;
+$boundaryParentConvergenceFired=false;$boundaryGateReached=false;$boundaryGateReleased=false;$boundaryParentCompletionRead=false;$boundaryCompletionReached=false;$boundaryParentLessonHookFired=false;
+$boundaryConvergenceHook=function(int $caseId,int $lessonId) use(&$boundaryChild,&$boundaryChildPipes,&$boundaryParentConvergenceFired,&$boundaryGateReached,$boundaryCaseId,$boundaryEnv,$boundaryGateBarrier):void{
+    if($caseId!==$boundaryCaseId||$boundaryParentConvergenceFired)return;
+    $boundaryParentConvergenceFired=true;
+    $boundaryChild=proc_open(array(PHP_BINARY,__DIR__.'/meet-settlement-automatic-race-helper.php'),array(0=>array('pipe','r'),1=>array('pipe','w'),2=>array('pipe','w')),$boundaryChildPipes,null,$boundaryEnv);
+    if(is_resource($boundaryChild))fclose($boundaryChildPipes[0]);
+    $deadline=microtime(true)+15.0;
+    while(is_resource($boundaryChild)&&!is_file($boundaryGateBarrier)&&microtime(true)<$deadline)usleep(25000);
+    $boundaryGateReached=is_file($boundaryGateBarrier);
+};
+add_action('dzn_phase_2a2p_before_settlement_convergence',$boundaryConvergenceHook,10,2);
+$boundaryCompletionCheckHook=function(int $caseId,int $outcomeId) use(&$boundaryGateReleased,$boundaryCaseId,$boundaryGateRelease):void{
+    if($caseId!==$boundaryCaseId||$boundaryGateReleased)return;
+    $boundaryGateReleased=true;
+    file_put_contents($boundaryGateRelease,'1');
+};
+add_action('dzn_phase_2a2p_before_completion_check',$boundaryCompletionCheckHook,10,2);
+$boundaryLessonHook=function(int $caseId,int $lessonId,int $outcomeId) use(&$boundaryParentLessonHookFired,&$boundaryCompletionReached,$boundaryCaseId,$boundaryCompletionBarrier):void{
+    if($caseId!==$boundaryCaseId||$boundaryParentLessonHookFired)return;
+    $boundaryParentLessonHookFired=true;
+    $deadline=microtime(true)+15.0;
+    while(!is_file($boundaryCompletionBarrier)&&microtime(true)<$deadline)usleep(25000);
+    $boundaryCompletionReached=is_file($boundaryCompletionBarrier);
+};
+add_action('dzn_phase_2a2p_before_lesson_completion',$boundaryLessonHook,10,3);
+$boundaryParentResult=null;$boundaryParentError=null;
+try{
+    $boundaryParentResult=CanonicalAttendanceSettlementSystemActor::run(fn()=> $intake->settlePending($boundaryCaseId));
+}catch(Throwable $error){
+    $boundaryParentError=$error;
+}finally{
+    remove_action('dzn_phase_2a2p_before_settlement_convergence',$boundaryConvergenceHook,10);
+    remove_action('dzn_phase_2a2p_before_completion_check',$boundaryCompletionCheckHook,10);
+    remove_action('dzn_phase_2a2p_before_lesson_completion',$boundaryLessonHook,10);
+}
+$boundaryCompletionEvent=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_lesson_lifecycle_events WHERE lesson_id=%d AND to_state='completed' ORDER BY id DESC LIMIT 1",$boundaryLessonId));
+$boundaryParentSettledAt=gmdate('Y-m-d H:i:s');
+$boundaryBoundaryDeadline=microtime(true)+5.0;
+while(gmdate('Y-m-d H:i:s')<=$boundaryParentSettledAt&&microtime(true)<$boundaryBoundaryDeadline)usleep(50000);
+file_put_contents($boundaryCompletionRelease,'1');
+$boundaryWaitDeadline=microtime(true)+15.0;
+while(!is_file($boundaryDone)&&microtime(true)<$boundaryWaitDeadline)usleep(25000);
+if(is_array($boundaryChildPipes)){
+    if(isset($boundaryChildPipes[1])&&is_resource($boundaryChildPipes[1]))$boundaryChildOut=(string)stream_get_contents($boundaryChildPipes[1]);
+    if(isset($boundaryChildPipes[2])&&is_resource($boundaryChildPipes[2]))$boundaryChildErr=(string)stream_get_contents($boundaryChildPipes[2]);
+    foreach($boundaryChildPipes as$pipe)if(is_resource($pipe))fclose($pipe);
+}
+if(is_resource($boundaryChild))$boundaryChildExit=proc_close($boundaryChild);
+$boundaryDecoded=json_decode($boundaryChildOut,true);
+dzn_mas_assert($boundaryParentConvergenceFired===true&&$boundaryGateReached===true&&$boundaryGateReleased===true&&$boundaryParentLessonHookFired===true&&$boundaryCompletionReached===true&&is_file($boundaryCompletionRelease)&&is_file($boundaryDone),'completion boundary race must prove both workers passed the gate, both read authorised before completion, and the loser resumed after the boundary');
+dzn_mas_assert($boundaryParentError===null&&is_array($boundaryParentResult)&&(string)($boundaryParentResult['state']??'')==='settled'&&empty($boundaryParentResult['requires_review'])&&empty($boundaryParentResult['already_settled']),'completion boundary winner must settle without false review: '.($boundaryParentError?$boundaryParentError->getMessage():'no-error'));
+dzn_mas_assert($boundaryChildExit===0&&is_array($boundaryDecoded)&&($boundaryDecoded['ok']??false)===true&&($boundaryDecoded['gate_passed']??false)===true&&($boundaryDecoded['completion_paused']??false)===true&&($boundaryDecoded['state']??'')==='settled'&&empty($boundaryDecoded['requires_review'])&&empty($boundaryDecoded['already_settled']),'completion boundary loser must converge across the UTC-second boundary without false review: '.wp_json_encode(array('exit'=>$boundaryChildExit,'stdout'=>$boundaryChildOut,'stderr'=>$boundaryChildErr)));
+dzn_mas_assert((int)($boundaryDecoded['connection_id']??0)>0&&(int)$boundaryDecoded['connection_id']!==$boundaryParentConnection&&(string)($boundaryDecoded['database']??'')===$boundaryDatabase,'completion boundary race must use a second database connection');
+$boundaryCaseAfter=$caseFor($boundaryLessonId,$boundaryVersionId);
+$boundaryOutcome=$outcome($boundaryLessonId);
+$boundaryLatest=$boundaryCaseAfter===null?null:$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE id=%d",(int)$boundaryCaseAfter->latest_decision_id));
+dzn_mas_assert($boundaryCaseAfter!==null&&(string)$boundaryCaseAfter->state==='settled'&&$boundaryOutcome!==null&&(string)$boundaryOutcome->outcome_code==='delivered'&&$outcomeCount($boundaryLessonId)===1&&$lessonState($boundaryLessonId)==='completed','completion boundary race must preserve one delivered outcome and completion');
+dzn_mas_assert($boundaryCompletionEvent!==null&&(string)$boundaryCompletionEvent->occurred_at===(string)$boundaryOutcome->recorded_at,'completion evidence time must derive from the durable shared delivered outcome recorded_at');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_commands WHERE result_lesson_id=%d AND operation='complete'",$boundaryLessonId))===1&&$lifecycleEvents($boundaryLessonId)===2,'completion boundary race must append exactly one completion command and lifecycle event');
+dzn_mas_assert($boundaryLatest!==null&&(string)$boundaryLatest->decision_kind==='settlement_completed'&&(string)$boundaryLatest->state_after==='settled'&&(int)$boundaryLatest->result_outcome_id===(int)$boundaryOutcome->id&&(int)$boundaryLatest->decision_sequence===(int)$boundaryInitialRow->decision_sequence+1,'completion boundary race must record one exact settlement acknowledgement after the assessment');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment'",$boundaryCaseId))===$boundaryAssessmentBefore&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$boundaryCaseId))===1&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='settlement_completed'",$boundaryCaseId))===1,'completion boundary race must append no replacement assessment and exactly one settlement decision/command');
+dzn_mas_assert((int)($boundaryParentResult['decision_id']??0)===(int)$boundaryLatest->id&&(int)($boundaryDecoded['decision_id']??0)===(int)$boundaryLatest->id&&(int)($boundaryDecoded['settlement_outcome_id']??0)===(int)$boundaryOutcome->id,'completion boundary race must return the exact recorded settlement decision and outcome to both workers');
+foreach((array)glob($boundaryDir.'/*') as$file)if(is_file($file))@unlink($file);
+@rmdir($boundaryDir);
 
 echo "Meet attendance settlement runtime passed\n";

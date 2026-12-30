@@ -1020,6 +1020,10 @@ final class CanonicalAttendanceIntakeService {
             $settlement=$this->settlement->settleDelivered($caseId,$adminIntent,$attemptedPinId>0?$attemptedPinId:null,$adminIntent?null:$automaticDecisionId);
             $decisionId=$this->recordSettlementResult($caseId,(int)$settlement['outcome_id'],$attemptedPinId,$adminIntent?0:$automaticDecisionId);
         }catch(\InvalidArgumentException $error){
+            if($error instanceof CanonicalAttendanceSettlementPredecessorConflictException){
+                $freshCase=$this->repository->caseById($caseId);
+                return array('case_id'=>$caseId,'state'=>(string)($freshCase->state??$state),'converged'=>false,'already_settled'=>false,'settlement'=>null,'decision_id'=>null,'requires_review'=>true);
+            }
             $message=$error->getMessage();
             $refused=in_array($message,array('attendance_settlement_review_required','lesson_delivery_review_required'),true)
                 ||($adminIntent&&$message==='attendance_settlement_not_pending');
@@ -1190,6 +1194,7 @@ final class CanonicalAttendanceIntakeService {
             $settlement=$this->settlement->settleDelivered((int)$case->id,false,null,$assessmentDecisionId);
             $decisionId=$this->recordSettlementResult((int)$case->id,(int)$settlement['outcome_id'],0,$assessmentDecisionId);
         }catch(\InvalidArgumentException $error){
+            if($error instanceof CanonicalAttendanceSettlementPredecessorConflictException)return null;
             if(in_array($error->getMessage(),array('attendance_settlement_review_required','lesson_delivery_review_required'),true)){
                 $this->reconcilePendingCaseAssessment((int)$case->id,$assessmentDecisionId>0?$assessmentDecisionId:null);
                 return null;
@@ -1224,6 +1229,10 @@ final class CanonicalAttendanceIntakeService {
             $settlement=$this->settlement->settleDelivered($caseId,$adminIntent,$attemptedPinId>0?$attemptedPinId:null,$adminIntent?null:$automaticDecisionId);
             $decisionId=$this->recordSettlementResult($caseId,(int)$settlement['outcome_id'],$attemptedPinId,$adminIntent?0:$automaticDecisionId);
         }catch(\InvalidArgumentException $error){
+            if($error instanceof CanonicalAttendanceSettlementPredecessorConflictException){
+                $freshCase=$this->repository->caseById($caseId);
+                return array_merge($result,array('settlement'=>null,'decision_id'=>null,'state'=>(string)($freshCase->state??$fresh->state),'converged'=>false,'requires_review'=>true));
+            }
             $message=$error->getMessage();
             $refused=in_array($message,array('attendance_settlement_review_required','lesson_delivery_review_required'),true)
                 ||($adminIntent&&$message==='attendance_settlement_not_pending');

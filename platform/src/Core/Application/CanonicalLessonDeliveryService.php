@@ -167,9 +167,13 @@ final class CanonicalLessonDeliveryService {
      *        and validate the attendance intent; runs before any mutation or command write).
      * @param callable $pinOutcome function(int $outcomeId,?int $predecessorId,bool $created):void
      *        (runs under the same aggregate transaction after the delivered outcome is resolved).
+     * @param callable|null $validateSameIntentWinner function(?object $effective,object $lesson):void
+     *        (when supplied, proves the exact effective delivered outcome was produced by this
+     *        exact deterministic command key and that locked attendance authority is still the
+     *        exact attempted assessment or its settle winner; no new mutation or pin occurs).
      * @return array{lesson_id:int,outcome_id:int,predecessor_id:?int,created:bool,operation:string}
      */
-    public function resolveDeliveredOutcomeForIntent(int $lessonId,int $expectedPredecessorId,array $input,string $rawKey,callable $validateIntent,callable $pinOutcome):array{
+    public function resolveDeliveredOutcomeForIntent(int $lessonId,int $expectedPredecessorId,array $input,string $rawKey,callable $validateIntent,callable $pinOutcome,?callable $validateSameIntentWinner=null):array{
         $this->capability();
         if($lessonId<1)throw new \InvalidArgumentException('Canonical Lesson identity required');
         if($expectedPredecessorId<0)throw new \InvalidArgumentException('Expected delivery predecessor required');
@@ -184,6 +188,32 @@ final class CanonicalLessonDeliveryService {
             if($expectedPredecessorId>0){
                 if(!$effective||$effectiveId!==$expectedPredecessorId)throw new \InvalidArgumentException('stale_delivery_outcome');
             }elseif($effective!==null){
+                // A concurrent worker for the exact same deterministic intent key may already have
+                // published this effective delivered outcome. Adopt it only after proving the command
+                // identity/outcome linkage and the locked attendance authority for this attempt.
+                if($validateSameIntentWinner!==null){
+                    $winnerCommand=$this->repository->command($digest);
+                    $sameIntentWinner=$winnerCommand
+                        &&(int)$winnerCommand->lesson_id===$lessonId
+                        &&(int)($winnerCommand->result_outcome_id??0)===$effectiveId
+                        &&(string)($winnerCommand->command_domain??'')===self::DOMAIN
+                        &&(string)($winnerCommand->operation??'')==='record_outcome'
+                        &&(string)($winnerCommand->result_state??'')==='recorded'
+                        &&($winnerCommand->supersedes_outcome_id??null)===null
+                        &&(string)($winnerCommand->outcome_code??'')==='delivered'
+                        &&(string)($winnerCommand->reason_code??'')===(string)$intent['reason_code']
+                        &&(string)($winnerCommand->evidence_channel??'')===(string)$intent['evidence_channel']
+                        &&hash_equals((string)($winnerCommand->evidence_reference_digest??''),(string)$intent['evidence_reference_digest'])
+                        &&(string)$effective->outcome_code==='delivered'
+                        &&(string)($effective->reason_code??'')===(string)$intent['reason_code']
+                        &&(string)($effective->evidence_channel??'')===(string)$intent['evidence_channel']
+                        &&hash_equals((string)($effective->evidence_reference_digest??''),(string)$intent['evidence_reference_digest']);
+                    if($sameIntentWinner){
+                        $validateSameIntentWinner($effective,$lesson);
+                        $this->repository->commit();
+                        return array('lesson_id'=>$lessonId,'outcome_id'=>$effectiveId,'predecessor_id'=>$effectiveId,'created'=>false,'operation'=>'converge_same_intent','converged'=>true);
+                    }
+                }
                 throw new \InvalidArgumentException('stale_delivery_outcome');
             }
             // Attendance case lock and exact intent/predecessor validation occur before any delivery

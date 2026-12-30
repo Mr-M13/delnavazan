@@ -177,9 +177,12 @@ final class CanonicalAttendanceSettlementService {
                 // Automatic settlement carries its assessment identity and exact delivery predecessor
                 // into the canonical delivery transaction. It never rereads a newer administrative
                 // review/delivery outcome and corrects or records against it.
+                // Include the exact attempted automatic assessment decision in the deterministic
+                // delivery key so a concurrent worker can prove whether the effective outcome was
+                // produced for this exact assessment before converging or refusing.
                 $deliveryKey=$automaticPredecessorId>0
-                    ?'attendance-settlement-correct-'.$uid.'-'.$automaticPredecessorId
-                    :'attendance-settlement-outcome-'.$uid;
+                    ?'attendance-settlement-correct-'.$uid.'-'.$automaticPredecessorId.'-d'.$automaticDecisionId
+                    :'attendance-settlement-outcome-'.$uid.'-d'.$automaticDecisionId;
                 try{
                     $resolved=$this->delivery->resolveDeliveredOutcomeForIntent(
                         $lessonId,
@@ -194,10 +197,16 @@ final class CanonicalAttendanceSettlementService {
                         function(?object $effective,object $lesson) use($caseId,$automaticDecisionId):void{
                             $this->assertAutomaticAssessmentAuthoritative($caseId,$automaticDecisionId,true);
                         },
-                        static function(int $outcomeId,?int $predecessorId,bool $created):void{}
+                        static function(int $outcomeId,?int $predecessorId,bool $created):void{},
+                        function(?object $effective,object $lesson) use($caseId,$automaticDecisionId):void{
+                            $this->assertAutomaticAssessmentPendingOrExactWinner($caseId,$automaticDecisionId,$effective,true);
+                        }
                     );
                 }catch(\InvalidArgumentException $error){
-                    if($error->getMessage()==='stale_delivery_outcome')throw new \InvalidArgumentException('attendance_settlement_review_required');
+                    if($error->getMessage()==='stale_delivery_outcome'){
+                        if($expectedAutomaticDecisionId!==null)throw new CanonicalAttendanceSettlementPredecessorConflictException('attendance_settlement_review_required');
+                        throw new \InvalidArgumentException('attendance_settlement_review_required');
+                    }
                     throw $error;
                 }
                 $deliveredOutcomeId=(int)($resolved['outcome_id']??0);
@@ -277,6 +286,34 @@ final class CanonicalAttendanceSettlementService {
             throw new \InvalidArgumentException('attendance_settlement_review_required');
         }
         return array('lesson_id'=>$lessonId,'outcome_id'=>$verified,'lesson_state'=>'completed','converged'=>true,'concurrent_winner'=>true);
+    }
+
+    /**
+     * Validate a concurrent same-intent automatic winner: the locked case must still point at the
+     * exact attempted automatic assessment (pending) or at its exact settled winner, and any
+     * existing effective outcome must be that winner's recorded delivered outcome.
+     */
+    private function assertAutomaticAssessmentPendingOrExactWinner(int $caseId,int $decisionId,?object $effective,bool $lock=false):void{
+        $case=$this->repository->caseById($caseId,$lock);
+        if(!$case)throw new \InvalidArgumentException('attendance_settlement_review_required');
+        $state=(string)$case->state;
+        if($state==='settlement_pending'){
+            $latest=$case->latest_decision_id===null?0:(int)$case->latest_decision_id;
+            if($latest!==$decisionId)throw new \InvalidArgumentException('attendance_settlement_review_required');
+            if($decisionId>0){
+                $decision=$this->repository->decision($decisionId,$lock);
+                if(!$decision||!in_array((string)($decision->decision_kind??''),array('assessment','anomaly_opened','late_evidence_review'),true)){
+                    throw new \InvalidArgumentException('attendance_settlement_review_required');
+                }
+            }
+            return;
+        }
+        if($state==='settled'&&$effective!==null&&(string)($effective->outcome_code??'')==='delivered'){
+            $exact=$this->exactAutomaticSettlementOutcome($caseId,$decisionId,$lock);
+            if($exact<1||$exact!==(int)$effective->id)throw new \InvalidArgumentException('attendance_settlement_review_required');
+            return;
+        }
+        throw new \InvalidArgumentException('attendance_settlement_review_required');
     }
 
     /**

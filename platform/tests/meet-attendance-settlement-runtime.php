@@ -3046,7 +3046,7 @@ try{
     ));
     $legacySetConnections((string)$legacyNegativeRecovery['occurrence']['start']);
     $legacyRecoveryState=$wpdb->update($p.'canonical_attendance_cases',array('state'=>'settlement_pending','updated_at'=>gmdate('Y-m-d H:i:s')),array('id'=>(int)$legacyNegativeRecovery['case']->id));
-    dzn_mas_assert($legacyRecoveryState===1,'legacy organizer-plus-one recovery fixture must be pending');
+    dzn_mas_assert($legacyRecoveryState!==false&&(string)$caseFor((int)$legacyNegativeRecovery['occurrence']['lesson_id'],(int)$legacyNegativeRecovery['occurrence']['version_id'])->state==='settlement_pending','legacy organizer-plus-one recovery fixture must be pending');
     $legacyRecoveryResult=CanonicalAttendanceSettlementSystemActor::run(fn()=> $intake->settlePending((int)$legacyNegativeRecovery['case']->id));
     dzn_mas_assert(!empty($legacyRecoveryResult['requires_review'])&&(string)($legacyRecoveryResult['state']??'')==='ready_for_review','legacy organizer-plus-one pending recovery must return to review');
     dzn_mas_assert($outcomeCount((int)$legacyNegativeRecovery['occurrence']['lesson_id'])===0&&$lessonState((int)$legacyNegativeRecovery['occurrence']['lesson_id'])==='authorised','legacy organizer-plus-one pending recovery must not deliver or complete');
@@ -3059,7 +3059,7 @@ try{
     ));
     $legacySetConnections((string)$legacyNegativeReplay['occurrence']['start']);
     $legacyReplayState=$wpdb->update($p.'canonical_attendance_cases',array('state'=>'settlement_pending','updated_at'=>gmdate('Y-m-d H:i:s')),array('id'=>(int)$legacyNegativeReplay['case']->id));
-    dzn_mas_assert($legacyReplayState===1,'legacy organizer-plus-one replay fixture must be pending');
+    dzn_mas_assert($legacyReplayState!==false&&(string)$caseFor((int)$legacyNegativeReplay['occurrence']['lesson_id'],(int)$legacyNegativeReplay['occurrence']['version_id'])->state==='settlement_pending','legacy organizer-plus-one replay fixture must be pending');
     $legacyReplayEntry=$legacyNegativeReplay['inputs'][1];
     $legacyReplayResult=$intake->ingestProviderEvidence((int)$legacyNegativeReplay['occurrence']['lesson_id'],(int)$legacyNegativeReplay['occurrence']['version_id'],$legacyReplayEntry['input'],$legacyReplayEntry['key']);
     dzn_mas_assert((string)($legacyReplayResult['state']??'')==='ready_for_review'&&empty($legacyReplayResult['settlement']),'legacy organizer-plus-one exact replay must return to review instead of settling');

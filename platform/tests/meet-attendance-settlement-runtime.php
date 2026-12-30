@@ -3969,8 +3969,8 @@ try{
 // 5aw/5ax. Settled-case reread is bound to the winning settlement decision's exact delivered
 // outcome. A concurrent settlement followed by a superseding review_required (5aw) or delivered
 // successor (5ax) must make the stale attempt fail rather than correct/acknowledge a successor.
-$pendingSettlementRaceFixture=function(string $label,int $pastSeconds) use($occurrence,$meetChain,$directMapAccount,$directProviderIngest,$directProviderInput,$directObserved,$runSuffix,$caseFor):array{
-    $o=$occurrence($meetChain,$label,$pastSeconds);
+$pendingSettlementRaceFixture=function(string $label,int $pastSeconds,?array $chainOverride=null) use($occurrence,$meetChain,$directMapAccount,$directProviderIngest,$directProviderInput,$directObserved,$runSuffix,$caseFor):array{
+    $o=$occurrence($chainOverride??$meetChain,$label,$pastSeconds);
     $teacher='acct-'.$label.'-t-'.$runSuffix;
     $student='acct-'.$label.'-s-'.$runSuffix;
     $directMapAccount('google_meet','teacher',(int)$o['teacher_id'],$teacher,$label.'-t');
@@ -4116,7 +4116,7 @@ foreach(array('review'=>'review_required','delivered'=>'delivered') as$finalMode
 // race to a superseding review_required (5ba) or delivered successor (5bb) must refuse at the
 // checked mutation boundary without correcting or adopting the successor.
 foreach(array('review'=>'review_required','delivered'=>'delivered') as$inflightMode=>$inflightExpectedCode){
-    [$inflightOccurrence,$inflightCase]=$pendingSettlementRaceFixture('settlement-inflight-intent-'.$inflightMode,400);
+    [$inflightOccurrence,$inflightCase]=$pendingSettlementRaceFixture('settlement-inflight-intent-'.$inflightMode,400,$pendingChain);
     $inflightCaseId=(int)$inflightCase->id;
     $inflightLessonId=(int)$inflightOccurrence['lesson_id'];
     $inflightInterruptHook=function(int $caseId,int $outcomeId) use($inflightCaseId):void{
@@ -4185,7 +4185,7 @@ foreach(array('review'=>'review_required','delivered'=>'delivered') as$inflightM
 // 5bc. Administrative finalization must verify its pinned intent is still authoritative: a second
 // administrator recording record_no_change after delivery work but before the older finalization
 // resumes must leave closed_no_change intact with no stale final decision or command.
-[$recloseOccurrence,$recloseCase]=$pendingSettlementRaceFixture('settlement-final-record-no-change',300);
+[$recloseOccurrence,$recloseCase]=$pendingSettlementRaceFixture('settlement-final-record-no-change',300,$recoveryChain);
 $recloseCaseId=(int)$recloseCase->id;
 $recloseLessonId=(int)$recloseOccurrence['lesson_id'];
 $recloseExpectedVersion=(int)$recloseCase->case_version;
@@ -4223,7 +4223,7 @@ dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}cano
 // outcome must refuse ordinary recovery and stale direct settlement instead of rebasing to
 // current delivery truth; a fresh explicit adjudication with the current case version may pin
 // and settle.
-[$unpinnedOccurrence,$unpinnedCase]=$pendingSettlementRaceFixture('settlement-unpinned-admin-intent',200);
+[$unpinnedOccurrence,$unpinnedCase]=$pendingSettlementRaceFixture('settlement-unpinned-admin-intent',200,$claimChain);
 $unpinnedCaseId=(int)$unpinnedCase->id;
 $unpinnedLessonId=(int)$unpinnedOccurrence['lesson_id'];
 $unpinnedLimits=CanonicalAttendanceRule::policy((string)$unpinnedCase->rule_version);

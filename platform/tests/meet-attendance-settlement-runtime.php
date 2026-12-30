@@ -4854,7 +4854,7 @@ $pinADecision=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attenda
 $pinAId=(int)($pinADecision->id??0);$pinAOutcomeId=(int)($pinADecision->result_outcome_id??0);
 dzn_mas_assert($pinAId>0&&$pinAOutcomeId>0&&$lessonState($pinReuseLessonId)==='authorised','distinct-pin fixture must hold pending pin A with delivered outcome D and authorised Lesson');
 $pinBResult=null;$pinBHookFired=false;$pinBSnapshot=null;
-$pinBHook=function(int $caseId,int $outcomeId) use(&$pinBResult,&$pinBHookFired,&$pinBSnapshot,$pinReuseCaseId,$pinAOutcomeId,$pinAKey,$intake,$wpdb,$p,$runSuffix,$outcomeCount):void{
+$pinBHook=function(int $caseId,int $outcomeId) use(&$pinBResult,&$pinBHookFired,&$pinBSnapshot,$pinReuseCaseId,$pinReuseLessonId,$pinAOutcomeId,$pinAKey,$intake,$wpdb,$p,$runSuffix,$outcomeCount):void{
     if($caseId!==$pinReuseCaseId||$pinBHookFired)return;
     $pinBHookFired=true;
     $previousUser=get_current_user_id();

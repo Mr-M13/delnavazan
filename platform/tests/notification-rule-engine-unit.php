@@ -1107,6 +1107,22 @@ $GLOBALS['wpdb']->query("DELETE FROM wp_dzn_commercial_purchases WHERE offer_id=
 $GLOBALS['wpdb']->query("UPDATE wp_dzn_post_intro_preparations SET offer_id=NULL WHERE booking_request_id IN (201,202)");
 $GLOBALS['wpdb']->wpdbLastResultMode = false;
 
+/* ORP-NOT-005: ordinary resend/reminder must not clear an unknown/ambiguous hand-off block. */
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_post_intro_preparations SET state='checkout_pending',student_action_at=NULL,offer_id=NULL WHERE booking_request_id IN (201,202)");
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',updated_at='2026-01-01 00:00:00',handed_off_at=NULL,last_error_code=NULL WHERE delivery_id=201 AND notification_kind='post_intro_invitation'");
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',updated_at='2026-01-01 00:00:00',handed_off_at=NULL,last_error_code='handoff_outcome_unknown' WHERE delivery_id=202 AND notification_kind='post_intro_invitation'");
+$ambResendAuditBefore = $auditCount('post_intro.payment_link_resend');
+$ambResendRefused = false;
+try { $postIntroAdmin->resendPaymentLink(202, 'orp-not-005-amb-resend'); }
+catch (\InvalidArgumentException $error) { $ambResendRefused = $error->getMessage() === 'notification_ambiguity_review_required'; }
+check('ORP-NOT-005: resend refuses unknown hand-off invitation without requeue/audit', $ambResendRefused && $auditCount('post_intro.payment_link_resend') === $ambResendAuditBefore && (string) $notificationRow(202, 'post_intro_invitation')->state === 'failed');
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',updated_at='2026-01-01 00:00:00',handed_off_at=NULL,last_error_code='mobile_unknown_sms' WHERE delivery_id=201 AND notification_kind='post_intro_reminder'");
+$ambReminderAuditBefore = $auditCount('post_intro.payment_reminder');
+$ambReminderRefused = false;
+try { $postIntroAdmin->sendReminder(201, 'orp-not-005-amb-reminder'); }
+catch (\InvalidArgumentException $error) { $ambReminderRefused = $error->getMessage() === 'notification_ambiguity_review_required'; }
+check('ORP-NOT-005: reminder refuses unknown hand-off reminder without requeue/audit', $ambReminderRefused && $auditCount('post_intro.payment_reminder') === $ambReminderAuditBefore && (string) $notificationRow(201, 'post_intro_reminder')->state === 'failed');
+
 $engineReflection = new \ReflectionClass(\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEngine::class);
 $engineProbe = $engineReflection->newInstanceWithoutConstructor();
 $normaliseProbe = $engineReflection->getMethod('normaliseProviderResult');

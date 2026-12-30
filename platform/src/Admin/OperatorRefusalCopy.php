@@ -229,6 +229,7 @@ final class OperatorRefusalCopy {
         'notification_action_idempotency_key_required' => 'The notification action is missing its unique key. Reload the page and try again.',
         'notification_action_idempotency_conflict'     => 'This action key was already used for a different booking request or record. Reload the record before trying again.',
         'notification_action_duplicate_command'        => 'This notification action was already recorded; no duplicate notification was queued.',
+        'notification_ambiguity_review_required'       => 'The previous delivery outcome is unknown or ambiguous, so nothing was re-sent automatically. Review the provider delivery evidence and escalate before any manual retry.',
         'post_intro_transaction_start_failed'          => 'The notification action could not start a safe transaction, so nothing was changed. Retry in a moment.',
         'post_intro_transaction_commit_failed'         => 'The notification action could not be confirmed as saved. Reload the record and check the notification state before trying again.',
         'post_intro_purchase_lookup_failed'            => 'The paid-offer check could not be read safely, so no payment prompt was sent. Retry in a moment.',

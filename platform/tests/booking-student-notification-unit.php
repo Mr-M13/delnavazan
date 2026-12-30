@@ -188,10 +188,58 @@ namespace {
     $assert($smsStaleResult['state']==='failed'&&$smsStale->row->last_error_code==='handoff_outcome_unknown'&&(int)$smsStale->row->attempt_count===1,'A stale SMS-only term-payment notice must block instead of blindly resending SMS.');
     $assert(count($mailCalls)===$smsStaleMailBefore&&count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls)===$smsStaleMobileBefore,'A stale SMS-only row must reach neither mail nor mobile transport.');
 
+    // A changed invalid email must not overwrite the evidence of a prior unknown hand-off.
+    $staleInvalid=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository('sending',1);
+    $staleInvalid->row->student_account_email='not-an-email';
+    $staleInvalidMailBefore=count($mailCalls);$staleInvalidMobileBefore=count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls);
+    $staleInvalidResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$staleInvalid);
+    $assert($staleInvalidResult['state']==='failed'&&$staleInvalid->row->last_error_code==='handoff_outcome_unknown'&&(int)$staleInvalid->row->attempt_count===1,'A stale unknown hand-off must keep its reason/attempts even when the email is now invalid.');
+    $assert(count($mailCalls)===$staleInvalidMailBefore&&count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls)===$staleInvalidMobileBefore,'A stale row with invalid email must not call any transport.');
+
+    // Legacy retryable rows written for an ambiguous mobile outcome must block before resend.
+    $legacyAmbiguous=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository('retryable',1);
+    $legacyAmbiguous->row->last_error_code='mobile_retryable_whatsapp';
+    $legacyMailBefore=count($mailCalls);$legacyMobileBefore=count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls);
+    $legacyResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$legacyAmbiguous);
+    $assert($legacyResult['state']==='failed'&&$legacyAmbiguous->row->last_error_code==='handoff_outcome_unknown'&&$legacyAmbiguous->row->next_attempt_at===null,'A legacy retryable ambiguous row must block instead of resending.');
+    $assert(count($mailCalls)===$legacyMailBefore&&count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls)===$legacyMobileBefore,'A legacy ambiguous row must not reach any transport.');
+
     $exhausted=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository('sending',3);
     $exhaustedMailBefore=count($mailCalls);
     $failed=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$exhausted);
     $assert($failed['state']==='failed'&&$exhausted->row->last_error_code==='handoff_outcome_unknown'&&count($mailCalls)===$exhaustedMailBefore,'An ambiguous crashed handoff must stop at the bounded retry limit.');
+
+    // Ambiguous mobile outcomes must fail closed for review, not retry or hide behind a
+    // cancelled/disabled-email code; an accepted email keeps the unknown diagnostic visible.
+    \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=true;
+    $GLOBALS['mailAccepts']=true;
+    \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'unknown','reason'=>'provider_outcome_unknown','channels'=>array('whatsapp'=>array('acknowledged'=>false,'permanent_failure'=>null,'ambiguous'=>true)));
+    $unknownMobile=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
+    $unknownMobileCallsBefore=count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls);
+    $unknownMobileResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$unknownMobile);
+    $assert($unknownMobileResult['state']==='handed_off'&&$unknownMobile->row->last_error_code==='mobile_unknown_whatsapp'&&$unknownMobile->row->next_attempt_at===null,'Accepted email plus ambiguous mobile must stay handed off with the unknown diagnostic.');
+    $assert(count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls)===$unknownMobileCallsBefore+1,'Accepted email must attempt mobile once.');
+
+    \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=false;
+    $unknownDisabledEmail=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
+    $unknownDisabledCallsBefore=count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls);
+    $unknownDisabledResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$unknownDisabledEmail);
+    $assert($unknownDisabledResult['state']==='failed'&&$unknownDisabledEmail->row->last_error_code==='mobile_unknown_whatsapp'&&$unknownDisabledEmail->row->next_attempt_at===null,'Ambiguous mobile with disabled email must block as failed, not cancel or retry.');
+    $assert(count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls)===$unknownDisabledCallsBefore+1,'Ambiguous mobile with disabled email must attempt mobile once.');
+    try{\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$unknownDisabledEmail);throw new \RuntimeException('An unknown mobile hand-off was dispatched again.');}catch(\InvalidArgumentException){}
+    $assert(count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls)===$unknownDisabledCallsBefore+1,'An unknown mobile hand-off must not be resent by a later worker pass.');
+
+    \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=true;
+    \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'unknown','reason'=>'provider_outcome_unknown','channels'=>array('sms'=>array('acknowledged'=>false,'permanent_failure'=>null,'ambiguous'=>true)));
+    $unknownSmsOnly=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
+    $unknownSmsOnly->row->notification_kind='term_payment_teacher';
+    $unknownSmsMailBefore=count($mailCalls);$unknownSmsCallsBefore=count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls);
+    $unknownSmsResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$unknownSmsOnly);
+    $assert($unknownSmsResult['state']==='failed'&&$unknownSmsOnly->row->last_error_code==='mobile_unknown_sms'&&$unknownSmsOnly->row->next_attempt_at===null,'An ambiguous SMS-only term-payment notice must block as failed.');
+    $assert(count($mailCalls)===$unknownSmsMailBefore&&count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls)===$unknownSmsCallsBefore+1,'An ambiguous SMS-only row must attempt mobile once and send no mail.');
+    try{\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$unknownSmsOnly);throw new \RuntimeException('An unknown SMS-only hand-off was dispatched again.');}catch(\InvalidArgumentException){}
+    $assert(count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls)===$unknownSmsCallsBefore+1,'An unknown SMS-only hand-off must not be resent by a later worker pass.');
+    \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'accepted','channel'=>'whatsapp');
 
     $confirmed=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
     $confirmed->row->id=82;
@@ -307,6 +355,17 @@ namespace {
     $assert($ambiguousCallsAfter===$ambiguousCallsBefore+1,'The ambiguous SMS must have been attempted exactly once.');
     \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$ambiguousSms);
     $assert($ambiguousSms->row->state==='failed'&&count(\Delnavazan\Platform\Integrations\SmsIrAdapter::$calls)===$ambiguousCallsAfter,'A later worker pass must not resend an ambiguous SMS.');
+
+    // Rows persisted retryable as sms_outcome_unknown by the previous release must block before
+    // acquiring a lease or calling the SMS provider.
+    $legacyAllocationAmbiguous=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingAllocationRepository('retryable');
+    $legacyAllocationAmbiguous->row->last_error_code='sms_outcome_unknown';
+    $legacyAllocationCallsBefore=count(\Delnavazan\Platform\Integrations\SmsIrAdapter::$calls);
+    \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$legacyAllocationAmbiguous);
+    $assert($legacyAllocationAmbiguous->row->state==='failed'&&$legacyAllocationAmbiguous->row->last_error_code==='sms_outcome_unknown'&&$legacyAllocationAmbiguous->row->next_attempt_at===null,'A legacy retryable allocation ambiguity row must become failed without resending.');
+    $assert(count(\Delnavazan\Platform\Integrations\SmsIrAdapter::$calls)===$legacyAllocationCallsBefore,'A legacy allocation ambiguity row must not call SMS.');
+    \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$legacyAllocationAmbiguous);
+    $assert(count(\Delnavazan\Platform\Integrations\SmsIrAdapter::$calls)===$legacyAllocationCallsBefore,'A blocked legacy allocation ambiguity row must never resend.');
     $GLOBALS['mailAccepts']=true;
 
     // An ambiguous SMS beside an accepted email remains handed off with the SMS diagnostic visible.

@@ -29,6 +29,13 @@ $replay=$service->recover($failed,$suffix.'-recovery-command-000');
 $assert(!empty($replay['replayed']),'Recovery replay was not idempotent.');
 $assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type='booking_request.notification_recovery'")===1,'Recovery audit was duplicated.');
 
+$wpdb->update($p.'booking_request_student_notifications',array('state'=>'failed','next_attempt_at'=>null,'last_error_code'=>'handoff_outcome_unknown','attempt_count'=>1,'updated_at'=>$now),array('id'=>$failed));
+$ambiguousPreview=$service->preview($failed);
+$assert(empty($ambiguousPreview['eligible'])&&str_contains((string)($ambiguousPreview['reason']??''),'unknown or ambiguous'),'An unknown hand-off outcome must not be eligible for ordinary recovery.');
+$ambiguousResult=$service->recover($failed,$suffix.'-recovery-command-ambiguous');
+$assert(($ambiguousResult['state']??'')==='failed'&&($ambiguousResult['reason']??'')==='notification_ambiguity_review_required'&&empty($ambiguousResult['replayed']),'Ordinary recovery must refuse an ambiguous hand-off.');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}booking_request_student_notifications WHERE id=%d",$failed))==='failed','Ordinary recovery requeued an ambiguous hand-off.');
+
 $wpdb->update($p.'booking_request_student_notifications',array('state'=>'failed','last_error_code'=>'contact_unusable','attempt_count'=>1),array('id'=>$failed));
 $wpdb->update($p.'booking_requests',array('lifecycle_status'=>'closed','resolution_state'=>'cancelled'),array('id'=>$request));
 $wpdb->update($p.'booking_request_teacher_deliveries',array('state'=>'cancelled'),array('id'=>$delivery));

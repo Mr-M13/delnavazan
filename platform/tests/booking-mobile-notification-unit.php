@@ -97,11 +97,17 @@ namespace {
     $result = $dispatcher->dispatch($student, 'booking.confirmed.student', $confirmedVariables);
     $assert(($result['state'] ?? '') === 'skipped' && count($sms) === 0, 'a student event must not fall back to SMS');
 
-    // 5. A transient WhatsApp failure remains retryable when SMS is disabled for the event.
+    // 5. An ambiguous WhatsApp transport outcome must remain unknown and never auto-retry.
     $waTransient = static fn(string $to, int $notificationId, string $eventKey, array $parameters): array => array('acknowledged' => false, 'permanent_failure' => null, 'ambiguous' => true);
     $dispatcher = new BookingNotificationMobileDispatcher($settings, $configuration, $policy, $notSuppressed, $waTransient, $noSms);
     $result = $dispatcher->dispatch($student, 'booking.confirmed.student', $confirmedVariables);
-    $assert(($result['state'] ?? '') === 'retryable', 'transient WhatsApp failure must stay retryable');
+    $assert(($result['state'] ?? '') === 'unknown' && ($result['reason'] ?? '') === 'provider_outcome_unknown' && !empty($result['channels']['whatsapp']['ambiguous']), 'ambiguous WhatsApp failure must stay an unknown outcome');
+
+    // 5b. An ambiguous SMS transport outcome must also stay unknown with its channel evidence.
+    $teacherSmsAmbiguous = static fn(string $to, int $notificationId, string $body): array => array('acknowledged' => false, 'permanent_failure' => null, 'ambiguous' => true);
+    $dispatcher = new BookingNotificationMobileDispatcher($settings, $configuration, $smsOnlyTeacher, $notSuppressed, $wa, $teacherSmsAmbiguous);
+    $teacherAmbiguous = $dispatcher->dispatch($student, 'booking.new.teacher', $teacherVariables);
+    $assert(($teacherAmbiguous['state'] ?? '') === 'unknown' && ($teacherAmbiguous['reason'] ?? '') === 'provider_outcome_unknown' && !empty($teacherAmbiguous['channels']['sms']['ambiguous']), 'ambiguous SMS failure must stay an unknown outcome');
 
     // 6. A suppression blocks mobile hand-off.
     $suppressed = static fn(string $audience, int $id, string $eventKey): bool => true;

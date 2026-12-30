@@ -1,7 +1,10 @@
 <?php
 namespace Delnavazan\Platform\Integrations;
 
+require_once dirname(__DIR__).'/Core/Application/NotificationHandoffAmbiguity.php';
+
 use Delnavazan\Platform\Core\Application\IntegrationSettingsService;
+use Delnavazan\Platform\Core\Application\NotificationHandoffAmbiguity;
 use Delnavazan\Platform\Core\Application\NotificationSuppressionGuard;
 use Delnavazan\Platform\Core\Application\PortalNotificationRecorder;
 use Delnavazan\Platform\Core\Application\SmsProviderRoutingPolicy;
@@ -41,6 +44,12 @@ final class BookingAllocationNotificationWorker {
             if(!$row||!in_array($row->state,array('queued','retryable','sending'),true)){$repo->commit();return;}
             $active=$row->offer_state==='pending'&&(int)$row->active_slot===1&&(string)$row->deadline_at>$now&&$row->lifecycle_status==='submitted'&&$row->resolution_state==='unresolved'&&$row->privacy_erased_at===null;
             if(!$active){$repo->updateNotification($id,(string)$row->state,array('state'=>'cancelled','next_attempt_at'=>null,'updated_at'=>$now));$repo->commit();return;}
+            // Rows persisted retryable by the previous release after an ambiguous SMS outcome
+            // must be blocked before a new lease/transport call, not resent once on upgrade.
+            if((string)$row->state==='retryable'&&NotificationHandoffAmbiguity::isCode($row->last_error_code??null)){
+                $repo->updateNotification($id,'retryable',array('state'=>'failed','last_error_code'=>(string)($row->last_error_code??'sms_outcome_unknown'),'next_attempt_at'=>null,'lease_expires_at'=>null,'updated_at'=>$now));
+                $repo->commit();return;
+            }
             if($row->state==='sending'){
                 // A previous process may have handed mail to the provider. Never
                 // blindly resend an outcome-unknown message.

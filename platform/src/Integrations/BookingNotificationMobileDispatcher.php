@@ -78,7 +78,14 @@ final class BookingNotificationMobileDispatcher {
         }
         if ($results === array()) return self::skipped('no_enabled_mobile_channel');
         foreach ($results as $result) if (!empty($result['acknowledged'])) return array('state' => 'accepted', 'channels' => $results);
-        foreach ($results as $result) if (($result['permanent_failure'] ?? null) === null) return array('state' => 'retryable', 'channels' => $results);
+        // An absent permanent failure (or explicit ambiguity) cannot be proven unaccepted:
+        // carrier/API transport errors, timeouts and 5xx/429 responses may have reached the
+        // provider. Preserve that unknown outcome so the worker blocks it for review instead
+        // of scheduling a blind resend.
+        foreach ($results as $result) {
+            if (!empty($result['ambiguous'])) return array('state' => 'unknown', 'reason' => 'provider_outcome_unknown', 'channels' => $results);
+            if (trim((string) ($result['permanent_failure'] ?? '')) === '') return array('state' => 'unknown', 'reason' => 'provider_outcome_unknown', 'channels' => $results);
+        }
         return array('state' => 'failed', 'channels' => $results);
     }
 

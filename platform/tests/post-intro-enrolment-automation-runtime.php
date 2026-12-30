@@ -2215,7 +2215,7 @@ $raceResetInvitation = static function (int $requestId) use ($wpdb, $p): void {
         "UPDATE {$p}booking_request_student_notifications n
          INNER JOIN {$p}booking_request_teacher_deliveries d ON d.id=n.delivery_id
          SET n.state='failed',n.attempt_count=1,n.next_attempt_at=NULL,n.lease_token_digest=NULL,
-             n.lease_expires_at=NULL,n.last_error_code='race_fixture',n.handed_off_at=NULL,
+             n.lease_expires_at=NULL,n.last_error_code='pre_send_retryable_race_fixture',n.handed_off_at=NULL,
              n.updated_at='2026-01-01 00:00:00'
          WHERE d.booking_request_id=%d AND n.notification_kind='post_intro_invitation'",
         $requestId
@@ -2226,7 +2226,7 @@ $raceResetReminderFailed = static function (int $requestId) use ($wpdb, $p): voi
         "UPDATE {$p}booking_request_student_notifications n
          INNER JOIN {$p}booking_request_teacher_deliveries d ON d.id=n.delivery_id
          SET n.state='failed',n.attempt_count=1,n.next_attempt_at=NULL,n.lease_token_digest=NULL,
-             n.lease_expires_at=NULL,n.last_error_code='race_fixture',n.handed_off_at=NULL,
+             n.lease_expires_at=NULL,n.last_error_code='pre_send_retryable_race_fixture',n.handed_off_at=NULL,
              n.updated_at='2026-01-01 00:00:00'
          WHERE d.booking_request_id=%d AND n.notification_kind='post_intro_reminder'",
         $requestId

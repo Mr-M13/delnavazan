@@ -57,8 +57,8 @@ final class BookingNotificationRecoveryService {
             $now=NotificationSupport::now();$actor=NotificationSupport::actor();
             $reason='';
             if((string)$row->state!=='failed')$reason='notification_not_retryable';
-            elseif(!NotificationHandoffAmbiguity::permitsManualRequeue($row->last_error_code??null,(string)$row->state,(int)$row->attempt_count))$reason='notification_ambiguity_review_required';
             elseif(!BookingNotificationRelevance::isStillRelevant($payload))$reason='invitation_stale';
+            elseif(!NotificationHandoffAmbiguity::permitsManualRequeue($row->last_error_code??null,(string)$row->state,(int)$row->attempt_count))$reason='notification_ambiguity_review_required';
             elseif(!function_exists('is_email')||!is_email(BookingNotificationRecipient::email($payload)))$reason='recipient_contact_unusable';
             if($reason!==''){
                 $this->audit($payload,$digest,$actor,$now,'refused',$reason,(string)$row->state);
@@ -99,8 +99,8 @@ final class BookingNotificationRecoveryService {
 
     private function reason(object $row,string $recipient):string{
         if((string)$row->state!=='failed')return 'Only a failed booking notification can be recovered.';
-        if(!NotificationHandoffAmbiguity::permitsManualRequeue($row->last_error_code??null,(string)$row->state,(int)$row->attempt_count))return 'The prior hand-off outcome is unknown or ambiguous or lacks proof of non-acceptance, so this notification is blocked for Level 3 review and cannot be re-sent through ordinary recovery.';
         if(!BookingNotificationRelevance::isStillRelevant($row))return 'The invitation is cancelled, resolved or otherwise no longer relevant.';
+        if(!NotificationHandoffAmbiguity::permitsManualRequeue($row->last_error_code??null,(string)$row->state,(int)$row->attempt_count))return 'The prior hand-off outcome is unknown or ambiguous or lacks proof of non-acceptance, so this notification is blocked for Level 3 review and cannot be re-sent through ordinary recovery.';
         if(!function_exists('is_email')||!is_email($recipient))return 'The current canonical recipient address is missing or invalid.';
         return 'Eligible for one authorised recovery attempt.';
     }

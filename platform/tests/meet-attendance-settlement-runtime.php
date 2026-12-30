@@ -3352,7 +3352,7 @@ try{
     dzn_mas_assert(empty($claimOrganizerState['defer']),'booking claim version organizer authority must resolve');
     $oldClaimMap=$claimService->autoMap($workspace->classroom((int)$claimClassroom),$claimOrganizerState);
     dzn_mas_assert((int)($oldClaimMap['mapped']??1)===0&&$allMappingRoles(array($claimTeacherAccount))===array(),'old confirmation-version claim inside timing tolerance must never map a current conference session');
-    $claimService->record((int)$claimClassroom,'teacher',$claimTeacherId,$claimStartTs+600);
+    $claimService->record((int)$claimClassroom,'teacher',$claimTeacherId,$claimStartTs+602);
     $currentClaimMap=$claimService->autoMap($workspace->classroom((int)$claimClassroom),$claimOrganizerState);
     dzn_mas_assert((int)($currentClaimMap['mapped']??0)===1&&$allMappingRoles(array($claimTeacherAccount))===array('teacher'),'current confirmation-version claim must map the current conference session');
     $claimService->record((int)$claimClassroom,'student',$claimStudentId,$claimStartTs+660);

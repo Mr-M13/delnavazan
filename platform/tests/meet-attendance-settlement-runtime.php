@@ -4774,4 +4774,140 @@ dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}cano
 dzn_mas_assert(is_array($samePinFinanceAfterWinner)&&$samePinFinanceCounts()===$samePinFinanceAfterWinner,'same-pin concurrent convergence must not run Finance capture again or append duplicate capture evidence');
 dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_commands WHERE result_lesson_id=%d AND operation='complete'",$samePinLessonId))===1,'same-pin concurrent convergence must append no duplicate Lesson completion command');
 
+
+// 5bm. A pending administrative pin published before finalization must not be displaced by a
+// stale automatic recovery fallback; the original admin command remains finalizable.
+[$fallbackRaceOccurrence,$fallbackRaceCase]=$pendingSettlementRaceFixture('automatic-fallback-preserves-admin-pin',500,$claimChain);
+$fallbackRaceCaseId=(int)$fallbackRaceCase->id;
+$fallbackRaceLessonId=(int)$fallbackRaceOccurrence['lesson_id'];
+$fallbackAdminKey=dzn_mas_key('fallback-preserved-admin-pin');
+$fallbackAutoHookFired=false;$fallbackAdminPaused=false;$fallbackAdminExpected=0;$fallbackAdminResult=null;
+$fallbackAdminInterrupt=function(int $caseId,int $outcomeId) use(&$fallbackAdminPaused,$fallbackRaceCaseId):void{
+    if($caseId===$fallbackRaceCaseId){$fallbackAdminPaused=true;throw new RuntimeException('simulated_admin_pin_before_finalization');}
+};
+add_action('dzn_phase_2a2p_before_adjudication_finalization',$fallbackAdminInterrupt,10,2);
+$fallbackAutoHook=function(int $caseId,int $lessonId) use(&$fallbackAutoHookFired,&$fallbackAdminExpected,&$fallbackAdminResult,$fallbackRaceCaseId,$fallbackAdminKey,$intake,$wpdb,$p):void{
+    if($caseId!==$fallbackRaceCaseId||$fallbackAutoHookFired)return;
+    $fallbackAutoHookFired=true;
+    $previousUser=get_current_user_id();
+    wp_set_current_user(1);
+    try{
+        $current=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_cases WHERE id=%d",$fallbackRaceCaseId));
+        dzn_mas_assert($current!==null,'fallback pin race fixture must read current case version');
+        $fallbackAdminExpected=(int)$current->case_version;
+        try{
+            $intake->adjudicate($fallbackRaceCaseId,array('adjudication'=>'review_required','expected_case_version'=>$fallbackAdminExpected),$fallbackAdminKey);
+        }catch(Throwable $error){
+            if(!($error instanceof RuntimeException&&$error->getMessage()==='simulated_admin_pin_before_finalization'))throw $error;
+        }
+    }finally{
+        wp_set_current_user($previousUser);
+    }
+};
+add_action('dzn_phase_2a2p_before_settlement_convergence',$fallbackAutoHook,10,2);
+$fallbackAutoResult=null;$fallbackAutoError=null;
+try{
+    $fallbackAutoResult=CanonicalAttendanceSettlementSystemActor::run(fn()=> $intake->settlePending($fallbackRaceCaseId));
+}catch(Throwable $error){
+    $fallbackAutoError=$error;
+}finally{
+    remove_action('dzn_phase_2a2p_before_settlement_convergence',$fallbackAutoHook,10);
+    remove_action('dzn_phase_2a2p_before_adjudication_finalization',$fallbackAdminInterrupt,10);
+    wp_set_current_user(1);
+}
+dzn_mas_assert($fallbackAutoHookFired===true&&$fallbackAdminPaused===true,'fallback race must pause admin after pin publication before finalization while stale automatic recovery runs');
+dzn_mas_assert($fallbackAutoError===null&&is_array($fallbackAutoResult)&&!empty($fallbackAutoResult['requires_review'])&&(string)($fallbackAutoResult['state']??'')==='settlement_pending','stale automatic recovery must return review while preserving the pending admin pin');
+$fallbackPinnedCase=$caseFor($fallbackRaceLessonId,(int)$fallbackRaceOccurrence['version_id']);
+$fallbackPinnedEffective=$outcome($fallbackRaceLessonId);
+$fallbackPin=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested' AND decision_basis='administrative_review_required' AND state_after='settlement_pending' LIMIT 1",$fallbackRaceCaseId));
+$fallbackPinnedOutcomeId=$fallbackPin===null?0:(int)$fallbackPin->result_outcome_id;
+dzn_mas_assert($fallbackPinnedCase!==null&&(string)$fallbackPinnedCase->state==='settlement_pending'&&$fallbackPin!==null&&(int)$fallbackPinnedCase->latest_decision_id===(int)$fallbackPin->id&&$fallbackPinnedEffective!==null&&(int)$fallbackPinnedEffective->id===$fallbackPinnedOutcomeId&&(string)$fallbackPinnedEffective->outcome_code==='review_required','stale automatic recovery must leave the published review outcome and exact admin pin as latest pending authority');
+dzn_mas_assert($outcomeCount($fallbackRaceLessonId)===1&&$lessonState($fallbackRaceLessonId)==='authorised'&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment'",$fallbackRaceCaseId))===1&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='admin_adjudication' AND state_after='adjudicated'",$fallbackRaceCaseId))===0,'stale automatic recovery must not append an assessment, outcome, completion or final decision that displaces the pin');
+$fallbackAdminResult=$intake->adjudicate($fallbackRaceCaseId,array('adjudication'=>'review_required','expected_case_version'=>$fallbackAdminExpected),$fallbackAdminKey);
+dzn_mas_assert((string)($fallbackAdminResult['state']??'')==='adjudicated'&&!empty($fallbackAdminResult['idempotent'])&&$outcomeCount($fallbackRaceLessonId)===1&&(string)$outcome($fallbackRaceLessonId)->outcome_code==='review_required','the original admin review command must remain finalizable by exact replay after stale automatic recovery');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='admin_adjudication' AND state_after='adjudicated' AND decision_basis='administrative_review_required' AND result_outcome_id=%d",$fallbackRaceCaseId,$fallbackPinnedOutcomeId))===1,'resumed admin review finalization must link the exact original published outcome');
+
+// 5bn. A different fresh pin B for the same delivered outcome must never be mistaken for the stale
+// pin A caller's exact same-pin winner; the stale A caller appends no settlement evidence.
+[$pinReuseOccurrence,$pinReuseCase]=$pendingSettlementRaceFixture('settlement-distinct-pin-same-outcome',500,$tieChain);
+$pinReuseCaseId=(int)$pinReuseCase->id;
+$pinReuseLessonId=(int)$pinReuseOccurrence['lesson_id'];
+$pinReuseExpected=(int)$pinReuseCase->case_version;
+$pinAKey=dzn_mas_key('settlement-pin-a');
+$pinACaught=null;
+$pinAInterrupt=function(int $caseId,int $lessonId,int $outcomeId) use($pinReuseCaseId):void{
+    if($caseId===$pinReuseCaseId)throw new RuntimeException('simulated_pin_a_before_completion');
+};
+add_action('dzn_phase_2a2p_before_lesson_completion',$pinAInterrupt,10,3);
+try{
+    $intake->adjudicate($pinReuseCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$pinReuseExpected),$pinAKey);
+}catch(Throwable $error){
+    $pinACaught=$error;
+}finally{
+    remove_action('dzn_phase_2a2p_before_lesson_completion',$pinAInterrupt,10);
+    wp_set_current_user(1);
+}
+dzn_mas_assert($pinACaught instanceof RuntimeException&&$pinACaught->getMessage()==='simulated_pin_a_before_completion','distinct-pin fixture must interrupt pin A before completion');
+$pinADecision=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested' AND decision_basis='administrative_settle_delivered' ORDER BY decision_sequence DESC,id DESC LIMIT 1",$pinReuseCaseId));
+$pinAId=(int)($pinADecision->id??0);$pinAOutcomeId=(int)($pinADecision->result_outcome_id??0);
+dzn_mas_assert($pinAId>0&&$pinAOutcomeId>0&&$lessonState($pinReuseLessonId)==='authorised','distinct-pin fixture must hold pending pin A with delivered outcome D and authorised Lesson');
+$pinBResult=null;$pinBHookFired=false;$pinBSnapshot=null;
+$pinBHook=function(int $caseId,int $outcomeId) use(&$pinBResult,&$pinBHookFired,&$pinBSnapshot,$pinReuseCaseId,$pinAOutcomeId,$pinAKey,$intake,$wpdb,$p,$runSuffix,$outcomeCount):void{
+    if($caseId!==$pinReuseCaseId||$pinBHookFired)return;
+    $pinBHookFired=true;
+    $previousUser=get_current_user_id();
+    wp_set_current_user(1);
+    try{
+        $current=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_cases WHERE id=%d",$pinReuseCaseId));
+        dzn_mas_assert($current!==null,'distinct-pin fixture must read current case version');
+        $closed=$intake->adjudicate($pinReuseCaseId,array('adjudication'=>'record_no_change','expected_case_version'=>(int)$current->case_version),dzn_mas_key('pin-a-close-'.$runSuffix));
+        dzn_mas_assert((string)($closed['state']??'')==='closed_no_change','distinct-pin fixture must close pin A disposition');
+        $closedCurrent=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_cases WHERE id=%d",$pinReuseCaseId));
+        dzn_mas_assert($closedCurrent!==null,'distinct-pin fixture must read closed case version');
+        $pinBResult=$intake->adjudicate($pinReuseCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>(int)$closedCurrent->case_version),dzn_mas_key('settlement-pin-b-'.$runSuffix));
+        dzn_mas_assert((string)($pinBResult['state']??'')==='settled','fresh pin B must settle the same delivered outcome');
+        $pinBSnapshot=array(
+            'case_version'=>(int)$wpdb->get_var($wpdb->prepare("SELECT case_version FROM {$p}canonical_attendance_cases WHERE id=%d",$pinReuseCaseId)),
+            'decisions'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d",$pinReuseCaseId)),
+            'commands'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d",$pinReuseCaseId)),
+            'settlement_decisions'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$pinReuseCaseId)),
+            'settlement_commands'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='settlement_completed'",$pinReuseCaseId)),
+            'finance_snapshots'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d",$pinReuseLessonId)),
+            'finance_commands'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_snapshot_commands WHERE lesson_id=%d",$pinReuseLessonId)),
+            'outcomes'=>$outcomeCount($pinReuseLessonId),
+        );
+    }finally{
+        wp_set_current_user($previousUser);
+    }
+};
+add_action('dzn_phase_2a2p_before_completion_check',$pinBHook,10,2);
+$pinAStaleResult=null;$pinAStaleError=null;
+try{
+    $pinAStaleResult=CanonicalAttendanceSettlementSystemActor::run(fn()=> $intake->settlePending($pinReuseCaseId));
+}catch(Throwable $error){
+    $pinAStaleError=$error;
+}finally{
+    remove_action('dzn_phase_2a2p_before_completion_check',$pinBHook,10);
+    wp_set_current_user(1);
+}
+dzn_mas_assert($pinBHookFired===true&&is_array($pinBResult)&&is_array($pinBSnapshot)&&$pinBResult['state']==='settled','distinct-pin fixture must close pin A and settle fresh pin B for the same delivered outcome while stale A caller is paused');
+dzn_mas_assert($pinAStaleError===null&&is_array($pinAStaleResult)&&(string)($pinAStaleResult['state']??'')==='settled'&&!empty($pinAStaleResult['requires_review'])&&empty($pinAStaleResult['already_settled']),'stale pin A caller must not report same-pin convergence after fresh pin B settled the same delivered outcome');
+$pinAStaleAfter=array(
+    'case_version'=>(int)$wpdb->get_var($wpdb->prepare("SELECT case_version FROM {$p}canonical_attendance_cases WHERE id=%d",$pinReuseCaseId)),
+    'decisions'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d",$pinReuseCaseId)),
+    'commands'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d",$pinReuseCaseId)),
+    'settlement_decisions'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$pinReuseCaseId)),
+    'settlement_commands'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='settlement_completed'",$pinReuseCaseId)),
+    'finance_snapshots'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d",$pinReuseLessonId)),
+    'finance_commands'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_snapshot_commands WHERE lesson_id=%d",$pinReuseLessonId)),
+    'outcomes'=>$outcomeCount($pinReuseLessonId),
+);
+dzn_mas_assert($pinAStaleAfter===$pinBSnapshot,'stale pin A caller must append no decision, command, settlement acknowledgement, Finance evidence or outcome after pin B settled');
+$pinReuseLatest=(int)$wpdb->get_var($wpdb->prepare("SELECT latest_decision_id FROM {$p}canonical_attendance_cases WHERE id=%d",$pinReuseCaseId));
+$pinReuseLatestRow=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE id=%d",$pinReuseLatest));
+$pinReuseOutcomeId=$outcomeCount($pinReuseLessonId)===1&&$outcome($pinReuseLessonId)!==null?(int)$outcome($pinReuseLessonId)->id:0;
+$pinReusePins=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested' AND decision_basis='administrative_settle_delivered' AND result_outcome_id=%d",$pinReuseCaseId,$pinAOutcomeId));
+dzn_mas_assert($pinReuseLatestRow!==null&&(string)$pinReuseLatestRow->decision_kind==='admin_adjudication'&&(string)$pinReuseLatestRow->state_after==='settled'&&(int)$pinReuseLatestRow->result_outcome_id===$pinAOutcomeId,'fresh pin B final settlement must remain latest and linked to the exact delivered outcome');
+dzn_mas_assert($pinReuseOutcomeId===$pinAOutcomeId&&$pinReusePins===2&&$pinAStaleAfter['settlement_decisions']===0&&$pinAStaleAfter['settlement_commands']===0,'distinct pins A and B share the exact delivered outcome but stale A must append no settlement evidence');
+
 echo "Meet attendance settlement runtime passed\n";

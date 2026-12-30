@@ -4781,12 +4781,12 @@ dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}cano
 $fallbackRaceCaseId=(int)$fallbackRaceCase->id;
 $fallbackRaceLessonId=(int)$fallbackRaceOccurrence['lesson_id'];
 $fallbackAdminKey=dzn_mas_key('fallback-preserved-admin-pin');
-$fallbackAutoHookFired=false;$fallbackAdminPaused=false;$fallbackAdminExpected=0;$fallbackAdminResult=null;
+$fallbackAutoHookFired=false;$fallbackAdminPaused=false;$fallbackAdminExpected=0;$fallbackAdminResult=null;$fallbackAfterPinDecisions=0;$fallbackAfterPinLatest=0;
 $fallbackAdminInterrupt=function(int $caseId,int $outcomeId) use(&$fallbackAdminPaused,$fallbackRaceCaseId):void{
     if($caseId===$fallbackRaceCaseId){$fallbackAdminPaused=true;throw new RuntimeException('simulated_admin_pin_before_finalization');}
 };
 add_action('dzn_phase_2a2p_before_adjudication_finalization',$fallbackAdminInterrupt,10,2);
-$fallbackAutoHook=function(int $caseId,int $lessonId) use(&$fallbackAutoHookFired,&$fallbackAdminExpected,&$fallbackAdminResult,$fallbackRaceCaseId,$fallbackAdminKey,$intake,$wpdb,$p):void{
+$fallbackAutoHook=function(int $caseId,int $lessonId) use(&$fallbackAutoHookFired,&$fallbackAdminExpected,&$fallbackAdminResult,&$fallbackAfterPinDecisions,&$fallbackAfterPinLatest,$fallbackRaceCaseId,$fallbackAdminKey,$intake,$wpdb,$p,$decisionCount):void{
     if($caseId!==$fallbackRaceCaseId||$fallbackAutoHookFired)return;
     $fallbackAutoHookFired=true;
     $previousUser=get_current_user_id();
@@ -4800,6 +4800,8 @@ $fallbackAutoHook=function(int $caseId,int $lessonId) use(&$fallbackAutoHookFire
         }catch(Throwable $error){
             if(!($error instanceof RuntimeException&&$error->getMessage()==='simulated_admin_pin_before_finalization'))throw $error;
         }
+        $fallbackAfterPinDecisions=$decisionCount($fallbackRaceCaseId);
+        $fallbackAfterPinLatest=(int)$wpdb->get_var($wpdb->prepare("SELECT latest_decision_id FROM {$p}canonical_attendance_cases WHERE id=%d",$fallbackRaceCaseId));
     }finally{
         wp_set_current_user($previousUser);
     }
@@ -4822,7 +4824,7 @@ $fallbackPinnedEffective=$outcome($fallbackRaceLessonId);
 $fallbackPin=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested' AND decision_basis='administrative_review_required' AND state_after='settlement_pending' LIMIT 1",$fallbackRaceCaseId));
 $fallbackPinnedOutcomeId=$fallbackPin===null?0:(int)$fallbackPin->result_outcome_id;
 dzn_mas_assert($fallbackPinnedCase!==null&&(string)$fallbackPinnedCase->state==='settlement_pending'&&$fallbackPin!==null&&(int)$fallbackPinnedCase->latest_decision_id===(int)$fallbackPin->id&&$fallbackPinnedEffective!==null&&(int)$fallbackPinnedEffective->id===$fallbackPinnedOutcomeId&&(string)$fallbackPinnedEffective->outcome_code==='review_required','stale automatic recovery must leave the published review outcome and exact admin pin as latest pending authority');
-dzn_mas_assert($outcomeCount($fallbackRaceLessonId)===1&&$lessonState($fallbackRaceLessonId)==='authorised'&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment'",$fallbackRaceCaseId))===1&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='admin_adjudication' AND state_after='adjudicated'",$fallbackRaceCaseId))===0,'stale automatic recovery must not append an assessment, outcome, completion or final decision that displaces the pin');
+dzn_mas_assert($outcomeCount($fallbackRaceLessonId)===1&&$lessonState($fallbackRaceLessonId)==='authorised'&&$fallbackAfterPinLatest===(int)$fallbackPin->id&&$decisionCount($fallbackRaceCaseId)===$fallbackAfterPinDecisions&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='admin_adjudication' AND state_after='adjudicated'",$fallbackRaceCaseId))===0,'stale automatic recovery must not append an assessment, outcome, completion or final decision that displaces the pin');
 $fallbackAdminResult=$intake->adjudicate($fallbackRaceCaseId,array('adjudication'=>'review_required','expected_case_version'=>$fallbackAdminExpected),$fallbackAdminKey);
 dzn_mas_assert((string)($fallbackAdminResult['state']??'')==='adjudicated'&&!empty($fallbackAdminResult['idempotent'])&&$outcomeCount($fallbackRaceLessonId)===1&&(string)$outcome($fallbackRaceLessonId)->outcome_code==='review_required','the original admin review command must remain finalizable by exact replay after stale automatic recovery');
 dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='admin_adjudication' AND state_after='adjudicated' AND decision_basis='administrative_review_required' AND result_outcome_id=%d",$fallbackRaceCaseId,$fallbackPinnedOutcomeId))===1,'resumed admin review finalization must link the exact original published outcome');

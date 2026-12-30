@@ -31,7 +31,10 @@ function dzn_theme_booking_normalize_instrument_name( string $name ): string {
     $name = str_replace( array( "\xE2\x80\x8C", 'ي', 'ك' ), array( ' ', 'ی', 'ک' ), $name );
     $normalised = preg_replace( '/\s+/u', ' ', trim( $name ) );
     $normalised = is_string( $normalised ) ? $normalised : '';
-    return 'تنبک' === $normalised ? 'تمبک' : $normalised;
+    // «آواز سنتی» is the renamed public label of آواز; keep its original
+    // static belt/booking position while preserving the legacy alias.
+    $aliases = array( 'تنبک' => 'تمبک', 'آواز سنتی' => 'آواز' );
+    return $aliases[ $normalised ] ?? $normalised;
 }
 
 /**

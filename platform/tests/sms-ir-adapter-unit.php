@@ -52,6 +52,12 @@ if (empty($ambiguous114Result['ambiguous']) || !array_key_exists('permanent_fail
 $conflictingAdapter = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>200, 'body'=>'{"IsSuccessful":false,"status":1}'));
 $conflictingResult = $conflictingAdapter->sendBookingNotification('+989121234567', 105, 'conflicting');
 if (empty($conflictingResult['ambiguous']) || !array_key_exists('permanent_failure',$conflictingResult) || $conflictingResult['permanent_failure'] !== null || ($conflictingResult['reason']??'') !== 'provider_response_conflicting') throw new RuntimeException('Contradictory SMS.ir 2xx success/failure fields must stay unknown');
+$conflicting114Adapter = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>200, 'body'=>'{"status":1,"errorCode":114}'));
+$conflicting114Result = $conflicting114Adapter->sendBookingNotification('+989121234567', 107, 'conflicting-114');
+if (empty($conflicting114Result['ambiguous']) || !array_key_exists('permanent_failure',$conflicting114Result) || $conflicting114Result['permanent_failure'] !== null || ($conflicting114Result['reason']??'') !== 'provider_response_conflicting') throw new RuntimeException('A 2xx success with a structured 114 error code must be an ambiguous conflict, not a definite rejection');
+$accepted114TextAdapter = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>200, 'body'=>'{"status":1,"message":"Request 114 accepted"}'));
+$accepted114TextResult = $accepted114TextAdapter->sendBookingNotification('+989121234567', 108, 'accepted-114-text');
+if (empty($accepted114TextResult['acknowledged']) || !empty($accepted114TextResult['ambiguous'])) throw new RuntimeException('A recognized 2xx success must not be misclassified by incidental 114 text in the message');
 $genuine114Adapter = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>400, 'body'=>'{"errorCode":114,"message":"too long"}'));
 $genuine114Result = $genuine114Adapter->sendBookingNotification('+989121234567', 106, 'genuine-114');
 if (($genuine114Result['permanent_failure']??'') !== 'parameter_validation' || (int)($genuine114Result['provider_code']??0) !== 114 || !empty($genuine114Result['ambiguous'])) throw new RuntimeException('A genuine unambiguous 114 rejection must remain parameter_validation');

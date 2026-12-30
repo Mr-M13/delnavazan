@@ -397,11 +397,11 @@ namespace {
     $GLOBALS['mailAccepts']=false;
     $invalidSms=$allocation();
     \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$invalidSms);
-    $assert($invalidSms->row->state==='failed'&&$invalidSms->row->next_attempt_at===null&&str_contains((string)$invalidSms->row->last_error_code,'parameter_validation'),'Provider parameter validation must fail terminal without retry.');
+    $assert($invalidSms->row->state==='failed'&&$invalidSms->row->next_attempt_at===null&&str_contains((string)$invalidSms->row->last_error_code,'email_outcome_unknown')&&str_contains((string)$invalidSms->row->last_error_code,'parameter_validation'),'Provider parameter validation with unknown email must fail terminal while preserving the email ambiguity marker and SMS diagnostic.');
     \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'failed','channels'=>array('sms'=>array('acknowledged'=>false,'permanent_failure'=>'parameter_validation','provider_code'=>114)));
     $invalidMobile=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
     $invalidMobileResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$invalidMobile);
-    $assert($invalidMobileResult['state']==='failed'&&$invalidMobile->row->next_attempt_at===null&&str_contains((string)$invalidMobile->row->last_error_code,'parameter_validation')&&str_contains((string)$invalidMobile->row->last_error_code,'114'),'Mobile parameter validation 114 must be terminal and preserve the safe diagnostic.');
+    $assert($invalidMobileResult['state']==='failed'&&$invalidMobile->row->next_attempt_at===null&&str_contains((string)$invalidMobile->row->last_error_code,'email_outcome_unknown')&&str_contains((string)$invalidMobile->row->last_error_code,'parameter_validation')&&str_contains((string)$invalidMobile->row->last_error_code,'114'),'Mobile parameter validation 114 with unknown email must be terminal and preserve both the email ambiguity marker and safe diagnostic.');
     $GLOBALS['mailAccepts']=true;
 
     // A mail exception can occur after wp_mail invoked the provider; it must persist an unknown

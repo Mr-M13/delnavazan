@@ -115,7 +115,9 @@ final class BookingAllocationNotificationWorker {
                 }elseif($emailAttempted){$error='send_refused';}
                 $data=array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$error,'next_attempt_at'=>null);
             }elseif($smsParameterValidation){
-                $data=array('state'=>'failed','last_error_code'=>($sms['diagnostic']??null)?:'sms_parameter_validation','next_attempt_at'=>null);
+                $error=($sms['diagnostic']??null)?:'sms_parameter_validation';
+                if($emailUnknown)$error=NotificationHandoffAmbiguity::combine('email_outcome_unknown',$error);
+                $data=array('state'=>'failed','last_error_code'=>$error,'next_attempt_at'=>null);
             }elseif($emailUnknown||$smsUnknown){
                 // An ambiguous hand-off outcome cannot be proven unaccepted and neither email nor
                 // SMS.ir has an exact-request provider idempotency guarantee, so never queue a retry.

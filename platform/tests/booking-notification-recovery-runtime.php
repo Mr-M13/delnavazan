@@ -41,6 +41,12 @@ $assert(empty($mobileAmbiguousPreview['eligible']),'A normalized unknown mobile 
 $mobileAmbiguousResult=$service->recover($failed,$suffix.'-recovery-command-mobile-ambiguous');
 $assert(($mobileAmbiguousResult['state']??'')==='failed'&&($mobileAmbiguousResult['reason']??'')==='notification_ambiguity_review_required','Ordinary recovery must refuse a normalized unknown mobile hand-off.');
 $assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}booking_request_student_notifications WHERE id=%d",$failed))==='failed','Ordinary recovery requeued a normalized unknown mobile hand-off.');
+$wpdb->update($p.'booking_request_student_notifications',array('last_error_code'=>'email_outcome_unknown_failed_parameter_validation_114'),array('id'=>$failed));
+$compositePreview=$service->preview($failed);
+$assert(empty($compositePreview['eligible']),'A combined email ambiguity and SMS validation diagnostic must stay ineligible for ordinary recovery.');
+$compositeResult=$service->recover($failed,$suffix.'-recovery-command-composite');
+$assert(($compositeResult['state']??'')==='failed'&&($compositeResult['reason']??'')==='notification_ambiguity_review_required','Ordinary recovery must keep a combined ambiguity/validation block.');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}booking_request_student_notifications WHERE id=%d",$failed))==='failed','Ordinary recovery requeued a combined ambiguity/validation row.');
 
 $wpdb->update($p.'booking_request_student_notifications',array('state'=>'failed','last_error_code'=>'contact_unusable','attempt_count'=>1),array('id'=>$failed));
 $wpdb->update($p.'booking_requests',array('lifecycle_status'=>'closed','resolution_state'=>'cancelled'),array('id'=>$request));

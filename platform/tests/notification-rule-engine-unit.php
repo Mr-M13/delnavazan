@@ -1116,7 +1116,7 @@ $ambResendRefused = false;
 try { $postIntroAdmin->resendPaymentLink(202, 'orp-not-005-amb-resend'); }
 catch (\InvalidArgumentException $error) { $ambResendRefused = $error->getMessage() === 'notification_ambiguity_review_required'; }
 check('ORP-NOT-005: resend refuses unknown hand-off invitation without requeue/audit', $ambResendRefused && $auditCount('post_intro.payment_link_resend') === $ambResendAuditBefore && (string) $notificationRow(202, 'post_intro_invitation')->state === 'failed');
-$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',updated_at='2026-01-01 00:00:00',handed_off_at=NULL,last_error_code='mobile_unknown_sms' WHERE delivery_id=201 AND notification_kind='post_intro_reminder'");
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',updated_at='2026-01-01 00:00:00',handed_off_at=NULL,last_error_code='email_outcome_unknown_failed_parameter_validation_114' WHERE delivery_id=201 AND notification_kind='post_intro_reminder'");
 $ambReminderAuditBefore = $auditCount('post_intro.payment_reminder');
 $ambReminderRefused = false;
 try { $postIntroAdmin->sendReminder(201, 'orp-not-005-amb-reminder'); }

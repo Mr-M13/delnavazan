@@ -76,8 +76,8 @@ final class SmsParameterValidator {
         return substr($prefix.$reason,0,64);
     }
 
-    /** Extract SMS.ir error code 114 from any JSON response field without retaining provider text. */
-    public static function providerErrorCode(mixed $decoded):int{
+    /** Extract SMS.ir error code 114 from structured JSON code fields only. */
+    public static function providerStructuredErrorCode(mixed $decoded):int{
         if(!is_array($decoded))return 0;
         $code=0;
         foreach(array('errorCode','error_code','ErrorCode','resultCode','result_code','code','status') as $field){
@@ -87,11 +87,19 @@ final class SmsParameterValidator {
             elseif(is_numeric($value)&&(int)$value==$value)$code=(int)$value;
             if($code===self::PROVIDER_ERROR_PARAMETER_LENGTH)return $code;
         }
+        return $code;
+    }
+
+    /** Extract SMS.ir error code 114 from any JSON response field without retaining provider text. */
+    public static function providerErrorCode(mixed $decoded):int{
+        if(!is_array($decoded))return 0;
+        $structured=self::providerStructuredErrorCode($decoded);
+        if($structured===self::PROVIDER_ERROR_PARAMETER_LENGTH)return $structured;
         foreach(array('message','Message','errorMessage','error_message','detail') as $field){
             if(!isset($decoded[$field])||!is_scalar($decoded[$field]))continue;
             $message=(string)$decoded[$field];
             if(preg_match('/(^|\D)114(\D|$)/u',$message)===1||str_contains($message,'طول رشته مقدار پارامتر'))return self::PROVIDER_ERROR_PARAMETER_LENGTH;
         }
-        return $code;
+        return $structured;
     }
 }

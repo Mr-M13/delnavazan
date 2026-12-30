@@ -22,4 +22,18 @@ final class NotificationHandoffAmbiguity {
             || str_starts_with($code, 'mobile_retryable')
             || str_contains($code, 'outcome_unknown');
     }
+
+    /**
+     * Keep the ambiguity primary while retaining a bounded secondary diagnostic (for example an
+     * SMS parameter-validation refusal) in the same safe machine-code field.
+     */
+    public static function combine(string $primary, ?string $secondary): string {
+        $primary = trim($primary, '_');
+        $secondary = trim((string) $secondary, '_');
+        if ($secondary !== '') {
+            $suffix = preg_replace('/^(?:mobile|sms)_/', '', $secondary) ?? $secondary;
+            if ($suffix !== '') $primary .= '_' . $suffix;
+        }
+        return substr($primary, 0, 64);
+    }
 }

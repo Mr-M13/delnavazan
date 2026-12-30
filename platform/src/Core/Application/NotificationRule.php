@@ -307,7 +307,7 @@ final class NotificationRule {
     public const LEASE_CANCELLED_CLASS='lease_cancelled';
     public const LEASE_CANCELLED_OUTCOMES=array('cancelled','suppressed','expired');
     /** The closed, channel-neutral terminal-reason vocabulary (§6.6). */
-    public const TERMINAL_REASONS=array('contact_unusable','send_refused','no_route');
+    public const TERMINAL_REASONS=array('contact_unusable','send_refused','no_route','provider_outcome_unknown');
     /** The two exhaustion codes, written on the notification alone (§6.6/§9). */
     public const CEILING_EXHAUSTION_CODE='retry_exhausted';
     public const WINDOW_EXHAUSTION_CODE='retry_window_exhausted';

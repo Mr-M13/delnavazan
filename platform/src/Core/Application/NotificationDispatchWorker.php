@@ -23,14 +23,24 @@ final class NotificationDispatchWorker {
    foreach(array('provider_attempted','provider_evidence_digest','provider_evidence_at','provider_outcome','ambiguous') as $key){
     if(array_key_exists($key,$handoff))$provider[$key]=$handoff[$key];
    }
-   if(!empty($handoff['acknowledged'])){
+   $classification=self::classifyHandoff($handoff);
+   if($classification['outcome']==='acknowledged'){
     $outcome=$this->dispatch->recordOutcome($attempt,$evidence+array('acknowledged'=>true),'worker:outcome:'.$attempt.':'.$stamp);
-   }elseif(($handoff['permanent_failure']??null)!==null){
-    $outcome=$this->dispatch->recordOutcome($attempt,$evidence+$provider+array('acknowledged'=>false,'failure_class'=>'terminal','reason_code'=>(string)$handoff['permanent_failure']),'worker:outcome:'.$attempt.':'.$stamp);
+   }elseif($classification['outcome']==='terminal'){
+    $outcome=$this->dispatch->recordOutcome($attempt,$evidence+$provider+array('acknowledged'=>false,'failure_class'=>'terminal','reason_code'=>$classification['reason_code']),'worker:outcome:'.$attempt.':'.$stamp);
    }else{
     $outcome=$this->dispatch->recordOutcome($attempt,$evidence+$provider+array('acknowledged'=>false,'failure_class'=>'retryable','reason_code'=>'retryable'),'worker:outcome:'.$attempt.':'.$stamp);
    }
    return array('recovery'=>$recovery,'claim'=>$claim,'handoff'=>$handoff,'outcome'=>$outcome);
   });
+ }
+
+ /** Classify a hand-off result without treating a missing permanent-failure code as refusal. */
+ public static function classifyHandoff(array $handoff):array{
+  if(!empty($handoff['acknowledged']))return array('outcome'=>'acknowledged','reason_code'=>'acknowledged');
+  $permanent=trim((string)($handoff['permanent_failure']??''));
+  if($permanent!=='')return array('outcome'=>'terminal','reason_code'=>$permanent);
+  if(!empty($handoff['retryable'])&&empty($handoff['ambiguous']))return array('outcome'=>'retryable','reason_code'=>'retryable');
+  return array('outcome'=>'terminal','reason_code'=>'provider_outcome_unknown');
  }
 }

@@ -88,7 +88,7 @@ foreach(array(
     "RESERVED_PAIRS=array(array('guardian','guardian'),array('academy','staff'))",
     "TIMEZONE_BASES=array('recipient_local','academy_local','subject_local')",
     "TIMEZONE_SENSITIVE_CODES=array('fixed_local_time','send_window')",
-    "TERMINAL_REASONS=array('contact_unusable','send_refused','no_route')",
+    "TERMINAL_REASONS=array('contact_unusable','send_refused','no_route','provider_outcome_unknown')",
     "CEILING_EXHAUSTION_CODE='retry_exhausted'","WINDOW_EXHAUSTION_CODE='retry_window_exhausted'",
     "LEASE_EXPIRED_OUTCOME='lease_expired'","LEASE_EXPIRED_CLASS='retryable'",
     "FAILURE_CLASSES=array('retryable','defer','terminal')",

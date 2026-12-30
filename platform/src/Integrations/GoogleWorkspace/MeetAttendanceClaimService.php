@@ -21,7 +21,7 @@ use Delnavazan\Platform\Core\Support\Identifier;
  */
 final class MeetAttendanceClaimService {
     public const OPERATION='attendance_claim';
-    private const CLAIM_VERSION_PREFIX='confirmation_version=';
+    private const CLAIM_BINDING_PATTERN='/^confirmation_version=([1-9][0-9]*);reference_id=([1-9][0-9]*)$/D';
     /** A claim and the matching participant arrival may differ by this many seconds. */
     public const TOLERANCE_SECONDS=180;
     /** The winning arrival must be at least this much closer than any other candidate. */
@@ -39,8 +39,14 @@ final class MeetAttendanceClaimService {
         $this->evidence??=new IntroAttendanceEvidenceService($this->repository,$this->identities);
     }
 
-    private static function claimVersionDetail(int $confirmationVersion):string{
-        return self::CLAIM_VERSION_PREFIX.$confirmationVersion;
+    private static function claimBindingDetail(int $confirmationVersion,int $referenceId):string{
+        return 'confirmation_version='.$confirmationVersion.';reference_id='.$referenceId;
+    }
+
+    /** @return array{confirmation_version:int,reference_id:int}|null */
+    private static function parseClaimBindingDetail(?string $providerDetail):?array{
+        if(preg_match(self::CLAIM_BINDING_PATTERN,trim((string)$providerDetail),$matches)!==1)return null;
+        return array('confirmation_version'=>(int)$matches[1],'reference_id'=>(int)$matches[2]);
     }
 
     /** Record one portal join claim. Best-effort: a claim never blocks or slows a join. */
@@ -52,7 +58,10 @@ final class MeetAttendanceClaimService {
             $classroom=$this->repository->classroom($classroomId);
             if($classroom&&(int)($classroom->lesson_id??0)<1&&(int)($classroom->booking_confirmation_id??0)>0){
                 $version=(int)$this->repository->confirmationVersion((int)$classroom->booking_confirmation_id);
-                if($version>0)$confirmationDetail=self::claimVersionDetail($version);
+                $reference=$this->repository->reference($classroomId);
+                if($version>0&&$reference&&(string)($reference->state??'')==='active'&&(int)($reference->id??0)>0){
+                    $confirmationDetail=self::claimBindingDetail($version,(int)$reference->id);
+                }
             }
         }catch(\Throwable){$confirmationDetail=null;}
         try{
@@ -106,7 +115,7 @@ final class MeetAttendanceClaimService {
                 'command_digest'=>hash('sha256','attendance-claim:'.$classroomId.':'.$role.':'.$userId.':'.$timestamp),
                 'result_state'=>$role,'reason_code'=>'portal_join',
                 'provider_http_status'=>null,'provider_error_class'=>null,
-                'provider_detail'=>self::claimVersionDetail($confirmationVersion),
+                'provider_detail'=>self::claimBindingDetail($confirmationVersion,$referenceId),
                 'payload_digest'=>hash('sha256',$classroomId.'|'.$role.'|'.$userId),
                 'created_at'=>gmdate('Y-m-d H:i:s',$timestamp),'created_by'=>$userId,
             ));
@@ -180,13 +189,16 @@ final class MeetAttendanceClaimService {
         $windowEnd=(string)($organizerState['window_end_utc']??'');
         $authorizedConferenceIds=array_values(array_unique(array_filter(array_map('intval',(array)($organizerState['conference_record_ids']??array())),static fn(int $id):bool=>$id>0)));
         $bookingConfirmationVersion=0;
+        $bookingReferenceId=0;
         if($isBooking){
-            // A booking classroom retains old conferences in the same space after a reschedule.
-            // Organizer ownership of a conference is never proof it belongs to the current
-            // confirmation version; only occurrence-bound records and claims recorded for that
-            // exact version may contribute to a durable mapping.
+            // A booking classroom retains old conferences in the same space after a reschedule
+            // or sealed-reference replacement. Organizer ownership of a conference is never proof
+            // it belongs to the current confirmation version/reference; only occurrence-bound
+            // records and claims recorded for that exact binding may contribute to a mapping.
             $occurrence=$this->evidence->occurrenceForClassroom($classroom);
             $bookingConfirmationVersion=(int)($occurrence['confirmation']->version??0);
+            $reference=$this->repository->reference($classroomId);
+            $bookingReferenceId=$reference&&(string)($reference->state??'')==='active'?(int)($reference->id??0):0;
             $boundIds=array();
             foreach((array)($occurrence['records']??array()) as$bound){
                 $boundId=(int)($bound->id??0);
@@ -194,7 +206,7 @@ final class MeetAttendanceClaimService {
             }
             $authorizedConferenceIds=array_values(array_filter($authorizedConferenceIds,static fn(int $id):bool=>isset($boundIds[$id])));
         }
-        if(!GoogleWorkspaceClassroomRule::utc($windowStart)||!GoogleWorkspaceClassroomRule::utc($windowEnd)||$windowEnd<=$windowStart||$authorizedConferenceIds===array()||($isBooking&&$bookingConfirmationVersion<1)){
+        if(!GoogleWorkspaceClassroomRule::utc($windowStart)||!GoogleWorkspaceClassroomRule::utc($windowEnd)||$windowEnd<=$windowStart||$authorizedConferenceIds===array()||($isBooking&&($bookingConfirmationVersion<1||$bookingReferenceId<1))){
             foreach(array('teacher','student') as $role){
                 if(($role==='teacher'?$teacherId:$studentId)>0)$result['skipped']++;
             }
@@ -207,7 +219,7 @@ final class MeetAttendanceClaimService {
             }
             return $result;
         }
-        try{$claims=$this->claims($classroomId,$windowStart,$windowEnd,$isBooking?$bookingConfirmationVersion:null);}
+        try{$claims=$this->claims($classroomId,$windowStart,$windowEnd,$isBooking?$bookingConfirmationVersion:null,$isBooking?$bookingReferenceId:null);}
         catch(\Throwable){return $result;}
         if(!$claims)return $result;
         $result['claims']=count($claims);
@@ -313,10 +325,15 @@ final class MeetAttendanceClaimService {
             if((string)($confirmation->state??'')!=='confirmed'||(int)($confirmation->version??0)<1)throw new \RuntimeException('booking binding revalidation failed');
             if((string)($classroom->starts_at_utc??'')!==(string)($confirmation->starts_at_utc??'')
                 ||(string)($classroom->ends_at_utc??'')!==(string)($confirmation->ends_at_utc??''))throw new \RuntimeException('booking binding revalidation failed');
+            $reference=$this->repository->reference($classroomId,true);
+            if(!$reference||(string)($reference->state??'')!=='active'||(int)($reference->id??0)<1)throw new \RuntimeException('booking binding revalidation failed');
             $claim=$this->repository->classroomEventById($claimId,true);
             if(!$claim||(string)($claim->operation??'')!==self::OPERATION||(int)($claim->classroom_id??0)!==$classroomId
-                ||(string)($claim->result_state??'')!==$role
-                ||(string)($claim->provider_detail??'')!==self::claimVersionDetail((int)$confirmation->version))throw new \RuntimeException('booking binding revalidation failed');
+                ||(string)($claim->result_state??'')!==$role)throw new \RuntimeException('booking binding revalidation failed');
+            $claimBinding=self::parseClaimBindingDetail((string)($claim->provider_detail??''));
+            if($claimBinding===null
+                ||$claimBinding['confirmation_version']!==(int)$confirmation->version
+                ||$claimBinding['reference_id']!==(int)$reference->id)throw new \RuntimeException('booking binding revalidation failed');
             $records=$this->evidence->recordsForOccurrence($classroom,$confirmation);
             if($records===array())throw new \RuntimeException('booking binding revalidation failed');
             $recordId=(int)($session->conference_record_id??0);
@@ -377,16 +394,20 @@ final class MeetAttendanceClaimService {
     }
 
     /** Claims for one classroom inside the verified occurrence window plus tolerance, oldest first. */
-    private function claims(int $classroomId,string $windowStartUtc,string $windowEndUtc,?int $bookingConfirmationVersion=null):array{
+    private function claims(int $classroomId,string $windowStartUtc,string $windowEndUtc,?int $bookingConfirmationVersion=null,?int $bookingReferenceId=null):array{
         global $wpdb;
         if(!isset($wpdb)||!is_object($wpdb))return array();
         $start=(int)strtotime($windowStartUtc.' UTC')-self::TOLERANCE_SECONDS;
         $end=(int)strtotime($windowEndUtc.' UTC')+self::TOLERANCE_SECONDS;
         $sql="SELECT * FROM {$wpdb->prefix}dzn_meet_classroom_events WHERE classroom_id=%d AND operation=%s AND created_at BETWEEN %s AND %s";
         $args=array($classroomId,self::OPERATION,gmdate('Y-m-d H:i:s',$start),gmdate('Y-m-d H:i:s',$end));
-        if($bookingConfirmationVersion!==null){
+        if($bookingConfirmationVersion!==null||$bookingReferenceId!==null){
+            // Booking correlation requires a provable claim bound to both the exact current
+            // confirmation version and the exact active sealed reference; legacy/unprovable
+            // version-only or null claims stay out of automatic mapping.
+            if($bookingConfirmationVersion===null||$bookingReferenceId===null||$bookingConfirmationVersion<1||$bookingReferenceId<1)return array();
             $sql.=' AND provider_detail=%s';
-            $args[]=self::claimVersionDetail($bookingConfirmationVersion);
+            $args[]=self::claimBindingDetail($bookingConfirmationVersion,$bookingReferenceId);
         }
         $sql.=' ORDER BY created_at ASC,id ASC';
         return (array)$wpdb->get_results($wpdb->prepare($sql,...$args));

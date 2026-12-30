@@ -406,15 +406,33 @@ final class CanonicalAttendanceIntakeService {
             $intentDecision=$this->recordDecision($case,'admin_adjudication','settlement_pending',null,'administrative_'.$outcome,array(),$now,$actor);
             $this->repository->commit();
             $settlement=null;
-            if($outcome==='settle_delivered')$settlement=$this->settlement->settleDelivered($caseId,true);
-            else $this->publishPhaseOutcome($caseId,$outcome==='review_required'?'review_required':'teacher_non_delivery');
+            if($outcome==='settle_delivered'){
+                $settlement=$this->settlement->settleDelivered($caseId,true);
+                $settledOutcomeId=(int)($settlement['outcome_id']??0);
+                if($settledOutcomeId<1)throw new \InvalidArgumentException('attendance_settlement_incomplete');
+                do_action('dzn_phase_2a2p_before_adjudication_finalization',$caseId,$settledOutcomeId);
+                // Administrative finalization must acknowledge only the exact delivered outcome
+                // that is still effective under the canonical lock; a superseding review/delivered
+                // outcome committed after settleDelivered returns must not be overwritten or
+                // silently acknowledged by a stale adjudication.
+                $lessonId=(int)$case->lesson_id;
+                return (new CanonicalLessonDeliveryService())->withEffectiveDeliveredOutcome($lessonId,$settledOutcomeId,function() use($caseId,$outcome,$facts,$payload,$digest,$actor,$settlement,$settledOutcomeId,$intentDecision):array{
+                    $hydrated=$this->hydrateDurableCase($caseId,'adjudicate_final');
+                    $state='settled';
+                    $now=gmdate('Y-m-d H:i:s');
+                    $decisionId=$this->recordDecision($hydrated,'admin_adjudication',$state,null,'administrative_settle_delivered',array(),$now,$actor,$settledOutcomeId);
+                    $this->insertCommand($digest,$payload,'adjudicate',$facts,$hydrated,null,$state,$decisionId,$now,$actor);
+                    return array('case_id'=>(int)$hydrated->id,'adjudication'=>$outcome,'state'=>$state,'decision_id'=>$decisionId,'settlement'=>$settlement,'intent_decision_id'=>$intentDecision);
+                });
+            }
+            $this->publishPhaseOutcome($caseId,$outcome==='review_required'?'review_required':'teacher_non_delivery');
             $this->repository->begin();
             $case=$this->hydrateDurableCase($caseId,'adjudicate_final');
-            $state=$outcome==='settle_delivered'?'settled':'adjudicated';
-            $decisionId=$this->recordDecision($case,'admin_adjudication',$state,null,'administrative_'.$outcome,array(),gmdate('Y-m-d H:i:s'),$actor,$settlement===null?null:(int)$settlement['outcome_id']);
+            $state='adjudicated';
+            $decisionId=$this->recordDecision($case,'admin_adjudication',$state,null,'administrative_'.$outcome,array(),gmdate('Y-m-d H:i:s'),$actor,null);
             $this->insertCommand($digest,$payload,'adjudicate',$facts,$case,null,$state,$decisionId,gmdate('Y-m-d H:i:s'),$actor);
             $this->repository->commit();
-            return array('case_id'=>(int)$case->id,'adjudication'=>$outcome,'state'=>$state,'decision_id'=>$decisionId,'settlement'=>$settlement,'intent_decision_id'=>$intentDecision);
+            return array('case_id'=>(int)$case->id,'adjudication'=>$outcome,'state'=>$state,'decision_id'=>$decisionId,'settlement'=>null,'intent_decision_id'=>$intentDecision);
         }catch(\Throwable$e){
             $this->repository->rollback();
             if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return $this->replayAdjudicationCommand($winner,$caseId,$outcome,$expected);

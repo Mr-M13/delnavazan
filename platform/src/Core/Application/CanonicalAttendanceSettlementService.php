@@ -64,6 +64,7 @@ final class CanonicalAttendanceSettlementService {
         $uid=(string)$case->uid;
         $latestDecision=$this->repository->latestDecision($caseId);
         $adminIntent=$this->isAdministrativeSettlementIntent($latestDecision);
+        do_action('dzn_phase_2a2p_before_settlement_state_recheck',$caseId,$state);
         if($state==='settlement_pending'&&$adjudicated&&!$adminIntent){
             // The case and latest decision are separate reads; a concurrent settlement or
             // adjudication may have committed between them. Re-read both together before refusing
@@ -77,8 +78,22 @@ final class CanonicalAttendanceSettlementService {
                 throw new \InvalidArgumentException('attendance_settlement_not_pending');
             }
         }
+        if($state==='settlement_pending'&&$latestDecision!==null&&(string)($latestDecision->decision_kind??'')==='settlement_completed'){
+            $freshCase=$this->repository->caseById($caseId);
+            if($freshCase&&(string)$freshCase->state==='settled'){$case=$freshCase;$state='settled';}
+        }
+        $settledConvergence=false;
+        $settledOutcomeId=0;
+        if($state==='settled'){
+            // An already-settled case is convergence-only and bound to the exact delivered outcome
+            // recorded by the winning settlement decision. A later superseding review/delivered
+            // outcome must never be overwritten or corrected back by a stale settlement attempt.
+            $settledOutcomeId=$this->settledOutcomeId($caseId);
+            if($settledOutcomeId<1)throw new \InvalidArgumentException('attendance_settlement_review_required');
+            $settledConvergence=true;
+        }
         $observedDeliveredOutcomeId=null;
-        if($state==='settlement_pending'&&!$adjudicated&&!$adminIntent){
+        if(!$settledConvergence&&$state==='settlement_pending'&&!$adjudicated&&!$adminIntent){
             $gate=$this->automaticSettlementGate($case);
             if(empty($gate['allowed']))throw new \InvalidArgumentException('attendance_settlement_review_required');
             if(!empty($gate['delivered_outcome_id']))$observedDeliveredOutcomeId=(int)$gate['delivered_outcome_id'];
@@ -93,41 +108,45 @@ final class CanonicalAttendanceSettlementService {
         do_action('dzn_phase_2a2p_before_settlement_convergence',$caseId,$lessonId);
 
         // 1. Canonical delivered truth (Phase O authority). Completion-only recovery never
-        // publishes or corrects delivery: it only converges an exact already-observed delivered
+        // publishes or corrects delivery: it only converges the exact already-recorded delivered
         // outcome, revalidated under the delivery authority's lock. Pin the exact delivered outcome
         // for the entire convergence so a concurrent replacement can never be substituted.
-        $deliveredOutcomeId=$observedDeliveredOutcomeId;
-        if($deliveredOutcomeId!==null){
-            // Revalidate under the delivery lock even when the Lesson was authorised at the first
-            // read: a concurrent completion may have changed the effective outcome since then.
-            $deliveredOutcomeId=$this->delivery->assertEffectiveDeliveredOutcome($lessonId,$deliveredOutcomeId);
+        if($settledConvergence){
+            $deliveredOutcomeId=$this->delivery->assertEffectiveDeliveredOutcome($lessonId,$settledOutcomeId);
         }else{
-            $effective=$guard->effective($lessonId);
-            if($effective===null){
-                $recorded=$this->delivery->record($lessonId,(string)$lesson->lifecycle_state==='completed'?'completed':'authorised',array(
-                    'outcome_code'=>'delivered','reason_code'=>$reason,
-                    'evidence_channel'=>'authenticated_platform','evidence_reference'=>$evidenceReference,
-                    'evidence_at'=>gmdate('Y-m-d H:i:s'),
-                ),'attendance-settlement-outcome-'.$uid);
-                $deliveredOutcomeId=(int)($recorded['outcome_id']??0);
-            }elseif((string)$effective->outcome_code!=='delivered'){
-                if((string)$effective->outcome_code!=='review_required')throw new \InvalidArgumentException('canonical_truth_conflict');
-                // A late report may have disputed an already completed occurrence. Resolve it to
-                // verified delivery append-only instead of dead-ending the review queue. The key binds
-                // the prior outcome so a later dispute/correction cycle cannot collide with an earlier
-                // correction command (which had the same case UID but a different prior outcome).
-                $corrected=$this->delivery->correct($lessonId,(int)$effective->id,array(
-                    'outcome_code'=>'delivered','reason_code'=>$reason,
-                    'evidence_channel'=>'authenticated_platform','evidence_reference'=>$evidenceReference,
-                    'evidence_at'=>gmdate('Y-m-d H:i:s'),
-                ),'attendance-settlement-correct-'.$uid.'-'.$effective->id);
-                $deliveredOutcomeId=(int)($corrected['outcome_id']??0);
+            $deliveredOutcomeId=$observedDeliveredOutcomeId;
+            if($deliveredOutcomeId!==null){
+                // Revalidate under the delivery lock even when the Lesson was authorised at the first
+                // read: a concurrent completion may have changed the effective outcome since then.
+                $deliveredOutcomeId=$this->delivery->assertEffectiveDeliveredOutcome($lessonId,$deliveredOutcomeId);
             }else{
-                $deliveredOutcomeId=(int)$effective->id;
+                $effective=$guard->effective($lessonId);
+                if($effective===null){
+                    $recorded=$this->delivery->record($lessonId,(string)$lesson->lifecycle_state==='completed'?'completed':'authorised',array(
+                        'outcome_code'=>'delivered','reason_code'=>$reason,
+                        'evidence_channel'=>'authenticated_platform','evidence_reference'=>$evidenceReference,
+                        'evidence_at'=>gmdate('Y-m-d H:i:s'),
+                    ),'attendance-settlement-outcome-'.$uid);
+                    $deliveredOutcomeId=(int)($recorded['outcome_id']??0);
+                }elseif((string)$effective->outcome_code!=='delivered'){
+                    if((string)$effective->outcome_code!=='review_required')throw new \InvalidArgumentException('canonical_truth_conflict');
+                    // A late report may have disputed an already completed occurrence. Resolve it to
+                    // verified delivery append-only instead of dead-ending the review queue. The key binds
+                    // the prior outcome so a later dispute/correction cycle cannot collide with an earlier
+                    // correction command (which had the same case UID but a different prior outcome).
+                    $corrected=$this->delivery->correct($lessonId,(int)$effective->id,array(
+                        'outcome_code'=>'delivered','reason_code'=>$reason,
+                        'evidence_channel'=>'authenticated_platform','evidence_reference'=>$evidenceReference,
+                        'evidence_at'=>gmdate('Y-m-d H:i:s'),
+                    ),'attendance-settlement-correct-'.$uid.'-'.$effective->id);
+                    $deliveredOutcomeId=(int)($corrected['outcome_id']??0);
+                }else{
+                    $deliveredOutcomeId=(int)$effective->id;
+                }
+                if($deliveredOutcomeId<1)throw new \RuntimeException('attendance_settlement_incomplete');
+                $deliveredOutcomeId=$this->delivery->assertEffectiveDeliveredOutcome($lessonId,$deliveredOutcomeId);
+                do_action('dzn_phase_2a2p_after_delivery_truth',$caseId,$lessonId);
             }
-            if($deliveredOutcomeId<1)throw new \RuntimeException('attendance_settlement_incomplete');
-            $deliveredOutcomeId=$this->delivery->assertEffectiveDeliveredOutcome($lessonId,$deliveredOutcomeId);
-            do_action('dzn_phase_2a2p_after_delivery_truth',$caseId,$lessonId);
         }
 
         // 2. Lesson completion (Lesson authority). Always complete against the exact pinned outcome.
@@ -154,6 +173,18 @@ final class CanonicalAttendanceSettlementService {
         if($verifiedOutcomeId!==$deliveredOutcomeId)throw new \RuntimeException('attendance_settlement_incomplete');
         if(!$lesson||(string)$lesson->lifecycle_state!=='completed')throw new \RuntimeException('attendance_settlement_incomplete');
         return array('lesson_id'=>$lessonId,'outcome_id'=>$verifiedOutcomeId,'lesson_state'=>'completed','converged'=>true);
+    }
+
+    /** Exact delivered outcome recorded by the latest settled attendance decision, or 0 when absent. */
+    private function settledOutcomeId(int $caseId):int{
+        $outcomeId=0;
+        foreach($this->repository->decisionsForCase($caseId) as$decision){
+            if(!in_array((string)($decision->decision_kind??''),array('settlement_completed','admin_adjudication'),true))continue;
+            if((string)($decision->state_after??'')!=='settled')continue;
+            $linked=$decision->result_outcome_id===null?null:(int)$decision->result_outcome_id;
+            if($linked!==null&&$linked>0)$outcomeId=$linked;
+        }
+        return $outcomeId;
     }
 
     /** An administrator adjudication pending settlement is only settled with its explicit authority. */

@@ -107,13 +107,17 @@ final class MetaWhatsAppAdapter {
             $permanent=self::permanentFailure($status);
             return array_merge(array('acknowledged'=>false,'permanent_failure'=>$permanent,'http'=>$status,'provider_attempted'=>true,'ambiguous'=>$permanent===null),self::providerError(is_array($body)?$body:null));
         }
-        $reference=is_array($body)?(string)($body['messages'][0]['id']??''):'';
-        $receiptFailure=false;
-        if($reference!==''){
-            try{$this->rememberCorrelated($reference,$notificationId,$mapped['name'],$mapped['language'],'tracked',$scope);}
-            catch(\Throwable $error){$receiptFailure=true;}
+        $rawReference=is_array($body)?($body['messages'][0]['id']??null):null;
+        $reference=is_string($rawReference)?trim($rawReference):'';
+        if($reference===''){
+            // A 2xx without a provider message id does not establish acceptance; keep the
+            // outcome ambiguous so the queue blocks it for review instead of recording hand-off.
+            return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'provider_acknowledgement_unconfirmed','ambiguous'=>true,'http'=>$status);
         }
-        return array('acknowledged'=>true,'permanent_failure'=>null,'provider_attempted'=>true,'provider_reference_present'=>$reference!=='','channel'=>'whatsapp','receipt_persistence_failed'=>$receiptFailure);
+        $receiptFailure=false;
+        try{$this->rememberCorrelated($reference,$notificationId,$mapped['name'],$mapped['language'],'tracked',$scope);}
+        catch(\Throwable $error){$receiptFailure=true;}
+        return array('acknowledged'=>true,'permanent_failure'=>null,'provider_attempted'=>true,'provider_reference_present'=>true,'channel'=>'whatsapp','receipt_persistence_failed'=>$receiptFailure);
     }
 
     /** Event-owned durable send with a stable idempotency key (admin intro alert). */

@@ -8,6 +8,7 @@ $mobileDispatcher = $read('src/Integrations/BookingNotificationMobileDispatcher.
 $metaAdapter = $read('src/Integrations/MetaWhatsAppAdapter.php');
 $smsAdapter = $read('src/Integrations/SmsIrAdapter.php');
 $postIntroAdmin = $read('src/Core/Application/PostIntroNotificationAdministrationService.php');
+$allocationWorker = $read('src/Integrations/BookingAllocationNotificationWorker.php');
 $relevance = $read('src/Core/Application/BookingNotificationRelevance.php');
 $recipient = $read('src/Core/Application/BookingNotificationRecipient.php');
 $worker = $read('src/Integrations/BookingStudentNotificationWorker.php');
@@ -23,8 +24,10 @@ $expect(str_contains($service, 'auditByDigest') && str_contains($service, 'inser
 $expect(str_contains($service, 'NotificationHandoffAmbiguity::isCode') && str_contains($service, 'notification_ambiguity_review_required'), 'Ordinary recovery must refuse unknown/ambiguous hand-offs for Level 3 review.');
 $expect(str_contains($ambiguity, 'outcome_unknown') && str_contains($ambiguity, 'mobile_unknown') && str_contains($ambiguity, 'mobile_retryable'), 'The shared ambiguity predicate must cover normalized and legacy unknown codes.');
 $expect(str_contains($mobileDispatcher, "'state' => 'unknown'") && str_contains($mobileDispatcher, "'ambiguous' => true") && str_contains($mobileDispatcher, 'receipt_persistence_failed'), 'The mobile dispatcher must normalize unknown outcomes and surface receipt failures.');
-$expect(str_contains($metaAdapter, 'receipt_persistence_failed') && str_contains($metaAdapter, 'catch(\\Throwable $error){$receiptFailure=true;}'), 'Meta acceptance with receipt-write failure must stay accepted and surface the failure.');
-$expect(str_contains($smsAdapter, '$status===408') && str_contains($smsAdapter, 'provider_response_unconfirmed') && str_contains($smsAdapter, "'ambiguous'=>true"), 'SMS.ir HTTP 408 and inconclusive 2xx responses must remain ambiguous outcomes.');
+$expect(str_contains($metaAdapter, 'receipt_persistence_failed') && str_contains($metaAdapter, 'catch(\\Throwable $error){$receiptFailure=true;}') && str_contains($metaAdapter, 'provider_acknowledgement_unconfirmed'), 'Meta acceptance requires a valid message id; receipt-write failure after acceptance must stay accepted and surface the failure.');
+$expect(str_contains($smsAdapter, '$status===408') && str_contains($smsAdapter, 'provider_response_unconfirmed') && str_contains($smsAdapter, "'ambiguous'=>true") && str_contains($smsAdapter, "array(false,0,'0')"), 'SMS.ir HTTP 408, inconclusive 2xx and unrecognized outcome values must remain ambiguous; only explicit rejections are terminal.');
+$expect(str_contains($worker, '$emailUnknown=true') && str_contains($worker, 'email_outcome_unknown'), 'Student worker mail exceptions must persist a recognized unknown email outcome.');
+$expect(str_contains($allocationWorker, 'email_outcome_unknown'), 'Allocation worker mail exceptions must persist a recognized unknown email outcome.');
 $expect(str_contains($postIntroAdmin, 'NotificationHandoffAmbiguity::isCode') && str_contains($postIntroAdmin, 'notification_ambiguity_review_required'), 'Post-intro resend/reminder must refuse ambiguous hand-offs for Level 3 review.');
 $expect(str_contains($service, 'updateNotification') && !str_contains($service, 'transitionDelivery') && !str_contains($service, 'closeRequest'), 'Recovery must never change booking or Teacher delivery state.');
 $expect(str_contains($relevance, "pending_request") && str_contains($relevance, "cancelled") && str_contains($relevance, "teacher_declined") && str_contains($relevance, "'confirmed'"), 'The shared relevance rule must cover pending, cancelled and declined invitations.');

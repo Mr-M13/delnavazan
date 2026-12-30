@@ -107,7 +107,7 @@ namespace {
     function is_email(string $email): bool { return filter_var($email,FILTER_VALIDATE_EMAIL)!==false; }
     function home_url(string $path=''): string { return 'https://academy.example'.$path; }
     function wp_parse_url(string $url,int $component=-1): mixed { return parse_url($url,$component); }
-    function wp_mail(string $to,string $subject,string $body,array $headers=array()): bool { global $mailCalls;$mailCalls[]=compact('to','subject','body','headers');return $GLOBALS['mailAccepts']??true; }
+    function wp_mail(string $to,string $subject,string $body,array $headers=array()): bool { global $mailCalls;if(!empty($GLOBALS['mailThrows']))throw new \RuntimeException('mail transport failure');$mailCalls[]=compact('to','subject','body','headers');return $GLOBALS['mailAccepts']??true; }
     function get_userdata(int $id): object { return (object)array('ID'=>$id,'user_email'=>'teacher@example.test'); }
 
     require_once dirname(__DIR__).'/src/Core/Support/BrandIdentity.php';
@@ -402,6 +402,41 @@ namespace {
     $invalidMobileResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$invalidMobile);
     $assert($invalidMobileResult['state']==='failed'&&$invalidMobile->row->next_attempt_at===null&&str_contains((string)$invalidMobile->row->last_error_code,'parameter_validation')&&str_contains((string)$invalidMobile->row->last_error_code,'114'),'Mobile parameter validation 114 must be terminal and preserve the safe diagnostic.');
     $GLOBALS['mailAccepts']=true;
+
+    // A mail exception can occur after wp_mail invoked the provider; it must persist an unknown
+    // outcome and block retry in both workers, including when the other transport accepted.
+    \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=true;
+    \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'skipped','reason'=>'channel_disabled');
+    $GLOBALS['mailThrows']=true;
+    $mailThrowStudent=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
+    $mailCallBaseline=count($mailCalls);
+    $mailThrowStudentResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$mailThrowStudent);
+    $assert($mailThrowStudentResult['state']==='failed'&&$mailThrowStudent->row->last_error_code==='email_outcome_unknown'&&$mailThrowStudent->row->next_attempt_at===null,'A thrown mail hand-off must fail closed as email_outcome_unknown.');
+    $assert(count($mailCalls)===$mailCallBaseline,'A thrown mail attempt must not be recorded as a confirmed send.');
+    try{\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$mailThrowStudent);throw new \RuntimeException('An email_outcome_unknown row was dispatched again.');}catch(\InvalidArgumentException){}
+    $GLOBALS['mailThrows']=false;
+
+    $GLOBALS['mailThrows']=true;
+    \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'accepted','channel'=>'whatsapp');
+    $mailThrowAccepted=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
+    $mailThrowAcceptedResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$mailThrowAccepted);
+    $assert($mailThrowAcceptedResult['state']==='handed_off'&&$mailThrowAccepted->row->last_error_code==='email_outcome_unknown'&&$mailThrowAccepted->row->next_attempt_at===null,'Accepted mobile plus thrown email must surface email_outcome_unknown without retry.');
+    $GLOBALS['mailThrows']=false;
+
+    // Allocation worker: mail exception with refused SMS is terminal unknown; with accepted SMS
+    // it stays handed off but keeps the email ambiguity diagnostic visible.
+    \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=true;
+    \Delnavazan\Platform\Integrations\SmsIrAdapter::$result=array('acknowledged'=>false,'permanent_failure'=>'send_refused');
+    $GLOBALS['mailThrows']=true;
+    $GLOBALS['mailAccepts']=true;
+    $mailThrowAllocation=$allocation();
+    \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$mailThrowAllocation);
+    $assert($mailThrowAllocation->row->state==='failed'&&$mailThrowAllocation->row->last_error_code==='email_outcome_unknown'&&$mailThrowAllocation->row->next_attempt_at===null,'A thrown allocation mail hand-off must fail closed as email_outcome_unknown.');
+    \Delnavazan\Platform\Integrations\SmsIrAdapter::$result=array('acknowledged'=>true);
+    $mailThrowAllocationSms=$allocation();
+    \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$mailThrowAllocationSms);
+    $assert($mailThrowAllocationSms->row->state==='handed_off'&&$mailThrowAllocationSms->row->last_error_code==='email_outcome_unknown'&&$mailThrowAllocationSms->row->next_attempt_at===null,'Accepted allocation SMS plus thrown email must stay handed off with email_outcome_unknown visible.');
+    $GLOBALS['mailThrows']=false;
 
     echo "Booking student notification unit passed\n";
 }

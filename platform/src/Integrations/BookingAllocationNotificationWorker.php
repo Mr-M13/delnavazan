@@ -75,6 +75,7 @@ final class BookingAllocationNotificationWorker {
         PortalNotificationRecorder::teacher((int)$row->teacher_id,'booking.new.teacher','booking_offer',(int)$row->offer_id,$variables,$portal);
         $user=$row->wordpress_user_id?get_userdata((int)$row->wordpress_user_id):null;
         $accepted=false;
+        $emailUnknown=false;
         $suppressed=false;
         $emailAttempted=false;
         if($user&&is_email((string)$user->user_email)){
@@ -90,7 +91,7 @@ final class BookingAllocationNotificationWorker {
             $headers=array('Message-ID: <booking-offer-'.(int)$row->offer_id.'@'.$host.'>','X-Delnavazan-Offer-ID: '.(int)$row->offer_id);
             if(!(new NotificationTemplateLibrary())->eventChannelEnabled('booking.new.teacher','email')){$suppressed=true;}
             else{$emailAttempted=true;try{$accepted=DelnavazanEmailRenderer::send((string)$user->user_email,$copy['subject'],$copy['body'],array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>'teacher','button_parts'=>$copy['button_parts']??null,'cta'=>array('url'=>$portal,'label'=>'پرتال مدرس')),$headers);}
-            catch(\Throwable){$accepted=false;}}
+            catch(\Throwable){$accepted=false;$emailUnknown=true;}}
         }
         $sms=self::sms($row,$variables);
         $repo->begin();
@@ -106,16 +107,18 @@ final class BookingAllocationNotificationWorker {
                 // email only, so a suppressed or refused email must never cancel an accepted SMS,
                 // and the accepted leg must not be retried for the other transport's failure.
                 $state='handed_off';$error=null;
-                if($accepted){
+                if($emailUnknown){$error='email_outcome_unknown';}
+                elseif($accepted){
                     // Only a genuine SMS failure stays visible; a channel that is simply not
                     // allowed or has no usable number is not a delivery error.
                     $error=in_array((string)($sms['state']??''),array('failed','unknown','retryable'),true)?($sms['diagnostic']??null):null;
                 }elseif($emailAttempted){$error='send_refused';}
                 $data=array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$error,'next_attempt_at'=>null);
-            }elseif($smsParameterValidation||$smsUnknown){
-                // An ambiguous SMS outcome cannot be proven unaccepted and SMS.ir has no
-                // exact-request provider idempotency guarantee, so never queue it for retry.
-                $data=array('state'=>'failed','last_error_code'=>($sms['diagnostic']??null)?:($smsUnknown?'sms_outcome_unknown':'sms_parameter_validation'),'next_attempt_at'=>null);
+            }elseif($emailUnknown||$smsParameterValidation||$smsUnknown){
+                // An ambiguous hand-off outcome cannot be proven unaccepted and neither email nor
+                // SMS.ir has an exact-request provider idempotency guarantee, so never queue a retry.
+                $error=$emailUnknown?'email_outcome_unknown':(($sms['diagnostic']??null)?:($smsUnknown?'sms_outcome_unknown':'sms_parameter_validation'));
+                $data=array('state'=>'failed','last_error_code'=>$error,'next_attempt_at'=>null);
             }
             elseif($suppressed){$data=array('state'=>'cancelled','last_error_code'=>'email_disabled_by_administrator','next_attempt_at'=>null);}
             elseif($attempt>=3){$data=array('state'=>'failed','last_error_code'=>($sms['diagnostic']??null)?:'send_refused','next_attempt_at'=>null);}

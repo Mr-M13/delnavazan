@@ -92,6 +92,7 @@ final class BookingStudentNotificationWorker {
         }catch(\Throwable $error){$repository->rollback();throw $error;}
         $mobile=array('state'=>'skipped','reason'=>'not_attempted');
         $emailSuppressed=false;
+        $emailUnknown=false;
         $accepted=false;
         try{
             [$subject,$body,$variables]=self::message($row);
@@ -119,7 +120,7 @@ final class BookingStudentNotificationWorker {
                         $accepted=class_exists(DelnavazanEmailRenderer::class)
                             ?DelnavazanEmailRenderer::send(self::recipientEmail($row),$copy['subject'],$copy['body'],array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>$audience,'button_parts'=>$copy['button_parts']??null,'cta'=>array('url'=>(string)($copy['cta_url']??''),'label'=>self::portalLabel($row))),self::headers($row))
                             :wp_mail(self::recipientEmail($row),$copy['subject'],$copy['body'],self::headers($row));
-                    }catch(\Throwable){$accepted=false;}
+                    }catch(\Throwable){$accepted=false;$emailUnknown=true;}
                 }
             }
             // The sms-only term-payment notice has no email or portal leg; every other row keeps
@@ -153,7 +154,8 @@ final class BookingStudentNotificationWorker {
                 else{$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'send_refused'),$leaseDigest);}
                 $repository->commit();return array('notification_id'=>$notificationId,'state'=>$state,'transport_accepted'=>$mobileAccepted,'recipient_delivery_confirmed'=>false,'mobile'=>$mobile);
             }
-            if($accepted||$mobileAccepted){$state='handed_off';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$mobileDiagnostic),$leaseDigest);}
+            if($accepted||$mobileAccepted){$state='handed_off';$error=$emailUnknown?'email_outcome_unknown':$mobileDiagnostic;$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$error),$leaseDigest);}
+            elseif($emailUnknown){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>'email_outcome_unknown'),$leaseDigest);}
             elseif($mobileUnknown){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'mobile_unknown'),$leaseDigest);}
             elseif($emailSuppressed){$state='cancelled';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>'email_disabled_by_administrator'),$leaseDigest);}
             elseif($mobileParameterValidation){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'send_refused'),$leaseDigest);}

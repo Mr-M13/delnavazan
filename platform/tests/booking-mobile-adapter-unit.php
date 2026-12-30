@@ -107,6 +107,18 @@ $receiptFailedAdapter = new MetaWhatsAppAdapter($settings, $http, $failingReceip
 $receiptFailedResult = $receiptFailedAdapter->sendBookingNotification('09123456789', 85, 'booking.confirmed.student', $params);
 $assert(($receiptFailedResult['acknowledged'] ?? false) === true && !empty($receiptFailedResult['receipt_persistence_failed']) && count($requests) === 2, 'Meta acceptance must survive receipt persistence failure and surface the receipt failure');
 
+// A 2xx response without a valid provider message id is not confirmed acceptance.
+$noIdRequests = array();
+$noIdHttp = static function (string $url, array $args) use (&$noIdRequests): object {
+    $noIdRequests[] = compact('url', 'args');
+    return (object) array('response' => array('code' => 200), 'body' => json_encode(array('messages' => array())));
+};
+$noIdProvider = new DznBookingProviderRepository();
+$noIdAdapter = new MetaWhatsAppAdapter($settings, $noIdHttp, $noIdProvider);
+$noIdResult = $noIdAdapter->sendBookingNotification('09123456789', 86, 'booking.confirmed.student', $params);
+$assert(empty($noIdResult['acknowledged']) && !empty($noIdResult['ambiguous']) && array_key_exists('permanent_failure', $noIdResult) && $noIdResult['permanent_failure'] === null && count($noIdRequests) === 1, 'Meta 2xx without a valid message id must remain an unknown outcome');
+$assert($noIdProvider->messages === array(), 'Meta 2xx without a valid message id must not persist acceptance evidence');
+
 // An independent queue may legitimately reuse the same numeric id; it must still send.
 $otherQueue = $whatsApp->sendBookingNotification('09123456789', 81, 'booking.confirmed.student', $params, 'reschedule_notification');
 $assert(($otherQueue['acknowledged'] ?? false) === true && count($requests) === 3 && isset($provider->messages['81:0:whatsapp:reschedule_notification']), 'a reused numeric id in another queue must not be treated as already delivered');

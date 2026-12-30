@@ -106,7 +106,11 @@ final class SmsIrAdapter {
             $ambiguous=$status===408||$status===425||$status===429||$status>=500;
             return array('acknowledged'=>false,'permanent_failure'=>$ambiguous?null:'send_refused','provider_code'=>$providerCode,'http'=>$status,'ambiguous'=>$ambiguous);
         }
-        $explicitFailure=is_array($decoded)&&(array_key_exists('IsSuccessful',$decoded)||array_key_exists('isSuccessful',$decoded)||array_key_exists('status',$decoded));
+        $explicitFailure=is_array($decoded)&&(
+            (array_key_exists('IsSuccessful',$decoded)&&in_array($decoded['IsSuccessful'],array(false,0,'0'),true))
+            ||(array_key_exists('isSuccessful',$decoded)&&in_array($decoded['isSuccessful'],array(false,0,'0'),true))
+            ||(array_key_exists('status',$decoded)&&in_array($decoded['status'],array(0,'0'),true))
+        );
         $successful=is_array($decoded)&&(
             ($decoded['IsSuccessful']??null)===true
             ||($decoded['isSuccessful']??null)===true

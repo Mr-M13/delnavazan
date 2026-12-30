@@ -367,11 +367,13 @@ final class InstrumentCoverageClockView {
             'santur' => 'C-santour.webp', 'santour' => 'C-santour.webp', 'santoor' => 'C-santour.webp', 'سنتور' => 'C-santour.webp',
             'kamancheh' => 'C-Kamancheh.webp', 'kamanche' => 'C-Kamancheh.webp', 'کمانچه' => 'C-Kamancheh.webp',
             'daf' => 'C-Daf.webp', 'دف' => 'C-Daf.webp',
-            'avaz' => 'C-Avaz.webp', 'vocal' => 'C-Avaz.webp', 'آواز' => 'C-Avaz.webp',
+            'avaz' => 'C-Avaz.webp', 'vocal' => 'C-Avaz.webp', 'آواز' => 'C-Avaz.webp', 'آواز سنتی' => 'C-Avaz.webp',
             'tanboor' => 'C-Tanboor.webp', 'tanbur' => 'C-Tanboor.webp', 'tanbour' => 'C-Tanboor.webp', 'تنبور' => 'C-Tanboor.webp',
             'ney' => 'C-Ney.webp', 'nay' => 'C-Ney.webp', 'نی' => 'C-Ney.webp',
             'violin' => 'C-Violin.webp', 'ویولن' => 'C-Violin.webp', 'ویولون' => 'C-Violin.webp',
             'guitar' => 'C-Guitar.webp', 'گیتار' => 'C-Guitar.webp',
+            'electricguitar' => 'C-Electric-guitar.webp', 'electric-guitar' => 'C-Electric-guitar.webp', 'guitarelectric' => 'C-Electric-guitar.webp', 'گیتار الکتریک' => 'C-Electric-guitar.webp', 'گیتار برقی' => 'C-Electric-guitar.webp',
+            'singing' => 'C-Singing.webp', 'vocals' => 'C-Singing.webp', 'singingandvocal' => 'C-Singing.webp', 'vocalandsinging' => 'C-Singing.webp', 'voiceandsinging' => 'C-Singing.webp', 'صداسازی و خوانندگی' => 'C-Singing.webp',
         );
         $normalize = static function (string $value): string {
             $value = str_replace(array("\xE2\x80\x8C", 'ي', 'ك'), array('', 'ی', 'ک'), trim($value));

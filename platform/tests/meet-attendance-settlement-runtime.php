@@ -4591,7 +4591,7 @@ $publishedNdLessonId=(int)$publishedNdOccurrence['lesson_id'];
 $publishedNdExpected=(int)$publishedNdCase->case_version;
 $publishedNdKey=dzn_mas_key('settlement-published-non-delivery-close');
 $publishedNdHookFired=false;$publishedNdClose=null;$publishedNdOutcomeId=0;
-$publishedNdHook=function(int $caseId,int $outcomeId) use(&$publishedNdHookFired,&$publishedNdClose,&$publishedNdOutcomeId,$publishedNdCaseId,$intake,$runSuffix,$wpdb,$p):void{
+$publishedNdHook=function(int $caseId,int $outcomeId) use(&$publishedNdHookFired,&$publishedNdClose,&$publishedNdOutcomeId,$publishedNdCaseId,$publishedNdKey,$intake,$runSuffix,$wpdb,$p):void{
     if($caseId!==$publishedNdCaseId||$publishedNdHookFired)return;
     $publishedNdHookFired=true;
     $publishedNdOutcomeId=(int)$outcomeId;
@@ -4629,7 +4629,7 @@ $closeRaceLessonId=(int)$closeRaceOccurrence['lesson_id'];
 $closeRaceExpected=(int)$closeRaceCase->case_version;
 $closeRaceKey=dzn_mas_key('settlement-pin-close-before-completion');
 $closeRaceHookFired=false;$closeRaceSecond=null;
-$closeRaceHook=function(int $caseId,int $lessonId,int $outcomeId) use(&$closeRaceHookFired,&$closeRaceSecond,$closeRaceCaseId,$intake,$runSuffix,$wpdb,$p):void{
+$closeRaceHook=function(int $caseId,int $lessonId,int $outcomeId) use(&$closeRaceHookFired,&$closeRaceSecond,$closeRaceCaseId,$closeRaceKey,$intake,$runSuffix,$wpdb,$p):void{
     if($caseId!==$closeRaceCaseId||$closeRaceHookFired)return;
     $closeRaceHookFired=true;
     $current=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_cases WHERE id=%d",$closeRaceCaseId));

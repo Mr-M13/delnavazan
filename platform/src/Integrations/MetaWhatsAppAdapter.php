@@ -108,8 +108,12 @@ final class MetaWhatsAppAdapter {
             return array_merge(array('acknowledged'=>false,'permanent_failure'=>$permanent,'http'=>$status,'provider_attempted'=>true,'ambiguous'=>$permanent===null),self::providerError(is_array($body)?$body:null));
         }
         $reference=is_array($body)?(string)($body['messages'][0]['id']??''):'';
-        if($reference!=='')$this->rememberCorrelated($reference,$notificationId,$mapped['name'],$mapped['language'],'tracked',$scope);
-        return array('acknowledged'=>true,'permanent_failure'=>null,'provider_attempted'=>true,'provider_reference_present'=>$reference!=='','channel'=>'whatsapp');
+        $receiptFailure=false;
+        if($reference!==''){
+            try{$this->rememberCorrelated($reference,$notificationId,$mapped['name'],$mapped['language'],'tracked',$scope);}
+            catch(\Throwable $error){$receiptFailure=true;}
+        }
+        return array('acknowledged'=>true,'permanent_failure'=>null,'provider_attempted'=>true,'provider_reference_present'=>$reference!=='','channel'=>'whatsapp','receipt_persistence_failed'=>$receiptFailure);
     }
 
     /** Event-owned durable send with a stable idempotency key (admin intro alert). */

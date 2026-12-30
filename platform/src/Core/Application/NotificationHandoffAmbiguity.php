@@ -17,6 +17,9 @@ final class NotificationHandoffAmbiguity {
         if (in_array($code, self::EXACT_CODES, true)) return true;
         // Legacy Student-worker rows persisted mobile ambiguity as retryable before the
         // dispatcher preserved an explicit unknown state; new codes are mobile_unknown_<channel>.
-        return str_starts_with($code, 'mobile_unknown') || str_starts_with($code, 'mobile_retryable');
+        // Any provider_outcome_unknown diagnostic also stays an ambiguity block.
+        return str_starts_with($code, 'mobile_unknown')
+            || str_starts_with($code, 'mobile_retryable')
+            || str_contains($code, 'outcome_unknown');
     }
 }

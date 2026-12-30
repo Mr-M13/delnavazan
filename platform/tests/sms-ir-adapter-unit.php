@@ -28,6 +28,15 @@ $payload = json_decode((string)($calls[0][1]['body']??''), true);
 if (($payload['lineNumber']??'') !== '3000xxxx' || ($payload['MessageText']??'') !== 'پیام آزمایشی' || ($payload['Mobiles']??array()) !== array('+989121234567') || !array_key_exists('SendDateTime',$payload)) throw new RuntimeException('SMS.ir payload routing contract failed');
 $errorAdapter = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>200, 'body'=>'{"IsSuccessful":false,"Message":"rejected"}'));
 if (($errorAdapter->sendBookingNotification('+989121234567', 83, 'rejected')['reason']??'') !== 'provider_response_not_successful') throw new RuntimeException('SMS.ir must reject a 2xx error response');
+$timeoutAdapter = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>408, 'body'=>''));
+$timeoutResult = $timeoutAdapter->sendBookingNotification('+989121234567', 98, 'timeout');
+if (empty($timeoutResult['ambiguous']) || !array_key_exists('permanent_failure',$timeoutResult) || $timeoutResult['permanent_failure'] !== null) throw new RuntimeException('SMS.ir HTTP 408 must be an ambiguous outcome, not a confirmed refusal');
+$emptyAdapter = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>200, 'body'=>''));
+$emptyResult = $emptyAdapter->sendBookingNotification('+989121234567', 99, 'empty');
+if (empty($emptyResult['ambiguous']) || !array_key_exists('permanent_failure',$emptyResult) || $emptyResult['permanent_failure'] !== null) throw new RuntimeException('An empty SMS.ir 2xx response must be an ambiguous outcome');
+$malformedAdapter = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>200, 'body'=>'not-json'));
+$malformedResult = $malformedAdapter->sendBookingNotification('+989121234567', 100, 'malformed');
+if (empty($malformedResult['ambiguous']) || !array_key_exists('permanent_failure',$malformedResult) || $malformedResult['permanent_failure'] !== null) throw new RuntimeException('A malformed SMS.ir 2xx response must be an ambiguous outcome');
 $notReady = new SmsIrAdapter(new SmsIrSettingsFixture(array('sms_ir'=>array()), false), $http);
 if (($notReady->sendBookingNotification('+989121234567', 82, 'blocked')['reason']??'') !== 'sms_ir_not_configured') throw new RuntimeException('SMS.ir must fail closed when unconfigured');
 

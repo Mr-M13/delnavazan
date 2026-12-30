@@ -229,6 +229,23 @@ namespace {
     try{\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$unknownDisabledEmail);throw new \RuntimeException('An unknown mobile hand-off was dispatched again.');}catch(\InvalidArgumentException){}
     $assert(count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls)===$unknownDisabledCallsBefore+1,'An unknown mobile hand-off must not be resent by a later worker pass.');
 
+    // A dispatcher result carrying no channel ambiguity flag is still normalized to the same
+    // recognized ambiguous diagnostic and blocked for review.
+    \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'unknown','reason'=>'provider_outcome_unknown','channels'=>array('whatsapp'=>array('acknowledged'=>false)));
+    $unflaggedUnknown=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
+    $unflaggedCallsBefore=count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls);
+    $unflaggedResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$unflaggedUnknown);
+    $assert($unflaggedResult['state']==='failed'&&$unflaggedUnknown->row->last_error_code==='mobile_unknown_whatsapp'&&$unflaggedUnknown->row->next_attempt_at===null,'An unflagged unknown mobile result must persist a recognized ambiguity code and block.');
+    $assert(count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls)===$unflaggedCallsBefore+1,'An unflagged unknown mobile result must attempt mobile once.');
+    try{\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$unflaggedUnknown);throw new \RuntimeException('An unflagged unknown mobile hand-off was dispatched again.');}catch(\InvalidArgumentException){}
+    $assert(count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls)===$unflaggedCallsBefore+1,'An unflagged unknown mobile hand-off must not be resent.');
+
+    // Known acceptance with a local receipt persistence failure stays handed off and surfaces the receipt failure.
+    \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'accepted','channels'=>array('whatsapp'=>array('acknowledged'=>true,'permanent_failure'=>null,'receipt_persistence_failed'=>true)),'receipt_persistence_failed'=>true);
+    $receiptFailure=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
+    $receiptFailureResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$receiptFailure);
+    $assert($receiptFailureResult['state']==='handed_off'&&$receiptFailure->row->last_error_code==='mobile_receipt_persistence_failed'&&$receiptFailure->row->next_attempt_at===null,'Known acceptance with receipt failure must hand off and surface the receipt failure without retry.');
+
     \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=true;
     \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'unknown','reason'=>'provider_outcome_unknown','channels'=>array('sms'=>array('acknowledged'=>false,'permanent_failure'=>null,'ambiguous'=>true)));
     $unknownSmsOnly=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();

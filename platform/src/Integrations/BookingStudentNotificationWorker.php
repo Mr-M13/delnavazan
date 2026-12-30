@@ -190,14 +190,16 @@ final class BookingStudentNotificationWorker {
 
     /** A bounded, contact-free mobile outcome for the existing booking queue diagnostic field. */
     private static function mobileDiagnostic(array $mobile):?string{
-        if((string)($mobile['state']??'')==='accepted')return null;
+        if((string)($mobile['state']??'')==='accepted'){
+            return !empty($mobile['receipt_persistence_failed'])?'mobile_receipt_persistence_failed':null;
+        }
         $reason=(string)($mobile['reason']??'');
         if($reason==='')$reason=(string)($mobile['state']??'unknown');
         // Preserve the ambiguous channel name so the queue row keeps the unknown outcome after
         // another transport accepted or when the row is blocked for review.
         if((string)($mobile['state']??'')==='unknown'){
             foreach((array)($mobile['channels']??array()) as $channel=>$result){
-                if(is_array($result)&&!empty($result['ambiguous'])){
+                if(is_array($result)){
                     $reason='unknown_'.preg_replace('/[^a-z0-9_]+/','_',strtolower((string)$channel));
                     break;
                 }
@@ -205,16 +207,17 @@ final class BookingStudentNotificationWorker {
         }
         // Prefer the provider's own refusal code over the generic dispatcher state so the queue row
         // explains why the hand-off failed instead of only that it failed.
-        foreach((array)($mobile['channels']??array()) as $result){
-            if(!is_array($result))continue;
-            if((string)($mobile['state']??'')==='unknown'&&!empty($result['ambiguous']))continue;
-            $failure=trim((string)($result['permanent_failure']??''));
-            $code=trim((string)($result['provider_code']??''));
-            $selected=$failure!==''?$failure:($code!==''?$code:'');
-            if($selected==='')continue;
-            if($code!==''&&$code!==$selected)$selected.='_'.$code;
-            $reason=$reason.'_'.$selected;
-            break;
+        if((string)($mobile['state']??'')!=='unknown'){
+            foreach((array)($mobile['channels']??array()) as $result){
+                if(!is_array($result))continue;
+                $failure=trim((string)($result['permanent_failure']??''));
+                $code=trim((string)($result['provider_code']??''));
+                $selected=$failure!==''?$failure:($code!==''?$code:'');
+                if($selected==='')continue;
+                if($code!==''&&$code!==$selected)$selected.='_'.$code;
+                $reason=$reason.'_'.$selected;
+                break;
+            }
         }
         $reason=preg_replace('/[^a-z0-9_]+/','_',strtolower($reason))??'unknown';
         return substr('mobile_'.trim($reason,'_'),0,64);

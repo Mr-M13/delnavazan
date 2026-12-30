@@ -102,13 +102,20 @@ final class SmsIrAdapter {
         if ($providerCode===SmsParameterValidator::PROVIDER_ERROR_PARAMETER_LENGTH) {
             return array('acknowledged'=>false,'permanent_failure'=>'parameter_validation','provider_code'=>$providerCode,'http'=>$status,'reason'=>'provider_parameter_validation','ambiguous'=>false);
         }
-        if ($status<200||$status>=300) return array('acknowledged'=>false,'permanent_failure'=>$status>=500||$status===429?null:'send_refused','provider_code'=>$providerCode,'http'=>$status,'ambiguous'=>$status>=500||$status===429);
+        if ($status<200||$status>=300) {
+            $ambiguous=$status===408||$status===425||$status===429||$status>=500;
+            return array('acknowledged'=>false,'permanent_failure'=>$ambiguous?null:'send_refused','provider_code'=>$providerCode,'http'=>$status,'ambiguous'=>$ambiguous);
+        }
+        $explicitFailure=is_array($decoded)&&(array_key_exists('IsSuccessful',$decoded)||array_key_exists('isSuccessful',$decoded)||array_key_exists('status',$decoded));
         $successful=is_array($decoded)&&(
             ($decoded['IsSuccessful']??null)===true
             ||($decoded['isSuccessful']??null)===true
             ||($decoded['status']??null)===1
         );
-        if(!$successful)return array('acknowledged'=>false,'permanent_failure'=>'send_refused','http'=>$status,'reason'=>'provider_response_not_successful');
+        if(!$successful){
+            if($explicitFailure)return array('acknowledged'=>false,'permanent_failure'=>'send_refused','http'=>$status,'reason'=>'provider_response_not_successful','ambiguous'=>false);
+            return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'unconfirmed_response','http'=>$status,'reason'=>'provider_response_unconfirmed','ambiguous'=>true);
+        }
         return array('acknowledged'=>true,'permanent_failure'=>null,'provider'=>'sms_ir','channel'=>'sms','provider_response'=>array('is_successful'=>true));
     }
 }

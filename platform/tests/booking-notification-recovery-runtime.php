@@ -35,6 +35,12 @@ $assert(empty($ambiguousPreview['eligible'])&&str_contains((string)($ambiguousPr
 $ambiguousResult=$service->recover($failed,$suffix.'-recovery-command-ambiguous');
 $assert(($ambiguousResult['state']??'')==='failed'&&($ambiguousResult['reason']??'')==='notification_ambiguity_review_required'&&empty($ambiguousResult['replayed']),'Ordinary recovery must refuse an ambiguous hand-off.');
 $assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}booking_request_student_notifications WHERE id=%d",$failed))==='failed','Ordinary recovery requeued an ambiguous hand-off.');
+$wpdb->update($p.'booking_request_student_notifications',array('last_error_code'=>'mobile_unknown_whatsapp'),array('id'=>$failed));
+$mobileAmbiguousPreview=$service->preview($failed);
+$assert(empty($mobileAmbiguousPreview['eligible']),'A normalized unknown mobile hand-off must remain ineligible for ordinary recovery.');
+$mobileAmbiguousResult=$service->recover($failed,$suffix.'-recovery-command-mobile-ambiguous');
+$assert(($mobileAmbiguousResult['state']??'')==='failed'&&($mobileAmbiguousResult['reason']??'')==='notification_ambiguity_review_required','Ordinary recovery must refuse a normalized unknown mobile hand-off.');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}booking_request_student_notifications WHERE id=%d",$failed))==='failed','Ordinary recovery requeued a normalized unknown mobile hand-off.');
 
 $wpdb->update($p.'booking_request_student_notifications',array('state'=>'failed','last_error_code'=>'contact_unusable','attempt_count'=>1),array('id'=>$failed));
 $wpdb->update($p.'booking_requests',array('lifecycle_status'=>'closed','resolution_state'=>'cancelled'),array('id'=>$request));

@@ -35,7 +35,7 @@ final class DznBookingAdapterSettings {
     public function ready(string $provider): bool { return $provider === 'sms_ir' && $this->value('sms_ir', 'api_key') !== '' && $this->value('sms_ir', 'sender_id') !== ''; }
 }
 
-final class DznBookingProviderRepository extends NotificationProviderRepository {
+class DznBookingProviderRepository extends NotificationProviderRepository {
     public array $messages = array();
     public function __construct() {}
     public function messageForAttempt(int $notificationId, int $attemptId, ?string $channel = null, ?string $scope = null): ?object {
@@ -58,6 +58,11 @@ final class DznBookingProviderRepository extends NotificationProviderRepository 
         $this->messages[$key] = (object) $data;
         return $key;
     }
+}
+
+final class DznBookingFailingReceiptRepository extends DznBookingProviderRepository {
+    public function insertMessage(array $data): int { throw new RuntimeException('receipt storage unavailable'); }
+    public function messageForReference(string $digest): ?object { return null; }
 }
 
 $assert = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
@@ -95,13 +100,20 @@ $assert(isset($provider->messages['81:0:whatsapp:booking_notification']) && $pro
 $again = $whatsApp->sendBookingNotification('09123456789', 81, 'booking.confirmed.student', $params);
 $assert(($again['idempotent'] ?? false) === true && count($requests) === 1, 'a repeated booking hand-off must not call the provider twice');
 
+// An accepted Meta response whose local receipt write fails must remain accepted and surface
+// the receipt failure instead of throwing into a retryable error path.
+$failingReceiptProvider = new DznBookingFailingReceiptRepository();
+$receiptFailedAdapter = new MetaWhatsAppAdapter($settings, $http, $failingReceiptProvider);
+$receiptFailedResult = $receiptFailedAdapter->sendBookingNotification('09123456789', 85, 'booking.confirmed.student', $params);
+$assert(($receiptFailedResult['acknowledged'] ?? false) === true && !empty($receiptFailedResult['receipt_persistence_failed']) && count($requests) === 2, 'Meta acceptance must survive receipt persistence failure and surface the receipt failure');
+
 // An independent queue may legitimately reuse the same numeric id; it must still send.
 $otherQueue = $whatsApp->sendBookingNotification('09123456789', 81, 'booking.confirmed.student', $params, 'reschedule_notification');
-$assert(($otherQueue['acknowledged'] ?? false) === true && count($requests) === 2 && isset($provider->messages['81:0:whatsapp:reschedule_notification']), 'a reused numeric id in another queue must not be treated as already delivered');
+$assert(($otherQueue['acknowledged'] ?? false) === true && count($requests) === 3 && isset($provider->messages['81:0:whatsapp:reschedule_notification']), 'a reused numeric id in another queue must not be treated as already delivered');
 
 // A non-allowlisted event must never reach Meta.
 $cancelled = $whatsApp->sendBookingNotification('09123456789', 84, 'booking.new.teacher', $params);
-$assert(($cancelled['acknowledged'] ?? false) === false && count($requests) === 2, 'a non-allowlisted event must be refused before any Meta call');
+$assert(($cancelled['acknowledged'] ?? false) === false && count($requests) === 3, 'a non-allowlisted event must be refused before any Meta call');
 
 $smsRequests = array();
 $smsHttp = static function (string $url, array $args) use (&$smsRequests): object {

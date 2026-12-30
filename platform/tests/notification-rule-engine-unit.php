@@ -1110,7 +1110,7 @@ $GLOBALS['wpdb']->wpdbLastResultMode = false;
 /* ORP-NOT-005: ordinary resend/reminder must not clear an unknown/ambiguous hand-off block. */
 $GLOBALS['wpdb']->query("UPDATE wp_dzn_post_intro_preparations SET state='checkout_pending',student_action_at=NULL,offer_id=NULL WHERE booking_request_id IN (201,202)");
 $GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',updated_at='2026-01-01 00:00:00',handed_off_at=NULL,last_error_code=NULL WHERE delivery_id=201 AND notification_kind='post_intro_invitation'");
-$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',updated_at='2026-01-01 00:00:00',handed_off_at=NULL,last_error_code='handoff_outcome_unknown' WHERE delivery_id=202 AND notification_kind='post_intro_invitation'");
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',updated_at='2026-01-01 00:00:00',handed_off_at=NULL,last_error_code='mobile_provider_outcome_unknown' WHERE delivery_id=202 AND notification_kind='post_intro_invitation'");
 $ambResendAuditBefore = $auditCount('post_intro.payment_link_resend');
 $ambResendRefused = false;
 try { $postIntroAdmin->resendPaymentLink(202, 'orp-not-005-amb-resend'); }

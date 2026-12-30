@@ -119,6 +119,24 @@ $noIdResult = $noIdAdapter->sendBookingNotification('09123456789', 86, 'booking.
 $assert(empty($noIdResult['acknowledged']) && !empty($noIdResult['ambiguous']) && array_key_exists('permanent_failure', $noIdResult) && $noIdResult['permanent_failure'] === null && count($noIdRequests) === 1, 'Meta 2xx without a valid message id must remain an unknown outcome');
 $assert($noIdProvider->messages === array(), 'Meta 2xx without a valid message id must not persist acceptance evidence');
 
+// A rejection HTTP status paired with a valid provider message id is conflicting evidence.
+$conflictRequests = array();
+$conflictHttp = static function (string $url, array $args) use (&$conflictRequests): object {
+    $conflictRequests[] = compact('url', 'args');
+    return (object) array('response' => array('code' => 400), 'body' => json_encode(array('messages' => array(array('id' => 'wamid.conflict')))));
+};
+$conflictProvider = new DznBookingProviderRepository();
+$conflictAdapter = new MetaWhatsAppAdapter($settings, $conflictHttp, $conflictProvider);
+$conflictResult = $conflictAdapter->sendBookingNotification('09123456789', 88, 'booking.confirmed.student', $params);
+$assert(empty($conflictResult['acknowledged']) && !empty($conflictResult['ambiguous']) && array_key_exists('permanent_failure', $conflictResult) && $conflictResult['permanent_failure'] === null && ($conflictResult['reason'] ?? '') === 'provider_response_conflicting' && count($conflictRequests) === 1, 'Meta rejection status with a valid message id must stay a conflict, not a refusal');
+$assert($conflictProvider->messages === array(), 'Meta conflict evidence must not persist acceptance or refusal receipt');
+
+// A missing or invalid provider HTTP status is also unknown, never refusal or verified evidence.
+$missingStatusProvider = new DznBookingProviderRepository();
+$missingStatusAdapter = new MetaWhatsAppAdapter($settings, static fn(string $url, array $args): object => (object) array('response' => array(), 'body' => json_encode(array('messages' => array(array('id' => 'wamid.nostatus'))))), $missingStatusProvider);
+$missingStatusResult = $missingStatusAdapter->sendBookingNotification('09123456789', 89, 'booking.confirmed.student', $params);
+$assert(empty($missingStatusResult['acknowledged']) && !empty($missingStatusResult['ambiguous']) && ($missingStatusResult['reason'] ?? '') === 'provider_status_unconfirmed' && $missingStatusProvider->messages === array(), 'Meta missing HTTP status must be an ambiguous unconfirmed response');
+
 // An independent queue may legitimately reuse the same numeric id; it must still send.
 $otherQueue = $whatsApp->sendBookingNotification('09123456789', 81, 'booking.confirmed.student', $params, 'reschedule_notification');
 $assert(($otherQueue['acknowledged'] ?? false) === true && count($requests) === 3 && isset($provider->messages['81:0:whatsapp:reschedule_notification']), 'a reused numeric id in another queue must not be treated as already delivered');

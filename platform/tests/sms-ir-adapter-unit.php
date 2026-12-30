@@ -1,6 +1,6 @@
 <?php
 function is_wp_error($value): bool { return false; }
-function wp_remote_retrieve_response_code($value): int { return (int)$value['code']; }
+function wp_remote_retrieve_response_code($value): int { return (int)($value['code']??0); }
 function wp_remote_retrieve_body($value): string { return (string)($value['body']??''); }
 function wp_json_encode($value): string { return json_encode($value, JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE); }
 require_once dirname(__DIR__).'/src/Integrations/Notifications/PhoneNumberNormalizer.php';
@@ -194,6 +194,12 @@ $persian114Result=$persian114->sendBookingNotification('+989121234567', 98, 'ign
 if (($persian114Result['permanent_failure']??'') !== 'send_refused' || (int)($persian114Result['provider_code']??0) !== 0 || !empty($persian114Result['ambiguous'])) {
     throw new RuntimeException('Free-text-only 114 must not be promoted to verified parameter validation');
 }
+$missingStatusAdapter = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('body'=>''));
+$missingStatusResult = $missingStatusAdapter->sendBookingNotification('+989121234567', 113, 'missing-status');
+if (empty($missingStatusResult['ambiguous']) || !array_key_exists('permanent_failure',$missingStatusResult) || $missingStatusResult['permanent_failure'] !== null || ($missingStatusResult['reason']??'') !== 'provider_status_unconfirmed') throw new RuntimeException('SMS.ir missing HTTP status must stay unknown');
+$missingStatus114Adapter = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('body'=>'{"errorCode":114,"message":"too long"}'));
+$missingStatus114Result = $missingStatus114Adapter->sendBookingNotification('+989121234567', 114, 'missing-status-114');
+if (empty($missingStatus114Result['ambiguous']) || !array_key_exists('permanent_failure',$missingStatus114Result) || $missingStatus114Result['permanent_failure'] !== null || ($missingStatus114Result['reason']??'') !== 'provider_status_unconfirmed') throw new RuntimeException('SMS.ir missing HTTP status with structured 114 must stay unknown, not verified refusal');
 $non2xxSuccessAdapter = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>400, 'body'=>'{"status":1}'));
 $non2xxSuccessResult = $non2xxSuccessAdapter->sendBookingNotification('+989121234567', 110, 'non2xx-success');
 if (empty($non2xxSuccessResult['ambiguous']) || !array_key_exists('permanent_failure',$non2xxSuccessResult) || $non2xxSuccessResult['permanent_failure'] !== null || ($non2xxSuccessResult['reason']??'') !== 'provider_response_conflicting') throw new RuntimeException('HTTP 400 with a recognized success body must be a conflicting ambiguous response');

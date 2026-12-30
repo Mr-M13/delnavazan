@@ -1413,6 +1413,50 @@ $httpAfterConflict = count($GLOBALS['dzn_http_calls']);
 check('ORP-NOT-005: conflicting SMS response cannot trigger a second provider call', count($smsConflictRows) === 1 && $eng->handOffDelivery((int) $smsConflictRows[0]->id) === false && count($GLOBALS['dzn_http_calls']) === $httpAfterConflict && $httpAfterConflict === $httpBeforeConflict + 1);
 $smsConflictSettings->save('sms_ir', array('api_key' => '', 'sender_id' => '', 'template_teacher_class_cancelled_id' => ''));
 
+/* ORP-NOT-005: missing SMS status and Meta rejection-with-id conflicts stay terminal ambiguous. */
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_teachers SET phone='+989121234567' WHERE id=3");
+$smsMissingSettings = new \Delnavazan\Platform\Core\Application\IntegrationSettingsService();
+$smsMissingSettings->save('sms_ir', array('api_key' => 'test-key', 'sender_id' => '3000', 'template_teacher_class_cancelled_id' => '77'));
+$eng = engine();
+NotificationRuleCutoverService::set('lesson.cancelled.teacher', true, 1, 'test');
+$ridSmsMissing = $eng->createRule(ruleInput('lesson.cancelled.teacher', array('name' => 'ORP-NOT-005 missing SMS status', 'channels' => array('sms'), 'recipients' => array('teacher'))), 1);
+NotificationRuleEventPublisher::dispatch('lesson.cancelled.teacher', 'lesson', 3, $lessonFacts, 'orp_not_005_sms_missing_status:1');
+$eng->processPendingEvents(200);
+$smsMissingRows = deliveriesFor('lesson.cancelled.teacher', $ridSmsMissing);
+$GLOBALS['dzn_http_queue'] = array(array('body' => '{"errorCode":114}'));
+$httpBeforeMissing = count($GLOBALS['dzn_http_calls']);
+if (count($smsMissingRows) === 1) $eng->handOffDelivery((int) $smsMissingRows[0]->id);
+$smsMissingRow = count($smsMissingRows) === 1 ? deliveriesFor('lesson.cancelled.teacher', $ridSmsMissing)[0] : null;
+$smsMissingAttempt = count($smsMissingRows) === 1 ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_attempts WHERE delivery_id = " . (int) $smsMissingRows[0]->id . " ORDER BY id DESC LIMIT 1") : null;
+check('ORP-NOT-005: missing SMS HTTP status fails closed without retry or verified 114', is_object($smsMissingRow) && (string) $smsMissingRow->state === 'failed' && (string) $smsMissingRow->last_error_code === 'sms_outcome_unknown' && $smsMissingRow->next_attempt_at === null && is_object($smsMissingAttempt) && (string) $smsMissingAttempt->outcome_code === 'sms_provider_status_unconfirmed');
+$httpAfterMissing = count($GLOBALS['dzn_http_calls']);
+check('ORP-NOT-005: missing SMS status cannot trigger a second provider call', count($smsMissingRows) === 1 && $eng->handOffDelivery((int) $smsMissingRows[0]->id) === false && count($GLOBALS['dzn_http_calls']) === $httpAfterMissing && $httpAfterMissing === $httpBeforeMissing + 1);
+$smsMissingSettings->save('sms_ir', array('api_key' => '', 'sender_id' => '', 'template_teacher_class_cancelled_id' => ''));
+
+$metaSettings = new \Delnavazan\Platform\Core\Application\IntegrationSettingsService();
+$metaSettings->save('whatsapp', array('app_id' => '123456789', 'business_account_id' => '987654321', 'phone_number_id' => '1421107699354690', 'graph_api_version' => 'v23.0', 'access_token' => 'token', 'app_secret' => 'secret', 'verify_token' => 'verify'));
+$metaDefinition = \Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry::definition('booking.confirmed.student');
+$GLOBALS['dzn_options'][\Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority::OPTION] = array(
+    \Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateRegistry::nameForEvent('booking.confirmed.student', 'fa-IR') . '|fa' => array(
+        'status' => 'APPROVED', 'parameter_count' => count($metaDefinition['variable_order']), 'category' => $metaDefinition['category'], 'verified_at' => '2026-12-10 00:00:00',
+    ),
+);
+$eng = engine();
+NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
+$ridMetaConflict = $eng->createRule(ruleInput('booking.confirmed.student', array('name' => 'ORP-NOT-005 Meta conflict', 'channels' => array('whatsapp'))), 1);
+NotificationRuleEventPublisher::dispatch('booking.confirmed.student', 'booking', 7, array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-21 10:00', 'portal_url' => home_url('/student-portal/')), 'orp_not_005_meta_conflict:1');
+$eng->processPendingEvents(200);
+$metaConflictRows = deliveriesFor('booking.confirmed.student', $ridMetaConflict);
+$GLOBALS['dzn_http_queue'] = array(array('response' => array('code' => 400), 'body' => '{"messages":[{"id":"wamid.conflict"}]}'));
+$httpBeforeMetaConflict = count($GLOBALS['dzn_http_calls']);
+if (count($metaConflictRows) === 1) $eng->handOffDelivery((int) $metaConflictRows[0]->id);
+$metaConflictRow = count($metaConflictRows) === 1 ? deliveriesFor('booking.confirmed.student', $ridMetaConflict)[0] : null;
+$metaConflictAttempt = count($metaConflictRows) === 1 ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_attempts WHERE delivery_id = " . (int) $metaConflictRows[0]->id . " ORDER BY id DESC LIMIT 1") : null;
+check('ORP-NOT-005: Meta rejection with valid message id is conflicting terminal ambiguity', is_object($metaConflictRow) && (string) $metaConflictRow->state === 'failed' && (string) $metaConflictRow->last_error_code === 'whatsapp_outcome_unknown' && $metaConflictRow->next_attempt_at === null && is_object($metaConflictAttempt) && (string) $metaConflictAttempt->outcome_code === 'whatsapp_provider_response_conflicting');
+$httpAfterMetaConflict = count($GLOBALS['dzn_http_calls']);
+check('ORP-NOT-005: Meta conflict cannot trigger a second provider call', count($metaConflictRows) === 1 && $eng->handOffDelivery((int) $metaConflictRows[0]->id) === false && count($GLOBALS['dzn_http_calls']) === $httpAfterMetaConflict && $httpAfterMetaConflict === $httpBeforeMetaConflict + 1);
+unset($GLOBALS['dzn_options'][\Delnavazan\Platform\Integrations\Notifications\MetaWhatsAppTemplateAuthority::OPTION]);
+
 $engineReflection = new \ReflectionClass(\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEngine::class);
 $engineProbe = $engineReflection->newInstanceWithoutConstructor();
 $normaliseProbe = $engineReflection->getMethod('normaliseProviderResult');

@@ -77,15 +77,16 @@ final class MetaWhatsAppAdapter {
         $payload=self::templatePayload($to,$mapped['name'],$mapped['language'],$mapped['variable_order'],(array)($command['parameters']??array()));
         $response=$this->post($this->endpoint(),$this->args($payload));
         if(is_wp_error($response))return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'transport','ambiguous'=>true);
-        $status=(int)wp_remote_retrieve_response_code($response);
-        $body=json_decode((string)wp_remote_retrieve_body($response),true);
+        [$statusValid,$status,$body,$reference]=self::responseParts($response);
+        if(!$statusValid)return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'provider_status_unconfirmed','reason'=>'provider_status_unconfirmed','http'=>null,'provider_attempted'=>true,'provider_reference_present'=>$reference!=='','ambiguous'=>true);
         if($status<200||$status>=300){
+            if($reference!=='')return self::conflictResponse($status,$body);
             $permanent=self::permanentFailure($status);
-            return array_merge(array('acknowledged'=>false,'permanent_failure'=>$permanent,'http'=>$status,'provider_attempted'=>true,'ambiguous'=>$permanent===null),self::providerError(is_array($body)?$body:null));
+            return array_merge(array('acknowledged'=>false,'permanent_failure'=>$permanent,'http'=>$status,'provider_attempted'=>true,'ambiguous'=>$permanent===null),self::providerError($body));
         }
-        $reference=is_array($body)?(string)($body['messages'][0]['id']??''):'';
-        if($reference!==''&&$notification&&$attempt)$this->remember($notification,$attempt,$reference,$mapped['name'],$mapped['language']);
-        return array('acknowledged'=>true,'permanent_failure'=>null,'provider_attempted'=>true,'provider_reference_present'=>$reference!=='','channel'=>'whatsapp');
+        if($reference==='')return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'provider_acknowledgement_unconfirmed','reason'=>'provider_acknowledgement_unconfirmed','http'=>$status,'provider_attempted'=>true,'ambiguous'=>true);
+        if($notification&&$attempt)$this->remember($notification,$attempt,$reference,$mapped['name'],$mapped['language']);
+        return array('acknowledged'=>true,'permanent_failure'=>null,'provider_attempted'=>true,'provider_reference_present'=>true,'channel'=>'whatsapp');
     }
 
     /** Business hand-off for a durable booking/intro queue; attempt_id 0 is a tracked receipt. */
@@ -101,18 +102,19 @@ final class MetaWhatsAppAdapter {
         $payload=self::templatePayload($to,$mapped['name'],$mapped['language'],$mapped['variable_order'],$parameters);
         $response=$this->post($this->endpoint(),$this->args($payload));
         if(is_wp_error($response))return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'transport','ambiguous'=>true);
-        $status=(int)wp_remote_retrieve_response_code($response);
-        $body=json_decode((string)wp_remote_retrieve_body($response),true);
+        [$statusValid,$status,$body,$reference]=self::responseParts($response);
+        if(!$statusValid)return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'provider_status_unconfirmed','reason'=>'provider_status_unconfirmed','http'=>null,'provider_attempted'=>true,'provider_reference_present'=>$reference!=='','ambiguous'=>true);
         if($status<200||$status>=300){
+            // A provider message id paired with a rejection HTTP status is conflicting evidence;
+            // never record it as a retry-authorizing refusal.
+            if($reference!=='')return self::conflictResponse($status,$body);
             $permanent=self::permanentFailure($status);
-            return array_merge(array('acknowledged'=>false,'permanent_failure'=>$permanent,'http'=>$status,'provider_attempted'=>true,'ambiguous'=>$permanent===null),self::providerError(is_array($body)?$body:null));
+            return array_merge(array('acknowledged'=>false,'permanent_failure'=>$permanent,'http'=>$status,'provider_attempted'=>true,'ambiguous'=>$permanent===null),self::providerError($body));
         }
-        $rawReference=is_array($body)?($body['messages'][0]['id']??null):null;
-        $reference=is_string($rawReference)?trim($rawReference):'';
         if($reference===''){
             // A 2xx without a provider message id does not establish acceptance; keep the
             // outcome ambiguous so the queue blocks it for review instead of recording hand-off.
-            return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'provider_acknowledgement_unconfirmed','ambiguous'=>true,'http'=>$status);
+            return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'provider_acknowledgement_unconfirmed','reason'=>'provider_acknowledgement_unconfirmed','ambiguous'=>true,'http'=>$status,'provider_attempted'=>true);
         }
         $receiptFailure=false;
         try{$this->rememberCorrelated($reference,$notificationId,$mapped['name'],$mapped['language'],'tracked',$scope);}
@@ -148,15 +150,16 @@ final class MetaWhatsAppAdapter {
         $payload=self::templatePayload($to,$templateName,$language,$expected,$parameters);
         $response=$this->post($this->endpoint(),$this->args($payload));
         if(is_wp_error($response))return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'transport','ambiguous'=>true);
-        $status=(int)wp_remote_retrieve_response_code($response);
-        $body=json_decode((string)wp_remote_retrieve_body($response),true);
+        [$statusValid,$status,$body,$reference]=self::responseParts($response);
+        if(!$statusValid)return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'provider_status_unconfirmed','reason'=>'provider_status_unconfirmed','http'=>null,'provider_attempted'=>true,'provider_reference_present'=>$reference!=='','ambiguous'=>true);
         if($status<200||$status>=300){
+            if($reference!=='')return self::conflictResponse($status,$body);
             $permanent=self::permanentFailure($status);
-            return array_merge(array('acknowledged'=>false,'permanent_failure'=>$permanent,'http'=>$status,'provider_attempted'=>true,'ambiguous'=>$permanent===null),self::providerError(is_array($body)?$body:null));
+            return array_merge(array('acknowledged'=>false,'permanent_failure'=>$permanent,'http'=>$status,'provider_attempted'=>true,'ambiguous'=>$permanent===null),self::providerError($body));
         }
-        $reference=is_array($body)?(string)($body['messages'][0]['id']??''):'';
-        if($reference!=='')$this->rememberCorrelated($reference,$correlationId,$templateName,$language,'tracked',$scope);
-        return array('acknowledged'=>true,'permanent_failure'=>null,'provider_attempted'=>true,'provider_reference_present'=>$reference!=='','channel'=>'whatsapp');
+        if($reference==='')return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'provider_acknowledgement_unconfirmed','reason'=>'provider_acknowledgement_unconfirmed','http'=>$status,'provider_attempted'=>true,'ambiguous'=>true);
+        $this->rememberCorrelated($reference,$correlationId,$templateName,$language,'tracked',$scope);
+        return array('acknowledged'=>true,'permanent_failure'=>null,'provider_attempted'=>true,'provider_reference_present'=>true,'channel'=>'whatsapp');
     }
 
     /** @param string[] $order @param array<string,string> $parameters */
@@ -191,6 +194,26 @@ final class MetaWhatsAppAdapter {
         $text=preg_replace('/\b[0-9]{5,}\b/','[number]',$text)??$text;
         return mb_substr($text,0,$limit);
     }
+    /** @return array{0:bool,1:int,2:?array,3:string} validated status, decoded body and trimmed provider message id */
+    private static function responseParts($response):array{
+        $raw=wp_remote_retrieve_response_code($response);
+        $valid=(is_int($raw)||(is_float($raw)&&floor($raw)==$raw)||(is_string($raw)&&ctype_digit(trim($raw)))) && (int)$raw>=100 && (int)$raw<=599;
+        $status=$valid?(int)$raw:0;
+        $body=json_decode((string)wp_remote_retrieve_body($response),true);
+        $body=is_array($body)?$body:null;
+        $rawReference=$body['messages'][0]['id']??null;
+        $reference=is_string($rawReference)?trim($rawReference):'';
+        return array($valid,$status,$body,$reference);
+    }
+
+    private static function conflictResponse(int $status,?array $body):array{
+        return array_merge(array(
+            'acknowledged'=>false,'permanent_failure'=>null,'failure'=>'conflicting_response',
+            'reason'=>'provider_response_conflicting','http'=>$status,'provider_attempted'=>true,
+            'provider_reference_present'=>true,'ambiguous'=>true,
+        ),self::providerError($body));
+    }
+
     public static function permanentFailure(int $status):?string{
         if(in_array($status,array(408,425,429),true)||$status>=500)return null;
         return 'send_refused';

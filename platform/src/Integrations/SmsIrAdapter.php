@@ -95,7 +95,13 @@ final class SmsIrAdapter {
             ? ($this->http)($endpoint, array('timeout'=>20,'redirection'=>0,'headers'=>array('x-api-key'=>(string)$this->settings->value('sms_ir','api_key'),'Content-Type'=>'application/json'),'body'=>wp_json_encode($payload)))
             : wp_remote_post($endpoint, array('timeout'=>20,'redirection'=>0,'headers'=>array('x-api-key'=>(string)$this->settings->value('sms_ir','api_key'),'Content-Type'=>'application/json'),'body'=>wp_json_encode($payload)));
         if (is_wp_error($response)) return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'transport','ambiguous'=>true);
-        $status=(int)wp_remote_retrieve_response_code($response);
+        $rawStatus=wp_remote_retrieve_response_code($response);
+        $statusValid=(is_int($rawStatus)||(is_float($rawStatus)&&floor($rawStatus)==$rawStatus)||(is_string($rawStatus)&&ctype_digit(trim($rawStatus)))) && (int)$rawStatus>=100 && (int)$rawStatus<=599;
+        if (!$statusValid) {
+            // Missing or invalid HTTP status cannot establish refusal or verified 114 evidence.
+            return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'provider_status_unconfirmed','http'=>null,'reason'=>'provider_status_unconfirmed','ambiguous'=>true);
+        }
+        $status=(int)$rawStatus;
         $body=wp_remote_retrieve_body($response);
         $decoded=is_string($body)?json_decode($body,true):null;
         $ambiguousStatus=$status===408||$status===425||$status===429||$status>=500;

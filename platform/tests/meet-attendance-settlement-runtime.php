@@ -2971,8 +2971,8 @@ $legacySetConnections=static function(string $occurrenceStart) use($wpdb,$p,$leg
 $legacyRestoreConnections=static function() use($wpdb,$p,$legacyConnectionSnapshot):void{
     foreach($legacyConnectionSnapshot as$row)$wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$row->connected_at,'disconnected_at'=>$row->disconnected_at),array('id'=>(int)$row->id));
 };
-$legacyMeetCase=function(string $label,int $pastSeconds,array $participants) use($scopeChain,$occurrence,$workspace,$bindSpaceReference,$mapLiaison,$currentOrganizerBinding,$clearLiaisonMappings,$directMapAccount,$directProviderInput,$directProviderIngest,$wpdb,$p,$runSuffix,$directObserved,$caseFor,$outcomeCount,$lessonState,$legacySetConnections):array{
-    $o=$occurrence($scopeChain,$label,$pastSeconds);
+$legacyMeetCase=function(string $label,int $pastSeconds,array $participants,?array $chainOverride=null) use($scopeChain,$occurrence,$workspace,$bindSpaceReference,$mapLiaison,$currentOrganizerBinding,$clearLiaisonMappings,$directMapAccount,$directProviderInput,$directProviderIngest,$wpdb,$p,$runSuffix,$directObserved,$caseFor,$outcomeCount,$lessonState,$legacySetConnections):array{
+    $o=$occurrence($chainOverride??$scopeChain,$label,$pastSeconds);
     $legacySetConnections((string)$o['start']);
     $now=gmdate('Y-m-d H:i:s');
     $spaceName='spaces/'.$label.'-'.$runSuffix;
@@ -3468,7 +3468,7 @@ try{
     $legacyReadback=$legacyMeetCase('legacy-readback-scoped',1300,array(
         array('role'=>'teacher','account'=>'acct-legacy-readback-t-'.$runSuffix,'map'=>true),
         array('role'=>'student','account'=>'acct-legacy-readback-s-'.$runSuffix,'map'=>true),
-    ));
+    ),$meetChain);
     $readLessonId=(int)$legacyReadback['occurrence']['lesson_id'];
     $readVersionId=(int)$legacyReadback['occurrence']['version_id'];
     $readCase=$caseFor($readLessonId,$readVersionId);

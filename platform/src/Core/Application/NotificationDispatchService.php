@@ -109,7 +109,10 @@ final class NotificationDispatchService {
             $this->repository->rollback();
             if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return array('claimed'=>false,'reason'=>'idempotent_replay','attempt_id'=>(int)$winner->result_id,'state'=>(string)$winner->result_state);
             if(str_contains($e->getMessage(),'notification_lease_not_acquired'))return array('claimed'=>false,'reason'=>'lost_race');
-            if($this->isRowLocalIntegrityFailure($e)&&$this->quarantineCorruptRow($notificationId,(int)$row->id,$evidence,$digest,$now,$actor))continue;
+            if($this->isRowLocalIntegrityFailure($e)){
+                $refusal=in_array($e->getMessage(),array('tier_f_instant_unavailable','tier_f_instant_divergence'),true)?$e->getMessage():'provider_outcome_unknown';
+                if($this->quarantineCorruptRow($notificationId,(int)$row->id,$evidence,$digest,$now,$actor,$refusal))continue;
+            }
             throw $e;
         }
         }
@@ -117,10 +120,10 @@ final class NotificationDispatchService {
     }
     /** ORP-NOT-005: row-local corruption vs storage-wide unavailability. */
     private function isRowLocalIntegrityFailure(\Throwable $error):bool{
-        return in_array($error->getMessage(),array('attempt_lifecycle_invalid','workflow_rule_set_mutated','terminal_reason_invalid','retry_exhaustion_invalid','retry_window_exhaustion_invalid','retry_schedule_divergence','eligibility_abort_invalid','lease_cancellation_invalid','schedule_derivation_divergence'),true);
+        return in_array($error->getMessage(),array('attempt_lifecycle_invalid','workflow_rule_set_mutated','terminal_reason_invalid','retry_exhaustion_invalid','retry_window_exhaustion_invalid','retry_schedule_divergence','eligibility_abort_invalid','lease_cancellation_invalid','schedule_derivation_divergence','tier_f_instant_unavailable','tier_f_instant_divergence'),true);
     }
     /** Isolate one corrupt queued row for review without touching its attempt evidence. */
-    private function quarantineCorruptRow(int $notificationId,int $outboxId,array $evidence,string $digest,string $now,int $actor):bool{
+    private function quarantineCorruptRow(int $notificationId,int $outboxId,array $evidence,string $digest,string $now,int $actor,string $refusalCode='provider_outcome_unknown'):bool{
         $this->repository->begin();
         try{
             $notification=$this->repository->find($notificationId,true);
@@ -129,7 +132,7 @@ final class NotificationDispatchService {
                 $this->repository->rollback();return false;
             }
             $quarantineDigest=hash_hmac('sha256','notification_row_quarantine:'.$notificationId.':'.$outboxId.':'.$digest,NotificationSupport::salt());
-            $this->refuseClaim($notification,$row,array('outcome'=>array('outcome'=>'provider_outcome_unknown','code'=>'provider_outcome_unknown'),'suppression_id'=>null,'bound_digest'=>null),$evidence,$quarantineDigest,$now,$actor);
+            $this->refuseClaim($notification,$row,array('outcome'=>array('outcome'=>$refusalCode,'code'=>$refusalCode),'suppression_id'=>null,'bound_digest'=>null),$evidence,$quarantineDigest,$now,$actor);
             return true;
         }catch(\Throwable $e){$this->repository->rollback();throw $e;}
     }

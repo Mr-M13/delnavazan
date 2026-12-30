@@ -341,6 +341,8 @@ final class NotificationIntegrity {
         if($column===null||!isset(NotificationRule::SUBJECT_TABLES[$aggregate]))return null;
         global $wpdb;$table=$wpdb->prefix.'dzn_'.NotificationRule::SUBJECT_TABLES[$aggregate];
         $value=$wpdb->get_var($wpdb->prepare("SELECT {$column} FROM {$table} WHERE id=%d",$aggregateId));
+        if(isset($wpdb->last_error)&&(string)$wpdb->last_error!=='')throw new \RuntimeException('diagnostic_query_failed');
+        if($value===false)throw new \RuntimeException('diagnostic_query_failed');
         return $value===null?null:(string)$value;
     }
 

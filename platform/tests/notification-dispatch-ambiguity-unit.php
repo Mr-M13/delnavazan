@@ -27,6 +27,7 @@ final class DznAmbiguityFakeWpdb {
     public array $tables = array();
     public bool $failAttemptEventReads = false;
     public bool $failWorkflowRuleReads = false;
+    public bool $failSubjectInstantReads = false;
     private array $sequences = array();
 
     public function reset(): void {
@@ -36,6 +37,7 @@ final class DznAmbiguityFakeWpdb {
         $this->last_error = '';
         $this->failAttemptEventReads = false;
         $this->failWorkflowRuleReads = false;
+        $this->failSubjectInstantReads = false;
     }
     public function suppress_errors($value = true) { return false; }
     public function prepare($sql, ...$args) {
@@ -68,6 +70,16 @@ final class DznAmbiguityFakeWpdb {
     }
     public function get_var($sql) {
         $sql = (string) $sql;
+        $this->last_error = '';
+        if ($this->failSubjectInstantReads && str_contains($sql, 'dzn_renewal_cycles')) {
+            $this->last_error = 'injected_subject_instant_read_failure';
+            return null;
+        }
+        if (preg_match('/SELECT\s+([a-z_]+)\s+FROM\s+(\S+)\s+WHERE\s+id\s*=\s*(\d+)/i', $sql, $m)) {
+            $table = $this->table($m[2]);
+            foreach ($this->rows($table) as $row) if ((int) ($row['id'] ?? 0) === (int) $m[3]) return $row[$m[1]] ?? null;
+            return null;
+        }
         if (preg_match('/COALESCE\(MAX\(event_sequence\),0\)\s+FROM\s+(\S+)\s+WHERE\s+([a-z_]+)\s*=\s*(\d+)/i', $sql, $m)) {
             $max = 0;
             foreach ($this->rows($this->table($m[1])) as $row) {
@@ -83,13 +95,24 @@ final class DznAmbiguityFakeWpdb {
     }
     public function get_row($sql) {
         $sql = preg_replace('/\s+FOR UPDATE\s*$/i', '', trim((string) $sql));
+        if (preg_match("/^SHOW COLUMNS FROM\s+(\S+)\s+LIKE\s+'([a-z_]+)'/i", $sql, $m)) {
+            $table = $this->table($m[1]);
+            if ($table === 'renewal_cycles' && in_array($m[2], array('automatic_charge_at', 'guarantee_deadline_at', 'boundary_derived_at'), true)) return (object) array('Field' => $m[2]);
+            return null;
+        }
         if (!preg_match('/FROM\s+(\S+)(?:\s+WHERE\s+(.*?))?(?:\s+ORDER BY\s+.*?)?(?:\s+LIMIT\s+\d+)?$/i', $sql, $m)) return null;
         $table = $this->table($m[1]);
         $where = isset($m[2]) ? trim($m[2]) : '';
         $rows = $this->rows($table);
         if ($table === 'renewal_cycle_events') {
+            $eventType = preg_match("/event_type='([^']+)'/", $where, $em) ? $em[1] : '';
+            $toState = preg_match("/to_state='([^']+)'/", $where, $tm) ? $tm[1] : '';
+            $cycleId = preg_match('/([a-z_]*renewal_cycle_id)=(\d+)/i', $where, $cm) ? (int) $cm[2] : 0;
             foreach ($rows as $row) {
-                if ((string) ($row['event_type'] ?? '') === 'lapsed' && (string) ($row['to_state'] ?? '') === 'lapsed') return (object) $row;
+                if ($eventType !== '' && (string) ($row['event_type'] ?? '') !== $eventType) continue;
+                if ($toState !== '' && (string) ($row['to_state'] ?? '') !== $toState) continue;
+                if ($cycleId > 0 && (int) ($row['renewal_cycle_id'] ?? 0) !== $cycleId) continue;
+                return (object) $row;
             }
             return null;
         }
@@ -307,8 +330,9 @@ final class DznAmbContacts implements NotificationRecipientReadPort {
     }
 }
 final class DznAmbSubjects implements NotificationSubjectReadPort {
+    public function __construct(public ?string $instant = null) {}
     public function subject(string $aggregate, int $aggregateId, ?string $instantColumn): ?array {
-        return array('exists' => true, 'instant' => null, 'timezone' => 'Australia/Brisbane', 'subject_reference_digest' => str_repeat('d', 64));
+        return array('exists' => true, 'instant' => $this->instant, 'timezone' => 'Australia/Brisbane', 'subject_reference_digest' => str_repeat('d', 64));
     }
 }
 
@@ -437,6 +461,87 @@ function dzn_amb_seed_legacy_retry(DznAmbiguityFakeWpdb $db, bool $includeHanded
         array('id' => 2, 'uid' => 'legacynoticeev000000000002', 'notification_id' => 1, 'event_sequence' => 2, 'event_type' => 'retry_scheduled', 'from_state' => 'queued', 'to_state' => 'queued', 'reason_code' => 'retryable', 'evidence_channel' => 'system', 'evidence_reference_digest' => $evidence, 'evidence_at' => $finished, 'occurred_at' => $finished, 'recorded_at' => $finished, 'recorded_by' => 1, 'created_at' => $finished, 'created_by' => 1),
     );
 }
+function dzn_amb_seed_tier_f(DznAmbiguityFakeWpdb $db, bool $instantPresent = true): array {
+    dzn_amb_seed($db);
+    $now = gmdate('Y-m-d H:i:s');
+    $observed = NotificationSupport::addSeconds($now, -60);
+    $subjectInstant = NotificationSupport::addSeconds($now, 3600);
+    $rules = array();
+    $add = static function (string $kind, string $code, int $ordinal = 1, ?string $a = null, ?string $b = null, ?int $c = null) use (&$rules, $now): void {
+        $rules[] = array(
+            'id' => count($rules) + 1, 'workflow_version_id' => 1, 'rule_kind' => $kind, 'rule_code' => $code,
+            'ordinal' => $ordinal, 'parameter_a' => $a, 'parameter_b' => $b, 'parameter_c' => $c, 'parameter_d' => null,
+            'recorded_at' => $now, 'recorded_by' => 1, 'created_at' => $now, 'created_by' => 1,
+        );
+    };
+    $add('eligibility', 'subject_exists', 1, 'renewal_cycle');
+    $add('eligibility', 'subject_state_is', 1, 'renewal_cycle', 'pending');
+    $add('eligibility', 'recipient_resolvable');
+    $add('eligibility', 'recipient_opted_in');
+    $add('eligibility', 'guardian_authority_present');
+    $add('eligibility', 'not_suppressed');
+    $add('eligibility', 'subject_instant_in_future');
+    $add('eligibility', 'lead_time_at_least', 1, null, null, 60);
+    $add('schedule', 'lead_time', 1, '120');
+    $add('schedule', 'expiry', 1, '1440');
+    $add('retry', 'retry', 1, '3');
+    $add('retry', 'retry', 2, '1');
+    $add('retry', 'retry', 3, '10000');
+    $add('retry', 'retry', 4, '1');
+    $add('retry', 'retry', 5, '0');
+    $scheduleRows = array_values(array_filter($rules, static fn(array $r): bool => $r['rule_kind'] === 'schedule'));
+    $composition = NotificationSchedule::validateComposition($scheduleRows, 'F');
+    $derived = NotificationSchedule::derive($composition, array('observed_at' => $observed, 'subject_instant' => $subjectInstant, 'timezone' => '', 'deferral_count' => 0));
+    $digest = NotificationIntegrity::ruleSetDigest($rules);
+    $db->tables['notification_workflow_versions'][0]['intent_key'] = 'AUTOMATIC_RENEWAL_UPCOMING';
+    $db->tables['notification_workflow_versions'][0]['rule_set_digest'] = $digest;
+    $db->tables['notification_workflows'][0]['workflow_key'] = 'renewal.automatic_upcoming';
+    $db->tables['notification_workflow_rules'] = $rules;
+    $db->tables['renewal_cycle_events'] = array(array(
+        'id' => 1, 'renewal_cycle_id' => 1, 'event_sequence' => 1, 'event_type' => 'opened',
+        'from_state' => null, 'to_state' => 'pending', 'occurred_at' => $observed, 'recorded_at' => $observed,
+    ));
+    $db->tables['renewal_cycles'] = $instantPresent ? array(array('id' => 1, 'automatic_charge_at' => $subjectInstant)) : array();
+    $notification = $db->findRow('notifications', 1);
+    $notification['intent_key'] = 'AUTOMATIC_RENEWAL_UPCOMING';
+    $notification['subject_aggregate_id'] = 1;
+    $notification['observed_at'] = $observed;
+    $notification['schedule_anchor_at'] = $derived['schedule_anchor_at'];
+    $notification['scheduled_for'] = $derived['scheduled_for'];
+    $notification['expires_at'] = $derived['expires_at'];
+    $notification['notification_key_digest'] = NotificationSupport::notificationKeyDigest('renewal.automatic_upcoming', 1, 'AUTOMATIC_RENEWAL_UPCOMING', 'student', (string) $notification['recipient_digest'], 'renewal_cycle', 1, (string) $derived['coalesce_bucket']);
+    $db->tables['notifications'] = array($notification);
+    $outbox = $db->findRow('platform_outbox', 1);
+    $outbox['workflow_key'] = 'renewal.automatic_upcoming';
+    $outbox['intent_key'] = 'AUTOMATIC_RENEWAL_UPCOMING';
+    $outbox['scheduled_for'] = $derived['scheduled_for'];
+    $outbox['expires_at'] = $derived['expires_at'];
+    $outbox['available_at'] = $derived['scheduled_for'];
+    $db->tables['platform_outbox'] = array($outbox);
+    return array('subject_instant' => $subjectInstant);
+}
+function dzn_amb_add_tier_f_second(DznAmbiguityFakeWpdb $db, string $subjectInstant, bool $instantPresent = true): void {
+    $notification = $db->findRow('notifications', 1);
+    $outbox = $db->findRow('platform_outbox', 1);
+    $notification['id'] = 2;
+    $notification['outbox_id'] = 2;
+    $notification['subject_aggregate_id'] = 2;
+    $notification['recipient_digest'] = str_repeat('e', 64);
+    $notification['notification_key_digest'] = NotificationSupport::notificationKeyDigest('renewal.automatic_upcoming', 1, 'AUTOMATIC_RENEWAL_UPCOMING', 'student', str_repeat('e', 64), 'renewal_cycle', 2, '');
+    $outbox['id'] = 2;
+    $outbox['notification_id'] = 2;
+    $outbox['leased_at'] = null;
+    $outbox['lease_token_digest'] = null;
+    $outbox['attempt_count'] = 0;
+    $outbox['failure_reason_code'] = null;
+    $db->tables['notifications'][] = $notification;
+    $db->tables['platform_outbox'][] = $outbox;
+    $event = $db->tables['renewal_cycle_events'][0];
+    $event['id'] = 2;
+    $event['renewal_cycle_id'] = 2;
+    $db->tables['renewal_cycle_events'][] = $event;
+    if ($instantPresent) $db->tables['renewal_cycles'][] = array('id' => 2, 'automatic_charge_at' => $subjectInstant);
+}
 function dzn_amb_add_healthy_notification(DznAmbiguityFakeWpdb $db): void {
     $notification = $db->findRow('notifications', 1);
     $outbox = $db->findRow('platform_outbox', 1);
@@ -453,7 +558,7 @@ function dzn_amb_add_healthy_notification(DznAmbiguityFakeWpdb $db): void {
     $db->tables['notifications'][] = $notification;
     $db->tables['platform_outbox'][] = $outbox;
 }
-function dzn_amb_service(DznAmbiguityFakeWpdb $db, NotificationTransportPort $transport, array $channels = array('whatsapp')): NotificationDispatchService {
+function dzn_amb_service(DznAmbiguityFakeWpdb $db, NotificationTransportPort $transport, array $channels = array('whatsapp'), ?string $subjectInstant = null): NotificationDispatchService {
     $bindings = array();
     $contact = array('route' => 'mobile', 'locale' => 'fa-IR', 'whatsapp' => '+61400123456', 'sms' => '+61400123456');
     foreach ($channels as $channel) {
@@ -466,11 +571,11 @@ function dzn_amb_service(DznAmbiguityFakeWpdb $db, NotificationTransportPort $tr
         static fn(array $command): array => $contact
     );
     return new NotificationDispatchService(
-        null, null, null, null, $composite, new DznAmbSubjects(), new DznAmbContacts(), new NotificationSuppressionRepository()
+        null, null, null, null, $composite, new DznAmbSubjects($subjectInstant), new DznAmbContacts(), new NotificationSuppressionRepository()
     );
 }
-function dzn_amb_worker(DznAmbiguityFakeWpdb $db, NotificationTransportPort $transport, array $channels = array('whatsapp')): NotificationDispatchWorker {
-    return new NotificationDispatchWorker(dzn_amb_service($db, $transport, $channels));
+function dzn_amb_worker(DznAmbiguityFakeWpdb $db, NotificationTransportPort $transport, array $channels = array('whatsapp'), ?string $subjectInstant = null): NotificationDispatchWorker {
+    return new NotificationDispatchWorker(dzn_amb_service($db, $transport, $channels, $subjectInstant));
 }
 
 /* 1. WhatsApp-only ambiguity never rearms and a later worker pass never calls the provider again. */
@@ -649,6 +754,45 @@ $ruleRecoveredOutbox = $db->findRow('platform_outbox', 1);
 $ruleRecoveredAttempt = $db->findRow('notification_attempts', 1);
 $fail((string) $ruleRecoveredNotification['state'] === 'dispatched' && (string) $ruleRecoveredOutbox['status'] === 'dispatched' && (string) $ruleRecoveredAttempt['state'] === 'acknowledged', 'recovered healthy work must complete normally');
 $fail(!in_array('provider_outcome_unknown', array_column($db->rowsFor('notification_events'), 'reason_code'), true), 'healthy recovery must never carry a false provider ambiguity outcome');
+
+/* 4f. A tier-F subject-instant SELECT failure is storage-wide: no lease/call/quarantine/terminal
+      transition, and the item dispatches normally after the read recovers. */
+$tierF = dzn_amb_seed_tier_f($db, true);
+$instantFailurePort = new DznAmbPort(array('acknowledged' => true, 'permanent_failure' => null));
+$instantFailureWorker = dzn_amb_worker($db, $instantFailurePort, array('whatsapp'), $tierF['subject_instant']);
+$db->failSubjectInstantReads = true;
+$instantFailureError = null;
+try { $instantFailureWorker->runOnce(); } catch (Throwable $e) { $instantFailureError = $e->getMessage(); }
+$fail($instantFailureError === 'diagnostic_query_failed', 'a subject-instant read failure must be storage-unavailable: ' . var_export($instantFailureError, true));
+$fail($instantFailurePort->calls === 0, 'a subject-instant read failure must make zero provider calls');
+$instantFailureNotification = $db->findRow('notifications', 1);
+$instantFailureOutbox = $db->findRow('platform_outbox', 1);
+$fail((string) $instantFailureNotification['state'] === 'queued' && $instantFailureNotification['failure_reason_code'] === null, 'a subject-instant read failure must not terminally transition the notification');
+$fail((string) $instantFailureOutbox['status'] === 'queued' && (int) $instantFailureOutbox['attempt_count'] === 0, 'a subject-instant read failure must not acquire a lease');
+$fail($db->rowsFor('notification_attempts') === array() && $db->rowsFor('notification_commands') === array(), 'a subject-instant read failure must not create attempts or quarantine commands');
+$db->failSubjectInstantReads = false;
+$instantRecovered = $instantFailureWorker->runOnce();
+$fail(($instantRecovered['claim']['claimed'] ?? false) === true && $instantFailurePort->calls === 1, 'the tier-F item must dispatch once the subject-instant read recovers');
+$fail((string) $db->findRow('notifications', 1)['state'] === 'dispatched' && (string) $db->findRow('platform_outbox', 1)['status'] === 'dispatched', 'recovered tier-F work must complete normally');
+
+/* 4g. A genuinely missing tier-F subject instant ahead of a healthy item is isolated with a
+      schedule-source refusal (never provider ambiguity) and the healthy item dispatches. */
+$tierFMissing = dzn_amb_seed_tier_f($db, false);
+dzn_amb_add_tier_f_second($db, $tierFMissing['subject_instant'], true);
+$tierFPort = new DznAmbPort(array('acknowledged' => true, 'permanent_failure' => null));
+$tierFWorker = dzn_amb_worker($db, $tierFPort, array('whatsapp'), $tierFMissing['subject_instant']);
+$tierFRun = $tierFWorker->runOnce();
+$fail(($tierFRun['claim']['claimed'] ?? false) === true && (int) ($tierFRun['claim']['notification_id'] ?? 0) === 2, 'a missing tier-F instant must not stall the healthy queued notification: ' . json_encode($tierFRun));
+$fail($tierFPort->calls === 1, 'only the healthy tier-F notification may reach the provider');
+$missingNotification = $db->findRow('notifications', 1);
+$missingOutbox = $db->findRow('platform_outbox', 1);
+$healthyTierFNotification = $db->findRow('notifications', 2);
+$healthyTierFOutbox = $db->findRow('platform_outbox', 2);
+$fail((string) $missingNotification['state'] === 'failed' && (string) $missingNotification['failure_reason_code'] === 'tier_f_instant_unavailable', 'a missing tier-F instant must isolate with the schedule-source refusal');
+$fail((string) $missingOutbox['status'] === 'failed' && (string) $missingOutbox['failure_reason_code'] === 'tier_f_instant_unavailable' && (int) $missingOutbox['attempt_count'] === 0, 'the missing-instant outbox must close with the schedule-source refusal and no lease');
+$fail(!in_array('provider_outcome_unknown', array_column(array_values(array_filter($db->rowsFor('notification_events'), static fn(array $r): bool => (int) $r['notification_id'] === 1)), 'reason_code'), true), 'a notification that never reached transport must not record provider ambiguity');
+$fail($db->rowsFor('notification_attempts') === array() || !in_array(1, array_map(static fn(array $r): int => (int) $r['notification_id'], $db->rowsFor('notification_attempts')), true), 'the missing-instant notification must acquire no attempt');
+$fail((string) $healthyTierFNotification['state'] === 'dispatched' && (string) $healthyTierFOutbox['status'] === 'dispatched', 'the healthy tier-F notification must complete normally');
 
 /* 5. Release and abandonment never rearm an attempt that crossed the hand-off boundary; the same
       release before hand-off remains a positive control. */

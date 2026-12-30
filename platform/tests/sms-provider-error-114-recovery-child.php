@@ -53,7 +53,8 @@ if ($mode === 'recover') {
 $table = (string) getenv('DZN_SMS114_LOCK_TABLE');
 $id = (int) getenv('DZN_SMS114_LOCK_ID');
 $mutation = (string) getenv('DZN_SMS114_MUTATION');
-if (!in_array($table, array('rule', 'student'), true) || $id < 1 || !in_array($mutation, array('expiry', 'attempt_newer', 'student_ambiguous'), true) || $readyFile === '') {
+$allowedMutations = $table === 'rule' ? array('expiry', 'attempt_newer', 'hold') : array('student_ambiguous');
+if (!in_array($table, array('rule', 'student'), true) || $id < 1 || !in_array($mutation, $allowedMutations, true) || $readyFile === '') {
     fwrite(STDERR, "SMS 114 mutation helper received incomplete context.\n");
     exit(1);
 }
@@ -84,7 +85,7 @@ try {
                 'updated_at' => $now,
             ));
             if ($attempt !== 1) throw new RuntimeException('attempt_mutation_failed');
-        } else {
+        } elseif ($mutation !== 'hold') {
             throw new RuntimeException('unsupported_rule_mutation');
         }
     } else {
@@ -98,7 +99,9 @@ try {
         if ($updated !== 1) throw new RuntimeException('student_ambiguity_mutation_failed');
     }
     file_put_contents($readyFile, 'ready');
-    usleep(2000000);
+    $holdUs = (int) getenv('DZN_SMS114_HOLD_US');
+    if ($holdUs < 500000 || $holdUs > 10000000) $holdUs = 2000000;
+    usleep($holdUs);
     $wpdb->query('COMMIT');
 } catch (Throwable $error) {
     $wpdb->query('ROLLBACK');

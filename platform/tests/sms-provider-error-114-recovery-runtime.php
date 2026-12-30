@@ -173,6 +173,37 @@ $assert((string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}notificati
 $assert(dzn_s114_audit_count($wpdb, $p, $ruleExpiry) === 0, 'Expired rule delivery must not write recovery audit');
 
 // ---------------------------------------------------------------------------
+// 1b. Unchanged expiry passing during the lock wait must be refused after a fresh clock read.
+// ---------------------------------------------------------------------------
+$soon = gmdate('Y-m-d H:i:s', time() + 2);
+$ruleHold = dzn_s114_rule_fixture($wpdb, $p, $suffix . 'e', $now, $soon);
+$reportHold = dzn_sms114_report();
+$candHold = dzn_s114_candidate($reportHold, $ruleHold, 'notification_rule_deliveries');
+$assert(is_array($candHold) && !empty($candHold['relevant']), 'Unchanged-expiry fixture must be relevant before the race');
+$readyHold = $runDir . '/ready-hold';
+$pipesHold = array();
+$childHold = dzn_s114_start_child('mutate_lock', array(
+    'DZN_SMS114_LOCK_TABLE' => 'rule',
+    'DZN_SMS114_LOCK_ID' => (string) $ruleHold,
+    'DZN_SMS114_MUTATION' => 'hold',
+    'DZN_SMS114_HOLD_US' => '3000000',
+    'DZN_SMS114_READY_FILE' => $readyHold,
+), $pipesHold);
+$assert(is_resource($childHold), 'Hold lock child must start');
+$assert(dzn_s114_wait_file($readyHold) && (string) file_get_contents($readyHold) === 'ready', 'Hold lock child must acquire the row lock');
+$recoverHoldStarted = microtime(true);
+$recoverHold = dzn_sms114_recover('RECOVER_SMS_ERROR_114', 'runtime-attestation', $reportHold['fingerprint'], $backup);
+$recoverHoldElapsed = microtime(true) - $recoverHoldStarted;
+$holdDone = dzn_s114_finish_child($childHold, $pipesHold);
+$assert($holdDone['exit'] === 0, 'Hold lock child must commit cleanly: ' . $holdDone['stderr']);
+$assert($recoverHoldElapsed >= 1.5, 'Recovery must wait on the locked row before re-reading the clock');
+$assert(count($recoverHold['requeued']) === 0, 'A delivery expiring while recovery waited must not be requeued');
+$holdSkip = array_values(array_filter($recoverHold['skipped'], static fn(array $r): bool => (int) $r['id'] === $ruleHold && (string) $r['table'] === 'notification_rule_deliveries'));
+$assert(count($holdSkip) === 1 && $holdSkip[0]['decision'] === 'expired_since_report', 'Fresh post-lock expiry must skip with expired_since_report');
+$assert((string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}notification_rule_deliveries WHERE id=%d", $ruleHold)) === 'failed', 'Unchanged-expiry refusal must leave rule delivery failed');
+$assert(dzn_s114_audit_count($wpdb, $p, $ruleHold) === 0, 'Unchanged-expiry refusal must not write recovery audit');
+
+// ---------------------------------------------------------------------------
 // 2. Locked evidence mutation: a newer unfinished attempt appears while recovery waits.
 // ---------------------------------------------------------------------------
 $ruleAttempt = dzn_s114_rule_fixture($wpdb, $p, $suffix . 'b', $now, $future);
@@ -280,7 +311,7 @@ $assert((string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}notificati
 $assert((int) $wpdb->get_var($wpdb->prepare("SELECT attempt_count FROM {$p}notification_rule_deliveries WHERE id=%d", $ruleRace)) === 1, 'Winning recovery must preserve attempt count');
 $assert(dzn_s114_audit_count($wpdb, $p, $ruleRace) === 1, 'Concurrent recovery must write exactly one recovery audit');
 $assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}notification_rule_attempts WHERE delivery_id=%d", $ruleRace)) === 1, 'Concurrent recovery must preserve the attempt history');
-@unlink($ready1); @unlink($ready2); @unlink($ready3);
+@unlink($ready1); @unlink($readyHold); @unlink($ready2); @unlink($ready3);
 foreach ($raceReady as $f) @unlink($f);
 foreach ($raceResult as $f) @unlink($f);
 @rmdir($runDir);

@@ -1359,10 +1359,13 @@ is optional strict parity. Docker is required only for the runtime suites.
   recovery. Successful recovery writes the distinct marker
   `requeued_after_verified_sms_114_refusal`; old marker-only rows require review.
   Rule-delivery recovery inspects the complete locked attempt history and refuses multi-channel
-  deliveries, sibling channel evidence, unfinished/ambiguous attempts, newer acceptance, changed
-  evidence, or expiry (revalidated under lock with `FOR UPDATE`). The report fingerprint binds
-  attempt history/version/evidence/expiry/parameter contract and the recovery transaction rechecks
-  freshness under lock; no multi-channel rule is ever replayed to recover one leg. Mutating `test`
+  deliveries, sibling channel evidence, unfinished/ambiguous attempts, missing sequences, any prior
+  attempt without positive non-acceptance proof, newer acceptance, changed evidence, or expiry
+  (revalidated with a fresh clock after both row and attempt `FOR UPDATE` locks). Student 114 rows
+  with populated `handed_off_at` acceptance evidence are refused. The candidate scan is explicitly
+  scoped per table, bound to the report fingerprint, and returns a structured failure for read
+  errors or truncation that is ineligible to authorize recovery; no multi-channel rule is ever
+  replayed to recover one leg. Mutating `test`
   and `recover` workflow dispatches require `source_sha` to equal exact current `origin/main` and the
   dispatched main SHA; only read-only `report` may inspect a reviewed main ancestor. The deployed
   build SHA remains bound as an ancestor and verified by the shared mutation guard.

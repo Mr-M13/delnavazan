@@ -57,6 +57,28 @@ function dzn_sms114_looks_like_114(string $code): bool {
     return $code !== '' && preg_match('/parameter_validation.*114\d*|114\d*.*parameter_validation/', $code) === 1;
 }
 
+/** Positive non-acceptance proof for one finalized prior rule attempt (never a bare/legacy generic error). */
+function dzn_sms114_attempt_proves_non_acceptance(string $outcome): bool {
+    $outcome = strtolower(dzn_sms114_clean($outcome));
+    if ($outcome === '') return false;
+    if (dzn_sms114_is_ambiguous_code($outcome)) return false;
+    if (str_contains($outcome, 'acknowledged') || str_contains($outcome, 'accepted')) return false;
+    if (in_array($outcome, array('wp_mail_failed', 'provider_failed', 'handoff_error', 'unknown', 'channel_failed', 'retry_exhausted', 'retry_window_exhausted', 'send_refused', 'parameter_validation_114', 'parameter_validation'), true)) return false;
+    if (str_starts_with($outcome, 'handoff_error')) return false;
+    if (str_starts_with($outcome, 'refused_')) return true;
+    $confirmed = array(
+        'contact_unusable', 'website_unavailable', 'website_render_failed', 'sms_render_failed',
+        'sms_copy_unavailable', 'template_not_mapped', 'variable_contract_mismatch', 'unknown_channel',
+        'inbox_refused', 'copy_unavailable', 'copy_missing_for_lifecycle_event', 'empty_body',
+        'whatsapp_body_too_long', 'sms_exceeds_two_segments', 'website_body_too_long',
+    );
+    if (in_array($outcome, $confirmed, true)) return true;
+    foreach (array('required_variable_empty:', 'template_variable_missing:', 'unknown_variable:', 'render_failed (') as $prefix) {
+        if (str_starts_with($outcome, $prefix)) return true;
+    }
+    return false;
+}
+
 /** Current corrected SMS parameter contract (template shape + validator behaviour) bound into the report. */
 function dzn_sms114_parameter_contract(string $eventKey): array {
     $contract = array(
@@ -107,7 +129,10 @@ function dzn_sms114_rule_attempts(int $deliveryId, bool $lock = false): array {
         "SELECT id,attempt_sequence,channel,state,outcome_code,attempted_at,finished_at FROM {$p}notification_rule_attempts WHERE delivery_id=%d ORDER BY attempt_sequence ASC, channel ASC, id ASC" . ($lock ? ' FOR UPDATE' : ''),
         $deliveryId
     ), ARRAY_A);
-    return is_array($rows) ? $rows : array();
+    if (!is_array($rows) || (isset($wpdb->last_error) && (string) $wpdb->last_error !== '')) {
+        throw new RuntimeException('attempt_history_read_failed');
+    }
+    return $rows;
 }
 
 function dzn_sms114_normalise_attempts(array $rows): array {
@@ -133,10 +158,36 @@ function dzn_sms114_attempt_history_digest(array $attempts): string {
 
 function dzn_sms114_candidate_queries(string $p): array {
     return array(
-        'booking_allocation_notifications' => "SELECT id,state,attempt_count,last_error_code,offer_id AS reference_id,updated_at FROM {$p}booking_allocation_notifications WHERE state IN ('failed','retryable') AND (last_error_code LIKE 'sms\\_%' OR last_error_code IS NULL) ORDER BY id ASC LIMIT 500",
-        'booking_request_student_notifications' => "SELECT id,delivery_id,confirmation_id,state,attempt_count,next_attempt_at,lease_token_digest,lease_expires_at,last_error_code,notification_kind,handed_off_at,updated_at FROM {$p}booking_request_student_notifications WHERE state IN ('failed','retryable') AND (last_error_code LIKE 'mobile\\_%' OR last_error_code LIKE 'sms\\_%' OR last_error_code LIKE 'refused\\_%' OR last_error_code LIKE 'requeued\\_after\\_%' OR last_error_code='send_refused') ORDER BY id ASC LIMIT 500",
-        'notification_rule_deliveries' => "SELECT id,uid,rule_id,version_id,event_id,event_key,channels,state,attempt_count,last_error_code,expires_at,next_attempt_at,delivery_version,updated_at FROM {$p}notification_rule_deliveries WHERE state='failed' ORDER BY id ASC LIMIT 500",
+        'booking_allocation_notifications' => "SELECT id,state,attempt_count,last_error_code,offer_id AS reference_id,updated_at FROM {$p}booking_allocation_notifications WHERE state IN ('failed','retryable') AND (last_error_code LIKE 'sms\\_%' OR last_error_code IS NULL) ORDER BY id ASC LIMIT 501",
+        'booking_request_student_notifications' => "SELECT id,delivery_id,confirmation_id,state,attempt_count,next_attempt_at,lease_token_digest,lease_expires_at,last_error_code,notification_kind,handed_off_at,updated_at FROM {$p}booking_request_student_notifications WHERE state IN ('failed','retryable') AND (last_error_code LIKE '%parameter_validation%' OR last_error_code LIKE 'requeued\\_after\\_%' OR last_error_code LIKE 'mobile\\_unknown%' OR last_error_code LIKE '%ambiguous%' OR last_error_code LIKE '%conflicting%' OR last_error_code LIKE '%outcome\\_unknown%' OR last_error_code LIKE '%unconfirmed%' OR last_error_code IN ('send_refused','mobile_send_refused')) ORDER BY id ASC LIMIT 501",
+        'notification_rule_deliveries' => "SELECT id,uid,rule_id,version_id,event_id,event_key,channels,state,attempt_count,last_error_code,expires_at,next_attempt_at,delivery_version,updated_at FROM {$p}notification_rule_deliveries WHERE state='failed' AND (last_error_code LIKE '%parameter_validation%' OR last_error_code LIKE 'requeued\\_after\\_%' OR last_error_code LIKE '%ambiguous%' OR last_error_code LIKE '%conflicting%' OR last_error_code LIKE '%outcome\\_unknown%' OR last_error_code LIKE '%unconfirmed%') ORDER BY id ASC LIMIT 501",
     );
+}
+
+function dzn_sms114_row_in_scope(string $table, array $row): bool {
+    $error = strtolower(dzn_sms114_clean((string) ($row['last_error_code'] ?? '')));
+    if ($table === 'booking_allocation_notifications') {
+        return $error === '' || str_starts_with($error, 'sms_');
+    }
+    if ($table === 'booking_request_student_notifications') {
+        return str_contains($error, 'parameter_validation')
+            || str_starts_with($error, 'requeued_after_')
+            || str_starts_with($error, 'mobile_unknown')
+            || str_contains($error, 'ambiguous')
+            || str_contains($error, 'conflicting')
+            || str_contains($error, 'outcome_unknown')
+            || str_contains($error, 'unconfirmed')
+            || in_array($error, array('send_refused', 'mobile_send_refused'), true);
+    }
+    if ($table === 'notification_rule_deliveries') {
+        return str_contains($error, 'parameter_validation')
+            || str_starts_with($error, 'requeued_after_')
+            || str_contains($error, 'ambiguous')
+            || str_contains($error, 'conflicting')
+            || str_contains($error, 'outcome_unknown')
+            || str_contains($error, 'unconfirmed');
+    }
+    return false;
 }
 
 function dzn_sms114_classify_rule(array $row, array $attempts, string $now): array {
@@ -163,6 +214,7 @@ function dzn_sms114_classify_rule(array $row, array $attempts, string $now): arr
     $unfinishedHistory = false;
     $siblingHistory = false;
     $inconsistentHistory = false;
+    $priorNonAcceptanceUnproven = false;
     $maxSequence = 0;
     foreach ($history as $attempt) {
         $sequence = (int) $attempt['attempt_sequence'];
@@ -172,12 +224,32 @@ function dzn_sms114_classify_rule(array $row, array $attempts, string $now): arr
         if (in_array((string) $attempt['state'], array('handed_off', 'leased', 'expired', 'abandoned'), true) || (string) $attempt['state'] === '' || (string) $attempt['outcome_code'] === '') $unfinishedHistory = true;
         if (dzn_sms114_is_ambiguous_code((string) $attempt['outcome_code'])) $ambiguousHistory = true;
         if ((string) $attempt['state'] !== 'failed' && (string) $attempt['state'] !== 'acknowledged') $unfinishedHistory = true;
+        if ((string) $attempt['finished_at'] === '') $unfinishedHistory = true;
     }
     $latestRows = array_values(array_filter($history, static fn(array $attempt): bool => (int) $attempt['attempt_sequence'] === $maxSequence));
     if ($history !== array()) {
         if (count($latestRows) !== 1 || (string) ($latestRows[0]['channel'] ?? '') !== 'sms') $inconsistentHistory = true;
         if ($maxSequence !== $attemptCount || $attemptCount < 1) $inconsistentHistory = true;
         if ((string) ($latestRows[0]['finished_at'] ?? '') === '') $unfinishedHistory = true;
+        $bySequence = array();
+        foreach ($history as $attempt) {
+            $seq = (int) $attempt['attempt_sequence'];
+            if ($seq < 1) $inconsistentHistory = true;
+            else $bySequence[$seq][] = $attempt;
+        }
+        if ($maxSequence < 1 || count($history) !== $maxSequence || count($bySequence) !== $maxSequence) $inconsistentHistory = true;
+        for ($seq = 1; $seq <= $maxSequence; $seq++) {
+            if (!isset($bySequence[$seq]) || count($bySequence[$seq]) !== 1) {
+                $inconsistentHistory = true;
+                continue;
+            }
+            if ($seq < $maxSequence) {
+                $prior = $bySequence[$seq][0];
+                if ((string) $prior['state'] !== 'failed' || (string) $prior['channel'] !== 'sms' || !dzn_sms114_attempt_proves_non_acceptance((string) $prior['outcome_code'])) {
+                    $priorNonAcceptanceUnproven = true;
+                }
+            }
+        }
     }
     $latest = $latestRows !== array() ? $latestRows[0] : null;
 
@@ -195,6 +267,8 @@ function dzn_sms114_classify_rule(array $row, array $attempts, string $now): arr
         $reason = 'unfinished_attempt_history_do_not_requeue';
     } elseif ($inconsistentHistory || $history === array() || $latest === null) {
         $reason = 'attempt_history_inconsistent';
+    } elseif ($priorNonAcceptanceUnproven) {
+        $reason = 'prior_attempt_non_acceptance_unproven';
     } elseif (in_array($eventKey, array('booking.new.teacher', 'attendance.absence_reported.teacher'), true)) {
         $reason = 'excluded_rule_event';
     } elseif ($expired) {
@@ -272,6 +346,8 @@ function dzn_sms114_classify_student(array $row): array {
         $reason = 'nonterminal_student_notification_state';
     } elseif ($attemptCount < 1) {
         $reason = 'missing_attempt_identity';
+    } elseif ((string) ($row['handed_off_at'] ?? '') !== '') {
+        $reason = 'handed_off_evidence_present_do_not_requeue';
     } elseif (dzn_sms114_is_legacy_student_114($rawError)) {
         $reason = 'legacy_unverified_114_evidence_refused';
     } elseif (!dzn_sms114_is_exact_student_114($rawError)) {
@@ -318,14 +394,36 @@ function dzn_sms114_report(): array {
     global $wpdb;
     $p = $wpdb->prefix . 'dzn_';
     $now = gmdate('Y-m-d H:i:s');
+    $queries = dzn_sms114_candidate_queries($p);
+    $scan = array(
+        'scope' => 'sms114_candidate_scan_v3',
+        'limit_per_table' => 500,
+        'tables' => array_keys($queries),
+        'complete' => true,
+        'truncated_tables' => array(),
+        'read_errors' => array(),
+    );
     $candidates = array();
-    foreach (dzn_sms114_candidate_queries($p) as $table => $sql) {
+    foreach ($queries as $table => $sql) {
+        $rows = null;
         try {
-            $rows = (array) $wpdb->get_results($sql, ARRAY_A);
+            $rows = $wpdb->get_results($sql, ARRAY_A);
         } catch (Throwable $error) {
-            $rows = array();
+            $rows = null;
         }
+        if (!is_array($rows) || (isset($wpdb->last_error) && (string) $wpdb->last_error !== '')) {
+            $scan['read_errors'][$table] = 'candidate_read_failed';
+            continue;
+        }
+        $scoped = array();
         foreach ($rows as $row) {
+            if (is_array($row) && dzn_sms114_row_in_scope($table, $row)) $scoped[] = $row;
+        }
+        if (count($scoped) > 500) {
+            $scan['truncated_tables'][$table] = true;
+            $scoped = array_slice($scoped, 0, 500);
+        }
+        foreach ($scoped as $row) {
             $id = (int) ($row['id'] ?? 0);
             if ($id < 1) continue;
             if ($table === 'booking_allocation_notifications') {
@@ -360,7 +458,12 @@ function dzn_sms114_report(): array {
                 );
                 continue;
             }
-            $attempts = dzn_sms114_rule_attempts($id, false);
+            try {
+                $attempts = dzn_sms114_rule_attempts($id, false);
+            } catch (Throwable $error) {
+                $scan['read_errors']['notification_rule_attempts:' . $id] = 'attempt_history_read_failed';
+                continue;
+            }
             $classification = dzn_sms114_classify_rule($row, $attempts, $now);
             $candidates[] = array(
                 'table' => $table,
@@ -386,12 +489,19 @@ function dzn_sms114_report(): array {
             );
         }
     }
+    $scan['complete'] = $scan['truncated_tables'] === array() && $scan['read_errors'] === array();
     usort($candidates, static fn(array $a, array $b): int => array($a['table'], $a['id']) <=> array($b['table'], $b['id']));
-    $fingerprint = hash('sha256', (string) wp_json_encode($candidates));
+    $fingerprint = hash('sha256', (string) wp_json_encode(array('scope' => $scan, 'candidates' => $candidates)));
+    $ok = $scan['complete'];
+    $error = '';
+    if ($scan['read_errors'] !== array()) $error = 'candidate_scan_failed';
+    elseif ($scan['truncated_tables'] !== array()) $error = 'candidate_scan_incomplete';
     return array(
-        'ok' => true,
+        'ok' => $ok,
         'mode' => 'report',
         'mutation_performed' => false,
+        'error' => $error,
+        'scan' => $scan,
         'sms_provider_error_114_candidates' => $candidates,
         'counts' => array(
             'candidates' => count($candidates),
@@ -458,10 +568,12 @@ function dzn_sms114_recover(string $confirm, string $attestation, string $finger
     if (!preg_match('/^[0-9a-f]{64}$/', $fingerprint)) throw new RuntimeException('fingerprint_invalid');
     if (!preg_match('/^[0-9a-f]{64}$/', $backupChecksum)) throw new RuntimeException('database_export_checksum_invalid');
     $report = dzn_sms114_report();
+    if (($report['ok'] ?? false) !== true || ($report['scan']['complete'] ?? false) !== true) {
+        throw new RuntimeException((string) ($report['error'] ?? '') !== '' ? (string) $report['error'] : 'candidate_scan_incomplete');
+    }
     if (!hash_equals((string) $report['fingerprint'], $fingerprint)) throw new RuntimeException('fingerprint_mismatch');
     global $wpdb;
     $p = $wpdb->prefix . 'dzn_';
-    $now = gmdate('Y-m-d H:i:s');
     $requeued = array();
     $skipped = array();
     $actor = get_current_user_id();
@@ -506,6 +618,7 @@ function dzn_sms114_recover(string $confirm, string $attestation, string $finger
                     $skipped[] = array('table' => $table, 'id' => $id, 'decision' => 'evidence_changed_since_report');
                     continue;
                 }
+                $now = gmdate('Y-m-d H:i:s');
                 $previousError = strtolower(dzn_sms114_clean((string) ($current['last_error_code'] ?? '')));
                 $attemptIdentity = (string) ($candidate['attempt_identity']['attempt_count'] ?? '') . ':' . (string) ($candidate['attempt_identity']['updated_at'] ?? '');
                 $safeDetail = 'table=' . $table . ';channel=sms;previous_state=' . (string) $current['state']
@@ -554,12 +667,13 @@ function dzn_sms114_recover(string $confirm, string $attestation, string $finger
                 $skipped[] = array('table' => $table, 'id' => $id, 'decision' => 'ambiguous_handoff_blocked');
                 continue;
             }
+            $currentAttempts = dzn_sms114_rule_attempts($id, true);
+            $now = gmdate('Y-m-d H:i:s');
             $currentExpires = trim((string) ($current['expires_at'] ?? ''));
             if ($currentExpires !== '' && $currentExpires <= $now) {
                 $skipped[] = array('table' => $table, 'id' => $id, 'decision' => 'expired_since_report');
                 continue;
             }
-            $currentAttempts = dzn_sms114_rule_attempts($id, true);
             $currentClassification = dzn_sms114_classify_rule($current, $currentAttempts, $now);
             $mappedDecision = match ((string) $currentClassification['decision']) {
                 'ambiguous_attempt_history_do_not_requeue', 'unfinished_attempt_history_do_not_requeue' => 'ambiguous_handoff_blocked',

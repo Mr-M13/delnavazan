@@ -59,7 +59,7 @@ final class NotificationAttemptRepository {
     public function events(int $attemptId):array{
         global $wpdb;
         $rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}notification_attempt_events WHERE attempt_id=%d ORDER BY event_sequence",$attemptId));
-        if(!is_array($rows)||(isset($wpdb->last_error)&&(string)$wpdb->last_error!==''))throw new \RuntimeException('attempt_lifecycle_invalid');
+        if(!is_array($rows)||(isset($wpdb->last_error)&&(string)$wpdb->last_error!==''))throw new \RuntimeException('diagnostic_query_failed');
         return $rows;
     }
     public function nextSequence(int $attemptId):int{global $wpdb;return 1+(int)$wpdb->get_var($wpdb->prepare("SELECT COALESCE(MAX(event_sequence),0) FROM {$this->p}notification_attempt_events WHERE attempt_id=%d",$attemptId));}

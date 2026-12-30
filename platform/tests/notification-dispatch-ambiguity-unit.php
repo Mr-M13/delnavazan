@@ -151,10 +151,14 @@ final class DznAmbiguityFakeWpdb {
     }
     public function insert($table, array $data) {
         $table = $this->table($table);
-        $this->sequences[$table] = ($this->sequences[$table] ?? 0) + 1;
+        if (!isset($this->sequences[$table])) {
+            $max = 0;
+            foreach ($this->rows($table) as $row) $max = max($max, (int) ($row['id'] ?? 0));
+            $this->sequences[$table] = $max;
+        }
+        $this->sequences[$table]++;
         if (!isset($data['id'])) $data['id'] = $this->sequences[$table];
         else $this->sequences[$table] = max($this->sequences[$table], (int) $data['id']);
-        $data['_db_id'] = $data['id'];
         $this->tables[$table][] = $data;
         $this->insert_id = (int) $data['id'];
         return 1;
@@ -427,6 +431,22 @@ function dzn_amb_seed_legacy_retry(DznAmbiguityFakeWpdb $db, bool $includeHanded
         array('id' => 2, 'uid' => 'legacynoticeev000000000002', 'notification_id' => 1, 'event_sequence' => 2, 'event_type' => 'retry_scheduled', 'from_state' => 'queued', 'to_state' => 'queued', 'reason_code' => 'retryable', 'evidence_channel' => 'system', 'evidence_reference_digest' => $evidence, 'evidence_at' => $finished, 'occurred_at' => $finished, 'recorded_at' => $finished, 'recorded_by' => 1, 'created_at' => $finished, 'created_by' => 1),
     );
 }
+function dzn_amb_add_healthy_notification(DznAmbiguityFakeWpdb $db): void {
+    $notification = $db->findRow('notifications', 1);
+    $outbox = $db->findRow('platform_outbox', 1);
+    $notification['id'] = 2;
+    $notification['outbox_id'] = 2;
+    $notification['recipient_digest'] = str_repeat('e', 64);
+    $notification['notification_key_digest'] = NotificationSupport::notificationKeyDigest('renewal.term_lapsed', 1, 'TERM_LAPSED', 'student', str_repeat('e', 64), 'renewal_cycle', 1, '');
+    $outbox['id'] = 2;
+    $outbox['notification_id'] = 2;
+    $outbox['leased_at'] = null;
+    $outbox['lease_token_digest'] = null;
+    $outbox['attempt_count'] = 0;
+    $outbox['failure_reason_code'] = null;
+    $db->tables['notifications'][] = $notification;
+    $db->tables['platform_outbox'][] = $outbox;
+}
 function dzn_amb_service(DznAmbiguityFakeWpdb $db, NotificationTransportPort $transport, array $channels = array('whatsapp')): NotificationDispatchService {
     $bindings = array();
     $contact = array('route' => 'mobile', 'locale' => 'fa-IR', 'whatsapp' => '+61400123456', 'sms' => '+61400123456');
@@ -556,7 +576,7 @@ $failurePort = new DznAmbPort(array('acknowledged' => true, 'permanent_failure' 
 $failureWorker = dzn_amb_worker($db, $failurePort);
 $failureError = null;
 try { $failureWorker->runOnce(); } catch (Throwable $e) { $failureError = $e->getMessage(); }
-$fail($failureError !== null, 'an unreadable attempt event history must fail closed');
+$fail($failureError === 'diagnostic_query_failed', 'an unreadable attempt event history must fail closed as a storage failure: ' . var_export($failureError, true));
 $fail($failurePort->calls === 0, 'an unreadable attempt event history must make zero provider calls');
 $failureNotification = $db->findRow('notifications', 1);
 $failureOutbox = $db->findRow('platform_outbox', 1);
@@ -574,12 +594,30 @@ $partialAttempt = $db->findRow('notification_attempts', 1);
 $partialEvents = $db->rowsFor('notification_attempt_events');
 $partialPort = new DznAmbPort(array('acknowledged' => true, 'permanent_failure' => null));
 $partialWorker = dzn_amb_worker($db, $partialPort);
-$partialError = null;
-try { $partialWorker->runOnce(); } catch (Throwable $e) { $partialError = $e->getMessage(); }
-$fail($partialError === 'attempt_lifecycle_invalid', 'a partial attempt history missing handed_off must fail closed: ' . var_export($partialError, true));
+$partialRun = $partialWorker->runOnce();
+$fail(($partialRun['claim']['claimed'] ?? true) === false, 'a partial attempt history missing handed_off must fail closed without leasing');
 $fail($partialPort->calls === 0, 'a partial attempt history must make zero provider calls');
 $partialOutbox = $db->findRow('platform_outbox', 1);
-$fail(count($db->rowsFor('notification_attempts')) === 1 && $db->findRow('notification_attempts', 1) === $partialAttempt && $db->rowsFor('notification_attempt_events') === $partialEvents && (string) $partialOutbox['status'] === 'queued' && (int) $partialOutbox['attempt_count'] === 0, 'a partial attempt history must preserve evidence and acquire no lease');
+$partialNotification = $db->findRow('notifications', 1);
+$fail(count($db->rowsFor('notification_attempts')) === 1 && $db->findRow('notification_attempts', 1) === $partialAttempt && $db->rowsFor('notification_attempt_events') === $partialEvents, 'a partial attempt history must preserve all attempt evidence');
+$fail((string) $partialOutbox['status'] === 'failed' && (string) $partialOutbox['failure_reason_code'] === 'provider_outcome_unknown' && (int) $partialOutbox['attempt_count'] === 0 && (string) $partialNotification['state'] === 'failed' && (string) $partialNotification['failure_reason_code'] === 'provider_outcome_unknown', 'a partial attempt history must be isolated for review with no lease acquired');
+
+/* 4d. A malformed due item ahead of a healthy item is isolated, and the healthy item progresses in the same claim pass. */
+dzn_amb_seed_legacy_retry($db, false);
+$malformedAttempt = $db->findRow('notification_attempts', 1);
+$malformedEvents = $db->rowsFor('notification_attempt_events');
+dzn_amb_add_healthy_notification($db);
+$healthyPort = new DznAmbPort(array('acknowledged' => true, 'permanent_failure' => null));
+$healthyWorker = dzn_amb_worker($db, $healthyPort);
+$healthyRun = $healthyWorker->runOnce();
+$fail(($healthyRun['claim']['claimed'] ?? false) === true && (int) ($healthyRun['claim']['notification_id'] ?? 0) === 2, 'a malformed first candidate must not stall the healthy queued notification: ' . json_encode($healthyRun));
+$fail($healthyPort->calls === 1, 'only the healthy notification may reach the provider');
+$malformedNotification = $db->findRow('notifications', 1);
+$healthyNotification = $db->findRow('notifications', 2);
+$healthyOutbox = $db->findRow('platform_outbox', 2);
+$fail((string) $malformedNotification['state'] === 'failed' && (string) $malformedNotification['failure_reason_code'] === 'provider_outcome_unknown', 'the malformed item must be isolated into terminal review state');
+$fail($db->findRow('notification_attempts', 1) === $malformedAttempt && array_values(array_filter($db->rowsFor('notification_attempt_events'), static fn(array $r): bool => (int) $r['attempt_id'] === 1)) === $malformedEvents, 'isolating the malformed item must preserve its attempt evidence');
+$fail((string) $healthyNotification['state'] === 'dispatched' && (string) $healthyOutbox['status'] === 'dispatched', 'the healthy notification must complete normally');
 
 /* 5. Release and abandonment never rearm an attempt that crossed the hand-off boundary; the same
       release before hand-off remains a positive control. */
@@ -629,5 +667,34 @@ $releaseAttempt = $db->findRow('notification_attempts', (int) $releaseClaim['att
 $releaseEvents = $db->rowsFor('notification_attempt_events');
 $fail(!in_array('handed_off', array_column($releaseEvents, 'event_type'), true), 'release before hand-off must not fabricate a hand-off event');
 $fail((string) $releaseAttempt['state'] === 'failed' && (string) $releaseAttempt['failure_class'] === 'retryable', 'release before hand-off closes the attempt retryable');
+
+/* 6. A confirmed refusal plus a pre-send retry on another channel withholds proof; the worker closes
+      terminally without exception or rearm, and a later pass never resends. */
+dzn_amb_seed($db);
+$refusalPort = new DznAmbPort(array('acknowledged' => false, 'permanent_failure' => 'send_refused'));
+$retryLegPort = new DznAmbPort(array('acknowledged' => false, 'permanent_failure' => null, 'pre_send_retryable' => true));
+$mixedLegs = new class($refusalPort, $retryLegPort) implements NotificationTransportPort {
+    public function __construct(private DznAmbPort $refused, private DznAmbPort $retry) {}
+    public function handoff(array $authorisedCommand): array {
+        return ($authorisedCommand['channel'] ?? '') === 'whatsapp' ? $this->refused->handoff($authorisedCommand) : $this->retry->handoff($authorisedCommand);
+    }
+};
+$mixedLegsComposite = new CompositeNotificationTransport(
+    new NotificationTransportRouter(array(array('channel' => 'whatsapp', 'configured' => true, 'port' => $mixedLegs), array('channel' => 'sms', 'configured' => true, 'port' => $mixedLegs))),
+    new DznAmbCopy(),
+    static fn(array $command): array => array('route' => 'mobile', 'locale' => 'fa-IR', 'whatsapp_eligible' => true, 'sms_eligible' => true, 'whatsapp' => '+61400123456', 'sms' => '+61400123456')
+);
+$mixedLegsWorker = new NotificationDispatchWorker(new NotificationDispatchService(null, null, null, null, $mixedLegsComposite, new DznAmbSubjects(), new DznAmbContacts(), new NotificationSuppressionRepository()));
+$mixedLegsRun = $mixedLegsWorker->runOnce();
+$fail(($mixedLegsRun['claim']['claimed'] ?? false) === true && isset($mixedLegsRun['outcome']), 'mixed refusal plus retry must reach a controlled closure without throwing: ' . json_encode($mixedLegsRun));
+$fail($refusalPort->calls === 1 && $retryLegPort->calls === 1, 'each mixed channel must be called exactly once');
+$mixedNotification = $db->findRow('notifications', 1);
+$mixedAttempt = $db->findRow('notification_attempts', 1);
+$mixedOutbox = $db->findRow('platform_outbox', 1);
+$fail((string) $mixedNotification['state'] === 'failed' && (string) $mixedNotification['failure_reason_code'] === 'provider_outcome_unknown', 'mixed refusal plus unproven retry must close terminal provider_outcome_unknown');
+$fail((string) $mixedAttempt['state'] === 'failed' && (string) $mixedAttempt['failure_class'] === 'terminal' && (string) $mixedAttempt['outcome_code'] === 'provider_outcome_unknown' && $mixedAttempt['next_available_at'] === null, 'mixed outcome attempt must close terminal without rearm');
+$fail((string) $mixedOutbox['status'] === 'failed' && (string) $mixedOutbox['failure_reason_code'] === 'provider_outcome_unknown', 'mixed outcome outbox must close failed');
+$mixedLater = $mixedLegsWorker->runOnce();
+$fail(($mixedLater['claim']['claimed'] ?? true) === false && $refusalPort->calls === 1 && $retryLegPort->calls === 1, 'mixed outcome closure must never resend');
 
 echo "Notification canonical dispatch ambiguity unit passed\n";

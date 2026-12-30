@@ -13,7 +13,8 @@ $cases=array(
  array('handoff'=>array('acknowledged'=>false,'permanent_failure'=>'send_refused'),'outcome'=>'terminal','reason_code'=>'send_refused'),
  array('handoff'=>array('acknowledged'=>false,'permanent_failure'=>null,'ambiguous'=>true),'outcome'=>'terminal','reason_code'=>'provider_outcome_unknown'),
  array('handoff'=>array('acknowledged'=>false,'permanent_failure'=>null),'outcome'=>'terminal','reason_code'=>'provider_outcome_unknown'),
- array('handoff'=>array('acknowledged'=>false,'permanent_failure'=>null,'ambiguous'=>false,'retryable'=>true),'outcome'=>'retryable','reason_code'=>'retryable'),
+ array('handoff'=>array('acknowledged'=>false,'permanent_failure'=>null,'ambiguous'=>false,'retryable'=>true),'outcome'=>'terminal','reason_code'=>'provider_outcome_unknown'),
+ array('handoff'=>array('acknowledged'=>false,'permanent_failure'=>null,'ambiguous'=>false,'retryable'=>true,'pre_send_retry_proof'=>'proof'),'outcome'=>'retryable','reason_code'=>'retryable'),
 );
 foreach($cases as $i=>$case){
  $classified=\Delnavazan\Platform\Core\Application\NotificationDispatchWorker::classifyHandoff($case['handoff']);

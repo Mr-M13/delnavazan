@@ -42,7 +42,7 @@ final class NotificationDispatchWorker {
   if(!empty($handoff['acknowledged']))return array('outcome'=>'acknowledged','reason_code'=>self::acknowledgementDiagnostic($handoff));
   $permanent=trim((string)($handoff['permanent_failure']??''));
   if($permanent!=='')return array('outcome'=>'terminal','reason_code'=>$permanent);
-  if(!empty($handoff['retryable'])&&empty($handoff['ambiguous']))return array('outcome'=>'retryable','reason_code'=>'retryable');
+  if(!empty($handoff['retryable'])&&empty($handoff['ambiguous'])&&!empty($handoff['pre_send_retry_proof']))return array('outcome'=>'retryable','reason_code'=>'retryable');
   return array('outcome'=>'terminal','reason_code'=>'provider_outcome_unknown');
  }
 

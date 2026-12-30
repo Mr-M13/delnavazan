@@ -54,6 +54,7 @@ final class NotificationDispatchService {
         // §6.5/§9: a queued notification whose mandatory window has already closed is expired before any
         // claim set is read, so it can never be leased and sent outside its window.
         $this->expireOverdue($evidence,$now,$actor);
+        for($pass=0;$pass<3;$pass++){
         $candidates=$this->outbox->claimable($now,1);
         if($candidates===array())return array('claimed'=>false,'reason'=>'no_claimable_work');
         $row=$candidates[0];
@@ -108,8 +109,29 @@ final class NotificationDispatchService {
             $this->repository->rollback();
             if($this->repository->duplicate($e)==='command_key_digest'&&($winner=$this->repository->command($digest)))return array('claimed'=>false,'reason'=>'idempotent_replay','attempt_id'=>(int)$winner->result_id,'state'=>(string)$winner->result_state);
             if(str_contains($e->getMessage(),'notification_lease_not_acquired'))return array('claimed'=>false,'reason'=>'lost_race');
+            if($this->isRowLocalIntegrityFailure($e)&&$this->quarantineCorruptRow($notificationId,(int)$row->id,$evidence,$digest,$now,$actor))continue;
             throw $e;
         }
+        }
+        return array('claimed'=>false,'reason'=>'no_claimable_work');
+    }
+    /** ORP-NOT-005: row-local corruption vs storage-wide unavailability. */
+    private function isRowLocalIntegrityFailure(\Throwable $error):bool{
+        return in_array($error->getMessage(),array('attempt_lifecycle_invalid','workflow_rule_set_mutated','terminal_reason_invalid','retry_exhaustion_invalid','retry_window_exhaustion_invalid','retry_schedule_divergence','eligibility_abort_invalid','lease_cancellation_invalid','schedule_derivation_divergence'),true);
+    }
+    /** Isolate one corrupt queued row for review without touching its attempt evidence. */
+    private function quarantineCorruptRow(int $notificationId,int $outboxId,array $evidence,string $digest,string $now,int $actor):bool{
+        $this->repository->begin();
+        try{
+            $notification=$this->repository->find($notificationId,true);
+            $row=$this->outbox->row($outboxId,true);
+            if(!$notification||!$row||(string)$notification->state!=='queued'||(string)$row->status!=='queued'||$row->leased_at!==null){
+                $this->repository->rollback();return false;
+            }
+            $quarantineDigest=hash_hmac('sha256','notification_row_quarantine:'.$notificationId.':'.$outboxId.':'.$digest,NotificationSupport::salt());
+            $this->refuseClaim($notification,$row,array('outcome'=>array('outcome'=>'provider_outcome_unknown','code'=>'provider_outcome_unknown'),'suppression_id'=>null,'bound_digest'=>null),$evidence,$quarantineDigest,$now,$actor);
+            return true;
+        }catch(\Throwable $e){$this->repository->rollback();throw $e;}
     }
 
     /**
@@ -640,6 +662,7 @@ final class NotificationDispatchService {
                 }
                 if($previous!==(string)($attempt->state??''))return 'provider_outcome_unknown';
             }catch(\Throwable $e){
+                if($e->getMessage()==='diagnostic_query_failed')throw $e;
                 return 'provider_outcome_unknown';
             }
             if($outcome===NotificationRule::LEASE_EXPIRED_OUTCOME){

@@ -148,9 +148,91 @@ final class CanonicalAttendanceRule {
         if($validScope($session))return $provider.':'.substr($session,1);
         // Pre-upgrade Meet rows only stored the participant session digest in provider_session_digest;
         // their provenance digest is the authorized conference-record reference and is the sole
-        // legacy scope accepted. Legacy non-Meet rows lack verified scope metadata and stay review-only.
+        // legacy grouping scope. Digest shape alone is never proof that the organizer was excluded;
+        // automatic assessment requires independently corroborated organizer exclusion for these rows.
         if($provider==='google_meet'&&$validLegacy($session)&&$validLegacy($provenance))return 'google_meet:'.substr($provenance,0,63);
         return null;
+    }
+
+    /** True for pre-upgrade Meet rows whose conference scope digest is not a verified-scope marker. */
+    public static function isLegacyMeetEvidence(object $row):bool{
+        return (string)($row->provider_code??'')==='google_meet'
+            &&(string)($row->evidence_kind??'')==='provider_interval'
+            &&preg_match('/^[a-f0-9]{64}$/D',trim((string)($row->provider_session_digest??'')))===1
+            &&preg_match('/^[a-f0-9]{64}$/D',trim((string)($row->provenance_digest??'')))===1;
+    }
+
+    /**
+     * Distinct legacy Meet conference scope keys present in an evidence set.
+     *
+     * @param array<int,object> $evidence
+     * @return list<string>
+     */
+    public static function legacyMeetScopes(array $evidence):array{
+        $scopes=array();
+        foreach($evidence as$row){
+            if(!is_object($row)||!self::isLegacyMeetEvidence($row))continue;
+            $scope=self::providerScope($row);
+            if($scope!==null)$scopes[$scope]=true;
+        }
+        $keys=array_keys($scopes);
+        sort($keys);
+        return array_values(array_map('strval',$keys));
+    }
+
+    /**
+     * Decision-time corroboration marker for legacy Meet evidence, or null when no legacy Meet
+     * evidence exists. The marker is a deterministic 64-bit mask over the sorted distinct legacy
+     * scope keys, encoding exactly which legacy scopes had independently corroborated organizer
+     * exclusion at decision time. A later live corroboration change is therefore distinguishable
+     * from stored-evidence corruption: readback can recompute the exact decision-time assessment
+     * and refuse any overlap that matches neither the stored decision nor the current state.
+     * More than 64 distinct legacy scopes in one case cannot be encoded and yield no marker; the
+     * legacy compatibility check still compares all/none/current assessments.
+     *
+     * @param array<int,object> $evidence
+     * @param array<string,true> $corroboratedLegacyScopes
+     */
+    public static function legacyCorroborationMarker(array $evidence,array $corroboratedLegacyScopes):?string{
+        $scopes=self::legacyMeetScopes($evidence);
+        if($scopes===array()||count($scopes)>64)return null;
+        // Build the 64-bit mask as hex nibbles without ever materialising a signed PHP integer or
+        // float, so bits 0..63 including bit 63 round-trip exactly on 64-bit PHP.
+        $nibbles=array_fill(0,16,'0');
+        foreach($scopes as$index=>$scope){
+            if(!isset($corroboratedLegacyScopes[$scope]))continue;
+            $position=15-intdiv($index,4);
+            $bit=$index%4;
+            $nibbles[$position]=dechex(hexdec($nibbles[$position])|(1<<$bit));
+        }
+        return implode('',$nibbles);
+    }
+
+    /**
+     * Reconstruct the decision-time corroborated legacy scopes from a stored marker mask.
+     *
+     * Rejects any bit set beyond the known legacy scope count so a malformed or over-wide marker
+     * can never silently narrow or widen the corroborated scope set. Decoding is nibble-based to
+     * avoid hexdec() converting values above PHP_INT_MAX into a float and losing low bits.
+     *
+     * @param list<string> $legacyScopes
+     * @return array<string,true>|null null when the marker is malformed or has invalid marker bits
+     */
+    public static function legacyCorroborationScopes(array $legacyScopes,string $mask):?array{
+        if(count($legacyScopes)>64||preg_match('/^[a-f0-9]{16}$/D',$mask)!==1)return null;
+        $bitSet=static function(string $hex,int $index):bool{
+            $position=15-intdiv($index,4);
+            $bit=$index%4;
+            return ((hexdec($hex[$position])>>$bit)&1)===1;
+        };
+        $scopes=array();
+        foreach($legacyScopes as$index=>$scope){
+            if($bitSet($mask,$index))$scopes[$scope]=true;
+        }
+        for($index=count($legacyScopes);$index<64;$index++){
+            if($bitSet($mask,$index))return null;
+        }
+        return $scopes;
     }
 
     /**
@@ -158,14 +240,18 @@ final class CanonicalAttendanceRule {
      *
      * Presence is measured independently inside each verified scope and only qualifying
      * co-presence intervals are unioned across scopes. Evidence without a verified provider scope
-     * is retained but never counted and raises `provider_conference_unverified`.
+     * is retained but never counted and raises `provider_conference_unverified`; legacy Meet rows
+     * require an independently corroborated organizer exclusion before they can contribute.
      */
-    public static function assessScopedPresence(array $evidence,string $occurrenceStartUtc,string $occurrenceEndUtc):array{
+    public static function assessScopedPresence(array $evidence,string $occurrenceStartUtc,string $occurrenceEndUtc,array $corroboratedLegacyScopes=array()):array{
         $participantsByScope=array();$excluded=array();$anomalies=array();$providerSeen=0;
         foreach($evidence as$row){
             if(!is_object($row)||(string)($row->evidence_kind??'')!=='provider_interval')continue;
             $providerSeen++;
             $scope=self::providerScope($row);
+            if(self::isLegacyMeetEvidence($row)&&($scope===null||!isset($corroboratedLegacyScopes[$scope]))){
+                $anomalies['provider_organizer_exclusion_unverified']=true;continue;
+            }
             if($scope===null){$anomalies['provider_conference_unverified']=true;continue;}
             $digest=(string)($row->provider_account_digest??'');
             $key=$digest!==''?$digest:'session:'.(string)($row->provider_session_digest??$row->id??'');
@@ -234,12 +320,16 @@ final class CanonicalAttendanceRule {
      * pooled: each verified scope is assessed independently and only a scope that itself meets
      * the frozen threshold qualifies. Missing scope keeps the case in administrator review.
      */
-    public static function legacyScopedAssessment(array $evidence,string $occurrenceStartUtc,string $occurrenceEndUtc,int $teacherId,int $studentId):array{
+    public static function legacyScopedAssessment(array $evidence,string $occurrenceStartUtc,string $occurrenceEndUtc,int $teacherId,int $studentId,array $corroboratedLegacyScopes=array()):array{
         $scoped=array();$anomalies=array();
         $providerSeen=0;$unverified=0;$unmapped=0;$ambiguous=0;$mismatched=0;
         foreach($evidence as$row){
             if(!is_object($row)||(string)($row->evidence_kind??'')!=='provider_interval')continue;
             $providerSeen++;
+            $legacyScope=self::isLegacyMeetEvidence($row)?self::providerScope($row):null;
+            if(self::isLegacyMeetEvidence($row)&&($legacyScope===null||!isset($corroboratedLegacyScopes[$legacyScope]))){
+                $anomalies['provider_organizer_exclusion_unverified']=true;continue;
+            }
             $identity=(string)($row->participant_identity_state??'');
             if((string)($row->verification_state??'')!=='verified'){
                 $unverified++;
@@ -299,12 +389,12 @@ final class CanonicalAttendanceRule {
      *
      * @return array{eligible:bool,rule_version:string,anomalies:array,assessment:array}
      */
-    public static function automaticEligibility(object $case,array $evidence):array{
+    public static function automaticEligibility(object $case,array $evidence,array $corroboratedLegacyScopes=array()):array{
         $ruleVersion=(string)($case->rule_version??self::RULE_VERSION);
         if(self::isLegacy($ruleVersion)){
-            $assessment=self::legacyScopedAssessment($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,(int)$case->teacher_id,(int)$case->student_id);
+            $assessment=self::legacyScopedAssessment($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,(int)$case->teacher_id,(int)$case->student_id,$corroboratedLegacyScopes);
         }else{
-            $assessment=self::assessScopedPresence($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc);
+            $assessment=self::assessScopedPresence($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,$corroboratedLegacyScopes);
         }
         $anomalies=array_values((array)($assessment['anomalies']??array()));
         return array(

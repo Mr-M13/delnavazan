@@ -69,7 +69,7 @@ $assert(str_contains($delivery, "'dispute_completion'"), 'The dispute operation 
 $assert(str_contains($delivery, "'disputed'"), 'A dispute must record its own command result state');
 $assert(str_contains($delivery, 'function reconcile('), 'Non-delivery correction must reuse O-D8 reconciliation');
 $assert(str_contains($validator, "in_array(\$effective,array('teacher_non_delivery','review_required'),true)"), 'A disputed completion must validate against its immutable completion event');
-$assert(str_contains($intake, "\$delivery->reconcile") && str_contains($intake, "\$delivery->dispute"), 'Administrative adjudication of a completed occurrence must correct append-only');
+$assert(str_contains($delivery, 'reconcile_completion_non_delivery') && str_contains($delivery, 'dispute_completion') && str_contains($intake, 'resolveAdjudicatedOutcomeForIntent'), 'Administrative adjudication of a completed occurrence must correct append-only');
 
 // Reports are principal-scoped Phase-P evidence and repeated submissions converge.
 $assert(str_contains($student, "ACTION_ISSUE='dzn_student_report_lesson_issue'"), 'Students must be able to report a missed/disputed class');

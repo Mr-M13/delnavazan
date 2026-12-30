@@ -25,7 +25,8 @@ final class MeetAttendanceService {
         private ?CanonicalAttendanceRepository $identities=null,
         private ?MeetIntroAttendanceService $introSettlement=null,
         private ?MeetAlertService $alerts=null,
-        private ?MeetOrganizerAuthority $organizer=null
+        private ?MeetOrganizerAuthority $organizer=null,
+        private ?IntroAttendanceEvidenceService $evidence=null
     ){
         $this->repository??=new GoogleWorkspaceRepository();
         $this->api??=new GoogleWorkspaceApiClient($this->repository);
@@ -34,6 +35,7 @@ final class MeetAttendanceService {
         $this->introSettlement??=new MeetIntroAttendanceService();
         $this->alerts??=new MeetAlertService($this->repository);
         $this->organizer??=new MeetOrganizerAuthority($this->repository,$this->identities);
+        $this->evidence??=new IntroAttendanceEvidenceService($this->repository,$this->identities);
     }
 
     /** Discover participants and participant sessions for one reconciled conference. */
@@ -42,9 +44,27 @@ final class MeetAttendanceService {
         if(!$classroom)return array('reconciled'=>false,'reason'=>'classroom_required');
         $isBooking=(int)$classroom->lesson_id<1&&(int)($classroom->booking_confirmation_id??0)>0;
         if((int)$classroom->lesson_id<1&&!$isBooking)return array('reconciled'=>false,'reason'=>'classroom_without_lesson');
-        $record=$conferenceRecordName!==null
-            ?$this->repository->conferenceRecordByName(GoogleWorkspaceClassroomRule::conferenceRecordName($conferenceRecordName))
-            :$this->repository->conferenceRecordForClassroom($classroomId);
+        $boundRecords=array();
+        if($isBooking){
+            $occurrence=$this->evidence->occurrenceForClassroom($classroom);
+            if($occurrence===null)return array('reconciled'=>false,'reason'=>'booking_occurrence_unavailable');
+            $boundRecords=(array)($occurrence['records']??array());
+            if($boundRecords===array())return array('reconciled'=>false,'reason'=>'conference_record_required');
+            if($conferenceRecordName!==null){
+                $requestedName=GoogleWorkspaceClassroomRule::conferenceRecordName($conferenceRecordName);
+                $record=null;
+                foreach($boundRecords as$candidate){
+                    if((string)($candidate->conference_record_name??'')===$requestedName){$record=$candidate;break;}
+                }
+                if(!$record)return array('reconciled'=>false,'reason'=>'conference_record_not_occurrence_bound');
+            }else{
+                $record=$boundRecords[count($boundRecords)-1];
+            }
+        }else{
+            $record=$conferenceRecordName!==null
+                ?$this->repository->conferenceRecordByName(GoogleWorkspaceClassroomRule::conferenceRecordName($conferenceRecordName))
+                :$this->repository->conferenceRecordForClassroom($classroomId);
+        }
         if(!$record)return array('reconciled'=>false,'reason'=>'conference_record_required');
         if((int)$record->classroom_id!==$classroomId)return array('reconciled'=>false,'reason'=>'conference_record_classroom_mismatch');
         $participants=$this->api->listParticipants((string)$record->conference_record_name);
@@ -74,9 +94,12 @@ final class MeetAttendanceService {
             $this->alert($classroom,'attendance_liaison_unresolved',$reason,'Legacy organizer liaison retirement failed; claims and attendance are blocked until retirement and its audit commit.');
             return array('reconciled'=>false,'reason'=>$reason,'blocked'=>true,'sessions'=>$sessions,'conference_record_id'=>(int)$record->id);
         }
-        $organizerState=$this->organizerState($classroom,$record);
+        $organizerState=$isBooking
+            ?$this->organizer->forOccurrence((int)$classroom->id,(string)$classroom->starts_at_utc,(string)$classroom->ends_at_utc,CanonicalAttendanceRule::RULE_VERSION,MeetOrganizerAuthority::conferenceSpans($boundRecords))
+            :$this->organizerState($classroom,$record);
         if(empty($organizerState['defer'])&&!empty($organizerState['liaison']))$this->clearAlert($classroom,'attendance_liaison_unresolved');
-        $claimMapping=(new MeetAttendanceClaimService($this->repository,$this->identities,$this->organizer))->autoMap($classroom,$organizerState);
+        $claimService=new MeetAttendanceClaimService($this->repository,$this->identities,$this->organizer);
+        $claimMapping=$claimService->autoMap($classroom,$organizerState);
         foreach($discovered as $item){
             $row=$item['row'];$shape=$item['shape'];
             if($isBooking){

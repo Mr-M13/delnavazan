@@ -18,14 +18,30 @@ final class BookingClassJoinService {
     }
 
     public function target(string $confirmationUid, string $role): string {
+        return (string) ($this->resolveTarget($confirmationUid, $role)['target'] ?? '');
+    }
+
+    /**
+     * Resolve the redirect target together with the exact central classroom/confirmation-version
+     * binding that authorised it. The legacy Calendar fallback carries no classroom binding.
+     *
+     * @return array{target:string,classroom_id:?int,confirmation_id:?int,confirmation_version:?int,reference_id:?int}
+     */
+    public function resolveTarget(string $confirmationUid, string $role): array {
         $confirmationUid = trim($confirmationUid);
         if (preg_match('/^[0-9A-Z]{26}$/D', $confirmationUid) !== 1 || !in_array($role, array('teacher','student'), true)) {
             throw new \InvalidArgumentException('portal_object_not_portal_visible');
         }
         if(class_exists('Delnavazan\\Platform\\Integrations\\GoogleWorkspace\\MeetClassroomJoinService')){
             $centralService=new \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetClassroomJoinService();
-            $central=$centralService->forBooking($confirmationUid,$role);
-            if($central!==null)return $central;
+            $central=$centralService->authorisedBookingJoin($confirmationUid,$role);
+            if($central!==null)return array(
+                'target'=>(string)$central['target'],
+                'classroom_id'=>(int)$central['classroom_id'],
+                'confirmation_id'=>(int)$central['confirmation_id'],
+                'confirmation_version'=>(int)$central['confirmation_version'],
+                'reference_id'=>(int)$central['reference_id'],
+            );
             if($centralService->hasActiveClassroomForBookingUid($confirmationUid))throw new \InvalidArgumentException('portal_capability_unknown');
         }
         $principal = (new PortalPrincipalResolver())->resolve($role);
@@ -50,7 +66,13 @@ final class BookingClassJoinService {
         $references = $this->vault->open('booking_calendar', (int) $row->confirmation_id, $secret);
         $uri = trim((string) ($references['join_uri_reference'] ?? ''));
         if (!$this->isAllowedMeetUri($uri)) throw new \InvalidArgumentException('portal_capability_unknown');
-        return $uri;
+        return array(
+            'target'=>$uri,
+            'classroom_id'=>null,
+            'confirmation_id'=>(int) $row->confirmation_id,
+            'confirmation_version'=>null,
+            'reference_id'=>null,
+        );
     }
 
     private function isAllowedMeetUri(string $uri): bool {

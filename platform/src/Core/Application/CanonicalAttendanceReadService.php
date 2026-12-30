@@ -19,7 +19,8 @@ final class CanonicalAttendanceReadService {
         private ?CanonicalLessonAuthorityRepository $lessons=null,
         private ?CanonicalLessonScheduleRepository $schedules=null,
         private ?CanonicalLessonDeliveryRepository $delivery=null,
-        private ?CanonicalAcademyObligationRepository $obligations=null
+        private ?CanonicalAcademyObligationRepository $obligations=null,
+        private ?CanonicalAttendanceLegacyScopeVerifier $legacyScopes=null
     ){
         $this->repository??=new CanonicalAttendanceRepository();
         $this->lessons??=new CanonicalLessonAuthorityRepository();
@@ -93,21 +94,85 @@ final class CanonicalAttendanceReadService {
                 );
             }
         }
+        $corroboratedLegacyScopes=($this->legacyScopes??=new CanonicalAttendanceLegacyScopeVerifier())->corroboratedScopes($case,$evidence);
+        $legacyMeetScopes=CanonicalAttendanceRule::legacyMeetScopes($evidence);
+        $legacyMeetEvidence=$legacyMeetScopes!==array();
+        $currentLegacyCorroborationMarker=$legacyMeetEvidence?CanonicalAttendanceRule::legacyCorroborationMarker($evidence,$corroboratedLegacyScopes):null;
         $assessment=CanonicalAttendanceRule::isLegacy((string)($case->rule_version??''))
-            ? CanonicalAttendanceRule::legacyScopedAssessment($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,(int)$case->teacher_id,(int)$case->student_id)
-            : CanonicalAttendanceRule::assessScopedPresence($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc);
+            ? CanonicalAttendanceRule::legacyScopedAssessment($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,(int)$case->teacher_id,(int)$case->student_id,$corroboratedLegacyScopes)
+            : CanonicalAttendanceRule::assessScopedPresence($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,$corroboratedLegacyScopes);
         // The stored decision chain must agree with the stored evidence for current scoped-format
-        // evidence. Historical pre-scope decisions are presented alongside the current reassessment
-        // instead of being misreported as corrupt, so reviewers retain access to valid old cases.
+        // evidence. Historical pre-scope decisions and legacy-backed decisions whose live
+        // organizer-exclusion corroboration changed after the decision are presented alongside the
+        // current reassessment instead of being misreported as corrupt.
         $recordedOverlap=null;$latestAssessmentDecision=null;
         foreach($decisions as$decision){
             if((string)$decision->decision_kind!=='assessment')continue;
             $latestAssessmentDecision=$decision;
             if($decision->qualifying_overlap_seconds!==null)$recordedOverlap=(int)$decision->qualifying_overlap_seconds;
         }
-        $historicalAssessmentFormat=$latestAssessmentDecision!==null&&in_array((string)($latestAssessmentDecision->decision_basis??''),array('automatically_eligible','review'),true);
+        $latestAssessmentBasis=(string)($latestAssessmentDecision->decision_basis??'');
+        // Allowlist the exact historical/unmarked assessment bases separately from the complete
+        // marked format. A malformed or truncated marker-bearing basis is corrupt metadata and must
+        // never silently fall back to unmarked compatibility (where overlap may equal the live value).
+        $historicalAssessmentFormat=in_array($latestAssessmentBasis,array('automatically_eligible','review'),true);
+        $unmarkedScopedAssessment=in_array($latestAssessmentBasis,array('scoped_automatically_eligible','scoped_review'),true);
+        $decisionLegacyCorroborationMarker=null;
+        $markedAssessmentFormat=false;
+        if(preg_match('/^scoped_(?:automatically_eligible|review)_l([a-f0-9]{16})$/D',$latestAssessmentBasis,$legacyMarkerMatch)===1){
+            $markedAssessmentFormat=true;
+            $decisionLegacyCorroborationMarker=$legacyMarkerMatch[1];
+        }
+        if($latestAssessmentDecision!==null&&!$historicalAssessmentFormat&&!$unmarkedScopedAssessment&&!$markedAssessmentFormat)throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
         $reassessmentMatchesRecorded=$recordedOverlap===null||$recordedOverlap===(int)$assessment['seconds'];
-        if(!$reassessmentMatchesRecorded&&!$historicalAssessmentFormat)throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
+        $legacyCorroborationChanged=$legacyMeetEvidence&&$decisionLegacyCorroborationMarker!==null&&$currentLegacyCorroborationMarker!==$decisionLegacyCorroborationMarker;
+        $legacyCorroborationStatus='not_required';
+        if($legacyMeetEvidence){
+            $legacyUnavailable=in_array('provider_organizer_exclusion_unverified',(array)($assessment['anomalies']??array()),true);
+            if($legacyUnavailable)$legacyCorroborationStatus='unavailable';
+            elseif($decisionLegacyCorroborationMarker!==null&&$legacyCorroborationChanged)$legacyCorroborationStatus='changed';
+            elseif($decisionLegacyCorroborationMarker===null)$legacyCorroborationStatus='unrecorded_decision';
+            else $legacyCorroborationStatus='current';
+        }
+        // Legacy-backed decisions store decision-time organizer-exclusion corroboration. Live
+        // corroboration may later change because a liaison mapping is revoked, the classroom is
+        // retired or a corroboration read fails; those are mutable authority changes, not stored
+        // evidence corruption. A marked decision is always validated against the exact decision-time
+        // assessment regardless of the live value, so tampering the stored overlap to the current
+        // live overlap (for example 0 after revocation) still fails closed. Unmarked pre-marker
+        // decisions remain read-only historical evidence whose exact decision-time inputs cannot be
+        // proven; they are compatible only with a legitimate corroboration-state assessment.
+        $legacyDecisionProven=false;
+        $legacyCompatible=false;
+        if($legacyMeetEvidence&&!$historicalAssessmentFormat){
+            if($decisionLegacyCorroborationMarker!==null){
+                $decisionScopes=CanonicalAttendanceRule::legacyCorroborationScopes($legacyMeetScopes,$decisionLegacyCorroborationMarker);
+                if($decisionScopes===null)throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
+                $decisionAssessment=CanonicalAttendanceRule::isLegacy((string)($case->rule_version??''))
+                    ? CanonicalAttendanceRule::legacyScopedAssessment($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,(int)$case->teacher_id,(int)$case->student_id,$decisionScopes)
+                    : CanonicalAttendanceRule::assessScopedPresence($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,$decisionScopes);
+                if($recordedOverlap!==(int)$decisionAssessment['seconds'])throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
+                $legacyDecisionProven=true;
+            }elseif(!$reassessmentMatchesRecorded){
+                $candidateSets=array(array(),array_fill_keys($legacyMeetScopes,true));
+                if(count($legacyMeetScopes)<=8){
+                    $scopeCount=count($legacyMeetScopes);
+                    for($mask=1;$mask<(1<<$scopeCount);$mask++){
+                        $subset=array();
+                        foreach($legacyMeetScopes as$index=>$scope)if(($mask&(1<<$index))!==0)$subset[$scope]=true;
+                        $candidateSets[]=$subset;
+                    }
+                }
+                foreach($candidateSets as$candidateScopes){
+                    $candidateAssessment=CanonicalAttendanceRule::isLegacy((string)($case->rule_version??''))
+                        ? CanonicalAttendanceRule::legacyScopedAssessment($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,(int)$case->teacher_id,(int)$case->student_id,$candidateScopes)
+                        : CanonicalAttendanceRule::assessScopedPresence($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,$candidateScopes);
+                    if($recordedOverlap===(int)$candidateAssessment['seconds']){$legacyCompatible=true;break;}
+                }
+                if(!$legacyCompatible)throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
+            }
+        }
+        if(!$reassessmentMatchesRecorded&&!$historicalAssessmentFormat&&!$legacyMeetEvidence)throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
         $decisionAnomalies=array();$decisionKinds=array();
         foreach($anomalies as$anomaly)$decisionAnomalies[]=(string)$anomaly->code;
         foreach($decisions as$decision)$decisionKinds[]=(string)$decision->decision_kind;
@@ -154,6 +219,12 @@ final class CanonicalAttendanceReadService {
                 ),
                 'historical_assessment_format'=>$historicalAssessmentFormat,
                 'legacy_scope_evidence'=>$historicalEvidence,
+                'legacy_meet_evidence'=>$legacyMeetEvidence,
+                'legacy_corroboration_decision'=>$decisionLegacyCorroborationMarker,
+                'legacy_corroboration_current'=>$currentLegacyCorroborationMarker,
+                'legacy_corroboration_changed'=>$legacyCorroborationChanged,
+                'legacy_corroboration_status'=>$legacyCorroborationStatus,
+                'legacy_corroboration_decision_proven'=>$legacyDecisionProven,
                 'reassessment_matches_recorded'=>$reassessmentMatchesRecorded,
                 'segments'=>$assessment['segments'],
                 'automatic_success_eligible'=>(bool)$assessment['eligible']&&empty($assessment['anomalies']),

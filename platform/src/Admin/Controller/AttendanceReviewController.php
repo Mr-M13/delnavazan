@@ -95,6 +95,7 @@ final class AttendanceReviewController {
         $labels=array(
             'provider_evidence_missing'=>'No provider attendance evidence',
             'provider_conference_unverified'=>'Provider evidence lacks a verified conference identity',
+            'provider_organizer_exclusion_unverified'=>'Legacy provider evidence lacks a corroborated organizer exclusion',
             'participants_below_two'=>'Fewer than two participants were seen',
             'presence_below_threshold'=>'Presence was below the required duration',
             'overlap_below_threshold'=>'Verified presence overlap was below the required duration',

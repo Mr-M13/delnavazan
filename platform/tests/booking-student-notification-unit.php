@@ -161,10 +161,14 @@ namespace {
     $assert($retried->row->delivery_state===$retriedBefore->delivery_state&&$retried->row->lifecycle_status===$retriedBefore->lifecycle_status&&$retried->row->resolution_state===$retriedBefore->resolution_state,'Suppression must not alter the booking delivery, lifecycle or resolution state.');
 
     $reclaimed=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository('sending',1);
+    $reclaimedMailBefore=count($mailCalls);
+    $reclaimedMobileBefore=count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls);
     $reclaimedResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$reclaimed);
-    $assert($reclaimedResult['state']==='cancelled'&&$reclaimed->row->last_error_code==='email_disabled_by_administrator','A reclaimed lease must respect the current email switch instead of sending.');
-    $assert(count($mailCalls)===1,'A reclaimed lease must not reach the mailer while email is disabled.');
-    $assert($reclaimed->row->delivery_state==='confirmed'&&$reclaimed->row->lifecycle_status==='closed'&&$reclaimed->row->resolution_state==='teacher_confirmed','Reclaiming a lease must not alter the booking record.');
+    $assert($reclaimedResult['state']==='failed'&&$reclaimed->row->last_error_code==='handoff_outcome_unknown'&&$reclaimed->row->next_attempt_at===null&&$reclaimed->row->lease_token_digest===null,'An expired sending lease must be blocked as an unknown hand-off instead of retried.');
+    $assert(count($mailCalls)===$reclaimedMailBefore&&count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls)===$reclaimedMobileBefore,'An unknown hand-off must not reach either transport while blocked for review.');
+    $assert((int)$reclaimed->row->attempt_count===1&&$reclaimed->row->delivery_state==='confirmed'&&$reclaimed->row->lifecycle_status==='closed'&&$reclaimed->row->resolution_state==='teacher_confirmed','Blocking an unknown hand-off must preserve attempts and the booking record.');
+    try{\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$reclaimed);throw new \RuntimeException('A blocked unknown hand-off was dispatched again.');}catch(\InvalidArgumentException){}
+    $assert(count($mailCalls)===$reclaimedMailBefore,'A blocked unknown hand-off must remain non-dispatchable.');
 
     \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'accepted','channel'=>'whatsapp');
     \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=true;
@@ -172,12 +176,22 @@ namespace {
     $assert(count($mailCalls)===1,'A completed handoff must be idempotent.');
 
     $stale=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository('sending',1);
+    $staleMailBefore=count($mailCalls);$staleMobileBefore=count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls);
     $recovered=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$stale);
-    $assert($recovered['state']==='handed_off'&&(int)$stale->row->attempt_count===2,'An expired sending lease must be safely reclaimed and retried.');
+    $assert($recovered['state']==='failed'&&$stale->row->last_error_code==='handoff_outcome_unknown'&&(int)$stale->row->attempt_count===1,'An expired sending lease must not be reclaimed and resent.');
+    $assert(count($mailCalls)===$staleMailBefore&&count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls)===$staleMobileBefore,'An unknown hand-off must produce zero duplicate transport calls.');
+
+    $smsStale=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository('sending',1);
+    $smsStale->row->notification_kind='term_payment_teacher';
+    $smsStaleMailBefore=count($mailCalls);$smsStaleMobileBefore=count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls);
+    $smsStaleResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$smsStale);
+    $assert($smsStaleResult['state']==='failed'&&$smsStale->row->last_error_code==='handoff_outcome_unknown'&&(int)$smsStale->row->attempt_count===1,'A stale SMS-only term-payment notice must block instead of blindly resending SMS.');
+    $assert(count($mailCalls)===$smsStaleMailBefore&&count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls)===$smsStaleMobileBefore,'A stale SMS-only row must reach neither mail nor mobile transport.');
 
     $exhausted=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository('sending',3);
+    $exhaustedMailBefore=count($mailCalls);
     $failed=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$exhausted);
-    $assert($failed['state']==='failed'&&$exhausted->row->last_error_code==='handoff_outcome_unknown'&&count($mailCalls)===2,'An ambiguous crashed handoff must stop at the bounded retry limit.');
+    $assert($failed['state']==='failed'&&$exhausted->row->last_error_code==='handoff_outcome_unknown'&&count($mailCalls)===$exhaustedMailBefore,'An ambiguous crashed handoff must stop at the bounded retry limit.');
 
     $confirmed=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
     $confirmed->row->id=82;
@@ -191,10 +205,11 @@ namespace {
     $confirmed->row->student_timezone='Australia/Brisbane';
     $confirmed->row->student_locale='fa_IR';
     $confirmed->row->student_calendar='persian';
+    $confirmedBefore=count($mailCalls);
     $confirmedResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(82,$confirmed);
-    $assert($confirmedResult['state']==='handed_off'&&count($mailCalls)===3,'A confirmed booking must hand off without a Meet secret.');
-    $assert(str_contains($mailCalls[2]['subject'],'کلاس آشنایی')&&str_contains($mailCalls[2]['body'],class_exists('IntlCalendar')?'آبان':'زمان کلاس')&&str_contains($mailCalls[2]['body'],'حساب کاربری'),'The confirmation must use the Persian calendar when Intl is available and retain account wording.');
-    $assert(!str_contains($mailCalls[2]['body'],'meet.google.com')&&!str_contains($mailCalls[2]['body'],'Google Meet'),'The confirmation email must not expose the Google Meet backup link.');
+    $assert($confirmedResult['state']==='handed_off'&&count($mailCalls)===$confirmedBefore+1,'A confirmed booking must hand off without a Meet secret.');
+    $assert(str_contains($mailCalls[$confirmedBefore]['subject'],'کلاس آشنایی')&&str_contains($mailCalls[$confirmedBefore]['body'],class_exists('IntlCalendar')?'آبان':'زمان کلاس')&&str_contains($mailCalls[$confirmedBefore]['body'],'حساب کاربری'),'The confirmation must use the Persian calendar when Intl is available and retain account wording.');
+    $assert(!str_contains($mailCalls[$confirmedBefore]['body'],'meet.google.com')&&!str_contains($mailCalls[$confirmedBefore]['body'],'Google Meet'),'The confirmation email must not expose the Google Meet backup link.');
 
     $auto=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
     $auto->row->student_locale='fa_IR';
@@ -212,9 +227,10 @@ namespace {
     $assert(count($portal)===1&&$portal[0]['event']==='booking.new.teacher'&&$portal[0]['id']===12,'A teacher booking alert must create a separate portal notification before email handoff is recorded.');
     $aliasFree=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
     unset($aliasFree->row->email);
+    $aliasBefore=count($mailCalls);
     $aliasResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$aliasFree);
     $assert($aliasResult['state']==='handed_off'&&$aliasFree->row->last_error_code===null,'A payload without the legacy email alias must use student_email and remain deliverable.');
-    $assert($mailCalls[1]['to']==='student@example.test','The Student recipient must come from student_email.');
+    $assert($mailCalls[$aliasBefore]['to']==='student@example.test','The Student recipient must come from student_email.');
     $accountRecipient=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
     $accountRecipient->row->student_account_email='account@example.test';
     $accountRecipient->row->student_email='snapshot@example.test';
@@ -280,7 +296,25 @@ namespace {
     $retrySms=$allocation();
     \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$retrySms);
     $assert($retrySms->row->state==='retryable'&&$retrySms->row->last_error_code==='sms_retryable'&&$retrySms->row->next_attempt_at!==null,'Two refused transports must stay retryable with the SMS diagnostic.');
+    // An ambiguous SMS outcome (timeout/5xx/transport error) cannot be proven unaccepted and has
+    // no provider-side idempotency key; a later pass must never blindly resend it.
+    \Delnavazan\Platform\Integrations\SmsIrAdapter::$result=array('acknowledged'=>false,'ambiguous'=>true,'failure'=>'transport');
+    $ambiguousSms=$allocation();
+    $ambiguousCallsBefore=count(\Delnavazan\Platform\Integrations\SmsIrAdapter::$calls);
+    \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$ambiguousSms);
+    $assert($ambiguousSms->row->state==='failed'&&$ambiguousSms->row->last_error_code==='sms_outcome_unknown'&&$ambiguousSms->row->next_attempt_at===null,'An ambiguous SMS outcome must become a durable failed block, not a retryable row.');
+    $ambiguousCallsAfter=count(\Delnavazan\Platform\Integrations\SmsIrAdapter::$calls);
+    $assert($ambiguousCallsAfter===$ambiguousCallsBefore+1,'The ambiguous SMS must have been attempted exactly once.');
+    \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$ambiguousSms);
+    $assert($ambiguousSms->row->state==='failed'&&count(\Delnavazan\Platform\Integrations\SmsIrAdapter::$calls)===$ambiguousCallsAfter,'A later worker pass must not resend an ambiguous SMS.');
     $GLOBALS['mailAccepts']=true;
+
+    // An ambiguous SMS beside an accepted email remains handed off with the SMS diagnostic visible.
+    \Delnavazan\Platform\Integrations\SmsIrAdapter::$result=array('acknowledged'=>false,'ambiguous'=>true,'failure'=>'transport');
+    $emailWinsUnknownSms=$allocation();
+    \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$emailWinsUnknownSms);
+    $assert($emailWinsUnknownSms->row->state==='handed_off'&&$emailWinsUnknownSms->row->last_error_code==='sms_outcome_unknown'&&$emailWinsUnknownSms->row->next_attempt_at===null,'An accepted email must keep an ambiguous SMS visible without scheduling a retry.');
+    $GLOBALS['mailAccepts']=false;
     // Permanent SMS parameter validation (provider error 114) is terminal and is not retried.
     \Delnavazan\Platform\Integrations\SmsIrAdapter::$result=array('acknowledged'=>false,'permanent_failure'=>'parameter_validation','provider_code'=>114,'reason'=>'provider_parameter_validation');
     $GLOBALS['mailAccepts']=false;

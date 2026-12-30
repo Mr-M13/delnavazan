@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Integrations\Notifications\Rules;
 
 use Delnavazan\Platform\Core\Application\IntegrationSettingsService;
+use Delnavazan\Platform\Core\Application\NotificationHandoffAmbiguity;
 use Delnavazan\Platform\Core\Application\NotificationRetry;
 use Delnavazan\Platform\Core\Application\NotificationRule;
 use Delnavazan\Platform\Core\Application\NotificationSuppressionGuard;
@@ -17,6 +18,7 @@ use Delnavazan\Platform\Integrations\Notifications\SmsParameterValidator;
 use Delnavazan\Platform\Integrations\SmsIrAdapter;
 
 require_once __DIR__ . '/../../../Core/Application/NotificationSupport.php';
+require_once __DIR__ . '/../../../Core/Application/NotificationHandoffAmbiguity.php';
 require_once __DIR__ . '/../../../Core/Application/NotificationRetry.php';
 require_once __DIR__ . '/../../../Core/Application/NotificationRule.php';
 require_once __DIR__ . '/../../../Core/Application/NotificationSuppressionGuard.php';
@@ -261,6 +263,23 @@ final class NotificationRuleEngine {
                 $this->deliveries->commit();
                 return false;
             }
+            $priorAttempts = $this->deliveries->attemptsForDelivery($deliveryId, true);
+            $retryReviewReason = $this->priorHandoffReviewReason($priorAttempts, $row);
+            if ($retryReviewReason !== null) {
+                // A queued/legacy retry is only safe when every prior attempt proves no channel could
+                // have accepted. Accepted, ambiguous or unknown legacy evidence blocks before any
+                // provider transport call, including explicit test deliveries that bypass cutover.
+                $this->deliveries->updateDeliveryState($deliveryId, (int) $row->delivery_version, 'failed', array(
+                    'last_error_code' => 'handoff_outcome_unknown',
+                    'next_attempt_at' => null,
+                ), $now);
+                $this->deliveries->insertLog(array(
+                    'delivery_id' => $deliveryId, 'event_key' => (string) $row->event_key, 'level' => 'error',
+                    'code' => 'handoff_review_required', 'detail' => $retryReviewReason, 'created_at' => $now,
+                ));
+                $this->deliveries->commit();
+                return false;
+            }
             $this->deliveries->updateDeliveryState($deliveryId, (int) $row->delivery_version, 'dispatching', array(), $now);
             $version = $this->rules->version((int) $row->version_id);
             $payloadFacts = $this->decodeJson((string) $row->facts_snapshot);
@@ -309,50 +328,75 @@ final class NotificationRuleEngine {
         $failureReason = null;
         $channels = array_values(array_filter(array_map('strval', (array) $channels), static fn(string $channel): bool => $channel !== ''));
 
+        $attemptIds = array();
         foreach ($channels as $channel) {
-            $attemptId = $this->deliveries->insertAttempt(array(
-                'delivery_id' => $deliveryId,
-                'attempt_sequence' => $attemptSequence,
-                'channel' => $channel,
-                'state' => 'handed_off',
-                'attempted_at' => $now,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ));
+            try {
+                $attemptIds[$channel] = $this->deliveries->insertAttempt(array(
+                    'delivery_id' => $deliveryId,
+                    'attempt_sequence' => $attemptSequence,
+                    'channel' => $channel,
+                    'state' => 'handed_off',
+                    'attempted_at' => $now,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ));
+            } catch (\Throwable $e) {
+                $this->failDelivery($deliveryId, 'attempt_start_failed', true);
+                $this->logDeliveryFailure($deliveryId, 'attempt_start_failed', 'channel=' . $channel . ';attempt_persistence_failed');
+                return false;
+            }
+        }
+
+        $finalizationFailures = array();
+        foreach ($channels as $channel) {
+            $attemptId = (int) ($attemptIds[$channel] ?? 0);
+            $result = null;
             try {
                 $result = $this->handOffChannel($channel, $row, $version, $contact, $variables, $copyOverrides, $facts, $attemptId);
-                $attempted = $attempted || !empty($result['provider_attempted']) || !empty($result['acknowledged']);
-                $acknowledged = !empty($result['acknowledged']);
-                $ambiguous = !$acknowledged && (!empty($result['ambiguous']) || (trim((string) ($result['permanent_failure'] ?? '')) === '' && !empty($result['provider_attempted'])));
-                if ($ambiguous) {
-                    $normalised = $this->ambiguityCode($channel);
-                    if ($ambiguityCode === null) $ambiguityCode = $normalised;
-                    $result['acknowledged'] = false;
-                    $result['ambiguous'] = true;
-                    $result['ambiguity_code'] = $normalised;
-                    $outcome = $this->attemptOutcomeCode($channel, $result);
-                } elseif ($acknowledged) {
-                    $outcome = !empty($result['receipt_persistence_failed']) ? 'acknowledged_receipt_persistence_failed' : 'acknowledged';
-                } else {
-                    $failure = trim((string) ($result['permanent_failure'] ?? ''));
-                    $outcome = $failure !== '' ? $failure : (string) ($result['reason'] ?? 'unknown');
-                    if (!empty($result['terminal'])) {
-                        $outcome = 'parameter_validation' . (!empty($result['provider_code']) ? '_' . (int) $result['provider_code'] : '');
-                        $terminalReason = $outcome;
-                    } elseif ($failureReason === null) {
-                        $failureReason = (string) ($result['reason'] ?? $outcome);
-                    }
-                }
-                $results[$channel] = $result;
-                $this->deliveries->finishAttempt($attemptId, $acknowledged ? 'acknowledged' : 'failed', array('outcome_code' => mb_substr($outcome, 0, 64), 'finished_at' => $now, 'updated_at' => $now));
             } catch (\Throwable $e) {
                 // An adapter exception after entering hand-off cannot prove non-acceptance. Keep the
                 // channel as an unknown provider outcome and block automatic retry for review.
+                $result = array('acknowledged' => false, 'ambiguous' => true, 'failure' => $channel . '_handoff_exception');
+            }
+            $attempted = $attempted || !empty($result['provider_attempted']) || !empty($result['acknowledged']);
+            $acknowledged = !empty($result['acknowledged']);
+            $ambiguous = !$acknowledged && (!empty($result['ambiguous']) || (trim((string) ($result['permanent_failure'] ?? '')) === '' && !empty($result['provider_attempted'])));
+            if ($ambiguous) {
                 $normalised = $this->ambiguityCode($channel);
                 if ($ambiguityCode === null) $ambiguityCode = $normalised;
-                $results[$channel] = array('acknowledged' => false, 'ambiguous' => true, 'ambiguity_code' => $normalised, 'failure' => $channel . '_handoff_exception');
-                $this->deliveries->finishAttempt($attemptId, 'failed', array('outcome_code' => mb_substr($channel . '_handoff_exception', 0, 64), 'finished_at' => $now, 'updated_at' => $now));
+                $result['acknowledged'] = false;
+                $result['ambiguous'] = true;
+                $result['ambiguity_code'] = $normalised;
+                $outcome = $this->attemptOutcomeCode($channel, $result);
+            } elseif ($acknowledged) {
+                $outcome = !empty($result['receipt_persistence_failed']) ? 'acknowledged_receipt_persistence_failed' : 'acknowledged';
+            } else {
+                $failure = trim((string) ($result['permanent_failure'] ?? ''));
+                $outcome = $failure !== '' ? $failure : (string) ($result['reason'] ?? 'unknown');
+                if (!empty($result['terminal'])) {
+                    $outcome = 'parameter_validation' . (!empty($result['provider_code']) ? '_' . (int) $result['provider_code'] : '');
+                    $terminalReason = $outcome;
+                } elseif ($failureReason === null) {
+                    $failureReason = (string) ($result['reason'] ?? $outcome);
+                }
             }
+            $results[$channel] = $result;
+            try {
+                $this->deliveries->finishAttempt($attemptId, $acknowledged ? 'acknowledged' : 'failed', array(
+                    'outcome_code' => mb_substr($outcome, 0, 64), 'finished_at' => $now, 'updated_at' => $now,
+                ));
+            } catch (\Throwable $e) {
+                // The provider outcome is already known. Never replace known acceptance (or a
+                // known refusal) with a provider failure when local attempt finalization fails;
+                // leave the handed_off attempt unresolved and surface a terminal reconciliation state.
+                $finalizationFailures[] = $channel . ':' . ($acknowledged ? 'acknowledged' : ($ambiguous ? 'ambiguous' : 'refused'));
+            }
+        }
+
+        if ($finalizationFailures !== array()) {
+            $this->failDelivery($deliveryId, 'attempt_finalization_failed', true);
+            $this->logDeliveryFailure($deliveryId, 'attempt_finalization_failed', 'known_outcomes=' . implode(',', $finalizationFailures));
+            return $attempted;
         }
 
         $anyAcknowledged = in_array(true, array_map(static fn($r) => !empty($r['acknowledged']), $results), true);
@@ -462,6 +506,43 @@ final class NotificationRuleEngine {
             $parameters[$code] = $value;
         }
         return $parameters;
+    }
+
+    /** @param object[] $attempts */
+    private function priorHandoffReviewReason(array $attempts, object $row): ?string {
+        $last = strtolower(trim((string) ($row->last_error_code ?? '')));
+        if (NotificationHandoffAmbiguity::isCode($last) || in_array($last, array('channel_partial_acceptance', 'attempt_finalization_failed', 'attempt_start_failed'), true)) {
+            return 'prior_delivery_requires_review';
+        }
+        if ($attempts === array()) return null;
+        foreach ($attempts as $attempt) {
+            $state = strtolower(trim((string) ($attempt->state ?? '')));
+            $outcome = strtolower(trim((string) ($attempt->outcome_code ?? '')));
+            if ($state === 'acknowledged') return 'prior_channel_acknowledged';
+            if ($state !== 'failed') return 'prior_attempt_unresolved';
+            if (!$this->attemptProvesNonAcceptance($outcome)) return 'prior_attempt_not_proven_non_accepted';
+        }
+        return null;
+    }
+
+    private function attemptProvesNonAcceptance(string $outcome): bool {
+        if ($outcome === '') return false;
+        if (NotificationHandoffAmbiguity::isCode($outcome)) return false;
+        if (str_contains($outcome, 'acknowledged') || str_contains($outcome, 'accepted')) return false;
+        if (in_array($outcome, array('wp_mail_failed', 'provider_failed', 'handoff_error', 'unknown', 'channel_failed', 'retry_exhausted', 'retry_window_exhausted'), true)) return false;
+        if (str_starts_with($outcome, 'handoff_error')) return false;
+        $confirmed = array(
+            'contact_unusable', 'website_unavailable', 'website_render_failed', 'sms_render_failed',
+            'sms_copy_unavailable', 'template_not_mapped', 'variable_contract_mismatch', 'unknown_channel',
+            'inbox_refused', 'send_refused', 'parameter_validation', 'parameter_validation_114',
+            'copy_unavailable', 'copy_missing_for_lifecycle_event', 'empty_body', 'whatsapp_body_too_long',
+            'sms_exceeds_two_segments', 'website_body_too_long',
+        );
+        if (in_array($outcome, $confirmed, true)) return true;
+        foreach (array('required_variable_empty:', 'template_variable_missing:', 'unknown_variable:', 'render_failed (') as $prefix) {
+            if (str_starts_with($outcome, $prefix)) return true;
+        }
+        return false;
     }
 
     private function normaliseProviderResult(array $result): array {

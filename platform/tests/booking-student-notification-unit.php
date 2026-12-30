@@ -316,7 +316,7 @@ namespace {
     $mobileBefore=count($mailCalls);
     $mobileWinsResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$mobileWins);
     $assert($mobileWinsResult['state']==='handed_off'&&$mobileWinsResult['transport_accepted']===true,'An accepted mobile hand-off must survive an email transport refusal.');
-    $assert($mobileWins->row->last_error_code===null&&count($mailCalls)===$mobileBefore+1,'An accepted mobile hand-off must not be queued for a duplicate retry.');
+    $assert($mobileWins->row->last_error_code==='email_outcome_unknown'&&count($mailCalls)===$mobileBefore+1,'A false mail outcome must stay visible as email_outcome_unknown beside an accepted mobile hand-off.');
     $GLOBALS['mailAccepts']=true;
 
     // Accepted email with a retryable mobile leg stays handed off and keeps the mobile diagnostic.
@@ -342,7 +342,7 @@ namespace {
     $GLOBALS['mailAccepts']=false;
     $smsAfterEmailFailure=$allocation();
     \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$smsAfterEmailFailure);
-    $assert($smsAfterEmailFailure->row->state==='handed_off'&&$smsAfterEmailFailure->row->last_error_code==='send_refused','An accepted SMS must remain a hand-off when email is refused.');
+    $assert($smsAfterEmailFailure->row->state==='handed_off'&&$smsAfterEmailFailure->row->last_error_code==='email_outcome_unknown','An accepted SMS must remain a hand-off while a false mail outcome is recorded as email_outcome_unknown.');
 
     $GLOBALS['mailAccepts']=true;
     \Delnavazan\Platform\Integrations\SmsIrAdapter::$result=array('acknowledged'=>false,'permanent_failure'=>'send_refused');
@@ -360,11 +360,12 @@ namespace {
     $GLOBALS['mailAccepts']=false;
     $retrySms=$allocation();
     \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$retrySms);
-    $assert($retrySms->row->state==='retryable'&&$retrySms->row->last_error_code==='sms_retryable'&&$retrySms->row->next_attempt_at!==null,'Two refused transports must stay retryable with the SMS diagnostic.');
+    $assert($retrySms->row->state==='failed'&&$retrySms->row->last_error_code==='email_outcome_unknown'&&$retrySms->row->next_attempt_at===null,'A false mail outcome with a non-accepted SMS must fail closed as email_outcome_unknown, not retry.');
     // An ambiguous SMS outcome (timeout/5xx/transport error) cannot be proven unaccepted and has
     // no provider-side idempotency key; a later pass must never blindly resend it.
     \Delnavazan\Platform\Integrations\SmsIrAdapter::$result=array('acknowledged'=>false,'ambiguous'=>true,'failure'=>'transport');
     $ambiguousSms=$allocation();
+    $ambiguousSms->row->wordpress_user_id=0;
     $ambiguousCallsBefore=count(\Delnavazan\Platform\Integrations\SmsIrAdapter::$calls);
     \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$ambiguousSms);
     $assert($ambiguousSms->row->state==='failed'&&$ambiguousSms->row->last_error_code==='sms_outcome_unknown'&&$ambiguousSms->row->next_attempt_at===null,'An ambiguous SMS outcome must become a durable failed block, not a retryable row.');
@@ -437,6 +438,15 @@ namespace {
     \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$mailThrowAllocationSms);
     $assert($mailThrowAllocationSms->row->state==='handed_off'&&$mailThrowAllocationSms->row->last_error_code==='email_outcome_unknown'&&$mailThrowAllocationSms->row->next_attempt_at===null,'Accepted allocation SMS plus thrown email must stay handed off with email_outcome_unknown visible.');
     $GLOBALS['mailThrows']=false;
+
+    // A plain false mail return (no throw) is still not proof of non-acceptance and must block.
+    \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=true;
+    \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'skipped','reason'=>'channel_disabled');
+    $GLOBALS['mailAccepts']=false;
+    $mailFalseStudent=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
+    $mailFalseStudentResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$mailFalseStudent);
+    $assert($mailFalseStudentResult['state']==='failed'&&$mailFalseStudent->row->last_error_code==='email_outcome_unknown'&&$mailFalseStudent->row->next_attempt_at===null,'A plain false mail outcome must fail closed as email_outcome_unknown without retry.');
+    $GLOBALS['mailAccepts']=true;
 
     echo "Booking student notification unit passed\n";
 }

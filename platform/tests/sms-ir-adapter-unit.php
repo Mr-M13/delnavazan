@@ -46,6 +46,15 @@ if (empty($stringStatusResult['ambiguous']) || !array_key_exists('permanent_fail
 $explicitZeroAdapter = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>200, 'body'=>'{"status":0}'));
 $explicitZeroResult = $explicitZeroAdapter->sendBookingNotification('+989121234567', 103, 'zero-status');
 if (($explicitZeroResult['permanent_failure']??'') !== 'send_refused' || !empty($explicitZeroResult['ambiguous'])) throw new RuntimeException('An explicit SMS.ir zero status must remain a confirmed refusal');
+$ambiguous114Adapter = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>503, 'body'=>'{"message":"Upstream request 114 timed out"}'));
+$ambiguous114Result = $ambiguous114Adapter->sendBookingNotification('+989121234567', 104, 'ambiguous-114');
+if (empty($ambiguous114Result['ambiguous']) || !array_key_exists('permanent_failure',$ambiguous114Result) || $ambiguous114Result['permanent_failure'] !== null || ($ambiguous114Result['reason']??'') !== 'provider_status_ambiguous') throw new RuntimeException('An ambiguous HTTP status with incidental 114 text must stay unknown');
+$conflictingAdapter = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>200, 'body'=>'{"IsSuccessful":false,"status":1}'));
+$conflictingResult = $conflictingAdapter->sendBookingNotification('+989121234567', 105, 'conflicting');
+if (empty($conflictingResult['ambiguous']) || !array_key_exists('permanent_failure',$conflictingResult) || $conflictingResult['permanent_failure'] !== null || ($conflictingResult['reason']??'') !== 'provider_response_conflicting') throw new RuntimeException('Contradictory SMS.ir 2xx success/failure fields must stay unknown');
+$genuine114Adapter = new SmsIrAdapter($settings, static fn(string $url, array $args): array => array('code'=>400, 'body'=>'{"errorCode":114,"message":"too long"}'));
+$genuine114Result = $genuine114Adapter->sendBookingNotification('+989121234567', 106, 'genuine-114');
+if (($genuine114Result['permanent_failure']??'') !== 'parameter_validation' || (int)($genuine114Result['provider_code']??0) !== 114 || !empty($genuine114Result['ambiguous'])) throw new RuntimeException('A genuine unambiguous 114 rejection must remain parameter_validation');
 $notReady = new SmsIrAdapter(new SmsIrSettingsFixture(array('sms_ir'=>array()), false), $http);
 if (($notReady->sendBookingNotification('+989121234567', 82, 'blocked')['reason']??'') !== 'sms_ir_not_configured') throw new RuntimeException('SMS.ir must fail closed when unconfigured');
 

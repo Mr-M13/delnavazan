@@ -98,13 +98,16 @@ final class SmsIrAdapter {
         $status=(int)wp_remote_retrieve_response_code($response);
         $body=wp_remote_retrieve_body($response);
         $decoded=is_string($body)?json_decode($body,true):null;
+        $ambiguousStatus=$status===408||$status===425||$status===429||$status>=500;
+        if ($ambiguousStatus) {
+            return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'transport','http'=>$status,'reason'=>'provider_status_ambiguous','ambiguous'=>true);
+        }
         $providerCode=SmsParameterValidator::providerErrorCode($decoded);
         if ($providerCode===SmsParameterValidator::PROVIDER_ERROR_PARAMETER_LENGTH) {
             return array('acknowledged'=>false,'permanent_failure'=>'parameter_validation','provider_code'=>$providerCode,'http'=>$status,'reason'=>'provider_parameter_validation','ambiguous'=>false);
         }
         if ($status<200||$status>=300) {
-            $ambiguous=$status===408||$status===425||$status===429||$status>=500;
-            return array('acknowledged'=>false,'permanent_failure'=>$ambiguous?null:'send_refused','provider_code'=>$providerCode,'http'=>$status,'ambiguous'=>$ambiguous);
+            return array('acknowledged'=>false,'permanent_failure'=>'send_refused','provider_code'=>$providerCode,'http'=>$status,'ambiguous'=>false);
         }
         $explicitFailure=is_array($decoded)&&(
             (array_key_exists('IsSuccessful',$decoded)&&in_array($decoded['IsSuccessful'],array(false,0,'0'),true))
@@ -116,6 +119,9 @@ final class SmsIrAdapter {
             ||($decoded['isSuccessful']??null)===true
             ||($decoded['status']??null)===1
         );
+        if($successful&&$explicitFailure){
+            return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'conflicting_response','http'=>$status,'reason'=>'provider_response_conflicting','ambiguous'=>true);
+        }
         if(!$successful){
             if($explicitFailure)return array('acknowledged'=>false,'permanent_failure'=>'send_refused','http'=>$status,'reason'=>'provider_response_not_successful','ambiguous'=>false);
             return array('acknowledged'=>false,'permanent_failure'=>null,'failure'=>'unconfirmed_response','http'=>$status,'reason'=>'provider_response_unconfirmed','ambiguous'=>true);

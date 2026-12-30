@@ -90,7 +90,7 @@ final class BookingAllocationNotificationWorker {
             if(!preg_match('/^[a-z0-9.-]+$/D',$host))$host='delnavazan.invalid';
             $headers=array('Message-ID: <booking-offer-'.(int)$row->offer_id.'@'.$host.'>','X-Delnavazan-Offer-ID: '.(int)$row->offer_id);
             if(!(new NotificationTemplateLibrary())->eventChannelEnabled('booking.new.teacher','email')){$suppressed=true;}
-            else{$emailAttempted=true;try{$accepted=DelnavazanEmailRenderer::send((string)$user->user_email,$copy['subject'],$copy['body'],array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>'teacher','button_parts'=>$copy['button_parts']??null,'cta'=>array('url'=>$portal,'label'=>'پرتال مدرس')),$headers);}
+            else{$emailAttempted=true;try{$accepted=DelnavazanEmailRenderer::send((string)$user->user_email,$copy['subject'],$copy['body'],array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>'teacher','button_parts'=>$copy['button_parts']??null,'cta'=>array('url'=>$portal,'label'=>'پرتال مدرس')),$headers);if(!$accepted){$accepted=false;$emailUnknown=true;}}
             catch(\Throwable){$accepted=false;$emailUnknown=true;}}
         }
         $sms=self::sms($row,$variables);
@@ -114,10 +114,12 @@ final class BookingAllocationNotificationWorker {
                     $error=in_array((string)($sms['state']??''),array('failed','unknown','retryable'),true)?($sms['diagnostic']??null):null;
                 }elseif($emailAttempted){$error='send_refused';}
                 $data=array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$error,'next_attempt_at'=>null);
-            }elseif($emailUnknown||$smsParameterValidation||$smsUnknown){
+            }elseif($smsParameterValidation){
+                $data=array('state'=>'failed','last_error_code'=>($sms['diagnostic']??null)?:'sms_parameter_validation','next_attempt_at'=>null);
+            }elseif($emailUnknown||$smsUnknown){
                 // An ambiguous hand-off outcome cannot be proven unaccepted and neither email nor
                 // SMS.ir has an exact-request provider idempotency guarantee, so never queue a retry.
-                $error=$emailUnknown?'email_outcome_unknown':(($sms['diagnostic']??null)?:($smsUnknown?'sms_outcome_unknown':'sms_parameter_validation'));
+                $error=$emailUnknown?'email_outcome_unknown':(($sms['diagnostic']??null)?:'sms_outcome_unknown');
                 $data=array('state'=>'failed','last_error_code'=>$error,'next_attempt_at'=>null);
             }
             elseif($suppressed){$data=array('state'=>'cancelled','last_error_code'=>'email_disabled_by_administrator','next_attempt_at'=>null);}

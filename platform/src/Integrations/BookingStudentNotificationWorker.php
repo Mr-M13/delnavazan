@@ -120,6 +120,7 @@ final class BookingStudentNotificationWorker {
                         $accepted=class_exists(DelnavazanEmailRenderer::class)
                             ?DelnavazanEmailRenderer::send(self::recipientEmail($row),$copy['subject'],$copy['body'],array('locale'=>NotificationCatalogue::PRIMARY_LOCALE,'audience'=>$audience,'button_parts'=>$copy['button_parts']??null,'cta'=>array('url'=>(string)($copy['cta_url']??''),'label'=>self::portalLabel($row))),self::headers($row))
                             :wp_mail(self::recipientEmail($row),$copy['subject'],$copy['body'],self::headers($row));
+                        if(!$accepted){$accepted=false;$emailUnknown=true;}
                     }catch(\Throwable){$accepted=false;$emailUnknown=true;}
                 }
             }
@@ -155,10 +156,10 @@ final class BookingStudentNotificationWorker {
                 $repository->commit();return array('notification_id'=>$notificationId,'state'=>$state,'transport_accepted'=>$mobileAccepted,'recipient_delivery_confirmed'=>false,'mobile'=>$mobile);
             }
             if($accepted||$mobileAccepted){$state='handed_off';$error=$emailUnknown?'email_outcome_unknown':$mobileDiagnostic;$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$error),$leaseDigest);}
+            elseif($mobileParameterValidation){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'send_refused'),$leaseDigest);}
             elseif($emailUnknown){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>'email_outcome_unknown'),$leaseDigest);}
             elseif($mobileUnknown){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'mobile_unknown'),$leaseDigest);}
             elseif($emailSuppressed){$state='cancelled';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>'email_disabled_by_administrator'),$leaseDigest);}
-            elseif($mobileParameterValidation){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'send_refused'),$leaseDigest);}
             elseif((int)$locked->attempt_count>=self::MAX_ATTEMPTS){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'send_refused'),$leaseDigest);}
             else{$state='retryable';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>gmdate('Y-m-d H:i:s',time()+300),'last_error_code'=>$mobileDiagnostic?:'send_refused'),$leaseDigest);}
             $repository->commit();return array('notification_id'=>$notificationId,'state'=>$state,'transport_accepted'=>$accepted||$mobileAccepted,'recipient_delivery_confirmed'=>false,'mobile'=>$mobile);

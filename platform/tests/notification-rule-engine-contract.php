@@ -84,6 +84,7 @@ check('engine: WhatsApp adapter receives settings authority', contains($engine, 
 check('deliveries: unique idempotency_key per delivery', contains($deliveries, "'idempotency_key'"));
 check('deliveries: states are closed', contains($deliveries, "'scheduled', 'queued', 'dispatching'"));
 check('deliveries: retry via NotificationRetry closure math', contains($engine, 'NotificationRetry::closure'));
+check('ORP-NOT-005: ambiguous provider outcomes and partial channel acceptance are terminal and never replay', contains($engine, "'ambiguous' => true") && contains($engine, 'channel_partial_acceptance') && contains($engine, 'email_outcome_unknown') && contains($engine, '$ambiguityCode !== null') && contains($engine, 'attemptOutcomeCode') && contains($engine, 'receipt_persistence_failed'));
 check('deliveries: suppression guard at claim time', contains($engine, 'NotificationSuppressionGuard'));
 
 // ---------------------------------------------------------------------------

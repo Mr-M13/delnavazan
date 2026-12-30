@@ -35,6 +35,9 @@ $GLOBALS['dzn_filters'] = array();
 $GLOBALS['dzn_options'] = array('admin_email' => 'owner@academy.test');
 $GLOBALS['dzn_wp_mail_calls'] = array();
 $GLOBALS['dzn_wp_mail_result'] = true;
+$GLOBALS['dzn_wp_mail_throws'] = false;
+$GLOBALS['dzn_http_calls'] = array();
+$GLOBALS['dzn_http_queue'] = array();
 
 function add_filter(string $hook, $callback, int $priority = 10, int $accepted = 1): bool { $GLOBALS['dzn_filters'][$hook][] = $callback; return true; }
 function apply_filters(string $hook, $value, ...$args) { foreach ((array) ($GLOBALS['dzn_filters'][$hook] ?? array()) as $cb) $value = $cb($value, ...$args); return $value; }
@@ -63,9 +66,17 @@ function add_query_arg($key, $value, $url = null) { $base = $url ?? home_url('/s
 function wp_next_scheduled(string $hook, $args = array()) { return false; }
 function wp_schedule_event($timestamp, string $recurrence, string $hook, $args = array()): bool { return true; }
 function wp_mail($to, string $subject, string $message, $headers = array()): bool {
+    if (!empty($GLOBALS['dzn_wp_mail_throws'])) throw new \RuntimeException('mail transport exception after provider attempt');
     $GLOBALS['dzn_wp_mail_calls'][] = array('to' => $to, 'subject' => $subject, 'body' => $message, 'headers' => $headers);
     return (bool) $GLOBALS['dzn_wp_mail_result'];
 }
+function wp_remote_post($url, $args = array()) {
+    $GLOBALS['dzn_http_calls'][] = array('url' => $url, 'args' => $args);
+    if (($GLOBALS['dzn_http_queue'] ?? array()) !== array()) return array_shift($GLOBALS['dzn_http_queue']);
+    return array('response' => array('code' => 200), 'body' => '{}');
+}
+function wp_remote_retrieve_response_code($response) { return (int) ($response['response']['code'] ?? 0); }
+function wp_remote_retrieve_body($response) { return (string) ($response['body'] ?? ''); }
 function wp_die($message = '', $title = '', $args = array()): void { throw new \RuntimeException('wp_die: ' . (is_string($message) ? $message : json_encode($message))); }
 function is_wp_error($thing): bool { return false; }
 function wp_parse_url($url) { return parse_url($url); }
@@ -615,24 +626,27 @@ check('accept 7a: non-mapped WhatsApp refused at validation', !$bad['ok'] && imp
 $ok = NotificationRuleEngine::validateRuleConfig('booking.confirmed.student', ruleInput('booking.confirmed.student', array('channels' => array('email', 'whatsapp'))));
 check('accept 7b: allowlisted WhatsApp mapping validates', $ok['ok']);
 
-// 2.8 Acceptance 8: failed delivery retried safely.
+// 2.8 Acceptance 8: confirmed refused delivery retried safely (provider ambiguity is terminal).
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_teachers SET phone='+989121234567' WHERE id=3");
 $eng = engine();
-$rid = $eng->createRule(ruleInput('booking.confirmed.student'), 1);
-NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
-publish('booking.confirmed.student', array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-21 10:00', 'portal_url' => home_url('/student-portal/')), 'retry:1');
+$rid = $eng->createRule(ruleInput('lesson.cancelled.teacher', array('name' => 'Confirmed retry', 'channels' => array('sms'), 'recipients' => array('teacher'))), 1);
+NotificationRuleCutoverService::set('lesson.cancelled.teacher', true, 1, 'test');
+NotificationRuleEventPublisher::dispatch('lesson.cancelled.teacher', 'lesson', 3, array('teacher_id' => 3, 'teacher' => 'Reza Asadi', 'course' => 'Tar', 'student' => 'Sara', 'when' => '2026-12-21 10:00', 'teacher_portal_url' => home_url('/teacher-portal/')), 'retry:1');
 $eng->processPendingEvents(50);
-$GLOBALS['dzn_wp_mail_result'] = false;
+$GLOBALS['dzn_http_queue'] = array();
 $eng->dispatchDue(25);
-$rows = deliveriesFor('booking.confirmed.student', $rid);
-check('accept 8a: failed attempt re-armed with backoff', (string) $rows[0]->state === 'queued' && (int) $rows[0]->attempt_count === 1 && (string) $rows[0]->next_attempt_at > gmdate('Y-m-d H:i:s'));
+$rows = deliveriesFor('lesson.cancelled.teacher', $rid);
+check('accept 8a: confirmed failed attempt re-armed with backoff', (string) $rows[0]->state === 'queued' && (int) $rows[0]->attempt_count === 1 && (string) $rows[0]->next_attempt_at > gmdate('Y-m-d H:i:s'));
 check('accept 8b: retry scheduled in the future', (string) $rows[0]->scheduled_for > gmdate('Y-m-d H:i:s'));
-// Force the backoff window closed, then the retry succeeds.
+// Force the backoff window closed, configure a successful provider response, then the retry succeeds.
 $GLOBALS['wpdb']->query("UPDATE wp_dzn_notification_rule_deliveries SET scheduled_for = '2000-01-01 00:00:00' WHERE id = " . (int) $rows[0]->id);
-$GLOBALS["dzn_wp_mail_result"] = true;
+$settings = new \Delnavazan\Platform\Core\Application\IntegrationSettingsService();
+$settings->save('sms_ir', array('api_key' => 'test-key', 'sender_id' => '3000', 'template_teacher_class_cancelled_id' => '77'));
+$GLOBALS['dzn_http_queue'] = array(array('response' => array('code' => 200), 'body' => '{"status":1}'));
 $eng->dispatchDue(25);
-$rows = deliveriesFor('booking.confirmed.student', $rid);
+$rows = deliveriesFor('lesson.cancelled.teacher', $rid);
 check('accept 8c: retry succeeded', (string) $rows[0]->state === 'dispatched' && (int) $rows[0]->attempt_count === 2 && $rows[0]->last_error_code === null);
-$GLOBALS["dzn_wp_mail_result"] = true;
+$settings->save('sms_ir', array('api_key' => '', 'sender_id' => '', 'template_teacher_class_cancelled_id' => ''));
 $GLOBALS['dzn_wp_mail_result'] = true;
 
 // 2.9 Acceptance 9: rollback restores the previous rule.
@@ -1129,6 +1143,79 @@ $normaliseProbe = $engineReflection->getMethod('normaliseProviderResult');
 $normaliseProbe->setAccessible(true);
 $normalised114 = $normaliseProbe->invoke($engineProbe, array('acknowledged' => false, 'permanent_failure' => 'parameter_validation', 'provider_code' => 114, 'reason' => 'provider_parameter_validation'));
 check('provider 114 normalises as terminal parameter validation with safe code', ($normalised114['terminal'] ?? false) === true && ($normalised114['provider_code'] ?? 0) === 114 && ($normalised114['reason'] ?? '') === 'parameter_validation');
+$normalisedAmbiguous = $normaliseProbe->invoke($engineProbe, array('acknowledged' => false, 'ambiguous' => true, 'reason' => 'provider_status_ambiguous', 'failure' => 'transport'));
+check('ORP-NOT-005: provider ambiguity normalises as ambiguous, never retryable', ($normalisedAmbiguous['acknowledged'] ?? true) === false && ($normalisedAmbiguous['ambiguous'] ?? false) === true);
+$normalisedUnknown = $normaliseProbe->invoke($engineProbe, array('acknowledged' => false, 'reason' => 'unrecognised'));
+check('ORP-NOT-005: an unclassified provider result normalises as ambiguous', ($normalisedUnknown['acknowledged'] ?? true) === false && ($normalisedUnknown['ambiguous'] ?? false) === true);
+
+$eng = engine();
+NotificationRuleCutoverService::set('booking.confirmed.student', true, 1, 'test');
+$ridEmailUnknown = $eng->createRule(ruleInput('booking.confirmed.student', array('name' => 'ORP-NOT-005 email unknown', 'channels' => array('email'))), 1);
+NotificationRuleEventPublisher::dispatch('booking.confirmed.student', 'booking', 7, array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-21 10:00', 'portal_url' => home_url('/student-portal/')), 'orp_not_005_email_unknown:1');
+$eng->processPendingEvents(200);
+$emailUnknownRows = deliveriesFor('booking.confirmed.student', $ridEmailUnknown);
+$GLOBALS['dzn_wp_mail_result'] = false;
+$GLOBALS['dzn_wp_mail_calls'] = array();
+if (count($emailUnknownRows) === 1) $eng->handOffDelivery((int) $emailUnknownRows[0]->id);
+$emailUnknownRow = count($emailUnknownRows) === 1 ? deliveriesFor('booking.confirmed.student', $ridEmailUnknown)[0] : null;
+$emailUnknownAttempt = count($emailUnknownRows) === 1 ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_attempts WHERE delivery_id = " . (int) $emailUnknownRows[0]->id . " ORDER BY id DESC LIMIT 1") : null;
+check('ORP-NOT-005: false mail outcome fails closed as email_outcome_unknown', is_object($emailUnknownRow) && (string) $emailUnknownRow->state === 'failed' && (string) $emailUnknownRow->last_error_code === 'email_outcome_unknown' && $emailUnknownRow->next_attempt_at === null);
+check('ORP-NOT-005: no scheduling retry for ambiguous email outcome', is_object($emailUnknownAttempt) && (string) $emailUnknownAttempt->outcome_code === 'email_outcome_unknown');
+$emailMailBefore = count($GLOBALS['dzn_wp_mail_calls']);
+check('ORP-NOT-005: ambiguous email delivery cannot be replayed', count($emailUnknownRows) === 1 && $eng->handOffDelivery((int) $emailUnknownRows[0]->id) === false && count($GLOBALS['dzn_wp_mail_calls']) === $emailMailBefore);
+$GLOBALS['dzn_wp_mail_result'] = true;
+
+$ridEmailThrow = $eng->createRule(ruleInput('booking.confirmed.student', array('name' => 'ORP-NOT-005 email throw', 'channels' => array('email'))), 1);
+NotificationRuleEventPublisher::dispatch('booking.confirmed.student', 'booking', 7, array('student_id' => 7, 'name' => 'Sara', 'teacher' => 'Reza', 'course' => 'Tar', 'when' => '2026-12-21 10:00', 'portal_url' => home_url('/student-portal/')), 'orp_not_005_email_throw:1');
+$eng->processPendingEvents(200);
+$emailThrowRows = deliveriesFor('booking.confirmed.student', $ridEmailThrow);
+$GLOBALS['dzn_wp_mail_throws'] = true;
+$GLOBALS['dzn_wp_mail_calls'] = array();
+if (count($emailThrowRows) === 1) $eng->handOffDelivery((int) $emailThrowRows[0]->id);
+$emailThrowRow = count($emailThrowRows) === 1 ? deliveriesFor('booking.confirmed.student', $ridEmailThrow)[0] : null;
+$emailThrowAttempt = count($emailThrowRows) === 1 ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_attempts WHERE delivery_id = " . (int) $emailThrowRows[0]->id . " ORDER BY id DESC LIMIT 1") : null;
+check('ORP-NOT-005: thrown mail outcome fails closed as email_outcome_unknown', is_object($emailThrowRow) && (string) $emailThrowRow->state === 'failed' && (string) $emailThrowRow->last_error_code === 'email_outcome_unknown' && $emailThrowRow->next_attempt_at === null);
+check('ORP-NOT-005: thrown mail attempt preserves safe evidence', is_object($emailThrowAttempt) && (string) $emailThrowAttempt->outcome_code === 'email_outcome_unknown');
+$GLOBALS['dzn_wp_mail_throws'] = false;
+
+// Ambiguous SMS and accepted sibling channel outcomes must never replay the whole rule delivery.
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_teachers SET phone='+989121234567' WHERE id=3");
+$settings = new \Delnavazan\Platform\Core\Application\IntegrationSettingsService();
+$settings->save('sms_ir', array('api_key' => 'test-key', 'sender_id' => '3000', 'template_teacher_class_cancelled_id' => '77'));
+NotificationRuleCutoverService::set('lesson.cancelled.teacher', true, 1, 'test');
+$lessonFacts = array('teacher_id' => 3, 'teacher' => 'Reza Asadi', 'course' => 'Tar', 'student' => 'Sara', 'when' => '2026-12-21 10:00', 'teacher_portal_url' => home_url('/teacher-portal/'));
+$ridSmsAmbiguous = $eng->createRule(ruleInput('lesson.cancelled.teacher', array('name' => 'ORP-NOT-005 sms unknown', 'channels' => array('sms'), 'recipients' => array('teacher'))), 1);
+NotificationRuleEventPublisher::dispatch('lesson.cancelled.teacher', 'lesson', 3, $lessonFacts, 'orp_not_005_sms_unknown:1');
+$eng->processPendingEvents(200);
+$smsRows = deliveriesFor('lesson.cancelled.teacher', $ridSmsAmbiguous);
+$GLOBALS['dzn_http_queue'] = array(array('response' => array('code' => 503), 'body' => '{}'));
+$httpBefore = count($GLOBALS['dzn_http_calls']);
+if (count($smsRows) === 1) $eng->handOffDelivery((int) $smsRows[0]->id);
+$smsRow = count($smsRows) === 1 ? deliveriesFor('lesson.cancelled.teacher', $ridSmsAmbiguous)[0] : null;
+$smsAttempt = count($smsRows) === 1 ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_attempts WHERE delivery_id = " . (int) $smsRows[0]->id . " ORDER BY id DESC LIMIT 1") : null;
+check('ORP-NOT-005: ambiguous SMS provider status fails closed without retry', is_object($smsRow) && (string) $smsRow->state === 'failed' && (string) $smsRow->last_error_code === 'sms_outcome_unknown' && $smsRow->next_attempt_at === null);
+check('ORP-NOT-005: ambiguous SMS attempt keeps provider diagnostic evidence', is_object($smsAttempt) && (string) $smsAttempt->outcome_code === 'sms_provider_status_ambiguous');
+$httpAfter = count($GLOBALS['dzn_http_calls']);
+check('ORP-NOT-005: ambiguous SMS delivery cannot call the provider again', count($smsRows) === 1 && $eng->handOffDelivery((int) $smsRows[0]->id) === false && count($GLOBALS['dzn_http_calls']) === $httpAfter && $httpAfter === $httpBefore + 1);
+
+$settings->save('sms_ir', array('api_key' => '', 'sender_id' => '', 'template_teacher_class_cancelled_id' => ''));
+$GLOBALS['dzn_http_queue'] = array();
+$ridPartial = $eng->createRule(ruleInput('lesson.cancelled.teacher', array('name' => 'ORP-NOT-005 partial acceptance', 'channels' => array('email', 'website', 'sms'), 'recipients' => array('teacher'))), 1);
+$GLOBALS['dzn_wp_mail_result'] = true;
+$GLOBALS['dzn_wp_mail_calls'] = array();
+NotificationRuleEventPublisher::dispatch('lesson.cancelled.teacher', 'lesson', 3, $lessonFacts, 'orp_not_005_partial:1');
+$eng->processPendingEvents(200);
+$partialRows = deliveriesFor('lesson.cancelled.teacher', $ridPartial);
+if (count($partialRows) === 1) $eng->handOffDelivery((int) $partialRows[0]->id);
+$partialRow = count($partialRows) === 1 ? deliveriesFor('lesson.cancelled.teacher', $ridPartial)[0] : null;
+$partialAttempts = count($partialRows) === 1 ? $GLOBALS['wpdb']->get_results("SELECT * FROM wp_dzn_notification_rule_attempts WHERE delivery_id = " . (int) $partialRows[0]->id . " ORDER BY id") : array();
+$partialStates = array();
+foreach ($partialAttempts as $attempt) $partialStates[(string) $attempt->channel] = (string) $attempt->state;
+check('ORP-NOT-005: partial accepted multi-channel delivery is terminal and never re-armed', is_object($partialRow) && (string) $partialRow->state === 'failed' && (string) $partialRow->last_error_code === 'channel_partial_acceptance' && $partialRow->next_attempt_at === null);
+check('ORP-NOT-005: partial attempt history preserves accepted and refused channels', count($partialAttempts) === 3 && ($partialStates['email'] ?? '') === 'acknowledged' && ($partialStates['website'] ?? '') === 'failed' && ($partialStates['sms'] ?? '') === 'failed');
+$partialMailBefore = count($GLOBALS['dzn_wp_mail_calls']);
+check('ORP-NOT-005: partial delivery cannot replay accepted email or site channels', count($partialRows) === 1 && $eng->handOffDelivery((int) $partialRows[0]->id) === false && count($GLOBALS['dzn_wp_mail_calls']) === $partialMailBefore);
+
 
 /* ============================== 6. Verdict ============================== */
 

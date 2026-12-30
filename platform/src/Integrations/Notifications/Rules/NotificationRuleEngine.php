@@ -305,39 +305,72 @@ final class NotificationRuleEngine {
         $attempted = false;
         $results = array();
         $terminalReason = null;
+        $ambiguityCode = null;
+        $failureReason = null;
+        $channels = array_values(array_filter(array_map('strval', (array) $channels), static fn(string $channel): bool => $channel !== ''));
 
         foreach ($channels as $channel) {
             $attemptId = $this->deliveries->insertAttempt(array(
                 'delivery_id' => $deliveryId,
                 'attempt_sequence' => $attemptSequence,
-                'channel' => (string) $channel,
+                'channel' => $channel,
                 'state' => 'handed_off',
                 'attempted_at' => $now,
                 'created_at' => $now,
                 'updated_at' => $now,
             ));
             try {
-                $result = $this->handOffChannel((string) $channel, $row, $version, $contact, $variables, $copyOverrides, $facts, $attemptId);
+                $result = $this->handOffChannel($channel, $row, $version, $contact, $variables, $copyOverrides, $facts, $attemptId);
                 $attempted = $attempted || !empty($result['provider_attempted']) || !empty($result['acknowledged']);
-                $results[$channel] = $result;
-                $outcome = (string) ($result['reason'] ?? ($result['acknowledged'] ? 'acknowledged' : 'unknown'));
-                if (!empty($result['terminal'])) {
-                    $outcome = 'parameter_validation' . (!empty($result['provider_code']) ? '_' . (int) $result['provider_code'] : '');
-                    $terminalReason = $outcome;
+                $acknowledged = !empty($result['acknowledged']);
+                $ambiguous = !$acknowledged && (!empty($result['ambiguous']) || (trim((string) ($result['permanent_failure'] ?? '')) === '' && !empty($result['provider_attempted'])));
+                if ($ambiguous) {
+                    $normalised = $this->ambiguityCode($channel);
+                    if ($ambiguityCode === null) $ambiguityCode = $normalised;
+                    $result['acknowledged'] = false;
+                    $result['ambiguous'] = true;
+                    $result['ambiguity_code'] = $normalised;
+                    $outcome = $this->attemptOutcomeCode($channel, $result);
+                } elseif ($acknowledged) {
+                    $outcome = !empty($result['receipt_persistence_failed']) ? 'acknowledged_receipt_persistence_failed' : 'acknowledged';
+                } else {
+                    $failure = trim((string) ($result['permanent_failure'] ?? ''));
+                    $outcome = $failure !== '' ? $failure : (string) ($result['reason'] ?? 'unknown');
+                    if (!empty($result['terminal'])) {
+                        $outcome = 'parameter_validation' . (!empty($result['provider_code']) ? '_' . (int) $result['provider_code'] : '');
+                        $terminalReason = $outcome;
+                    } elseif ($failureReason === null) {
+                        $failureReason = (string) ($result['reason'] ?? $outcome);
+                    }
                 }
-                $this->deliveries->finishAttempt($attemptId, !empty($result['acknowledged']) ? 'acknowledged' : 'failed', array('outcome_code' => mb_substr($outcome, 0, 64), 'finished_at' => $now, 'updated_at' => $now));
+                $results[$channel] = $result;
+                $this->deliveries->finishAttempt($attemptId, $acknowledged ? 'acknowledged' : 'failed', array('outcome_code' => mb_substr($outcome, 0, 64), 'finished_at' => $now, 'updated_at' => $now));
             } catch (\Throwable $e) {
-                $results[$channel] = array('acknowledged' => false, 'reason' => 'handoff_error');
-                $this->deliveries->finishAttempt($attemptId, 'failed', array('outcome_code' => 'handoff_error: ' . get_class($e), 'finished_at' => $now, 'updated_at' => $now));
+                // An adapter exception after entering hand-off cannot prove non-acceptance. Keep the
+                // channel as an unknown provider outcome and block automatic retry for review.
+                $normalised = $this->ambiguityCode($channel);
+                if ($ambiguityCode === null) $ambiguityCode = $normalised;
+                $results[$channel] = array('acknowledged' => false, 'ambiguous' => true, 'ambiguity_code' => $normalised, 'failure' => $channel . '_handoff_exception');
+                $this->deliveries->finishAttempt($attemptId, 'failed', array('outcome_code' => mb_substr($channel . '_handoff_exception', 0, 64), 'finished_at' => $now, 'updated_at' => $now));
             }
         }
 
+        $anyAcknowledged = in_array(true, array_map(static fn($r) => !empty($r['acknowledged']), $results), true);
         $allAcknowledged = $channels !== array() && !in_array(false, array_map(static fn($r) => !empty($r['acknowledged']), $results), true);
         if ($allAcknowledged) {
             $this->completeDelivery($deliveryId);
             return $attempted;
         }
-        $this->failDelivery($deliveryId, $terminalReason ?? 'channel_failed', $terminalReason !== null);
+        // Unknown/ambiguous provider outcomes are terminal: never replay a delivery when any channel
+        // may already have reached the provider. Partial acceptance is also terminal so a rule can
+        // never re-send an already accepted sibling channel while attempting to recover one leg.
+        if ($ambiguityCode !== null) {
+            $this->failDelivery($deliveryId, $ambiguityCode, true);
+        } elseif ($anyAcknowledged) {
+            $this->failDelivery($deliveryId, 'channel_partial_acceptance', true);
+        } else {
+            $this->failDelivery($deliveryId, $terminalReason ?? $failureReason ?? 'channel_failed', $terminalReason !== null);
+        }
         return $attempted;
     }
 
@@ -359,15 +392,20 @@ final class NotificationRuleEngine {
                     'admin' => PortalNotificationRecorder::admin($eventKey, 'rule_delivery', $deliveryId, $variables, $linkUrl !== '' ? $linkUrl : null),
                     default => PortalNotificationRecorder::student($recipientId, $eventKey, 'rule_delivery', $deliveryId, $variables, $linkUrl !== '' ? $linkUrl : null),
                 };
-                return array('acknowledged' => $recorded !== null, 'provider_attempted' => true, 'reason' => $recorded !== null ? 'recorded' : 'inbox_refused');
+                return array('acknowledged' => $recorded !== null, 'provider_attempted' => $recorded !== null, 'reason' => $recorded !== null ? 'recorded' : 'inbox_refused');
 
             case 'email':
                 $email = (string) ($contact['email'] ?? '');
                 if ($email === '' || !is_email($email)) return array('acknowledged' => false, 'reason' => 'contact_unusable');
                 $rendered = NotificationRuleCopyRenderer::render($eventKey, 'email', $locale, $copyOverrides, $variables);
                 if (!$rendered['ok']) return array('acknowledged' => false, 'reason' => (string) $rendered['error']);
-                $sent = DelnavazanEmailRenderer::send($email, (string) $rendered['subject'], (string) $rendered['body']);
-                return array('acknowledged' => $sent, 'provider_attempted' => true, 'reason' => $sent ? 'sent' : 'wp_mail_failed');
+                try {
+                    $sent = DelnavazanEmailRenderer::send($email, (string) $rendered['subject'], (string) $rendered['body']);
+                } catch (\Throwable $error) {
+                    return array('acknowledged' => false, 'ambiguous' => true, 'provider_attempted' => true, 'failure' => 'email_outcome_unknown', 'reason' => 'email_outcome_unknown');
+                }
+                if ($sent) return array('acknowledged' => true, 'provider_attempted' => true, 'reason' => 'sent');
+                return array('acknowledged' => false, 'ambiguous' => true, 'provider_attempted' => true, 'failure' => 'email_outcome_unknown', 'reason' => 'email_outcome_unknown');
 
             case 'whatsapp':
                 $wa = (string) ($contact['whatsapp'] ?? '');
@@ -428,13 +466,35 @@ final class NotificationRuleEngine {
 
     private function normaliseProviderResult(array $result): array {
         if (!empty($result['idempotent']) || !empty($result['acknowledged'])) {
-            return array('acknowledged' => true, 'provider_attempted' => !empty($result['provider_attempted']) || !empty($result['idempotent']), 'reason' => (string) ($result['reason'] ?? 'acknowledged'));
+            $reason = (string) ($result['reason'] ?? 'acknowledged');
+            if (!empty($result['receipt_persistence_failed'])) $reason = 'acknowledged_receipt_persistence_failed';
+            return array('acknowledged' => true, 'provider_attempted' => !empty($result['provider_attempted']) || !empty($result['idempotent']), 'reason' => $reason, 'receipt_persistence_failed' => !empty($result['receipt_persistence_failed']));
+        }
+        if (!empty($result['ambiguous']) || (!empty($result['permanent_failure']) === false && !empty($result['failure']))) {
+            return array('acknowledged' => false, 'ambiguous' => true, 'reason' => (string) ($result['reason'] ?? $result['failure'] ?? 'provider_outcome_unknown'));
         }
         if (!empty($result['permanent_failure'])) {
             $terminal = SmsParameterValidator::isParameterValidationFailure($result);
             return array('acknowledged' => false, 'reason' => (string) $result['permanent_failure'], 'terminal' => $terminal, 'provider_code' => (int) ($result['provider_code'] ?? 0));
         }
-        return array('acknowledged' => false, 'reason' => (string) ($result['reason'] ?? 'provider_failed'));
+        // Any result that is neither acknowledged nor an explicit permanent refusal is an unknown
+        // provider outcome and must not be retried automatically.
+        return array('acknowledged' => false, 'ambiguous' => true, 'reason' => (string) ($result['reason'] ?? $result['failure'] ?? 'provider_outcome_unknown'));
+    }
+
+    private function ambiguityCode(string $channel): string {
+        $channel = preg_replace('/[^a-z0-9_]+/', '_', strtolower($channel)) ?? '';
+        $channel = trim((string) $channel, '_');
+        return $channel !== '' ? substr($channel . '_outcome_unknown', 0, 64) : 'provider_outcome_unknown';
+    }
+
+    /** Safe attempt evidence code: channel plus the bounded provider/transport diagnostic. */
+    private function attemptOutcomeCode(string $channel, array $result): string {
+        $channel = trim((string) (preg_replace('/[^a-z0-9_]+/', '_', strtolower($channel)) ?? ''), '_');
+        $reason = trim((string) (preg_replace('/[^a-z0-9_]+/', '_', strtolower((string) ($result['failure'] ?? $result['reason'] ?? ''))) ?? ''), '_');
+        if ($reason === '') $reason = 'outcome_unknown';
+        if ($channel !== '' && !str_starts_with($reason, $channel . '_')) $reason = $channel . '_' . $reason;
+        return substr($reason !== '' ? $reason : 'provider_outcome_unknown', 0, 64);
     }
 
     /* ============================================================ delivery closure */

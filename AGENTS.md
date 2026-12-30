@@ -1349,9 +1349,20 @@ is optional strict parity. Docker is required only for the runtime suites.
   failed SMS notification rows and safely requeues only still-relevant notifications through audited
   queue state updates; obsolete booking requests, historical absence notices and expired records are
   skipped, the original failure is preserved in an audit event, and duplicate requeue is refused.
-  Rows carrying an unknown/ambiguous hand-off code are never requeued (shared ambiguity predicate at
-  report selection and locked revalidation), and recovery requires positive evidence of a 114
-  parameter-validation refusal; recovery does not override the notification ambiguity guard.
+  Recovery is bound to the exact failed delivery, SMS channel, attempt identity, current corrected
+  parameter contract (template/parameter validator shape) and authoritative locked state. Rows
+  carrying an unknown/ambiguous/conflicting hand-off code are never requeued (shared ambiguity
+  predicate at report selection and locked revalidation). Only exact persisted 114 evidence is
+  accepted (`mobile_failed_parameter_validation_114` for the SMS-only term-payment student queue and
+  `parameter_validation_114` for single-channel SMS rule deliveries); lookalike codes are refused.
+  Rule-delivery recovery inspects the complete locked attempt history and refuses multi-channel
+  deliveries, sibling channel evidence, unfinished/ambiguous attempts, newer acceptance, changed
+  evidence, or expiry (revalidated under lock with `FOR UPDATE`). The report fingerprint binds
+  attempt history/version/evidence/expiry/parameter contract and the recovery transaction rechecks
+  freshness under lock; no multi-channel rule is ever replayed to recover one leg. Mutating `test`
+  and `recover` workflow dispatches require `source_sha` to equal exact current `origin/main` and the
+  dispatched main SHA; only read-only `report` may inspect a reviewed main ancestor. The deployed
+  build SHA remains bound as an ancestor and verified by the shared mutation guard.
   Test mode sends both corrected affected SMS templates to the approved configured academy test number
   and reports provider acceptance only (never delivery confirmation). Report mode writes nothing; test
   and recover are dispatched only through the protected, workflow-dispatch-only
@@ -1359,7 +1370,9 @@ is optional strict parity. Docker is required only for the runtime suites.
   deployed build SHA, `RECOVER_SMS_ERROR_114` confirm token and production-only attestation secret, plus
   the fingerprint for recover. Its offline source contract,
   `bash deployment/qa/sms-provider-error-114-recovery-contract.sh`, runs in the PR gate's production
-  tooling/production-contracts step. A session never runs the script directly.
+  tooling/production-contracts step, and the disposable MariaDB two-connection proof
+  `platform/runtime/bin/run-sms-114-recovery-runtime.sh` runs in the required
+  `Post-intro runtime lifecycle` check. A session never runs the script directly.
 - **Backup and rollback tooling:** `deployment/qa/backup-point.sh` takes one verified production
   rollback point on the host — a gzip + SHA-256 database export, a `public_html` archive without
   `wp-content/cache`, and a manifest recording the `main-<12 SHA>` build identity and

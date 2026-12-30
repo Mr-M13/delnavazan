@@ -58,8 +58,17 @@ jobs:
           if [[ "$MODE" != report ]]; then test "$CONFIRM" = "RECOVER_SMS_ERROR_114"; fi
           if [[ "$MODE" == recover ]]; then [[ "$FINGERPRINT" =~ ^[0-9a-f]{64}$ ]]; fi
           git fetch origin main
-          git merge-base --is-ancestor "$SOURCE_SHA" origin/main
-          git merge-base --is-ancestor "$COMMIT_SHA" origin/main
+          main_sha="$(git rev-parse origin/main)"
+          [[ "$main_sha" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$MODE" == "report" ]]; then
+            # Read-only report may inspect a reviewed main ancestor, but mutating modes
+            # must execute the exact current authorised main source revision.
+            git merge-base --is-ancestor "$SOURCE_SHA" "$main_sha"
+          else
+            test "$SOURCE_SHA" = "$main_sha"
+            test "$SOURCE_SHA" = "$GITHUB_SHA"
+          fi
+          git merge-base --is-ancestor "$COMMIT_SHA" "$main_sha"
           bash deployment/qa/sms-provider-error-114-recovery-contract.sh
       - name: Configure pinned production SSH
         env:

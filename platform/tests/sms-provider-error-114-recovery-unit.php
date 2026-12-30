@@ -29,6 +29,9 @@ final class Fake114Wpdb {
     public ?array $failUpdate = null;
     public ?array $mutateOnGetRow = null;
     public ?array $mutateAttemptsOnLock = null;
+    public bool $failAuditCountRead = false;
+    public ?string $auditCountOverride = null;
+    public ?string $tamperAuditDetail = null;
     private ?array $snapshot = null;
 
     public function query(string $sql) {
@@ -152,10 +155,15 @@ final class Fake114Wpdb {
     }
 
     public function get_var(string $sql) {
+        $this->last_error = '';
         if (str_contains($sql, 'platform_audit_events')) {
+            if ($this->failAuditCountRead && str_contains($sql, 'COUNT(*)')) {
+                $this->last_error = 'injected_audit_read_failure';
+                return '';
+            }
             $key = $this->auditKey($sql);
             $matches = array_values(array_filter($this->rows['platform_audit_events'], static fn(array $a): bool => (string) ($a['idempotency_key'] ?? '') === $key));
-            if (str_contains($sql, 'COUNT(*)')) return (string) count($matches);
+            if (str_contains($sql, 'COUNT(*)')) return $this->auditCountOverride !== null ? $this->auditCountOverride : (string) count($matches);
             if (str_contains($sql, 'SELECT safe_detail')) return $matches ? (string) ($matches[0]['safe_detail'] ?? '') : '';
             return $matches ? (string) $matches[0]['id'] : '';
         }
@@ -168,6 +176,7 @@ final class Fake114Wpdb {
 
     public function insert(string $table, array $data): int {
         if (!str_contains($table, 'platform_audit_events')) return 0;
+        if ($this->tamperAuditDetail !== null) $data['safe_detail'] = $this->tamperAuditDetail;
         $data['id'] = count($this->rows['platform_audit_events']) + 1;
         $this->rows['platform_audit_events'][] = $data;
         $this->insert_id = (int) $data['id'];
@@ -495,5 +504,75 @@ $wpdb->rows['notification_rule_attempts'][] = array(
 );
 $fullPage = dzn_sms114_report();
 $assert('full SQL sentinel page ahead of verified candidate is incomplete, not silently complete', $fullPage['ok'] === false && ($fullPage['error'] ?? '') === 'candidate_scan_incomplete' && ($fullPage['scan']['complete'] ?? true) === false && !empty($fullPage['scan']['truncated_tables']['notification_rule_deliveries']) && candidateByKey($fullPage, 'notification_rule_deliveries:5000') === null);
+
+
+// Report output must never carry raw stored error text or attempt outcome text, while raw changes still change the fingerprint.
+$wpdb = fixture114();
+$studentClone = $wpdb->rows['booking_request_student_notifications'][0];
+$studentClone['id'] = 30;
+$studentClone['state'] = 'failed';
+$studentClone['attempt_count'] = 1;
+$studentClone['last_error_code'] = 'refused_mobile_failed_parameter_validation_114 ZzLeakStudentText';
+$studentClone['handed_off_at'] = null;
+$studentClone['next_attempt_at'] = null;
+$studentClone['lease_token_digest'] = null;
+$studentClone['lease_expires_at'] = null;
+$studentClone['notification_kind'] = 'term_payment_teacher';
+$wpdb->rows['booking_request_student_notifications'][] = $studentClone;
+$ruleClone = $wpdb->rows['notification_rule_deliveries'][0];
+$ruleClone['id'] = 40;
+$ruleClone['state'] = 'failed';
+$ruleClone['attempt_count'] = 2;
+$ruleClone['delivery_version'] = 1;
+$ruleClone['expires_at'] = gmdate('Y-m-d H:i:s', time() + 86400);
+$ruleClone['updated_at'] = gmdate('Y-m-d H:i:s', time() - 3600);
+$ruleClone['last_error_code'] = 'refused_parameter_validation_114 ZzLeakRuleText';
+$wpdb->rows['notification_rule_deliveries'][] = $ruleClone;
+$wpdb->rows['notification_rule_attempts'][] = array(
+    'id' => 900, 'delivery_id' => 40, 'attempt_sequence' => 1, 'channel' => 'sms', 'state' => 'failed',
+    'outcome_code' => 'refused_parameter_validation_114 ZzLeakPriorText',
+    'attempted_at' => gmdate('Y-m-d H:i:s', time() - 3600), 'finished_at' => gmdate('Y-m-d H:i:s', time() - 3600),
+);
+$wpdb->rows['notification_rule_attempts'][] = array(
+    'id' => 901, 'delivery_id' => 40, 'attempt_sequence' => 2, 'channel' => 'sms', 'state' => 'failed',
+    'outcome_code' => 'refused_parameter_validation_114',
+    'attempted_at' => gmdate('Y-m-d H:i:s', time() - 3600), 'finished_at' => gmdate('Y-m-d H:i:s', time() - 3600),
+);
+$leakReport = dzn_sms114_report();
+$leakJson = wp_json_encode($leakReport);
+$assert('serialized report contains no raw student or attempt diagnostic free text', stripos((string) $leakJson, 'zzleakstudenttext') === false && stripos((string) $leakJson, 'zzleakruletext') === false && stripos((string) $leakJson, 'zzleakpriortext') === false);
+$leakCandidate = candidateByKey($leakReport, 'notification_rule_deliveries:40');
+$assert('report exposes only allowlisted diagnostic labels and digests for rule candidates', is_array($leakCandidate) && !isset($leakCandidate['attempt_history']) && !isset($leakCandidate['latest_attempt']) && !isset($leakCandidate['error_code']) && ($leakCandidate['error_label'] ?? '') === 'lookalike_114_code' && preg_match('/^[0-9a-f]{64}$/', (string) ($leakCandidate['attempt_identity']['outcome_digest'] ?? '')) === 1 && preg_match('/^[0-9a-f]{64}$/', (string) ($leakCandidate['evidence_digest'] ?? '')) === 1);
+$studentLeakCandidate = candidateByKey($leakReport, 'booking_request_student_notifications:30');
+$assert('report exposes only allowlisted diagnostic labels and digests for student candidates', is_array($studentLeakCandidate) && !isset($studentLeakCandidate['error_code']) && ($studentLeakCandidate['error_label'] ?? '') === 'lookalike_114_code' && preg_match('/^[0-9a-f]{64}$/', (string) ($studentLeakCandidate['attempt_identity']['stored_error_digest'] ?? '')) === 1);
+$leakFingerprint = $leakReport['fingerprint'];
+$wpdb->rows['notification_rule_attempts'][count($wpdb->rows['notification_rule_attempts']) - 2]['outcome_code'] = 'refused_parameter_validation_114 ZzLeakPriorTexu';
+$leakReportChanged = dzn_sms114_report();
+$assert('raw prior-attempt outcome change changes report fingerprint without leaking text', $leakReportChanged['fingerprint'] !== $leakFingerprint && stripos((string) wp_json_encode($leakReportChanged), 'zzleakpriortexu') === false);
+
+// Post-verification failures must abort and roll back before COMMIT (no queue or audit changes survive).
+$wpdb = fixture114();
+$reportVerify = dzn_sms114_report();
+$wpdb->failAuditCountRead = true;
+$verifyError = null;
+try { dzn_sms114_recover('RECOVER_SMS_ERROR_114', 'token', $reportVerify['fingerprint'], $checksum); } catch (Throwable $e) { $verifyError = $e->getMessage(); }
+$wpdb->failAuditCountRead = false;
+$assert('failed audit verification read aborts before commit and rolls back all rows', $verifyError === 'recovery_rolled_back:post_audit_verification_read_failed' && $wpdb->rows['platform_audit_events'] === array() && (string) $wpdb->rows['booking_request_student_notifications'][0]['state'] === 'failed' && (string) $wpdb->rows['notification_rule_deliveries'][0]['state'] === 'failed');
+
+$wpdb = fixture114();
+$reportVerify = dzn_sms114_report();
+$wpdb->auditCountOverride = '2';
+$verifyError = null;
+try { dzn_sms114_recover('RECOVER_SMS_ERROR_114', 'token', $reportVerify['fingerprint'], $checksum); } catch (Throwable $e) { $verifyError = $e->getMessage(); }
+$wpdb->auditCountOverride = null;
+$assert('wrong audit verification count aborts before commit and rolls back all rows', $verifyError === 'recovery_rolled_back:post_audit_count_verification_failed' && $wpdb->rows['platform_audit_events'] === array() && (string) $wpdb->rows['booking_request_student_notifications'][0]['state'] === 'failed' && (string) $wpdb->rows['booking_request_student_notifications'][0]['last_error_code'] === 'refused_mobile_failed_parameter_validation_114' && (string) $wpdb->rows['notification_rule_deliveries'][0]['state'] === 'failed');
+
+$wpdb = fixture114();
+$reportVerify = dzn_sms114_report();
+$wpdb->tamperAuditDetail = 'table=booking_request_student_notifications;channel=sms;previous_error=tampered';
+$verifyError = null;
+try { dzn_sms114_recover('RECOVER_SMS_ERROR_114', 'token', $reportVerify['fingerprint'], $checksum); } catch (Throwable $e) { $verifyError = $e->getMessage(); }
+$wpdb->tamperAuditDetail = null;
+$assert('mismatched audit evidence aborts before commit and rolls back all rows', $verifyError === 'recovery_rolled_back:post_audit_evidence_verification_failed' && $wpdb->rows['platform_audit_events'] === array() && (string) $wpdb->rows['booking_request_student_notifications'][0]['state'] === 'failed' && (string) $wpdb->rows['notification_rule_deliveries'][0]['state'] === 'failed');
 
 echo "SMS provider error 114 recovery unit passed\n";

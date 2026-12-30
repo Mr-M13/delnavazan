@@ -57,6 +57,29 @@ function dzn_sms114_looks_like_114(string $code): bool {
     return $code !== '' && preg_match('/parameter_validation.*114\d*|114\d*.*parameter_validation/', $code) === 1;
 }
 
+/** Allowlisted public diagnostic labels: raw stored evidence never leaves the database via report output. */
+function dzn_sms114_safe_error_label(string $raw): string {
+    if ($raw === '') return 'empty_error_code';
+    if ($raw === DZN_SMS114_RECOVERY_STATE_CODE) return 'verified_recovery_marker';
+    if (dzn_sms114_is_exact_student_114($raw)) return 'verified_student_114_refusal';
+    if (dzn_sms114_is_exact_rule_114($raw)) return 'verified_rule_114_refusal';
+    if (dzn_sms114_is_legacy_student_114($raw) || dzn_sms114_is_legacy_rule_114($raw)) return 'legacy_114_review';
+    if (dzn_sms114_is_legacy_recovery_marker($raw)) return 'legacy_recovery_marker';
+    if (dzn_sms114_is_ambiguous_code($raw)) return 'ambiguous_handoff_code';
+    if (dzn_sms114_looks_like_114($raw)) return 'lookalike_114_code';
+    return 'other_failure_code';
+}
+
+function dzn_sms114_safe_error_code(Throwable $error): string {
+    $code = $error->getMessage();
+    return preg_match('/^[a-z0-9_:]{1,160}$/', $code) === 1 ? $code : 'recovery_error';
+}
+
+function dzn_sms114_safe_reason_label(string $reason): string {
+    $reason = strtolower(trim($reason));
+    return preg_match('/^[a-z0-9_]{1,64}$/', $reason) === 1 ? $reason : ($reason === '' ? '' : 'provider_reason_redacted');
+}
+
 /** Positive non-acceptance proof for one finalized prior rule attempt (never a bare/legacy generic error). */
 function dzn_sms114_attempt_proves_non_acceptance(string $outcome): bool {
     if ($outcome === '') return false;
@@ -309,15 +332,14 @@ function dzn_sms114_classify_rule(array $row, array $attempts, string $now): arr
         'decision' => $reason,
         'evidence_digest' => $evidenceDigest,
         'channel' => 'sms',
-        'attempt_history' => $history,
         'attempt_history_digest' => $historyDigest,
+        'attempt_count' => count($history),
         'attempt_identity' => $latest !== null ? array(
             'attempt_id' => (int) $latest['id'],
             'attempt_sequence' => (int) $latest['attempt_sequence'],
-            'channel' => (string) $latest['channel'],
-            'outcome_code' => (string) $latest['outcome_code'],
+            'channel' => (string) $latest['channel'] === 'sms' ? 'sms' : 'other_channel',
+            'outcome_digest' => hash('sha256', (string) $latest['outcome_code']),
         ) : null,
-        'latest_attempt' => $latest,
         'channels' => $channels,
         'parameter_contract' => $contract,
     );
@@ -383,7 +405,7 @@ function dzn_sms114_classify_student(array $row): array {
         'attempt_identity' => array(
             'attempt_count' => $attemptCount,
             'notification_kind' => $kind,
-            'stored_error_code' => $rawError,
+            'stored_error_digest' => hash('sha256', $rawError),
             'updated_at' => (string) ($row['updated_at'] ?? ''),
         ),
         'parameter_contract' => $contract,
@@ -439,7 +461,7 @@ function dzn_sms114_report(): array {
                     'id' => $id,
                     'state' => (string) ($row['state'] ?? ''),
                     'attempt_count' => (int) ($row['attempt_count'] ?? 0),
-                    'error_code' => strtolower(dzn_sms114_clean($rawError !== '' ? $rawError : 'unknown')),
+                    'error_label' => dzn_sms114_safe_error_label($rawError),
                     'notification_kind' => '',
                     'relevant' => false,
                     'decision' => 'booking_request_obsolete_do_not_resend',
@@ -453,7 +475,7 @@ function dzn_sms114_report(): array {
                     'id' => $id,
                     'state' => (string) ($row['state'] ?? ''),
                     'attempt_count' => (int) ($row['attempt_count'] ?? 0),
-                    'error_code' => strtolower(dzn_sms114_clean((string) ($row['last_error_code'] ?? 'unknown'))),
+                    'error_label' => dzn_sms114_safe_error_label((string) ($row['last_error_code'] ?? '')),
                     'notification_kind' => (string) ($row['notification_kind'] ?? ''),
                     'relevant' => $classification['relevant'],
                     'decision' => $classification['decision'],
@@ -477,7 +499,7 @@ function dzn_sms114_report(): array {
                 'state' => (string) ($row['state'] ?? ''),
                 'attempt_count' => (int) ($row['attempt_count'] ?? 0),
                 'delivery_version' => (int) ($row['delivery_version'] ?? 0),
-                'error_code' => strtolower(dzn_sms114_clean((string) ($row['last_error_code'] ?? 'unknown'))),
+                'error_label' => dzn_sms114_safe_error_label((string) ($row['last_error_code'] ?? '')),
                 'notification_kind' => (string) ($row['event_key'] ?? ''),
                 'event_key' => (string) ($row['event_key'] ?? ''),
                 'channels' => $classification['channels'],
@@ -487,10 +509,9 @@ function dzn_sms114_report(): array {
                 'decision' => $classification['decision'],
                 'evidence_digest' => $classification['evidence_digest'],
                 'channel' => 'sms',
-                'attempt_history' => $classification['attempt_history'],
+                'attempt_count_observed' => (int) ($classification['attempt_count'] ?? 0),
                 'attempt_history_digest' => $classification['attempt_history_digest'],
                 'attempt_identity' => $classification['attempt_identity'],
-                'latest_attempt' => $classification['latest_attempt'],
                 'parameter_contract' => $classification['parameter_contract'],
             );
         }
@@ -553,8 +574,10 @@ function dzn_sms114_test(string $confirm, string $attestation): array {
             'template_id_configured' => $templateId > 0,
             'provider_accepted' => !empty($result['acknowledged']),
             'delivery_confirmed' => false,
-            'permanent_failure' => (string) ($result['permanent_failure'] ?? ''),
-            'reason' => dzn_sms114_clean((string) ($result['reason'] ?? '')),
+            'permanent_failure' => dzn_sms114_safe_reason_label((string) ($result['permanent_failure'] ?? '')),
+            'permanent_failure_digest' => ($raw = strtolower(trim((string) ($result['permanent_failure'] ?? '')))) === '' ? '' : hash('sha256', $raw),
+            'reason' => dzn_sms114_safe_reason_label((string) ($result['reason'] ?? '')),
+            'reason_digest' => ($reasonRaw = strtolower(trim((string) ($result['reason'] ?? '')))) === '' ? '' : hash('sha256', $reasonRaw),
             'provider_code' => (int) ($result['provider_code'] ?? 0),
         );
     }
@@ -627,7 +650,7 @@ function dzn_sms114_recover(string $confirm, string $attestation, string $finger
                     continue;
                 }
                 $now = gmdate('Y-m-d H:i:s');
-                $previousError = strtolower(dzn_sms114_clean((string) ($current['last_error_code'] ?? '')));
+                $previousError = DZN_SMS114_STUDENT_114_CODE;
                 $attemptIdentity = (string) ($candidate['attempt_identity']['attempt_count'] ?? '') . ':' . (string) ($candidate['attempt_identity']['updated_at'] ?? '');
                 $safeDetail = 'table=' . $table . ';channel=sms;previous_state=' . (string) $current['state']
                     . ';previous_error=' . $previousError . ';attempt=' . $attemptIdentity
@@ -699,7 +722,7 @@ function dzn_sms114_recover(string $confirm, string $attestation, string $finger
                 $skipped[] = array('table' => $table, 'id' => $id, 'decision' => 'evidence_changed_since_report');
                 continue;
             }
-            $previousErrorLower = strtolower(dzn_sms114_clean($currentError));
+            $previousErrorLower = DZN_SMS114_RULE_114_CODE;
             $attemptIdentity = (string) ($currentClassification['attempt_identity']['attempt_id'] ?? 0) . ':' . (string) ($currentClassification['attempt_identity']['attempt_sequence'] ?? 0);
             $safeDetail = 'table=' . $table . ';channel=sms;previous_state=' . (string) $current['state']
                 . ';previous_error=' . $previousErrorLower . ';attempt=' . $attemptIdentity
@@ -735,20 +758,23 @@ function dzn_sms114_recover(string $confirm, string $attestation, string $finger
         $duplicatePrevented = false;
         $failurePreserved = false;
         if ($requeued !== array()) {
-            $duplicatePrevented = true;
-            $failurePreserved = true;
             foreach ($requeued as $row) {
                 $table = (string) $row['table'];
                 $physical = $p . $table;
                 $id = (int) $row['id'];
                 $expectedState = $table === 'booking_request_student_notifications' ? 'retryable' : 'queued';
-                $state = (string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$physical} WHERE id=%d LIMIT 1", $id));
-                $auditCount = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE idempotency_key=%s AND event_type='sms_provider_error_114.recovery_requeued' LIMIT 1", (string) $row['audit_key']));
-                $detail = (string) $wpdb->get_var($wpdb->prepare("SELECT safe_detail FROM {$p}platform_audit_events WHERE idempotency_key=%s LIMIT 1", (string) $row['audit_key']));
-                if ($state !== $expectedState) throw new RuntimeException('post_state_verification_failed');
-                if ($auditCount !== 1) $duplicatePrevented = false;
-                if (!str_contains($detail, 'previous_error=' . $row['previous_error']) || !str_contains($detail, 'table=' . $table) || !str_contains($detail, 'channel=sms')) $failurePreserved = false;
+                $state = $wpdb->get_var($wpdb->prepare("SELECT state FROM {$physical} WHERE id=%d LIMIT 1", $id));
+                if (isset($wpdb->last_error) && (string) $wpdb->last_error !== '') throw new RuntimeException('post_audit_verification_read_failed');
+                if ((string) $state !== $expectedState) throw new RuntimeException('post_state_verification_failed');
+                $auditCount = $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE idempotency_key=%s AND event_type='sms_provider_error_114.recovery_requeued' LIMIT 1", (string) $row['audit_key']));
+                if (isset($wpdb->last_error) && (string) $wpdb->last_error !== '') throw new RuntimeException('post_audit_verification_read_failed');
+                if ((string) $auditCount !== '1') throw new RuntimeException('post_audit_count_verification_failed');
+                $detail = $wpdb->get_var($wpdb->prepare("SELECT safe_detail FROM {$p}platform_audit_events WHERE idempotency_key=%s LIMIT 1", (string) $row['audit_key']));
+                if (isset($wpdb->last_error) && (string) $wpdb->last_error !== '') throw new RuntimeException('post_audit_verification_read_failed');
+                if (!is_string($detail) || !str_contains($detail, 'previous_error=' . $row['previous_error']) || !str_contains($detail, 'table=' . $table) || !str_contains($detail, 'channel=sms')) throw new RuntimeException('post_audit_evidence_verification_failed');
             }
+            $duplicatePrevented = true;
+            $failurePreserved = true;
         }
         if ($wpdb->query('COMMIT') === false) throw new RuntimeException('recovery_transaction_commit_failed');
     } catch (Throwable $error) {
@@ -789,7 +815,7 @@ if (!defined('DZN_SMS114_LIBRARY_ONLY')) {
             throw new RuntimeException('mode_invalid');
         }
     } catch (Throwable $error) {
-        $output = array('ok' => false, 'mode' => $mode, 'mutation_performed' => false, 'error' => $error->getMessage());
+        $output = array('ok' => false, 'mode' => $mode, 'mutation_performed' => false, 'error' => dzn_sms114_safe_error_code($error));
         echo wp_json_encode($output, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), "\n";
         exit(1);
     }

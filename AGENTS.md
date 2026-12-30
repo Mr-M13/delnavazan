@@ -1367,7 +1367,10 @@ is optional strict parity. Docker is required only for the runtime suites.
   back the whole batch. The candidate scan is explicitly scoped per table with aligned SQL/PHP
   predicates, bound to the report fingerprint, and returns a structured failure for read errors
   or truncation that is ineligible to authorize recovery; no multi-channel rule is ever
-  replayed to recover one leg. Mutating `test`
+  replayed to recover one leg. Published report/recovery output carries only allowlisted diagnostic
+  labels, IDs and digests (never raw stored error or attempt-outcome text), and any failed
+  post-update audit verification read, count or evidence check aborts and rolls back before
+  COMMIT. Mutating `test`
   and `recover` workflow dispatches require `source_sha` to equal exact current `origin/main` and the
   dispatched main SHA; only read-only `report` may inspect a reviewed main ancestor. The deployed
   build SHA remains bound as an ancestor and verified by the shared mutation guard.

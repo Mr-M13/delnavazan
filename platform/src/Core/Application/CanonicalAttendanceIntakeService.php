@@ -409,16 +409,14 @@ final class CanonicalAttendanceIntakeService {
             // together first, then delegation converges, then the final adjudication decision is
             // recorded. The persisted original command makes an interrupted call resumable by its
             // original key/payload without granting fresh authority or rebasing onto newer truth.
-            $expectedOutcomeId=null;
-            if($outcome==='settle_delivered'){
-                $effective=(new CanonicalLessonDeliveryGuard())->effective((int)$case->lesson_id);
-                if($effective!==null&&!in_array((string)$effective->outcome_code,array('delivered','review_required'),true)){
-                    throw new \InvalidArgumentException('canonical_truth_conflict');
-                }
-                // The intent records the exact expected delivery predecessor (none, delivered or
-                // review_required). Resolution never retries or adopts a different current outcome.
-                $expectedOutcomeId=$effective!==null?(int)$effective->id:null;
+            $effective=(new CanonicalLessonDeliveryGuard())->effective((int)$case->lesson_id);
+            if($outcome==='settle_delivered'&&$effective!==null&&!in_array((string)$effective->outcome_code,array('delivered','review_required'),true)){
+                throw new \InvalidArgumentException('canonical_truth_conflict');
             }
+            // Every outbound administrative intent records the exact expected delivery predecessor
+            // (none or the exact current effective outcome id). Resolution never retries or adopts
+            // a different current outcome and links the published outcome to this intent.
+            $expectedOutcomeId=$effective!==null?(int)$effective->id:null;
             $intentDecision=$this->recordDecision($case,'admin_adjudication','settlement_pending',null,'administrative_'.$outcome,array(),$now,$actor,$expectedOutcomeId);
             $this->insertCommand($digest,$payload,'adjudicate',$facts,$case,null,'settlement_pending',$intentDecision,$now,$actor);
             $this->repository->commit();
@@ -633,41 +631,127 @@ final class CanonicalAttendanceIntakeService {
         $outcomeCode=$outcome==='review_required'?'review_required':'teacher_non_delivery';
         $intentSeq=(int)$intent->decision_sequence;
         $decisions=$this->repository->decisionsForCase($caseId);
+        $pin=null;
         foreach($decisions as$decision){
             if((int)$decision->decision_sequence===$intentSeq+1
-                &&(string)$decision->decision_kind==='admin_adjudication'
-                &&(string)$decision->state_after==='adjudicated'
+                &&(string)$decision->decision_kind==='settlement_requested'
+                &&(string)$decision->state_after==='settlement_pending'
                 &&(string)($decision->decision_basis??'')==='administrative_'.$outcome
-                &&$decision->result_outcome_id===null){
-                return array(
-                    'case_id'=>(int)$case->id,'operation'=>'adjudicate','adjudication'=>$outcome,'idempotent'=>true,
-                    'evidence_id'=>null,'state'=>'adjudicated','decision_id'=>(int)$decision->id,
-                    'settlement'=>null,'intent_decision_id'=>$intentDecisionId,
-                );
+                &&(int)($decision->result_outcome_id??0)>0){
+                $pin=$decision;
             }
+        }
+        if($pin!==null){
+            $pinnedOutcomeId=(int)$pin->result_outcome_id;
+            $pinSeq=(int)$pin->decision_sequence;
+            foreach($decisions as$decision){
+                if((int)$decision->decision_sequence===$pinSeq+1
+                    &&(string)$decision->decision_kind==='admin_adjudication'
+                    &&(string)$decision->state_after==='adjudicated'
+                    &&(string)($decision->decision_basis??'')==='administrative_'.$outcome
+                    &&(int)($decision->result_outcome_id??0)===$pinnedOutcomeId){
+                    return $this->recordedAdministrativeNonDeliveryResult($case,$intentDecisionId,$pin,$decision,$pinnedOutcomeId,$outcome);
+                }
+            }
+            if((string)$case->state!=='settlement_pending'||(int)$case->latest_decision_id!==(int)$pin->id){
+                throw new \InvalidArgumentException('attendance_settlement_not_pending');
+            }
+            return $this->finalizeAdministrativeNonDelivery($caseId,$intentDecisionId,$intent,(int)$pin->id,$pinnedOutcomeId,$outcomeCode,$replay);
         }
         if((string)$case->state!=='settlement_pending'||(int)$case->latest_decision_id!==$intentDecisionId){
             throw new \InvalidArgumentException('attendance_settlement_not_pending');
         }
-        $this->publishPhaseOutcome($caseId,$outcomeCode,$intentDecisionId);
+        $lesson=$this->lessons->lesson((int)$case->lesson_id);
+        $lessonState=(string)($lesson->lifecycle_state??'');
+        if(!in_array($lessonState,array('authorised','completed'),true))throw new \InvalidArgumentException('lesson_not_delivery_recordable');
+        do_action('dzn_phase_2a2p_before_delivery_intent_resolution',$caseId,$intentDecisionId);
+        $expectedPredecessorId=$intent->result_outcome_id===null?0:(int)$intent->result_outcome_id;
         $actor=$this->actor();
-        $this->repository->begin();
+        $hydrated=null;
+        $pinDecisionId=0;
         try{
-            $fresh=$this->hydrateDurableCase($caseId,'adjudicate_final');
-            if((string)$fresh->state!=='settlement_pending'||(int)$fresh->latest_decision_id!==$intentDecisionId){
+            $resolved=(new CanonicalLessonDeliveryService())->resolveAdjudicatedOutcomeForIntent(
+                (int)$case->lesson_id,
+                $outcomeCode,
+                $expectedPredecessorId,
+                array(
+                    'reason_code'=>'attendance_administrative_adjudication',
+                    'evidence_channel'=>'authenticated_platform',
+                    'evidence_reference'=>'attendance-case-'.$case->uid,
+                    'evidence_at'=>gmdate('Y-m-d H:i:s'),
+                ),
+                'attendance-adjudication-outcome-'.$case->uid.'-'.$outcomeCode.'-intent-'.$intentDecisionId.'-e'.$expectedPredecessorId,
+                function(?object $effective,object $lesson) use($caseId,$intentDecisionId,&$hydrated):void{
+                    $hydrated=$this->hydrateDurableCase($caseId,'adjudicate_outcome_resolve');
+                    if((string)$hydrated->state!=='settlement_pending'||(int)$hydrated->latest_decision_id!==$intentDecisionId){
+                        throw new \InvalidArgumentException('attendance_settlement_not_pending');
+                    }
+                },
+                function(int $outcomeId,?int $predecessorId,bool $created) use(&$hydrated,&$pinDecisionId,$actor,$outcome):void{
+                    if(!is_object($hydrated))throw new \InvalidArgumentException('attendance_settlement_not_pending');
+                    $now=gmdate('Y-m-d H:i:s');
+                    $pinDecisionId=$this->recordDecision($hydrated,'settlement_requested','settlement_pending',null,'administrative_'.$outcome,array(),$now,$actor,$outcomeId);
+                }
+            );
+        }catch(\InvalidArgumentException $error){
+            if($error->getMessage()==='stale_delivery_outcome')throw new \InvalidArgumentException('attendance_settlement_review_required');
+            throw $error;
+        }
+        if($pinDecisionId<1||(int)($resolved['outcome_id']??0)<1)throw new \RuntimeException('attendance_settlement_incomplete');
+        return $this->finalizeAdministrativeNonDelivery($caseId,$intentDecisionId,$intent,$pinDecisionId,(int)$resolved['outcome_id'],$outcomeCode,$replay);
+    }
+
+    /** Finalize a pinned review/non-delivery adjudication only while its exact published outcome remains effective. */
+    private function finalizeAdministrativeNonDelivery(int $caseId,int $intentDecisionId,object $intent,int $pinDecisionId,int $pinnedOutcomeId,string $outcomeCode,bool $replay):array{
+        $case=$this->repository->caseById($caseId);
+        if(!$case)throw new \InvalidArgumentException('canonical_attendance_case_required');
+        $outcome=(string)substr((string)$intent->decision_basis,strlen('administrative_'));
+        $pin=$this->repository->decision($pinDecisionId);
+        if(!$pin||(int)$pin->case_id!==$caseId
+            ||(string)$pin->decision_kind!=='settlement_requested'
+            ||(string)$pin->state_after!=='settlement_pending'
+            ||(string)($pin->decision_basis??'')!=='administrative_'.$outcome
+            ||(int)($pin->result_outcome_id??0)!==$pinnedOutcomeId){
+            throw new \InvalidArgumentException('attendance_settlement_review_required');
+        }
+        $pinSeq=(int)$pin->decision_sequence;
+        $decisions=$this->repository->decisionsForCase($caseId);
+        foreach($decisions as$decision){
+            if((int)$decision->decision_sequence===$pinSeq+1
+                &&(string)$decision->decision_kind==='admin_adjudication'
+                &&(string)$decision->state_after==='adjudicated'
+                &&(string)($decision->decision_basis??'')==='administrative_'.$outcome
+                &&(int)($decision->result_outcome_id??0)===$pinnedOutcomeId){
+                return $this->recordedAdministrativeNonDeliveryResult($case,$intentDecisionId,$pin,$decision,$pinnedOutcomeId,$outcome);
+            }
+        }
+        if((string)$case->state!=='settlement_pending'||(int)$case->latest_decision_id!==$pinDecisionId){
+            throw new \InvalidArgumentException('attendance_settlement_not_pending');
+        }
+        do_action('dzn_phase_2a2p_before_adjudication_finalization',$caseId,$pinnedOutcomeId);
+        $actor=$this->actor();
+        $result=(new CanonicalLessonDeliveryService())->withEffectiveOutcome((int)$case->lesson_id,$pinnedOutcomeId,$outcomeCode,function() use($caseId,$intentDecisionId,$pinDecisionId,$pinnedOutcomeId,$outcome,$actor):array{
+            $hydrated=$this->hydrateDurableCase($caseId,'adjudicate_final');
+            if((string)$hydrated->state!=='settlement_pending'||(int)$hydrated->latest_decision_id!==$pinDecisionId){
                 throw new \InvalidArgumentException('attendance_settlement_not_pending');
             }
             $state='adjudicated';
             $now=gmdate('Y-m-d H:i:s');
-            $decisionId=$this->recordDecision($fresh,'admin_adjudication',$state,null,'administrative_'.$outcome,array(),$now,$actor,null);
-            $this->repository->commit();
-            $result=array('case_id'=>(int)$fresh->id,'adjudication'=>$outcome,'state'=>$state,'decision_id'=>$decisionId,'settlement'=>null,'intent_decision_id'=>$intentDecisionId);
-            if($replay){$result['idempotent']=true;$result['operation']='adjudicate';$result['evidence_id']=null;}
-            return $result;
-        }catch(\Throwable$e){
-            $this->repository->rollback();
-            throw $e;
-        }
+            $decisionId=$this->recordDecision($hydrated,'admin_adjudication',$state,null,'administrative_'.$outcome,array(),$now,$actor,$pinnedOutcomeId);
+            return array('case_id'=>(int)$hydrated->id,'adjudication'=>$outcome,'state'=>$state,'decision_id'=>$decisionId,'settlement'=>null,'intent_decision_id'=>$intentDecisionId,'pin_decision_id'=>$pinDecisionId,'outcome_id'=>$pinnedOutcomeId);
+        });
+        if($replay){$result['idempotent']=true;$result['operation']='adjudicate';$result['evidence_id']=null;}
+        return $result;
+    }
+
+    /** Return the immutable recorded result for a completed review/non-delivery adjudication. */
+    private function recordedAdministrativeNonDeliveryResult(object $case,int $intentDecisionId,object $pin,object $final,int $pinnedOutcomeId,string $outcome):array{
+        return array(
+            'case_id'=>(int)$case->id,'operation'=>'adjudicate','adjudication'=>$outcome,'idempotent'=>true,
+            'evidence_id'=>null,'state'=>'adjudicated','decision_id'=>(int)$final->id,
+            'settlement'=>null,'intent_decision_id'=>$intentDecisionId,
+            'pin_decision_id'=>(int)$pin->id,'outcome_id'=>$pinnedOutcomeId,
+        );
     }
 
     /** Re-run assessment for a case (administrator) so a pending settlement can converge. */
@@ -972,7 +1056,7 @@ final class CanonicalAttendanceIntakeService {
         $kind=(string)($latest->decision_kind??'');
         if($kind==='admin_adjudication')return true;
         return $kind==='settlement_requested'
-            &&(string)($latest->decision_basis??'')==='administrative_settle_delivered';
+            &&in_array((string)($latest->decision_basis??''),array('administrative_settle_delivered','administrative_review_required','administrative_teacher_non_delivery'),true);
     }
 
     /**
@@ -1144,53 +1228,6 @@ final class CanonicalAttendanceIntakeService {
         do_action('dzn_phase_2a2p_after_settlement_result',$caseId,$decisionId);
         $this->insertCommand($digest,CanonicalAttendanceIdempotency::payload(array('case_id'=>$caseId,'outcome_id'=>$outcomeId)),'settlement_completed',array('case_id'=>$caseId),$fresh,null,'settled',$decisionId,$now,$this->actor());
         return $decisionId;
-    }
-
-    /** Delegate a non-delivery/review outcome to Phase O; Phase O owns any consequence. */
-    private function publishPhaseOutcome(int $caseId,string $outcomeCode,?int $intentDecisionId=null):void{
-        $case=$this->repository->caseById($caseId);
-        if(!$case)throw new \InvalidArgumentException('canonical_attendance_case_required');
-        $lesson=$this->lessons->lesson((int)$case->lesson_id);
-        $state=(string)($lesson->lifecycle_state??'');
-        if(!in_array($state,array('authorised','completed'),true))throw new \InvalidArgumentException('lesson_not_delivery_recordable');
-        $delivery=new CanonicalLessonDeliveryService();
-        $input=array(
-            'outcome_code'=>$outcomeCode,'reason_code'=>'attendance_administrative_adjudication',
-            'evidence_channel'=>'authenticated_platform','evidence_reference'=>'attendance-case-'.$case->uid,
-            'evidence_at'=>gmdate('Y-m-d H:i:s'),
-        );
-        $effective=(new CanonicalLessonDeliveryGuard())->effective((int)$case->lesson_id);
-        // An already-matching effective outcome is convergence, not a new delivery transition:
-        // the caller still records its final adjudication decision, while no duplicate outcome or
-        // obligation is created (also heals a partial failure or concurrent same-status request).
-        if($effective!==null&&(string)$effective->outcome_code===$outcomeCode)return;
-        // Validate the exact attendance intent and lock the case before any delivery mutation.
-        $guardIntent=$intentDecisionId===null?null:function(?object $effective,object $lesson) use($caseId,$intentDecisionId):void{
-            $hydrated=$this->hydrateDurableCase($caseId,'adjudicate_outcome');
-            if((string)$hydrated->state!=='settlement_pending'||(int)$hydrated->latest_decision_id!==$intentDecisionId){
-                throw new \InvalidArgumentException('attendance_settlement_not_pending');
-            }
-        };
-        // Include the intent case version and the effective outcome it supersedes so a later
-        // legitimate correction cycle (for example review_required -> delivered -> review_required)
-        // receives a fresh delivery command key instead of colliding with the earlier transition.
-        $key='attendance-adjudication-outcome-'.$case->uid.'-'.$outcomeCode.'-v'.(int)$case->case_version.'-e'.($effective===null?0:(int)$effective->id);
-        // A late report against an already completed (usually presumed) occurrence must correct the
-        // completion append-only instead of attempting an ordinary record that the lifecycle refuses.
-        if($state==='completed'){
-            if($outcomeCode==='teacher_non_delivery')$delivery->reconcile((int)$case->lesson_id,$input,$key,$guardIntent);
-            else $delivery->dispute((int)$case->lesson_id,$input,$key,$guardIntent);
-            return;
-        }
-        // An attendance adjudication can correct an existing non-blocking/blocking outcome on an
-        // authorised Lesson (for example review_required -> teacher_non_delivery). Appending the
-        // correction through the delivery authority preserves history and its obligation rules;
-        // recording a second outcome would be refused as delivery_outcome_exists.
-        if($effective!==null){
-            $delivery->correct((int)$case->lesson_id,(int)$effective->id,$input,$key,$guardIntent);
-            return;
-        }
-        $delivery->record((int)$case->lesson_id,$state,$input,$key,$guardIntent);
     }
 
     private function recordDecision(object $case,string $kind,string $stateAfter,?int $overlap,?string $basis,array $anomalies,string $now,int $actor,?int $outcomeId=null):int{

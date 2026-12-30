@@ -23,12 +23,17 @@ final class CanonicalLessonAuthorityService {
      */
     public function createReplacementWithinTransaction(int $termId,int $expectedAssignment,int $originId,array $evidence,string $key):array{return $this->create('replacement',$termId,$expectedAssignment,$originId,$evidence,$key,false);}
     public function complete(int $lessonId,string $expectedState,array $evidence,string $key):array{return $this->transition('complete',$lessonId,$expectedState,$evidence,$key,'canonical_lesson_completed');}
-    /** Complete only while the exact already-recorded delivered outcome remains effective under lock. */
-    public function completeDelivered(int $lessonId,string $expectedState,array $evidence,string $key,int $expectedOutcomeId):array{
+    /**
+     * Complete only while the exact already-recorded delivered outcome remains effective under lock
+     * and, when supplied, the caller's attendance authority guard still proves the exact pin is
+     * authoritative inside the same completion transaction before any lifecycle write.
+     */
+    public function completeDelivered(int $lessonId,string $expectedState,array $evidence,string $key,int $expectedOutcomeId,?callable $attendanceGuard=null):array{
         if($expectedOutcomeId<1)throw new \InvalidArgumentException('attendance_settlement_review_required');
-        return $this->transition('complete',$lessonId,$expectedState,$evidence,$key,'canonical_lesson_completed',static function(int $id,object $lesson,array $history)use($expectedOutcomeId):void{
+        return $this->transition('complete',$lessonId,$expectedState,$evidence,$key,'canonical_lesson_completed',static function(int $id,object $lesson,array $history)use($expectedOutcomeId,$attendanceGuard):void{
             $effective=(new CanonicalLessonDeliveryGuard())->effective($id,true);
             if(!$effective||(int)$effective->id!==$expectedOutcomeId||(string)$effective->outcome_code!=='delivered')throw new \InvalidArgumentException('attendance_settlement_review_required');
+            if($attendanceGuard!==null)$attendanceGuard($id,$lesson,$history);
         });
     }
     /** Teacher-owned completion after an authenticated delivered-confirmation fact. */

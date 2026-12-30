@@ -132,6 +132,28 @@ final class CanonicalLessonDeliveryService {
     }
 
     /**
+     * Transaction-aware exact outcome verification for an administrative non-delivery/review
+     * outcome. Locks the canonical delivery aggregate and verifies the exact effective outcome id
+     * and outcome code before running the caller's attendance finalization callback.
+     */
+    public function withEffectiveOutcome(int $lessonId,int $expectedOutcomeId,string $expectedOutcomeCode,callable $work):mixed{
+        $this->capability();
+        if($lessonId<1||$expectedOutcomeId<1||!CanonicalLessonDeliveryValidator::profile($expectedOutcomeCode))throw new \InvalidArgumentException('attendance_settlement_review_required');
+        $this->repository->begin();
+        try{
+            [, , , , $outcomes] = $this->lockAggregate($lessonId,'verify_effective_outcome');
+            $effective=CanonicalLessonDeliveryValidator::effective($outcomes);
+            if(!$effective||(int)$effective->id!==$expectedOutcomeId||(string)$effective->outcome_code!==$expectedOutcomeCode)throw new \InvalidArgumentException('attendance_settlement_review_required');
+            $result=$work($lessonId,$expectedOutcomeId);
+            $this->repository->commit();
+            return $result;
+        }catch(\Throwable$e){
+            $this->repository->rollback();
+            throw $e;
+        }
+    }
+
+    /**
      * Resolve canonical delivered truth for a locked administrative attendance intent.
      *
      * Locks the complete canonical delivery aggregate first, validates the exact expected delivery
@@ -215,6 +237,139 @@ final class CanonicalLessonDeliveryService {
             $pinOutcome((int)$outcomeId,$predecessorId,$created);
             $this->repository->commit();
             $result=array('lesson_id'=>$lessonId,'outcome_id'=>(int)$outcomeId,'predecessor_id'=>$predecessorId,'created'=>$created,'operation'=>$operation);
+        }catch(\Throwable$e){
+            $this->repository->rollback();
+            throw $e;
+        }
+        if($created)$this->rederivePayability($result);
+        return $result;
+    }
+
+    /**
+     * Resolve a review_required or teacher_non_delivery administrative outcome for a locked intent.
+     *
+     * Locks the canonical delivery aggregate first, validates the exact expected delivery
+     * predecessor and the caller's attendance-intent lock callback BEFORE any mutation, then
+     * records/corrects/reconciles/disputes/adopts the exact outcome and runs the pin callback in
+     * the SAME transaction before commit. A predecessor mismatch never retries newer truth.
+     *
+     * @return array{lesson_id:int,outcome_id:int,predecessor_id:?int,created:bool,operation:string}
+     */
+    public function resolveAdjudicatedOutcomeForIntent(int $lessonId,string $outcomeCode,int $expectedPredecessorId,array $input,string $rawKey,callable $validateIntent,callable $pinOutcome):array{
+        $this->capability();
+        if($lessonId<1)throw new \InvalidArgumentException('Canonical Lesson identity required');
+        if(!in_array($outcomeCode,array('review_required','teacher_non_delivery'),true))throw new \InvalidArgumentException('Controlled delivery outcome code required');
+        if($expectedPredecessorId<0)throw new \InvalidArgumentException('Expected delivery predecessor required');
+        $actor=$this->actor();
+        $intent=$this->intent(array_merge($input,array('outcome_code'=>$outcomeCode)));
+        $profile=CanonicalLessonDeliveryValidator::profile($outcomeCode);
+        if(!$profile)throw new \InvalidArgumentException('Controlled delivery outcome code required');
+        $digest=CanonicalLessonDeliveryIdempotency::key($rawKey);
+        $this->repository->begin();
+        try{
+            [$lesson,$enrolment,$term,$versions,$outcomes,$lifecycle,$assignment]=$this->lockAggregate($lessonId,'resolve_adjudicated_outcome_for_intent');
+            $effective=CanonicalLessonDeliveryValidator::effective($outcomes);
+            $effectiveId=$effective?(int)$effective->id:0;
+            if($expectedPredecessorId>0){
+                if(!$effective||$effectiveId!==$expectedPredecessorId)throw new \InvalidArgumentException('stale_delivery_outcome');
+            }elseif($effective!==null){
+                throw new \InvalidArgumentException('stale_delivery_outcome');
+            }
+            $validateIntent($effective,$lesson);
+            $state=(string)$lesson->lifecycle_state;
+            if(!in_array($state,array('authorised','completed'),true))throw new \InvalidArgumentException('lesson_not_delivery_recordable');
+            $now=gmdate('Y-m-d H:i:s');
+            $created=false;$predecessorId=null;$publishedOutcomeId=0;$operation='';
+            if($effective!==null&&(string)$effective->outcome_code===$outcomeCode){
+                $publishedOutcomeId=$effectiveId;
+                $predecessorId=$effectiveId;
+                $operation='adopt_adjudicated_outcome';
+            }elseif($state==='completed'){
+                if(!CanonicalLessonAuthorityValidator::valid($lesson,$lifecycle,$this->lessons))throw new \InvalidArgumentException('canonical_lesson_integrity_conflict');
+                $terminalCompletion=$lifecycle?$lifecycle[count($lifecycle)-1]:null;
+                if(!$terminalCompletion||(string)($terminalCompletion->to_state??'')!=='completed')throw new \InvalidArgumentException('completion_event_missing');
+                $completionEventId=(int)$terminalCompletion->id;
+                if($outcomeCode==='teacher_non_delivery'){
+                    if($effective&&(string)$effective->outcome_code==='teacher_non_delivery')throw new \InvalidArgumentException('already_reconciled_non_delivery');
+                    $version=$this->applicableVersionFor($effective,$versions);
+                    $this->assertOccurrenceEnded($version,$now);
+                    $facts=$this->facts('reconcile_completion_non_delivery',$lesson,0,$intent+array('expected_lesson_state'=>'completed'));
+                    $payload=CanonicalLessonDeliveryIdempotency::payload($facts);
+                    if($this->repository->command($digest))throw new \InvalidArgumentException('stale_delivery_outcome');
+                    if($effective){
+                        $this->repository->supersede($effectiveId,$now,null);
+                        do_action('dzn_phase_2a2o_after_outcome_supersede','reconcile_completion_non_delivery',$lessonId);
+                    }
+                    $publishedOutcomeId=$this->insertOutcome($lesson,$profile,$version,$facts,$completionEventId,$now,$actor);
+                    if($effective)$this->repository->setSuccessor($effectiveId,$publishedOutcomeId);
+                    do_action('dzn_phase_2a2o_after_outcome_insert','reconcile_completion_non_delivery',$lessonId);
+                    $this->oweAcademyOccurrence($lessonId,$publishedOutcomeId,$completionEventId,$facts);
+                    $this->insertCommand($digest,$payload,'reconcile_completion_non_delivery',$facts,$effective?$effectiveId:null,'reconciled',$publishedOutcomeId,$now,$actor);
+                    do_action('dzn_phase_2a2o_after_command_insert','reconcile_completion_non_delivery',$lessonId);
+                    $created=true;$predecessorId=$effective?$effectiveId:null;$operation='reconcile_completion_non_delivery';
+                }else{
+                    if($effective&&(string)$effective->outcome_code==='teacher_non_delivery')throw new \InvalidArgumentException('academy_obligation_cannot_be_removed');
+                    if($effective&&(string)$effective->outcome_code==='review_required')throw new \InvalidArgumentException('already_disputed');
+                    $version=$this->applicableVersionFor($effective,$versions);
+                    $this->assertOccurrenceEnded($version,$now);
+                    $facts=$this->facts('dispute_completion',$lesson,0,$intent+array('expected_lesson_state'=>null));
+                    $payload=CanonicalLessonDeliveryIdempotency::payload($facts);
+                    if($this->repository->command($digest))throw new \InvalidArgumentException('stale_delivery_outcome');
+                    if($effective){
+                        $this->repository->supersede($effectiveId,$now,null);
+                        do_action('dzn_phase_2a2o_after_outcome_supersede','dispute_completion',$lessonId);
+                    }
+                    $publishedOutcomeId=$this->insertOutcome($lesson,$profile,$version,$facts,$completionEventId,$now,$actor);
+                    if($effective)$this->repository->setSuccessor($effectiveId,$publishedOutcomeId);
+                    do_action('dzn_phase_2a2o_after_outcome_insert','dispute_completion',$lessonId);
+                    $this->insertCommand($digest,$payload,'dispute_completion',$facts,$effective?$effectiveId:null,'disputed',$publishedOutcomeId,$now,$actor);
+                    do_action('dzn_phase_2a2o_after_command_insert','dispute_completion',$lessonId);
+                    $created=true;$predecessorId=$effective?$effectiveId:null;$operation='dispute_completion';
+                }
+            }else{
+                // Authorised Lesson: record the first outcome or append-only correct the exact predecessor.
+                if($effective!==null){
+                    if(!in_array($state,self::CORRECTABLE_STATES,true))throw new \InvalidArgumentException('lesson_not_delivery_recordable');
+                    $reconciled=$effective->reconciles_completion_event_id===null?null:(int)$effective->reconciles_completion_event_id;
+                    $effectiveProfile=CanonicalLessonDeliveryValidator::profile((string)$effective->outcome_code);
+                    if(!$effectiveProfile)throw new \InvalidArgumentException('canonical_delivery_integrity_conflict');
+                    if($reconciled!==null&&(string)$effective->outcome_code==='teacher_non_delivery'&&$profile['remedy_class']!=='academy_obligation')throw new \InvalidArgumentException('completion_reconciliation_cannot_be_undone');
+                    if((string)$effectiveProfile['remedy_class']==='academy_obligation'&&$profile['remedy_class']!=='academy_obligation')throw new \InvalidArgumentException('academy_obligation_cannot_be_removed');
+                    if($reconciled!==null&&!CanonicalLessonDeliveryValidator::blocksCompletion((string)$intent['outcome_code']))$reconciled=null;
+                    $version=$this->applicableVersionFor($effective,$versions);
+                    $this->assertOccurrenceEnded($version,$now);
+                    $facts=$this->facts('correct_outcome',$lesson,$effectiveId,$intent+array('expected_lesson_state'=>null));
+                    $payload=CanonicalLessonDeliveryIdempotency::payload($facts);
+                    if($this->repository->command($digest))throw new \InvalidArgumentException('stale_delivery_outcome');
+                    $this->repository->supersede($effectiveId,$now,null);
+                    do_action('dzn_phase_2a2o_after_outcome_supersede','correct_outcome',$lessonId);
+                    $publishedOutcomeId=$this->insertOutcome($lesson,$profile,$version,$facts,$reconciled,$now,$actor);
+                    $this->repository->setSuccessor($effectiveId,$publishedOutcomeId);
+                    do_action('dzn_phase_2a2o_after_outcome_insert','correct_outcome',$lessonId);
+                    if($profile['remedy_class']==='academy_obligation')$this->oweAcademyOccurrence($lessonId,$publishedOutcomeId,$reconciled,$facts);
+                    $this->insertCommand($digest,$payload,'correct_outcome',$facts,$effectiveId,'corrected',$publishedOutcomeId,$now,$actor);
+                    do_action('dzn_phase_2a2o_after_command_insert','correct_outcome',$lessonId);
+                    $created=true;$predecessorId=$effectiveId;$operation='correct_outcome';
+                }else{
+                    if(!in_array($state,self::RECORDABLE_STATES,true))throw new \InvalidArgumentException('lesson_not_delivery_recordable');
+                    if(!$versions)throw new \InvalidArgumentException('schedule_required_for_delivery_outcome');
+                    $version=$versions[count($versions)-1];
+                    $this->assertOccurrenceEnded($version,$now);
+                    if(CanonicalLessonDeliveryValidator::blocksCompletion((string)$intent['outcome_code'])&&$state==='completed')throw new \InvalidArgumentException('lesson_completed_reconciliation_required');
+                    $facts=$this->facts('record_outcome',$lesson,0,$intent+array('expected_lesson_state'=>$state));
+                    $payload=CanonicalLessonDeliveryIdempotency::payload($facts);
+                    if($this->repository->command($digest))throw new \InvalidArgumentException('stale_delivery_outcome');
+                    $publishedOutcomeId=$this->insertOutcome($lesson,$profile,$version,$facts,null,$now,$actor);
+                    do_action('dzn_phase_2a2o_after_outcome_insert','record_outcome',$lessonId);
+                    if($profile['remedy_class']==='academy_obligation')$this->oweAcademyOccurrence($lessonId,$publishedOutcomeId,null,$facts);
+                    $this->insertCommand($digest,$payload,'record_outcome',$facts,null,'recorded',$publishedOutcomeId,$now,$actor);
+                    do_action('dzn_phase_2a2o_after_command_insert','record_outcome',$lessonId);
+                    $created=true;$predecessorId=null;$operation='record_outcome';
+                }
+            }
+            $pinOutcome((int)$publishedOutcomeId,$predecessorId,$created);
+            $this->repository->commit();
+            $result=array('lesson_id'=>$lessonId,'outcome_id'=>(int)$publishedOutcomeId,'predecessor_id'=>$predecessorId,'created'=>$created,'operation'=>$operation);
         }catch(\Throwable$e){
             $this->repository->rollback();
             throw $e;

@@ -65,6 +65,7 @@ final class CanonicalAttendanceSettlementService {
         $latestDecision=$this->repository->latestDecision($caseId);
         $adminIntent=$this->isAdministrativeSettlementIntent($latestDecision);
         $pinnedAdminOutcomeId=$adminIntent?$this->administrativeSettlementIntentOutcome($latestDecision):0;
+        $adminPinDecisionId=($adminIntent&&$pinnedAdminOutcomeId>0&&(string)($latestDecision->decision_kind??'')==='settlement_requested')?(int)$latestDecision->id:0;
         do_action('dzn_phase_2a2p_before_settlement_state_recheck',$caseId,$state);
         if($state==='settlement_pending'&&$adjudicated&&!$adminIntent){
             // The case and latest decision are separate reads; a concurrent settlement or
@@ -76,6 +77,7 @@ final class CanonicalAttendanceSettlementService {
             if($fresh&&((string)$fresh->state==='settled'||$freshAdminIntent)){
                 $case=$fresh;$state=(string)$fresh->state;$latestDecision=$freshLatest;$adminIntent=$freshAdminIntent;
                 $pinnedAdminOutcomeId=$adminIntent?$this->administrativeSettlementIntentOutcome($latestDecision):0;
+                $adminPinDecisionId=($adminIntent&&$pinnedAdminOutcomeId>0&&(string)($latestDecision->decision_kind??'')==='settlement_requested')?(int)$latestDecision->id:0;
             }else{
                 throw new \InvalidArgumentException('attendance_settlement_not_pending');
             }
@@ -160,15 +162,30 @@ final class CanonicalAttendanceSettlementService {
             }
         }
 
-        // 2. Lesson completion (Lesson authority). Always complete against the exact pinned outcome.
+        // 2. Lesson completion (Lesson authority). Always complete against the exact pinned outcome,
+        // and for an administrative pin revalidate that exact pending pin INSIDE the guarded
+        // completion transaction before any lifecycle event/command is written.
+        $completionGuard=null;
+        if($adminPinDecisionId>0){
+            $expectedPinnedOutcomeId=$deliveredOutcomeId;
+            $completionGuard=function(int $guardLessonId,object $guardLesson,array $guardHistory) use($caseId,$adminPinDecisionId,$expectedPinnedOutcomeId):void{
+                $this->assertAdministrativePinAuthoritative($caseId,$adminPinDecisionId,$expectedPinnedOutcomeId,true);
+            };
+        }
         $lesson=$this->lessons->lesson($lessonId);
         $state=(string)($lesson->lifecycle_state??'');
         if($state!=='completed'){
             if($state!=='authorised')throw new \InvalidArgumentException('canonical_truth_conflict');
+            do_action('dzn_phase_2a2p_before_lesson_completion',$caseId,$lessonId,$deliveredOutcomeId);
             $this->authority->completeDelivered($lessonId,'authorised',array(
                 'evidence_channel'=>'authenticated_platform','evidence_reference'=>$evidenceReference,
                 'evidence_at'=>gmdate('Y-m-d H:i:s'),
-            ),'attendance-settlement-complete-'.$uid,$deliveredOutcomeId);
+            ),'attendance-settlement-complete-'.$uid,$deliveredOutcomeId,$completionGuard);
+        }
+        if($adminPinDecisionId>0){
+            // Revalidate again before Finance orchestration so a displaced pin cannot trigger a
+            // downstream capture from a no-longer-authoritative attendance intent.
+            $this->assertAdministrativePinAuthoritative($caseId,$adminPinDecisionId,$deliveredOutcomeId,false);
         }
         do_action('dzn_phase_2a2p_after_lesson_completion',$caseId,$lessonId);
         // Finance is a separate orchestration seam: the seam proves the accepted completion, captures
@@ -184,6 +201,22 @@ final class CanonicalAttendanceSettlementService {
         if($verifiedOutcomeId!==$deliveredOutcomeId)throw new \RuntimeException('attendance_settlement_incomplete');
         if(!$lesson||(string)$lesson->lifecycle_state!=='completed')throw new \RuntimeException('attendance_settlement_incomplete');
         return array('lesson_id'=>$lessonId,'outcome_id'=>$verifiedOutcomeId,'lesson_state'=>'completed','converged'=>true);
+    }
+
+    /** Prove the exact administrative settlement pin is still the authoritative pending attendance state. */
+    private function assertAdministrativePinAuthoritative(int $caseId,int $pinDecisionId,int $pinnedOutcomeId,bool $lock=false):void{
+        $case=$this->repository->caseById($caseId,$lock);
+        if(!$case||(string)$case->state!=='settlement_pending'||(int)$case->latest_decision_id!==$pinDecisionId){
+            throw new \InvalidArgumentException('attendance_settlement_not_pending');
+        }
+        $pin=$this->repository->decision($pinDecisionId,$lock);
+        if(!$pin||(int)$pin->case_id!==$caseId
+            ||(string)$pin->decision_kind!=='settlement_requested'
+            ||(string)$pin->state_after!=='settlement_pending'
+            ||(string)($pin->decision_basis??'')!=='administrative_settle_delivered'
+            ||(int)($pin->result_outcome_id??0)!==$pinnedOutcomeId){
+            throw new \InvalidArgumentException('attendance_settlement_review_required');
+        }
     }
 
     /** Exact delivered outcome recorded by the latest settled attendance decision, or 0 when absent. */
@@ -216,7 +249,7 @@ final class CanonicalAttendanceSettlementService {
         return $decision!==null
             &&in_array((string)($decision->decision_kind??''),array('admin_adjudication','settlement_requested'),true)
             &&(string)($decision->state_after??'')==='settlement_pending'
-            &&(string)($decision->decision_basis??'')==='administrative_settle_delivered';
+            &&in_array((string)($decision->decision_basis??''),array('administrative_settle_delivered','administrative_review_required','administrative_teacher_non_delivery'),true);
     }
 
     /**

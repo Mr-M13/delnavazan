@@ -12,11 +12,16 @@ final class BookingClassJoinController {
         $action = 'dzn_' . $role . '_join_booking_class';
         check_admin_referer($action);
         try {
-            $target = (new BookingClassJoinService())->target((string) ($_POST['confirmation_uid'] ?? ''), $role);
+            $resolved = (new BookingClassJoinService())->resolveTarget((string) ($_POST['confirmation_uid'] ?? ''), $role);
+            $target = (string) $resolved['target'];
             if ($role === 'teacher') {
                 try { GoogleWorkspace\MeetRecorderQueue::enqueueForBookingUid((string) ($_POST['confirmation_uid'] ?? '')); } catch (\Throwable) {}
             }
-            try { GoogleWorkspace\MeetAttendanceClaimService::forBookingUid((string) ($_POST['confirmation_uid'] ?? ''), $role); } catch (\Throwable) {}
+            if (!empty($resolved['classroom_id']) && !empty($resolved['confirmation_id']) && !empty($resolved['confirmation_version'])) {
+                // Carry the exact classroom and confirmation version that authorised this join so a
+                // reschedule after the target was resolved can never stamp the claim as current.
+                try { GoogleWorkspace\MeetAttendanceClaimService::forAuthorizedBookingJoin((int) $resolved['classroom_id'], (int) $resolved['confirmation_id'], (int) $resolved['confirmation_version'], $role); } catch (\Throwable) {}
+            }
             nocache_headers();
             header('Referrer-Policy: no-referrer');
             wp_redirect($target, 302, 'Delnavazan');

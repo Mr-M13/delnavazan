@@ -196,25 +196,41 @@ final class CanonicalAttendanceRule {
     public static function legacyCorroborationMarker(array $evidence,array $corroboratedLegacyScopes):?string{
         $scopes=self::legacyMeetScopes($evidence);
         if($scopes===array()||count($scopes)>64)return null;
-        $mask=0;
+        // Build the 64-bit mask as hex nibbles without ever materialising a signed PHP integer or
+        // float, so bits 0..63 including bit 63 round-trip exactly on 64-bit PHP.
+        $nibbles=array_fill(0,16,'0');
         foreach($scopes as$index=>$scope){
-            if(isset($corroboratedLegacyScopes[$scope]))$mask|=1<<$index;
+            if(!isset($corroboratedLegacyScopes[$scope]))continue;
+            $position=15-intdiv($index,4);
+            $bit=$index%4;
+            $nibbles[$position]=dechex(hexdec($nibbles[$position])|(1<<$bit));
         }
-        return sprintf('%016x',$mask);
+        return implode('',$nibbles);
     }
 
     /**
      * Reconstruct the decision-time corroborated legacy scopes from a stored marker mask.
      *
+     * Rejects any bit set beyond the known legacy scope count so a malformed or over-wide marker
+     * can never silently narrow or widen the corroborated scope set. Decoding is nibble-based to
+     * avoid hexdec() converting values above PHP_INT_MAX into a float and losing low bits.
+     *
      * @param list<string> $legacyScopes
-     * @return array<string,true>|null null when the marker does not fit this evidence scope set
+     * @return array<string,true>|null null when the marker is malformed or has invalid marker bits
      */
     public static function legacyCorroborationScopes(array $legacyScopes,string $mask):?array{
         if(count($legacyScopes)>64||preg_match('/^[a-f0-9]{16}$/D',$mask)!==1)return null;
-        $bits=(int)hexdec($mask);
+        $bitSet=static function(string $hex,int $index):bool{
+            $position=15-intdiv($index,4);
+            $bit=$index%4;
+            return ((hexdec($hex[$position])>>$bit)&1)===1;
+        };
         $scopes=array();
         foreach($legacyScopes as$index=>$scope){
-            if(($bits&(1<<$index))!==0)$scopes[$scope]=true;
+            if($bitSet($mask,$index))$scopes[$scope]=true;
+        }
+        for($index=count($legacyScopes);$index<64;$index++){
+            if($bitSet($mask,$index))return null;
         }
         return $scopes;
     }

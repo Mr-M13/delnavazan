@@ -673,4 +673,31 @@ $meetSplitScope = $scopeRule::providerScope($meetSplitStudent);
 $legacySplit = $scopeRule::legacyScopedAssessment(array($meetTeacher, $meetSplitStudent), '2026-12-01 10:00:00', '2026-12-01 10:05:00', 7, 8, array($meetLegacyScope => true, $meetSplitScope => true));
 $assert($legacySplit['eligible'] === false && $legacySplit['seconds'] === 0 && in_array('overlap_below_threshold', $legacySplit['anomalies'], true), 'Corroborated legacy split-conference evidence must stay in administrator review.');
 
+/* Corroboration marker mask round-trips bit 63 and lower bits without float loss and rejects invalid bits. */
+$maskEvidence = array();
+for ($i = 0; $i < 64; $i++) {
+    $maskEvidence[] = (object) array(
+        'id' => $i + 1,
+        'provider_code' => 'google_meet',
+        'evidence_kind' => 'provider_interval',
+        'provider_session_digest' => hash('sha256', 'mask-session-' . $i),
+        'provenance_digest' => hash('sha256', 'mask-conference-' . $i),
+    );
+}
+$maskScopes = $scopeRule::legacyMeetScopes($maskEvidence);
+$assert(count($maskScopes) === 64, 'Mask fixture must expose 64 distinct legacy scopes.');
+$edgeCorroborated = array($maskScopes[0] => true, $maskScopes[63] => true);
+$edgeMask = $scopeRule::legacyCorroborationMarker($maskEvidence, $edgeCorroborated);
+$assert($edgeMask === '8000000000000001', 'Legacy corroboration mask must round-trip bit 0 and bit 63 exactly: ' . $edgeMask);
+$assert($scopeRule::legacyCorroborationScopes($maskScopes, (string) $edgeMask) === $edgeCorroborated, 'Legacy corroboration mask decode must recover bit 0 and bit 63 scopes exactly.');
+$assert($scopeRule::legacyCorroborationMarker($maskEvidence, array()) === '0000000000000000', 'No corroborated legacy scope must encode the zero mask.');
+$assert($scopeRule::legacyCorroborationScopes($maskScopes, '0000000000000000') === array(), 'Zero mask must decode to no corroborated scopes.');
+$allCorroborated = $scopeRule::legacyCorroborationMarker($maskEvidence, array_fill_keys($maskScopes, true));
+$assert($allCorroborated === 'ffffffffffffffff', 'All 64 corroborated legacy scopes must encode the full mask: ' . (string) $allCorroborated);
+$assert($scopeRule::legacyCorroborationScopes($maskScopes, (string) $allCorroborated) === array_fill_keys($maskScopes, true), 'Full mask must decode all 64 legacy scopes.');
+$oneScope = array($maskScopes[0]);
+$assert($scopeRule::legacyCorroborationScopes($oneScope, '0000000000000002') === null, 'A marker bit beyond the known legacy scope count must be rejected.');
+$assert($scopeRule::legacyCorroborationScopes($oneScope, '8000000000000001') === null, 'A high invalid marker bit must be rejected without float loss.');
+$assert($scopeRule::legacyCorroborationScopes($oneScope, 'zzzzzzzzzzzzzzzz') === null, 'A malformed marker must be rejected.');
+
 echo "Google Meet classroom rule unit passed\n";

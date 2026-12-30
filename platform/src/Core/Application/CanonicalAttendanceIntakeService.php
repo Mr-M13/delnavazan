@@ -466,6 +466,7 @@ final class CanonicalAttendanceIntakeService {
         if(!$version)throw new \InvalidArgumentException('schedule_version_conflict');
         $latest=$versions?$versions[count($versions)-1]:null;
         if(!$latest||(int)$latest->id!==$scheduleVersionId)throw new \InvalidArgumentException('schedule_version_conflict');
+        do_action('dzn_phase_2a2p_occurrence_locked',$lessonId,$scheduleVersionId);
         // Staff confirmation revalidates the exact applicable, ended canonical occurrence under
         // these occurrence locks, before the case or claim is written. Generic historical intake
         // passes no guard and keeps its existing behaviour.
@@ -791,20 +792,19 @@ final class CanonicalAttendanceIntakeService {
         if($outcomeId<1)throw new \InvalidArgumentException('attendance_settlement_review_required');
         do_action('dzn_phase_2a2p_before_settlement_acknowledgement',$caseId,$outcomeId);
         // Verify the exact delivered outcome and append the Phase-P settlement decision/command in
-        // one transaction while the canonical delivery aggregate lock remains held. The case row is
-        // locked first in the established case -> schedule/lesson lock order, then the delivery
-        // aggregate is verified and acknowledged under the same transaction. A correction or
-        // successor outcome can therefore never commit between verification and acknowledgement.
-        $fresh=null;
+        // one transaction while the canonical delivery aggregate lock remains held. Lock order is
+        // the established authority order shared with provider intake: identity root -> Enrolment
+        // -> Term -> Lesson -> schedule versions -> attendance case. The case row is locked only
+        // after the delivery aggregate, never before it, so concurrent provider intake and
+        // acknowledgement cannot deadlock, while a correction or successor outcome still cannot
+        // commit between delivery verification and acknowledgement.
         return (new CanonicalLessonDeliveryService())->withEffectiveDeliveredOutcome(
             (int)$case->lesson_id,
             $outcomeId,
-            function() use($caseId,$outcomeId,&$fresh):int{
-                return $this->recordSettlementResultWithinTransaction($caseId,$outcomeId,$fresh);
-            },
-            function() use($caseId,&$fresh):void{
+            function() use($caseId,$outcomeId):int{
                 $fresh=$this->repository->caseById($caseId,true);
                 if(!$fresh)throw new \InvalidArgumentException('canonical_attendance_case_required');
+                return $this->recordSettlementResultWithinTransaction($caseId,$outcomeId,$fresh);
             }
         );
     }

@@ -128,20 +128,23 @@ final class CanonicalAttendanceReadService {
         // Legacy-backed decisions store decision-time organizer-exclusion corroboration. Live
         // corroboration may later change because a liaison mapping is revoked, the classroom is
         // retired or a corroboration read fails; those are mutable authority changes, not stored
-        // evidence corruption. Recompute the exact decision-time assessment from the stored marker
-        // (and, for pre-marker decisions, from all/none/current corroboration states) so a valid
-        // historical assessment stays readable while a tampered stored overlap still fails closed.
+        // evidence corruption. A marked decision is always validated against the exact decision-time
+        // assessment regardless of the live value, so tampering the stored overlap to the current
+        // live overlap (for example 0 after revocation) still fails closed. Unmarked pre-marker
+        // decisions remain read-only historical evidence whose exact decision-time inputs cannot be
+        // proven; they are compatible only with a legitimate corroboration-state assessment.
+        $legacyDecisionProven=false;
         $legacyCompatible=false;
-        if($legacyMeetEvidence&&!$historicalAssessmentFormat&&!$reassessmentMatchesRecorded){
+        if($legacyMeetEvidence&&!$historicalAssessmentFormat){
             if($decisionLegacyCorroborationMarker!==null){
                 $decisionScopes=CanonicalAttendanceRule::legacyCorroborationScopes($legacyMeetScopes,$decisionLegacyCorroborationMarker);
-                if($decisionScopes!==null){
-                    $decisionAssessment=CanonicalAttendanceRule::isLegacy((string)($case->rule_version??''))
-                        ? CanonicalAttendanceRule::legacyScopedAssessment($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,(int)$case->teacher_id,(int)$case->student_id,$decisionScopes)
-                        : CanonicalAttendanceRule::assessScopedPresence($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,$decisionScopes);
-                    $legacyCompatible=$recordedOverlap===(int)$decisionAssessment['seconds'];
-                }
-            }else{
+                if($decisionScopes===null)throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
+                $decisionAssessment=CanonicalAttendanceRule::isLegacy((string)($case->rule_version??''))
+                    ? CanonicalAttendanceRule::legacyScopedAssessment($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,(int)$case->teacher_id,(int)$case->student_id,$decisionScopes)
+                    : CanonicalAttendanceRule::assessScopedPresence($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,$decisionScopes);
+                if($recordedOverlap!==(int)$decisionAssessment['seconds'])throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
+                $legacyDecisionProven=true;
+            }elseif(!$reassessmentMatchesRecorded){
                 $candidateSets=array(array(),array_fill_keys($legacyMeetScopes,true));
                 if(count($legacyMeetScopes)<=8){
                     $scopeCount=count($legacyMeetScopes);
@@ -157,9 +160,9 @@ final class CanonicalAttendanceReadService {
                         : CanonicalAttendanceRule::assessScopedPresence($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,$candidateScopes);
                     if($recordedOverlap===(int)$candidateAssessment['seconds']){$legacyCompatible=true;break;}
                 }
+                if(!$legacyCompatible)throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
             }
         }
-        if($legacyMeetEvidence&&!$historicalAssessmentFormat&&!$reassessmentMatchesRecorded&&!$legacyCompatible)throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
         if(!$reassessmentMatchesRecorded&&!$historicalAssessmentFormat&&!$legacyMeetEvidence)throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
         $decisionAnomalies=array();$decisionKinds=array();
         foreach($anomalies as$anomaly)$decisionAnomalies[]=(string)$anomaly->code;
@@ -212,6 +215,7 @@ final class CanonicalAttendanceReadService {
                 'legacy_corroboration_current'=>$currentLegacyCorroborationMarker,
                 'legacy_corroboration_changed'=>$legacyCorroborationChanged,
                 'legacy_corroboration_status'=>$legacyCorroborationStatus,
+                'legacy_corroboration_decision_proven'=>$legacyDecisionProven,
                 'reassessment_matches_recorded'=>$reassessmentMatchesRecorded,
                 'segments'=>$assessment['segments'],
                 'automatic_success_eligible'=>(bool)$assessment['eligible']&&empty($assessment['anomalies']),

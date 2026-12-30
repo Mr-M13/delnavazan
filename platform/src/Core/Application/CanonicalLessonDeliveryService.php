@@ -103,20 +103,22 @@ final class CanonicalLessonDeliveryService {
     /**
      * Transaction-aware delivery verification seam.
      *
-     * Locks the complete canonical delivery aggregate, verifies the exact effective delivered
+     * Locks the complete canonical delivery aggregate in the established authority order (identity
+     * root -> Enrolment -> Term -> Lesson -> lifecycle evidence -> schedule versions/events ->
+     * outcomes -> commands -> obligations -> assignment), verifies the exact effective delivered
      * outcome id, then runs the caller's acknowledgement work on the same connection while the
-     * canonical lock is still held. An optional predecessor callback runs inside the same
-     * transaction before the aggregate lock (for example to lock the Phase-P case row in the
-     * established case -> schedule/lesson order). Neither callback may begin, commit or roll back
-     * its own transaction. This closes the check-then-write gap between final delivery
-     * verification and Phase-P settlement decision/command acknowledgement.
+     * canonical lock is still held. This aggregate-first order matches provider intake
+     * (root -> Lesson/schedule -> attendance case), so the caller locks the Phase-P case row after
+     * this method acquires the aggregate; the order must never be inverted. The callback must not
+     * begin, commit or roll back its own transaction. This closes the check-then-write gap between
+     * final delivery verification and Phase-P settlement decision/command acknowledgement without
+     * introducing an intake/acknowledgement deadlock.
      */
-    public function withEffectiveDeliveredOutcome(int $lessonId,int $expectedOutcomeId,callable $work,?callable $beforeAggregate=null):mixed{
+    public function withEffectiveDeliveredOutcome(int $lessonId,int $expectedOutcomeId,callable $work):mixed{
         $this->capability();
         if($lessonId<1||$expectedOutcomeId<1)throw new \InvalidArgumentException('attendance_settlement_review_required');
         $this->repository->begin();
         try{
-            if($beforeAggregate!==null)$beforeAggregate();
             [, , , , $outcomes] = $this->lockAggregate($lessonId,'verify_delivered_outcome');
             $effective=CanonicalLessonDeliveryValidator::effective($outcomes);
             if(!$effective||(int)$effective->id!==$expectedOutcomeId||(string)$effective->outcome_code!=='delivered')throw new \InvalidArgumentException('attendance_settlement_review_required');

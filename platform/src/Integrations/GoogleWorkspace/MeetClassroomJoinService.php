@@ -197,18 +197,40 @@ final class MeetClassroomJoinService {
     }
 
     public function forBooking(string $confirmationUid,string $role):?string{
+        $authorised=$this->authorisedBookingJoin($confirmationUid,$role);
+        return $authorised===null?null:(string)$authorised['target'];
+    }
+
+    /**
+     * Resolve the central booking join target together with the exact classroom and confirmation
+     * version that authorised it, so the caller can stamp an attendance claim with that authorised
+     * binding rather than re-reading a newer occurrence after a reschedule.
+     *
+     * @return array{target:string,classroom_id:int,confirmation_id:int,confirmation_version:int}|null
+     */
+    public function authorisedBookingJoin(string $confirmationUid,string $role):?array{
         if(!in_array($role,array('teacher','student'),true))return null;
         $confirmationUid=trim($confirmationUid);
         if(!preg_match('/^[0-9A-Z]{26}$/D',$confirmationUid))return null;
         $principal=(new PortalPrincipalResolver())->resolve($role);
         $row=$this->bookings->confirmedForParticipant($confirmationUid,$role,(int)$principal['id']);
-        if(!$row)return null;
+        if(!$row||(string)($row->confirmation_state??'')!=='confirmed')return null;
+        $confirmationVersion=(int)($row->confirmation_version??0);
+        if($confirmationVersion<1)return null;
         if(!$this->withinWindow((string)$row->starts_at_utc,(string)$row->ends_at_utc))return null;
         $classroom=$this->repository->activeClassroomForBooking((int)$row->confirmation_id);
-        if(!$classroom||!MeetCoHostRule::isReady((string)$classroom->classroom_state,(string)($classroom->cohost_state??'')))return null;
+        if(!$classroom||(int)($classroom->booking_confirmation_id??0)!==(int)$row->confirmation_id
+            ||!MeetCoHostRule::isReady((string)$classroom->classroom_state,(string)($classroom->cohost_state??'')))return null;
         $references=$this->openReferences($classroom);
         if($references===null||!MeetCoHostRule::spaceMatches($classroom,$references))return null;
-        return $this->openUri($classroom);
+        $uri=$this->openUri($classroom);
+        if($uri===null)return null;
+        return array(
+            'target'=>$uri,
+            'classroom_id'=>(int)$classroom->id,
+            'confirmation_id'=>(int)$row->confirmation_id,
+            'confirmation_version'=>$confirmationVersion,
+        );
     }
 
     /**

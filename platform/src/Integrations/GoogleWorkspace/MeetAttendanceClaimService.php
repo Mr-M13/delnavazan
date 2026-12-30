@@ -78,15 +78,59 @@ final class MeetAttendanceClaimService {
         if($classroom)(new self())->record((int)$classroom->id,$role,(int)get_current_user_id());
     }
 
-    /** Claim from the introductory booking join action. */
-    public static function forBookingUid(string $confirmationUid,string $role):void{
-        global $wpdb;
-        $confirmationUid=trim($confirmationUid);
-        if($confirmationUid===''||!isset($wpdb)||!is_object($wpdb))return;
-        $confirmationId=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$wpdb->prefix}dzn_booking_request_confirmations WHERE uid=%s LIMIT 1",$confirmationUid));
-        if($confirmationId<1)return;
-        $classroom=(new GoogleWorkspaceRepository())->activeClassroomForBooking($confirmationId);
-        if($classroom)(new self())->record((int)$classroom->id,$role,(int)get_current_user_id());
+    /**
+     * Record a best-effort claim only for the exact classroom and confirmation version that
+     * authorised the join. The version is carried from join resolution and never re-read here; if
+     * the classroom/confirmation binding is stale at persistence time the claim is skipped.
+     */
+    public static function forAuthorizedBookingJoin(int $classroomId,int $confirmationId,int $confirmationVersion,string $role):void{
+        if($classroomId<1||$confirmationId<1||$confirmationVersion<1||!in_array($role,array('teacher','student'),true))return;
+        $userId=(int)get_current_user_id();
+        if($userId<1)return;
+        (new self())->recordAuthorizedBooking($classroomId,$confirmationId,$confirmationVersion,$role,$userId);
+    }
+
+    /**
+     * Persist one booking join claim stamped with the authorised confirmation version after
+     * re-proving that the exact classroom/confirmation binding still matches it. Best-effort: any
+     * stale binding or write failure skips the claim and never blocks the join redirect.
+     */
+    public function recordAuthorizedBooking(int $classroomId,int $confirmationId,int $confirmationVersion,string $role,int $userId,?int $at=null):bool{
+        if($classroomId<1||$confirmationId<1||$confirmationVersion<1||$userId<1||!in_array($role,array('teacher','student'),true))return false;
+        if(!$this->authorizedBookingBindingCurrent($classroomId,$confirmationId,$confirmationVersion))return false;
+        $timestamp=$at??time();
+        try{
+            $this->repository->insertEvent(array(
+                'uid'=>Identifier::uid(),'classroom_id'=>$classroomId,'operation'=>self::OPERATION,
+                'command_digest'=>hash('sha256','attendance-claim:'.$classroomId.':'.$role.':'.$userId.':'.$timestamp),
+                'result_state'=>$role,'reason_code'=>'portal_join',
+                'provider_http_status'=>null,'provider_error_class'=>null,
+                'provider_detail'=>self::claimVersionDetail($confirmationVersion),
+                'payload_digest'=>hash('sha256',$classroomId.'|'.$role.'|'.$userId),
+                'created_at'=>gmdate('Y-m-d H:i:s',$timestamp),'created_by'=>$userId,
+            ));
+            return true;
+        }catch(\Throwable){
+            return false;
+        }
+    }
+
+    private function authorizedBookingBindingCurrent(int $classroomId,int $confirmationId,int $confirmationVersion):bool{
+        try{
+            $classroom=$this->repository->classroom($classroomId);
+            if(!$classroom||(int)($classroom->lesson_id??0)>0
+                ||(int)($classroom->booking_confirmation_id??0)!==$confirmationId
+                ||(int)($classroom->active_slot??0)!==1
+                ||!in_array((string)($classroom->classroom_state??''),array('ready','rescheduled'),true))return false;
+            $confirmation=$this->repository->bookingConfirmationRow($confirmationId);
+            if(!$confirmation||(string)($confirmation->state??'')!=='confirmed'
+                ||(int)($confirmation->version??0)!==$confirmationVersion)return false;
+            if((string)($classroom->starts_at_utc??'')!==(string)($confirmation->starts_at_utc??'')
+                ||(string)($classroom->ends_at_utc??'')!==(string)($confirmation->ends_at_utc??''))return false;
+            return true;
+        }catch(\Throwable){
+            return false;
+        }
     }
 
     /**

@@ -64,7 +64,19 @@ final class CanonicalAttendanceSettlementService {
         $uid=(string)$case->uid;
         $latestDecision=$this->repository->latestDecision($caseId);
         $adminIntent=$this->isAdministrativeSettlementIntent($latestDecision);
-        if($state==='settlement_pending'&&$adjudicated&&!$adminIntent)throw new \InvalidArgumentException('attendance_settlement_not_pending');
+        if($state==='settlement_pending'&&$adjudicated&&!$adminIntent){
+            // The case and latest decision are separate reads; a concurrent settlement or
+            // adjudication may have committed between them. Re-read both together before refusing
+            // so an exact concurrent convergence is never misreported as not-pending.
+            $fresh=$this->repository->caseById($caseId);
+            $freshLatest=$this->repository->latestDecision($caseId);
+            $freshAdminIntent=$this->isAdministrativeSettlementIntent($freshLatest);
+            if($fresh&&((string)$fresh->state==='settled'||$freshAdminIntent)){
+                $case=$fresh;$state=(string)$fresh->state;$latestDecision=$freshLatest;$adminIntent=$freshAdminIntent;
+            }else{
+                throw new \InvalidArgumentException('attendance_settlement_not_pending');
+            }
+        }
         $observedDeliveredOutcomeId=null;
         if($state==='settlement_pending'&&!$adjudicated&&!$adminIntent){
             $gate=$this->automaticSettlementGate($case);

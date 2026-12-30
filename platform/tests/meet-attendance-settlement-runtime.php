@@ -3472,7 +3472,13 @@ try{
     $readLessonId=(int)$legacyReadback['occurrence']['lesson_id'];
     $readVersionId=(int)$legacyReadback['occurrence']['version_id'];
     $readCase=$caseFor($readLessonId,$readVersionId);
-    dzn_mas_assert($readCase!==null&&(string)$readCase->state==='settlement_pending','legacy readback fixture must begin pending from a corroborated scoped assessment');
+    $readLesson=(new CanonicalLessonAuthorityRepository())->lesson($readLessonId);
+    dzn_mas_assert($readCase!==null&&$readLesson!==null&&(string)$readCase->state==='settlement_pending','legacy readback fixture must begin pending from a corroborated scoped assessment');
+    $assessReflection=new ReflectionClass(CanonicalAttendanceIntakeService::class);
+    $assessMethod=$assessReflection->getMethod('assessAndDecide');
+    $assessMethod->setAccessible(true);
+    $readbackAssessment=$assessMethod->invoke($intake,$readCase,$readLesson);
+    dzn_mas_assert(!empty($readbackAssessment['eligible']),'legacy readback fixture must record a corroborated legacy scoped assessment');
     $readbackDecision=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment' ORDER BY decision_sequence DESC,id DESC LIMIT 1",(int)$readCase->id));
     dzn_mas_assert($readbackDecision!==null&&preg_match('/^scoped_automatically_eligible_l[a-f0-9]{16}$/D',(string)$readbackDecision->decision_basis)===1,'legacy readback fixture must persist a legacy corroboration mask marker in the assessment basis');
     $readbackDecisionId=(int)$readbackDecision->id;

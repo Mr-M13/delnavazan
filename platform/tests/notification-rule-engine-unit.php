@@ -1303,6 +1303,22 @@ $legacySmsAttempts = $legacySmsId > 0 ? $GLOBALS['wpdb']->get_results("SELECT * 
 $legacySmsLog = $legacySmsId > 0 ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_logs WHERE delivery_id=" . $legacySmsId . " AND code='handoff_review_required' ORDER BY id DESC LIMIT 1") : null;
 check('ORP-NOT-005: legacy SMS send_refused is unverifiable and blocked from resend', $legacySmsResult === false && count($GLOBALS['dzn_http_calls']) === $httpBeforeLegacy && is_object($legacySmsRow) && (string) $legacySmsRow->state === 'failed' && (string) $legacySmsRow->last_error_code === 'handoff_outcome_unknown' && count($legacySmsAttempts) === 1 && is_object($legacySmsLog) && str_contains((string) $legacySmsLog->detail, 'prior_attempt_not_proven_non_accepted'));
 
+$eng = engine();
+NotificationRuleCutoverService::set('lesson.cancelled.teacher', true, 1, 'test');
+$ridLegacySmsValidation = $eng->createRule(ruleInput('lesson.cancelled.teacher', array('name' => 'ORP-NOT-005 legacy sms parameter validation', 'channels' => array('sms'), 'recipients' => array('teacher'))), 1);
+NotificationRuleEventPublisher::dispatch('lesson.cancelled.teacher', 'lesson', 3, $lessonFacts, 'orp_not_005_legacy_sms_validation:1');
+$eng->processPendingEvents(200);
+$legacyValidationRows = deliveriesFor('lesson.cancelled.teacher', $ridLegacySmsValidation);
+$legacyValidationId = count($legacyValidationRows) === 1 ? (int) $legacyValidationRows[0]->id : 0;
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_notification_rule_deliveries SET state='queued', attempt_count=1, last_error_code='requeued_after_sms_114_fix', scheduled_for='2000-01-01 00:00:00' WHERE id=" . $legacyValidationId);
+$GLOBALS['wpdb']->query("INSERT INTO wp_dzn_notification_rule_attempts (delivery_id,attempt_sequence,channel,state,outcome_code,attempted_at,finished_at,created_at,updated_at) VALUES (" . $legacyValidationId . ",1,'sms','failed','parameter_validation_114','2026-01-01 00:00:00','2026-01-01 00:00:00','2026-01-01 00:00:00','2026-01-01 00:00:00')");
+$httpBeforeLegacyValidation = count($GLOBALS['dzn_http_calls']);
+$legacyValidationResult = $legacyValidationId > 0 ? $eng->handOffDelivery($legacyValidationId) : null;
+$legacyValidationRow = $legacyValidationId > 0 ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_deliveries WHERE id=" . $legacyValidationId) : null;
+$legacyValidationAttempts = $legacyValidationId > 0 ? $GLOBALS['wpdb']->get_results("SELECT * FROM wp_dzn_notification_rule_attempts WHERE delivery_id=" . $legacyValidationId) : array();
+$legacyValidationLog = $legacyValidationId > 0 ? $GLOBALS['wpdb']->get_row("SELECT * FROM wp_dzn_notification_rule_logs WHERE delivery_id=" . $legacyValidationId . " AND code='handoff_review_required' ORDER BY id DESC LIMIT 1") : null;
+check('ORP-NOT-005: requeued legacy parameter_validation_114 attempt is unverifiable and blocked', $legacyValidationResult === false && count($GLOBALS['dzn_http_calls']) === $httpBeforeLegacyValidation && is_object($legacyValidationRow) && (string) $legacyValidationRow->state === 'failed' && (string) $legacyValidationRow->last_error_code === 'handoff_outcome_unknown' && count($legacyValidationAttempts) === 1 && (string) $legacyValidationAttempts[0]->outcome_code === 'parameter_validation_114' && is_object($legacyValidationLog) && str_contains((string) $legacyValidationLog->detail, 'prior_attempt_not_proven_non_accepted'));
+
 $engineReflection = new \ReflectionClass(\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEngine::class);
 $engineProbe = $engineReflection->newInstanceWithoutConstructor();
 $normaliseProbe = $engineReflection->getMethod('normaliseProviderResult');

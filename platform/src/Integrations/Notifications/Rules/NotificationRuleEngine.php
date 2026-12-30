@@ -374,7 +374,10 @@ final class NotificationRuleEngine {
                 $failure = trim((string) ($result['permanent_failure'] ?? ''));
                 $outcome = $failure !== '' ? $failure : (string) ($result['reason'] ?? 'unknown');
                 if (!empty($result['terminal'])) {
-                    $outcome = 'parameter_validation' . (!empty($result['provider_code']) ? '_' . (int) $result['provider_code'] : '');
+                    // New verified terminal refusals are explicitly prefixed; legacy bare
+                    // parameter_validation codes are diagnostic only and never authorize retry.
+                    $terminalCode = 'parameter_validation' . (!empty($result['provider_code']) ? '_' . (int) $result['provider_code'] : '');
+                    $outcome = 'refused_' . $terminalCode;
                     $terminalReason = $outcome;
                 } else {
                     // Mark a newly established confirmed refusal distinctly from legacy bare
@@ -564,7 +567,6 @@ final class NotificationRuleEngine {
         // New attempts explicitly mark confirmed refusals with the refused_ prefix; legacy
         // pre-send/pre-provider refusals remain safe only for these exact codes/prefixes.
         if (str_starts_with($outcome, 'refused_')) return true;
-        if (in_array($outcome, array('parameter_validation', 'parameter_validation_114'), true)) return true;
         $confirmed = array(
             'contact_unusable', 'website_unavailable', 'website_render_failed', 'sms_render_failed',
             'sms_copy_unavailable', 'template_not_mapped', 'variable_contract_mismatch', 'unknown_channel',

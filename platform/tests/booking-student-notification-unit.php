@@ -150,15 +150,39 @@ namespace {
     $assert($suppressedResult['state']==='cancelled'&&$suppressedOnly->row->last_error_code==='email_disabled_by_administrator','A suppressed email with no accepted mobile transport must remain cancelled.');
     $assert(count($mailCalls)===1,'A suppressed notification must not reach the mailer.');
 
-    // A queued notification that is retried or reclaimed after the switch was turned off must not
-    // reach the mailer, and the switch must not touch the booking record.
+    // A legacy retry without per-channel proof that email was unaccepted must be preserved for
+    // ambiguity review, never replayed (for example after a false mail plus skipped mobile).
+    $legacySkipped=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository('retryable',1);
+    $legacySkipped->row->last_error_code='mobile_no_enabled_mobile_channel';
+    $legacySkipped->row->next_attempt_at=null;
+    $legacySkippedMailBefore=count($mailCalls);$legacySkippedMobileBefore=count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls);
+    $legacySkippedResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$legacySkipped);
+    $assert($legacySkippedResult['state']==='failed'&&str_starts_with((string)$legacySkipped->row->last_error_code,'handoff_outcome_unknown')&&str_contains((string)$legacySkipped->row->last_error_code,'no_enabled_mobile_channel')&&$legacySkipped->row->next_attempt_at===null,'A legacy retry with only a generic mobile-skipped diagnostic must block for ambiguity review.');
+    $assert(count($mailCalls)===$legacySkippedMailBefore&&count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls)===$legacySkippedMobileBefore,'A legacy ambiguous Student retry must produce zero transport calls.');
+    $assert((int)$legacySkipped->row->attempt_count===1,'A legacy ambiguous Student retry must preserve recorded attempts.');
+
+    // A queued notification with explicit positive pre-send evidence that is retried after the
+    // switch was turned off must not reach the mailer, and the switch must not touch the booking record.
     $retried=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository('retryable',1);
+    $retried->row->last_error_code='pre_send_retryable_skipped_not_attempted';
     $retried->row->next_attempt_at=null;
     $retriedBefore=clone $retried->row;
     $retriedResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$retried);
     $assert($retriedResult['state']==='cancelled'&&$retried->row->last_error_code==='email_disabled_by_administrator','A retrying notification must respect the current email switch.');
     $assert(count($mailCalls)===1,'A retrying notification must not reach the mailer while email is disabled.');
     $assert($retried->row->delivery_state===$retriedBefore->delivery_state&&$retried->row->lifecycle_status===$retriedBefore->lifecycle_status&&$retried->row->resolution_state===$retriedBefore->resolution_state,'Suppression must not alter the booking delivery, lifecycle or resolution state.');
+
+    // Governed SMS-114 recovery requeue marker remains retryable.
+    \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=true;
+    $GLOBALS['mailAccepts']=true;
+    \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'accepted','channel'=>'whatsapp');
+    $smsRecovered=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository('retryable',3);
+    $smsRecovered->row->notification_kind='term_payment_teacher';
+    $smsRecovered->row->last_error_code='requeued_after_sms_114_fix';
+    $smsRecovered->row->next_attempt_at=null;
+    $smsRecoveredResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$smsRecovered);
+    $assert($smsRecoveredResult['state']==='handed_off'&&$smsRecovered->row->handed_off_at!==null,'A governed SMS-114 recovery requeue must remain retryable.');
+    $GLOBALS['mailAccepts']=true;
 
     $reclaimed=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository('sending',1);
     $reclaimedMailBefore=count($mailCalls);
@@ -201,7 +225,7 @@ namespace {
     $legacyAmbiguous->row->last_error_code='mobile_retryable_whatsapp';
     $legacyMailBefore=count($mailCalls);$legacyMobileBefore=count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls);
     $legacyResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$legacyAmbiguous);
-    $assert($legacyResult['state']==='failed'&&$legacyAmbiguous->row->last_error_code==='handoff_outcome_unknown'&&$legacyAmbiguous->row->next_attempt_at===null,'A legacy retryable ambiguous row must block instead of resending.');
+    $assert($legacyResult['state']==='failed'&&$legacyAmbiguous->row->last_error_code==='mobile_retryable_whatsapp'&&$legacyAmbiguous->row->next_attempt_at===null,'A legacy retryable ambiguous row must block while preserving its diagnostic code.');
     $assert(count($mailCalls)===$legacyMailBefore&&count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls)===$legacyMobileBefore,'A legacy ambiguous row must not reach any transport.');
 
     $exhausted=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository('sending',3);

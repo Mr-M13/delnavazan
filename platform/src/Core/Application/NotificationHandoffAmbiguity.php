@@ -10,6 +10,10 @@ namespace Delnavazan\Platform\Core\Application;
 final class NotificationHandoffAmbiguity {
     /** Exact persisted codes that represent an unknown provider hand-off. */
     public const EXACT_CODES = array('handoff_outcome_unknown', 'handoff_unknown', 'sms_outcome_unknown');
+    /** Explicit positive marker persisted only when a retry attempt proved no transport accepted. */
+    public const PRE_SEND_RETRY_CODE = 'pre_send_retryable';
+    /** Explicit marker written by the governed operator SMS-114 recovery command. */
+    public const PROTECTED_SMS114_REQUEUE_CODE = 'requeued_after_sms_114_fix';
 
     public static function isCode(?string $code): bool {
         $code = trim((string) $code);

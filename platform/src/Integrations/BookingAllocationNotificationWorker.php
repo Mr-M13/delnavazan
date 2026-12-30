@@ -44,11 +44,15 @@ final class BookingAllocationNotificationWorker {
             if(!$row||!in_array($row->state,array('queued','retryable','sending'),true)){$repo->commit();return;}
             $active=$row->offer_state==='pending'&&(int)$row->active_slot===1&&(string)$row->deadline_at>$now&&$row->lifecycle_status==='submitted'&&$row->resolution_state==='unresolved'&&$row->privacy_erased_at===null;
             if(!$active){$repo->updateNotification($id,(string)$row->state,array('state'=>'cancelled','next_attempt_at'=>null,'updated_at'=>$now));$repo->commit();return;}
-            // Rows persisted retryable by the previous release after an ambiguous SMS outcome
-            // must be blocked before a new lease/transport call, not resent once on upgrade.
-            if((string)$row->state==='retryable'&&NotificationHandoffAmbiguity::isCode($row->last_error_code??null)){
-                $repo->updateNotification($id,'retryable',array('state'=>'failed','last_error_code'=>(string)($row->last_error_code??'sms_outcome_unknown'),'next_attempt_at'=>null,'lease_expires_at'=>null,'updated_at'=>$now));
-                $repo->commit();return;
+            // A legacy allocation retry has no per-channel proof that email was unaccepted;
+            // allow retry only with the explicit new pre-send/confirmed marker.
+            if((string)$row->state==='retryable'){
+                $lastCode=(string)($row->last_error_code??'');
+                if(!str_starts_with($lastCode,NotificationHandoffAmbiguity::PRE_SEND_RETRY_CODE)){
+                    $blocked=NotificationHandoffAmbiguity::isCode($lastCode)?$lastCode:NotificationHandoffAmbiguity::combine('handoff_outcome_unknown',$lastCode);
+                    $repo->updateNotification($id,'retryable',array('state'=>'failed','last_error_code'=>$blocked,'next_attempt_at'=>null,'lease_expires_at'=>null,'updated_at'=>$now));
+                    $repo->commit();return;
+                }
             }
             if($row->state==='sending'){
                 // A previous process may have handed mail to the provider. Never
@@ -125,8 +129,9 @@ final class BookingAllocationNotificationWorker {
                 $data=array('state'=>'failed','last_error_code'=>$error,'next_attempt_at'=>null);
             }
             elseif($suppressed){$data=array('state'=>'cancelled','last_error_code'=>'email_disabled_by_administrator','next_attempt_at'=>null);}
+            elseif((string)($sms['state']??'')==='retryable'){$data=array('state'=>'failed','last_error_code'=>NotificationHandoffAmbiguity::combine('sms_outcome_unknown',(string)($sms['diagnostic']??'')),'next_attempt_at'=>null);}
             elseif($attempt>=3){$data=array('state'=>'failed','last_error_code'=>($sms['diagnostic']??null)?:'send_refused','next_attempt_at'=>null);}
-            else{$data=array('state'=>'retryable','last_error_code'=>($sms['diagnostic']??null)?:'send_refused','next_attempt_at'=>gmdate('Y-m-d H:i:s',time()+300));}
+            else{$data=array('state'=>'retryable','last_error_code'=>NotificationHandoffAmbiguity::combine(NotificationHandoffAmbiguity::PRE_SEND_RETRY_CODE,(string)($sms['diagnostic']??'')),'next_attempt_at'=>gmdate('Y-m-d H:i:s',time()+300));}
             $repo->updateNotification($id,'sending',$data+array('lease_expires_at'=>null,'updated_at'=>$now));$repo->commit();
         }catch(\Throwable $error){$repo->rollback();throw $error;}
     }

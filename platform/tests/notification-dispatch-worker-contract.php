@@ -7,5 +7,7 @@ if(strpos($p,"gmdate('YmdHis')")!==false)throw new RuntimeException('Worker run 
 if(strpos($p,'wp_schedule_event')!==false||strpos($p,'add_action')!==false)throw new RuntimeException('Worker must remain unregistered until live bindings exist');
 /* The required source gate also executes the worker recovery-scan boundary unit. */
 (static function (): void { require __DIR__ . '/notification-dispatch-worker-recovery-unit.php'; })();
+/* ORP-NOT-005: the canonical ambiguity/rearm proof runs on the real composite -> service -> worker path. */
+(static function (): void { require __DIR__ . '/notification-dispatch-ambiguity-unit.php'; })();
 
 echo "Notification dispatch worker source contract passed\n";

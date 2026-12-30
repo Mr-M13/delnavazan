@@ -308,6 +308,15 @@ final class NotificationRule {
     public const LEASE_CANCELLED_OUTCOMES=array('cancelled','suppressed','expired');
     /** The closed, channel-neutral terminal-reason vocabulary (§6.6). */
     public const TERMINAL_REASONS=array('contact_unusable','send_refused','no_route','provider_outcome_unknown');
+    /** ORP-NOT-005: bounded per-channel outcome vocabulary for composite hand-off diagnostics. */
+    public const CHANNEL_OUTCOMES=array('acknowledged','refused','ambiguous','retryable','unknown');
+    /** ORP-NOT-005: prefix of a safe bounded partial-acknowledgement diagnostic code. */
+    public const ACKNOWLEDGED_PARTIAL_PREFIX='ack_partial:';
+    /** ORP-NOT-005: fallback partial-acknowledgement codes when the per-channel map exceeds 64 chars. */
+    public const ACKNOWLEDGED_PARTIAL_FALLBACKS=array(
+        'acknowledged_partial_ambiguity','acknowledged_partial_retryable',
+        'acknowledged_partial_refusal','acknowledged_partial_unknown',
+    );
     /** The two exhaustion codes, written on the notification alone (§6.6/§9). */
     public const CEILING_EXHAUSTION_CODE='retry_exhausted';
     public const WINDOW_EXHAUSTION_CODE='retry_window_exhausted';
@@ -526,6 +535,14 @@ final class NotificationRule {
     public static function retryParameters():array{return self::RETRY_PARAMETERS;}
     public static function retryBaseline():array{return self::RETRY_BASELINE;}
     public static function terminalReason(string $code):bool{return in_array($code,self::TERMINAL_REASONS,true);}
+    /** ORP-NOT-005: prove a bounded acknowledgement diagnostic is one of the safe closed shapes. */
+    public static function acknowledgementDiagnostic(string $code):bool{
+        if($code===''||$code===self::ACKNOWLEDGED_OUTCOME)return true;
+        if(strlen($code)>64)return false;
+        if(in_array($code,self::ACKNOWLEDGED_PARTIAL_FALLBACKS,true))return true;
+        $outcome='(?:acknowledged|refused|ambiguous|retryable|unknown)';
+        return preg_match('/^'.preg_quote(self::ACKNOWLEDGED_PARTIAL_PREFIX,'/').'[a-z][a-z0-9_]{0,15}='.$outcome.'(?:,[a-z][a-z0-9_]{0,15}='.$outcome.')*$/',$code)===1;
+    }
     public static function nonTerminalClosureCode(string $failureClass):?string{return self::NON_TERMINAL_CLOSURE_CODES[$failureClass]??null;}
     /** The persisted closure class vocabulary: the three caller-declarable classes plus the two audited ones. */
     public static function closureClass(string $failureClass):bool{

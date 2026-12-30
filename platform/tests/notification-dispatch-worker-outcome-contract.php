@@ -8,7 +8,8 @@ require_once dirname(__DIR__).'/src/Core/Application/NotificationSystemActor.php
 require_once dirname(__DIR__).'/src/Core/Application/NotificationDispatchWorker.php';
 $cases=array(
  array('handoff'=>array('acknowledged'=>true),'outcome'=>'acknowledged','reason_code'=>'acknowledged'),
- array('handoff'=>array('acknowledged'=>true,'ambiguous'=>true),'outcome'=>'acknowledged','reason_code'=>'acknowledged'),
+ array('handoff'=>array('acknowledged'=>true,'ambiguous'=>true),'outcome'=>'acknowledged','reason_code'=>'acknowledged_partial_ambiguity'),
+ array('handoff'=>array('acknowledged'=>true,'channel_outcomes'=>array('whatsapp'=>'ambiguous','sms'=>'acknowledged')),'outcome'=>'acknowledged','reason_code'=>'ack_partial:sms=acknowledged,whatsapp=ambiguous'),
  array('handoff'=>array('acknowledged'=>false,'permanent_failure'=>'send_refused'),'outcome'=>'terminal','reason_code'=>'send_refused'),
  array('handoff'=>array('acknowledged'=>false,'permanent_failure'=>null,'ambiguous'=>true),'outcome'=>'terminal','reason_code'=>'provider_outcome_unknown'),
  array('handoff'=>array('acknowledged'=>false,'permanent_failure'=>null),'outcome'=>'terminal','reason_code'=>'provider_outcome_unknown'),

@@ -1,0 +1,475 @@
+<?php
+/**
+ * ORP-NOT-005: exercise the real composite transport -> dispatch service -> dispatch worker ->
+ * persisted attempt/outbox path in memory. No WordPress, database, network or provider is used.
+ *
+ * Proves: WhatsApp-only ambiguity closes non-retryable with no later provider call; accepted sibling
+ * plus ambiguous leg stays dispatched with a durable bounded partial-outcome diagnostic and never
+ * rearms; an explicit proven pre-send retry rearms and reaches the provider on the later pass.
+ */
+if (!defined('ABSPATH')) define('ABSPATH', dirname(__DIR__, 2) . '/');
+if (!class_exists('WP_User')) { class WP_User {} }
+if (!function_exists('is_user_logged_in')) { function is_user_logged_in(): bool { return true; } }
+if (!function_exists('current_user_can')) { function current_user_can(string $capability): bool { return true; } }
+if (!function_exists('get_current_user_id')) { function get_current_user_id(): int { return 1; } }
+if (!function_exists('wp_set_current_user')) { function wp_set_current_user(int $id): int { return $id; } }
+if (!function_exists('get_option')) { function get_option(string $key, $default = false) { return $key === 'dzn_notification_dispatch_user_id' ? 1 : $default; } }
+if (!function_exists('get_user_by')) { function get_user_by(string $field, $value) { return new WP_User(); } }
+if (!function_exists('user_can')) { function user_can($user, string $capability): bool { return true; } }
+if (!function_exists('wp_salt')) { function wp_salt(string $scheme = 'auth'): string { return hash('sha256', 'test-salt:' . $scheme); } }
+if (!function_exists('wp_json_encode')) { function wp_json_encode($value, int $flags = 0) { return json_encode($value, $flags); } }
+if (!function_exists('do_action')) { function do_action(...$args): void {} }
+
+final class DznAmbiguityFakeWpdb {
+    public string $prefix = 'wp_';
+    public int $insert_id = 0;
+    public string $last_error = '';
+    public array $tables = array();
+    private array $sequences = array();
+
+    public function reset(): void {
+        $this->tables = array();
+        $this->sequences = array();
+        $this->insert_id = 0;
+        $this->last_error = '';
+    }
+    public function suppress_errors($value = true) { return false; }
+    public function prepare($sql, ...$args) {
+        $i = 0;
+        return preg_replace_callback('/%[ds]/', function ($m) use (&$i, $args) {
+            $value = $args[$i++] ?? '';
+            if ($m[0] === '%d') return (string) (int) $value;
+            return "'" . str_replace("'", "''", (string) $value) . "'";
+        }, $sql);
+    }
+    public function query($sql) {
+        $sql = trim((string) $sql);
+        if (preg_match('/^(START TRANSACTION|COMMIT|ROLLBACK|SET TRANSACTION)/i', $sql)) return true;
+        if (preg_match('/^UPDATE\s+(\S+)\s+SET\s+(.*?)\s+WHERE\s+(.*)$/is', $sql, $m)) {
+            $table = $this->table($m[1]);
+            $set = $this->assignments($m[2]);
+            $count = 0;
+            foreach ($this->rows($table) as $index => $row) {
+                if (!$this->matchesWhere($row, $m[3])) continue;
+                foreach ($set as $column => $value) {
+                    if ($value === '__INCREMENT__') $row[$column] = (int) ($row[$column] ?? 0) + 1;
+                    else $row[$column] = $value;
+                }
+                $this->tables[$table][$index] = $row;
+                $count++;
+            }
+            return $count;
+        }
+        return true;
+    }
+    public function get_var($sql) {
+        $sql = (string) $sql;
+        if (preg_match('/COALESCE\(MAX\(event_sequence\),0\)\s+FROM\s+(\S+)\s+WHERE\s+([a-z_]+)\s*=\s*(\d+)/i', $sql, $m)) {
+            $max = 0;
+            foreach ($this->rows($this->table($m[1])) as $row) {
+                if ((int) ($row[$m[2]] ?? 0) === (int) $m[3]) $max = max($max, (int) ($row['event_sequence'] ?? 0));
+            }
+            return $max;
+        }
+        if (preg_match('/SELECT\s+attempt_count\s+FROM\s+(\S+)\s+WHERE\s+id\s*=\s*(\d+)/i', $sql, $m)) {
+            foreach ($this->rows($this->table($m[1])) as $row) if ((int) $row['id'] === (int) $m[2]) return (int) $row['attempt_count'];
+            return null;
+        }
+        return null;
+    }
+    public function get_row($sql) {
+        $sql = preg_replace('/\s+FOR UPDATE\s*$/i', '', trim((string) $sql));
+        if (!preg_match('/FROM\s+(\S+)(?:\s+WHERE\s+(.*?))?(?:\s+ORDER BY\s+.*?)?(?:\s+LIMIT\s+\d+)?$/i', $sql, $m)) return null;
+        $table = $this->table($m[1]);
+        $where = isset($m[2]) ? trim($m[2]) : '';
+        $rows = $this->rows($table);
+        if ($table === 'renewal_cycle_events') {
+            foreach ($rows as $row) {
+                if ((string) ($row['event_type'] ?? '') === 'lapsed' && (string) ($row['to_state'] ?? '') === 'lapsed') return (object) $row;
+            }
+            return null;
+        }
+        if ($rows === array()) return null;
+        foreach ($rows as $row) if ($this->matchesWhere($row, $where)) return (object) $row;
+        return null;
+    }
+    public function get_results($sql) {
+        $sql = trim((string) $sql);
+        $now = gmdate('Y-m-d H:i:s');
+        if (str_contains($sql, "state='leased'") && str_contains($sql, 'lease_expires_at<=')) {
+            $rows = array();
+            foreach ($this->rows('notification_attempts') as $row) {
+                if ((string) $row['state'] === 'leased' && $row['finished_at'] === null && (string) $row['lease_expires_at'] <= $now) $rows[] = (object) $row;
+            }
+            return $rows;
+        }
+        if (str_contains($sql, "state='handed_off'") && str_contains($sql, 'finished_at IS NULL')) return array();
+        if (str_contains($sql, 'JOIN wp_dzn_notifications n') && str_contains($sql, 'o.available_at<=')) {
+            $expiresAt = preg_match("/o\\.expires_at>'([^']+)'/", $sql, $a) ? $a[1] : $now;
+            $availableAt = preg_match("/o\\.available_at<='([^']+)'/", $sql, $b) ? $b[1] : $now;
+            $out = array();
+            foreach ($this->rows('platform_outbox') as $row) {
+                if (($row['leased_at'] ?? null) !== null || (string) $row['status'] !== 'queued') continue;
+                if ($row['scheduled_for'] === null || $row['expires_at'] === null) continue;
+                if ((string) $row['expires_at'] <= $expiresAt || (string) $row['available_at'] > $availableAt) continue;
+                $notification = null;
+                foreach ($this->rows('notifications') as $n) if ((int) $n['id'] === (int) $row['notification_id']) $notification = $n;
+                if (!$notification || (string) $notification['state'] !== 'queued') continue;
+                $out[] = (object) $row;
+            }
+            return $out;
+        }
+        if (str_contains($sql, 'JOIN wp_dzn_notifications n') && str_contains($sql, 'o.expires_at<=')) {
+            $limit = preg_match("/o\\.expires_at<='([^']+)'/", $sql, $a) ? $a[1] : $now;
+            $out = array();
+            foreach ($this->rows('platform_outbox') as $row) {
+                if (($row['leased_at'] ?? null) !== null || (string) $row['status'] !== 'queued') continue;
+                if ((string) $row['expires_at'] > $limit) continue;
+                foreach ($this->rows('notifications') as $n) {
+                    if ((int) $n['id'] === (int) $row['notification_id'] && (string) $n['state'] === 'queued') $out[] = (object) $row;
+                }
+            }
+            return $out;
+        }
+        if (!preg_match('/FROM\s+(\S+)(?:\s+WHERE\s+(.*?))?(?:\s+ORDER BY\s+(.*?))?(?:\s+LIMIT\s+\d+)?$/i', $sql, $m)) return array();
+        $table = $this->table($m[1]);
+        $where = isset($m[2]) ? trim($m[2]) : '';
+        $out = array();
+        foreach ($this->rows($table) as $row) if ($this->matchesWhere($row, $where)) $out[] = (object) $row;
+        $order = isset($m[3]) ? trim($m[3]) : '';
+        if (str_starts_with($order, 'event_sequence')) usort($out, static fn($a, $b) => (int) $a->event_sequence <=> (int) $b->event_sequence);
+        elseif (str_starts_with($order, 'attempt_sequence')) usort($out, static fn($a, $b) => (int) $a->attempt_sequence <=> (int) $b->attempt_sequence);
+        elseif (str_starts_with($order, 'rule_kind')) usort($out, static fn($a, $b) => strcmp((string) $a->rule_kind, (string) $b->rule_kind) ?: strcmp((string) $a->rule_code, (string) $b->rule_code) ?: ((int) $a->ordinal <=> (int) $b->ordinal));
+        return $out;
+    }
+    public function insert($table, array $data) {
+        $table = $this->table($table);
+        $this->sequences[$table] = ($this->sequences[$table] ?? 0) + 1;
+        if (!isset($data['id'])) $data['id'] = $this->sequences[$table];
+        else $this->sequences[$table] = max($this->sequences[$table], (int) $data['id']);
+        $data['_db_id'] = $data['id'];
+        $this->tables[$table][] = $data;
+        $this->insert_id = (int) $data['id'];
+        return 1;
+    }
+    public function update($table, array $data, array $where) {
+        $table = $this->table($table);
+        $count = 0;
+        foreach ($this->rows($table) as $index => $row) {
+            foreach ($where as $column => $value) {
+                if ($value === null) {
+                    if (($row[$column] ?? null) !== null) continue 2;
+                } elseif ((string) ($row[$column] ?? '') !== (string) $value) continue 2;
+            }
+            $changed = false;
+            foreach ($data as $column => $value) if (($row[$column] ?? null) !== $value) { $row[$column] = $value; $changed = true; }
+            $this->tables[$table][$index] = $row;
+            if ($changed) $count++;
+        }
+        return $count;
+    }
+    public function rowsFor(string $table): array { return $this->rows($this->table($table)); }
+    public function findRow(string $table, int $id): ?array {
+        foreach ($this->rowsFor($table) as $row) if ((int) $row['id'] === $id) return $row;
+        return null;
+    }
+    private function table(string $name): string {
+        if (str_starts_with($name, $this->prefix . 'dzn_')) return substr($name, strlen($this->prefix . 'dzn_'));
+        if (str_starts_with($name, $this->prefix)) return substr($name, strlen($this->prefix));
+        return $name;
+    }
+    private function rows(string $table): array { return $this->tables[$table] ?? array(); }
+    private function assignments(string $set): array {
+        $out = array();
+        foreach (explode(',', $set) as $part) {
+            if (!preg_match('/^\s*([a-z_]+)\s*=\s*(.*?)\s*$/is', $part, $m)) continue;
+            $column = strtolower($m[1]);
+            $raw = trim($m[2]);
+            if (preg_match('/^([a-z_]+)\s*\+\s*1$/i', $raw)) $out[$column] = '__INCREMENT__';
+            elseif (strcasecmp($raw, 'NULL') === 0) $out[$column] = null;
+            elseif (preg_match("/^'(.*)'$/s", $raw, $lit)) $out[$column] = str_replace("''", "'", $lit[1]);
+            elseif (preg_match('/^-?\d+$/', $raw)) $out[$column] = (int) $raw;
+            else $out[$column] = $raw;
+        }
+        return $out;
+    }
+    private function matchesWhere(array $row, string $where): bool {
+        $where = trim($where);
+        if ($where === '') return true;
+        foreach (preg_split('/\s+AND\s+/i', $where) as $condition) {
+            $condition = trim($condition);
+            if ($condition === '') continue;
+            if (preg_match('/^([a-z_]+)\s+IS\s+NULL$/i', $condition, $m)) {
+                if (($row[strtolower($m[1])] ?? null) !== null) return false;
+                continue;
+            }
+            if (preg_match('/^([a-z_]+)\s+IS\s+NOT\s+NULL$/i', $condition, $m)) {
+                if (($row[strtolower($m[1])] ?? null) === null) return false;
+                continue;
+            }
+            if (preg_match('/^([a-z_]+)\s*=\s*(.*)$/i', $condition, $m)) {
+                $column = strtolower($m[1]);
+                $raw = trim($m[2]);
+                if (strcasecmp($raw, 'NULL') === 0) $expected = null;
+                elseif (preg_match("/^'(.*)'$/s", $raw, $lit)) $expected = str_replace("''", "'", $lit[1]);
+                elseif (preg_match('/^-?\d+$/', $raw)) $expected = (int) $raw;
+                else $expected = $raw;
+                $actual = $row[$column] ?? null;
+                if ($expected === null) { if ($actual !== null) return false; }
+                elseif ((string) $actual !== (string) $expected) return false;
+                continue;
+            }
+            return false;
+        }
+        return true;
+    }
+}
+$GLOBALS['wpdb'] = new DznAmbiguityFakeWpdb();
+
+require_once dirname(__DIR__) . '/src/Core/Support/Identifier.php';
+require_once dirname(__DIR__) . '/src/Core/Application/RecurringRule.php';
+require_once dirname(__DIR__) . '/src/Core/Application/NotificationRule.php';
+require_once dirname(__DIR__) . '/src/Core/Application/NotificationSupport.php';
+require_once dirname(__DIR__) . '/src/Core/Application/NotificationSchedule.php';
+require_once dirname(__DIR__) . '/src/Core/Application/NotificationRetry.php';
+require_once dirname(__DIR__) . '/src/Core/Application/NotificationEligibility.php';
+require_once dirname(__DIR__) . '/src/Core/Application/NotificationIntegrity.php';
+require_once dirname(__DIR__) . '/src/Core/Application/StudentAccountClaimNotificationGuard.php';
+require_once dirname(__DIR__) . '/src/Core/Application/NotificationCopyPort.php';
+require_once dirname(__DIR__) . '/src/Core/Application/NotificationTransportPort.php';
+require_once dirname(__DIR__) . '/src/Core/Application/NotificationTransportRouter.php';
+require_once dirname(__DIR__) . '/src/Core/Application/NotificationRecipientReadPort.php';
+require_once dirname(__DIR__) . '/src/Core/Application/NotificationSubjectReadPort.php';
+require_once dirname(__DIR__) . '/src/Core/Infrastructure/Repository/NotificationRepository.php';
+require_once dirname(__DIR__) . '/src/Core/Infrastructure/Repository/NotificationWorkflowRepository.php';
+require_once dirname(__DIR__) . '/src/Core/Infrastructure/Repository/NotificationOutboxRepository.php';
+require_once dirname(__DIR__) . '/src/Core/Infrastructure/Repository/NotificationAttemptRepository.php';
+require_once dirname(__DIR__) . '/src/Core/Infrastructure/Repository/NotificationSuppressionRepository.php';
+require_once dirname(__DIR__) . '/src/Core/Infrastructure/Repository/NotificationTemplateRepository.php';
+require_once dirname(__DIR__) . '/src/Core/Application/NotificationDispatchService.php';
+require_once dirname(__DIR__) . '/src/Core/Application/NotificationSystemActor.php';
+require_once dirname(__DIR__) . '/src/Core/Application/NotificationDispatchWorker.php';
+require_once dirname(__DIR__) . '/src/Integrations/Notifications/CompositeNotificationTransport.php';
+
+use Delnavazan\Platform\Core\Application\NotificationCopyPort;
+use Delnavazan\Platform\Core\Application\NotificationDispatchService;
+use Delnavazan\Platform\Core\Application\NotificationDispatchWorker;
+use Delnavazan\Platform\Core\Application\NotificationIntegrity;
+use Delnavazan\Platform\Core\Application\NotificationRecipientReadPort;
+use Delnavazan\Platform\Core\Application\NotificationRule;
+use Delnavazan\Platform\Core\Application\NotificationSchedule;
+use Delnavazan\Platform\Core\Application\NotificationSubjectReadPort;
+use Delnavazan\Platform\Core\Application\NotificationSupport;
+use Delnavazan\Platform\Core\Application\NotificationTransportPort;
+use Delnavazan\Platform\Core\Application\NotificationTransportRouter;
+use Delnavazan\Platform\Core\Infrastructure\Repository\NotificationSuppressionRepository;
+use Delnavazan\Platform\Integrations\Notifications\CompositeNotificationTransport;
+
+final class DznAmbPort implements NotificationTransportPort {
+    public int $calls = 0;
+    public function __construct(public array $result) {}
+    public function handoff(array $authorisedCommand): array { $this->calls++; return $this->result; }
+}
+final class DznAmbCopy implements NotificationCopyPort {
+    public function render(int $templateVersionId, string $channel, string $locale, array $parameters): ?array {
+        return array('subject' => 's', 'body' => $channel . ' body');
+    }
+}
+final class DznAmbContacts implements NotificationRecipientReadPort {
+    public function recipient(string $audience, string $recipientKind, int $subjectAggregateId): ?array {
+        return array(
+            'resolvable' => true, 'opted_in' => true, 'guardian_authority_present' => true,
+            'recipient_digest' => str_repeat('c', 64), 'contact_digest' => str_repeat('e', 64),
+            'timezone' => 'Australia/Brisbane', 'academy_timezone' => 'Australia/Brisbane', 'locale' => 'fa-IR',
+            'route' => 'mobile',
+        );
+    }
+}
+final class DznAmbSubjects implements NotificationSubjectReadPort {
+    public function subject(string $aggregate, int $aggregateId, ?string $instantColumn): ?array {
+        return array('exists' => true, 'instant' => null, 'timezone' => 'Australia/Brisbane', 'subject_reference_digest' => str_repeat('d', 64));
+    }
+}
+
+$fail = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException('ORP-NOT-005 canonical ambiguity: ' . $message); };
+$db = $GLOBALS['wpdb'];
+
+function dzn_amb_seed(DznAmbiguityFakeWpdb $db): void {
+    $db->reset();
+    $now = gmdate('Y-m-d H:i:s');
+    $observed = NotificationSupport::addSeconds($now, -60);
+    if ($observed === null) throw new RuntimeException('fixture observed_at invalid');
+    $rules = array();
+    $add = static function (string $kind, string $code, int $ordinal = 1, ?string $a = null, ?string $b = null, ?int $c = null, ?int $d = null) use (&$rules, $now): void {
+        $rules[] = array(
+            'id' => count($rules) + 1, 'workflow_version_id' => 1, 'rule_kind' => $kind, 'rule_code' => $code,
+            'ordinal' => $ordinal, 'parameter_a' => $a, 'parameter_b' => $b, 'parameter_c' => $c, 'parameter_d' => $d,
+            'recorded_at' => $now, 'recorded_by' => 1, 'created_at' => $now, 'created_by' => 1,
+        );
+    };
+    $add('eligibility', 'subject_exists', 1, 'renewal_cycle');
+    $add('eligibility', 'subject_state_is', 1, 'renewal_cycle', 'lapsed');
+    $add('eligibility', 'recipient_resolvable');
+    $add('eligibility', 'recipient_opted_in');
+    $add('eligibility', 'guardian_authority_present');
+    $add('eligibility', 'not_suppressed');
+    $add('schedule', 'immediate');
+    $add('schedule', 'expiry', 1, '1440');
+    $scheduleRows = array_values(array_filter($rules, static fn(array $r): bool => $r['rule_kind'] === 'schedule'));
+    $composition = NotificationSchedule::validateComposition($scheduleRows, 'P');
+    $derived = NotificationSchedule::derive($composition, array('observed_at' => $observed, 'timezone' => '', 'deferral_count' => 0, 'subject_instant' => null));
+    $digestRows = array_map(static fn(array $r): array => $r, $rules);
+    $ruleSetDigest = NotificationIntegrity::ruleSetDigest($digestRows);
+    $recipientDigest = str_repeat('c', 64);
+    $keyDigest = NotificationSupport::notificationKeyDigest('renewal.term_lapsed', 1, 'TERM_LAPSED', 'student', $recipientDigest, 'renewal_cycle', 1, (string) $derived['coalesce_bucket']);
+    $envelope = NotificationSupport::encryptEnvelope(array());
+    if ($envelope === null) throw new RuntimeException('sodium envelope unavailable');
+    $contract = NotificationSupport::variableContract(array());
+    $db->tables['notification_workflows'] = array(array('id' => 1, 'workflow_key' => 'renewal.term_lapsed', 'purpose' => 'notification', 'state' => 'active', 'active_version_id' => 1, 'workflow_version' => 2));
+    $db->tables['notification_workflow_versions'] = array(array(
+        'id' => 1, 'workflow_id' => 1, 'version_number' => 1, 'intent_key' => 'TERM_LAPSED',
+        'audience' => 'student', 'recipient_kind' => 'student', 'template_id' => 1, 'locale' => 'fa',
+        'state' => 'active', 'active_slot' => 1, 'intent_active_slot' => 1,
+        'rule_set_digest' => $ruleSetDigest, 'rule_frozen_at' => $now,
+    ));
+    $db->tables['notification_workflow_rules'] = $rules;
+    $db->tables['notification_template_versions'] = array(array(
+        'id' => 1, 'template_id' => 1, 'version_number' => 1, 'locale' => 'fa', 'state' => 'active',
+        'variable_contract' => '', 'required_variable_count' => 0,
+        'variable_contract_digest' => $contract['variable_contract_digest'],
+    ));
+    $db->tables['notification_rendered_snapshots'] = array(array(
+        'id' => 1, 'notification_id' => 1, 'template_version_id' => 1, 'sequence' => 1,
+        'variable_codes' => '', 'variable_count' => 0,
+        'params_digest' => NotificationSupport::paramsDigest(array()),
+        'rendered_params_envelope' => $envelope['envelope'], 'cipher_version' => $envelope['cipher_version'],
+    ));
+    $db->tables['renewal_cycle_events'] = array(array(
+        'id' => 1, 'renewal_cycle_id' => 1, 'event_sequence' => 1, 'event_type' => 'lapsed',
+        'from_state' => 'pending', 'to_state' => 'lapsed', 'occurred_at' => $observed, 'recorded_at' => $observed,
+    ));
+    $db->tables['notifications'] = array(array(
+        'id' => 1, 'state' => 'queued', 'intent_key' => 'TERM_LAPSED', 'audience' => 'student', 'recipient_kind' => 'student',
+        'workflow_version_id' => 1, 'template_version_id' => 1, 'rendered_snapshot_id' => 1, 'outbox_id' => 1,
+        'subject_aggregate' => 'renewal_cycle', 'subject_aggregate_id' => 1,
+        'subject_reference_digest' => str_repeat('d', 64), 'recipient_digest' => $recipientDigest,
+        'notification_key_digest' => $keyDigest, 'reference_code' => null,
+        'observed_at' => $observed, 'timezone' => '', 'deferral_count' => 0,
+        'schedule_anchor_at' => $derived['schedule_anchor_at'], 'scheduled_for' => $derived['scheduled_for'], 'expires_at' => $derived['expires_at'],
+        'failure_reason_code' => null, 'suppression_id' => null, 'notification_version' => 1, 'updated_by' => 1,
+        'created_at' => $now, 'updated_at' => $now, 'created_by' => 1,
+    ));
+    $db->tables['platform_outbox'] = array(array(
+        'id' => 1, 'notification_id' => 1, 'status' => 'queued',
+        'available_at' => $derived['scheduled_for'], 'scheduled_for' => $derived['scheduled_for'],
+        'expires_at' => $derived['expires_at'], 'deferral_count' => 0,
+        'leased_at' => null, 'lease_token_digest' => null, 'processed_at' => null,
+        'attempt_count' => 0, 'failure_reason_code' => null, 'invitation_id' => null, 'generation_id' => null,
+        'workflow_key' => 'renewal.term_lapsed', 'workflow_version' => 1, 'intent_key' => 'TERM_LAPSED', 'created_at' => $now,
+    ));
+    $db->tables['notification_attempts'] = array();
+    $db->tables['notification_attempt_events'] = array();
+    $db->tables['notification_events'] = array();
+    $db->tables['notification_commands'] = array();
+}
+function dzn_amb_worker(DznAmbiguityFakeWpdb $db, NotificationTransportPort $transport, array $channels = array('whatsapp')): NotificationDispatchWorker {
+    $bindings = array();
+    $contact = array('route' => 'mobile', 'locale' => 'fa-IR', 'whatsapp' => '+61400123456', 'sms' => '+61400123456');
+    foreach ($channels as $channel) {
+        $bindings[] = array('channel' => $channel, 'configured' => true, 'port' => $transport);
+        $contact[$channel . '_eligible'] = true;
+    }
+    $composite = new CompositeNotificationTransport(
+        new NotificationTransportRouter($bindings),
+        new DznAmbCopy(),
+        static fn(array $command): array => $contact
+    );
+    $service = new NotificationDispatchService(
+        null, null, null, null, $composite, new DznAmbSubjects(), new DznAmbContacts(), new NotificationSuppressionRepository()
+    );
+    return new NotificationDispatchWorker($service);
+}
+
+/* 1. WhatsApp-only ambiguity never rearms and a later worker pass never calls the provider again. */
+dzn_amb_seed($db);
+$ambiguous = new DznAmbPort(array('acknowledged' => false, 'permanent_failure' => null, 'ambiguous' => true, 'provider_outcome' => 'provider_acknowledgement_unconfirmed'));
+$worker = dzn_amb_worker($db, $ambiguous);
+$first = $worker->runOnce();
+$fail(($first['claim']['claimed'] ?? false) === true, 'the WhatsApp-only scenario must claim its lease: '.json_encode($first));
+$fail(($first['handoff']['handed_off'] ?? false) === true, 'the WhatsApp-only scenario must hand off once');
+$fail($ambiguous->calls === 1, 'the WhatsApp-only ambiguity must call the provider exactly once');
+$notification = $db->findRow('notifications', 1);
+$attempt = $db->findRow('notification_attempts', 1);
+$outbox = $db->findRow('platform_outbox', 1);
+$fail((string) $notification['state'] === 'failed' && (string) $notification['failure_reason_code'] === 'provider_outcome_unknown', 'ambiguous hand-off must close terminal provider_outcome_unknown');
+$fail((string) $attempt['state'] === 'failed' && (string) $attempt['failure_class'] === 'terminal' && (string) $attempt['outcome_code'] === 'provider_outcome_unknown' && $attempt['finished_at'] !== null, 'ambiguous attempt must close terminal without retry schedule');
+$fail($attempt['next_available_at'] === null && $attempt['applied_jitter_bp'] === null, 'ambiguous attempt must persist no retry schedule');
+$fail((string) $outbox['status'] === 'failed' && $outbox['failure_reason_code'] === 'provider_outcome_unknown', 'ambiguous outbox row must close failed');
+$later = $worker->runOnce();
+$fail(($later['claim']['claimed'] ?? true) === false && $ambiguous->calls === 1, 'a later worker pass must not call the provider again for ambiguous closure');
+$fail(count($db->rowsFor('notification_attempts')) === 1, 'a later worker pass must not create another attempt');
+
+/* 2. Accepted sibling + ambiguous leg stays dispatched with durable bounded evidence and never rearms. */
+dzn_amb_seed($db);
+$ambiguousLeg = new DznAmbPort(array('acknowledged' => false, 'permanent_failure' => null, 'ambiguous' => true, 'provider_outcome' => 'provider_acknowledgement_unconfirmed'));
+$acceptedLeg = new DznAmbPort(array('acknowledged' => true, 'permanent_failure' => null));
+$mixedTransport = new class($ambiguousLeg, $acceptedLeg) implements NotificationTransportPort {
+    public function __construct(private DznAmbPort $ambiguous, private DznAmbPort $accepted) {}
+    public function handoff(array $authorisedCommand): array {
+        return ($authorisedCommand['channel'] ?? '') === 'whatsapp' ? $this->ambiguous->handoff($authorisedCommand) : $this->accepted->handoff($authorisedCommand);
+    }
+};
+$mixedComposite = new CompositeNotificationTransport(
+    new NotificationTransportRouter(array(array('channel' => 'whatsapp', 'configured' => true, 'port' => $mixedTransport), array('channel' => 'sms', 'configured' => true, 'port' => $mixedTransport))),
+    new DznAmbCopy(),
+    static fn(array $command): array => array('route' => 'mobile', 'locale' => 'fa-IR', 'whatsapp_eligible' => true, 'sms_eligible' => true, 'whatsapp' => '+61400123456', 'sms' => '+61400123456')
+);
+$mixedWorker = new NotificationDispatchWorker(new NotificationDispatchService(null, null, null, null, $mixedComposite, new DznAmbSubjects(), new DznAmbContacts(), new NotificationSuppressionRepository()));
+$mixedFirst = $mixedWorker->runOnce();
+$fail(($mixedFirst['claim']['claimed'] ?? false) === true, 'the mixed scenario must claim its lease');
+$fail($ambiguousLeg->calls === 1 && $acceptedLeg->calls === 1, 'accepted sibling and ambiguous leg must each reach their channel once');
+$notification = $db->findRow('notifications', 1);
+$attempt = $db->findRow('notification_attempts', 1);
+$outbox = $db->findRow('platform_outbox', 1);
+$fail((string) $notification['state'] === 'dispatched' && $notification['failure_reason_code'] === null, 'accepted sibling plus ambiguous leg must stay dispatched');
+$fail((string) $attempt['state'] === 'acknowledged' && (string) $attempt['outcome_code'] === 'acknowledged' && $attempt['failure_class'] === null, 'accepted sibling must close the acknowledged attempt shape');
+$attemptEvents = $db->rowsFor('notification_attempt_events');
+$lastAttemptEvent = end($attemptEvents);
+$dispatchedEvents = array_values(array_filter($db->rowsFor('notification_events'), static fn(array $r): bool => (string) $r['event_type'] === 'dispatched'));
+$diagnostic = (string) ($lastAttemptEvent['reason_code'] ?? '');
+$fail($diagnostic !== 'acknowledged' && str_contains($diagnostic, 'whatsapp=ambiguous') && str_contains($diagnostic, 'sms=acknowledged'), 'accepted-plus-ambiguous closure must retain bounded per-channel diagnostic, got ' . $diagnostic);
+$fail(NotificationRule::acknowledgementDiagnostic($diagnostic), 'the persisted partial diagnostic must be in the closed safe vocabulary');
+$fail(count($dispatchedEvents) === 1 && (string) $dispatchedEvents[0]['reason_code'] === $diagnostic, 'the notification dispatched event must carry the same partial diagnostic');
+$fail((string) $outbox['status'] === 'dispatched' && $outbox['processed_at'] !== null, 'accepted sibling outbox row must close dispatched');
+$mixedLater = $mixedWorker->runOnce();
+$fail(($mixedLater['claim']['claimed'] ?? true) === false && $ambiguousLeg->calls === 1 && $acceptedLeg->calls === 1, 'a later worker pass must never replay accepted sibling or ambiguous leg');
+$fail(count($db->rowsFor('notification_attempts')) === 1, 'accepted-plus-ambiguous closure must not create another attempt');
+
+/* 3. An explicit proven pre-send retry rearms and reaches the provider on the later pass. */
+dzn_amb_seed($db);
+$retryPort = new DznAmbPort(array('acknowledged' => false, 'permanent_failure' => null, 'pre_send_retryable' => true));
+$retryWorker = dzn_amb_worker($db, $retryPort);
+$retryFirst = $retryWorker->runOnce();
+$fail(($retryFirst['claim']['claimed'] ?? false) === true, 'the proven pre-send retry scenario must claim its lease');
+$fail($retryPort->calls === 1, 'the pre-send retry scenario must call the provider once before rearming');
+$notification = $db->findRow('notifications', 1);
+$attempt = $db->findRow('notification_attempts', 1);
+$outbox = $db->findRow('platform_outbox', 1);
+$fail((string) $notification['state'] === 'queued', 'a proven pre-send retry must rearm the notification to queued');
+$fail((string) $attempt['state'] === 'failed' && (string) $attempt['failure_class'] === 'retryable' && (string) $attempt['outcome_code'] === 'retryable', 'the pre-send retry attempt must close retryable');
+$fail($attempt['next_available_at'] !== null && (string) $attempt['next_available_at'] > gmdate('Y-m-d H:i:s'), 'the rearmed retry must persist a future next_available_at');
+$fail((string) $outbox['status'] === 'queued' && (string) $outbox['available_at'] === (string) $attempt['next_available_at'], 'the outbox rearm must move available_at to the persisted instant');
+$fail($retryWorker->runOnce()['claim']['claimed'] === false && $retryPort->calls === 1, 'before the rearmed instant the worker must not call the provider again');
+/* Simulate the due retry instant: the mirrored scheduled_for is past, so restoring it to the allowed
+   mirror value makes the single row claimable again without editing an attempt or notification. */
+foreach ($db->tables['platform_outbox'] as $i => $row) $db->tables['platform_outbox'][$i]['available_at'] = $db->findRow('notifications', 1)['scheduled_for'];
+$retryPort->result = array('acknowledged' => true, 'permanent_failure' => null);
+$retrySecond = $retryWorker->runOnce();
+$fail(($retrySecond['claim']['claimed'] ?? false) === true && ($retrySecond['claim']['attempt_sequence'] ?? 0) === 2, 'the due rearmed retry must claim attempt 2');
+$fail($retryPort->calls === 2, 'the later due pass must call the provider exactly one more time');
+$notification = $db->findRow('notifications', 1);
+$attempts = $db->rowsFor('notification_attempts');
+$fail(count($attempts) === 2 && (string) $notification['state'] === 'dispatched', 'the retried notification must close dispatched after attempt 2');
+$fail((string) $attempts[1]['state'] === 'acknowledged' && (string) $attempts[1]['outcome_code'] === 'acknowledged', 'attempt 2 must close acknowledged');
+
+echo "Notification canonical dispatch ambiguity unit passed\n";

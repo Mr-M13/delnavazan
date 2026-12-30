@@ -214,11 +214,39 @@ final class NotificationDispatchService {
         }
         // The attempt stays open until the outcome is recorded: `handed_off → acknowledged | failed`.
         $response=$this->transport->handoff($command);
-        $result=array('attempt_id'=>$attemptId,'state'=>'handed_off','handed_off'=>true,'acknowledged'=>(bool)($response['acknowledged']??false),'permanent_failure'=>$response['permanent_failure']??null);
-        foreach(array('provider_attempted','provider_evidence_digest','provider_evidence_at','provider_outcome','ambiguous','channel') as $key){
+        $result=array(
+            'attempt_id'=>$attemptId,'state'=>'handed_off','handed_off'=>true,
+            'acknowledged'=>(bool)($response['acknowledged']??false),
+            'permanent_failure'=>$response['permanent_failure']??null,
+            'ambiguous'=>!empty($response['ambiguous']),
+            'retryable'=>!empty($response['retryable']),
+        );
+        foreach(array('provider_attempted','provider_evidence_digest','provider_evidence_at','provider_outcome','channel') as $key){
             if(array_key_exists($key,$response))$result[$key]=$response[$key];
         }
+        // ORP-NOT-005: only closed per-channel outcome codes cross the service boundary. Raw adapter
+        // responses, provider payloads and channel identifiers outside the bounded shape are discarded.
+        $outcomes=self::safeChannelOutcomes($response['channels']??($response['channel_outcomes']??array()));
+        if($outcomes!==array())$result['channel_outcomes']=$outcomes;
         return $result;
+    }
+    /** Normalise a transport result map to bounded channel keys and closed outcome codes. */
+    private static function safeChannelOutcomes($channels):array{
+        if(!is_array($channels))return array();
+        $outcomes=array();
+        foreach($channels as $channel=>$result){
+            $name=strtolower(trim((string)$channel));
+            if(preg_match('/^[a-z][a-z0-9_]{0,15}$/',$name)!==1)continue;
+            if(is_string($result)&&in_array($result,NotificationRule::CHANNEL_OUTCOMES,true)){$outcomes[$name]=$result;continue;}
+            if(!is_array($result))continue;
+            if(!empty($result['acknowledged']))$outcomes[$name]='acknowledged';
+            elseif(!empty($result['ambiguous']))$outcomes[$name]='ambiguous';
+            elseif(!empty($result['retryable'])||!empty($result['pre_send_retryable']))$outcomes[$name]='retryable';
+            elseif(trim((string)($result['permanent_failure']??''))!=='')$outcomes[$name]='refused';
+            else $outcomes[$name]='unknown';
+        }
+        ksort($outcomes);
+        return $outcomes;
     }
 
     /**
@@ -293,7 +321,9 @@ final class NotificationDispatchService {
         $acknowledged=!empty($input['acknowledged']);
         $failureClass=trim((string)($input['failure_class']??''));
         $reason=trim((string)($input['reason_code']??''));
+        $ackDiagnostic=trim((string)($input['acknowledgement_diagnostic']??''));
         if(!$acknowledged&&!in_array($failureClass,NotificationRule::FAILURE_CLASSES,true))throw new \InvalidArgumentException('terminal_reason_invalid');
+        if($ackDiagnostic!==''&&!NotificationRule::acknowledgementDiagnostic($ackDiagnostic))throw new \InvalidArgumentException('terminal_reason_invalid');
         $this->repository->begin();
         try{
             if($winner=$this->repository->command($digest)){$this->repository->commit();return array('attempt_id'=>$attemptId,'state'=>(string)$winner->result_state,'created'=>false,'idempotent'=>true);}
@@ -322,15 +352,17 @@ final class NotificationDispatchService {
             $now=NotificationSupport::now();
             if($acknowledged){
                 // §6.5: the hand-off acknowledgement moves the notification to `dispatched`; delivery itself
-                // is only ever written from a verified, normalised delivery fact.
+                // is only ever written from a verified, normalised delivery fact. A partial-outcome
+                // diagnostic stays beside the acknowledgement without changing the closure shape or rearming.
+                $ackReason=$ackDiagnostic!==''?$ackDiagnostic:NotificationRule::ACKNOWLEDGED_OUTCOME;
                 $this->attempts->closeAttempt($attemptId,array('state'=>'acknowledged','finished_at'=>$now,'outcome_code'=>NotificationRule::ACKNOWLEDGED_OUTCOME,'failure_class'=>null,'updated_at'=>$now,'updated_by'=>$actor));
-                $this->attempts->insertEvent($this->attemptEvent($attemptId,'acknowledged',(string)$attempt->state,'acknowledged','acknowledged',$now,$actor));
+                $this->attempts->insertEvent($this->attemptEvent($attemptId,'acknowledged',(string)$attempt->state,'acknowledged',$ackReason,$now,$actor));
                 $this->repository->transition((int)$notification->id,(string)$notification->state,array('state'=>'dispatched','updated_at'=>$now,'updated_by'=>$actor));
-                $this->repository->insertEvent($this->eventRow((int)$notification->id,'dispatched',(string)$notification->state,'dispatched','acknowledged',$evidence,$now,$actor));
+                $this->repository->insertEvent($this->eventRow((int)$notification->id,'dispatched',(string)$notification->state,'dispatched',$ackReason,$evidence,$now,$actor));
                 $this->outbox->markAcknowledged((int)$row->id,$now);
                 $this->recordDispatchCommand($digest,$operation,(int)$notification->id,'dispatched',$now,$actor);
                 $this->repository->commit();
-                return array('attempt_id'=>$attemptId,'notification_id'=>(int)$notification->id,'state'=>'dispatched','created'=>true);
+                return array('attempt_id'=>$attemptId,'notification_id'=>(int)$notification->id,'state'=>'dispatched','outcome_diagnostic'=>$ackReason,'created'=>true);
             }
             if($failureClass==='terminal'){
                 // The single authoritative normaliser: the port's normalised cause maps onto the vocabulary,

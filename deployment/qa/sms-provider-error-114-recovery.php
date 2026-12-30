@@ -11,6 +11,34 @@ function dzn_sms114_clean(string $value): string {
     return substr((string) preg_replace('/[^a-z0-9_]+/i', '_', $value), 0, 64);
 }
 
+function dzn_sms114_is_ambiguous_code(string $code): bool {
+    $code = strtolower(dzn_sms114_clean($code));
+    if ($code === '') return false;
+    if (class_exists('\\Delnavazan\\Platform\\Core\\Application\\NotificationHandoffAmbiguity')) {
+        return \Delnavazan\Platform\Core\Application\NotificationHandoffAmbiguity::isCode($code);
+    }
+    return in_array($code, array('handoff_outcome_unknown', 'handoff_unknown', 'sms_outcome_unknown'), true)
+        || str_starts_with($code, 'mobile_unknown')
+        || str_starts_with($code, 'mobile_retryable')
+        || str_contains($code, 'outcome_unknown');
+}
+
+function dzn_sms114_has_114_refusal(string $code): bool {
+    $code = strtolower(dzn_sms114_clean($code));
+    if ($code === '' || dzn_sms114_is_ambiguous_code($code)) return false;
+    return str_contains($code, 'parameter_validation') && preg_match('/114/', $code) === 1;
+}
+
+function dzn_sms114_rule_114_outcome(int $deliveryId): string {
+    global $wpdb;
+    $p = $wpdb->prefix . 'dzn_';
+    $outcome = $wpdb->get_var($wpdb->prepare(
+        "SELECT outcome_code FROM {$p}notification_rule_attempts WHERE delivery_id=%d AND channel='sms' AND outcome_code IS NOT NULL AND outcome_code LIKE '%parameter_validation%' AND outcome_code LIKE '%114%' ORDER BY attempt_sequence DESC LIMIT 1",
+        $deliveryId
+    ));
+    return is_string($outcome) ? $outcome : '';
+}
+
 function dzn_sms114_candidate_queries(string $p): array {
     return array(
         'booking_allocation_notifications' => "SELECT id,state,attempt_count,last_error_code,offer_id AS reference_id,updated_at FROM {$p}booking_allocation_notifications WHERE state IN ('failed','retryable') AND (last_error_code LIKE 'sms\\_%' OR last_error_code IS NULL) ORDER BY id ASC LIMIT 500",
@@ -42,21 +70,39 @@ function dzn_sms114_report(): array {
             $id = (int) ($row['id'] ?? 0);
             if ($id < 1) continue;
             $state = (string) ($row['state'] ?? '');
-            $errorCode = dzn_sms114_clean((string) ($row['last_error_code'] ?? 'unknown'));
+            $rawError = (string) ($row['last_error_code'] ?? '');
+            $errorCode = dzn_sms114_clean($rawError !== '' ? $rawError : 'unknown');
             $kind = (string) ($row['notification_kind'] ?? ($table === 'notification_rule_deliveries' ? (string) ($row['event_key'] ?? '') : ''));
             $relevant = false;
             $reason = 'not_relevant';
+            $ambiguous = dzn_sms114_is_ambiguous_code($rawError);
             if ($table === 'booking_allocation_notifications') {
                 $reason = 'booking_request_obsolete_do_not_resend';
             } elseif ($table === 'booking_request_student_notifications') {
-                $relevant = $kind === 'term_payment_teacher';
-                $reason = $relevant ? 'operational_term_payment_notice' : 'historical_or_obsolete_booking_notification_do_not_resend';
+                if ($ambiguous) {
+                    $reason = 'ambiguous_handoff_do_not_requeue';
+                } elseif ($kind !== 'term_payment_teacher') {
+                    $reason = 'historical_or_obsolete_booking_notification_do_not_resend';
+                } elseif (!dzn_sms114_has_114_refusal($rawError)) {
+                    $reason = 'insufficient_114_refusal_evidence';
+                } else {
+                    $relevant = true;
+                    $reason = 'operational_term_payment_notice';
+                }
             } elseif ($table === 'notification_rule_deliveries') {
-                $relevant = dzn_sms114_rule_relevant($row, $now);
+                $ruleOutcome = $state === 'failed' ? dzn_sms114_rule_114_outcome($id) : '';
+                $ruleAmbiguous = $ambiguous || dzn_sms114_is_ambiguous_code($ruleOutcome);
                 $expires = trim((string) ($row['expires_at'] ?? ''));
-                $reason = $relevant
-                    ? ($expires === '' ? 'open_operational_rule_delivery' : 'expiry_open_operational_rule_delivery')
-                    : ((string) ($row['state'] ?? '') !== 'failed' ? 'non_failed_rule_delivery' : 'expired_or_obsolete_or_excluded_rule_delivery');
+                if ($ruleAmbiguous) {
+                    $reason = 'ambiguous_handoff_do_not_requeue';
+                } elseif (!dzn_sms114_rule_relevant($row, $now)) {
+                    $reason = $state !== 'failed' ? 'non_failed_rule_delivery' : 'expired_or_obsolete_or_excluded_rule_delivery';
+                } elseif (!dzn_sms114_has_114_refusal($ruleOutcome)) {
+                    $reason = 'insufficient_114_refusal_evidence';
+                } else {
+                    $relevant = true;
+                    $reason = $expires === '' ? 'open_operational_rule_delivery' : 'expiry_open_operational_rule_delivery';
+                }
             }
             $candidates[] = array(
                 'table' => $table,
@@ -171,10 +217,30 @@ function dzn_sms114_recover(string $confirm, string $attestation, string $finger
             $existing = $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}platform_audit_events WHERE idempotency_key=%s LIMIT 1", $auditKey));
             if ($existing) { $skipped[] = array('table' => $table, 'id' => $id, 'decision' => 'already_requeued_duplicate_prevented'); continue; }
             $current = $wpdb->get_row($wpdb->prepare("SELECT id,state,attempt_count,last_error_code FROM {$target['table']} WHERE id=%d FOR UPDATE", $id), ARRAY_A);
+            $currentRaw = is_array($current) ? (string) ($current['last_error_code'] ?? '') : '';
+            if (is_array($current) && dzn_sms114_is_ambiguous_code($currentRaw)) {
+                $skipped[] = array('table' => $table, 'id' => $id, 'decision' => 'ambiguous_handoff_blocked');
+                continue;
+            }
             if (!is_array($current) || (string) ($current['state'] ?? '') !== (string) $candidate['state']
-                || dzn_sms114_clean((string) ($current['last_error_code'] ?? '')) !== (string) $candidate['error_code']) {
+                || dzn_sms114_clean($currentRaw) !== (string) $candidate['error_code']) {
                 $skipped[] = array('table' => $table, 'id' => $id, 'decision' => 'state_changed_since_report');
                 continue;
+            }
+            if ($table === 'booking_request_student_notifications' && !dzn_sms114_has_114_refusal($currentRaw)) {
+                $skipped[] = array('table' => $table, 'id' => $id, 'decision' => 'insufficient_114_refusal_evidence');
+                continue;
+            }
+            if ($table === 'notification_rule_deliveries') {
+                $currentOutcome = dzn_sms114_rule_114_outcome($id);
+                if (dzn_sms114_is_ambiguous_code($currentOutcome)) {
+                    $skipped[] = array('table' => $table, 'id' => $id, 'decision' => 'ambiguous_handoff_blocked');
+                    continue;
+                }
+                if (!dzn_sms114_has_114_refusal($currentOutcome)) {
+                    $skipped[] = array('table' => $table, 'id' => $id, 'decision' => 'insufficient_114_refusal_evidence');
+                    continue;
+                }
             }
             $update = $target['update'];
             if ($table === 'notification_rule_deliveries') {

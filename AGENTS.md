@@ -1349,6 +1349,9 @@ is optional strict parity. Docker is required only for the runtime suites.
   failed SMS notification rows and safely requeues only still-relevant notifications through audited
   queue state updates; obsolete booking requests, historical absence notices and expired records are
   skipped, the original failure is preserved in an audit event, and duplicate requeue is refused.
+  Rows carrying an unknown/ambiguous hand-off code are never requeued (shared ambiguity predicate at
+  report selection and locked revalidation), and recovery requires positive evidence of a 114
+  parameter-validation refusal; recovery does not override the notification ambiguity guard.
   Test mode sends both corrected affected SMS templates to the approved configured academy test number
   and reports provider acceptance only (never delivery confirmation). Report mode writes nothing; test
   and recover are dispatched only through the protected, workflow-dispatch-only

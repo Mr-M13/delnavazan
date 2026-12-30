@@ -3542,9 +3542,10 @@ try{
     $intakeRaceStudent='acct-settlement-intake-s-'.$runSuffix;
     $directMapAccount('google_meet','teacher',(int)$intakeRaceOccurrence['teacher_id'],$intakeRaceTeacher,'settlement-intake-t');
     $directMapAccount('google_meet','student',(int)$intakeRaceOccurrence['student_id'],$intakeRaceStudent,'settlement-intake-s');
-    $directProviderIngest($intakeRaceOccurrence,$directProviderInput($intakeRaceOccurrence,'google_meet','teacher',$intakeRaceTeacher,'google-meet-conference:settlement-intake-t-'.$runSuffix,'settlement-intake-t',$directObserved),dzn_mas_key('settlement-intake-t'));
+    $intakeRaceScope='google-meet-conference:settlement-intake-'.$runSuffix;
+    $directProviderIngest($intakeRaceOccurrence,$directProviderInput($intakeRaceOccurrence,'google_meet','teacher',$intakeRaceTeacher,$intakeRaceScope,'settlement-intake-t',$directObserved),dzn_mas_key('settlement-intake-t'));
     $intakeRaceStudentKey=dzn_mas_key('settlement-intake-s');
-    $intakeRaceStudentInput=$directProviderInput($intakeRaceOccurrence,'google_meet','student',$intakeRaceStudent,'google-meet-conference:settlement-intake-s-'.$runSuffix,'settlement-intake-s',$directObserved);
+    $intakeRaceStudentInput=$directProviderInput($intakeRaceOccurrence,'google_meet','student',$intakeRaceStudent,$intakeRaceScope,'settlement-intake-s',$directObserved);
     $intakeRaceStudentResult=$directProviderIngest($intakeRaceOccurrence,$intakeRaceStudentInput,$intakeRaceStudentKey);
     dzn_mas_assert(!empty($intakeRaceStudentResult['settlement_pending']),'intake/acknowledgement race fixture must begin settlement_pending');
     $intakeRaceCase=$caseFor((int)$intakeRaceOccurrence['lesson_id'],(int)$intakeRaceOccurrence['version_id']);

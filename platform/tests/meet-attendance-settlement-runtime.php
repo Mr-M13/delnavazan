@@ -4070,8 +4070,9 @@ foreach(array('review'=>'review_required','delivered'=>'delivered') as$finalMode
     add_action('dzn_phase_2a2p_before_adjudication_finalization',$finalHook,10,2);
     wp_set_current_user(1);
     $finalCaught=null;$finalResult=null;
+    $finalKey=dzn_mas_key('finalization-adjudicate-'.$finalMode);
     try{
-        $finalResult=$intake->adjudicate($finalCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$finalExpectedVersion),dzn_mas_key('finalization-adjudicate-'.$finalMode));
+        $finalResult=$intake->adjudicate($finalCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$finalExpectedVersion),$finalKey);
     }catch(Throwable $error){
         $finalCaught=$error;
     }finally{
@@ -4090,7 +4091,9 @@ foreach(array('review'=>'review_required','delivered'=>'delivered') as$finalMode
     dzn_mas_assert($finalFreshCase!==null&&(string)$finalFreshCase->state==='settlement_pending'&&(int)$finalFreshCase->case_version===$finalExpectedVersion+2,'administrative finalization refusal must leave only the durable intent and pinned-outcome decisions ('.$finalMode.')');
     dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='admin_adjudication'",$finalCaseId))===1,'administrative finalization refusal must not append the final adjudication decision ('.$finalMode.')');
     dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested' AND result_outcome_id=%d",$finalCaseId,$finalWinning))===1,'administrative finalization refusal must preserve the exact pinned-outcome intent decision ('.$finalMode.')');
-    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='adjudicate'",$finalCaseId))===0,'administrative finalization refusal must not append the adjudication command ('.$finalMode.')');
+    $finalIntentId=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='admin_adjudication' AND decision_basis='administrative_settle_delivered' AND state_after='settlement_pending' LIMIT 1",$finalCaseId));
+    $finalCommand=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='adjudicate'",$finalCaseId));
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='adjudicate'",$finalCaseId))===1&&$finalIntentId>0&&$finalCommand!==null&&(string)$finalCommand->result_state==='settlement_pending'&&(int)$finalCommand->result_decision_id===$finalIntentId,'administrative finalization refusal must retain only the durable original intent command and append no final adoption command ('.$finalMode.')');
     dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$finalCaseId))===0&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='settlement_completed'",$finalCaseId))===0,'administrative finalization refusal must append no settlement acknowledgement ('.$finalMode.')');
     // Ordinary pending recovery and a stale direct caller that read the valid pinned intent must
     // both refuse without mutating the superseding outcome or the newer disposition.
@@ -4110,6 +4113,14 @@ foreach(array('review'=>'review_required','delivered'=>'delivered') as$finalMode
     dzn_mas_assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions")===$finalDecisionsBefore&&(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}canonical_attendance_commands")===$finalCommandsBefore&&$outcomeCount($finalLessonId)===2,'a stale pinned-intent caller must append no decision, command or outcome ('.$finalMode.')');
     $finalStaleOutcome=$outcome($finalLessonId);
     dzn_mas_assert($finalStaleOutcome!==null&&(int)$finalStaleOutcome->id===$finalSuccessor&&(string)$finalStaleOutcome->outcome_code===$finalExpectedCode,'a stale pinned-intent caller must not restore or replace the superseding outcome ('.$finalMode.')');
+    $finalReplayCaught=null;
+    try{
+        $intake->adjudicate($finalCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$finalExpectedVersion),$finalKey);
+    }catch(Throwable $error){
+        $finalReplayCaught=$error;
+    }
+    dzn_mas_assert($finalReplayCaught instanceof InvalidArgumentException&&$finalReplayCaught->getMessage()==='attendance_settlement_review_required','exact replay after pin-commit interruption must refuse when its expected outcome was superseded ('.$finalMode.')');
+    dzn_mas_assert((int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions")===$finalDecisionsBefore&&(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}canonical_attendance_commands")===$finalCommandsBefore&&$outcomeCount($finalLessonId)===2,'refused replay after supersession must append no decision, command or outcome ('.$finalMode.')');
 }
 
 // 5ba/5bb. A caller that has already read a valid pending pinned administrative intent then loses a
@@ -4200,8 +4211,9 @@ $recloseHook=function(int $caseId,int $outcomeId) use(&$recloseSecond,&$recloseH
 add_action('dzn_phase_2a2p_before_adjudication_finalization',$recloseHook,10,2);
 wp_set_current_user(1);
 $recloseCaught=null;
+$recloseKey=dzn_mas_key('reclose-settle-delivered-'.$runSuffix);
 try{
-    $intake->adjudicate($recloseCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$recloseExpectedVersion),dzn_mas_key('reclose-settle-delivered-'.$runSuffix));
+    $intake->adjudicate($recloseCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$recloseExpectedVersion),$recloseKey);
 }catch(Throwable $error){
     $recloseCaught=$error;
 }finally{
@@ -4217,7 +4229,15 @@ dzn_mas_assert($recloseFinalCase!==null&&(string)$recloseFinalCase->state==='clo
 dzn_mas_assert($recloseEffective!==null&&(string)$recloseEffective->outcome_code==='delivered'&&$outcomeCount($recloseLessonId)===1,'record_no_change race must preserve the single delivered outcome without stale correction');
 dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='admin_adjudication' AND decision_basis='administrative_settle_delivered' AND state_after='settled'",$recloseCaseId))===0,'stale finalization must not append a settled adjudication decision after record_no_change');
 dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$recloseCaseId))===0&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='settlement_completed'",$recloseCaseId))===0,'stale finalization must append no settlement acknowledgement');
-dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='adjudicate'",$recloseCaseId))===1,'record_no_change race must retain only the newer adjudicate command');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='adjudicate' AND result_state='settlement_pending'",$recloseCaseId))===1&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='adjudicate' AND result_state='closed_no_change'",$recloseCaseId))===1,'record_no_change race must retain the original pending intent command plus the newer closed_no_change command, with no stale final command');
+$recloseReplayCaught=null;
+try{
+    $intake->adjudicate($recloseCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$recloseExpectedVersion),$recloseKey);
+}catch(Throwable $error){
+    $recloseReplayCaught=$error;
+}
+dzn_mas_assert($recloseReplayCaught instanceof InvalidArgumentException&&$recloseReplayCaught->getMessage()==='attendance_settlement_not_pending','interrupted pinned adjudication replay must refuse after record_no_change displaced it');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='adjudicate'",$recloseCaseId))===2&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='admin_adjudication' AND decision_basis='administrative_settle_delivered' AND state_after='settled'",$recloseCaseId))===0&&$outcomeCount($recloseLessonId)===1,'refused record_no_change replay must append no stale final decision or outcome');
 
 // 5bd. A legacy pending administrative settlement intent without an exact pinned delivered
 // outcome must refuse ordinary recovery and stale direct settlement instead of rebasing to
@@ -4261,5 +4281,173 @@ dzn_mas_assert($unpinnedFresh!==null,'unpinned fixture case must remain readable
 $unpinnedExplicit=$intake->adjudicate($unpinnedCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>(int)$unpinnedFresh->case_version),dzn_mas_key('unpinned-explicit-adjudicate'));
 dzn_mas_assert((string)$unpinnedExplicit['state']==='settled'&&$outcomeCount($unpinnedLessonId)===1&&$lessonState($unpinnedLessonId)==='completed','a fresh explicit adjudication must pin and settle over a refused legacy intent');
 dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested' AND result_outcome_id>0 AND decision_basis='administrative_settle_delivered'",$unpinnedCaseId))===1,'fresh explicit adjudication must persist an exact pinned delivered outcome decision');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='adjudicate' AND result_state='settlement_pending'",$unpinnedCaseId))===1,'fresh explicit adjudication must persist the original command with the initial intent');
+
+
+// 5be. Interrupt immediately after the durable intent + original command commit; retrying with the
+// same key and original payload resumes that exact intent and converges once without duplicates.
+[$resumeIntentOccurrence,$resumeIntentCase]=$pendingSettlementRaceFixture('settlement-resume-intent-interrupt',550,$pendingChain);
+$resumeIntentCaseId=(int)$resumeIntentCase->id;
+$resumeIntentLessonId=(int)$resumeIntentOccurrence['lesson_id'];
+$resumeIntentExpected=(int)$resumeIntentCase->case_version;
+$resumeIntentKey=dzn_mas_key('settlement-resume-intent');
+$resumeIntentHookFired=false;
+$resumeIntentHook=function(int $caseId,int $intentDecision) use(&$resumeIntentHookFired,$resumeIntentCaseId):void{
+    if($caseId===$resumeIntentCaseId){$resumeIntentHookFired=true;throw new RuntimeException('simulated_intent_commit_interrupt');}
+};
+add_action('dzn_phase_2a2p_after_adjudication_intent',$resumeIntentHook,10,2);
+$resumeIntentCaught=null;
+try{
+    $intake->adjudicate($resumeIntentCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$resumeIntentExpected),$resumeIntentKey);
+}catch(Throwable $error){
+    $resumeIntentCaught=$error;
+}finally{
+    remove_action('dzn_phase_2a2p_after_adjudication_intent',$resumeIntentHook,10);
+    wp_set_current_user(1);
+}
+dzn_mas_assert($resumeIntentHookFired===true&&$resumeIntentCaught instanceof RuntimeException&&$resumeIntentCaught->getMessage()==='simulated_intent_commit_interrupt','intent-commit interruption fixture must stop immediately after intent commit');
+$resumeIntentPausedCase=$caseFor($resumeIntentLessonId,(int)$resumeIntentOccurrence['version_id']);
+$resumeIntentDecision=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='admin_adjudication' AND decision_basis='administrative_settle_delivered' AND state_after='settlement_pending' LIMIT 1",$resumeIntentCaseId));
+$resumeIntentCommand=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_commands WHERE command_key_digest=%s",CanonicalAttendanceIdempotency::key($resumeIntentKey)));
+dzn_mas_assert($resumeIntentPausedCase!==null&&(string)$resumeIntentPausedCase->state==='settlement_pending'&&$resumeIntentDecision!==null&&$resumeIntentDecision->result_outcome_id===null&&(int)$resumeIntentPausedCase->latest_decision_id===(int)$resumeIntentDecision->id,'intent-commit interruption must leave the pending unpinned intent as latest');
+dzn_mas_assert($resumeIntentCommand!==null&&(string)$resumeIntentCommand->operation==='adjudicate'&&(string)$resumeIntentCommand->result_state==='settlement_pending'&&(int)$resumeIntentCommand->result_decision_id===(int)$resumeIntentDecision->id&&(int)$resumeIntentCommand->expected_case_version===$resumeIntentExpected,'intent-commit interruption must persist the original command key/payload and intent decision identity');
+dzn_mas_assert($outcomeCount($resumeIntentLessonId)===0&&$lessonState($resumeIntentLessonId)==='authorised'&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested'",$resumeIntentCaseId))===0,'intent-commit interruption must not create delivered truth, completion or a pin');
+$resumeIntentDecisionsBefore=decisionCount($resumeIntentCaseId);
+$resumeIntentCommandsBefore=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}canonical_attendance_commands");
+$resumeIntentResult=$intake->adjudicate($resumeIntentCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$resumeIntentExpected),$resumeIntentKey);
+dzn_mas_assert((string)($resumeIntentResult['state']??'')==='settled'&&!empty($resumeIntentResult['idempotent'])&&$outcomeCount($resumeIntentLessonId)===1&&$lessonState($resumeIntentLessonId)==='completed','exact replay from an intent-commit interruption must resume and settle the original intent');
+dzn_mas_assert(decisionCount($resumeIntentCaseId)===$resumeIntentDecisionsBefore+2&&(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}canonical_attendance_commands")===$resumeIntentCommandsBefore&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='adjudicate' AND result_state='settlement_pending'",$resumeIntentCaseId))===1,'exact replay from an intent-commit interruption must add only pin and final decisions and no duplicate command');
+$resumeIntentFinalDecision=(int)($resumeIntentResult['decision_id']??0);
+$resumeIntentDecisionsAfter=decisionCount($resumeIntentCaseId);
+$resumeIntentReplay=$intake->adjudicate($resumeIntentCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$resumeIntentExpected),$resumeIntentKey);
+dzn_mas_assert((string)($resumeIntentReplay['state']??'')==='settled'&&!empty($resumeIntentReplay['idempotent'])&&(int)($resumeIntentReplay['decision_id']??0)===$resumeIntentFinalDecision&&decisionCount($resumeIntentCaseId)===$resumeIntentDecisionsAfter&&$outcomeCount($resumeIntentLessonId)===1&&$lifecycleEvents($resumeIntentLessonId)===2,'a second exact replay must return the recorded result with no duplicate authority');
+
+// 5bf. Interrupt after the pinned outcome commit and before finalization; exact replay resumes the
+// pinned intent and records its final decision once without duplicating outcome, pin or command.
+[$resumePinOccurrence,$resumePinCase]=$pendingSettlementRaceFixture('settlement-resume-pin-interrupt',525,$recoveryChain);
+$resumePinCaseId=(int)$resumePinCase->id;
+$resumePinLessonId=(int)$resumePinOccurrence['lesson_id'];
+$resumePinExpected=(int)$resumePinCase->case_version;
+$resumePinKey=dzn_mas_key('settlement-resume-pin');
+$resumePinHookFired=false;
+$resumePinHook=function(int $caseId,int $outcomeId) use(&$resumePinHookFired,$resumePinCaseId):void{
+    if($caseId===$resumePinCaseId){$resumePinHookFired=true;throw new RuntimeException('simulated_pin_commit_interrupt');}
+};
+add_action('dzn_phase_2a2p_before_adjudication_finalization',$resumePinHook,10,2);
+$resumePinCaught=null;
+try{
+    $intake->adjudicate($resumePinCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$resumePinExpected),$resumePinKey);
+}catch(Throwable $error){
+    $resumePinCaught=$error;
+}finally{
+    remove_action('dzn_phase_2a2p_before_adjudication_finalization',$resumePinHook,10);
+    wp_set_current_user(1);
+}
+dzn_mas_assert($resumePinHookFired===true&&$resumePinCaught instanceof RuntimeException&&$resumePinCaught->getMessage()==='simulated_pin_commit_interrupt','pin-commit interruption fixture must stop after pin commit before finalization');
+$resumePinPausedCase=$caseFor($resumePinLessonId,(int)$resumePinOccurrence['version_id']);
+$resumePinDecision=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested' AND decision_basis='administrative_settle_delivered' LIMIT 1",$resumePinCaseId));
+$resumePinOutcomeId=$resumePinDecision===null?0:(int)$resumePinDecision->result_outcome_id;
+dzn_mas_assert($resumePinPausedCase!==null&&(string)$resumePinPausedCase->state==='settlement_pending'&&(int)$resumePinPausedCase->latest_decision_id===(int)$resumePinDecision->id&&$resumePinOutcomeId>0,'pin-commit interruption must leave the exact pinned outcome as latest pending decision');
+dzn_mas_assert($outcomeCount($resumePinLessonId)===1&&$lessonState($resumePinLessonId)==='completed'&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='admin_adjudication' AND state_after='settled'",$resumePinCaseId))===0,'pin-commit interruption must leave pinned delivered truth and completion without final settled decision');
+$resumePinDecisionsBefore=decisionCount($resumePinCaseId);
+$resumePinCommandsBefore=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}canonical_attendance_commands");
+$resumePinResult=$intake->adjudicate($resumePinCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$resumePinExpected),$resumePinKey);
+dzn_mas_assert((string)($resumePinResult['state']??'')==='settled'&&!empty($resumePinResult['idempotent'])&&decisionCount($resumePinCaseId)===$resumePinDecisionsBefore+1&&(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}canonical_attendance_commands")===$resumePinCommandsBefore&&$outcomeCount($resumePinLessonId)===1&&$lifecycleEvents($resumePinLessonId)===2,'exact replay after a pin-commit interruption must add only the final decision and no duplicate outcome, pin or command');
+$resumePinFinal=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='admin_adjudication' AND state_after='settled' AND decision_basis='administrative_settle_delivered' AND result_outcome_id=%d",$resumePinCaseId,$resumePinOutcomeId));
+dzn_mas_assert($resumePinFinal===1,'exact replay after a pin-commit interruption must finalize the exact pinned outcome');
+
+// 5bg. A stale record_no_change or successor delivery decision committed after the intent commit
+// and before delivery mutation must prevent any stale outcome, pin, final decision or final command.
+[$intentRaceRecloseOccurrence,$intentRaceRecloseCase]=$pendingSettlementRaceFixture('settlement-intent-race-reclose',500,$partialChain);
+$intentRaceRecloseCaseId=(int)$intentRaceRecloseCase->id;
+$intentRaceRecloseLessonId=(int)$intentRaceRecloseOccurrence['lesson_id'];
+$intentRaceRecloseExpected=(int)$intentRaceRecloseCase->case_version;
+$intentRaceRecloseKey=dzn_mas_key('settlement-intent-race-reclose');
+$intentRaceRecloseSecond=null;$intentRaceRecloseHookFired=false;
+$intentRaceRecloseHook=function(int $caseId,int $intentDecision) use(&$intentRaceRecloseSecond,&$intentRaceRecloseHookFired,$intentRaceRecloseCaseId,$intentRaceRecloseKey,$intake,$wpdb,$p):void{
+    if($caseId!==$intentRaceRecloseCaseId||$intentRaceRecloseHookFired)return;
+    $intentRaceRecloseHookFired=true;
+    $current=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_cases WHERE id=%d",$intentRaceRecloseCaseId));
+    dzn_mas_assert($current!==null,'intent race record_no_change fixture must read current case version');
+    $intentRaceRecloseSecond=$intake->adjudicate($intentRaceRecloseCaseId,array('adjudication'=>'record_no_change','expected_case_version'=>(int)$current->case_version),$intentRaceRecloseKey.'-reclose');
+};
+add_action('dzn_phase_2a2p_before_delivery_intent_resolution',$intentRaceRecloseHook,10,2);
+$intentRaceRecloseCaught=null;
+try{
+    $intake->adjudicate($intentRaceRecloseCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$intentRaceRecloseExpected),$intentRaceRecloseKey);
+}catch(Throwable $error){
+    $intentRaceRecloseCaught=$error;
+}finally{
+    remove_action('dzn_phase_2a2p_before_delivery_intent_resolution',$intentRaceRecloseHook,10);
+    wp_set_current_user(1);
+}
+dzn_mas_assert($intentRaceRecloseHookFired===true&&is_array($intentRaceRecloseSecond)&&(string)($intentRaceRecloseSecond['state']??'')==='closed_no_change','intent race record_no_change must commit closed_no_change before delivery resolution');
+dzn_mas_assert($intentRaceRecloseCaught instanceof InvalidArgumentException&&$intentRaceRecloseCaught->getMessage()==='attendance_settlement_not_pending','stale delivery resolution must refuse after record_no_change displaced the intent');
+$intentRaceRecloseCaseAfter=$caseFor($intentRaceRecloseLessonId,(int)$intentRaceRecloseOccurrence['version_id']);
+dzn_mas_assert($intentRaceRecloseCaseAfter!==null&&(string)$intentRaceRecloseCaseAfter->state==='closed_no_change'&&$outcomeCount($intentRaceRecloseLessonId)===0&&$lessonState($intentRaceRecloseLessonId)==='authorised','stale delivery resolution after record_no_change must write no outcome or completion');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested'",$intentRaceRecloseCaseId))===0&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='admin_adjudication' AND decision_basis='administrative_settle_delivered' AND state_after='settled'",$intentRaceRecloseCaseId))===0,'stale delivery resolution after record_no_change must write no pin or final settled decision');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='adjudicate' AND result_state='settlement_pending'",$intentRaceRecloseCaseId))===1&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='adjudicate' AND result_state='closed_no_change'",$intentRaceRecloseCaseId))===1&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='settlement_completed'",$intentRaceRecloseCaseId))===0,'stale delivery resolution after record_no_change must retain only original intent and newer close commands');
+$intentRaceRecloseReplay=null;
+try{$intentRaceRecloseReplay=$intake->adjudicate($intentRaceRecloseCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$intentRaceRecloseExpected),$intentRaceRecloseKey);}catch(Throwable $error){$intentRaceRecloseReplay=$error;}
+dzn_mas_assert($intentRaceRecloseReplay instanceof InvalidArgumentException&&$intentRaceRecloseReplay->getMessage()==='attendance_settlement_not_pending'&&$outcomeCount($intentRaceRecloseLessonId)===0,'replaying the original intent after record_no_change must still refuse without mutation');
+
+$intentRaceSuccessorFixtures=array('none'=>array($tieChain,'settlement-intent-race-successor-none'),'existing'=>array($lateReportChain,'settlement-intent-race-successor-existing'));
+foreach($intentRaceSuccessorFixtures as$intentRaceMode=>$intentRaceConfig){
+    [$intentRaceChain,$intentRaceLabel]=$intentRaceConfig;
+    [$intentRaceOccurrence,$intentRaceCase]=$pendingSettlementRaceFixture($intentRaceLabel,500,$intentRaceChain);
+    $intentRaceCaseId=(int)$intentRaceCase->id;
+    $intentRaceLessonId=(int)$intentRaceOccurrence['lesson_id'];
+    $intentRaceExpected=(int)$intentRaceCase->case_version;
+    $intentRacePredecessorId=0;
+    if($intentRaceMode==='existing'){
+        $predecessor=(new CanonicalLessonDeliveryService())->record($intentRaceLessonId,'authorised',array(
+            'outcome_code'=>'delivered','reason_code'=>'synthetic_intent_race_predecessor',
+            'evidence_channel'=>'authenticated_platform','evidence_reference'=>'intent-race-predecessor-'.$runSuffix,
+            'evidence_at'=>gmdate('Y-m-d H:i:s'),
+        ),'intent-race-predecessor-'.$runSuffix);
+        $intentRacePredecessorId=(int)($predecessor['outcome_id']??0);
+        dzn_mas_assert($intentRacePredecessorId>0&&$outcomeCount($intentRaceLessonId)===1,'intent successor race existing predecessor fixture must record delivered outcome A');
+    }
+    $intentRaceKey=dzn_mas_key('settlement-intent-race-successor-'.$intentRaceMode);
+    $intentRaceSuccessorOutcomeId=0;$intentRaceHookFired=false;
+    $intentRaceHook=function(int $caseId,int $intentDecision) use(&$intentRaceSuccessorOutcomeId,&$intentRaceHookFired,$intentRaceCaseId,$intentRaceLessonId,$intentRaceMode,$intentRacePredecessorId,$runSuffix):void{
+        if($caseId!==$intentRaceCaseId||$intentRaceHookFired)return;
+        $intentRaceHookFired=true;
+        $delivery=new CanonicalLessonDeliveryService();
+        $input=array(
+            'outcome_code'=>'delivered','reason_code'=>'synthetic_intent_race_successor',
+            'evidence_channel'=>'authenticated_platform','evidence_reference'=>'intent-race-successor-'.$intentRaceMode.'-'.$runSuffix,
+            'evidence_at'=>gmdate('Y-m-d H:i:s'),
+        );
+        if($intentRaceMode==='none'){
+            $successor=$delivery->record($intentRaceLessonId,'authorised',$input,'intent-race-successor-'.$intentRaceMode.'-'.$runSuffix);
+        }else{
+            $successor=$delivery->correct($intentRaceLessonId,$intentRacePredecessorId,$input,'intent-race-successor-'.$intentRaceMode.'-'.$runSuffix);
+        }
+        $intentRaceSuccessorOutcomeId=(int)($successor['outcome_id']??0);
+    };
+    add_action('dzn_phase_2a2p_before_delivery_intent_resolution',$intentRaceHook,10,2);
+    $intentRaceCaught=null;
+    try{
+        $intake->adjudicate($intentRaceCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$intentRaceExpected),$intentRaceKey);
+    }catch(Throwable $error){
+        $intentRaceCaught=$error;
+    }finally{
+        remove_action('dzn_phase_2a2p_before_delivery_intent_resolution',$intentRaceHook,10);
+        wp_set_current_user(1);
+    }
+    dzn_mas_assert($intentRaceHookFired===true&&$intentRaceSuccessorOutcomeId>0,'intent successor race ('.$intentRaceMode.') must commit a newer delivered outcome before resolution');
+    dzn_mas_assert($intentRaceCaught instanceof InvalidArgumentException&&$intentRaceCaught->getMessage()==='attendance_settlement_review_required','intent successor race ('.$intentRaceMode.') must refuse to adopt or correct newer delivery truth');
+    $intentRaceEffective=$outcome($intentRaceLessonId);
+    $intentRaceExpectedOutcomes=$intentRaceMode==='existing'?2:1;
+    dzn_mas_assert($intentRaceEffective!==null&&(int)$intentRaceEffective->id===$intentRaceSuccessorOutcomeId&&(string)$intentRaceEffective->outcome_code==='delivered'&&$outcomeCount($intentRaceLessonId)===$intentRaceExpectedOutcomes&&$lessonState($intentRaceLessonId)==='authorised','intent successor race ('.$intentRaceMode.') must leave the newer delivered outcome effective without stale outcome or completion');
+    $intentRaceCaseAfter=$caseFor($intentRaceLessonId,(int)$intentRaceOccurrence['version_id']);
+    $intentRaceIntentDecision=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='admin_adjudication' AND decision_basis='administrative_settle_delivered' AND state_after='settlement_pending' LIMIT 1",$intentRaceCaseId));
+    dzn_mas_assert($intentRaceCaseAfter!==null&&(string)$intentRaceCaseAfter->state==='settlement_pending'&&$intentRaceIntentDecision!==null&&(int)$intentRaceCaseAfter->latest_decision_id===(int)$intentRaceIntentDecision->id&&(int)($intentRaceIntentDecision->result_outcome_id??0)===$intentRacePredecessorId,'intent successor race ('.$intentRaceMode.') must leave the original pending intent unpinned on its expected predecessor');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested'",$intentRaceCaseId))===0&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='admin_adjudication' AND decision_basis='administrative_settle_delivered' AND state_after='settled'",$intentRaceCaseId))===0&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='adjudicate' AND result_state='settlement_pending'",$intentRaceCaseId))===1&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='settlement_completed'",$intentRaceCaseId))===0,'intent successor race ('.$intentRaceMode.') must write no stale pin, final decision, settlement acknowledgement or duplicate command');
+    $intentRaceReplay=null;
+    try{$intentRaceReplay=$intake->adjudicate($intentRaceCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$intentRaceExpected),$intentRaceKey);}catch(Throwable $error){$intentRaceReplay=$error;}
+    dzn_mas_assert($intentRaceReplay instanceof InvalidArgumentException&&$intentRaceReplay->getMessage()==='attendance_settlement_review_required'&&$outcomeCount($intentRaceLessonId)===$intentRaceExpectedOutcomes&&$lessonState($intentRaceLessonId)==='authorised'&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested'",$intentRaceCaseId))===0,'replaying the original intent after a successor delivery must still refuse without adopting or correcting it ('.$intentRaceMode.')');
+}
 
 echo "Meet attendance settlement runtime passed\n";

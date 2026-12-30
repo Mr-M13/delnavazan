@@ -566,6 +566,8 @@ final class CanonicalAttendanceIntakeService {
         $anomalies=array_values(array_unique($anomalies));
         $stateAfter=$eligible?'settlement_pending':'ready_for_review';
         $assessmentBasis='scoped_'.($eligible?'automatically_eligible':'review');
+        $legacyCorroborationMarker=CanonicalAttendanceRule::legacyCorroborationMarker($evidence,$corroboratedLegacyScopes);
+        if($legacyCorroborationMarker!==null)$assessmentBasis.='_l'.$legacyCorroborationMarker;
         $decisionId=$this->recordDecision($case,'assessment',$stateAfter,$assessment['seconds'],$assessmentBasis,array(),$now,$this->actor());
         if(!$eligible){
             foreach($anomalies as$code)$this->openAnomaly($case,$code,$now,$this->actor(),$decisionId);
@@ -603,6 +605,8 @@ final class CanonicalAttendanceIntakeService {
         $anomalies=array_values(array_unique($anomalies));
         $stateAfter=$eligible?'settlement_pending':'ready_for_review';
         $assessmentBasis='scoped_'.($eligible?'automatically_eligible':'review');
+        $legacyCorroborationMarker=CanonicalAttendanceRule::legacyCorroborationMarker($evidence,$corroboratedLegacyScopes);
+        if($legacyCorroborationMarker!==null)$assessmentBasis.='_l'.$legacyCorroborationMarker;
         $decisionId=$this->recordDecision($case,'assessment',$stateAfter,$assessment['seconds'],$assessmentBasis,array(),$now,$this->actor());
         if(!$eligible){
             foreach($anomalies as$code)$this->openAnomaly($case,$code,$now,$this->actor(),$decisionId);
@@ -785,31 +789,40 @@ final class CanonicalAttendanceIntakeService {
         $case=$this->repository->caseById($caseId);
         if(!$case)throw new \InvalidArgumentException('canonical_attendance_case_required');
         if($outcomeId<1)throw new \InvalidArgumentException('attendance_settlement_review_required');
-        // Recheck the exact effective delivered outcome under the canonical delivery authority lock
-        // immediately before acknowledging settlement; a concurrently substituted successor outcome
-        // must return the case to review instead of being recorded as settled.
-        $verified=(new CanonicalLessonDeliveryService())->assertEffectiveDeliveredOutcome((int)$case->lesson_id,$outcomeId);
-        if($verified!==$outcomeId)throw new \InvalidArgumentException('attendance_settlement_review_required');
+        do_action('dzn_phase_2a2p_before_settlement_acknowledgement',$caseId,$outcomeId);
+        // Verify the exact delivered outcome and append the Phase-P settlement decision/command in
+        // one transaction while the canonical delivery aggregate lock remains held. The case row is
+        // locked first in the established case -> schedule/lesson lock order, then the delivery
+        // aggregate is verified and acknowledged under the same transaction. A correction or
+        // successor outcome can therefore never commit between verification and acknowledgement.
+        $fresh=null;
+        return (new CanonicalLessonDeliveryService())->withEffectiveDeliveredOutcome(
+            (int)$case->lesson_id,
+            $outcomeId,
+            function() use($caseId,$outcomeId,&$fresh):int{
+                return $this->recordSettlementResultWithinTransaction($caseId,$outcomeId,$fresh);
+            },
+            function() use($caseId,&$fresh):void{
+                $fresh=$this->repository->caseById($caseId,true);
+                if(!$fresh)throw new \InvalidArgumentException('canonical_attendance_case_required');
+            }
+        );
+    }
+
+    /** Caller-owned transaction body for the final settlement decision and command. */
+    private function recordSettlementResultWithinTransaction(int $caseId,int $outcomeId,object $fresh):int{
         $overlap=(int)$this->repository->maxAssessmentOverlap($caseId);
-        $digest=CanonicalAttendanceIdempotency::key('attendance-settlement-record-'.$case->uid);
-        $this->repository->begin();
-        try{
-            $existing=$this->repository->command($digest);
-            $fresh=$this->repository->caseById($caseId,true);
-            // A settlement recorded earlier is never repeated, but new evidence may have legitimately
-            // returned the case to a pending state; converge it explicitly and append-only.
-            if($existing&&(string)$fresh->state==='settled'){$this->repository->commit();return (int)$existing->result_decision_id;}
-            $now=gmdate('Y-m-d H:i:s');
-            $decisionId=$this->recordDecision($fresh,'settlement_completed','settled',$overlap,'accepted',array(),$now,$this->actor(),$outcomeId);
-            if($existing){$this->repository->commit();return $decisionId;}
-            do_action('dzn_phase_2a2p_after_settlement_result',$caseId,$decisionId);
-            $this->insertCommand($digest,CanonicalAttendanceIdempotency::payload(array('case_id'=>$caseId,'outcome_id'=>$outcomeId)),'settlement_completed',array('case_id'=>$caseId),$fresh,null,'settled',$decisionId,$now,$this->actor());
-            $this->repository->commit();
-            return $decisionId;
-        }catch(\Throwable$e){
-            $this->repository->rollback();
-            throw $e;
-        }
+        $digest=CanonicalAttendanceIdempotency::key('attendance-settlement-record-'.$fresh->uid);
+        $existing=$this->repository->command($digest);
+        // A settlement recorded earlier is never repeated, but new evidence may have legitimately
+        // returned the case to a pending state; converge it explicitly and append-only.
+        if($existing&&(string)$fresh->state==='settled')return (int)$existing->result_decision_id;
+        $now=gmdate('Y-m-d H:i:s');
+        $decisionId=$this->recordDecision($fresh,'settlement_completed','settled',$overlap,'accepted',array(),$now,$this->actor(),$outcomeId);
+        if($existing)return $decisionId;
+        do_action('dzn_phase_2a2p_after_settlement_result',$caseId,$decisionId);
+        $this->insertCommand($digest,CanonicalAttendanceIdempotency::payload(array('case_id'=>$caseId,'outcome_id'=>$outcomeId)),'settlement_completed',array('case_id'=>$caseId),$fresh,null,'settled',$decisionId,$now,$this->actor());
+        return $decisionId;
     }
 
     /** Delegate a non-delivery/review outcome to Phase O; Phase O owns any consequence. */

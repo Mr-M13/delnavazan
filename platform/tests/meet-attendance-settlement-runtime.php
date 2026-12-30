@@ -2971,8 +2971,9 @@ $legacySetConnections=static function(string $occurrenceStart) use($wpdb,$p,$leg
 $legacyRestoreConnections=static function() use($wpdb,$p,$legacyConnectionSnapshot):void{
     foreach($legacyConnectionSnapshot as$row)$wpdb->update($p.'meet_workspace_connections',array('connected_at'=>$row->connected_at,'disconnected_at'=>$row->disconnected_at),array('id'=>(int)$row->id));
 };
-$legacyMeetCase=function(string $label,int $pastSeconds,array $participants) use($scopeChain,$occurrence,$workspace,$bindSpaceReference,$mapLiaison,$currentOrganizerBinding,$clearLiaisonMappings,$directMapAccount,$directProviderInput,$directProviderIngest,$wpdb,$p,$runSuffix,$directObserved,$caseFor,$outcomeCount,$lessonState):array{
+$legacyMeetCase=function(string $label,int $pastSeconds,array $participants) use($scopeChain,$occurrence,$workspace,$bindSpaceReference,$mapLiaison,$currentOrganizerBinding,$clearLiaisonMappings,$directMapAccount,$directProviderInput,$directProviderIngest,$wpdb,$p,$runSuffix,$directObserved,$caseFor,$outcomeCount,$lessonState,$legacySetConnections):array{
     $o=$occurrence($scopeChain,$label,$pastSeconds);
+    $legacySetConnections((string)$o['start']);
     $now=gmdate('Y-m-d H:i:s');
     $spaceName='spaces/'.$label.'-'.$runSuffix;
     $classroom=$workspace->insertClassroom(array(
@@ -3264,5 +3265,254 @@ dzn_mas_assert($deliveredRaceOutcomeB!==null&&(string)$deliveredRaceOutcomeB->ou
 dzn_mas_assert($outcomeCount((int)$deliveredRaceOccurrence['lesson_id'])===2&&$lessonState((int)$deliveredRaceOccurrence['lesson_id'])==='completed','delivered replacement race must preserve append-only outcomes and the concurrent completion');
 dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$deliveredRaceCaseId))===0,'delivered replacement race must not record settlement against the successor outcome');
 dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND result_outcome_id IS NOT NULL",$deliveredRaceCaseId))===0,'delivered replacement race must not acknowledge any delivered outcome ID');
+
+// 5ap. Booking claim correlation binds both the claim and the conference to the exact current
+// confirmation version; atomic mapping revalidation refuses an old claim and a two-connection
+// confirmation change committed at the mapping boundary.
+try{
+    $clearLiaisonMappings();
+    $claimSource=(array)($fixture['sources'][0]??array());
+    $claimStudentId=(int)($claimSource['student_id']??0);
+    $claimCourseId=(int)($claimSource['course_id']??0);
+    $claimTeacherId=(int)($fixture['teachers'][0]??0);
+    $claimInstrumentId=(int)$wpdb->get_var($wpdb->prepare("SELECT instrument_id FROM {$p}courses WHERE id=%d",$claimCourseId));
+    dzn_mas_assert($claimStudentId>0&&$claimTeacherId>0&&$claimInstrumentId>0,'booking claim version fixture identity required');
+    $claimNow=gmdate('Y-m-d H:i:s');
+    $claimStartTs=time()-7000;$claimEndTs=$claimStartTs+1800;
+    $claimStart=gmdate('Y-m-d H:i:s',$claimStartTs);$claimEnd=gmdate('Y-m-d H:i:s',$claimEndTs);
+    $claimRequestInsert=$wpdb->insert($p.'booking_requests',array(
+        'uid'=>Identifier::uid(),'reference_code'=>null,'student_id'=>$claimStudentId,'requested_instrument_id'=>$claimInstrumentId,
+        'selected_intro_course_id'=>$claimCourseId,'lifecycle_status'=>'closed','resolution_state'=>'teacher_confirmed',
+        'retention_due_at'=>gmdate('Y-m-d H:i:s',time()+86400),'version'=>1,'created_at'=>$claimNow,'updated_at'=>$claimNow,'created_by'=>1,'updated_by'=>1,
+    ));
+    dzn_mas_assert($claimRequestInsert===1,'booking claim version request fixture must insert');
+    $claimRequestId=(int)$wpdb->insert_id;
+    $claimRequestedTimeId=(int)$wpdb->get_var("SELECT COALESCE(MAX(requested_time_id),0)+1 FROM {$p}booking_request_teacher_deliveries");
+    $claimDeliveryInsert=$wpdb->insert($p.'booking_request_teacher_deliveries',array(
+        'uid'=>Identifier::uid(),'booking_request_id'=>$claimRequestId,'requested_time_id'=>$claimRequestedTimeId,
+        'teacher_id'=>$claimTeacherId,'state'=>'confirmed','match_strength'=>'manual',
+        'created_at'=>$claimNow,'updated_at'=>$claimNow,'responded_at'=>$claimNow,
+    ));
+    dzn_mas_assert($claimDeliveryInsert===1,'booking claim version delivery fixture must insert');
+    $claimDeliveryId=(int)$wpdb->insert_id;
+    $claimConfirmationInsert=$wpdb->insert($p.'booking_request_confirmations',array(
+        'uid'=>Identifier::uid(),'delivery_id'=>$claimDeliveryId,'booking_request_id'=>$claimRequestId,
+        'requested_time_id'=>$claimRequestedTimeId,'teacher_id'=>$claimTeacherId,'connection_id'=>0,
+        'state'=>'confirmed','version'=>1,'starts_at_utc'=>$claimStart,'ends_at_utc'=>$claimEnd,
+        'schedule_timezone'=>'UTC','local_wall_date'=>gmdate('Y-m-d',$claimStartTs),'local_wall_time'=>gmdate('H:i:s',$claimStartTs),
+        'provider_code'=>'google_calendar','provider_event_digest'=>null,'failure_reason_code'=>null,
+        'attempt_count'=>0,'next_attempt_at'=>null,'confirmed_at'=>$claimNow,
+        'created_at'=>$claimNow,'created_by'=>1,'updated_at'=>$claimNow,'updated_by'=>1,
+    ));
+    dzn_mas_assert($claimConfirmationInsert===1,'booking claim version confirmation fixture must insert');
+    $claimConfirmationId=(int)$wpdb->insert_id;
+    $claimSpaceName='spaces/booking-claim-version-'.$runSuffix;
+    $claimClassroom=$workspace->insertClassroom(array(
+        'uid'=>Identifier::uid(),'lesson_id'=>null,'schedule_version_id'=>null,'booking_confirmation_id'=>$claimConfirmationId,
+        'space_name'=>$claimSpaceName,'classroom_kind'=>'booking_confirmation','teacher_id'=>$claimTeacherId,'student_id'=>$claimStudentId,
+        'teacher_email_digest'=>hash('sha256','booking-claim-teacher-'.$runSuffix),'student_email_digest'=>hash('sha256','booking-claim-student-'.$runSuffix),
+        'organizer_email'=>GoogleWorkspaceClassroomRule::organizerEmail(),'calendar_id'=>'primary',
+        'classroom_state'=>'ready','active_slot'=>1,'recording_state'=>'disabled','cohost_state'=>'ready',
+        'starts_at_utc'=>$claimStart,'ends_at_utc'=>$claimEnd,'schedule_timezone'=>'UTC','version'=>1,
+        'created_at'=>$claimNow,'created_by'=>1,'updated_at'=>$claimNow,'updated_by'=>1,
+    ));
+    dzn_mas_assert($claimClassroom>0,'booking claim version classroom fixture must insert');
+    $bindSpaceReference((int)$claimClassroom,$claimSpaceName);
+    $legacySetConnections($claimStart);
+    $mapLiaison('users/booking-claim-organizer-'.$runSuffix,'booking-claim-organizer',$currentOrganizerBinding());
+    $claimRecordName='conferenceRecords/booking-claim-version-'.$runSuffix;
+    $claimRecordId=$workspace->insertConferenceRecord(array(
+        'uid'=>Identifier::uid(),'classroom_id'=>$claimClassroom,'conference_record_name'=>$claimRecordName,
+        'space_name'=>$claimSpaceName,'start_time'=>$claimStart,'end_time'=>$claimEnd,
+        'recording_expected'=>0,'confirmation_version'=>2,'discovered_at'=>$claimNow,'created_at'=>$claimNow,
+    ));
+    dzn_mas_assert($claimRecordId>0,'booking claim version conference record fixture must insert');
+    $claimTeacherAccount='users/booking-claim-teacher-'.$runSuffix;
+    $claimStudentAccount='users/booking-claim-student-'.$runSuffix;
+    foreach(array(array($claimTeacherAccount,'claim-teacher',$claimStartTs+600),array($claimStudentAccount,'claim-student',$claimStartTs+660)) as$claimSessionSpec){
+        $claimSessionInsert=$wpdb->insert($p.'meet_participant_sessions',array(
+            'uid'=>Identifier::uid(),'classroom_id'=>$claimClassroom,'conference_record_id'=>$claimRecordId,
+            'participant_name'=>'participants/'.$claimSessionSpec[1].'-'.$runSuffix,'participant_type'=>'signedin',
+            'participant_account_digest'=>CanonicalAttendanceIdempotency::evidence($claimSessionSpec[0]),
+            'participant_session_name'=>'sessions/'.$claimSessionSpec[1].'-'.$runSuffix,
+            'join_at_utc'=>gmdate('Y-m-d H:i:s',$claimSessionSpec[2]),'leave_at_utc'=>gmdate('Y-m-d H:i:s',$claimSessionSpec[2]+1400),
+            'observed_at'=>gmdate('Y-m-d H:i:s'),'mapped_role'=>null,'mapped_participant_id'=>null,
+            'mapping_state'=>'unverified','created_at'=>gmdate('Y-m-d H:i:s'),
+        ));
+        dzn_mas_assert($claimSessionInsert===1,'booking claim version session fixture must insert');
+    }
+    $claimService=new MeetAttendanceClaimService($workspace);
+    $claimService->record((int)$claimClassroom,'teacher',$claimTeacherId,$claimStartTs+600);
+    $claimVersionBump=$wpdb->update($p.'booking_request_confirmations',array('version'=>2,'updated_at'=>$claimNow),array('id'=>$claimConfirmationId));
+    dzn_mas_assert($claimVersionBump===1,'booking claim version fixture must advance confirmation to version 2');
+    $claimAuthority=new MeetOrganizerAuthority($workspace);
+    $claimRecordRow=$workspace->conferenceRecordByName($claimRecordName);
+    dzn_mas_assert($claimRecordRow!==null,'booking claim version record row must load');
+    $claimOrganizerState=$claimAuthority->forOccurrence((int)$claimClassroom,$claimStart,$claimEnd,CanonicalAttendanceRule::RULE_VERSION,MeetOrganizerAuthority::conferenceSpans(array($claimRecordRow)));
+    dzn_mas_assert(empty($claimOrganizerState['defer']),'booking claim version organizer authority must resolve');
+    $oldClaimMap=$claimService->autoMap($workspace->classroom((int)$claimClassroom),$claimOrganizerState);
+    dzn_mas_assert((int)($oldClaimMap['mapped']??1)===0&&$allMappingRoles(array($claimTeacherAccount))===array(),'old confirmation-version claim inside timing tolerance must never map a current conference session');
+    $claimService->record((int)$claimClassroom,'teacher',$claimTeacherId,$claimStartTs+600);
+    $currentClaimMap=$claimService->autoMap($workspace->classroom((int)$claimClassroom),$claimOrganizerState);
+    dzn_mas_assert((int)($currentClaimMap['mapped']??0)===1&&$allMappingRoles(array($claimTeacherAccount))===array('teacher'),'current confirmation-version claim must map the current conference session');
+    $claimService->record((int)$claimClassroom,'student',$claimStudentId,$claimStartTs+660);
+    $bookingRaceEnv=getenv();
+    $bookingRaceEnv=is_array($bookingRaceEnv)?$bookingRaceEnv:array();
+    $bookingRaceEnv['DZN_BOOKING_CLAIM_RACE']='worker';
+    $bookingRaceEnv['DZN_WP_ROOT']=rtrim(ABSPATH,'/');
+    $bookingRaceEnv['DZN_BOOKING_CLAIM_RACE_CONFIRMATION']=(string)$claimConfirmationId;
+    $bookingRaceEnv['PATH']=(string)getenv('PATH');
+    $bookingRaceEnv['WP_ENVIRONMENT_TYPE']=getenv('WP_ENVIRONMENT_TYPE')!==false?(string)getenv('WP_ENVIRONMENT_TYPE'):'local';
+    $claimParentConnection=(int)$wpdb->get_var('SELECT CONNECTION_ID()');
+    $claimDatabase=(string)$wpdb->get_var('SELECT DATABASE()');
+    $claimRaceChild=null;$claimRaceFired=false;
+    $claimRaceHook=function(int $classroomId,string $role,int $claimId,string $digest) use(&$claimRaceChild,&$claimRaceFired,$claimClassroom,$bookingRaceEnv):void{
+        if($classroomId!==(int)$claimClassroom||$role!=='student'||$claimRaceFired)return;
+        $claimRaceFired=true;
+        $pipes=array();
+        $process=proc_open(array(PHP_BINARY,__DIR__.'/meet-booking-claim-race-helper.php'),array(0=>array('pipe','r'),1=>array('pipe','w'),2=>array('pipe','w')),$pipes,null,$bookingRaceEnv);
+        if(!is_resource($process)){$claimRaceChild=array('exit'=>-1,'decoded'=>null,'stderr'=>'helper_start_failed');return;}
+        fclose($pipes[0]);
+        $stdout=(string)stream_get_contents($pipes[1]);$stderr=(string)stream_get_contents($pipes[2]);
+        fclose($pipes[1]);fclose($pipes[2]);
+        $exit=proc_close($process);
+        $claimRaceChild=array('exit'=>$exit,'stdout'=>$stdout,'stderr'=>$stderr,'decoded'=>json_decode($stdout,true));
+    };
+    add_action('dzn_meet_attendance_claim_before_transaction',$claimRaceHook,10,4);
+    $boundaryClaimMap=null;$boundaryError=null;
+    try{
+        $boundaryClaimMap=$claimService->autoMap($workspace->classroom((int)$claimClassroom),$claimOrganizerState);
+    }catch(Throwable $error){
+        $boundaryError=$error;
+    }finally{
+        remove_action('dzn_meet_attendance_claim_before_transaction',$claimRaceHook,10);
+    }
+    dzn_mas_assert($claimRaceFired===true&&$boundaryError===null,'booking claim mapping boundary must reach the race hook and fail closed: '.($boundaryError?$boundaryError->getMessage():'no-hook'));
+    dzn_mas_assert(is_array($claimRaceChild)&&(int)$claimRaceChild['exit']===0&&is_array($claimRaceChild['decoded'])&&($claimRaceChild['decoded']['ok']??false)===true,'booking claim race helper must succeed: '.wp_json_encode($claimRaceChild));
+    dzn_mas_assert((int)($claimRaceChild['decoded']['connection_id']??0)>0&&(int)$claimRaceChild['decoded']['connection_id']!==$claimParentConnection&&(string)($claimRaceChild['decoded']['database']??'')===$claimDatabase,'booking claim race must use a second database connection');
+    dzn_mas_assert((int)($claimRaceChild['decoded']['confirmation_version']??0)===3,'booking claim race must commit a confirmation version change');
+    dzn_mas_assert((int)($boundaryClaimMap['mapped']??1)===0&&$allMappingRoles(array($claimStudentAccount))===array(),'booking change committed at the mapping boundary must produce no mapping');
+    dzn_mas_assert($allMappingRoles(array($claimTeacherAccount,$claimStudentAccount))===array('teacher'),'booking boundary refusal must preserve existing teacher mapping only');
+}finally{
+    $legacyRestoreConnections();
+    $clearLiaisonMappings();
+}
+
+// 5aq. Settlement acknowledgement boundary: after completion, a second connection replaces
+// delivered outcome A before the settlement decision/command commits. The transaction-aware
+// delivery verification must refuse and append no settlement decision or command.
+$ackCaseId=(int)$legacyNegativeRecovery['case']->id;
+$ackLessonId=(int)$legacyNegativeRecovery['occurrence']['lesson_id'];
+$ackVersionId=(int)$legacyNegativeRecovery['occurrence']['version_id'];
+dzn_mas_assert($lessonState($ackLessonId)==='authorised'&&$outcomeCount($ackLessonId)===0,'acknowledgement race fixture must begin authorised with no outcome');
+$ackPendingPatch=$wpdb->update($p.'canonical_attendance_cases',array('state'=>'settlement_pending','updated_at'=>gmdate('Y-m-d H:i:s')),array('id'=>$ackCaseId));
+dzn_mas_assert($ackPendingPatch!==false&&(string)$caseFor($ackLessonId,$ackVersionId)->state==='settlement_pending','acknowledgement race fixture case must be pending');
+$delivery->record($ackLessonId,'authorised',array(
+    'outcome_code'=>'delivered','reason_code'=>'synthetic_acknowledgement_race',
+    'evidence_channel'=>'authenticated_platform','evidence_reference'=>'ack-race-a-'.$runSuffix,
+    'evidence_at'=>gmdate('Y-m-d H:i:s'),
+),dzn_mas_key('ack-race-a'));
+$ackOutcomeA=$outcome($ackLessonId);
+dzn_mas_assert($ackOutcomeA!==null&&(string)$ackOutcomeA->outcome_code==='delivered'&&(int)$ackOutcomeA->id>0&&$outcomeCount($ackLessonId)===1&&$lessonState($ackLessonId)==='authorised','acknowledgement race fixture must hold delivered outcome A on an authorised Lesson');
+$ackOutcomeAId=(int)$ackOutcomeA->id;
+$ackEnv=getenv();
+$ackEnv=is_array($ackEnv)?$ackEnv:array();
+$ackEnv['DZN_DELIVERY_RECOVERY_RACE']='worker';
+$ackEnv['DZN_DELIVERY_RACE_MODE']='replace_delivered';
+$ackEnv['DZN_WP_ROOT']=rtrim(ABSPATH,'/');
+$ackEnv['DZN_DELIVERY_RACE_LESSON']=(string)$ackLessonId;
+$ackEnv['DZN_DELIVERY_RACE_OUTCOME']=(string)$ackOutcomeAId;
+$ackEnv['DZN_DELIVERY_RACE_USER']='1';
+$ackEnv['DZN_DELIVERY_RACE_LABEL']=$runSuffix;
+$ackEnv['PATH']=(string)getenv('PATH');
+$ackEnv['WP_ENVIRONMENT_TYPE']=getenv('WP_ENVIRONMENT_TYPE')!==false?(string)getenv('WP_ENVIRONMENT_TYPE'):'local';
+$ackParentConnection=(int)$wpdb->get_var('SELECT CONNECTION_ID()');
+$ackDatabase=(string)$wpdb->get_var('SELECT DATABASE()');
+$ackChild=null;$ackHookFired=false;
+$ackHook=function(int $caseId,int $outcomeId) use(&$ackChild,&$ackHookFired,$ackCaseId,$ackOutcomeAId,$ackEnv):void{
+    if($caseId!==$ackCaseId||$outcomeId!==$ackOutcomeAId||$ackHookFired)return;
+    $ackHookFired=true;
+    $pipes=array();
+    $process=proc_open(array(PHP_BINARY,__DIR__.'/meet-delivery-recovery-race-helper.php'),array(0=>array('pipe','r'),1=>array('pipe','w'),2=>array('pipe','w')),$pipes,null,$ackEnv);
+    if(!is_resource($process)){$ackChild=array('exit'=>-1,'decoded'=>null,'stderr'=>'helper_start_failed');return;}
+    fclose($pipes[0]);
+    $stdout=(string)stream_get_contents($pipes[1]);$stderr=(string)stream_get_contents($pipes[2]);
+    fclose($pipes[1]);fclose($pipes[2]);
+    $exit=proc_close($process);
+    $ackChild=array('exit'=>$exit,'stdout'=>$stdout,'stderr'=>$stderr,'decoded'=>json_decode($stdout,true));
+};
+add_action('dzn_phase_2a2p_before_settlement_acknowledgement',$ackHook,10,2);
+$ackResult=null;$ackError=null;
+try{
+    $ackResult=CanonicalAttendanceSettlementSystemActor::run(fn()=> $intake->settlePending($ackCaseId));
+}catch(Throwable $error){
+    $ackError=$error;
+}finally{
+    remove_action('dzn_phase_2a2p_before_settlement_acknowledgement',$ackHook,10);
+}
+dzn_mas_assert($ackHookFired===true&&$ackError===null,'settlement acknowledgement boundary must reach the race hook and fail closed: '.($ackError?$ackError->getMessage():'no-hook'));
+dzn_mas_assert(is_array($ackChild)&&(int)$ackChild['exit']===0&&is_array($ackChild['decoded'])&&($ackChild['decoded']['ok']??false)===true,'acknowledgement race helper must succeed: '.wp_json_encode($ackChild));
+dzn_mas_assert((int)($ackChild['decoded']['connection_id']??0)>0&&(int)$ackChild['decoded']['connection_id']!==$ackParentConnection&&(string)($ackChild['decoded']['database']??'')===$ackDatabase,'acknowledgement race must use a second database connection');
+dzn_mas_assert(is_array($ackResult)&&!empty($ackResult['requires_review'])&&(string)($ackResult['state']??'')==='ready_for_review','acknowledgement race must return the case to review without settlement');
+$ackOutcomeB=$outcome($ackLessonId);
+dzn_mas_assert($ackOutcomeB!==null&&(string)$ackOutcomeB->outcome_code==='delivered'&&(int)$ackOutcomeB->id===(int)($ackChild['decoded']['outcome_id']??0)&&(int)$ackOutcomeB->id!==$ackOutcomeAId,'acknowledgement race must leave the child delivered successor effective');
+dzn_mas_assert($outcomeCount($ackLessonId)===2&&$lessonState($ackLessonId)==='completed','acknowledgement race must preserve append-only outcomes and completion');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$ackCaseId))===0,'acknowledgement race must append no stale settlement decision');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='settlement_completed'",$ackCaseId))===0,'acknowledgement race must append no stale settlement command');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND result_outcome_id IS NOT NULL",$ackCaseId))===0,'acknowledgement race must acknowledge no delivered outcome');
+
+// 5ar. Valid legacy-backed scoped assessments remain readable when live corroboration changes
+// (liaison revocation or corroboration read failure); stored-overlap tampering is still refused.
+$readbackFaultTable='';$readbackDecisionId=0;$readbackRecordedOverlap=null;$readbackOriginalBasis=null;
+try{
+    $legacyReadback=$legacyMeetCase('legacy-readback-scoped',1300,array(
+        array('role'=>'teacher','account'=>'acct-legacy-readback-t-'.$runSuffix,'map'=>true),
+        array('role'=>'student','account'=>'acct-legacy-readback-s-'.$runSuffix,'map'=>true),
+    ));
+    $readLessonId=(int)$legacyReadback['occurrence']['lesson_id'];
+    $readVersionId=(int)$legacyReadback['occurrence']['version_id'];
+    $readCase=$caseFor($readLessonId,$readVersionId);
+    dzn_mas_assert($readCase!==null&&(string)$readCase->state==='settlement_pending','legacy readback fixture must begin pending from a corroborated scoped assessment');
+    $readbackDecision=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment' ORDER BY decision_sequence DESC,id DESC LIMIT 1",(int)$readCase->id));
+    dzn_mas_assert($readbackDecision!==null&&preg_match('/^scoped_automatically_eligible_l[a-f0-9]{16}$/D',(string)$readbackDecision->decision_basis)===1,'legacy readback fixture must persist a legacy corroboration mask marker in the assessment basis');
+    $readbackDecisionId=(int)$readbackDecision->id;
+    $readbackRecordedOverlap=(int)$readbackDecision->qualifying_overlap_seconds;
+    $readbackOriginalBasis=(string)$readbackDecision->decision_basis;
+    dzn_mas_assert($readbackRecordedOverlap===1400,'legacy readback fixture must record 1400 seconds overlap');
+    $readbackCurrent=$read->forOccurrence($readLessonId,$readVersionId);
+    dzn_mas_assert(($readbackCurrent['assessment']['recorded_overlap_seconds']??null)===$readbackRecordedOverlap&&($readbackCurrent['assessment']['qualifying_overlap_seconds']??null)===$readbackRecordedOverlap,'corroborated legacy readback must match its recorded assessment');
+    dzn_mas_assert(($readbackCurrent['assessment']['legacy_meet_evidence']??false)===true&&($readbackCurrent['assessment']['legacy_corroboration_status']??'')==='current'&&($readbackCurrent['assessment']['legacy_corroboration_changed']??true)===false&&($readbackCurrent['assessment']['reassessment_matches_recorded']??false)===true,'corroborated legacy readback must report current corroboration');
+    $readbackLiaisonId=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}canonical_attendance_participant_mappings WHERE provider_code='google_meet' AND participant_role='liaison' AND provider_account_digest=%s AND state='verified' AND recorded_by>0 ORDER BY id DESC LIMIT 1",CanonicalAttendanceIdempotency::evidence((string)$legacyReadback['organizer_account'])));
+    dzn_mas_assert($readbackLiaisonId>0,'legacy readback liaison mapping must exist');
+    $identity->revokeLiaison($readbackLiaisonId,'google_meet','legacy-readback-revoked-'.$runSuffix,dzn_mas_key('legacy-readback-revoke'));
+    $readbackRevoked=$read->forOccurrence($readLessonId,$readVersionId);
+    dzn_mas_assert(($readbackRevoked['assessment']['recorded_overlap_seconds']??null)===$readbackRecordedOverlap&&($readbackRevoked['assessment']['qualifying_overlap_seconds']??null)===0,'revoked liaison must keep the saved legacy assessment readable while current assessment is zero');
+    dzn_mas_assert(($readbackRevoked['assessment']['legacy_corroboration_status']??'')==='unavailable'&&($readbackRevoked['assessment']['legacy_corroboration_changed']??false)===true&&($readbackRevoked['assessment']['reassessment_matches_recorded']??true)===false,'revoked liaison must report lost legacy corroboration explicitly instead of integrity corruption');
+    dzn_mas_assert(in_array('provider_organizer_exclusion_unverified',(array)($readbackRevoked['assessment']['reassessment_anomalies']??array()),true)&&($readbackRevoked['assessment']['automatic_success_eligible']??true)===false,'revoked liaison must report legacy organizer exclusion unverified');
+    $tamperUpdate=$wpdb->update($p.'canonical_attendance_decisions',array('qualifying_overlap_seconds'=>$readbackRecordedOverlap+5000),array('id'=>$readbackDecisionId));
+    dzn_mas_assert($tamperUpdate===1,'legacy readback tamper fixture must modify stored overlap');
+    $tamperRejected=null;
+    try{$read->forOccurrence($readLessonId,$readVersionId);}catch(Throwable $error){$tamperRejected=$error;}
+    $wpdb->update($p.'canonical_attendance_decisions',array('qualifying_overlap_seconds'=>$readbackRecordedOverlap),array('id'=>$readbackDecisionId));
+    dzn_mas_assert($tamperRejected instanceof InvalidArgumentException&&$tamperRejected->getMessage()==='canonical_attendance_integrity_conflict','stored-overlap tampering during changed corroboration must remain an integrity conflict');
+    $unmarkedBasisUpdate=$wpdb->update($p.'canonical_attendance_decisions',array('decision_basis'=>'scoped_automatically_eligible'),array('id'=>$readbackDecisionId));
+    dzn_mas_assert($unmarkedBasisUpdate===1,'legacy readback unmarked-decision fixture must strip the corroboration marker');
+    $readbackFaultTable=$p.'meet_workspace_connections_fault_'.substr($runSuffix,0,6);
+    $readbackRenamed=$wpdb->query("RENAME TABLE {$p}meet_workspace_connections TO {$readbackFaultTable}");
+    dzn_mas_assert($readbackRenamed!==false,'legacy readback corroboration read-failure fixture must rename connections table');
+    try{
+        $readbackFault=$read->forOccurrence($readLessonId,$readVersionId);
+    }finally{
+        $wpdb->query("RENAME TABLE {$readbackFaultTable} TO {$p}meet_workspace_connections");
+        $readbackFaultTable='';
+    }
+    dzn_mas_assert(($readbackFault['assessment']['recorded_overlap_seconds']??null)===$readbackRecordedOverlap&&($readbackFault['assessment']['qualifying_overlap_seconds']??null)===0&&($readbackFault['assessment']['legacy_corroboration_status']??'')==='unavailable'&&($readbackFault['assessment']['reassessment_matches_recorded']??true)===false,'corroboration read failure must keep an unmarked historical legacy assessment readable and report unavailable corroboration');
+    $wpdb->update($p.'canonical_attendance_decisions',array('decision_basis'=>$readbackOriginalBasis),array('id'=>$readbackDecisionId));
+}finally{
+    if($readbackFaultTable!=='')$wpdb->query("RENAME TABLE {$readbackFaultTable} TO {$p}meet_workspace_connections");
+    if($readbackDecisionId>0&&$readbackRecordedOverlap!==null)$wpdb->update($p.'canonical_attendance_decisions',array('qualifying_overlap_seconds'=>$readbackRecordedOverlap,'decision_basis'=>$readbackOriginalBasis),array('id'=>$readbackDecisionId));
+    $legacyRestoreConnections();
+    $clearLiaisonMappings();
+}
 
 echo "Meet attendance settlement runtime passed\n";

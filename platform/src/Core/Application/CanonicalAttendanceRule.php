@@ -163,6 +163,63 @@ final class CanonicalAttendanceRule {
     }
 
     /**
+     * Distinct legacy Meet conference scope keys present in an evidence set.
+     *
+     * @param array<int,object> $evidence
+     * @return list<string>
+     */
+    public static function legacyMeetScopes(array $evidence):array{
+        $scopes=array();
+        foreach($evidence as$row){
+            if(!is_object($row)||!self::isLegacyMeetEvidence($row))continue;
+            $scope=self::providerScope($row);
+            if($scope!==null)$scopes[$scope]=true;
+        }
+        $keys=array_keys($scopes);
+        sort($keys);
+        return array_values(array_map('strval',$keys));
+    }
+
+    /**
+     * Decision-time corroboration marker for legacy Meet evidence, or null when no legacy Meet
+     * evidence exists. The marker is a deterministic 64-bit mask over the sorted distinct legacy
+     * scope keys, encoding exactly which legacy scopes had independently corroborated organizer
+     * exclusion at decision time. A later live corroboration change is therefore distinguishable
+     * from stored-evidence corruption: readback can recompute the exact decision-time assessment
+     * and refuse any overlap that matches neither the stored decision nor the current state.
+     * More than 64 distinct legacy scopes in one case cannot be encoded and yield no marker; the
+     * legacy compatibility check still compares all/none/current assessments.
+     *
+     * @param array<int,object> $evidence
+     * @param array<string,true> $corroboratedLegacyScopes
+     */
+    public static function legacyCorroborationMarker(array $evidence,array $corroboratedLegacyScopes):?string{
+        $scopes=self::legacyMeetScopes($evidence);
+        if($scopes===array()||count($scopes)>64)return null;
+        $mask=0;
+        foreach($scopes as$index=>$scope){
+            if(isset($corroboratedLegacyScopes[$scope]))$mask|=1<<$index;
+        }
+        return sprintf('%016x',$mask);
+    }
+
+    /**
+     * Reconstruct the decision-time corroborated legacy scopes from a stored marker mask.
+     *
+     * @param list<string> $legacyScopes
+     * @return array<string,true>|null null when the marker does not fit this evidence scope set
+     */
+    public static function legacyCorroborationScopes(array $legacyScopes,string $mask):?array{
+        if(count($legacyScopes)>64||preg_match('/^[a-f0-9]{16}$/D',$mask)!==1)return null;
+        $bits=(int)hexdec($mask);
+        $scopes=array();
+        foreach($legacyScopes as$index=>$scope){
+            if(($bits&(1<<$index))!==0)$scopes[$scope]=true;
+        }
+        return $scopes;
+    }
+
+    /**
      * Canonical v3 presence assessment scoped by verified provider conference / room instance.
      *
      * Presence is measured independently inside each verified scope and only qualifying

@@ -377,6 +377,12 @@ final class GoogleWorkspaceRepository {
     public function conferenceRecordByName(string $name,bool $lock=false):?object{
         return $this->row("SELECT * FROM {$this->p}meet_conference_records WHERE conference_record_name=%s".($lock?' FOR UPDATE':''),$name);
     }
+    public function conferenceRecordById(int $id,bool $lock=false):?object{
+        return $this->row("SELECT * FROM {$this->p}meet_conference_records WHERE id=%d".($lock?' FOR UPDATE':''),$id);
+    }
+    public function classroomEventById(int $id,bool $lock=false):?object{
+        return $this->row("SELECT * FROM {$this->p}meet_classroom_events WHERE id=%d".($lock?' FOR UPDATE':''),$id);
+    }
     public function conferenceRecordForClassroom(int $classroomId,?string $startedAfter=null):?object{
         $suffix=$startedAfter===null?'':" AND start_time>=%s";
         $args=array($classroomId);
@@ -456,8 +462,8 @@ final class GoogleWorkspaceRepository {
     }
 
     // ---- Participant sessions ----------------------------------------------------------------
-    public function participantSession(string $name):?object{
-        return $this->row("SELECT * FROM {$this->p}meet_participant_sessions WHERE participant_session_name=%s",$name);
+    public function participantSession(string $name,bool $lock=false):?object{
+        return $this->row("SELECT * FROM {$this->p}meet_participant_sessions WHERE participant_session_name=%s".($lock?' FOR UPDATE':''),$name);
     }
     public function insertParticipantSession(array $data):int{return $this->insert('meet_participant_sessions',$data);}
     public function updateParticipantSession(int $id,array $data,array $where):int{return $this->update('meet_participant_sessions',$data,array_merge(array('id'=>$id),$where));}
@@ -543,6 +549,12 @@ final class GoogleWorkspaceRepository {
     }
     public function bookingConfirmation(int $id,bool $lock=false):?object{
         return $this->row("SELECT c.*,t.display_name AS teacher_name,t.email AS teacher_email,COALESCE(NULLIF(s.full_name,''),'') AS student_name,s.email AS student_email FROM {$this->p}booking_request_confirmations c INNER JOIN {$this->p}teachers t ON t.id=c.teacher_id LEFT JOIN {$this->p}booking_request_contact_snapshots s ON s.booking_request_id=c.booking_request_id AND s.snapshot_sequence=1 WHERE c.id=%d".($lock?' FOR UPDATE':''),$id);
+    }
+    public function bookingRequest(int $id,bool $lock=false):?object{
+        return $this->row("SELECT * FROM {$this->p}booking_requests WHERE id=%d".($lock?' FOR UPDATE':''),$id);
+    }
+    public function bookingConfirmationRow(int $id,bool $lock=false):?object{
+        return $this->row("SELECT * FROM {$this->p}booking_request_confirmations WHERE id=%d".($lock?' FOR UPDATE':''),$id);
     }
     /** Whether this booking request has ever been rescheduled, so an occurrence binding is required. */
     public function introRescheduleExists(int $requestId):bool{

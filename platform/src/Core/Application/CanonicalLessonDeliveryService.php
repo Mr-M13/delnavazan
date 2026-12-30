@@ -101,6 +101,35 @@ final class CanonicalLessonDeliveryService {
     }
 
     /**
+     * Transaction-aware delivery verification seam.
+     *
+     * Locks the complete canonical delivery aggregate, verifies the exact effective delivered
+     * outcome id, then runs the caller's acknowledgement work on the same connection while the
+     * canonical lock is still held. An optional predecessor callback runs inside the same
+     * transaction before the aggregate lock (for example to lock the Phase-P case row in the
+     * established case -> schedule/lesson order). Neither callback may begin, commit or roll back
+     * its own transaction. This closes the check-then-write gap between final delivery
+     * verification and Phase-P settlement decision/command acknowledgement.
+     */
+    public function withEffectiveDeliveredOutcome(int $lessonId,int $expectedOutcomeId,callable $work,?callable $beforeAggregate=null):mixed{
+        $this->capability();
+        if($lessonId<1||$expectedOutcomeId<1)throw new \InvalidArgumentException('attendance_settlement_review_required');
+        $this->repository->begin();
+        try{
+            if($beforeAggregate!==null)$beforeAggregate();
+            [, , , , $outcomes] = $this->lockAggregate($lessonId,'verify_delivered_outcome');
+            $effective=CanonicalLessonDeliveryValidator::effective($outcomes);
+            if(!$effective||(int)$effective->id!==$expectedOutcomeId||(string)$effective->outcome_code!=='delivered')throw new \InvalidArgumentException('attendance_settlement_review_required');
+            $result=$work($lessonId,$expectedOutcomeId);
+            $this->repository->commit();
+            return $result;
+        }catch(\Throwable$e){
+            $this->repository->rollback();
+            throw $e;
+        }
+    }
+
+    /**
      * Teacher-owned confirmation of an ended occurrence.
      *
      * This is a narrow authority path: the caller must hold the Teacher claim capability, the

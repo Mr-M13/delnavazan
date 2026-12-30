@@ -55,6 +55,7 @@ final class CanonicalAttendanceSettlementService {
         $case=$this->repository->caseById($caseId);
         if(!$case)throw new \InvalidArgumentException('canonical_attendance_case_required');
         $state=(string)$case->state;
+        $enteredSettled=$state==='settled';
         if(!in_array($state,array('settlement_pending','settled'),true))throw new \InvalidArgumentException('attendance_settlement_not_pending');
         if(!CanonicalAttendanceValidator::validForCase($caseId,$this->repository,$this->lessons,$this->schedules))throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
         $versions=$this->schedules->versionsForLesson((int)$case->lesson_id,true);
@@ -106,10 +107,14 @@ final class CanonicalAttendanceSettlementService {
             $settledConvergence=true;
         }
         $observedDeliveredOutcomeId=null;
+        $automaticDecisionId=0;
+        $automaticPredecessorId=0;
         if(!$settledConvergence&&$state==='settlement_pending'&&!$adjudicated&&!$adminIntent){
+            $automaticDecisionId=(int)($case->latest_decision_id??0);
             $gate=$this->automaticSettlementGate($case);
             if(empty($gate['allowed']))throw new \InvalidArgumentException('attendance_settlement_review_required');
             if(!empty($gate['delivered_outcome_id']))$observedDeliveredOutcomeId=(int)$gate['delivered_outcome_id'];
+            $automaticPredecessorId=(int)($gate['predecessor_outcome_id']??0);
         }
         $adjudicated=$adjudicated||$adminIntent;
         $reason=$adjudicated?self::REASON_ADJUDICATED:self::REASON_AUTOMATIC;
@@ -118,6 +123,7 @@ final class CanonicalAttendanceSettlementService {
         $lesson=$this->lessons->lesson($lessonId);
         if(!$lesson)throw new \InvalidArgumentException('canonical_lesson_required');
         if((string)$lesson->lifecycle_state==='cancelled')throw new \InvalidArgumentException('lesson_cancelled');
+        $lessonWasCompleted=(string)$lesson->lifecycle_state==='completed';
         do_action('dzn_phase_2a2p_before_settlement_convergence',$caseId,$lessonId);
 
         // 1. Canonical delivered truth (Phase O authority). Completion-only recovery never
@@ -133,29 +139,33 @@ final class CanonicalAttendanceSettlementService {
                 // read: a concurrent completion may have changed the effective outcome since then.
                 $deliveredOutcomeId=$this->delivery->assertEffectiveDeliveredOutcome($lessonId,$deliveredOutcomeId);
             }else{
-                $effective=$guard->effective($lessonId);
-                if($effective===null){
-                    $recorded=$this->delivery->record($lessonId,(string)$lesson->lifecycle_state==='completed'?'completed':'authorised',array(
-                        'outcome_code'=>'delivered','reason_code'=>$reason,
-                        'evidence_channel'=>'authenticated_platform','evidence_reference'=>$evidenceReference,
-                        'evidence_at'=>gmdate('Y-m-d H:i:s'),
-                    ),'attendance-settlement-outcome-'.$uid);
-                    $deliveredOutcomeId=(int)($recorded['outcome_id']??0);
-                }elseif((string)$effective->outcome_code!=='delivered'){
-                    if((string)$effective->outcome_code!=='review_required')throw new \InvalidArgumentException('canonical_truth_conflict');
-                    // A late report may have disputed an already completed occurrence. Resolve it to
-                    // verified delivery append-only instead of dead-ending the review queue. The key binds
-                    // the prior outcome so a later dispute/correction cycle cannot collide with an earlier
-                    // correction command (which had the same case UID but a different prior outcome).
-                    $corrected=$this->delivery->correct($lessonId,(int)$effective->id,array(
-                        'outcome_code'=>'delivered','reason_code'=>$reason,
-                        'evidence_channel'=>'authenticated_platform','evidence_reference'=>$evidenceReference,
-                        'evidence_at'=>gmdate('Y-m-d H:i:s'),
-                    ),'attendance-settlement-correct-'.$uid.'-'.$effective->id);
-                    $deliveredOutcomeId=(int)($corrected['outcome_id']??0);
-                }else{
-                    $deliveredOutcomeId=(int)$effective->id;
+                // Automatic settlement carries its assessment identity and exact delivery predecessor
+                // into the canonical delivery transaction. It never rereads a newer administrative
+                // review/delivery outcome and corrects or records against it.
+                $deliveryKey=$automaticPredecessorId>0
+                    ?'attendance-settlement-correct-'.$uid.'-'.$automaticPredecessorId
+                    :'attendance-settlement-outcome-'.$uid;
+                try{
+                    $resolved=$this->delivery->resolveDeliveredOutcomeForIntent(
+                        $lessonId,
+                        $automaticPredecessorId,
+                        array(
+                            'reason_code'=>$reason,
+                            'evidence_channel'=>'authenticated_platform',
+                            'evidence_reference'=>$evidenceReference,
+                            'evidence_at'=>gmdate('Y-m-d H:i:s'),
+                        ),
+                        $deliveryKey,
+                        function(?object $effective,object $lesson) use($caseId,$automaticDecisionId):void{
+                            $this->assertAutomaticAssessmentAuthoritative($caseId,$automaticDecisionId,true);
+                        },
+                        static function(int $outcomeId,?int $predecessorId,bool $created):void{}
+                    );
+                }catch(\InvalidArgumentException $error){
+                    if($error->getMessage()==='stale_delivery_outcome')throw new \InvalidArgumentException('attendance_settlement_review_required');
+                    throw $error;
                 }
+                $deliveredOutcomeId=(int)($resolved['outcome_id']??0);
                 if($deliveredOutcomeId<1)throw new \RuntimeException('attendance_settlement_incomplete');
                 $deliveredOutcomeId=$this->delivery->assertEffectiveDeliveredOutcome($lessonId,$deliveredOutcomeId);
                 do_action('dzn_phase_2a2p_after_delivery_truth',$caseId,$lessonId);
@@ -171,7 +181,12 @@ final class CanonicalAttendanceSettlementService {
             $completionGuard=function(int $guardLessonId,object $guardLesson,array $guardHistory) use($caseId,$adminPinDecisionId,$expectedPinnedOutcomeId):void{
                 $this->assertAdministrativePinAuthoritative($caseId,$adminPinDecisionId,$expectedPinnedOutcomeId,true);
             };
+        }elseif($automaticDecisionId>0){
+            $completionGuard=function(int $guardLessonId,object $guardLesson,array $guardHistory) use($caseId,$automaticDecisionId):void{
+                $this->assertAutomaticAssessmentAuthoritative($caseId,$automaticDecisionId,true);
+            };
         }
+        do_action('dzn_phase_2a2p_before_completion_check',$caseId,$deliveredOutcomeId);
         $lesson=$this->lessons->lesson($lessonId);
         $state=(string)($lesson->lifecycle_state??'');
         if($state!=='completed'){
@@ -183,9 +198,23 @@ final class CanonicalAttendanceSettlementService {
             ),'attendance-settlement-complete-'.$uid,$deliveredOutcomeId,$completionGuard);
         }
         if($adminPinDecisionId>0){
+            // A concurrent winner for the exact same pin may already have settled and acknowledged
+            // this exact outcome; report convergence without re-running Finance. A displaced pin
+            // or different outcome still refuses.
+            if($this->isExactSettledConvergence($caseId,$deliveredOutcomeId,$adminPinDecisionId,false)){
+                return $this->convergedSettlementResult($lessonId,$deliveredOutcomeId);
+            }
             // Revalidate again before Finance orchestration so a displaced pin cannot trigger a
             // downstream capture from a no-longer-authoritative attendance intent.
             $this->assertAdministrativePinAuthoritative($caseId,$adminPinDecisionId,$deliveredOutcomeId,false);
+        }elseif($automaticDecisionId>0){
+            if($this->isExactSettledConvergence($caseId,$deliveredOutcomeId,null,false)){
+                return $this->convergedSettlementResult($lessonId,$deliveredOutcomeId);
+            }
+            $this->assertAutomaticAssessmentAuthoritative($caseId,$automaticDecisionId,false);
+        }
+        if($enteredSettled&&$lessonWasCompleted){
+            return $this->convergedSettlementResult($lessonId,$deliveredOutcomeId);
         }
         do_action('dzn_phase_2a2p_after_lesson_completion',$caseId,$lessonId);
         // Finance is a separate orchestration seam: the seam proves the accepted completion, captures
@@ -201,6 +230,54 @@ final class CanonicalAttendanceSettlementService {
         if($verifiedOutcomeId!==$deliveredOutcomeId)throw new \RuntimeException('attendance_settlement_incomplete');
         if(!$lesson||(string)$lesson->lifecycle_state!=='completed')throw new \RuntimeException('attendance_settlement_incomplete');
         return array('lesson_id'=>$lessonId,'outcome_id'=>$verifiedOutcomeId,'lesson_state'=>'completed','converged'=>true);
+    }
+
+    /** Report convergence on an exact outcome already settled by the concurrent winner. */
+    private function convergedSettlementResult(int $lessonId,int $outcomeId):array{
+        $verified=$this->delivery->assertEffectiveDeliveredOutcome($lessonId,$outcomeId);
+        $lesson=$this->lessons->lesson($lessonId);
+        if($verified!==$outcomeId||!$lesson||(string)$lesson->lifecycle_state!=='completed'){
+            throw new \InvalidArgumentException('attendance_settlement_review_required');
+        }
+        return array('lesson_id'=>$lessonId,'outcome_id'=>$verified,'lesson_state'=>'completed','converged'=>true,'concurrent_winner'=>true);
+    }
+
+    /** True only when the case is settled with the exact outcome linked to the exact pin (when supplied). */
+    private function isExactSettledConvergence(int $caseId,int $outcomeId,?int $pinDecisionId=null,bool $lock=false):bool{
+        if($outcomeId<1)return false;
+        $case=$this->repository->caseById($caseId,$lock);
+        if(!$case||(string)$case->state!=='settled'||$case->latest_decision_id===null)return false;
+        $latest=$this->repository->decision((int)$case->latest_decision_id,$lock);
+        if(!$latest||(int)$latest->case_id!==$caseId||(string)$latest->state_after!=='settled')return false;
+        if((int)($latest->result_outcome_id??0)!==$outcomeId)return false;
+        $kind=(string)($latest->decision_kind??'');
+        if($kind==='admin_adjudication'){
+            if((string)($latest->decision_basis??'')!=='administrative_settle_delivered')return false;
+        }elseif($kind!=='settlement_completed')return false;
+        if($pinDecisionId!==null){
+            $pin=$this->repository->decision($pinDecisionId,$lock);
+            if(!$pin||(int)$pin->case_id!==$caseId
+                ||(string)$pin->decision_kind!=='settlement_requested'
+                ||(string)$pin->state_after!=='settlement_pending'
+                ||(string)($pin->decision_basis??'')!=='administrative_settle_delivered'
+                ||(int)($pin->result_outcome_id??0)!==$outcomeId
+                ||(int)$latest->decision_sequence<=(int)$pin->decision_sequence)return false;
+        }
+        return true;
+    }
+
+    /** Prove the automatic assessment identity is still the authoritative pending attendance state. */
+    private function assertAutomaticAssessmentAuthoritative(int $caseId,int $decisionId,bool $lock=false):void{
+        $case=$this->repository->caseById($caseId,$lock);
+        if(!$case||(string)$case->state!=='settlement_pending')throw new \InvalidArgumentException('attendance_settlement_not_pending');
+        $latest=$case->latest_decision_id===null?0:(int)$case->latest_decision_id;
+        if($latest!==$decisionId)throw new \InvalidArgumentException('attendance_settlement_not_pending');
+        if($decisionId>0){
+            $decision=$this->repository->decision($decisionId,$lock);
+            if(!$decision||!in_array((string)$decision->decision_kind,array('assessment','anomaly_opened','late_evidence_review'),true)){
+                throw new \InvalidArgumentException('attendance_settlement_review_required');
+            }
+        }
     }
 
     /** Prove the exact administrative settlement pin is still the authoritative pending attendance state. */
@@ -262,12 +339,13 @@ final class CanonicalAttendanceSettlementService {
     private function automaticSettlementGate(object $case):array{
         $lessonId=(int)$case->lesson_id;
         $effective=(new CanonicalLessonDeliveryGuard())->effective($lessonId);
-        if($effective!==null&&(string)$effective->outcome_code==='delivered')return array('allowed'=>true,'delivered_outcome_id'=>(int)$effective->id);
-        if($this->termClosed((int)$case->term_id))return array('allowed'=>false,'delivered_outcome_id'=>null);
+        $predecessorId=$effective?(int)$effective->id:0;
+        if($effective!==null&&(string)$effective->outcome_code==='delivered')return array('allowed'=>true,'delivered_outcome_id'=>(int)$effective->id,'predecessor_outcome_id'=>$predecessorId);
+        if($this->termClosed((int)$case->term_id))return array('allowed'=>false,'delivered_outcome_id'=>null,'predecessor_outcome_id'=>$predecessorId);
         $evidence=$this->repository->evidenceForCase((int)$case->id);
         $corroboratedLegacyScopes=$this->legacyScopeVerifier()->corroboratedScopes($case,$evidence);
         $eligibility=CanonicalAttendanceRule::automaticEligibility($case,$evidence,$corroboratedLegacyScopes);
-        return array('allowed'=>!empty($eligibility['eligible'])&&empty($eligibility['anomalies']),'delivered_outcome_id'=>null);
+        return array('allowed'=>!empty($eligibility['eligible'])&&empty($eligibility['anomalies']),'delivered_outcome_id'=>null,'predecessor_outcome_id'=>$predecessorId);
     }
 
     private function termClosed(int $termId):bool{

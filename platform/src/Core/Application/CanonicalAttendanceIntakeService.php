@@ -599,6 +599,20 @@ final class CanonicalAttendanceIntakeService {
         $result=(new CanonicalLessonDeliveryService())->withEffectiveDeliveredOutcome($lessonId,$settledOutcomeId,function() use($caseId,$settlement,$settledOutcomeId,$intentDecisionId,$pinDecisionId,$actor):array{
             $hydrated=$this->hydrateDurableCase($caseId,'adjudicate_final');
             if((string)$hydrated->state!=='settlement_pending'||(int)$hydrated->latest_decision_id!==$pinDecisionId){
+                // Accept a concurrent exact same-pin winner only when durable settled evidence
+                // links the exact pinned outcome; any other disposition still refuses.
+                if((string)$hydrated->state==='settled'&&$hydrated->latest_decision_id!==null){
+                    $latest=$this->repository->decision((int)$hydrated->latest_decision_id,true);
+                    if($latest&&(int)$latest->case_id===$caseId
+                        &&(string)$latest->state_after==='settled'
+                        &&(int)($latest->result_outcome_id??0)===$settledOutcomeId
+                        &&((string)$latest->decision_kind==='admin_adjudication'
+                            ?(string)($latest->decision_basis??'')==='administrative_settle_delivered'
+                            :(string)$latest->decision_kind==='settlement_completed')
+                        &&(int)$latest->decision_sequence>=(int)$this->repository->decision($pinDecisionId,true)->decision_sequence){
+                        return array('case_id'=>(int)$hydrated->id,'adjudication'=>'settle_delivered','state'=>'settled','decision_id'=>(int)$latest->id,'settlement'=>$settlement,'intent_decision_id'=>$intentDecisionId,'pin_decision_id'=>$pinDecisionId,'converged'=>true);
+                    }
+                }
                 throw new \InvalidArgumentException('attendance_settlement_not_pending');
             }
             $state='settled';
@@ -1006,11 +1020,16 @@ final class CanonicalAttendanceIntakeService {
             $refused=in_array($message,array('attendance_settlement_review_required','lesson_delivery_review_required'),true)
                 ||($adminIntent&&$message==='attendance_settlement_not_pending');
             if($refused){
-                if($adminIntent){
+                if($adminIntent||$this->isAdministrativeSettlementPending($caseId)){
+                    $freshCase=$this->repository->caseById($caseId);
+                    $freshState=(string)($freshCase->state??$state);
+                    if($message==='attendance_settlement_not_pending'&&$freshState==='settled'){
+                        $converged=$this->settledPinConvergenceResult($caseId);
+                        if($converged!==null)return $converged;
+                    }
                     // A pinned administrative intent whose exact outcome was superseded (or an
                     // unprovable legacy intent) refuses without mutating the newer disposition.
-                    $freshCase=$this->repository->caseById($caseId);
-                    return array('case_id'=>$caseId,'state'=>(string)($freshCase->state??$state),'converged'=>false,'already_settled'=>false,'settlement'=>null,'decision_id'=>null,'requires_review'=>true);
+                    return array('case_id'=>$caseId,'state'=>$freshState,'converged'=>false,'already_settled'=>false,'settlement'=>null,'decision_id'=>null,'requires_review'=>true);
                 }
                 $assessment=$this->reconcilePendingCaseAssessment($caseId);
                 return array('case_id'=>$caseId,'state'=>(string)($assessment['state']??'ready_for_review'),'converged'=>false,'already_settled'=>false,'settlement'=>null,'decision_id'=>$assessment['decision_id']??null,'requires_review'=>true);
@@ -1043,6 +1062,30 @@ final class CanonicalAttendanceIntakeService {
             }
         }
         return $result;
+    }
+
+    /** Return a convergence result only when a settled case links the exact durable pin outcome. */
+    private function settledPinConvergenceResult(int $caseId):?array{
+        $case=$this->repository->caseById($caseId);
+        if(!$case||(string)$case->state!=='settled')return null;
+        $latest=$case->latest_decision_id===null?null:$this->repository->decision((int)$case->latest_decision_id);
+        if(!$latest||(string)$latest->state_after!=='settled')return null;
+        $outcomeId=(int)($latest->result_outcome_id??0);
+        if($outcomeId<1)return null;
+        $kind=(string)$latest->decision_kind;
+        if($kind==='admin_adjudication'){
+            if((string)($latest->decision_basis??'')!=='administrative_settle_delivered')return null;
+        }elseif($kind!=='settlement_completed')return null;
+        $pin=null;
+        foreach($this->repository->decisionsForCase($caseId) as$decision){
+            if((string)$decision->decision_kind==='settlement_requested'
+                &&(string)$decision->state_after==='settlement_pending'
+                &&(string)($decision->decision_basis??'')==='administrative_settle_delivered'
+                &&(int)($decision->result_outcome_id??0)===$outcomeId
+                &&(int)$decision->decision_sequence<(int)$latest->decision_sequence){$pin=$decision;}
+        }
+        if($pin===null)return null;
+        return array('case_id'=>$caseId,'state'=>'settled','converged'=>false,'already_settled'=>true,'settlement'=>null,'decision_id'=>(int)$latest->id);
     }
 
     /**
@@ -1145,9 +1188,14 @@ final class CanonicalAttendanceIntakeService {
             $refused=in_array($message,array('attendance_settlement_review_required','lesson_delivery_review_required'),true)
                 ||($adminIntent&&$message==='attendance_settlement_not_pending');
             if($refused){
-                if($adminIntent){
+                if($adminIntent||$this->isAdministrativeSettlementPending($caseId)){
                     $freshCase=$this->repository->caseById($caseId);
-                    return array_merge($result,array('settlement'=>null,'decision_id'=>null,'state'=>(string)($freshCase->state??$fresh->state),'converged'=>false,'requires_review'=>true));
+                    $freshState=(string)($freshCase->state??$fresh->state);
+                    if($message==='attendance_settlement_not_pending'&&$freshState==='settled'){
+                        $converged=$this->settledPinConvergenceResult($caseId);
+                        if($converged!==null)return array_merge($result,$converged);
+                    }
+                    return array_merge($result,array('settlement'=>null,'decision_id'=>null,'state'=>$freshState,'converged'=>false,'requires_review'=>true));
                 }
                 $assessment=$this->reconcilePendingCaseAssessment($caseId);
                 return array_merge($result,array('settlement'=>null,'decision_id'=>$assessment['decision_id']??null,'state'=>(string)($assessment['state']??'ready_for_review'),'converged'=>false,'requires_review'=>true));

@@ -14,6 +14,8 @@ final class NotificationHandoffAmbiguity {
     public const PRE_SEND_RETRY_CODE = 'pre_send_retryable';
     /** Distinct marker written only by the verified operator SMS-114 recovery command. */
     public const PROTECTED_SMS114_REQUEUE_CODE = 'requeued_after_verified_sms_114_refusal';
+    /** Positive marker persisted on a new handed_off delivery with no unresolved channel diagnostic. */
+    public const POSITIVE_HANDOFF_CODE = 'handed_off_verified';
 
     public static function isCode(?string $code): bool {
         $code = trim((string) $code);
@@ -47,11 +49,23 @@ final class NotificationHandoffAmbiguity {
     public static function permitsManualRequeue(?string $code, string $state, int $attemptCount): bool {
         $code = trim((string) $code);
         if (self::isCode($code)) return false;
-        if ($attemptCount < 1) return true;
+        if ($attemptCount < 1) return $code === '';
         if (self::hasPositiveRetryEvidence($code)) return true;
         if (str_starts_with($code, 'refused_')) return true;
-        if ($state === 'failed' && $code === 'contact_unusable') return true;
+        // A legacy bare contact_unusable is safe only for a proven single pre-send attempt;
+        // multiple attempts could have overwritten an earlier unresolved hand-off.
+        if ($state === 'failed' && $code === 'contact_unusable' && $attemptCount === 1) return true;
         return false;
+    }
+
+    /** Positive evidence for rearming an existing handed_off delivery after the policy window. */
+    public static function hasPositiveHandoffEvidence(?string $code): bool {
+        $code = trim((string) $code);
+        if ($code === self::POSITIVE_HANDOFF_CODE) return true;
+        if ($code === '' || self::isCode($code)) return false;
+        // Legacy handed_off rows with a recorded non-ambiguous channel diagnostic prove the
+        // accepted sibling recorded the outcome; legacy silent partial hand-offs have no code.
+        return true;
     }
 
     /**

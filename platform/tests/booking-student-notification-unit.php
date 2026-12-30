@@ -125,7 +125,7 @@ namespace {
     $result=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$repository);
     $assert($result['state']==='handed_off'&&$result['transport_accepted']===true&&$result['recipient_delivery_confirmed']===false,'wp_mail success must record transport handoff without claiming recipient delivery.');
     $assert($repository->row->handed_off_at!==null&&$repository->row->lease_token_digest===null,'A completed handoff must clear its lease and retain explicit handoff evidence.');
-    $assert($repository->row->last_error_code===null,'A successful WhatsApp hand-off must not create a mobile diagnostic.');
+    $assert($repository->row->last_error_code==='handed_off_verified','A successful WhatsApp hand-off must record positive verified handoff evidence.');
     $messageIds=array_values(array_filter($mailCalls[0]['headers'],static fn(string $header):bool=>str_starts_with($header,'Message-ID:')));
     $assert(count($messageIds)===1&&str_contains($messageIds[0],strtolower((string)$repository->row->uid)),'Each retry must carry a stable notification Message-ID.');
     $mobile=\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls;
@@ -140,7 +140,7 @@ namespace {
     \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls=array();
     $disabledResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$disabledEmail);
     $assert($disabledResult['state']==='handed_off'&&$disabledResult['transport_accepted']===true,'A suppressed email must not cancel an accepted mobile hand-off.');
-    $assert($disabledEmail->row->last_error_code===null&&$disabledEmail->row->handed_off_at!==null,'An accepted mobile hand-off must keep explicit hand-off evidence without a mobile diagnostic.');
+    $assert($disabledEmail->row->last_error_code==='handed_off_verified'&&$disabledEmail->row->handed_off_at!==null,'An accepted mobile hand-off must keep explicit positive hand-off evidence.');
     $assert(count($mailCalls)===1&&count(\Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$calls)===1,'Disabling booking email must not suppress independent mobile and portal channels.');
 
     // Suppression with no accepted transport is the genuine no-delivery outcome.
@@ -327,7 +327,7 @@ namespace {
     unset($aliasFree->row->email);
     $aliasBefore=count($mailCalls);
     $aliasResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$aliasFree);
-    $assert($aliasResult['state']==='handed_off'&&$aliasFree->row->last_error_code===null,'A payload without the legacy email alias must use student_email and remain deliverable.');
+    $assert($aliasResult['state']==='handed_off'&&$aliasFree->row->last_error_code==='handed_off_verified','A payload without the legacy email alias must use student_email and remain deliverable.');
     $assert($mailCalls[$aliasBefore]['to']==='student@example.test','The Student recipient must come from student_email.');
     $accountRecipient=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
     $accountRecipient->row->student_account_email='account@example.test';
@@ -369,7 +369,7 @@ namespace {
     \Delnavazan\Platform\Integrations\SmsIrAdapter::$result=array('acknowledged'=>true);
     $smsWins=$allocation();
     \Delnavazan\Platform\Integrations\BookingAllocationNotificationWorker::dispatch(91,$smsWins);
-    $assert($smsWins->row->state==='handed_off'&&$smsWins->row->last_error_code===null&&$smsWins->row->handed_off_at!==null,'An accepted teacher SMS must not be cancelled because email is disabled.');
+    $assert($smsWins->row->state==='handed_off'&&$smsWins->row->last_error_code==='handed_off_verified'&&$smsWins->row->handed_off_at!==null,'An accepted teacher SMS must not be cancelled because email is disabled.');
 
     \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=true;
     $GLOBALS['mailAccepts']=false;

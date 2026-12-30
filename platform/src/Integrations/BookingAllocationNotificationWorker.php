@@ -117,6 +117,7 @@ final class BookingAllocationNotificationWorker {
                     // allowed or has no usable number is not a delivery error.
                     $error=in_array((string)($sms['state']??''),array('failed','unknown','retryable'),true)?($sms['diagnostic']??null):null;
                 }elseif($emailAttempted){$error='send_refused';}
+                if($error===null||$error==='')$error=NotificationHandoffAmbiguity::POSITIVE_HANDOFF_CODE;
                 $data=array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$error,'next_attempt_at'=>null);
             }elseif($smsParameterValidation){
                 $error=($sms['diagnostic']??null)?:'sms_parameter_validation';

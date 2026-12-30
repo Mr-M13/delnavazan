@@ -921,7 +921,7 @@ try { $postIntroAdmin->resendPaymentLink(202, 'orp-not-003-resend-1'); }
 catch (\InvalidArgumentException $error) { $resendConflict = $error->getMessage() === 'notification_action_idempotency_conflict'; }
 check('ORP-NOT-003: same key on another booking conflicts without mutation', $resendConflict && $auditCount('post_intro.payment_link_resend') === 1 && (string) $notificationRow(202, 'post_intro_invitation')->state === 'failed');
 
-$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='handed_off',handed_off_at='" . gmdate('Y-m-d H:i:s') . "',updated_at='" . gmdate('Y-m-d H:i:s') . "' WHERE id=202");
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='handed_off',handed_off_at='" . gmdate('Y-m-d H:i:s') . "',updated_at='" . gmdate('Y-m-d H:i:s') . "',last_error_code='handed_off_verified' WHERE id=202");
 $recentResendRefused = false;
 try { $postIntroAdmin->resendPaymentLink(202, 'orp-not-003-resend-recent'); }
 catch (\InvalidArgumentException $error) { $recentResendRefused = str_contains($error->getMessage(), 'less than 24 hours'); }
@@ -1063,11 +1063,11 @@ $existingReminderRetry = $postIntroAdmin->sendReminder(201, 'orp-not-003-reminde
 $expectedReminderAudit++;
 check('ORP-NOT-003: retry after rolled-back existing reminder requeue succeeds once', ($existingReminderRetry['state'] ?? '') === 'queued' && (string) $notificationRow(201, 'post_intro_reminder')->state === 'queued' && $auditCount('post_intro.payment_reminder') === $expectedReminderAudit);
 
-$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='handed_off',updated_at='2026-01-01 00:00:00',handed_off_at='2026-01-01 00:00:00' WHERE id=" . (int) $reminderRow->id);
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='handed_off',updated_at='2026-01-01 00:00:00',handed_off_at='2026-01-01 00:00:00',last_error_code='handed_off_verified' WHERE id=" . (int) $reminderRow->id);
 $reminderHandoff = $postIntroAdmin->sendReminder(201, 'orp-not-003-reminder-handoff');
 $expectedReminderAudit++;
 check('ORP-NOT-003: old handed_off reminder requeues and audits', ($reminderHandoff['state'] ?? '') === 'queued' && (string) $notificationRow(201, 'post_intro_reminder')->state === 'queued' && $auditCount('post_intro.payment_reminder') === $expectedReminderAudit);
-$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='handed_off',updated_at='" . gmdate('Y-m-d H:i:s') . "' WHERE id=" . (int) $reminderRow->id);
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='handed_off',updated_at='" . gmdate('Y-m-d H:i:s') . "',last_error_code='handed_off_verified' WHERE id=" . (int) $reminderRow->id);
 $recentReminderRefused = false;
 try { $postIntroAdmin->sendReminder(201, 'orp-not-003-reminder-recent'); }
 catch (\InvalidArgumentException $error) { $recentReminderRefused = str_contains($error->getMessage(), 'last 24 hours'); }
@@ -1117,7 +1117,7 @@ check('ORP-NOT-003: blank idempotency key is refused before mutation', $emptyKey
 /* ORP-NOT-004: production wpdb int-row-count + last_result branch, zero-row success and purchase-present refusal for both commands. */
 $GLOBALS['wpdb']->wpdbLastResultMode = true;
 $GLOBALS['wpdb']->query("UPDATE wp_dzn_post_intro_preparations SET state='checkout_pending',student_action_at=NULL,offer_id=999999 WHERE booking_request_id IN (201,202)");
-$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',updated_at='2026-01-01 00:00:00',handed_off_at=NULL WHERE delivery_id=201 AND notification_kind IN ('post_intro_invitation','post_intro_reminder')");
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',updated_at='2026-01-01 00:00:00',handed_off_at=NULL,last_error_code=NULL WHERE delivery_id=201 AND notification_kind IN ('post_intro_invitation','post_intro_reminder')");
 $zeroRowResend = $postIntroAdmin->resendPaymentLink(201, 'orp-not-004-prod-zero-resend');
 check('ORP-NOT-004: production last_result branch zero-row lookup permits resend once', ($zeroRowResend['state'] ?? '') === 'queued' && (string) $notificationRow(201, 'post_intro_invitation')->state === 'queued');
 $zeroRowReminder = $postIntroAdmin->sendReminder(201, 'orp-not-004-prod-zero-reminder');
@@ -1342,6 +1342,38 @@ $auditBeforeVerifiedResend = $auditCount('post_intro.payment_link_resend');
 $verifiedResend = $postIntroAdmin->resendPaymentLink(202, 'orp-not-005-verified-refusal-resend');
 $verifiedResendRow = $notificationRow(202, 'post_intro_invitation');
 check('ORP-NOT-005: Post-intro resend positive control accepts proven verified refusal evidence', ($verifiedResend['state'] ?? '') === 'queued' && $auditCount('post_intro.payment_link_resend') === $auditBeforeVerifiedResend + 1 && is_object($verifiedResendRow) && (string) $verifiedResendRow->state === 'queued');
+
+/* ORP-NOT-005: aged legacy handed_off and multi-attempt contact failures require positive proof. */
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='handed_off',attempt_count=3,last_error_code=NULL,handed_off_at='2026-01-01 00:00:00',updated_at='2026-01-01 00:00:00' WHERE id=202");
+$auditBeforeLegacyHandoff = $auditCount('post_intro.payment_link_resend');
+$legacyHandoffRefused = false;
+try { $postIntroAdmin->resendPaymentLink(202, 'orp-not-005-legacy-handoff-resend'); }
+catch (\InvalidArgumentException $error) { $legacyHandoffRefused = $error->getMessage() === 'notification_ambiguity_review_required'; }
+$legacyHandoffRow = $notificationRow(202, 'post_intro_invitation');
+check('ORP-NOT-005: Post-intro resend refuses aged legacy handed_off without positive handoff evidence', $legacyHandoffRefused && $auditCount('post_intro.payment_link_resend') === $auditBeforeLegacyHandoff && is_object($legacyHandoffRow) && (string) $legacyHandoffRow->state === 'handed_off' && $legacyHandoffRow->last_error_code === null && (int) $legacyHandoffRow->attempt_count === 3 && (string) $legacyHandoffRow->updated_at === '2026-01-01 00:00:00');
+
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='handed_off',attempt_count=2,last_error_code=NULL,handed_off_at='2026-01-01 00:00:00',updated_at='2026-01-01 00:00:00' WHERE id=" . (int) $reminderRow->id);
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',attempt_count=0,last_error_code=NULL,updated_at='2026-01-01 00:00:00' WHERE id=201");
+$auditBeforeLegacyHandoffReminder = $auditCount('post_intro.payment_reminder');
+$legacyHandoffReminderRefused = false;
+try { $postIntroAdmin->sendReminder(201, 'orp-not-005-legacy-handoff-reminder'); }
+catch (\InvalidArgumentException $error) { $legacyHandoffReminderRefused = $error->getMessage() === 'notification_ambiguity_review_required'; }
+$legacyHandoffReminderRow = $notificationRow(201, 'post_intro_reminder');
+check('ORP-NOT-005: Post-intro reminder refuses aged legacy handed_off reminder without positive proof', $legacyHandoffReminderRefused && $auditCount('post_intro.payment_reminder') === $auditBeforeLegacyHandoffReminder && is_object($legacyHandoffReminderRow) && (string) $legacyHandoffReminderRow->state === 'handed_off' && $legacyHandoffReminderRow->last_error_code === null && (int) $legacyHandoffReminderRow->attempt_count === 2);
+
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',attempt_count=2,last_error_code='contact_unusable',updated_at='2026-01-01 00:00:00' WHERE id=202");
+$auditBeforeLegacyContact = $auditCount('post_intro.payment_link_resend');
+$legacyContactRefused = false;
+try { $postIntroAdmin->resendPaymentLink(202, 'orp-not-005-legacy-contact-multi'); }
+catch (\InvalidArgumentException $error) { $legacyContactRefused = $error->getMessage() === 'notification_ambiguity_review_required'; }
+$legacyContactRow = $notificationRow(202, 'post_intro_invitation');
+check('ORP-NOT-005: legacy contact_unusable with multiple attempts is not proof of pre-send safety', $legacyContactRefused && $auditCount('post_intro.payment_link_resend') === $auditBeforeLegacyContact && is_object($legacyContactRow) && (string) $legacyContactRow->state === 'failed' && (string) $legacyContactRow->last_error_code === 'contact_unusable' && (int) $legacyContactRow->attempt_count === 2 && (string) $legacyContactRow->updated_at === '2026-01-01 00:00:00');
+
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',attempt_count=2,last_error_code='pre_send_retryable_contact_unusable',updated_at='2026-01-01 00:00:00' WHERE id=202");
+$auditBeforePreSendContact = $auditCount('post_intro.payment_link_resend');
+$preSendContactResend = $postIntroAdmin->resendPaymentLink(202, 'orp-not-005-presend-contact-positive');
+$preSendContactRow = $notificationRow(202, 'post_intro_invitation');
+check('ORP-NOT-005: explicit pre-send marker remains a positive ordinary resend control', ($preSendContactResend['state'] ?? '') === 'queued' && $auditCount('post_intro.payment_link_resend') === $auditBeforePreSendContact + 1 && is_object($preSendContactRow) && (string) $preSendContactRow->state === 'queued');
 
 $engineReflection = new \ReflectionClass(\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationRuleEngine::class);
 $engineProbe = $engineReflection->newInstanceWithoutConstructor();

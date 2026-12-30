@@ -61,6 +61,19 @@ $oldMarkerResult=$service->recover($failed,$suffix.'-recovery-command-old-marker
 $assert(($oldMarkerResult['state']??'')==='failed'&&($oldMarkerResult['reason']??'')==='notification_ambiguity_review_required','Ordinary recovery must refuse an old SMS-114 marker without verified provenance.');
 $assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}booking_request_student_notifications WHERE id=%d",$failed))==='failed'&&(string)$wpdb->get_var($wpdb->prepare("SELECT last_error_code FROM {$p}booking_request_student_notifications WHERE id=%d",$failed))==='requeued_after_sms_114_fix','Old marker recovery refusal must preserve row evidence.');
 
+$wpdb->update($p.'booking_request_student_notifications',array('state'=>'failed','next_attempt_at'=>null,'last_error_code'=>'contact_unusable','attempt_count'=>2,'updated_at'=>$now),array('id'=>$failed));
+$legacyContactPreview=$service->preview($failed);
+$assert(empty($legacyContactPreview['eligible']),'A legacy contact_unusable row with multiple attempts must not be eligible for ordinary recovery.');
+$legacyContactResult=$service->recover($failed,$suffix.'-recovery-command-legacy-contact');
+$assert(($legacyContactResult['state']??'')==='failed'&&($legacyContactResult['reason']??'')==='notification_ambiguity_review_required','Ordinary recovery must refuse multi-attempt legacy contact_unusable evidence.');
+$assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}booking_request_student_notifications WHERE id=%d",$failed))==='failed'&&(string)$wpdb->get_var($wpdb->prepare("SELECT last_error_code FROM {$p}booking_request_student_notifications WHERE id=%d",$failed))==='contact_unusable'&&(int)$wpdb->get_var($wpdb->prepare("SELECT attempt_count FROM {$p}booking_request_student_notifications WHERE id=%d",$failed))===2,'Legacy contact refusal must preserve state, diagnostic and attempt count.');
+$wpdb->update($p.'booking_request_student_notifications',array('state'=>'failed','next_attempt_at'=>null,'last_error_code'=>'pre_send_retryable_contact_unusable','attempt_count'=>2,'updated_at'=>$now),array('id'=>$failed));
+$preSendContactPreview=$service->preview($failed);
+$assert(!empty($preSendContactPreview['eligible']),'An explicit pre-send contact marker with multiple attempts must remain eligible.');
+$preSendContactResult=$service->recover($failed,$suffix.'-recovery-command-presend-contact');
+$assert(($preSendContactResult['state']??'')==='queued','An explicit pre-send contact marker must be recoverable as the positive control.');
+$wpdb->update($p.'booking_request_student_notifications',array('state'=>'failed','next_attempt_at'=>null,'last_error_code'=>'contact_unusable','attempt_count'=>1,'updated_at'=>'2026-11-02 12:00:00'),array('id'=>$failed));
+
 $wpdb->update($p.'booking_request_student_notifications',array('state'=>'failed','last_error_code'=>'contact_unusable','attempt_count'=>1),array('id'=>$failed));
 $wpdb->update($p.'booking_requests',array('lifecycle_status'=>'closed','resolution_state'=>'cancelled'),array('id'=>$request));
 $wpdb->update($p.'booking_request_teacher_deliveries',array('state'=>'cancelled'),array('id'=>$delivery));

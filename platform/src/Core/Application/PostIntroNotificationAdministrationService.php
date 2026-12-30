@@ -265,6 +265,9 @@ final class PostIntroNotificationAdministrationService {
             && !NotificationHandoffAmbiguity::permitsManualRequeue($code, $state, (int) ($notification->attempt_count ?? 0))) {
             throw new \InvalidArgumentException('notification_ambiguity_review_required');
         }
+        if ($state === 'handed_off' && !NotificationHandoffAmbiguity::hasPositiveHandoffEvidence($code)) {
+            throw new \InvalidArgumentException('notification_ambiguity_review_required');
+        }
     }
 
     private function guard(): void {

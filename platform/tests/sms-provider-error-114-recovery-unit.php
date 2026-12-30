@@ -80,7 +80,7 @@ final class Fake114Wpdb {
                 $state = (string) ($row['state'] ?? '');
                 $error = (string) ($row['last_error_code'] ?? '');
                 if (!in_array($state, array('failed', 'retryable'), true)) continue;
-                if (!(str_starts_with($error, 'mobile_') || str_starts_with($error, 'sms_') || $error === 'send_refused')) continue;
+                if (!(str_starts_with($error, 'mobile_') || str_starts_with($error, 'sms_') || str_starts_with($error, 'refused_') || str_starts_with($error, 'requeued_after_') || $error === 'send_refused')) continue;
                 $out[] = $row;
             }
             usort($out, static fn(array $a, array $b): int => (int) $a['id'] <=> (int) $b['id']);
@@ -179,39 +179,46 @@ function fixture114(): Fake114Wpdb {
     $past = gmdate('Y-m-d H:i:s', time() - 604800);
     $db->rows['booking_allocation_notifications'][] = array('id'=>1,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'sms_send_refused','reference_id'=>10,'updated_at'=>$recent);
     $studentBase = array('delivery_id'=>20,'confirmation_id'=>0,'next_attempt_at'=>null,'lease_token_digest'=>null,'lease_expires_at'=>null,'handed_off_at'=>null,'updated_at'=>$recent);
-    $db->rows['booking_request_student_notifications'][] = $studentBase + array('id'=>2,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'mobile_failed_parameter_validation_114','notification_kind'=>'term_payment_teacher');
+    $db->rows['booking_request_student_notifications'][] = $studentBase + array('id'=>2,'state'=>'failed','attempt_count'=>3,'last_error_code'=>'refused_mobile_failed_parameter_validation_114','notification_kind'=>'term_payment_teacher');
     $db->rows['booking_request_student_notifications'][] = $studentBase + array('id'=>3,'state'=>'failed','attempt_count'=>1,'last_error_code'=>'mobile_send_refused','notification_kind'=>'requested_teacher');
     $db->rows['booking_request_student_notifications'][] = $studentBase + array('id'=>4,'state'=>'failed','attempt_count'=>2,'last_error_code'=>'mobile_failed_parameter_validation_1140','notification_kind'=>'term_payment_teacher');
     $db->rows['booking_request_student_notifications'][] = $studentBase + array('id'=>5,'state'=>'failed','attempt_count'=>2,'last_error_code'=>'mobile_unknown_sms','notification_kind'=>'term_payment_teacher');
-    $db->rows['booking_request_student_notifications'][] = $studentBase + array('id'=>6,'state'=>'retryable','attempt_count'=>1,'last_error_code'=>'mobile_failed_parameter_validation_114','notification_kind'=>'term_payment_teacher');
+    $db->rows['booking_request_student_notifications'][] = $studentBase + array('id'=>6,'state'=>'retryable','attempt_count'=>1,'last_error_code'=>'refused_mobile_failed_parameter_114','notification_kind'=>'term_payment_teacher');
+    $db->rows['booking_request_student_notifications'][] = $studentBase + array('id'=>7,'state'=>'failed','attempt_count'=>2,'last_error_code'=>'mobile_failed_parameter_validation_114','notification_kind'=>'term_payment_teacher');
+    $db->rows['booking_request_student_notifications'][] = $studentBase + array('id'=>8,'state'=>'retryable','attempt_count'=>2,'last_error_code'=>'requeued_after_sms_114_fix','notification_kind'=>'term_payment_teacher');
     $ruleBase = array('rule_id'=>1,'version_id'=>1,'event_id'=>5,'event_key'=>'post_intro.term_payment.teacher','channels'=>'["sms"]','state'=>'failed','next_attempt_at'=>null,'updated_at'=>$recent);
     $rule = static fn(array $over): array => array_merge($ruleBase, $over);
-    $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>10,'expires_at'=>$future,'delivery_version'=>2,'attempt_count'=>1,'last_error_code'=>'parameter_validation_114'));
-    $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>11,'expires_at'=>$future,'delivery_version'=>1,'channels'=>'["sms","email"]','attempt_count'=>1,'last_error_code'=>'parameter_validation_114'));
-    $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>12,'expires_at'=>$future,'delivery_version'=>1,'attempt_count'=>2,'last_error_code'=>'parameter_validation_114'));
-    $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>13,'expires_at'=>$future,'delivery_version'=>1,'attempt_count'=>2,'last_error_code'=>'parameter_validation_114'));
-    $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>14,'expires_at'=>$future,'delivery_version'=>1,'attempt_count'=>2,'last_error_code'=>'parameter_validation_114'));
+    $newRuleCode = 'refused_parameter_validation_114';
+    $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>10,'expires_at'=>$future,'delivery_version'=>2,'attempt_count'=>1,'last_error_code'=>$newRuleCode));
+    $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>11,'expires_at'=>$future,'delivery_version'=>1,'channels'=>'["sms","email"]','attempt_count'=>1,'last_error_code'=>$newRuleCode));
+    $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>12,'expires_at'=>$future,'delivery_version'=>1,'attempt_count'=>2,'last_error_code'=>$newRuleCode));
+    $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>13,'expires_at'=>$future,'delivery_version'=>1,'attempt_count'=>2,'last_error_code'=>$newRuleCode));
+    $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>14,'expires_at'=>$future,'delivery_version'=>1,'attempt_count'=>2,'last_error_code'=>$newRuleCode));
     $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>15,'expires_at'=>$future,'delivery_version'=>1,'attempt_count'=>1,'last_error_code'=>'parameter_validation_1140'));
-    $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>16,'expires_at'=>$past,'delivery_version'=>1,'attempt_count'=>1,'last_error_code'=>'parameter_validation_114'));
-    $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>17,'expires_at'=>$future,'delivery_version'=>1,'attempt_count'=>1,'last_error_code'=>'parameter_validation_114'));
-    $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>18,'expires_at'=>$future,'delivery_version'=>1,'event_key'=>'lesson.reminder.student','attempt_count'=>1,'last_error_code'=>'parameter_validation_114'));
+    $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>16,'expires_at'=>$past,'delivery_version'=>1,'attempt_count'=>1,'last_error_code'=>$newRuleCode));
+    $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>17,'expires_at'=>$future,'delivery_version'=>1,'attempt_count'=>1,'last_error_code'=>$newRuleCode));
+    $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>18,'expires_at'=>$future,'delivery_version'=>1,'event_key'=>'lesson.reminder.student','attempt_count'=>1,'last_error_code'=>$newRuleCode));
+    $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>19,'expires_at'=>$future,'delivery_version'=>1,'attempt_count'=>1,'last_error_code'=>'parameter_validation_114'));
+    $db->rows['notification_rule_deliveries'][] = $rule(array('id'=>20,'expires_at'=>$future,'delivery_version'=>1,'attempt_count'=>1,'last_error_code'=>'requeued_after_sms_114_fix'));
     $attempt = static fn(int $id, int $delivery, int $seq, string $channel, string $state, ?string $outcome): array => array(
         'id'=>$id,'delivery_id'=>$delivery,'attempt_sequence'=>$seq,'channel'=>$channel,'state'=>$state,
         'outcome_code'=>$outcome,'attempted_at'=>$recent,'finished_at'=>$recent,
     );
     $db->rows['notification_rule_attempts'] = array(
-        $attempt(1, 10, 1, 'sms', 'failed', 'parameter_validation_114'),
-        $attempt(2, 11, 1, 'sms', 'failed', 'parameter_validation_114'),
-        $attempt(3, 12, 1, 'sms', 'failed', 'parameter_validation_114'),
+        $attempt(1, 10, 1, 'sms', 'failed', 'refused_parameter_validation_114'),
+        $attempt(2, 11, 1, 'sms', 'failed', 'refused_parameter_validation_114'),
+        $attempt(3, 12, 1, 'sms', 'failed', 'refused_parameter_validation_114'),
         $attempt(4, 12, 2, 'sms', 'failed', 'sms_provider_status_ambiguous'),
-        $attempt(5, 13, 1, 'sms', 'failed', 'parameter_validation_114'),
+        $attempt(5, 13, 1, 'sms', 'failed', 'refused_parameter_validation_114'),
         $attempt(6, 13, 2, 'sms', 'handed_off', null),
-        $attempt(7, 14, 1, 'sms', 'failed', 'parameter_validation_114'),
+        $attempt(7, 14, 1, 'sms', 'failed', 'refused_parameter_validation_114'),
         $attempt(8, 14, 2, 'sms', 'acknowledged', 'acknowledged'),
         $attempt(9, 15, 1, 'sms', 'failed', 'parameter_validation_1140'),
-        $attempt(10, 16, 1, 'sms', 'failed', 'parameter_validation_114'),
-        $attempt(11, 17, 1, 'email', 'failed', 'parameter_validation_114'),
-        $attempt(12, 18, 1, 'sms', 'failed', 'parameter_validation_114'),
+        $attempt(10, 16, 1, 'sms', 'failed', 'refused_parameter_validation_114'),
+        $attempt(11, 17, 1, 'email', 'failed', 'refused_parameter_validation_114'),
+        $attempt(12, 18, 1, 'sms', 'failed', 'refused_parameter_validation_114'),
+        $attempt(13, 19, 1, 'sms', 'failed', 'parameter_validation_114'),
+        $attempt(14, 20, 1, 'sms', 'failed', 'parameter_validation_114'),
     );
     return $db;
 }
@@ -230,7 +237,7 @@ $checksum = str_repeat('a', 64);
 $wpdb = fixture114();
 $report = dzn_sms114_report();
 $assert('report is read-only and fingerprinted', $report['ok'] && $report['mutation_performed'] === false && preg_match('/^[0-9a-f]{64}$/', $report['fingerprint']) === 1);
-$assert('report inspects all candidate rows and complete attempt histories', $report['counts']['candidates'] === 15);
+$assert('report inspects all candidate rows and complete attempt histories', $report['counts']['candidates'] === 19);
 $assert('only exact single-channel terminal 114 rows are recoverable', $report['counts']['relevant'] === 2);
 $student = candidateByKey($report, 'booking_request_student_notifications:2');
 $assert('student exact 114 row is relevant with attempt and parameter-contract binding', is_array($student) && $student['relevant'] === true && ($student['channel'] ?? '') === 'sms' && ($student['attempt_identity']['attempt_count'] ?? 0) === 3 && ($student['parameter_contract']['template_key'] ?? '') === 'teacher_term_payment' && preg_match('/^[0-9a-f]{64}$/', (string) ($student['parameter_contract']['digest'] ?? '')) === 1);
@@ -239,6 +246,8 @@ $assert('historical student row is skipped', (candidateByKey($report, 'booking_r
 $assert('lookalike student 1140 is refused', (candidateByKey($report, 'booking_request_student_notifications:4')['relevant'] ?? true) === false && (candidateByKey($report, 'booking_request_student_notifications:4')['decision'] ?? '') === 'lookalike_114_evidence_refused');
 $assert('ambiguous student row is blocked', (candidateByKey($report, 'booking_request_student_notifications:5')['decision'] ?? '') === 'ambiguous_handoff_do_not_requeue');
 $assert('non-failed student row is refused', (candidateByKey($report, 'booking_request_student_notifications:6')['decision'] ?? '') === 'non_failed_student_notification');
+$assert('legacy student 114 evidence is reportable but not recoverable', (candidateByKey($report, 'booking_request_student_notifications:7')['relevant'] ?? true) === false && (candidateByKey($report, 'booking_request_student_notifications:7')['decision'] ?? '') === 'legacy_unverified_114_evidence_refused');
+$assert('legacy student recovery marker requires review', (candidateByKey($report, 'booking_request_student_notifications:8')['relevant'] ?? true) === false && (candidateByKey($report, 'booking_request_student_notifications:8')['decision'] ?? '') === 'legacy_recovery_marker_requires_review');
 $rule = candidateByKey($report, 'notification_rule_deliveries:10');
 $assert('single-channel SMS rule delivery with exact 114 attempt is relevant', is_array($rule) && $rule['relevant'] === true && ($rule['channels'] ?? array()) === array('sms') && ($rule['attempt_identity']['attempt_id'] ?? 0) === 1 && ($rule['attempt_identity']['attempt_sequence'] ?? 0) === 1 && ($rule['attempt_history_digest'] ?? '') !== '' && ($rule['delivery_version'] ?? 0) === 2);
 $assert('multi-channel rule delivery is never replayable', (candidateByKey($report, 'notification_rule_deliveries:11')['decision'] ?? '') === 'multi_channel_rule_delivery_do_not_replay');
@@ -249,6 +258,8 @@ $assert('lookalike rule 1140 is refused', (candidateByKey($report, 'notification
 $assert('expired rule delivery is refused at report', (candidateByKey($report, 'notification_rule_deliveries:16')['decision'] ?? '') === 'expired_rule_delivery');
 $assert('sibling channel attempt history is refused', (candidateByKey($report, 'notification_rule_deliveries:17')['decision'] ?? '') === 'sibling_channel_evidence_do_not_replay');
 $assert('rule event without an SMS template contract is refused', (candidateByKey($report, 'notification_rule_deliveries:18')['decision'] ?? '') === 'parameter_correction_not_deployed_or_template_unmapped');
+$assert('legacy rule 114 evidence is reportable but not recoverable', (candidateByKey($report, 'notification_rule_deliveries:19')['relevant'] ?? true) === false && (candidateByKey($report, 'notification_rule_deliveries:19')['decision'] ?? '') === 'legacy_unverified_114_evidence_refused');
+$assert('legacy rule recovery marker requires review', (candidateByKey($report, 'notification_rule_deliveries:20')['relevant'] ?? true) === false && (candidateByKey($report, 'notification_rule_deliveries:20')['decision'] ?? '') === 'legacy_recovery_marker_requires_review');
 $fingerprintBefore = $report['fingerprint'];
 $wpdb->rows['notification_rule_deliveries'][0]['delivery_version'] = 3;
 $assert('report fingerprint binds delivery version and evidence', dzn_sms114_report()['fingerprint'] !== $fingerprintBefore);
@@ -261,22 +272,22 @@ $assert('fingerprint mismatch refuses recovery', $threw);
 $recovered = dzn_sms114_recover('RECOVER_SMS_ERROR_114', 'token', $report['fingerprint'], $checksum);
 $assert('relevant exact 114 rows requeued transactionally', $recovered['ok'] && $recovered['mutation_performed'] && count($recovered['requeued']) === 2);
 $assert('post verification is computed', $recovered['post_verification']['duplicate_prevented'] === true && $recovered['post_verification']['original_failure_preserved_in_audit'] === true && $recovered['post_verification']['verified_requeued'] === 2);
-$assert('refused rows produce no queue mutation or audit', count($wpdb->rows['platform_audit_events']) === 2 && count($wpdb->rows['notification_rule_deliveries']) === 9);
+$assert('refused rows produce no queue mutation or audit', count($wpdb->rows['platform_audit_events']) === 2 && count($wpdb->rows['notification_rule_deliveries']) === 11);
 $details = implode("\n", array_column($wpdb->rows['platform_audit_events'], 'safe_detail'));
-$assert('audit preserves failure, channel, attempt, parameter contract and incident evidence', str_contains($details, 'channel=sms') && str_contains($details, 'previous_error=mobile_failed_parameter_validation_114') && str_contains($details, 'previous_error=parameter_validation_114') && str_contains($details, 'attempt=3:') && str_contains($details, 'attempt=1:1') && str_contains($details, 'parameter_contract=') && str_contains($details, 'incident=sms_provider_error_114') && !str_contains($details, 'provider_error=114'));
+$assert('audit preserves failure, channel, attempt, parameter contract and incident evidence', str_contains($details, 'channel=sms') && str_contains($details, 'previous_error=refused_mobile_failed_parameter_validation_114') && str_contains($details, 'previous_error=refused_parameter_validation_114') && str_contains($details, 'attempt=3:') && str_contains($details, 'attempt=1:1') && str_contains($details, 'parameter_contract=') && str_contains($details, 'incident=sms_provider_error_114') && !str_contains($details, 'provider_error=114'));
 $studentRow = null; $ruleRow = null; $ruleAttempts = array();
 foreach ($wpdb->rows['booking_request_student_notifications'] as $row) if ((int) $row['id'] === 2) $studentRow = $row;
 foreach ($wpdb->rows['notification_rule_deliveries'] as $row) if ((int) $row['id'] === 10) $ruleRow = $row;
 foreach ($wpdb->rows['notification_rule_attempts'] as $row) if ((int) $row['delivery_id'] === 10) $ruleAttempts[] = $row;
-$assert('student requeue preserves attempt history and clears lease', is_array($studentRow) && (string) $studentRow['state'] === 'retryable' && (int) $studentRow['attempt_count'] === 3 && (string) $studentRow['last_error_code'] === 'requeued_after_sms_114_fix' && $studentRow['lease_token_digest'] === null && (string) $studentRow['next_attempt_at'] !== '');
-$assert('rule requeue is single-channel SMS, preserves attempt count, bumps version and keeps attempts', is_array($ruleRow) && (string) $ruleRow['state'] === 'queued' && (int) $ruleRow['attempt_count'] === 1 && (int) $ruleRow['delivery_version'] === 3 && count($ruleAttempts) === 1 && (string) $ruleAttempts[0]['outcome_code'] === 'parameter_validation_114');
-foreach ($wpdb->rows['notification_rule_deliveries'] as $row) if ((int) $row['id'] !== 10) $assert('refused rule deliveries remain failed', (string) $row['state'] === 'failed' && (string) $row['last_error_code'] !== 'requeued_after_sms_114_fix');
+$assert('student requeue preserves attempt history and clears lease', is_array($studentRow) && (string) $studentRow['state'] === 'retryable' && (int) $studentRow['attempt_count'] === 3 && (string) $studentRow['last_error_code'] === 'requeued_after_verified_sms_114_refusal' && $studentRow['lease_token_digest'] === null && (string) $studentRow['next_attempt_at'] !== '');
+$assert('rule requeue is single-channel SMS, preserves attempt count, bumps version and keeps attempts', is_array($ruleRow) && (string) $ruleRow['state'] === 'queued' && (int) $ruleRow['attempt_count'] === 1 && (int) $ruleRow['delivery_version'] === 3 && count($ruleAttempts) === 1 && (string) $ruleAttempts[0]['outcome_code'] === 'refused_parameter_validation_114');
+foreach ($wpdb->rows['notification_rule_deliveries'] as $row) if ((int) $row['id'] !== 10) $assert('refused rule deliveries remain failed', (string) $row['state'] === 'failed' && (string) $row['last_error_code'] !== 'requeued_after_verified_sms_114_refusal');
 
 $wpdb = fixture114();
 $report2 = dzn_sms114_report();
 $studentCandidate = candidateByKey($report2, 'booking_request_student_notifications:2');
 $key = hash('sha256', 'sms114-recovery:v2:booking_request_student_notifications:2:' . (string) $studentCandidate['evidence_digest'] . ':' . $report2['fingerprint'] . ':' . $checksum);
-$wpdb->rows['platform_audit_events'][] = array('id'=>1,'idempotency_key'=>$key,'event_type'=>'sms_provider_error_114.recovery_requeued','safe_detail'=>'table=booking_request_student_notifications;channel=sms;previous_error=mobile_failed_parameter_validation_114');
+$wpdb->rows['platform_audit_events'][] = array('id'=>1,'idempotency_key'=>$key,'event_type'=>'sms_provider_error_114.recovery_requeued','safe_detail'=>'table=booking_request_student_notifications;channel=sms;previous_error=refused_mobile_failed_parameter_validation_114');
 $duplicate = dzn_sms114_recover('RECOVER_SMS_ERROR_114', 'token', $report2['fingerprint'], $checksum);
 $assert('duplicate requeue is refused by exact evidence key', count(array_filter($duplicate['skipped'], static fn(array $r): bool => $r['decision'] === 'already_requeued_duplicate_prevented')) === 1 && count($duplicate['requeued']) === 1 && count($wpdb->rows['platform_audit_events']) === 2);
 
@@ -310,7 +321,7 @@ $expiredRule = array_values(array_filter($lockedExpired['skipped'], static fn(ar
 $assert('locked expiry revalidation refuses a rule delivery that expired after report', count($lockedExpired['requeued']) === 1 && count($expiredRule) === 1 && $expiredRule[0]['decision'] === 'expired_since_report');
 $rule10 = null;
 foreach ($wpdb->rows['notification_rule_deliveries'] as $row) if ((int) $row['id'] === 10) $rule10 = $row;
-$assert('locked expiry refusal leaves rule delivery failed and un-audited', is_array($rule10) && (string) $rule10['state'] === 'failed' && (string) $rule10['last_error_code'] === 'parameter_validation_114' && count($wpdb->rows['platform_audit_events']) === 1);
+$assert('locked expiry refusal leaves rule delivery failed and un-audited', is_array($rule10) && (string) $rule10['state'] === 'failed' && (string) $rule10['last_error_code'] === 'refused_parameter_validation_114' && count($wpdb->rows['platform_audit_events']) === 1);
 
 $wpdb = fixture114();
 $report7 = dzn_sms114_report();
@@ -318,7 +329,7 @@ $wpdb->mutateAttemptsOnLock = array('delivery_id'=>10,'add'=>array(array('attemp
 $lockedAttempts = dzn_sms114_recover('RECOVER_SMS_ERROR_114', 'token', $report7['fingerprint'], $checksum);
 $attemptBlocked = array_values(array_filter($lockedAttempts['skipped'], static fn(array $r): bool => $r['table'] === 'notification_rule_deliveries' && $r['id'] === 10));
 $assert('locked complete attempt history reread blocks newer unfinished SMS attempt', count($lockedAttempts['requeued']) === 1 && count($attemptBlocked) === 1 && $attemptBlocked[0]['decision'] === 'ambiguous_handoff_blocked');
-$assert('locked attempt-history refusal mutates no rule queue or audit row', (string) $wpdb->rows['notification_rule_deliveries'][0]['state'] === 'failed' && (string) $wpdb->rows['notification_rule_deliveries'][0]['last_error_code'] === 'parameter_validation_114' && count($wpdb->rows['platform_audit_events']) === 1);
+$assert('locked attempt-history refusal mutates no rule queue or audit row', (string) $wpdb->rows['notification_rule_deliveries'][0]['state'] === 'failed' && (string) $wpdb->rows['notification_rule_deliveries'][0]['last_error_code'] === 'refused_parameter_validation_114' && count($wpdb->rows['platform_audit_events']) === 1);
 
 $wpdb = fixture114();
 $report8 = dzn_sms114_report();

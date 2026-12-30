@@ -36,7 +36,7 @@ function dzn_s114_student_fixture(object $wpdb, string $prefix, string $suffix, 
         'next_attempt_at' => null,
         'lease_token_digest' => null,
         'lease_expires_at' => null,
-        'last_error_code' => 'mobile_failed_parameter_validation_114',
+        'last_error_code' => 'refused_mobile_failed_parameter_validation_114',
         'handed_off_at' => null,
         'created_at' => $now,
         'updated_at' => $now,
@@ -67,7 +67,7 @@ function dzn_s114_rule_fixture(object $wpdb, string $prefix, string $suffix, str
         'idempotency_key' => hash('sha256', 'runtime-sms114-' . $suffix . '-' . bin2hex(random_bytes(4))),
         'attempt_count' => 1,
         'next_attempt_at' => null,
-        'last_error_code' => 'parameter_validation_114',
+        'last_error_code' => 'refused_parameter_validation_114',
         'delivery_version' => 1,
         'created_at' => $now,
         'updated_at' => $now,
@@ -79,7 +79,7 @@ function dzn_s114_rule_fixture(object $wpdb, string $prefix, string $suffix, str
         'attempt_sequence' => 1,
         'channel' => 'sms',
         'state' => 'failed',
-        'outcome_code' => 'parameter_validation_114',
+        'outcome_code' => 'refused_parameter_validation_114',
         'attempted_at' => $now,
         'finished_at' => $now,
         'created_at' => $now,
@@ -255,7 +255,7 @@ foreach (array(1, 2) as $index) {
     $assert(is_resource($raceChildren[$index]), 'Race child ' . $index . ' must start');
 }
 foreach ($raceReady as $ready) $assert(dzn_s114_wait_file($ready), 'Both race children must reach recovery');
-usleep(800000);
+usleep(2000000);
 $assert($wpdb->query('COMMIT') === 1, 'Parent lock transaction must commit');
 $raceDone = array();
 foreach (array(1, 2) as $index) $raceDone[$index] = dzn_s114_finish_child($raceChildren[$index], $racePipes[$index - 1], $raceResult[$index - 1]);

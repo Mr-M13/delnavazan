@@ -6,9 +6,12 @@
 if (!defined('ABSPATH')) { fwrite(STDERR, "wordpress_not_loaded\n"); exit(1); }
 
 const DZN_SMS114_CONFIRM = 'RECOVER_SMS_ERROR_114';
-const DZN_SMS114_RECOVERY_STATE_CODE = 'requeued_after_sms_114_fix';
-const DZN_SMS114_STUDENT_114_CODE = 'mobile_failed_parameter_validation_114';
-const DZN_SMS114_RULE_114_CODE = 'parameter_validation_114';
+const DZN_SMS114_RECOVERY_STATE_CODE = 'requeued_after_verified_sms_114_refusal';
+const DZN_SMS114_STUDENT_114_CODE = 'refused_mobile_failed_parameter_validation_114';
+const DZN_SMS114_RULE_114_CODE = 'refused_parameter_validation_114';
+const DZN_SMS114_LEGACY_STUDENT_114_CODE = 'mobile_failed_parameter_validation_114';
+const DZN_SMS114_LEGACY_RULE_114_CODE = 'parameter_validation_114';
+const DZN_SMS114_LEGACY_RECOVERY_STATE_CODE = 'requeued_after_sms_114_fix';
 
 function dzn_sms114_clean(string $value): string {
     return substr((string) preg_replace('/[^a-z0-9_]+/i', '_', $value), 0, 64);
@@ -35,6 +38,18 @@ function dzn_sms114_is_exact_student_114(string $code): bool {
 
 function dzn_sms114_is_exact_rule_114(string $code): bool {
     return strtolower(dzn_sms114_clean($code)) === DZN_SMS114_RULE_114_CODE;
+}
+
+function dzn_sms114_is_legacy_student_114(string $code): bool {
+    return strtolower(dzn_sms114_clean($code)) === DZN_SMS114_LEGACY_STUDENT_114_CODE;
+}
+
+function dzn_sms114_is_legacy_rule_114(string $code): bool {
+    return strtolower(dzn_sms114_clean($code)) === DZN_SMS114_LEGACY_RULE_114_CODE;
+}
+
+function dzn_sms114_is_legacy_recovery_marker(string $code): bool {
+    return strtolower(dzn_sms114_clean($code)) === DZN_SMS114_LEGACY_RECOVERY_STATE_CODE;
 }
 
 function dzn_sms114_looks_like_114(string $code): bool {
@@ -119,7 +134,7 @@ function dzn_sms114_attempt_history_digest(array $attempts): string {
 function dzn_sms114_candidate_queries(string $p): array {
     return array(
         'booking_allocation_notifications' => "SELECT id,state,attempt_count,last_error_code,offer_id AS reference_id,updated_at FROM {$p}booking_allocation_notifications WHERE state IN ('failed','retryable') AND (last_error_code LIKE 'sms\\_%' OR last_error_code IS NULL) ORDER BY id ASC LIMIT 500",
-        'booking_request_student_notifications' => "SELECT id,delivery_id,confirmation_id,state,attempt_count,next_attempt_at,lease_token_digest,lease_expires_at,last_error_code,notification_kind,handed_off_at,updated_at FROM {$p}booking_request_student_notifications WHERE state IN ('failed','retryable') AND (last_error_code LIKE 'mobile\\_%' OR last_error_code LIKE 'sms\\_%' OR last_error_code='send_refused') ORDER BY id ASC LIMIT 500",
+        'booking_request_student_notifications' => "SELECT id,delivery_id,confirmation_id,state,attempt_count,next_attempt_at,lease_token_digest,lease_expires_at,last_error_code,notification_kind,handed_off_at,updated_at FROM {$p}booking_request_student_notifications WHERE state IN ('failed','retryable') AND (last_error_code LIKE 'mobile\\_%' OR last_error_code LIKE 'sms\\_%' OR last_error_code LIKE 'refused\\_%' OR last_error_code LIKE 'requeued\\_after\\_%' OR last_error_code='send_refused') ORDER BY id ASC LIMIT 500",
         'notification_rule_deliveries' => "SELECT id,uid,rule_id,version_id,event_id,event_key,channels,state,attempt_count,last_error_code,expires_at,next_attempt_at,delivery_version,updated_at FROM {$p}notification_rule_deliveries WHERE state='failed' ORDER BY id ASC LIMIT 500",
     );
 }
@@ -184,6 +199,10 @@ function dzn_sms114_classify_rule(array $row, array $attempts, string $now): arr
         $reason = 'excluded_rule_event';
     } elseif ($expired) {
         $reason = 'expired_rule_delivery';
+    } elseif (dzn_sms114_is_legacy_recovery_marker($rawError)) {
+        $reason = 'legacy_recovery_marker_requires_review';
+    } elseif (dzn_sms114_is_legacy_rule_114((string) ($latest['outcome_code'] ?? '')) || dzn_sms114_is_legacy_rule_114($rawError)) {
+        $reason = 'legacy_unverified_114_evidence_refused';
     } elseif (!dzn_sms114_is_exact_rule_114((string) ($latest['outcome_code'] ?? '')) || !dzn_sms114_is_exact_rule_114($rawError)) {
         $reason = dzn_sms114_looks_like_114((string) ($latest['outcome_code'] ?? '')) || dzn_sms114_looks_like_114($rawError)
             ? 'lookalike_114_evidence_refused'
@@ -243,6 +262,8 @@ function dzn_sms114_classify_student(array $row): array {
     $reason = 'not_relevant';
     if ($ambiguous) {
         $reason = 'ambiguous_handoff_do_not_requeue';
+    } elseif (dzn_sms114_is_legacy_recovery_marker($rawError)) {
+        $reason = 'legacy_recovery_marker_requires_review';
     } elseif ($kind !== 'term_payment_teacher') {
         $reason = 'historical_or_obsolete_booking_notification_do_not_resend';
     } elseif ($state !== 'failed') {
@@ -251,6 +272,8 @@ function dzn_sms114_classify_student(array $row): array {
         $reason = 'nonterminal_student_notification_state';
     } elseif ($attemptCount < 1) {
         $reason = 'missing_attempt_identity';
+    } elseif (dzn_sms114_is_legacy_student_114($rawError)) {
+        $reason = 'legacy_unverified_114_evidence_refused';
     } elseif (!dzn_sms114_is_exact_student_114($rawError)) {
         $reason = dzn_sms114_looks_like_114($rawError) ? 'lookalike_114_evidence_refused' : 'insufficient_114_refusal_evidence';
     } elseif (!dzn_sms114_parameter_contract_ready($contract)) {

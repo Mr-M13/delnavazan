@@ -1352,9 +1352,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   Recovery is bound to the exact failed delivery, SMS channel, attempt identity, current corrected
   parameter contract (template/parameter validator shape) and authoritative locked state. Rows
   carrying an unknown/ambiguous/conflicting hand-off code are never requeued (shared ambiguity
-  predicate at report selection and locked revalidation). Only exact persisted 114 evidence is
-  accepted (`mobile_failed_parameter_validation_114` for the SMS-only term-payment student queue and
-  `parameter_validation_114` for single-channel SMS rule deliveries); lookalike codes are refused.
+  predicate at report selection and locked revalidation). Only exact new verified 114 evidence is accepted (`refused_mobile_failed_parameter_validation_114`
+  for the SMS-only term-payment student queue and `refused_parameter_validation_114` for
+  single-channel SMS rule deliveries); legacy `mobile_failed_parameter_validation_114` /
+  `parameter_validation_114` and lookalike codes remain reportable for diagnosis but are refused for
+  recovery. Successful recovery writes the distinct marker
+  `requeued_after_verified_sms_114_refusal`; old marker-only rows require review.
   Rule-delivery recovery inspects the complete locked attempt history and refuses multi-channel
   deliveries, sibling channel evidence, unfinished/ambiguous attempts, newer acceptance, changed
   evidence, or expiry (revalidated under lock with `FOR UPDATE`). The report fingerprint binds

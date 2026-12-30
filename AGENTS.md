@@ -1349,6 +1349,33 @@ is optional strict parity. Docker is required only for the runtime suites.
   failed SMS notification rows and safely requeues only still-relevant notifications through audited
   queue state updates; obsolete booking requests, historical absence notices and expired records are
   skipped, the original failure is preserved in an audit event, and duplicate requeue is refused.
+  Recovery is bound to the exact failed delivery, SMS channel, attempt identity, current corrected
+  parameter contract (template/parameter validator shape) and authoritative locked state. Rows
+  carrying an unknown/ambiguous/conflicting hand-off code are never requeued (shared ambiguity
+  predicate at report selection and locked revalidation). Only exact new verified 114 evidence is accepted (`refused_mobile_failed_parameter_validation_114`
+  for the SMS-only term-payment student queue and `refused_parameter_validation_114` for
+  single-channel SMS rule deliveries); legacy `mobile_failed_parameter_validation_114` /
+  `parameter_validation_114` and lookalike codes remain reportable for diagnosis but are refused for
+  recovery. Successful recovery writes the distinct marker
+  `requeued_after_verified_sms_114_refusal`; old marker-only rows require review.
+  Rule-delivery recovery inspects the complete locked attempt history and refuses multi-channel
+  deliveries, sibling channel evidence, unfinished/ambiguous attempts, missing sequences, any prior
+  attempt without positive non-acceptance proof, newer acceptance, changed raw evidence/error
+  tokens (canonical persisted tokens are compared without sanitization), or expiry (revalidated
+  with a fresh clock after both row and attempt `FOR UPDATE` locks). Student 114 rows with
+  populated `handed_off_at` acceptance evidence are refused. Locking-read failures abort and roll
+  back the whole batch. The candidate scan is explicitly scoped per table with aligned SQL/PHP
+  predicates, bound to the report fingerprint, and returns a structured failure for read errors
+  or truncation that is ineligible to authorize recovery; no multi-channel rule is ever
+  replayed to recover one leg. Published report/recovery output carries only a closed vocabulary of
+  allowlisted labels, registered event/kind/channel values or redacted labels, IDs and digests
+  (never raw stored error, attempt-outcome, provider reason or malformed identifier text), and any
+  failed post-update audit verification read, count or exact expected-evidence check (including
+  attempt identity, parameter-contract digest and backup checksum) aborts and rolls back before
+  COMMIT. Mutating `test`
+  and `recover` workflow dispatches require `source_sha` to equal exact current `origin/main` and the
+  dispatched main SHA; only read-only `report` may inspect a reviewed main ancestor. The deployed
+  build SHA remains bound as an ancestor and verified by the shared mutation guard.
   Test mode sends both corrected affected SMS templates to the approved configured academy test number
   and reports provider acceptance only (never delivery confirmation). Report mode writes nothing; test
   and recover are dispatched only through the protected, workflow-dispatch-only
@@ -1356,7 +1383,9 @@ is optional strict parity. Docker is required only for the runtime suites.
   deployed build SHA, `RECOVER_SMS_ERROR_114` confirm token and production-only attestation secret, plus
   the fingerprint for recover. Its offline source contract,
   `bash deployment/qa/sms-provider-error-114-recovery-contract.sh`, runs in the PR gate's production
-  tooling/production-contracts step. A session never runs the script directly.
+  tooling/production-contracts step, and the disposable MariaDB two-connection proof
+  `platform/runtime/bin/run-sms-114-recovery-runtime.sh` runs in the required
+  `Post-intro runtime lifecycle` check. A session never runs the script directly.
 - **Backup and rollback tooling:** `deployment/qa/backup-point.sh` takes one verified production
   rollback point on the host — a gzip + SHA-256 database export, a `public_html` archive without
   `wp-content/cache`, and a manifest recording the `main-<12 SHA>` build identity and

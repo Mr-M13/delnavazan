@@ -1185,6 +1185,23 @@ jobs:
           DZN_COMPOSE_PROJECT: dzn-restore-point-fallback-runtime
           DZN_WP_PORT: 18108
         run: platform/runtime/bin/destroy.sh YES || true
+      # ORP-NOT-005 / ORP-REM-048 protected SMS error 114 recovery concurrency proof rides the
+      # same required runtime check. It provisions a fresh disposable MariaDB/WordPress stack and
+      # proves locked expiry/evidence/student-ambiguity revalidation plus a two-connection race.
+      - name: Run disposable SMS error 114 recovery concurrency regression
+        if: needs.risk-classification.outputs.rca == '3'
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-sms114-recovery-runtime
+          DZN_COMPOSE_PROJECT: dzn-sms114-recovery-runtime
+          DZN_WP_PORT: 18109
+        run: platform/runtime/bin/run-sms-114-recovery-runtime.sh
+      - name: Dispose SMS error 114 recovery runtime
+        if: always() && needs.risk-classification.outputs.rca == '3'
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-sms114-recovery-runtime
+          DZN_COMPOSE_PROJECT: dzn-sms114-recovery-runtime
+          DZN_WP_PORT: 18109
+        run: platform/runtime/bin/destroy.sh YES || true
       - name: Dispose runtime
         if: always() && needs.risk-classification.outputs.rca == '3'
         env:

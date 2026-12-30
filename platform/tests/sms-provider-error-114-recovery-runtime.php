@@ -238,7 +238,7 @@ $ruleRace = dzn_s114_rule_fixture($wpdb, $p, $suffix . 'd', $now, $future);
 $report4 = dzn_sms114_report();
 $cand4 = dzn_s114_candidate($report4, $ruleRace, 'notification_rule_deliveries');
 $assert(is_array($cand4) && !empty($cand4['relevant']), 'Race fixture must be relevant before the race');
-$assert($wpdb->query('START TRANSACTION') === 1, 'Parent lock transaction must start');
+$assert($wpdb->query('START TRANSACTION') !== false, 'Parent lock transaction must start');
 $lockedRow = $wpdb->get_row($wpdb->prepare("SELECT id FROM {$p}notification_rule_deliveries WHERE id=%d FOR UPDATE", $ruleRace), ARRAY_A);
 $assert(is_array($lockedRow), 'Parent must hold the target row lock');
 $raceReady = array($runDir . '/ready-race-1', $runDir . '/ready-race-2');
@@ -256,7 +256,7 @@ foreach (array(1, 2) as $index) {
 }
 foreach ($raceReady as $ready) $assert(dzn_s114_wait_file($ready), 'Both race children must reach recovery');
 usleep(2000000);
-$assert($wpdb->query('COMMIT') === 1, 'Parent lock transaction must commit');
+$assert($wpdb->query('COMMIT') !== false, 'Parent lock transaction must commit');
 $raceDone = array();
 foreach (array(1, 2) as $index) $raceDone[$index] = dzn_s114_finish_child($raceChildren[$index], $racePipes[$index - 1], $raceResult[$index - 1]);
 $winners = 0;

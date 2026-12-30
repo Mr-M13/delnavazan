@@ -133,7 +133,12 @@ final class BookingStudentNotificationWorker {
             // The sms-only term-payment notice has no email or portal leg; every other row keeps
             // the existing email plus mobile hand-off.
             $mobile=self::mobile($row,$eventKey,$variables);
-        }catch(\Throwable){$accepted=false;}
+        }catch(\Throwable){
+            // A later failure must never erase a known email acceptance. If the exception happened
+            // before the mobile leg, keep the delivery non-retryable and visible for review.
+            if(!$accepted)$emailUnknown=!$smsOnly;
+            $mobile=array('state'=>'unknown','reason'=>'provider_outcome_unknown');
+        }
         $repository->begin();
         try{
             $locked=$repository->notificationPayload($notificationId,true);if(!$locked||(string)$locked->state!=='sending'||!hash_equals($leaseDigest,(string)$locked->lease_token_digest))throw new \RuntimeException('Booking notification lease changed concurrently');$now=gmdate('Y-m-d H:i:s');
@@ -161,7 +166,7 @@ final class BookingStudentNotificationWorker {
                 else{$state='failed';$error=($mobileParameterValidation&&$mobileDiagnostic)?('refused_'.$mobileDiagnostic):($mobileDiagnostic?:'send_refused');$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$error),$leaseDigest);}
                 $repository->commit();return array('notification_id'=>$notificationId,'state'=>$state,'transport_accepted'=>$mobileAccepted,'recipient_delivery_confirmed'=>false,'mobile'=>$mobile);
             }
-            if($accepted||$mobileAccepted){$state='handed_off';$error=$emailUnknown?'email_outcome_unknown':$mobileDiagnostic;if(!$emailUnknown&&($error===null||$error===''))$error=NotificationHandoffAmbiguity::POSITIVE_HANDOFF_CODE;$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$error),$leaseDigest);}
+            if($accepted||$mobileAccepted){$state='handed_off';$error=$emailUnknown?'email_outcome_unknown':$mobileDiagnostic;if(!$emailUnknown){if($error===null||$error==='')$error=NotificationHandoffAmbiguity::POSITIVE_HANDOFF_CODE;elseif(!NotificationHandoffAmbiguity::isCode($error))$error=NotificationHandoffAmbiguity::positiveHandoffCode($error);}$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'handed_off_at'=>$now,'last_error_code'=>$error),$leaseDigest);}
             elseif($mobileParameterValidation){$state='failed';$error=$mobileDiagnostic?:'send_refused';if($emailUnknown)$error=NotificationHandoffAmbiguity::combine('email_outcome_unknown',$error);$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$error),$leaseDigest);}
             elseif($emailUnknown){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>'email_outcome_unknown'),$leaseDigest);}
             elseif($mobileUnknown){$state='failed';$repository->updateNotification($notificationId,'sending',$clear+array('state'=>$state,'next_attempt_at'=>null,'last_error_code'=>$mobileDiagnostic?:'mobile_unknown'),$leaseDigest);}
@@ -194,7 +199,10 @@ final class BookingStudentNotificationWorker {
     private static function mobile(object $row,string $eventKey,array $variables):array{
         if(!class_exists(BookingNotificationMobileDispatcher::class))return array('state'=>'skipped','reason'=>'runtime_unavailable');
         try{return (new BookingNotificationMobileDispatcher())->dispatch($row,$eventKey,$variables);}
-        catch(\Throwable $error){do_action('dzn_booking_mobile_notification_failed',(int)$row->id,get_class($error));return array('state'=>'failed','reason'=>'runtime_exception');}
+        catch(\Throwable $error){
+            try{do_action('dzn_booking_mobile_notification_failed',(int)$row->id,get_class($error));}catch(\Throwable){}
+            return array('state'=>'unknown','reason'=>'provider_outcome_unknown');
+        }
     }
 
     /** A bounded, contact-free mobile outcome for the existing booking queue diagnostic field. */

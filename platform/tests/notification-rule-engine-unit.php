@@ -1361,6 +1361,23 @@ catch (\InvalidArgumentException $error) { $legacyHandoffReminderRefused = $erro
 $legacyHandoffReminderRow = $notificationRow(201, 'post_intro_reminder');
 check('ORP-NOT-005: Post-intro reminder refuses aged legacy handed_off reminder without positive proof', $legacyHandoffReminderRefused && $auditCount('post_intro.payment_reminder') === $auditBeforeLegacyHandoffReminder && is_object($legacyHandoffReminderRow) && (string) $legacyHandoffReminderRow->state === 'handed_off' && $legacyHandoffReminderRow->last_error_code === null && (int) $legacyHandoffReminderRow->attempt_count === 2);
 
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='handed_off',attempt_count=3,last_error_code='mobile_no_enabled_mobile_channel',handed_off_at='2026-01-01 00:00:00',updated_at='2026-01-01 00:00:00' WHERE id=202");
+$auditBeforeLegacyHandoffDiag = $auditCount('post_intro.payment_link_resend');
+$legacyHandoffDiagRefused = false;
+try { $postIntroAdmin->resendPaymentLink(202, 'orp-not-005-legacy-handoff-diag-resend'); }
+catch (\InvalidArgumentException $error) { $legacyHandoffDiagRefused = $error->getMessage() === 'notification_ambiguity_review_required'; }
+$legacyHandoffDiagRow = $notificationRow(202, 'post_intro_invitation');
+check('ORP-NOT-005: Post-intro resend refuses aged legacy handed_off with generic non-null diagnostic', $legacyHandoffDiagRefused && $auditCount('post_intro.payment_link_resend') === $auditBeforeLegacyHandoffDiag && is_object($legacyHandoffDiagRow) && (string) $legacyHandoffDiagRow->state === 'handed_off' && (string) $legacyHandoffDiagRow->last_error_code === 'mobile_no_enabled_mobile_channel' && (int) $legacyHandoffDiagRow->attempt_count === 3 && (string) $legacyHandoffDiagRow->updated_at === '2026-01-01 00:00:00');
+
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='handed_off',attempt_count=2,last_error_code='mobile_no_enabled_mobile_channel',handed_off_at='2026-01-01 00:00:00',updated_at='2026-01-01 00:00:00' WHERE id=" . (int) $reminderRow->id);
+$GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',attempt_count=0,last_error_code=NULL,updated_at='2026-01-01 00:00:00' WHERE id=201");
+$auditBeforeLegacyHandoffDiagReminder = $auditCount('post_intro.payment_reminder');
+$legacyHandoffDiagReminderRefused = false;
+try { $postIntroAdmin->sendReminder(201, 'orp-not-005-legacy-handoff-diag-reminder'); }
+catch (\InvalidArgumentException $error) { $legacyHandoffDiagReminderRefused = $error->getMessage() === 'notification_ambiguity_review_required'; }
+$legacyHandoffDiagReminderRow = $notificationRow(201, 'post_intro_reminder');
+check('ORP-NOT-005: Post-intro reminder refuses aged legacy handed_off reminder with generic non-null diagnostic', $legacyHandoffDiagReminderRefused && $auditCount('post_intro.payment_reminder') === $auditBeforeLegacyHandoffDiagReminder && is_object($legacyHandoffDiagReminderRow) && (string) $legacyHandoffDiagReminderRow->state === 'handed_off' && (string) $legacyHandoffDiagReminderRow->last_error_code === 'mobile_no_enabled_mobile_channel' && (int) $legacyHandoffDiagReminderRow->attempt_count === 2);
+
 $GLOBALS['wpdb']->query("UPDATE wp_dzn_booking_request_student_notifications SET state='failed',attempt_count=2,last_error_code='contact_unusable',updated_at='2026-01-01 00:00:00' WHERE id=202");
 $auditBeforeLegacyContact = $auditCount('post_intro.payment_link_resend');
 $legacyContactRefused = false;

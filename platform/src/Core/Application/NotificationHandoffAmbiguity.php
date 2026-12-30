@@ -61,11 +61,16 @@ final class NotificationHandoffAmbiguity {
     /** Positive evidence for rearming an existing handed_off delivery after the policy window. */
     public static function hasPositiveHandoffEvidence(?string $code): bool {
         $code = trim((string) $code);
-        if ($code === self::POSITIVE_HANDOFF_CODE) return true;
         if ($code === '' || self::isCode($code)) return false;
-        // Legacy handed_off rows with a recorded non-ambiguous channel diagnostic prove the
-        // accepted sibling recorded the outcome; legacy silent partial hand-offs have no code.
-        return true;
+        return $code === self::POSITIVE_HANDOFF_CODE
+            || str_starts_with($code, self::POSITIVE_HANDOFF_CODE . '_');
+    }
+
+    /** Build the explicit verified-handoff code while retaining a bounded safe channel diagnostic. */
+    public static function positiveHandoffCode(?string $diagnostic): string {
+        $diagnostic = trim((string) $diagnostic);
+        if ($diagnostic === '') return self::POSITIVE_HANDOFF_CODE;
+        return substr(self::POSITIVE_HANDOFF_CODE . '_' . $diagnostic, 0, 64);
     }
 
     /**

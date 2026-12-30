@@ -23,8 +23,10 @@ namespace Delnavazan\Platform\Integrations {
     final class BookingNotificationMobileDispatcher {
         public static array $calls=array();
         public static array $result=array('state'=>'accepted','channel'=>'whatsapp');
+        public static bool $throw=false;
         public function dispatch(object $row,string $eventKey,array $variables):array{
             self::$calls[]=array('notification_id'=>(int)$row->id,'event_key'=>$eventKey,'variables'=>$variables);
+            if(self::$throw)throw new \RuntimeException('mobile transport exception');
             return self::$result;
         }
     }
@@ -109,6 +111,7 @@ namespace {
     function wp_parse_url(string $url,int $component=-1): mixed { return parse_url($url,$component); }
     function wp_mail(string $to,string $subject,string $body,array $headers=array()): bool { global $mailCalls;if(!empty($GLOBALS['mailThrows']))throw new \RuntimeException('mail transport failure');$mailCalls[]=compact('to','subject','body','headers');return $GLOBALS['mailAccepts']??true; }
     function get_userdata(int $id): object { return (object)array('ID'=>$id,'user_email'=>'teacher@example.test'); }
+    function do_action(string $hook,...$args): void { if(!empty($GLOBALS['dzn_do_action_throws']))throw new \RuntimeException('failure listener exception'); }
 
     require_once dirname(__DIR__).'/src/Core/Support/BrandIdentity.php';
     require_once dirname(__DIR__).'/src/Core/Application/BookingNotificationRecipient.php';
@@ -277,7 +280,7 @@ namespace {
     \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'accepted','channels'=>array('whatsapp'=>array('acknowledged'=>true,'permanent_failure'=>null,'receipt_persistence_failed'=>true)),'receipt_persistence_failed'=>true);
     $receiptFailure=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
     $receiptFailureResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$receiptFailure);
-    $assert($receiptFailureResult['state']==='handed_off'&&$receiptFailure->row->last_error_code==='mobile_receipt_persistence_failed'&&$receiptFailure->row->next_attempt_at===null,'Known acceptance with receipt failure must hand off and surface the receipt failure without retry.');
+    $assert($receiptFailureResult['state']==='handed_off'&&str_starts_with((string)$receiptFailure->row->last_error_code,'handed_off_verified_')&&str_contains((string)$receiptFailure->row->last_error_code,'mobile_receipt_persistence_failed')&&$receiptFailure->row->next_attempt_at===null,'Known acceptance with receipt failure must hand off with verified marker and surface the receipt failure without retry.');
 
     \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=true;
     \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'unknown','reason'=>'provider_outcome_unknown','channels'=>array('sms'=>array('acknowledged'=>false,'permanent_failure'=>null,'ambiguous'=>true)));
@@ -341,7 +344,7 @@ namespace {
     \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'skipped','reason'=>'template_not_mapped');
     $unmapped=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
     $unmappedResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$unmapped);
-    $assert($unmappedResult['state']==='handed_off'&&$unmapped->row->last_error_code==='mobile_template_not_mapped','An unmapped mobile route must remain visible after independent email hand-off.');
+    $assert($unmappedResult['state']==='handed_off'&&str_starts_with((string)$unmapped->row->last_error_code,'handed_off_verified_')&&str_contains((string)$unmapped->row->last_error_code,'mobile_template_not_mapped'),'An unmapped mobile route must remain visible with verified handoff marker after independent email hand-off.');
     // An email refusal must not turn an accepted mobile hand-off into a retry.
     \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'accepted','channel'=>'whatsapp');
     $GLOBALS['mailAccepts']=false;
@@ -357,7 +360,7 @@ namespace {
     $partialMobile=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
     $partialMobileResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$partialMobile);
     $assert($partialMobileResult['state']==='handed_off'&&$partialMobileResult['transport_accepted']===true,'One accepted transport must be enough to hand off the notification.');
-    $assert(str_starts_with((string)$partialMobile->row->last_error_code,'mobile_'),'A retryable mobile leg must stay visible beside the accepted email hand-off.');
+    $assert(str_starts_with((string)$partialMobile->row->last_error_code,'handed_off_verified_')&&str_contains((string)$partialMobile->row->last_error_code,'mobile_provider_timeout'),'A retryable mobile leg must stay visible with verified handoff marker beside the accepted email hand-off.');
     \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'accepted','channel'=>'whatsapp');
 
     // Allocation worker: the SMS leg carries its own outcome and must never be cancelled by an
@@ -480,6 +483,25 @@ namespace {
     $mailFalseStudentResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$mailFalseStudent);
     $assert($mailFalseStudentResult['state']==='failed'&&$mailFalseStudent->row->last_error_code==='email_outcome_unknown'&&$mailFalseStudent->row->next_attempt_at===null,'A plain false mail outcome must fail closed as email_outcome_unknown without retry.');
     $GLOBALS['mailAccepts']=true;
+
+    // A mobile exception or throwing failure listener after accepted email must preserve the
+    // acceptance, never emit a retry marker, and never cause a second email send.
+    \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=true;
+    $GLOBALS['mailAccepts']=true;
+    \Delnavazan\Platform\Integrations\Notifications\NotificationTemplateLibrary::$emailEnabled=true;
+    \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$throw=true;
+    $GLOBALS['dzn_do_action_throws']=true;
+    $mobileThrow=new \Delnavazan\Platform\Core\Infrastructure\Repository\BookingTeacherResponseRepository();
+    $mobileThrowMailBefore=count($mailCalls);
+    $mobileThrowResult=\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$mobileThrow);
+    $assert($mobileThrowResult['state']==='handed_off'&&$mobileThrowResult['transport_accepted']===true&&$mobileThrow->row->handed_off_at!==null,'Email acceptance must survive a later mobile exception and throwing listener.');
+    $assert(str_contains((string)$mobileThrow->row->last_error_code,'outcome_unknown')&&!str_starts_with((string)$mobileThrow->row->last_error_code,'pre_send_retryable'),'A mobile exception after accepted email must keep ambiguity visible and never emit a positive retry marker.');
+    $assert(count($mailCalls)===$mobileThrowMailBefore+1,'The accepted email must be sent once.');
+    try{\Delnavazan\Platform\Integrations\BookingStudentNotificationWorker::dispatch(81,$mobileThrow);throw new \RuntimeException('A mobile-exception handed-off row was dispatched again.');}catch(\InvalidArgumentException){}
+    $assert(count($mailCalls)===$mobileThrowMailBefore+1,'A mobile-exception handed-off row must not trigger a second email send.');
+    \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$throw=false;
+    $GLOBALS['dzn_do_action_throws']=false;
+    \Delnavazan\Platform\Integrations\BookingNotificationMobileDispatcher::$result=array('state'=>'accepted','channel'=>'whatsapp');
 
     echo "Booking student notification unit passed\n";
 }

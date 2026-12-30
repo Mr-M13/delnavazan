@@ -12,6 +12,8 @@ function wp_json_encode($value): string { return (string) json_encode($value, JS
 
 $platformRoot = dirname(__DIR__);
 require_once $platformRoot . '/src/Integrations/Notifications/SmsIrTemplateRegistry.php';
+require_once $platformRoot . '/src/Integrations/Notifications/MetaWhatsAppTemplateRegistry.php';
+require_once $platformRoot . '/src/Integrations/Notifications/Rules/NotificationEventRegistry.php';
 
 final class Fake114Wpdb {
     public string $prefix = 'wp_';
@@ -317,6 +319,7 @@ $assert('fingerprint mismatch refuses recovery', $threw);
 $recovered = dzn_sms114_recover('RECOVER_SMS_ERROR_114', 'token', $report['fingerprint'], $checksum);
 $assert('relevant exact 114 rows requeued transactionally', $recovered['ok'] && $recovered['mutation_performed'] && count($recovered['requeued']) === 2);
 $assert('post verification is computed', $recovered['post_verification']['duplicate_prevented'] === true && $recovered['post_verification']['original_failure_preserved_in_audit'] === true && $recovered['post_verification']['verified_requeued'] === 2);
+$assert('public recovery output omits internal expected audit detail', !array_key_exists('expected_detail', $recovered['requeued'][0] ?? array()) && !str_contains((string) wp_json_encode($recovered), 'safe_detail=') && !str_contains((string) wp_json_encode($recovered), 'backup_sha256='));
 $assert('refused rows produce no queue mutation or audit', count($wpdb->rows['platform_audit_events']) === 2 && count($wpdb->rows['notification_rule_deliveries']) === 15);
 $details = implode("\n", array_column($wpdb->rows['platform_audit_events'], 'safe_detail'));
 $assert('audit preserves failure, channel, attempt, parameter contract and incident evidence', str_contains($details, 'channel=sms') && str_contains($details, 'previous_error=refused_mobile_failed_parameter_validation_114') && str_contains($details, 'previous_error=refused_parameter_validation_114') && str_contains($details, 'attempt=3:') && str_contains($details, 'attempt=1:1') && str_contains($details, 'parameter_contract=') && str_contains($details, 'incident=sms_provider_error_114') && !str_contains($details, 'provider_error=114'));
@@ -545,8 +548,25 @@ $leakCandidate = candidateByKey($leakReport, 'notification_rule_deliveries:40');
 $assert('report exposes only allowlisted diagnostic labels and digests for rule candidates', is_array($leakCandidate) && !isset($leakCandidate['attempt_history']) && !isset($leakCandidate['latest_attempt']) && !isset($leakCandidate['error_code']) && ($leakCandidate['error_label'] ?? '') === 'lookalike_114_code' && preg_match('/^[0-9a-f]{64}$/', (string) ($leakCandidate['attempt_identity']['outcome_digest'] ?? '')) === 1 && preg_match('/^[0-9a-f]{64}$/', (string) ($leakCandidate['evidence_digest'] ?? '')) === 1);
 $studentLeakCandidate = candidateByKey($leakReport, 'booking_request_student_notifications:30');
 $assert('report exposes only allowlisted diagnostic labels and digests for student candidates', is_array($studentLeakCandidate) && !isset($studentLeakCandidate['error_code']) && ($studentLeakCandidate['error_label'] ?? '') === 'lookalike_114_code' && preg_match('/^[0-9a-f]{64}$/', (string) ($studentLeakCandidate['attempt_identity']['stored_error_digest'] ?? '')) === 1);
-$leakFingerprint = $leakReport['fingerprint'];
-$wpdb->rows['notification_rule_attempts'][count($wpdb->rows['notification_rule_attempts']) - 2]['outcome_code'] = 'refused_parameter_validation_114 ZzLeakPriorTexu';
+$wpdb->rows['booking_request_student_notifications'][] = array_merge($studentClone, array('id' => 31, 'last_error_code' => 'refused_mobile_failed_parameter_validation_114', 'notification_kind' => 'ZzLeakKindText'));
+$malformedRule = array_merge($ruleClone, array('id' => 41, 'event_key' => 'ZzLeakEventText.114', 'channels' => '["ZzLeakChannelText","sms"]', 'last_error_code' => 'refused_parameter_validation_114', 'attempt_count' => 1));
+$wpdb->rows['notification_rule_deliveries'][] = $malformedRule;
+$wpdb->rows['notification_rule_attempts'][] = array(
+    'id' => 902, 'delivery_id' => 41, 'attempt_sequence' => 1, 'channel' => 'sms', 'state' => 'failed',
+    'outcome_code' => 'refused_parameter_validation_114',
+    'attempted_at' => gmdate('Y-m-d H:i:s', time() - 3600), 'finished_at' => gmdate('Y-m-d H:i:s', time() - 3600),
+);
+$malformedReport = dzn_sms114_report();
+$malformedJson = (string) wp_json_encode($malformedReport);
+$assert('malformed event key, notification kind and channel values are redacted or allowlisted', stripos($malformedJson, 'zzleakeventtext') === false && stripos($malformedJson, 'zzleakkindextext') === false && stripos($malformedJson, 'zzleakchanneltext') === false);
+$malformedStudent = candidateByKey($malformedReport, 'booking_request_student_notifications:31');
+$malformedRuleCandidate = candidateByKey($malformedReport, 'notification_rule_deliveries:41');
+$assert('malformed student kind publishes only unregistered label', is_array($malformedStudent) && ($malformedStudent['notification_kind'] ?? '') === 'unregistered_notification_kind' && ($malformedStudent['attempt_identity']['notification_kind'] ?? '') === 'unregistered_notification_kind');
+$assert('malformed rule event and channel publish only unregistered labels', is_array($malformedRuleCandidate) && ($malformedRuleCandidate['event_key'] ?? '') === 'unregistered_event_key' && ($malformedRuleCandidate['notification_kind'] ?? '') === 'unregistered_event_key' && ($malformedRuleCandidate['channels'] ?? array()) === array('unregistered_channel', 'sms'));
+$assert('registered event key, kind and channels remain meaningful', (candidateByKey($malformedReport, 'notification_rule_deliveries:10')['event_key'] ?? '') === 'post_intro.term_payment.teacher' && (candidateByKey($malformedReport, 'booking_request_student_notifications:2')['notification_kind'] ?? '') === 'term_payment_teacher' && (candidateByKey($malformedReport, 'notification_rule_deliveries:10')['channels'] ?? array()) === array('sms'));
+$assert('token-shaped exception and provider diagnostics use fixed fallback labels', dzn_sms114_safe_error_code(new RuntimeException('token_like_exception_secret')) === 'recovery_error' && dzn_sms114_safe_error_code(new RuntimeException('fingerprint_mismatch')) === 'fingerprint_mismatch' && dzn_sms114_safe_error_code(new RuntimeException('recovery_rolled_back:post_audit_count_verification_failed')) === 'recovery_rolled_back:post_audit_count_verification_failed' && dzn_sms114_safe_reason_label('provider_token_like_secret') === 'provider_reason_redacted' && dzn_sms114_safe_reason_label('acknowledged') === 'acknowledged' && dzn_sms114_safe_reason_label('') === '');
+$leakFingerprint = $malformedReport['fingerprint'];
+foreach ($wpdb->rows['notification_rule_attempts'] as $attemptIndex => $attemptRow) if ((int) $attemptRow['id'] === 900) $wpdb->rows['notification_rule_attempts'][$attemptIndex]['outcome_code'] = 'refused_parameter_validation_114 ZzLeakPriorTexu';
 $leakReportChanged = dzn_sms114_report();
 $assert('raw prior-attempt outcome change changes report fingerprint without leaking text', $leakReportChanged['fingerprint'] !== $leakFingerprint && stripos((string) wp_json_encode($leakReportChanged), 'zzleakpriortexu') === false);
 
@@ -574,5 +594,21 @@ $verifyError = null;
 try { dzn_sms114_recover('RECOVER_SMS_ERROR_114', 'token', $reportVerify['fingerprint'], $checksum); } catch (Throwable $e) { $verifyError = $e->getMessage(); }
 $wpdb->tamperAuditDetail = null;
 $assert('mismatched audit evidence aborts before commit and rolls back all rows', $verifyError === 'recovery_rolled_back:post_audit_evidence_verification_failed' && $wpdb->rows['platform_audit_events'] === array() && (string) $wpdb->rows['booking_request_student_notifications'][0]['state'] === 'failed' && (string) $wpdb->rows['notification_rule_deliveries'][0]['state'] === 'failed');
+
+$wpdb = fixture114();
+$reportVerify = dzn_sms114_report();
+$wpdb->tamperAuditDetail = 'table=booking_request_student_notifications;channel=sms;previous_error=' . 'refused_mobile_failed_parameter_validation_114';
+$verifyError = null;
+try { dzn_sms114_recover('RECOVER_SMS_ERROR_114', 'token', $reportVerify['fingerprint'], $checksum); } catch (Throwable $e) { $verifyError = $e->getMessage(); }
+$wpdb->tamperAuditDetail = null;
+$assert('truncated audit detail retaining only table/channel/error aborts and rolls back', $verifyError === 'recovery_rolled_back:post_audit_evidence_verification_failed' && $wpdb->rows['platform_audit_events'] === array() && (string) $wpdb->rows['booking_request_student_notifications'][0]['state'] === 'failed' && (string) $wpdb->rows['notification_rule_deliveries'][0]['state'] === 'failed');
+
+$wpdb = fixture114();
+$reportVerify = dzn_sms114_report();
+$wpdb->tamperAuditDetail = 'table=booking_request_student_notifications;channel=sms;previous_error=' . 'refused_mobile_failed_parameter_validation_114_lookalike';
+$verifyError = null;
+try { dzn_sms114_recover('RECOVER_SMS_ERROR_114', 'token', $reportVerify['fingerprint'], $checksum); } catch (Throwable $e) { $verifyError = $e->getMessage(); }
+$wpdb->tamperAuditDetail = null;
+$assert('lookalike previous-error suffix in audit detail aborts and rolls back', $verifyError === 'recovery_rolled_back:post_audit_evidence_verification_failed' && $wpdb->rows['platform_audit_events'] === array() && (string) $wpdb->rows['booking_request_student_notifications'][0]['state'] === 'failed' && (string) $wpdb->rows['notification_rule_deliveries'][0]['state'] === 'failed');
 
 echo "SMS provider error 114 recovery unit passed\n";

@@ -57,7 +57,7 @@ function dzn_sms114_looks_like_114(string $code): bool {
     return $code !== '' && preg_match('/parameter_validation.*114\d*|114\d*.*parameter_validation/', $code) === 1;
 }
 
-/** Allowlisted public diagnostic labels: raw stored evidence never leaves the database via report output. */
+/** Closed public diagnostic vocabulary: raw stored evidence never leaves the database via report output. */
 function dzn_sms114_safe_error_label(string $raw): string {
     if ($raw === '') return 'empty_error_code';
     if ($raw === DZN_SMS114_RECOVERY_STATE_CODE) return 'verified_recovery_marker';
@@ -71,13 +71,67 @@ function dzn_sms114_safe_error_label(string $raw): string {
 }
 
 function dzn_sms114_safe_error_code(Throwable $error): string {
-    $code = $error->getMessage();
-    return preg_match('/^[a-z0-9_:]{1,160}$/', $code) === 1 ? $code : 'recovery_error';
+    $allowed = array(
+        'attempt_history_read_failed', 'confirm_token_invalid', 'workflow_attestation_invalid',
+        'administrator_principal_required', 'approved_test_destination_unavailable', 'sms_ir_not_verified',
+        'fingerprint_invalid', 'database_export_checksum_invalid', 'candidate_scan_failed',
+        'candidate_scan_incomplete', 'fingerprint_mismatch', 'recovery_transaction_start_failed',
+        'recovery_locked_read_failed', 'audit_persist_failed', 'requeue_update_failed',
+        'post_audit_verification_read_failed', 'post_state_verification_failed',
+        'post_audit_count_verification_failed', 'post_audit_evidence_verification_failed',
+        'recovery_transaction_commit_failed', 'mode_invalid',
+    );
+    $message = $error->getMessage();
+    if (in_array($message, $allowed, true)) return $message;
+    if (str_starts_with($message, 'recovery_rolled_back:')) {
+        $inner = substr($message, strlen('recovery_rolled_back:'));
+        if (in_array($inner, $allowed, true)) return 'recovery_rolled_back:' . $inner;
+    }
+    return 'recovery_error';
 }
 
 function dzn_sms114_safe_reason_label(string $reason): string {
     $reason = strtolower(trim($reason));
-    return preg_match('/^[a-z0-9_]{1,64}$/', $reason) === 1 ? $reason : ($reason === '' ? '' : 'provider_reason_redacted');
+    if ($reason === '') return '';
+    return in_array($reason, array('acknowledged', 'idempotent', 'provider_failed', 'send_refused', 'unknown_channel'), true)
+        ? $reason
+        : 'provider_reason_redacted';
+}
+
+function dzn_sms114_safe_event_key(string $eventKey): string {
+    if ($eventKey === '') return '';
+    static $cache = array();
+    if (array_key_exists($eventKey, $cache)) return $cache[$eventKey];
+    $safe = 'unregistered_event_key';
+    if (class_exists('\\Delnavazan\\Platform\\Integrations\\Notifications\\Rules\\NotificationEventRegistry')) {
+        try {
+            if (\Delnavazan\Platform\Integrations\Notifications\Rules\NotificationEventRegistry::has($eventKey)) $safe = $eventKey;
+        } catch (Throwable $error) {
+            $safe = 'unregistered_event_key';
+        }
+    }
+    return $cache[$eventKey] = $safe;
+}
+
+function dzn_sms114_safe_notification_kind(string $kind): string {
+    if ($kind === '') return '';
+    $registered = array(
+        'confirmed', 'cancelled', 'cancelled_teacher', 'declined', 'rescheduled', 'rescheduled_teacher',
+        'requested_teacher', 'requested_student', 'hold_teacher', 'payment_lapsed', 'payment_lapsed_teacher',
+        'payment_conflict', 'terminal', 'intro_reminder', 'post_intro_invitation', 'post_intro_reminder',
+        'post_intro_activated', 'post_intro_survey', 'term_payment_teacher',
+    );
+    return in_array($kind, $registered, true) ? $kind : 'unregistered_notification_kind';
+}
+
+function dzn_sms114_safe_channels(array $channels): array {
+    $registered = array('website', 'email', 'whatsapp', 'sms');
+    $out = array();
+    foreach ($channels as $channel) {
+        $safe = in_array((string) $channel, $registered, true) ? (string) $channel : 'unregistered_channel';
+        if (!in_array($safe, $out, true)) $out[] = $safe;
+    }
+    return $out;
 }
 
 /** Positive non-acceptance proof for one finalized prior rule attempt (never a bare/legacy generic error). */
@@ -340,7 +394,7 @@ function dzn_sms114_classify_rule(array $row, array $attempts, string $now): arr
             'channel' => (string) $latest['channel'] === 'sms' ? 'sms' : 'other_channel',
             'outcome_digest' => hash('sha256', (string) $latest['outcome_code']),
         ) : null,
-        'channels' => $channels,
+        'channels' => dzn_sms114_safe_channels($channels),
         'parameter_contract' => $contract,
     );
 }
@@ -404,7 +458,7 @@ function dzn_sms114_classify_student(array $row): array {
         'channel' => 'sms',
         'attempt_identity' => array(
             'attempt_count' => $attemptCount,
-            'notification_kind' => $kind,
+            'notification_kind' => dzn_sms114_safe_notification_kind($kind),
             'stored_error_digest' => hash('sha256', $rawError),
             'updated_at' => (string) ($row['updated_at'] ?? ''),
         ),
@@ -476,7 +530,7 @@ function dzn_sms114_report(): array {
                     'state' => (string) ($row['state'] ?? ''),
                     'attempt_count' => (int) ($row['attempt_count'] ?? 0),
                     'error_label' => dzn_sms114_safe_error_label((string) ($row['last_error_code'] ?? '')),
-                    'notification_kind' => (string) ($row['notification_kind'] ?? ''),
+                    'notification_kind' => dzn_sms114_safe_notification_kind((string) ($row['notification_kind'] ?? '')),
                     'relevant' => $classification['relevant'],
                     'decision' => $classification['decision'],
                     'evidence_digest' => $classification['evidence_digest'],
@@ -493,6 +547,7 @@ function dzn_sms114_report(): array {
                 continue;
             }
             $classification = dzn_sms114_classify_rule($row, $attempts, $now);
+            $safeEventKey = dzn_sms114_safe_event_key((string) ($row['event_key'] ?? ''));
             $candidates[] = array(
                 'table' => $table,
                 'id' => $id,
@@ -500,8 +555,8 @@ function dzn_sms114_report(): array {
                 'attempt_count' => (int) ($row['attempt_count'] ?? 0),
                 'delivery_version' => (int) ($row['delivery_version'] ?? 0),
                 'error_label' => dzn_sms114_safe_error_label((string) ($row['last_error_code'] ?? '')),
-                'notification_kind' => (string) ($row['event_key'] ?? ''),
-                'event_key' => (string) ($row['event_key'] ?? ''),
+                'notification_kind' => $safeEventKey,
+                'event_key' => $safeEventKey,
                 'channels' => $classification['channels'],
                 'expires_at' => trim((string) ($row['expires_at'] ?? '')),
                 'updated_at' => (string) ($row['updated_at'] ?? ''),
@@ -680,7 +735,7 @@ function dzn_sms114_recover(string $confirm, string $attestation, string $finger
                     array('id' => $id, 'state' => 'failed', 'attempt_count' => (int) $current['attempt_count'], 'last_error_code' => (string) $current['last_error_code'])
                 );
                 if ($updated !== 1) throw new RuntimeException('requeue_update_failed');
-                $requeued[] = array('table' => $table, 'id' => $id, 'audit_id' => $auditId, 'previous_error' => $previousError, 'audit_key' => $auditKey, 'attempt_identity' => $attemptIdentity);
+                $requeued[] = array('table' => $table, 'id' => $id, 'audit_id' => $auditId, 'previous_error' => $previousError, 'audit_key' => $auditKey, 'attempt_identity' => $attemptIdentity, 'expected_detail' => $safeDetail);
                 continue;
             }
             // Rule delivery recovery only permits a single-channel SMS delivery with complete,
@@ -753,7 +808,7 @@ function dzn_sms114_recover(string $confirm, string $attestation, string $finger
                 array('id' => $id, 'state' => 'failed', 'delivery_version' => (int) $current['delivery_version'], 'attempt_count' => (int) $current['attempt_count'], 'last_error_code' => $currentError)
             );
             if ($updated !== 1) throw new RuntimeException('requeue_update_failed');
-            $requeued[] = array('table' => $table, 'id' => $id, 'audit_id' => $auditId, 'previous_error' => $previousErrorLower, 'audit_key' => $auditKey, 'attempt_identity' => $attemptIdentity);
+            $requeued[] = array('table' => $table, 'id' => $id, 'audit_id' => $auditId, 'previous_error' => $previousErrorLower, 'audit_key' => $auditKey, 'attempt_identity' => $attemptIdentity, 'expected_detail' => $safeDetail);
         }
         $duplicatePrevented = false;
         $failurePreserved = false;
@@ -769,9 +824,12 @@ function dzn_sms114_recover(string $confirm, string $attestation, string $finger
                 $auditCount = $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE idempotency_key=%s AND event_type='sms_provider_error_114.recovery_requeued' LIMIT 1", (string) $row['audit_key']));
                 if (isset($wpdb->last_error) && (string) $wpdb->last_error !== '') throw new RuntimeException('post_audit_verification_read_failed');
                 if ((string) $auditCount !== '1') throw new RuntimeException('post_audit_count_verification_failed');
+                $auditRowId = $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}platform_audit_events WHERE idempotency_key=%s LIMIT 1", (string) $row['audit_key']));
+                if (isset($wpdb->last_error) && (string) $wpdb->last_error !== '') throw new RuntimeException('post_audit_verification_read_failed');
+                if ((string) $auditRowId !== (string) $row['audit_id']) throw new RuntimeException('post_audit_evidence_verification_failed');
                 $detail = $wpdb->get_var($wpdb->prepare("SELECT safe_detail FROM {$p}platform_audit_events WHERE idempotency_key=%s LIMIT 1", (string) $row['audit_key']));
                 if (isset($wpdb->last_error) && (string) $wpdb->last_error !== '') throw new RuntimeException('post_audit_verification_read_failed');
-                if (!is_string($detail) || !str_contains($detail, 'previous_error=' . $row['previous_error']) || !str_contains($detail, 'table=' . $table) || !str_contains($detail, 'channel=sms')) throw new RuntimeException('post_audit_evidence_verification_failed');
+                if (!is_string($detail) || !hash_equals((string) $row['expected_detail'], $detail)) throw new RuntimeException('post_audit_evidence_verification_failed');
             }
             $duplicatePrevented = true;
             $failurePreserved = true;

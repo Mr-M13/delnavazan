@@ -30,26 +30,63 @@ try {
     $database = (string) $wpdb->get_var('SELECT DATABASE()');
     $userId = (int) getenv('DZN_DELIVERY_RACE_USER');
     if ($userId > 0) wp_set_current_user($userId);
+    $lessonId = (int) getenv('DZN_DELIVERY_RACE_LESSON');
+    $expectedOutcomeId = (int) getenv('DZN_DELIVERY_RACE_OUTCOME');
+    $label = (string) getenv('DZN_DELIVERY_RACE_LABEL');
+    $mode = (string) (getenv('DZN_DELIVERY_RACE_MODE') ?: 'review_required');
     $service = new \Delnavazan\Platform\Core\Application\CanonicalLessonDeliveryService();
-    $result = $service->correct(
-        (int) getenv('DZN_DELIVERY_RACE_LESSON'),
-        (int) getenv('DZN_DELIVERY_RACE_OUTCOME'),
-        array(
-            'outcome_code' => 'review_required',
-            'reason_code' => 'concurrent_completion_recovery_race',
-            'evidence_channel' => 'authenticated_platform',
-            'evidence_reference' => 'delivery-recovery-race-' . (string) getenv('DZN_DELIVERY_RACE_LABEL'),
-            'evidence_at' => gmdate('Y-m-d H:i:s'),
-        ),
-        'delivery-recovery-race-' . (string) getenv('DZN_DELIVERY_RACE_LABEL')
-    );
-    echo json_encode(array(
-        'ok' => true,
-        'connection_id' => $connectionId,
-        'database' => $database,
-        'outcome_id' => (int) ($result['outcome_id'] ?? 0),
-        'operation' => (string) ($result['operation'] ?? ''),
-    ));
+    if ($mode === 'complete_replace_delivered') {
+        $corrected = $service->correct(
+            $lessonId,
+            $expectedOutcomeId,
+            array(
+                'outcome_code' => 'delivered',
+                'reason_code' => 'concurrent_completion_recovery_delivered_replacement',
+                'evidence_channel' => 'authenticated_platform',
+                'evidence_reference' => 'delivery-recovery-race-delivered-' . $label,
+                'evidence_at' => gmdate('Y-m-d H:i:s'),
+            ),
+            'delivery-recovery-race-delivered-' . $label
+        );
+        $completed = (new \Delnavazan\Platform\Core\Application\CanonicalLessonAuthorityService())->complete(
+            $lessonId,
+            'authorised',
+            array(
+                'evidence_channel' => 'authenticated_platform',
+                'evidence_reference' => 'delivery-recovery-race-complete-' . $label,
+                'evidence_at' => gmdate('Y-m-d H:i:s'),
+            ),
+            'delivery-recovery-race-complete-' . $label
+        );
+        echo json_encode(array(
+            'ok' => true,
+            'connection_id' => $connectionId,
+            'database' => $database,
+            'outcome_id' => (int) ($corrected['outcome_id'] ?? 0),
+            'operation' => $mode,
+            'completion' => $completed,
+        ));
+    } else {
+        $result = $service->correct(
+            $lessonId,
+            $expectedOutcomeId,
+            array(
+                'outcome_code' => 'review_required',
+                'reason_code' => 'concurrent_completion_recovery_race',
+                'evidence_channel' => 'authenticated_platform',
+                'evidence_reference' => 'delivery-recovery-race-' . $label,
+                'evidence_at' => gmdate('Y-m-d H:i:s'),
+            ),
+            'delivery-recovery-race-' . $label
+        );
+        echo json_encode(array(
+            'ok' => true,
+            'connection_id' => $connectionId,
+            'database' => $database,
+            'outcome_id' => (int) ($result['outcome_id'] ?? 0),
+            'operation' => (string) ($result['operation'] ?? ''),
+        ));
+    }
 } catch (Throwable $error) {
     echo json_encode(array('ok' => false, 'class' => get_class($error), 'error' => trim($error->getMessage())));
 }

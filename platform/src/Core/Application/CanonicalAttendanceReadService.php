@@ -19,7 +19,8 @@ final class CanonicalAttendanceReadService {
         private ?CanonicalLessonAuthorityRepository $lessons=null,
         private ?CanonicalLessonScheduleRepository $schedules=null,
         private ?CanonicalLessonDeliveryRepository $delivery=null,
-        private ?CanonicalAcademyObligationRepository $obligations=null
+        private ?CanonicalAcademyObligationRepository $obligations=null,
+        private ?CanonicalAttendanceLegacyScopeVerifier $legacyScopes=null
     ){
         $this->repository??=new CanonicalAttendanceRepository();
         $this->lessons??=new CanonicalLessonAuthorityRepository();
@@ -93,9 +94,10 @@ final class CanonicalAttendanceReadService {
                 );
             }
         }
+        $corroboratedLegacyScopes=($this->legacyScopes??=new CanonicalAttendanceLegacyScopeVerifier())->corroboratedScopes($case,$evidence);
         $assessment=CanonicalAttendanceRule::isLegacy((string)($case->rule_version??''))
-            ? CanonicalAttendanceRule::legacyScopedAssessment($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,(int)$case->teacher_id,(int)$case->student_id)
-            : CanonicalAttendanceRule::assessScopedPresence($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc);
+            ? CanonicalAttendanceRule::legacyScopedAssessment($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,(int)$case->teacher_id,(int)$case->student_id,$corroboratedLegacyScopes)
+            : CanonicalAttendanceRule::assessScopedPresence($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,$corroboratedLegacyScopes);
         // The stored decision chain must agree with the stored evidence for current scoped-format
         // evidence. Historical pre-scope decisions are presented alongside the current reassessment
         // instead of being misreported as corrupt, so reviewers retain access to valid old cases.

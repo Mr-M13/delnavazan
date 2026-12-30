@@ -29,11 +29,13 @@ final class MeetAttendanceClaimService {
     public function __construct(
         private ?GoogleWorkspaceRepository $repository=null,
         private ?CanonicalAttendanceRepository $identities=null,
-        private ?MeetOrganizerAuthority $organizer=null
+        private ?MeetOrganizerAuthority $organizer=null,
+        private ?IntroAttendanceEvidenceService $evidence=null
     ){
         $this->repository??=new GoogleWorkspaceRepository();
         $this->identities??=new CanonicalAttendanceRepository();
         $this->organizer??=new MeetOrganizerAuthority($this->repository,$this->identities);
+        $this->evidence??=new IntroAttendanceEvidenceService($this->repository,$this->identities);
     }
 
     /** Record one portal join claim. Best-effort: a claim never blocks or slows a join. */
@@ -116,6 +118,18 @@ final class MeetAttendanceClaimService {
         $windowStart=(string)($organizerState['window_start_utc']??'');
         $windowEnd=(string)($organizerState['window_end_utc']??'');
         $authorizedConferenceIds=array_values(array_unique(array_filter(array_map('intval',(array)($organizerState['conference_record_ids']??array())),static fn(int $id):bool=>$id>0)));
+        if((int)($classroom->lesson_id??0)<1&&(int)($classroom->booking_confirmation_id??0)>0){
+            // A booking classroom retains old conferences in the same space after a reschedule.
+            // Organizer ownership of a conference is never proof it belongs to the current
+            // confirmation version; only occurrence-bound records may contribute a durable claim.
+            $occurrence=$this->evidence->occurrenceForClassroom($classroom);
+            $boundIds=array();
+            foreach((array)($occurrence['records']??array()) as$bound){
+                $boundId=(int)($bound->id??0);
+                if($boundId>0)$boundIds[$boundId]=true;
+            }
+            $authorizedConferenceIds=array_values(array_filter($authorizedConferenceIds,static fn(int $id):bool=>isset($boundIds[$id])));
+        }
         if(!GoogleWorkspaceClassroomRule::utc($windowStart)||!GoogleWorkspaceClassroomRule::utc($windowEnd)||$windowEnd<=$windowStart||$authorizedConferenceIds===array()){
             foreach(array('teacher','student') as $role){
                 if(($role==='teacher'?$teacherId:$studentId)>0)$result['skipped']++;
@@ -163,7 +177,7 @@ final class MeetAttendanceClaimService {
             $digest=(string)$match['session']->participant_account_digest;
             if($digest===''){$result['skipped']++;continue;}
             try{
-                if($this->bind($classroomId,$role,$target,$digest,(int)$match['claim']->id))$result['mapped']++;
+                if($this->bind($classroomId,$role,$target,$digest,(int)$match['claim']->id,$match['session']))$result['mapped']++;
                 else $result['skipped']++;
             }catch(\Throwable){$result['skipped']++;}
             $claimed[$role]=true;
@@ -172,7 +186,8 @@ final class MeetAttendanceClaimService {
     }
 
     /** Record one verified binding unless this account already belongs to someone else. */
-    private function bind(int $classroomId,string $role,int $participantId,string $digest,int $claimId):bool{
+    private function bind(int $classroomId,string $role,int $participantId,string $digest,int $claimId,?object $session=null):bool{
+        if(!$this->bookingOccurrenceAllowsBinding($classroomId,$role,$participantId,$digest,$session))return false;
         $existing=$this->identities->mappingsForAccount('google_meet',$digest,$role);
         foreach($existing as $row){
             if((int)$row->participant_id===$participantId)return false;
@@ -198,6 +213,54 @@ final class MeetAttendanceClaimService {
             'created_at'=>$now,'created_by'=>0,
         ));
         return true;
+    }
+
+    /**
+     * Revalidate current booking-occurrence binding immediately before writing a durable mapping.
+     *
+     * Canonical lesson classrooms keep their existing organizer-authority gate. A booking
+     * classroom must still match its current confirmed occurrence, the session's conference record
+     * must still be bound to that occurrence, the current organizer decision must authorize it and
+     * the session must still overlap the current qualifying window.
+     */
+    private function bookingOccurrenceAllowsBinding(int $classroomId,string $role,int $participantId,string $digest,?object $session):bool{
+        try{
+            $classroom=$this->repository->classroom($classroomId);
+            if(!$classroom)return false;
+            $isBooking=(int)($classroom->lesson_id??0)<1&&(int)($classroom->booking_confirmation_id??0)>0;
+            if(!$isBooking)return true;
+            if($session===null)return false;
+            $occurrence=$this->evidence->occurrenceForClassroom($classroom);
+            if($occurrence===null)return false;
+            $records=(array)($occurrence['records']??array());
+            $recordId=(int)($session->conference_record_id??0);
+            $bound=false;
+            foreach($records as$record)if((int)($record->id??0)===$recordId){$bound=true;break;}
+            if(!$bound)return false;
+            $fresh=$this->repository->participantSession((string)($session->participant_session_name??''));
+            if(!$fresh)return false;
+            if((int)($fresh->classroom_id??0)!==$classroomId||(int)($fresh->conference_record_id??0)!==$recordId)return false;
+            if((string)($fresh->participant_type??'')!=='signedin')return false;
+            if(!hash_equals($digest,(string)($fresh->participant_account_digest??'')))return false;
+            $expected=(int)($role==='teacher'?($classroom->teacher_id??0):($classroom->student_id??0));
+            if($expected<1||$expected!==$participantId)return false;
+            $state=$this->organizer->forOccurrence(
+                $classroomId,
+                (string)($classroom->starts_at_utc??''),
+                (string)($classroom->ends_at_utc??''),
+                CanonicalAttendanceRule::RULE_VERSION,
+                MeetOrganizerAuthority::conferenceSpans($records)
+            );
+            if(!empty($state['defer']))return false;
+            $authorized=array_values(array_unique(array_filter(array_map('intval',(array)($state['conference_record_ids']??array())),static fn(int $id):bool=>$id>0)));
+            if(!in_array($recordId,$authorized,true))return false;
+            if(!$this->sessionOverlapsWindow($fresh,(string)($state['window_start_utc']??''),(string)($state['window_end_utc']??'')))return false;
+            $liaison=$this->organizer->liaisonMap($state);
+            if(isset($liaison[$digest]))return false;
+            return true;
+        }catch(\Throwable){
+            return false;
+        }
     }
 
     /** One durable session is a claim candidate only when it overlaps the verified qualifying window. */

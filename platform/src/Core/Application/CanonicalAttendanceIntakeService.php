@@ -49,12 +49,17 @@ final class CanonicalAttendanceIntakeService {
         private ?CanonicalAttendanceRepository $repository=null,
         private ?CanonicalLessonAuthorityRepository $lessons=null,
         private ?CanonicalLessonScheduleRepository $schedules=null,
-        private ?CanonicalAttendanceSettlementService $settlement=null
+        private ?CanonicalAttendanceSettlementService $settlement=null,
+        private ?CanonicalAttendanceLegacyScopeVerifier $legacyScopes=null
     ){
         $this->repository??=new CanonicalAttendanceRepository();
         $this->lessons??=new CanonicalLessonAuthorityRepository();
         $this->schedules??=new CanonicalLessonScheduleRepository();
         $this->settlement??=new CanonicalAttendanceSettlementService();
+    }
+
+    private function legacyScopeVerifier(): CanonicalAttendanceLegacyScopeVerifier{
+        return $this->legacyScopes??=new CanonicalAttendanceLegacyScopeVerifier();
     }
 
     /**
@@ -545,7 +550,8 @@ final class CanonicalAttendanceIntakeService {
         // liaison discovery can never reinterpret an already admitted occurrence. The scoped rule
         // assessment owns the provider_evidence_missing, participants_below_two,
         // presence_below_threshold and provider_conference_unverified anomaly classifications.
-        $assessment=CanonicalAttendanceRule::assessScopedPresence($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc);
+        $corroboratedLegacyScopes=$this->legacyScopeVerifier()->corroboratedScopes($case,$evidence);
+        $assessment=CanonicalAttendanceRule::assessScopedPresence($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,$corroboratedLegacyScopes);
         $anomalies=(array)$assessment['anomalies'];
         if(in_array('provider_conference_unverified',$anomalies,true))$anomalies[]='provider_conference_unverified';
         $now=gmdate('Y-m-d H:i:s');
@@ -582,7 +588,8 @@ final class CanonicalAttendanceIntakeService {
         $evidence=$this->repository->evidenceForCase((int)$case->id,true);
         // The frozen legacy scoped rule owns overlap_below_threshold, participation and
         // provider_conference_unverified classifications across verified provider scopes.
-        $assessment=CanonicalAttendanceRule::legacyScopedAssessment($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,(int)$case->teacher_id,(int)$case->student_id);
+        $corroboratedLegacyScopes=$this->legacyScopeVerifier()->corroboratedScopes($case,$evidence);
+        $assessment=CanonicalAttendanceRule::legacyScopedAssessment($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,(int)$case->teacher_id,(int)$case->student_id,$corroboratedLegacyScopes);
         $anomalies=(array)$assessment['anomalies'];
         $now=gmdate('Y-m-d H:i:s');
         $lessonState=(string)($lesson->lifecycle_state??'');
@@ -637,6 +644,7 @@ final class CanonicalAttendanceIntakeService {
         }
         try{
             $settlement=$this->settlement->settleDelivered($caseId,$adminIntent);
+            $decisionId=$this->recordSettlementResult($caseId,(int)$settlement['outcome_id']);
         }catch(\InvalidArgumentException $error){
             if(in_array($error->getMessage(),array('attendance_settlement_review_required','lesson_delivery_review_required'),true)){
                 $assessment=$this->reconcilePendingCaseAssessment($caseId);
@@ -644,7 +652,6 @@ final class CanonicalAttendanceIntakeService {
             }
             throw $error;
         }
-        $decisionId=$this->recordSettlementResult($caseId,(int)$settlement['outcome_id']);
         return array('case_id'=>$caseId,'state'=>'settled','converged'=>true,'already_settled'=>false,'settlement'=>$settlement,'decision_id'=>$decisionId);
     }
 
@@ -693,7 +700,8 @@ final class CanonicalAttendanceIntakeService {
         if(!$lesson||(string)($lesson->lifecycle_state??'')==='cancelled')return false;
         if($this->isAfterTermClosure((int)$case->term_id))return false;
         $evidence=$this->repository->evidenceForCase((int)$case->id);
-        $eligibility=CanonicalAttendanceRule::automaticEligibility($case,$evidence);
+        $corroboratedLegacyScopes=$this->legacyScopeVerifier()->corroboratedScopes($case,$evidence);
+        $eligibility=CanonicalAttendanceRule::automaticEligibility($case,$evidence,$corroboratedLegacyScopes);
         return !empty($eligibility['eligible'])&&empty($eligibility['anomalies']);
     }
 
@@ -728,8 +736,16 @@ final class CanonicalAttendanceIntakeService {
     private function maybeSettle(object $case,array $assessment):?array{
         if(empty($assessment['eligible']))return null;
         if(!$this->canSettleDirectly())return null;
-        $settlement=$this->settlement->settleDelivered((int)$case->id,false);
-        $decisionId=$this->recordSettlementResult((int)$case->id,(int)$settlement['outcome_id']);
+        try{
+            $settlement=$this->settlement->settleDelivered((int)$case->id,false);
+            $decisionId=$this->recordSettlementResult((int)$case->id,(int)$settlement['outcome_id']);
+        }catch(\InvalidArgumentException $error){
+            if(in_array($error->getMessage(),array('attendance_settlement_review_required','lesson_delivery_review_required'),true)){
+                $this->reconcilePendingCaseAssessment((int)$case->id);
+                return null;
+            }
+            throw $error;
+        }
         return array_merge($settlement,array('decision_id'=>$decisionId));
     }
 
@@ -753,6 +769,7 @@ final class CanonicalAttendanceIntakeService {
         }
         try{
             $settlement=$this->settlement->settleDelivered($caseId,$adminIntent);
+            $decisionId=$this->recordSettlementResult($caseId,(int)$settlement['outcome_id']);
         }catch(\InvalidArgumentException $error){
             if(in_array($error->getMessage(),array('attendance_settlement_review_required','lesson_delivery_review_required'),true)){
                 $assessment=$this->reconcilePendingCaseAssessment($caseId);
@@ -760,7 +777,6 @@ final class CanonicalAttendanceIntakeService {
             }
             throw $error;
         }
-        $decisionId=$this->recordSettlementResult($caseId,(int)$settlement['outcome_id']);
         return array_merge($result,array('settlement'=>$settlement,'decision_id'=>$decisionId,'state'=>'settled','converged'=>true));
     }
 
@@ -768,6 +784,12 @@ final class CanonicalAttendanceIntakeService {
     private function recordSettlementResult(int $caseId,int $outcomeId):int{
         $case=$this->repository->caseById($caseId);
         if(!$case)throw new \InvalidArgumentException('canonical_attendance_case_required');
+        if($outcomeId<1)throw new \InvalidArgumentException('attendance_settlement_review_required');
+        // Recheck the exact effective delivered outcome under the canonical delivery authority lock
+        // immediately before acknowledging settlement; a concurrently substituted successor outcome
+        // must return the case to review instead of being recorded as settled.
+        $verified=(new CanonicalLessonDeliveryService())->assertEffectiveDeliveredOutcome((int)$case->lesson_id,$outcomeId);
+        if($verified!==$outcomeId)throw new \InvalidArgumentException('attendance_settlement_review_required');
         $overlap=(int)$this->repository->maxAssessmentOverlap($caseId);
         $digest=CanonicalAttendanceIdempotency::key('attendance-settlement-record-'.$case->uid);
         $this->repository->begin();

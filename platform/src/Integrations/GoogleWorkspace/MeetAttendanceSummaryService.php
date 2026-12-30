@@ -15,10 +15,12 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceReposi
 final class MeetAttendanceSummaryService {
     public function __construct(
         private ?GoogleWorkspaceRepository $repository=null,
-        private ?CanonicalAttendanceRepository $identities=null
+        private ?CanonicalAttendanceRepository $identities=null,
+        private ?IntroAttendanceEvidenceService $evidence=null
     ){
         $this->repository??=new GoogleWorkspaceRepository();
         $this->identities??=new CanonicalAttendanceRepository();
+        $this->evidence??=new IntroAttendanceEvidenceService($this->repository,$this->identities);
     }
 
     /**
@@ -46,6 +48,7 @@ final class MeetAttendanceSummaryService {
         if(!$sessions)return array_merge($empty,array('state'=>'pending','reason'=>'meet_evidence_missing'));
         $organizer=new MeetOrganizerAuthority($this->repository,$this->identities);
         $lessonId=(int)($classroom->lesson_id??0);
+        $isBooking=$lessonId<1&&(int)($classroom->booking_confirmation_id??0)>0;
         $ruleVersion=CanonicalAttendanceRule::RULE_VERSION;
         if($lessonId>0){
             $resolved=$organizer->canonicalRuleVersion($lessonId,(int)($classroom->schedule_version_id??0),$start);
@@ -53,8 +56,25 @@ final class MeetAttendanceSummaryService {
         }
         $ruleKnown=CanonicalAttendanceRule::policy($ruleVersion)!==null;
         $displayRule=$ruleKnown?$ruleVersion:CanonicalAttendanceRule::RULE_VERSION;
-        try{$spans=MeetOrganizerAuthority::conferenceSpans($this->repository->conferenceRecordsForClassroom($classroomId));}
-        catch(\Throwable){$spans=array(array('start_utc'=>'','end_utc'=>'','record_id'=>0));}
+        $boundConferenceIds=null;
+        if($isBooking){
+            // Booking classrooms retain earlier conferences in the same space after a reschedule.
+            // Summary presence must use only the conference records bound to the current confirmed
+            // occurrence, never every retained record for the classroom.
+            $occurrence=$this->evidence->occurrenceForClassroom($classroom);
+            if($occurrence===null)return array_merge($empty,array('state'=>'pending','reason'=>'occurrence_binding_unavailable','rule_version'=>$displayRule));
+            $boundRecords=(array)($occurrence['records']??array());
+            if($boundRecords===array())return array_merge($empty,array('state'=>'pending','reason'=>'meet_evidence_missing','rule_version'=>$displayRule));
+            $boundConferenceIds=array();
+            foreach($boundRecords as$bound){
+                $boundId=(int)($bound->id??0);
+                if($boundId>0)$boundConferenceIds[$boundId]=true;
+            }
+            $spans=MeetOrganizerAuthority::conferenceSpans($boundRecords);
+        }else{
+            try{$spans=MeetOrganizerAuthority::conferenceSpans($this->repository->conferenceRecordsForClassroom($classroomId));}
+            catch(\Throwable){$spans=array(array('start_utc'=>'','end_utc'=>'','record_id'=>0));}
+        }
         $organizerState=$organizer->forOccurrence($classroomId,$start,$end,$ruleVersion,$spans);
         if(!empty($organizerState['defer'])){
             return array_merge($empty,array('state'=>'pending','reason'=>'organizer_state_unavailable','rule_version'=>$displayRule,'organizer_reason'=>(string)($organizerState['reason']??'organizer_state_unavailable')));
@@ -88,6 +108,7 @@ final class MeetAttendanceSummaryService {
         }
         $liaison=$organizer->liaisonMap($organizerState);
         $authorizedConferenceIds=array_values(array_unique(array_filter(array_map('intval',(array)($organizerState['conference_record_ids']??array())),static fn(int $id):bool=>$id>0)));
+        if($boundConferenceIds!==null)$authorizedConferenceIds=array_values(array_filter($authorizedConferenceIds,static fn(int $id):bool=>isset($boundConferenceIds[$id])));
         $sessionsByConference=array();
         foreach($sessions as $session){
             $recordId=(int)($session->conference_record_id??0);

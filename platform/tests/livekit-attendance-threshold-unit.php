@@ -115,12 +115,16 @@ $legacyRows=array(
     (object)array('evidence_kind'=>'provider_interval','provider_code'=>'google_meet','participant_role'=>'teacher','verification_state'=>'verified','participant_identity_state'=>'resolved','resolved_teacher_id'=>7,'resolved_student_id'=>null,'provider_account_digest'=>hash('sha256','t'),'provider_session_digest'=>$legacyMeetTeacher->provider_session_digest,'provenance_digest'=>$meetScope,'join_at_utc'=>'2026-10-31 10:00:00','leave_at_utc'=>'2026-10-31 10:20:00'),
     (object)array('evidence_kind'=>'provider_interval','provider_code'=>'google_meet','participant_role'=>'student','verification_state'=>'verified','participant_identity_state'=>'resolved','resolved_teacher_id'=>null,'resolved_student_id'=>8,'provider_account_digest'=>hash('sha256','s'),'provider_session_digest'=>$legacyMeetStudent->provider_session_digest,'provenance_digest'=>$meetScope,'join_at_utc'=>'2026-10-31 10:00:00','leave_at_utc'=>'2026-10-31 10:20:00'),
 );
-$legacySame=CanonicalAttendanceRule::legacyScopedAssessment($legacyRows,'2026-10-31 10:00:00','2026-10-31 10:05:00',7,8);
-dzn_lk_threshold_assert($legacySame['eligible']===true&&$legacySame['seconds']===1200,'legacy same-conference Teacher/Student overlap must remain eligible');
+$legacyScope='google_meet:'.substr($meetScope,0,63);
+$legacyUncorroborated=CanonicalAttendanceRule::legacyScopedAssessment($legacyRows,'2026-10-31 10:00:00','2026-10-31 10:05:00',7,8);
+dzn_lk_threshold_assert($legacyUncorroborated['eligible']===false&&$legacyUncorroborated['seconds']===0&&in_array('provider_organizer_exclusion_unverified',$legacyUncorroborated['anomalies'],true),'uncorroborated legacy Meet rows must stay in review');
+$legacySame=CanonicalAttendanceRule::legacyScopedAssessment($legacyRows,'2026-10-31 10:00:00','2026-10-31 10:05:00',7,8,array($legacyScope=>true));
+dzn_lk_threshold_assert($legacySame['eligible']===true&&$legacySame['seconds']===1200,'corroborated legacy same-conference Teacher/Student overlap must remain eligible');
 $legacySplitRows=$legacyRows;
 $legacySplitRows[1]=clone $legacyRows[1];
 $legacySplitRows[1]->provenance_digest=hash('sha256','google-meet-conference:record-2');
-$legacySplit=CanonicalAttendanceRule::legacyScopedAssessment($legacySplitRows,'2026-10-31 10:00:00','2026-10-31 10:05:00',7,8);
-dzn_lk_threshold_assert($legacySplit['eligible']===false&&$legacySplit['seconds']===0,'legacy split-conference Teacher/Student presence must stay in review');
+$splitScope='google_meet:'.substr(hash('sha256','google-meet-conference:record-2'),0,63);
+$legacySplit=CanonicalAttendanceRule::legacyScopedAssessment($legacySplitRows,'2026-10-31 10:00:00','2026-10-31 10:05:00',7,8,array($legacyScope=>true,$splitScope=>true));
+dzn_lk_threshold_assert($legacySplit['eligible']===false&&$legacySplit['seconds']===0,'corroborated legacy split-conference Teacher/Student presence must stay in review');
 
 echo "LiveKit attendance threshold unit passed\n";

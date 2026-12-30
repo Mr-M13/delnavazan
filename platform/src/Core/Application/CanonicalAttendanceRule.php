@@ -148,9 +148,18 @@ final class CanonicalAttendanceRule {
         if($validScope($session))return $provider.':'.substr($session,1);
         // Pre-upgrade Meet rows only stored the participant session digest in provider_session_digest;
         // their provenance digest is the authorized conference-record reference and is the sole
-        // legacy scope accepted. Legacy non-Meet rows lack verified scope metadata and stay review-only.
+        // legacy grouping scope. Digest shape alone is never proof that the organizer was excluded;
+        // automatic assessment requires independently corroborated organizer exclusion for these rows.
         if($provider==='google_meet'&&$validLegacy($session)&&$validLegacy($provenance))return 'google_meet:'.substr($provenance,0,63);
         return null;
+    }
+
+    /** True for pre-upgrade Meet rows whose conference scope digest is not a verified-scope marker. */
+    public static function isLegacyMeetEvidence(object $row):bool{
+        return (string)($row->provider_code??'')==='google_meet'
+            &&(string)($row->evidence_kind??'')==='provider_interval'
+            &&preg_match('/^[a-f0-9]{64}$/D',trim((string)($row->provider_session_digest??'')))===1
+            &&preg_match('/^[a-f0-9]{64}$/D',trim((string)($row->provenance_digest??'')))===1;
     }
 
     /**
@@ -158,14 +167,18 @@ final class CanonicalAttendanceRule {
      *
      * Presence is measured independently inside each verified scope and only qualifying
      * co-presence intervals are unioned across scopes. Evidence without a verified provider scope
-     * is retained but never counted and raises `provider_conference_unverified`.
+     * is retained but never counted and raises `provider_conference_unverified`; legacy Meet rows
+     * require an independently corroborated organizer exclusion before they can contribute.
      */
-    public static function assessScopedPresence(array $evidence,string $occurrenceStartUtc,string $occurrenceEndUtc):array{
+    public static function assessScopedPresence(array $evidence,string $occurrenceStartUtc,string $occurrenceEndUtc,array $corroboratedLegacyScopes=array()):array{
         $participantsByScope=array();$excluded=array();$anomalies=array();$providerSeen=0;
         foreach($evidence as$row){
             if(!is_object($row)||(string)($row->evidence_kind??'')!=='provider_interval')continue;
             $providerSeen++;
             $scope=self::providerScope($row);
+            if(self::isLegacyMeetEvidence($row)&&($scope===null||!isset($corroboratedLegacyScopes[$scope]))){
+                $anomalies['provider_organizer_exclusion_unverified']=true;continue;
+            }
             if($scope===null){$anomalies['provider_conference_unverified']=true;continue;}
             $digest=(string)($row->provider_account_digest??'');
             $key=$digest!==''?$digest:'session:'.(string)($row->provider_session_digest??$row->id??'');
@@ -234,12 +247,16 @@ final class CanonicalAttendanceRule {
      * pooled: each verified scope is assessed independently and only a scope that itself meets
      * the frozen threshold qualifies. Missing scope keeps the case in administrator review.
      */
-    public static function legacyScopedAssessment(array $evidence,string $occurrenceStartUtc,string $occurrenceEndUtc,int $teacherId,int $studentId):array{
+    public static function legacyScopedAssessment(array $evidence,string $occurrenceStartUtc,string $occurrenceEndUtc,int $teacherId,int $studentId,array $corroboratedLegacyScopes=array()):array{
         $scoped=array();$anomalies=array();
         $providerSeen=0;$unverified=0;$unmapped=0;$ambiguous=0;$mismatched=0;
         foreach($evidence as$row){
             if(!is_object($row)||(string)($row->evidence_kind??'')!=='provider_interval')continue;
             $providerSeen++;
+            $legacyScope=self::isLegacyMeetEvidence($row)?self::providerScope($row):null;
+            if(self::isLegacyMeetEvidence($row)&&($legacyScope===null||!isset($corroboratedLegacyScopes[$legacyScope]))){
+                $anomalies['provider_organizer_exclusion_unverified']=true;continue;
+            }
             $identity=(string)($row->participant_identity_state??'');
             if((string)($row->verification_state??'')!=='verified'){
                 $unverified++;
@@ -299,12 +316,12 @@ final class CanonicalAttendanceRule {
      *
      * @return array{eligible:bool,rule_version:string,anomalies:array,assessment:array}
      */
-    public static function automaticEligibility(object $case,array $evidence):array{
+    public static function automaticEligibility(object $case,array $evidence,array $corroboratedLegacyScopes=array()):array{
         $ruleVersion=(string)($case->rule_version??self::RULE_VERSION);
         if(self::isLegacy($ruleVersion)){
-            $assessment=self::legacyScopedAssessment($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,(int)$case->teacher_id,(int)$case->student_id);
+            $assessment=self::legacyScopedAssessment($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,(int)$case->teacher_id,(int)$case->student_id,$corroboratedLegacyScopes);
         }else{
-            $assessment=self::assessScopedPresence($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc);
+            $assessment=self::assessScopedPresence($evidence,(string)$case->occurrence_start_utc,(string)$case->occurrence_end_utc,$corroboratedLegacyScopes);
         }
         $anomalies=array_values((array)($assessment['anomalies']??array()));
         return array(

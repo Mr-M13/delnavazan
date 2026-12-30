@@ -83,7 +83,7 @@ final class CanonicalLessonDeliveryService {
      * Revalidate the exact effective delivered outcome under the delivery authority's aggregate lock.
      * Used by completion-only recovery so it can neither publish nor correct delivery truth.
      */
-    public function assertEffectiveDeliveredOutcome(int $lessonId,int $expectedOutcomeId):void{
+    public function assertEffectiveDeliveredOutcome(int $lessonId,int $expectedOutcomeId):int{
         $this->capability();
         if($expectedOutcomeId<1)throw new \InvalidArgumentException('attendance_settlement_review_required');
         $this->repository->begin();
@@ -91,7 +91,9 @@ final class CanonicalLessonDeliveryService {
             [, , , , $outcomes] = $this->lockAggregate($lessonId,'verify_delivered_outcome');
             $effective=CanonicalLessonDeliveryValidator::effective($outcomes);
             if(!$effective||(int)$effective->id!==$expectedOutcomeId||(string)$effective->outcome_code!=='delivered')throw new \InvalidArgumentException('attendance_settlement_review_required');
+            $verifiedId=(int)$effective->id;
             $this->repository->commit();
+            return $verifiedId;
         }catch(\Throwable$e){
             $this->repository->rollback();
             throw $e;

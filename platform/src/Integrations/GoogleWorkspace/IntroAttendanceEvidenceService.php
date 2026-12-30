@@ -2,7 +2,7 @@
 namespace Delnavazan\Platform\Integrations\GoogleWorkspace;
 
 use Delnavazan\Platform\Core\Application\CanonicalAttendanceRule;
-use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceRepository;
+use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalAttendanceRepository,PostIntroRepository};
 
 /**
  * Single read-only interpretation of introductory Meet attendance.
@@ -19,10 +19,38 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceReposi
 final class IntroAttendanceEvidenceService {
     public function __construct(
         private ?GoogleWorkspaceRepository $repository=null,
-        private ?CanonicalAttendanceRepository $identities=null
+        private ?CanonicalAttendanceRepository $identities=null,
+        private ?PostIntroRepository $postIntro=null
     ){
         $this->repository??=new GoogleWorkspaceRepository();
         $this->identities??=new CanonicalAttendanceRepository();
+        $this->postIntro??=new PostIntroRepository();
+    }
+
+    /**
+     * Resolve the current confirmation and occurrence-bound conference records for one booking
+     * classroom. Any missing confirmation, erased/unconfirmed state, stale classroom schedule or
+     * unreadable binding history returns null so callers never fall back to an older conference.
+     *
+     * @return array{confirmation:object,records:list<object>}|null
+     */
+    public function occurrenceForClassroom(object $classroom): ?array{
+        $confirmationId=(int)($classroom->booking_confirmation_id??0);
+        if((int)($classroom->lesson_id??0)>0||$confirmationId<1)return null;
+        if((int)($classroom->active_slot??0)!==1)return null;
+        if(!in_array((string)($classroom->classroom_state??''),array('ready','rescheduled'),true))return null;
+        try{
+            $confirmation=$this->postIntro->confirmationById($confirmationId);
+            if(!$confirmation)return null;
+            if((string)($confirmation->state??'')!=='confirmed')return null;
+            if(($confirmation->privacy_erased_at??null)!==null)return null;
+            if((string)($classroom->starts_at_utc??'')!==(string)($confirmation->starts_at_utc??'')
+                ||(string)($classroom->ends_at_utc??'')!==(string)($confirmation->ends_at_utc??''))return null;
+            $records=$this->recordsForOccurrence($classroom,$confirmation);
+            return array('confirmation'=>$confirmation,'records'=>$records);
+        }catch(\Throwable){
+            return null;
+        }
     }
 
     /**

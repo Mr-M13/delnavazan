@@ -30,13 +30,18 @@ final class CanonicalAttendanceSettlementService {
         private ?CanonicalLessonScheduleRepository $schedules=null,
         private ?CanonicalAttendanceRepository $repository=null,
         private ?CanonicalLessonDeliveryService $delivery=null,
-        private ?CanonicalLessonAuthorityService $authority=null
+        private ?CanonicalLessonAuthorityService $authority=null,
+        private ?CanonicalAttendanceLegacyScopeVerifier $legacyScopes=null
     ){
         $this->lessons??=new CanonicalLessonAuthorityRepository();
         $this->schedules??=new CanonicalLessonScheduleRepository();
         $this->repository??=new CanonicalAttendanceRepository();
         $this->delivery??=new CanonicalLessonDeliveryService();
         $this->authority??=new CanonicalLessonAuthorityService();
+    }
+
+    private function legacyScopeVerifier(): CanonicalAttendanceLegacyScopeVerifier{
+        return $this->legacyScopes??=new CanonicalAttendanceLegacyScopeVerifier();
     }
 
     /**
@@ -77,50 +82,51 @@ final class CanonicalAttendanceSettlementService {
 
         // 1. Canonical delivered truth (Phase O authority). Completion-only recovery never
         // publishes or corrects delivery: it only converges an exact already-observed delivered
-        // outcome, revalidated under the delivery authority's lock.
-        if($observedDeliveredOutcomeId!==null){
-            if((string)$lesson->lifecycle_state==='completed'){
-                $this->delivery->assertEffectiveDeliveredOutcome($lessonId,$observedDeliveredOutcomeId);
-            }
+        // outcome, revalidated under the delivery authority's lock. Pin the exact delivered outcome
+        // for the entire convergence so a concurrent replacement can never be substituted.
+        $deliveredOutcomeId=$observedDeliveredOutcomeId;
+        if($deliveredOutcomeId!==null){
+            // Revalidate under the delivery lock even when the Lesson was authorised at the first
+            // read: a concurrent completion may have changed the effective outcome since then.
+            $deliveredOutcomeId=$this->delivery->assertEffectiveDeliveredOutcome($lessonId,$deliveredOutcomeId);
         }else{
             $effective=$guard->effective($lessonId);
             if($effective===null){
-                $this->delivery->record($lessonId,(string)$lesson->lifecycle_state==='completed'?'completed':'authorised',array(
+                $recorded=$this->delivery->record($lessonId,(string)$lesson->lifecycle_state==='completed'?'completed':'authorised',array(
                     'outcome_code'=>'delivered','reason_code'=>$reason,
                     'evidence_channel'=>'authenticated_platform','evidence_reference'=>$evidenceReference,
                     'evidence_at'=>gmdate('Y-m-d H:i:s'),
                 ),'attendance-settlement-outcome-'.$uid);
+                $deliveredOutcomeId=(int)($recorded['outcome_id']??0);
             }elseif((string)$effective->outcome_code!=='delivered'){
                 if((string)$effective->outcome_code!=='review_required')throw new \InvalidArgumentException('canonical_truth_conflict');
                 // A late report may have disputed an already completed occurrence. Resolve it to
                 // verified delivery append-only instead of dead-ending the review queue. The key binds
                 // the prior outcome so a later dispute/correction cycle cannot collide with an earlier
                 // correction command (which had the same case UID but a different prior outcome).
-                $this->delivery->correct($lessonId,(int)$effective->id,array(
+                $corrected=$this->delivery->correct($lessonId,(int)$effective->id,array(
                     'outcome_code'=>'delivered','reason_code'=>$reason,
                     'evidence_channel'=>'authenticated_platform','evidence_reference'=>$evidenceReference,
                     'evidence_at'=>gmdate('Y-m-d H:i:s'),
                 ),'attendance-settlement-correct-'.$uid.'-'.$effective->id);
+                $deliveredOutcomeId=(int)($corrected['outcome_id']??0);
+            }else{
+                $deliveredOutcomeId=(int)$effective->id;
             }
+            if($deliveredOutcomeId<1)throw new \RuntimeException('attendance_settlement_incomplete');
+            $deliveredOutcomeId=$this->delivery->assertEffectiveDeliveredOutcome($lessonId,$deliveredOutcomeId);
             do_action('dzn_phase_2a2p_after_delivery_truth',$caseId,$lessonId);
         }
 
-        // 2. Lesson completion (Lesson authority).
+        // 2. Lesson completion (Lesson authority). Always complete against the exact pinned outcome.
         $lesson=$this->lessons->lesson($lessonId);
         $state=(string)($lesson->lifecycle_state??'');
         if($state!=='completed'){
             if($state!=='authorised')throw new \InvalidArgumentException('canonical_truth_conflict');
-            if($observedDeliveredOutcomeId!==null){
-                $this->authority->completeDelivered($lessonId,'authorised',array(
-                    'evidence_channel'=>'authenticated_platform','evidence_reference'=>$evidenceReference,
-                    'evidence_at'=>gmdate('Y-m-d H:i:s'),
-                ),'attendance-settlement-complete-'.$uid,$observedDeliveredOutcomeId);
-            }else{
-                $this->authority->complete($lessonId,'authorised',array(
-                    'evidence_channel'=>'authenticated_platform','evidence_reference'=>$evidenceReference,
-                    'evidence_at'=>gmdate('Y-m-d H:i:s'),
-                ),'attendance-settlement-complete-'.$uid);
-            }
+            $this->authority->completeDelivered($lessonId,'authorised',array(
+                'evidence_channel'=>'authenticated_platform','evidence_reference'=>$evidenceReference,
+                'evidence_at'=>gmdate('Y-m-d H:i:s'),
+            ),'attendance-settlement-complete-'.$uid,$deliveredOutcomeId);
         }
         do_action('dzn_phase_2a2p_after_lesson_completion',$caseId,$lessonId);
         // Finance is a separate orchestration seam: the seam proves the accepted completion, captures
@@ -129,12 +135,13 @@ final class CanonicalAttendanceSettlementService {
         try { (new Finance\LessonFinanceOrchestrationService())->captureAfterCompletion($lessonId,'attendance_settlement'); }
         catch (\Throwable $error) { error_log('[Delnavazan finance] attendance settlement snapshot capture failed: '.$error->getMessage()); }
 
-        // 3. Verify canonical truth before reporting success.
-        $effective=$guard->effective($lessonId);
+        // 3. Verify canonical truth before reporting success. The exact pinned outcome must still be
+        // effective under the canonical delivery lock; a successor outcome is never acknowledged.
+        $verifiedOutcomeId=$this->delivery->assertEffectiveDeliveredOutcome($lessonId,$deliveredOutcomeId);
         $lesson=$this->lessons->lesson($lessonId);
-        if(!$effective||(string)$effective->outcome_code!=='delivered')throw new \RuntimeException('attendance_settlement_incomplete');
+        if($verifiedOutcomeId!==$deliveredOutcomeId)throw new \RuntimeException('attendance_settlement_incomplete');
         if(!$lesson||(string)$lesson->lifecycle_state!=='completed')throw new \RuntimeException('attendance_settlement_incomplete');
-        return array('lesson_id'=>$lessonId,'outcome_id'=>(int)$effective->id,'lesson_state'=>'completed','converged'=>true);
+        return array('lesson_id'=>$lessonId,'outcome_id'=>$verifiedOutcomeId,'lesson_state'=>'completed','converged'=>true);
     }
 
     /** An administrator adjudication pending settlement is only settled with its explicit authority. */
@@ -158,7 +165,8 @@ final class CanonicalAttendanceSettlementService {
         if($effective!==null&&(string)$effective->outcome_code==='delivered')return array('allowed'=>true,'delivered_outcome_id'=>(int)$effective->id);
         if($this->termClosed((int)$case->term_id))return array('allowed'=>false,'delivered_outcome_id'=>null);
         $evidence=$this->repository->evidenceForCase((int)$case->id);
-        $eligibility=CanonicalAttendanceRule::automaticEligibility($case,$evidence);
+        $corroboratedLegacyScopes=$this->legacyScopeVerifier()->corroboratedScopes($case,$evidence);
+        $eligibility=CanonicalAttendanceRule::automaticEligibility($case,$evidence,$corroboratedLegacyScopes);
         return array('allowed'=>!empty($eligibility['eligible'])&&empty($eligibility['anomalies']),'delivered_outcome_id'=>null);
     }
 

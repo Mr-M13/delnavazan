@@ -20,7 +20,7 @@ final class NotificationDispatchWorker {
    // Only keyed provider evidence crosses back into the closure. No provider payload, recipient value,
    // provider identifier or raw error text is copied into persistence.
    $provider=array();
-   foreach(array('provider_attempted','provider_evidence_digest','provider_evidence_at','provider_outcome','ambiguous') as $key){
+   foreach(array('provider_attempted','provider_evidence_digest','provider_evidence_at','provider_outcome','ambiguous','pre_send_retry_proof') as $key){
     if(array_key_exists($key,$handoff))$provider[$key]=$handoff[$key];
    }
    $classification=self::classifyHandoff($handoff);

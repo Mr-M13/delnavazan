@@ -226,7 +226,17 @@ final class NotificationDispatchService {
         // responses, provider payloads and channel identifiers outside the bounded shape are discarded.
         $outcomes=self::safeChannelOutcomes($response['channels']??($response['channel_outcomes']??array()));
         if($outcomes!==array())$result['channel_outcomes']=$outcomes;
+        // ORP-NOT-005: only a transport outcome that explicitly proves pre-send non-acceptance for this
+        // exact attempt can authorize the durable verified-retry marker. The proof is bound to the attempt.
+        $preSend=empty($response['acknowledged'])&&empty($response['ambiguous'])&&!empty($response['retryable'])
+            &&($response['permanent_failure']??null)===null
+            &&($outcomes===array()||array_values(array_unique($outcomes))===array('retryable'));
+        if($preSend)$result['pre_send_retry_proof']=self::preSendRetryProof($liveAttempt);
         return $result;
+    }
+    /** Exact-attempt proof issued only from a verified pre-send transport result. */
+    private static function preSendRetryProof(object $attempt):string{
+        return hash_hmac('sha256','notification_pre_send_retry:'.(int)$attempt->id.':'.(int)$attempt->notification_id.':'.(int)$attempt->attempt_sequence.':'.(string)$attempt->lease_token_digest,NotificationSupport::salt());
     }
     /** Normalise a transport result map to bounded channel keys and closed outcome codes. */
     private static function safeChannelOutcomes($channels):array{
@@ -319,6 +329,7 @@ final class NotificationDispatchService {
         $acknowledged=!empty($input['acknowledged']);
         $failureClass=trim((string)($input['failure_class']??''));
         $reason=trim((string)($input['reason_code']??''));
+        $preSendProof=trim((string)($input['pre_send_retry_proof']??''));
         $ackDiagnostic=trim((string)($input['acknowledgement_diagnostic']??''));
         if(!$acknowledged&&!in_array($failureClass,NotificationRule::FAILURE_CLASSES,true))throw new \InvalidArgumentException('terminal_reason_invalid');
         if($ackDiagnostic!==''&&!NotificationRule::acknowledgementDiagnostic($ackDiagnostic))throw new \InvalidArgumentException('terminal_reason_invalid');
@@ -350,6 +361,14 @@ final class NotificationDispatchService {
             // boundary; an unresolved handed-off attempt stays open for evidence review/reconciliation.
             if(in_array($operation,array('release_lease','abandon_lease'),true)&&$source==='handed_off'){
                 throw new \RuntimeException('notification_attempt_state_conflict');
+            }
+            // ORP-NOT-005: the verified pre-send marker is accepted only from the authoritative transport
+            // hand-off outcome for this exact attempt, never from a caller-supplied label alone.
+            if($reason===NotificationRule::PRE_SEND_RETRY_OUTCOME){
+                if($operation!=='record_outcome'||$acknowledged||$failureClass!=='retryable'||$source!=='handed_off'
+                    ||$preSendProof===''||!hash_equals(self::preSendRetryProof($attempt),$preSendProof)){
+                    throw new \RuntimeException('notification_attempt_state_conflict');
+                }
             }
             $policy=$this->retryPolicy($this->workflows->version((int)$notification->workflow_version_id,true));
             $now=NotificationSupport::now();
@@ -598,10 +617,38 @@ final class NotificationDispatchService {
             $class=(string)($attempt->failure_class??'');
             if(!in_array($class,array('retryable','defer'),true))continue;
             $outcome=(string)($attempt->outcome_code??'');
-            if(in_array($outcome,array(NotificationRule::PRE_SEND_RETRY_OUTCOME,NotificationRule::LEASE_EXPIRED_OUTCOME),true))continue;
             $handedOff=false;
-            foreach($this->attempts->events((int)$attempt->id) as $event){
-                if((string)($event->event_type??'')==='handed_off'||(string)($event->to_state??'')==='handed_off'){$handedOff=true;break;}
+            try{
+                $events=$this->attempts->events((int)$attempt->id);
+                if($events===array())return 'provider_outcome_unknown';
+                $previous=null;$index=0;
+                foreach($events as $event){
+                    $index++;
+                    if((int)($event->event_sequence??0)!==$index)return 'provider_outcome_unknown';
+                    $type=(string)($event->event_type??'');
+                    if(!in_array($type,NotificationRule::ATTEMPT_EVENT_TYPES,true))return 'provider_outcome_unknown';
+                    $from=$event->from_state===null?null:(string)$event->from_state;
+                    $to=(string)($event->to_state??'');
+                    if($from!==$previous)return 'provider_outcome_unknown';
+                    if($type===NotificationRule::RETRY_SCHEDULED_EVENT){
+                        if($to!==$from)return 'provider_outcome_unknown';
+                    }elseif(!NotificationRule::legalAttemptTransition($from,$to)){
+                        return 'provider_outcome_unknown';
+                    }
+                    if($type==='handed_off'||$to==='handed_off'||$from==='handed_off')$handedOff=true;
+                    $previous=$to;
+                }
+                if($previous!==(string)($attempt->state??''))return 'provider_outcome_unknown';
+            }catch(\Throwable $e){
+                return 'provider_outcome_unknown';
+            }
+            if($outcome===NotificationRule::LEASE_EXPIRED_OUTCOME){
+                if($handedOff)return 'provider_outcome_unknown';
+                continue;
+            }
+            if($outcome===NotificationRule::PRE_SEND_RETRY_OUTCOME){
+                if(!$handedOff)return 'provider_outcome_unknown';
+                continue;
             }
             if($handedOff)return 'provider_outcome_unknown';
         }

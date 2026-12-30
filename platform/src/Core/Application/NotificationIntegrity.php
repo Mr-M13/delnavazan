@@ -426,8 +426,8 @@ final class NotificationIntegrity {
             $isOpen=$attempt->finished_at===null;
             if($isOpen&&!in_array($state,NotificationRule::ATTEMPT_OPEN_STATES,true))throw new \RuntimeException('attempt_lifecycle_invalid');
             if(!$isOpen&&!in_array($state,NotificationRule::ATTEMPT_CLOSED_STATES,true))throw new \RuntimeException('attempt_lifecycle_invalid');
-            $events=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$table} WHERE attempt_id=%d ORDER BY event_sequence",(int)$attempt->id))?:array();
-            if($events===array())throw new \RuntimeException('attempt_lifecycle_invalid');
+            $events=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$table} WHERE attempt_id=%d ORDER BY event_sequence",(int)$attempt->id));
+            if(!is_array($events)||(isset($wpdb->last_error)&&(string)$wpdb->last_error!=='')||$events===array())throw new \RuntimeException('attempt_lifecycle_invalid');
             $previous=null;$index=0;$total=count($events);$retryRows=0;$retryEvent=null;
             foreach($events as $event){
                 $index++;

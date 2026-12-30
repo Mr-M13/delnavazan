@@ -25,6 +25,7 @@ final class DznAmbiguityFakeWpdb {
     public int $insert_id = 0;
     public string $last_error = '';
     public array $tables = array();
+    public bool $failAttemptEventReads = false;
     private array $sequences = array();
 
     public function reset(): void {
@@ -32,6 +33,7 @@ final class DznAmbiguityFakeWpdb {
         $this->sequences = array();
         $this->insert_id = 0;
         $this->last_error = '';
+        $this->failAttemptEventReads = false;
     }
     public function suppress_errors($value = true) { return false; }
     public function prepare($sql, ...$args) {
@@ -95,6 +97,11 @@ final class DznAmbiguityFakeWpdb {
     }
     public function get_results($sql) {
         $sql = trim((string) $sql);
+        $this->last_error = '';
+        if ($this->failAttemptEventReads && str_contains($sql, 'notification_attempt_events')) {
+            $this->last_error = 'injected_event_read_failure';
+            return array();
+        }
         $now = gmdate('Y-m-d H:i:s');
         if (str_contains($sql, "state='leased'") && str_contains($sql, 'lease_expires_at<=')) {
             $rows = array();
@@ -381,6 +388,45 @@ function dzn_amb_seed(DznAmbiguityFakeWpdb $db): void {
     $db->tables['notification_events'] = array();
     $db->tables['notification_commands'] = array();
 }
+function dzn_amb_seed_legacy_retry(DznAmbiguityFakeWpdb $db, bool $includeHandedOffEvent = true): void {
+    dzn_amb_seed($db);
+    $now = gmdate('Y-m-d H:i:s');
+    $finished = NotificationSupport::addSeconds($now, -10);
+    $notification = $db->findRow('notifications', 1);
+    $policy = array('retry_max_attempts' => 3, 'retry_initial_backoff_seconds' => 1, 'retry_backoff_multiplier_bp' => 10000, 'retry_max_backoff_seconds' => 1, 'retry_jitter_bp' => 0);
+    $closure = NotificationRetry::closure($policy, array(
+        'attempt_sequence' => 1, 'finished_at' => $finished,
+        'expires_at' => $notification['expires_at'],
+        'notification_key_digest' => $notification['notification_key_digest'], 'workflow_version' => 1,
+    ));
+    if ($closure['re_arm'] !== true) throw new RuntimeException('legacy retry fixture must derive a rearm schedule');
+    $evidence = NotificationSupport::retryEvidenceDigest($notification['notification_key_digest'], 1, (int) $closure['applied_jitter_bp'], (int) $closure['backoff_seconds']);
+    $db->tables['notification_attempts'] = array(array(
+        'id' => 1, 'uid' => 'legacyattempt00000000000001', 'notification_id' => 1, 'outbox_id' => 1, 'attempt_sequence' => 1,
+        'lease_token_digest' => str_repeat('a', 64), 'state' => 'failed', 'leased_at' => $finished, 'lease_expires_at' => $finished,
+        'finished_at' => $finished, 'outcome_code' => 'retryable', 'failure_class' => 'retryable', 'duration_ms' => null,
+        'applied_jitter_bp' => $closure['applied_jitter_bp'], 'base_backoff_seconds' => $closure['base_backoff_seconds'],
+        'backoff_seconds' => $closure['backoff_seconds'], 'next_available_at' => $closure['next_available_at'],
+        'attempt_version' => 2, 'created_at' => $finished, 'updated_at' => $finished, 'created_by' => 1, 'updated_by' => 1,
+    ));
+    $base = array('attempt_id' => 1, 'occurred_at' => $finished, 'recorded_at' => $finished, 'recorded_by' => 1, 'created_at' => $finished, 'created_by' => 1);
+    $events = array(
+        array('id' => 1, 'uid' => 'legacyev000000000000000001', 'event_sequence' => 1, 'event_type' => 'leased', 'from_state' => null, 'to_state' => 'leased', 'reason_code' => 'leased', 'evidence_reference_digest' => null) + $base,
+    );
+    if ($includeHandedOffEvent) {
+        $events[] = array('id' => 2, 'uid' => 'legacyev000000000000000002', 'event_sequence' => 2, 'event_type' => 'handed_off', 'from_state' => 'leased', 'to_state' => 'handed_off', 'reason_code' => 'handed_off', 'evidence_reference_digest' => null) + $base;
+        $events[] = array('id' => 3, 'uid' => 'legacyev000000000000000003', 'event_sequence' => 3, 'event_type' => 'failed', 'from_state' => 'handed_off', 'to_state' => 'failed', 'reason_code' => 'retryable', 'evidence_reference_digest' => null) + $base;
+        $events[] = array('id' => 4, 'uid' => 'legacyev000000000000000004', 'event_sequence' => 4, 'event_type' => 'retry_scheduled', 'from_state' => 'failed', 'to_state' => 'failed', 'reason_code' => 'retryable', 'evidence_reference_digest' => $evidence) + $base;
+    } else {
+        $events[] = array('id' => 2, 'uid' => 'legacyev000000000000000002', 'event_sequence' => 2, 'event_type' => 'failed', 'from_state' => 'handed_off', 'to_state' => 'failed', 'reason_code' => 'retryable', 'evidence_reference_digest' => null) + $base;
+        $events[] = array('id' => 3, 'uid' => 'legacyev000000000000000003', 'event_sequence' => 3, 'event_type' => 'retry_scheduled', 'from_state' => 'failed', 'to_state' => 'failed', 'reason_code' => 'retryable', 'evidence_reference_digest' => $evidence) + $base;
+    }
+    $db->tables['notification_attempt_events'] = $events;
+    $db->tables['notification_events'] = array(
+        array('id' => 1, 'uid' => 'legacynoticeev000000000001', 'notification_id' => 1, 'event_sequence' => 1, 'event_type' => 'queued', 'from_state' => 'dispatching', 'to_state' => 'queued', 'reason_code' => 'retryable', 'evidence_channel' => 'system', 'evidence_reference_digest' => str_repeat('f', 64), 'evidence_at' => $finished, 'occurred_at' => $finished, 'recorded_at' => $finished, 'recorded_by' => 1, 'created_at' => $finished, 'created_by' => 1),
+        array('id' => 2, 'uid' => 'legacynoticeev000000000002', 'notification_id' => 1, 'event_sequence' => 2, 'event_type' => 'retry_scheduled', 'from_state' => 'queued', 'to_state' => 'queued', 'reason_code' => 'retryable', 'evidence_channel' => 'system', 'evidence_reference_digest' => $evidence, 'evidence_at' => $finished, 'occurred_at' => $finished, 'recorded_at' => $finished, 'recorded_by' => 1, 'created_at' => $finished, 'created_by' => 1),
+    );
+}
 function dzn_amb_service(DznAmbiguityFakeWpdb $db, NotificationTransportPort $transport, array $channels = array('whatsapp')): NotificationDispatchService {
     $bindings = array();
     $contact = array('route' => 'mobile', 'locale' => 'fa-IR', 'whatsapp' => '+61400123456', 'sms' => '+61400123456');
@@ -486,37 +532,7 @@ $fail((string) $attempts[1]['state'] === 'acknowledged' && (string) $attempts[1]
 
 /* 4. A due legacy generic retry that followed a hand-off is refused before leasing; no provider call,
       no new attempt and the original attempt/evidence history stays intact and readable for review. */
-dzn_amb_seed($db);
-$legacyNow = gmdate('Y-m-d H:i:s');
-$legacyFinished = NotificationSupport::addSeconds($legacyNow, -10);
-$legacyNotification = $db->findRow('notifications', 1);
-$legacyPolicy = array('retry_max_attempts' => 3, 'retry_initial_backoff_seconds' => 1, 'retry_backoff_multiplier_bp' => 10000, 'retry_max_backoff_seconds' => 1, 'retry_jitter_bp' => 0);
-$legacyClosure = NotificationRetry::closure($legacyPolicy, array(
-    'attempt_sequence' => 1, 'finished_at' => $legacyFinished,
-    'expires_at' => $legacyNotification['expires_at'],
-    'notification_key_digest' => $legacyNotification['notification_key_digest'], 'workflow_version' => 1,
-));
-$fail($legacyClosure['re_arm'] === true, 'the legacy retry fixture must derive a rearm schedule');
-$legacyEvidence = NotificationSupport::retryEvidenceDigest($legacyNotification['notification_key_digest'], 1, (int) $legacyClosure['applied_jitter_bp'], (int) $legacyClosure['backoff_seconds']);
-$db->tables['notification_attempts'] = array(array(
-    'id' => 1, 'uid' => 'legacyattempt00000000000001', 'notification_id' => 1, 'outbox_id' => 1, 'attempt_sequence' => 1,
-    'lease_token_digest' => str_repeat('a', 64), 'state' => 'failed', 'leased_at' => $legacyFinished, 'lease_expires_at' => $legacyFinished,
-    'finished_at' => $legacyFinished, 'outcome_code' => 'retryable', 'failure_class' => 'retryable', 'duration_ms' => null,
-    'applied_jitter_bp' => $legacyClosure['applied_jitter_bp'], 'base_backoff_seconds' => $legacyClosure['base_backoff_seconds'],
-    'backoff_seconds' => $legacyClosure['backoff_seconds'], 'next_available_at' => $legacyClosure['next_available_at'],
-    'attempt_version' => 2, 'created_at' => $legacyFinished, 'updated_at' => $legacyFinished, 'created_by' => 1, 'updated_by' => 1,
-));
-$legacyEventBase = array('attempt_id' => 1, 'occurred_at' => $legacyFinished, 'recorded_at' => $legacyFinished, 'recorded_by' => 1, 'created_at' => $legacyFinished, 'created_by' => 1);
-$db->tables['notification_attempt_events'] = array(
-    array('id' => 1, 'uid' => 'legacyev000000000000000001', 'event_sequence' => 1, 'event_type' => 'leased', 'from_state' => null, 'to_state' => 'leased', 'reason_code' => 'leased', 'evidence_reference_digest' => null) + $legacyEventBase,
-    array('id' => 2, 'uid' => 'legacyev000000000000000002', 'event_sequence' => 2, 'event_type' => 'handed_off', 'from_state' => 'leased', 'to_state' => 'handed_off', 'reason_code' => 'handed_off', 'evidence_reference_digest' => null) + $legacyEventBase,
-    array('id' => 3, 'uid' => 'legacyev000000000000000003', 'event_sequence' => 3, 'event_type' => 'failed', 'from_state' => 'handed_off', 'to_state' => 'failed', 'reason_code' => 'retryable', 'evidence_reference_digest' => null) + $legacyEventBase,
-    array('id' => 4, 'uid' => 'legacyev000000000000000004', 'event_sequence' => 4, 'event_type' => 'retry_scheduled', 'from_state' => 'failed', 'to_state' => 'failed', 'reason_code' => 'retryable', 'evidence_reference_digest' => $legacyEvidence) + $legacyEventBase,
-);
-$db->tables['notification_events'] = array(
-    array('id' => 1, 'uid' => 'legacynoticeev000000000001', 'notification_id' => 1, 'event_sequence' => 1, 'event_type' => 'queued', 'from_state' => 'dispatching', 'to_state' => 'queued', 'reason_code' => 'retryable', 'evidence_channel' => 'system', 'evidence_reference_digest' => str_repeat('f', 64), 'evidence_at' => $legacyFinished, 'occurred_at' => $legacyFinished, 'recorded_at' => $legacyFinished, 'recorded_by' => 1, 'created_at' => $legacyFinished, 'created_by' => 1),
-    array('id' => 2, 'uid' => 'legacynoticeev000000000002', 'notification_id' => 1, 'event_sequence' => 2, 'event_type' => 'retry_scheduled', 'from_state' => 'queued', 'to_state' => 'queued', 'reason_code' => 'retryable', 'evidence_channel' => 'system', 'evidence_reference_digest' => $legacyEvidence, 'evidence_at' => $legacyFinished, 'occurred_at' => $legacyFinished, 'recorded_at' => $legacyFinished, 'recorded_by' => 1, 'created_at' => $legacyFinished, 'created_by' => 1),
-);
+dzn_amb_seed_legacy_retry($db, true);
 $legacyAttemptBefore = $db->findRow('notification_attempts', 1);
 $legacyAttemptEventsBefore = $db->rowsFor('notification_attempt_events');
 $legacyPort = new DznAmbPort(array('acknowledged' => true, 'permanent_failure' => null));
@@ -533,6 +549,38 @@ $fail(($legacyRead['state'] ?? '') === 'failed' && (int) count($db->rowsFor('not
 $legacyLater = $legacyWorker->runOnce();
 $fail(($legacyLater['claim']['claimed'] ?? true) === false && $legacyPort->calls === 0, 'a later worker pass must never resend the refused legacy retry');
 
+/* 4b. A failed attempt-event SELECT fails closed with zero leases, calls and preserved evidence. */
+dzn_amb_seed_legacy_retry($db, true);
+$db->failAttemptEventReads = true;
+$failurePort = new DznAmbPort(array('acknowledged' => true, 'permanent_failure' => null));
+$failureWorker = dzn_amb_worker($db, $failurePort);
+$failureError = null;
+try { $failureWorker->runOnce(); } catch (Throwable $e) { $failureError = $e->getMessage(); }
+$fail($failureError !== null, 'an unreadable attempt event history must fail closed');
+$fail($failurePort->calls === 0, 'an unreadable attempt event history must make zero provider calls');
+$failureNotification = $db->findRow('notifications', 1);
+$failureOutbox = $db->findRow('platform_outbox', 1);
+$fail(count($db->rowsFor('notification_attempts')) === 1 && $db->findRow('notification_attempts', 1) === $legacyAttemptBefore, 'an unreadable event history must leave the attempt untouched');
+$fail($db->rowsFor('notification_attempt_events') === $legacyAttemptEventsBefore, 'an unreadable event history must preserve the stored attempt events');
+$fail((string) $failureNotification['state'] === 'queued' && (string) $failureOutbox['status'] === 'queued' && (int) $failureOutbox['attempt_count'] === 0, 'an unreadable event history must not acquire a lease or mutate queue state');
+$db->failAttemptEventReads = false;
+$failureLater = $failureWorker->runOnce();
+$fail(($failureLater['claim']['claimed'] ?? true) === false && ($failureLater['claim']['reason'] ?? '') === 'provider_outcome_unknown' && $failurePort->calls === 0, 'after readability returns the same legacy retry must refuse terminally with zero provider calls');
+$fail(count($db->rowsFor('notification_attempts')) === 1 && $db->findRow('notification_attempts', 1) === $legacyAttemptBefore && $db->rowsFor('notification_attempt_events') === $legacyAttemptEventsBefore, 'legacy refusal after recovery must preserve the original attempt evidence');
+
+/* 4c. A partial history missing its handed_off event but retaining from_state=handed_off fails closed. */
+dzn_amb_seed_legacy_retry($db, false);
+$partialAttempt = $db->findRow('notification_attempts', 1);
+$partialEvents = $db->rowsFor('notification_attempt_events');
+$partialPort = new DznAmbPort(array('acknowledged' => true, 'permanent_failure' => null));
+$partialWorker = dzn_amb_worker($db, $partialPort);
+$partialError = null;
+try { $partialWorker->runOnce(); } catch (Throwable $e) { $partialError = $e->getMessage(); }
+$fail($partialError === 'attempt_lifecycle_invalid', 'a partial attempt history missing handed_off must fail closed: ' . var_export($partialError, true));
+$fail($partialPort->calls === 0, 'a partial attempt history must make zero provider calls');
+$partialOutbox = $db->findRow('platform_outbox', 1);
+$fail(count($db->rowsFor('notification_attempts')) === 1 && $db->findRow('notification_attempts', 1) === $partialAttempt && $db->rowsFor('notification_attempt_events') === $partialEvents && (string) $partialOutbox['status'] === 'queued' && (int) $partialOutbox['attempt_count'] === 0, 'a partial attempt history must preserve evidence and acquire no lease');
+
 /* 5. Release and abandonment never rearm an attempt that crossed the hand-off boundary; the same
       release before hand-off remains a positive control. */
 dzn_amb_seed($db);
@@ -544,6 +592,14 @@ $fail(($handoffClaim['claimed'] ?? false) === true, 'the hand-off release fixtur
 $handoffAttemptId = (int) $handoffClaim['attempt_id'];
 $handoffResult = $handoffService->handOff($handoffAttemptId, array('evidence_channel' => 'system', 'evidence_reference' => 'test-handoff-send', 'evidence_at' => gmdate('Y-m-d H:i:s')), 'test-handoff-send');
 $fail(($handoffResult['handed_off'] ?? false) === true && $handoffPort->calls === 1, 'the hand-off fixture must reserve and call the provider once');
+$labelRefused = null;
+try { $handoffService->recordOutcome($handoffAttemptId, array('evidence_channel' => 'system', 'evidence_reference' => 'test-unproven-label', 'evidence_at' => gmdate('Y-m-d H:i:s'), 'acknowledged' => false, 'failure_class' => 'retryable', 'reason_code' => NotificationRule::PRE_SEND_RETRY_OUTCOME), 'test-unproven-label'); }
+catch (Throwable $e) { $labelRefused = $e->getMessage(); }
+$fail($labelRefused === 'notification_attempt_state_conflict', 'a caller-supplied pre_send_retryable label without transport proof must be refused');
+$afterLabel = $db->findRow('notification_attempts', $handoffAttemptId);
+$afterLabelNotification = $db->findRow('notifications', 1);
+$afterLabelOutbox = $db->findRow('platform_outbox', 1);
+$fail((string) $afterLabel['state'] === 'handed_off' && $afterLabel['finished_at'] === null && (string) $afterLabelNotification['state'] === 'dispatching' && (string) $afterLabelOutbox['status'] === 'leased', 'an unproven label must not rearm or close the ambiguous handed-off attempt');
 $releaseRefused = null;
 try { $handoffService->releaseLease($handoffAttemptId, array('evidence_channel' => 'system', 'evidence_reference' => 'test-release', 'evidence_at' => gmdate('Y-m-d H:i:s')), 'test-release'); }
 catch (Throwable $e) { $releaseRefused = $e->getMessage(); }

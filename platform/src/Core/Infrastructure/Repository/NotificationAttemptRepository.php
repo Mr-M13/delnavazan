@@ -55,7 +55,13 @@ final class NotificationAttemptRepository {
         $changed=$wpdb->update($this->p.'notification_attempts',$fields,array('id'=>$id,'finished_at'=>null));
         if($changed!==1)throw new \RuntimeException('notification_attempt_already_closed');
     }
-    public function events(int $attemptId):array{global $wpdb;return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}notification_attempt_events WHERE attempt_id=%d ORDER BY event_sequence",$attemptId))?:array();}
+    /** Strict append-only history read: an unreadable history is refused, never treated as empty. */
+    public function events(int $attemptId):array{
+        global $wpdb;
+        $rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}notification_attempt_events WHERE attempt_id=%d ORDER BY event_sequence",$attemptId));
+        if(!is_array($rows)||(isset($wpdb->last_error)&&(string)$wpdb->last_error!==''))throw new \RuntimeException('attempt_lifecycle_invalid');
+        return $rows;
+    }
     public function nextSequence(int $attemptId):int{global $wpdb;return 1+(int)$wpdb->get_var($wpdb->prepare("SELECT COALESCE(MAX(event_sequence),0) FROM {$this->p}notification_attempt_events WHERE attempt_id=%d",$attemptId));}
     public function insertEvent(array $data):int{return $this->insert('notification_attempt_events',$data,'Notification attempt event persistence failed');}
     /** The `available_at` a retry closure persisted on the attempt that last re-armed the outbox row. */

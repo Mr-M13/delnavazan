@@ -3512,6 +3512,15 @@ try{
     try{$read->forOccurrence($readLessonId,$readVersionId);}catch(Throwable $error){$invalidMarkerRejected=$error;}
     $wpdb->update($p.'canonical_attendance_decisions',array('decision_basis'=>$readbackOriginalBasis),array('id'=>$readbackDecisionId));
     dzn_mas_assert($invalidMarkerRejected instanceof InvalidArgumentException&&$invalidMarkerRejected->getMessage()==='canonical_attendance_integrity_conflict','a legacy corroboration marker with bits beyond the known scope count must fail closed');
+    // A malformed/truncated marker must be rejected as corrupt metadata even when the stored
+    // overlap equals the current live overlap and would otherwise pass unmarked compatibility.
+    $malformedBasis='scoped_automatically_eligible_l000000000000000';
+    $malformedUpdate=$wpdb->update($p.'canonical_attendance_decisions',array('decision_basis'=>$malformedBasis,'qualifying_overlap_seconds'=>0),array('id'=>$readbackDecisionId));
+    dzn_mas_assert($malformedUpdate===1,'legacy readback malformed-marker fixture must write a truncated marker with live-equal overlap');
+    $malformedRejected=null;
+    try{$read->forOccurrence($readLessonId,$readVersionId);}catch(Throwable $error){$malformedRejected=$error;}
+    $wpdb->update($p.'canonical_attendance_decisions',array('decision_basis'=>$readbackOriginalBasis,'qualifying_overlap_seconds'=>$readbackRecordedOverlap),array('id'=>$readbackDecisionId));
+    dzn_mas_assert($malformedRejected instanceof InvalidArgumentException&&$malformedRejected->getMessage()==='canonical_attendance_integrity_conflict','a malformed or truncated marked decision basis must fail closed even when stored overlap equals the live value');
     $unmarkedBasisUpdate=$wpdb->update($p.'canonical_attendance_decisions',array('decision_basis'=>'scoped_automatically_eligible'),array('id'=>$readbackDecisionId));
     dzn_mas_assert($unmarkedBasisUpdate===1,'legacy readback unmarked-decision fixture must strip the corroboration marker');
     $readbackFaultTable=$p.'meet_workspace_connections_fault_'.substr($runSuffix,0,6);
@@ -3677,28 +3686,248 @@ try{
     $mapLiaison('users/join-authorization-organizer-'.$runSuffix,'join-authorization-organizer',$currentOrganizerBinding());
     wp_set_current_user($joinTeacherUser);
     $joinService=new \Delnavazan\Platform\Integrations\GoogleWorkspace\MeetClassroomJoinService();
+    $joinReference1=$workspace->reference((int)$joinClassroom);
+    dzn_mas_assert($joinReference1!==null&&(int)$joinReference1->id>0,'booking join fixture must have one active sealed reference');
     $authorisedJoin=$joinService->authorisedBookingJoin($joinConfirmationUid,'teacher');
     dzn_mas_assert(is_array($authorisedJoin)&&(string)($authorisedJoin['target']??'')==='https://meet.google.com/abc-defg-hij'
         &&(int)($authorisedJoin['classroom_id']??0)===(int)$joinClassroom
         &&(int)($authorisedJoin['confirmation_id']??0)===$joinConfirmationId
-        &&(int)($authorisedJoin['confirmation_version']??0)===2,'booking join authorization must carry the exact classroom and confirmation version');
+        &&(int)($authorisedJoin['confirmation_version']??0)===2
+        &&(int)($authorisedJoin['reference_id']??0)===(int)$joinReference1->id,'booking join authorization must carry the exact classroom, confirmation version and sealed reference projection');
     $joinVersionBump=$wpdb->update($p.'booking_request_confirmations',array('version'=>3,'updated_at'=>$joinNow),array('id'=>$joinConfirmationId));
     dzn_mas_assert($joinVersionBump===1,'booking join fixture must advance confirmation to version 3 before claim persistence');
     $joinClaims=new MeetAttendanceClaimService($workspace);
     $joinClaimEventsBefore=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}meet_classroom_events WHERE classroom_id=%d AND operation='attendance_claim'",(int)$joinClassroom));
-    $staleClaimRecorded=$joinClaims->recordAuthorizedBooking((int)$authorisedJoin['classroom_id'],(int)$authorisedJoin['confirmation_id'],(int)$authorisedJoin['confirmation_version'],'teacher',$joinTeacherUser);
+    $staleClaimRecorded=$joinClaims->recordAuthorizedBooking((int)$authorisedJoin['classroom_id'],(int)$authorisedJoin['confirmation_id'],(int)$authorisedJoin['confirmation_version'],(int)$authorisedJoin['reference_id'],'teacher',$joinTeacherUser);
     $joinClaimEventsAfter=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}meet_classroom_events WHERE classroom_id=%d AND operation='attendance_claim'",(int)$joinClassroom));
     dzn_mas_assert($staleClaimRecorded===false&&$joinClaimEventsAfter===$joinClaimEventsBefore,'a booking change between join authorization and claim persistence must skip the stale claim');
     dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}meet_classroom_events WHERE classroom_id=%d AND operation='attendance_claim' AND provider_detail=%s",(int)$joinClassroom,'confirmation_version=3'))===0,'a stale authorized join must never produce a claim usable for the new confirmation occurrence');
+    // A current confirmation paired with a stale classroom occurrence projection must not authorize.
+    $joinStaleStart=gmdate('Y-m-d H:i:s',$joinStartTs-7200);$joinStaleEnd=gmdate('Y-m-d H:i:s',$joinEndTs-7200);
+    $wpdb->update($p.'meet_classrooms',array('starts_at_utc'=>$joinStaleStart,'ends_at_utc'=>$joinStaleEnd,'updated_at'=>$joinNow),array('id'=>(int)$joinClassroom));
+    $staleProjectionJoin=$joinService->authorisedBookingJoin($joinConfirmationUid,'teacher');
+    $wpdb->update($p.'meet_classrooms',array('starts_at_utc'=>$joinStart,'ends_at_utc'=>$joinEnd,'updated_at'=>$joinNow),array('id'=>(int)$joinClassroom));
+    dzn_mas_assert($staleProjectionJoin===null,'a current confirmation paired with a stale classroom occurrence projection must not authorize a booking join');
     $authorisedCurrent=$joinService->authorisedBookingJoin($joinConfirmationUid,'teacher');
-    dzn_mas_assert(is_array($authorisedCurrent)&&(int)($authorisedCurrent['confirmation_version']??0)===3,'re-authorizing the changed booking must carry the new confirmation version');
-    $currentClaimRecorded=$joinClaims->recordAuthorizedBooking((int)$authorisedCurrent['classroom_id'],(int)$authorisedCurrent['confirmation_id'],(int)$authorisedCurrent['confirmation_version'],'teacher',$joinTeacherUser);
+    dzn_mas_assert(is_array($authorisedCurrent)&&(int)($authorisedCurrent['confirmation_version']??0)===3&&(int)($authorisedCurrent['reference_id']??0)===(int)$joinReference1->id,'re-authorizing the changed booking must carry the new confirmation version and current reference');
+    $currentClaimRecorded=$joinClaims->recordAuthorizedBooking((int)$authorisedCurrent['classroom_id'],(int)$authorisedCurrent['confirmation_id'],(int)$authorisedCurrent['confirmation_version'],(int)$authorisedCurrent['reference_id'],'teacher',$joinTeacherUser,$joinNowTs+10);
     $currentClaimEvent=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}meet_classroom_events WHERE classroom_id=%d AND operation='attendance_claim' ORDER BY id DESC LIMIT 1",(int)$joinClassroom));
     dzn_mas_assert($currentClaimRecorded===true&&$currentClaimEvent!==null&&(string)$currentClaimEvent->provider_detail==='confirmation_version=3'&&(string)$currentClaimEvent->result_state==='teacher','a fresh booking join authorization must record a claim stamped with its exact current confirmation version');
+    $joinClaimEventsAfterCurrent=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}meet_classroom_events WHERE classroom_id=%d AND operation='attendance_claim'",(int)$joinClassroom));
+    // Reference replacement during join resolution: the old classroom snapshot no longer matches
+    // the newly active sealed space, so join resolution must fail closed (never return the new
+    // reference URI after checking only the old space).
+    $joinReplacementSpace='spaces/join-authorization-replacement-'.$runSuffix;
+    $joinReplacementUri='https://meet.google.com/xyz-abcd-efg';
+    $joinRefReplacementFired=false;
+    $joinRefReplacementHook=function(int $classroomId,int $confirmationId,int $version) use(&$joinRefReplacementFired,$joinClassroom,$joinConfirmationId,$joinReference1,$workspace,$bindSpaceReference,$wpdb,$p,$joinReplacementSpace,$joinReplacementUri):void{
+        if($classroomId!==(int)$joinClassroom||$confirmationId!==$joinConfirmationId||$version!==3||$joinRefReplacementFired)return;
+        $joinRefReplacementFired=true;
+        $workspace->retireReference((int)$joinReference1->id,1,gmdate('Y-m-d H:i:s'));
+        $wpdb->update($p.'meet_classrooms',array('space_name'=>$joinReplacementSpace,'updated_at'=>gmdate('Y-m-d H:i:s')),array('id'=>(int)$joinClassroom));
+        $bindSpaceReference((int)$joinClassroom,$joinReplacementSpace,null,array('join_uri_reference'=>$joinReplacementUri));
+    };
+    add_action('dzn_meet_booking_join_before_reference_open',$joinRefReplacementHook,10,3);
+    $replacementJoin=null;$replacementJoinError=null;
+    try{
+        $replacementJoin=$joinService->authorisedBookingJoin($joinConfirmationUid,'teacher');
+    }catch(Throwable $error){
+        $replacementJoinError=$error;
+    }finally{
+        remove_action('dzn_meet_booking_join_before_reference_open',$joinRefReplacementHook,10);
+    }
+    dzn_mas_assert($joinRefReplacementFired===true&&$replacementJoinError===null&&$replacementJoin===null,'a sealed reference replacement changing the projected space during join resolution must fail closed instead of returning a mismatched URI');
+    $joinReference2=$workspace->reference((int)$joinClassroom);
+    dzn_mas_assert($joinReference2!==null&&(int)$joinReference2->id!==(int)$joinReference1->id,'reference replacement fixture must install a new active sealed reference');
+    $oldProjectionClaim=$joinClaims->recordAuthorizedBooking((int)$authorisedCurrent['classroom_id'],(int)$authorisedCurrent['confirmation_id'],3,(int)$joinReference1->id,'teacher',$joinTeacherUser,$joinNowTs+11);
+    $joinClaimEventsAfterReplacement=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}meet_classroom_events WHERE classroom_id=%d AND operation='attendance_claim'",(int)$joinClassroom));
+    dzn_mas_assert($oldProjectionClaim===false&&$joinClaimEventsAfterReplacement===$joinClaimEventsAfterCurrent,'a reference replacement between join authorization and claim persistence must skip a claim carrying the old projection identity');
+    $authorisedReplacement=$joinService->authorisedBookingJoin($joinConfirmationUid,'teacher');
+    dzn_mas_assert(is_array($authorisedReplacement)&&(string)($authorisedReplacement['target']??'')===$joinReplacementUri&&(int)($authorisedReplacement['reference_id']??0)===(int)$joinReference2->id,'fresh authorization after reference replacement must return the same newly verified reference URI and projection identity');
+    $replacementClaimRecorded=$joinClaims->recordAuthorizedBooking((int)$authorisedReplacement['classroom_id'],(int)$authorisedReplacement['confirmation_id'],(int)$authorisedReplacement['confirmation_version'],(int)$authorisedReplacement['reference_id'],'teacher',$joinTeacherUser,$joinNowTs+12);
+    dzn_mas_assert($replacementClaimRecorded===true,'a fresh authorization after reference replacement must record a claim bound to the new projection identity');
 }finally{
     wp_set_current_user(1);
     $legacyRestoreConnections();
     $clearLiaisonMappings();
+}
+
+// 5au. Settlement acknowledgement racing administrator reassessment shares the Phase-P
+// root -> Lesson/schedule/assignment -> case lock order and converges without deadlock or
+// duplicate settlement decisions/commands.
+$reviewRaceDir='';
+try{
+    $reviewRaceOccurrence=$occurrence($meetChain,'settlement-review-reassess-race',800);
+    $reviewRaceTeacher='acct-settlement-review-t-'.$runSuffix;
+    $reviewRaceStudent='acct-settlement-review-s-'.$runSuffix;
+    $directMapAccount('google_meet','teacher',(int)$reviewRaceOccurrence['teacher_id'],$reviewRaceTeacher,'settlement-review-t');
+    $directMapAccount('google_meet','student',(int)$reviewRaceOccurrence['student_id'],$reviewRaceStudent,'settlement-review-s');
+    $reviewRaceScope='google-meet-conference:settlement-review-'.$runSuffix;
+    $directProviderIngest($reviewRaceOccurrence,$directProviderInput($reviewRaceOccurrence,'google_meet','teacher',$reviewRaceTeacher,$reviewRaceScope,'settlement-review-t',$directObserved),dzn_mas_key('settlement-review-t'));
+    $reviewRaceStudentResult=$directProviderIngest($reviewRaceOccurrence,$directProviderInput($reviewRaceOccurrence,'google_meet','student',$reviewRaceStudent,$reviewRaceScope,'settlement-review-s',$directObserved),dzn_mas_key('settlement-review-s'));
+    dzn_mas_assert(!empty($reviewRaceStudentResult['settlement_pending']),'reassessment race fixture must begin settlement_pending');
+    $reviewRaceCase=$caseFor((int)$reviewRaceOccurrence['lesson_id'],(int)$reviewRaceOccurrence['version_id']);
+    dzn_mas_assert($reviewRaceCase!==null&&(string)$reviewRaceCase->state==='settlement_pending','reassessment race fixture requires a pending case');
+    $reviewRaceCaseId=(int)$reviewRaceCase->id;
+    $reviewRaceExpected=(int)$reviewRaceCase->case_version;
+    $reviewRaceEvidenceBefore=$evidenceCount($reviewRaceCaseId);
+    $reviewRaceUser=wp_insert_user(array('user_login'=>'dzn-att-review-'.$runSuffix,'user_pass'=>wp_generate_password(32,true,true),'user_email'=>'att-review-'.$runSuffix.'@phase-2a2j.invalid','role'=>'subscriber'));
+    dzn_mas_assert(!is_wp_error($reviewRaceUser)&&(int)$reviewRaceUser>0,'reassessment race review-only user fixture must insert');
+    $reviewRaceUserObj=new WP_User((int)$reviewRaceUser);
+    $reviewRaceUserObj->add_cap('dzn_manage_canonical_attendance_review');
+    $reviewRaceKey=dzn_mas_key('settlement-review-reassess');
+    $reviewRaceDir=sys_get_temp_dir().'/dzn-settlement-review-race-'.substr($runSuffix,0,8).'-'.getmypid();
+    @mkdir($reviewRaceDir,0700,true);
+    $reviewRaceBarrier=$reviewRaceDir.'/locked';$reviewRaceRelease=$reviewRaceDir.'/release';
+    $reviewRaceEnv=getenv();$reviewRaceEnv=is_array($reviewRaceEnv)?$reviewRaceEnv:array();
+    $reviewRaceEnv['DZN_SETTLEMENT_REVIEW_RACE']='worker';
+    $reviewRaceEnv['DZN_SETTLEMENT_REVIEW_MODE']='reassess';
+    $reviewRaceEnv['DZN_WP_ROOT']=rtrim(ABSPATH,'/');
+    $reviewRaceEnv['DZN_SETTLEMENT_REVIEW_CASE']=(string)$reviewRaceCaseId;
+    $reviewRaceEnv['DZN_SETTLEMENT_REVIEW_LESSON']=(string)$reviewRaceOccurrence['lesson_id'];
+    $reviewRaceEnv['DZN_SETTLEMENT_REVIEW_VERSION']=(string)$reviewRaceOccurrence['version_id'];
+    $reviewRaceEnv['DZN_SETTLEMENT_REVIEW_EXPECTED']=(string)$reviewRaceExpected;
+    $reviewRaceEnv['DZN_SETTLEMENT_REVIEW_KEY']=$reviewRaceKey;
+    $reviewRaceEnv['DZN_SETTLEMENT_REVIEW_USER']=(string)$reviewRaceUser;
+    $reviewRaceEnv['DZN_SETTLEMENT_REVIEW_BARRIER']=$reviewRaceBarrier;
+    $reviewRaceEnv['DZN_SETTLEMENT_REVIEW_RELEASE']=$reviewRaceRelease;
+    $reviewRaceEnv['PATH']=(string)getenv('PATH');
+    $reviewRaceEnv['WP_ENVIRONMENT_TYPE']=getenv('WP_ENVIRONMENT_TYPE')!==false?(string)getenv('WP_ENVIRONMENT_TYPE'):'local';
+    $reviewRaceParentConnection=(int)$wpdb->get_var('SELECT CONNECTION_ID()');
+    $reviewRaceDatabase=(string)$wpdb->get_var('SELECT DATABASE()');
+    $reviewRaceChild=null;$reviewRaceChildPipes=array();$reviewRaceReleaser=null;$reviewRaceReleaserPipes=array();
+    $reviewRaceHookFired=false;
+    $reviewRaceHook=function(int $caseId,int $outcomeId) use(&$reviewRaceChild,&$reviewRaceChildPipes,&$reviewRaceReleaser,&$reviewRaceReleaserPipes,&$reviewRaceHookFired,$reviewRaceCaseId,$reviewRaceBarrier,$reviewRaceRelease,$reviewRaceEnv):void{
+        if($caseId!==$reviewRaceCaseId||$reviewRaceHookFired)return;
+        $reviewRaceHookFired=true;
+        $reviewRaceChild=proc_open(array(PHP_BINARY,__DIR__.'/meet-settlement-review-race-helper.php'),array(0=>array('pipe','r'),1=>array('pipe','w'),2=>array('pipe','w')),$reviewRaceChildPipes,null,$reviewRaceEnv);
+        if(is_resource($reviewRaceChild))fclose($reviewRaceChildPipes[0]);
+        $deadline=microtime(true)+15.0;
+        while(is_resource($reviewRaceChild)&&!is_file($reviewRaceBarrier)&&microtime(true)<$deadline)usleep(25000);
+        $reviewRaceReleaser=proc_open(array(PHP_BINARY,'-r','usleep(1200000); file_put_contents($argv[1], "go");',$reviewRaceRelease),array(0=>array('pipe','r'),1=>array('pipe','w'),2=>array('pipe','w')),$reviewRaceReleaserPipes,null,$reviewRaceEnv);
+        if(is_resource($reviewRaceReleaser))fclose($reviewRaceReleaserPipes[0]);
+    };
+    add_action('dzn_phase_2a2p_before_settlement_acknowledgement',$reviewRaceHook,10,2);
+    $reviewRaceResult=null;$reviewRaceError=null;
+    try{
+        $reviewRaceResult=CanonicalAttendanceSettlementSystemActor::run(fn()=> $intake->settlePending($reviewRaceCaseId));
+    }catch(Throwable $error){
+        $reviewRaceError=$error;
+    }finally{
+        remove_action('dzn_phase_2a2p_before_settlement_acknowledgement',$reviewRaceHook,10);
+    }
+    if(is_resource($reviewRaceReleaser)){foreach($reviewRaceReleaserPipes as$pipe)if(is_resource($pipe))fclose($pipe);proc_close($reviewRaceReleaser);}
+    $reviewRaceOut='';$reviewRaceErr='';
+    if(is_array($reviewRaceChildPipes)){
+        if(isset($reviewRaceChildPipes[1])&&is_resource($reviewRaceChildPipes[1]))$reviewRaceOut=(string)stream_get_contents($reviewRaceChildPipes[1]);
+        if(isset($reviewRaceChildPipes[2])&&is_resource($reviewRaceChildPipes[2]))$reviewRaceErr=(string)stream_get_contents($reviewRaceChildPipes[2]);
+        foreach($reviewRaceChildPipes as$pipe)if(is_resource($pipe))fclose($pipe);
+    }
+    $reviewRaceChildExit=is_resource($reviewRaceChild)?proc_close($reviewRaceChild):-1;
+    $reviewRaceDecoded=json_decode($reviewRaceOut,true);
+    dzn_mas_assert($reviewRaceHookFired===true&&is_file($reviewRaceBarrier),'reassessment race must reach the acknowledgement hook and occurrence-locked barrier');
+    dzn_mas_assert($reviewRaceError===null,'acknowledgement racing reassessment must not deadlock: '.($reviewRaceError?$reviewRaceError->getMessage():'no-error'));
+    dzn_mas_assert(is_array($reviewRaceDecoded)&&$reviewRaceChildExit===0&&($reviewRaceDecoded['ok']??false)===true&&($reviewRaceDecoded['occurrence_locked']??false)===true&&($reviewRaceDecoded['mode']??'')==='reassess','reassessment helper must hold occurrence locks and complete through the shared order: '.wp_json_encode(array('exit'=>$reviewRaceChildExit,'stdout'=>$reviewRaceOut,'stderr'=>$reviewRaceErr)));
+    dzn_mas_assert((int)($reviewRaceDecoded['connection_id']??0)>0&&(int)$reviewRaceDecoded['connection_id']!==$reviewRaceParentConnection&&(string)($reviewRaceDecoded['database']??'')===$reviewRaceDatabase,'reassessment race must run on a second database connection');
+    dzn_mas_assert(is_array($reviewRaceResult)&&(string)($reviewRaceResult['state']??'')==='settled','settlement acknowledgement must converge after concurrent reassessment');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='reassess'",$reviewRaceCaseId))===1,'concurrent reassessment must record exactly one reassess command');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$reviewRaceCaseId))===1,'acknowledgement racing reassessment must append exactly one settlement decision');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='settlement_completed'",$reviewRaceCaseId))===1,'acknowledgement racing reassessment must append exactly one settlement command');
+    dzn_mas_assert($evidenceCount($reviewRaceCaseId)===$reviewRaceEvidenceBefore&&$outcomeCount((int)$reviewRaceOccurrence['lesson_id'])===1&&$lessonState((int)$reviewRaceOccurrence['lesson_id'])==='completed','reassessment race must preserve evidence, one delivered outcome and completion');
+}finally{
+    wp_set_current_user(1);
+    if($reviewRaceDir!==''&&is_dir($reviewRaceDir)){
+        foreach((array)glob($reviewRaceDir.'/*') as$file)if(is_file($file))@unlink($file);
+        @rmdir($reviewRaceDir);
+    }
+}
+
+// 5av. Settlement acknowledgement racing administrator adjudication (settle_delivered) shares the
+// same Phase-P lock order and converges without deadlock or duplicate settlement decisions/commands.
+$adjudicationRaceDir='';
+try{
+    $adjudicationRaceOccurrence=$occurrence($meetChain,'settlement-review-adjudication-race',700);
+    $adjudicationRaceTeacher='acct-settlement-adjudication-t-'.$runSuffix;
+    $adjudicationRaceStudent='acct-settlement-adjudication-s-'.$runSuffix;
+    $directMapAccount('google_meet','teacher',(int)$adjudicationRaceOccurrence['teacher_id'],$adjudicationRaceTeacher,'settlement-adjudication-t');
+    $directMapAccount('google_meet','student',(int)$adjudicationRaceOccurrence['student_id'],$adjudicationRaceStudent,'settlement-adjudication-s');
+    $adjudicationRaceScope='google-meet-conference:settlement-adjudication-'.$runSuffix;
+    $directProviderIngest($adjudicationRaceOccurrence,$directProviderInput($adjudicationRaceOccurrence,'google_meet','teacher',$adjudicationRaceTeacher,$adjudicationRaceScope,'settlement-adjudication-t',$directObserved),dzn_mas_key('settlement-adjudication-t'));
+    $adjudicationRaceStudentResult=$directProviderIngest($adjudicationRaceOccurrence,$directProviderInput($adjudicationRaceOccurrence,'google_meet','student',$adjudicationRaceStudent,$adjudicationRaceScope,'settlement-adjudication-s',$directObserved),dzn_mas_key('settlement-adjudication-s'));
+    dzn_mas_assert(!empty($adjudicationRaceStudentResult['settlement_pending']),'adjudication race fixture must begin settlement_pending');
+    $adjudicationRaceCase=$caseFor((int)$adjudicationRaceOccurrence['lesson_id'],(int)$adjudicationRaceOccurrence['version_id']);
+    dzn_mas_assert($adjudicationRaceCase!==null&&(string)$adjudicationRaceCase->state==='settlement_pending','adjudication race fixture requires a pending case');
+    $adjudicationRaceCaseId=(int)$adjudicationRaceCase->id;
+    $adjudicationRaceExpected=(int)$adjudicationRaceCase->case_version;
+    $adjudicationRaceEvidenceBefore=$evidenceCount($adjudicationRaceCaseId);
+    $adjudicationRaceKey=dzn_mas_key('settlement-review-adjudicate');
+    $adjudicationRaceDir=sys_get_temp_dir().'/dzn-settlement-adjudication-race-'.substr($runSuffix,0,8).'-'.getmypid();
+    @mkdir($adjudicationRaceDir,0700,true);
+    $adjudicationRaceBarrier=$adjudicationRaceDir.'/locked';$adjudicationRaceRelease=$adjudicationRaceDir.'/release';
+    $adjudicationRaceEnv=getenv();$adjudicationRaceEnv=is_array($adjudicationRaceEnv)?$adjudicationRaceEnv:array();
+    $adjudicationRaceEnv['DZN_SETTLEMENT_REVIEW_RACE']='worker';
+    $adjudicationRaceEnv['DZN_SETTLEMENT_REVIEW_MODE']='adjudicate';
+    $adjudicationRaceEnv['DZN_WP_ROOT']=rtrim(ABSPATH,'/');
+    $adjudicationRaceEnv['DZN_SETTLEMENT_REVIEW_CASE']=(string)$adjudicationRaceCaseId;
+    $adjudicationRaceEnv['DZN_SETTLEMENT_REVIEW_LESSON']=(string)$adjudicationRaceOccurrence['lesson_id'];
+    $adjudicationRaceEnv['DZN_SETTLEMENT_REVIEW_VERSION']=(string)$adjudicationRaceOccurrence['version_id'];
+    $adjudicationRaceEnv['DZN_SETTLEMENT_REVIEW_EXPECTED']=(string)$adjudicationRaceExpected;
+    $adjudicationRaceEnv['DZN_SETTLEMENT_REVIEW_KEY']=$adjudicationRaceKey;
+    $adjudicationRaceEnv['DZN_SETTLEMENT_REVIEW_USER']='1';
+    $adjudicationRaceEnv['DZN_SETTLEMENT_REVIEW_BARRIER']=$adjudicationRaceBarrier;
+    $adjudicationRaceEnv['DZN_SETTLEMENT_REVIEW_RELEASE']=$adjudicationRaceRelease;
+    $adjudicationRaceEnv['PATH']=(string)getenv('PATH');
+    $adjudicationRaceEnv['WP_ENVIRONMENT_TYPE']=getenv('WP_ENVIRONMENT_TYPE')!==false?(string)getenv('WP_ENVIRONMENT_TYPE'):'local';
+    $adjudicationRaceParentConnection=(int)$wpdb->get_var('SELECT CONNECTION_ID()');
+    $adjudicationRaceDatabase=(string)$wpdb->get_var('SELECT DATABASE()');
+    $adjudicationRaceChild=null;$adjudicationRaceChildPipes=array();$adjudicationRaceReleaser=null;$adjudicationRaceReleaserPipes=array();
+    $adjudicationRaceHookFired=false;
+    $adjudicationRaceHook=function(int $caseId,int $outcomeId) use(&$adjudicationRaceChild,&$adjudicationRaceChildPipes,&$adjudicationRaceReleaser,&$adjudicationRaceReleaserPipes,&$adjudicationRaceHookFired,$adjudicationRaceCaseId,$adjudicationRaceBarrier,$adjudicationRaceRelease,$adjudicationRaceEnv):void{
+        if($caseId!==$adjudicationRaceCaseId||$adjudicationRaceHookFired)return;
+        $adjudicationRaceHookFired=true;
+        $adjudicationRaceChild=proc_open(array(PHP_BINARY,__DIR__.'/meet-settlement-review-race-helper.php'),array(0=>array('pipe','r'),1=>array('pipe','w'),2=>array('pipe','w')),$adjudicationRaceChildPipes,null,$adjudicationRaceEnv);
+        if(is_resource($adjudicationRaceChild))fclose($adjudicationRaceChildPipes[0]);
+        $deadline=microtime(true)+15.0;
+        while(is_resource($adjudicationRaceChild)&&!is_file($adjudicationRaceBarrier)&&microtime(true)<$deadline)usleep(25000);
+        $adjudicationRaceReleaser=proc_open(array(PHP_BINARY,'-r','usleep(1200000); file_put_contents($argv[1], "go");',$adjudicationRaceRelease),array(0=>array('pipe','r'),1=>array('pipe','w'),2=>array('pipe','w')),$adjudicationRaceReleaserPipes,null,$adjudicationRaceEnv);
+        if(is_resource($adjudicationRaceReleaser))fclose($adjudicationRaceReleaserPipes[0]);
+    };
+    add_action('dzn_phase_2a2p_before_settlement_acknowledgement',$adjudicationRaceHook,10,2);
+    $adjudicationRaceResult=null;$adjudicationRaceError=null;
+    try{
+        $adjudicationRaceResult=CanonicalAttendanceSettlementSystemActor::run(fn()=> $intake->settlePending($adjudicationRaceCaseId));
+    }catch(Throwable $error){
+        $adjudicationRaceError=$error;
+    }finally{
+        remove_action('dzn_phase_2a2p_before_settlement_acknowledgement',$adjudicationRaceHook,10);
+    }
+    if(is_resource($adjudicationRaceReleaser)){foreach($adjudicationRaceReleaserPipes as$pipe)if(is_resource($pipe))fclose($pipe);proc_close($adjudicationRaceReleaser);}
+    $adjudicationRaceOut='';$adjudicationRaceErr='';
+    if(is_array($adjudicationRaceChildPipes)){
+        if(isset($adjudicationRaceChildPipes[1])&&is_resource($adjudicationRaceChildPipes[1]))$adjudicationRaceOut=(string)stream_get_contents($adjudicationRaceChildPipes[1]);
+        if(isset($adjudicationRaceChildPipes[2])&&is_resource($adjudicationRaceChildPipes[2]))$adjudicationRaceErr=(string)stream_get_contents($adjudicationRaceChildPipes[2]);
+        foreach($adjudicationRaceChildPipes as$pipe)if(is_resource($pipe))fclose($pipe);
+    }
+    $adjudicationRaceChildExit=is_resource($adjudicationRaceChild)?proc_close($adjudicationRaceChild):-1;
+    $adjudicationRaceDecoded=json_decode($adjudicationRaceOut,true);
+    dzn_mas_assert($adjudicationRaceHookFired===true&&is_file($adjudicationRaceBarrier),'adjudication race must reach the acknowledgement hook and occurrence-locked barrier');
+    dzn_mas_assert($adjudicationRaceError===null,'acknowledgement racing adjudication must not deadlock: '.($adjudicationRaceError?$adjudicationRaceError->getMessage():'no-error'));
+    dzn_mas_assert(is_array($adjudicationRaceDecoded)&&$adjudicationRaceChildExit===0&&($adjudicationRaceDecoded['ok']??false)===true&&($adjudicationRaceDecoded['occurrence_locked']??false)===true&&($adjudicationRaceDecoded['mode']??'')==='adjudicate','adjudication helper must hold occurrence locks and complete through the shared order: '.wp_json_encode(array('exit'=>$adjudicationRaceChildExit,'stdout'=>$adjudicationRaceOut,'stderr'=>$adjudicationRaceErr)));
+    dzn_mas_assert((int)($adjudicationRaceDecoded['connection_id']??0)>0&&(int)$adjudicationRaceDecoded['connection_id']!==$adjudicationRaceParentConnection&&(string)($adjudicationRaceDecoded['database']??'')===$adjudicationRaceDatabase,'adjudication race must run on a second database connection');
+    dzn_mas_assert(is_array($adjudicationRaceResult)&&(string)($adjudicationRaceResult['state']??'')==='settled','settlement acknowledgement must converge after concurrent adjudication');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='adjudicate'",$adjudicationRaceCaseId))===1,'concurrent adjudication must record exactly one adjudication command');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='admin_adjudication'",$adjudicationRaceCaseId))===2,'concurrent adjudication must record its intent and final decisions');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$adjudicationRaceCaseId))===1,'acknowledgement racing adjudication must append exactly one settlement decision');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='settlement_completed'",$adjudicationRaceCaseId))===1,'acknowledgement racing adjudication must append exactly one settlement command');
+    $adjudicationRaceFinalCase=$caseFor((int)$adjudicationRaceOccurrence['lesson_id'],(int)$adjudicationRaceOccurrence['version_id']);
+    dzn_mas_assert($adjudicationRaceFinalCase!==null&&(string)$adjudicationRaceFinalCase->state==='settled','adjudication race must leave the case settled');
+    dzn_mas_assert($evidenceCount($adjudicationRaceCaseId)===$adjudicationRaceEvidenceBefore&&$outcomeCount((int)$adjudicationRaceOccurrence['lesson_id'])===1&&$lessonState((int)$adjudicationRaceOccurrence['lesson_id'])==='completed','adjudication race must preserve evidence, one delivered outcome and completion');
+}finally{
+    wp_set_current_user(1);
+    if($adjudicationRaceDir!==''&&is_dir($adjudicationRaceDir)){
+        foreach((array)glob($adjudicationRaceDir.'/*') as$file)if(is_file($file))@unlink($file);
+        @rmdir($adjudicationRaceDir);
+    }
 }
 
 echo "Meet attendance settlement runtime passed\n";

@@ -409,7 +409,7 @@ final class CanonicalAttendanceIntakeService {
             if($outcome==='settle_delivered')$settlement=$this->settlement->settleDelivered($caseId,true);
             else $this->publishPhaseOutcome($caseId,$outcome==='review_required'?'review_required':'teacher_non_delivery');
             $this->repository->begin();
-            $case=$this->repository->caseById($caseId,true);
+            $case=$this->hydrateDurableCase($caseId,'adjudicate_final');
             $state=$outcome==='settle_delivered'?'settled':'adjudicated';
             $decisionId=$this->recordDecision($case,'admin_adjudication',$state,null,'administrative_'.$outcome,array(),gmdate('Y-m-d H:i:s'),$actor,$settlement===null?null:(int)$settlement['outcome_id']);
             $this->insertCommand($digest,$payload,'adjudicate',$facts,$case,null,$state,$decisionId,gmdate('Y-m-d H:i:s'),$actor);
@@ -466,6 +466,7 @@ final class CanonicalAttendanceIntakeService {
         if(!$version)throw new \InvalidArgumentException('schedule_version_conflict');
         $latest=$versions?$versions[count($versions)-1]:null;
         if(!$latest||(int)$latest->id!==$scheduleVersionId)throw new \InvalidArgumentException('schedule_version_conflict');
+        if((int)($hint->teacher_assignment_id??0)>0)$this->lessons->assignmentById((int)$hint->teacher_assignment_id,true);
         do_action('dzn_phase_2a2p_occurrence_locked',$lessonId,$scheduleVersionId);
         // Staff confirmation revalidates the exact applicable, ended canonical occurrence under
         // these occurrence locks, before the case or claim is written. Generic historical intake
@@ -527,12 +528,30 @@ final class CanonicalAttendanceIntakeService {
         if((string)($lesson->lifecycle_state??'')==='cancelled')throw new \InvalidArgumentException('canonical_lesson_cancelled');
     }
 
-    /** A durable case is re-validated in full before any canonical consequence may be attempted. */
+    /**
+     * A durable case is re-validated in full before any canonical consequence may be attempted.
+     *
+     * Lock order matches the shared Phase-P writer order (identity root -> Lesson -> schedule
+     * versions -> Teacher assignment -> attendance case) so reassessment, adjudication and pending
+     * reassessment cannot deadlock against provider intake or settlement acknowledgement, which
+     * acquire the identity root first and the attendance case last.
+     */
     private function hydrateDurableCase(int $caseId,string $operation):object{
+        $hint=$this->repository->caseById($caseId);
+        if(!$hint)throw new \InvalidArgumentException('canonical_attendance_case_required');
+        $lessonHint=$this->lessons->lesson((int)$hint->lesson_id);
+        if(!$lessonHint||(string)($lessonHint->record_model??'')!=='canonical_term_lesson_v1')throw new \InvalidArgumentException('canonical_lesson_required');
+        $enrolmentHint=$this->lessons->enrolment((int)$lessonHint->enrolment_id);
+        if(!$enrolmentHint)throw new \InvalidArgumentException('canonical_enrolment_required');
+        $this->lessons->lockRoot($enrolmentHint);
+        $this->lessons->lesson((int)$hint->lesson_id,true);
+        $versions=$this->schedules->versionsForLesson((int)$hint->lesson_id,true);
+        if((int)($hint->teacher_assignment_id??0)>0)$this->lessons->assignmentById((int)$hint->teacher_assignment_id,true);
+        do_action('dzn_phase_2a2p_occurrence_locked',(int)$hint->lesson_id,(int)$hint->schedule_version_id);
         $case=$this->repository->caseById($caseId,true);
         if(!$case)throw new \InvalidArgumentException('canonical_attendance_case_required');
+        if((int)$case->lesson_id!==(int)$hint->lesson_id||(int)$case->schedule_version_id!==(int)$hint->schedule_version_id)throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
         if(!CanonicalAttendanceValidator::validForCase($caseId,$this->repository,$this->lessons,$this->schedules,true))throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
-        $versions=$this->schedules->versionsForLesson((int)$case->lesson_id,true);
         $latest=$versions?$versions[count($versions)-1]:null;
         if(!$latest||(int)$latest->id!==(int)$case->schedule_version_id)throw new \InvalidArgumentException('schedule_version_conflict');
         do_action('dzn_phase_2a2p_case_hydrated',$caseId,$operation);

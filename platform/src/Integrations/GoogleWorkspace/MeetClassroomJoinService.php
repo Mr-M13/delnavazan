@@ -202,11 +202,13 @@ final class MeetClassroomJoinService {
     }
 
     /**
-     * Resolve the central booking join target together with the exact classroom and confirmation
-     * version that authorised it, so the caller can stamp an attendance claim with that authorised
-     * binding rather than re-reading a newer occurrence after a reschedule.
+     * Resolve the central booking join target together with the exact classroom, confirmation
+     * version and sealed-reference projection identity that authorised it. The target URI is
+     * derived from the same opened reference that passed spaceMatches(), and the classroom's
+     * occurrence must exactly match the authorised confirmation occurrence. The caller stamps a
+     * booking claim with this binding rather than re-reading a newer occurrence after a reschedule.
      *
-     * @return array{target:string,classroom_id:int,confirmation_id:int,confirmation_version:int}|null
+     * @return array{target:string,classroom_id:int,confirmation_id:int,confirmation_version:int,reference_id:int}|null
      */
     public function authorisedBookingJoin(string $confirmationUid,string $role):?array{
         if(!in_array($role,array('teacher','student'),true))return null;
@@ -221,16 +223,42 @@ final class MeetClassroomJoinService {
         $classroom=$this->repository->activeClassroomForBooking((int)$row->confirmation_id);
         if(!$classroom||(int)($classroom->booking_confirmation_id??0)!==(int)$row->confirmation_id
             ||!MeetCoHostRule::isReady((string)$classroom->classroom_state,(string)($classroom->cohost_state??'')))return null;
-        $references=$this->openReferences($classroom);
-        if($references===null||!MeetCoHostRule::spaceMatches($classroom,$references))return null;
-        $uri=$this->openUri($classroom);
-        if($uri===null)return null;
+        // A newer confirmation occurrence paired with a stale classroom projection must never
+        // authorise a redirect or a claim for the mixed binding.
+        if((string)($classroom->starts_at_utc??'')!==(string)$row->starts_at_utc
+            ||(string)($classroom->ends_at_utc??'')!==(string)$row->ends_at_utc)return null;
+        do_action('dzn_meet_booking_join_before_reference_open',(int)$classroom->id,(int)$row->confirmation_id,$confirmationVersion);
+        $opened=$this->openVerifiedClassroomReference($classroom);
+        if($opened===null)return null;
         return array(
-            'target'=>$uri,
+            'target'=>$opened['uri'],
             'classroom_id'=>(int)$classroom->id,
             'confirmation_id'=>(int)$row->confirmation_id,
             'confirmation_version'=>$confirmationVersion,
+            'reference_id'=>$opened['reference_id'],
         );
+    }
+
+    /**
+     * Open the active classroom reference once and derive the redirect URI from that same opened
+     * reference after proving it matches the classroom space. A concurrent reference replacement
+     * can therefore never pair a URI with a space check performed against a different reference.
+     *
+     * @return array{uri:string,reference_id:int}|null
+     */
+    private function openVerifiedClassroomReference(object $classroom):?array{
+        $row=$this->repository->reference((int)$classroom->id);
+        if(!$row||(string)($row->state??'')!=='active')return null;
+        try{
+            $references=$this->vault->open('meet_classroom',(int)$classroom->id,$row);
+            if(!is_array($references)||!MeetCoHostRule::spaceMatches($classroom,$references))return null;
+            return array(
+                'uri'=>GoogleWorkspaceClassroomRule::meetUri($references['join_uri_reference']??''),
+                'reference_id'=>(int)$row->id,
+            );
+        }catch(\Throwable){
+            return null;
+        }
     }
 
     /**

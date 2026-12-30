@@ -112,9 +112,18 @@ final class CanonicalAttendanceReadService {
             if($decision->qualifying_overlap_seconds!==null)$recordedOverlap=(int)$decision->qualifying_overlap_seconds;
         }
         $latestAssessmentBasis=(string)($latestAssessmentDecision->decision_basis??'');
-        $historicalAssessmentFormat=in_array((string)($latestAssessmentDecision->decision_basis??''),array('automatically_eligible','review'),true);
+        // Allowlist the exact historical/unmarked assessment bases separately from the complete
+        // marked format. A malformed or truncated marker-bearing basis is corrupt metadata and must
+        // never silently fall back to unmarked compatibility (where overlap may equal the live value).
+        $historicalAssessmentFormat=in_array($latestAssessmentBasis,array('automatically_eligible','review'),true);
+        $unmarkedScopedAssessment=in_array($latestAssessmentBasis,array('scoped_automatically_eligible','scoped_review'),true);
         $decisionLegacyCorroborationMarker=null;
-        if(preg_match('/_l([a-f0-9]{16})$/D',$latestAssessmentBasis,$legacyMarkerMatch)===1)$decisionLegacyCorroborationMarker=$legacyMarkerMatch[1];
+        $markedAssessmentFormat=false;
+        if(preg_match('/^scoped_(?:automatically_eligible|review)_l([a-f0-9]{16})$/D',$latestAssessmentBasis,$legacyMarkerMatch)===1){
+            $markedAssessmentFormat=true;
+            $decisionLegacyCorroborationMarker=$legacyMarkerMatch[1];
+        }
+        if($latestAssessmentDecision!==null&&!$historicalAssessmentFormat&&!$unmarkedScopedAssessment&&!$markedAssessmentFormat)throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
         $reassessmentMatchesRecorded=$recordedOverlap===null||$recordedOverlap===(int)$assessment['seconds'];
         $legacyCorroborationChanged=$legacyMeetEvidence&&$decisionLegacyCorroborationMarker!==null&&$currentLegacyCorroborationMarker!==$decisionLegacyCorroborationMarker;
         $legacyCorroborationStatus='not_required';

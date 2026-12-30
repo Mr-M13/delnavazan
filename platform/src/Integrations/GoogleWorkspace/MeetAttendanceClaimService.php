@@ -83,21 +83,22 @@ final class MeetAttendanceClaimService {
      * authorised the join. The version is carried from join resolution and never re-read here; if
      * the classroom/confirmation binding is stale at persistence time the claim is skipped.
      */
-    public static function forAuthorizedBookingJoin(int $classroomId,int $confirmationId,int $confirmationVersion,string $role):void{
-        if($classroomId<1||$confirmationId<1||$confirmationVersion<1||!in_array($role,array('teacher','student'),true))return;
+    public static function forAuthorizedBookingJoin(int $classroomId,int $confirmationId,int $confirmationVersion,int $referenceId,string $role):void{
+        if($classroomId<1||$confirmationId<1||$confirmationVersion<1||$referenceId<1||!in_array($role,array('teacher','student'),true))return;
         $userId=(int)get_current_user_id();
         if($userId<1)return;
-        (new self())->recordAuthorizedBooking($classroomId,$confirmationId,$confirmationVersion,$role,$userId);
+        (new self())->recordAuthorizedBooking($classroomId,$confirmationId,$confirmationVersion,$referenceId,$role,$userId);
     }
 
     /**
      * Persist one booking join claim stamped with the authorised confirmation version after
-     * re-proving that the exact classroom/confirmation binding still matches it. Best-effort: any
-     * stale binding or write failure skips the claim and never blocks the join redirect.
+     * re-proving that the exact classroom/confirmation occurrence and sealed-reference projection
+     * binding still match it. Best-effort: any stale binding or write failure skips the claim and
+     * never blocks the join redirect.
      */
-    public function recordAuthorizedBooking(int $classroomId,int $confirmationId,int $confirmationVersion,string $role,int $userId,?int $at=null):bool{
-        if($classroomId<1||$confirmationId<1||$confirmationVersion<1||$userId<1||!in_array($role,array('teacher','student'),true))return false;
-        if(!$this->authorizedBookingBindingCurrent($classroomId,$confirmationId,$confirmationVersion))return false;
+    public function recordAuthorizedBooking(int $classroomId,int $confirmationId,int $confirmationVersion,int $referenceId,string $role,int $userId,?int $at=null):bool{
+        if($classroomId<1||$confirmationId<1||$confirmationVersion<1||$referenceId<1||$userId<1||!in_array($role,array('teacher','student'),true))return false;
+        if(!$this->authorizedBookingBindingCurrent($classroomId,$confirmationId,$confirmationVersion,$referenceId))return false;
         $timestamp=$at??time();
         try{
             $this->repository->insertEvent(array(
@@ -115,7 +116,7 @@ final class MeetAttendanceClaimService {
         }
     }
 
-    private function authorizedBookingBindingCurrent(int $classroomId,int $confirmationId,int $confirmationVersion):bool{
+    private function authorizedBookingBindingCurrent(int $classroomId,int $confirmationId,int $confirmationVersion,int $referenceId):bool{
         try{
             $classroom=$this->repository->classroom($classroomId);
             if(!$classroom||(int)($classroom->lesson_id??0)>0
@@ -127,6 +128,8 @@ final class MeetAttendanceClaimService {
                 ||(int)($confirmation->version??0)!==$confirmationVersion)return false;
             if((string)($classroom->starts_at_utc??'')!==(string)($confirmation->starts_at_utc??'')
                 ||(string)($classroom->ends_at_utc??'')!==(string)($confirmation->ends_at_utc??''))return false;
+            $reference=$this->repository->reference($classroomId);
+            if(!$reference||(string)($reference->state??'')!=='active'||(int)($reference->id??0)!==$referenceId)return false;
             return true;
         }catch(\Throwable){
             return false;

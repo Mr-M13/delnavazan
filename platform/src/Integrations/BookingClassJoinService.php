@@ -25,7 +25,7 @@ final class BookingClassJoinService {
      * Resolve the redirect target together with the exact central classroom/confirmation-version
      * binding that authorised it. The legacy Calendar fallback carries no classroom binding.
      *
-     * @return array{target:string,classroom_id:?int,confirmation_id:?int,confirmation_version:?int}
+     * @return array{target:string,classroom_id:?int,confirmation_id:?int,confirmation_version:?int,reference_id:?int}
      */
     public function resolveTarget(string $confirmationUid, string $role): array {
         $confirmationUid = trim($confirmationUid);
@@ -40,6 +40,7 @@ final class BookingClassJoinService {
                 'classroom_id'=>(int)$central['classroom_id'],
                 'confirmation_id'=>(int)$central['confirmation_id'],
                 'confirmation_version'=>(int)$central['confirmation_version'],
+                'reference_id'=>(int)$central['reference_id'],
             );
             if($centralService->hasActiveClassroomForBookingUid($confirmationUid))throw new \InvalidArgumentException('portal_capability_unknown');
         }
@@ -70,6 +71,7 @@ final class BookingClassJoinService {
             'classroom_id'=>null,
             'confirmation_id'=>(int) $row->confirmation_id,
             'confirmation_version'=>null,
+            'reference_id'=>null,
         );
     }
 

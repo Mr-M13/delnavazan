@@ -3778,8 +3778,8 @@ try{
 }
 
 // 5au. Settlement acknowledgement racing administrator reassessment shares the Phase-P
-// root -> Lesson/schedule/assignment -> case lock order and converges without deadlock or
-// duplicate settlement decisions/commands.
+// root -> Lesson/schedule/assignment -> case lock order and refuses a stale automatic attempt
+// after its assessment authority was superseded, without deadlock or duplicate settlement evidence.
 $reviewRaceDir='';
 try{
     $reviewRaceOccurrence=$occurrence($meetChain,'settlement-review-reassess-race',800);
@@ -3854,10 +3854,14 @@ try{
     dzn_mas_assert($reviewRaceError===null,'acknowledgement racing reassessment must not deadlock: '.($reviewRaceError?$reviewRaceError->getMessage():'no-error'));
     dzn_mas_assert(is_array($reviewRaceDecoded)&&$reviewRaceChildExit===0&&($reviewRaceDecoded['ok']??false)===true&&($reviewRaceDecoded['occurrence_locked']??false)===true&&($reviewRaceDecoded['mode']??'')==='reassess','reassessment helper must hold occurrence locks and complete through the shared order: '.wp_json_encode(array('exit'=>$reviewRaceChildExit,'stdout'=>$reviewRaceOut,'stderr'=>$reviewRaceErr)));
     dzn_mas_assert((int)($reviewRaceDecoded['connection_id']??0)>0&&(int)$reviewRaceDecoded['connection_id']!==$reviewRaceParentConnection&&(string)($reviewRaceDecoded['database']??'')===$reviewRaceDatabase,'reassessment race must run on a second database connection');
-    dzn_mas_assert(is_array($reviewRaceResult)&&(string)($reviewRaceResult['state']??'')==='settled','settlement acknowledgement must converge after concurrent reassessment');
+    dzn_mas_assert(is_array($reviewRaceResult)&&(string)($reviewRaceResult['state']??'')==='settlement_pending'&&!empty($reviewRaceResult['requires_review'])&&empty($reviewRaceResult['settlement']),'stale automatic acknowledgement must refuse after concurrent reassessment superseded its assessment authority');
     dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='reassess'",$reviewRaceCaseId))===1,'concurrent reassessment must record exactly one reassess command');
-    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$reviewRaceCaseId))===1,'acknowledgement racing reassessment must append exactly one settlement decision');
-    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='settlement_completed'",$reviewRaceCaseId))===1,'acknowledgement racing reassessment must append exactly one settlement command');
+    $reviewRaceLatest=(int)$wpdb->get_var($wpdb->prepare("SELECT latest_decision_id FROM {$p}canonical_attendance_cases WHERE id=%d",$reviewRaceCaseId));
+    $reviewRaceReassessDecision=(int)$wpdb->get_var($wpdb->prepare("SELECT result_decision_id FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='reassess'",$reviewRaceCaseId));
+    $reviewRaceCaseAfter=$caseFor((int)$reviewRaceOccurrence['lesson_id'],(int)$reviewRaceOccurrence['version_id']);
+    dzn_mas_assert($reviewRaceCaseAfter!==null&&(string)$reviewRaceCaseAfter->state==='settlement_pending'&&$reviewRaceLatest>0&&$reviewRaceLatest===$reviewRaceReassessDecision,'reassessment race must leave the newer automatic assessment as the pending case authority');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$reviewRaceCaseId))===0,'stale automatic acknowledgement after reassessment must append no settlement decision');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='settlement_completed'",$reviewRaceCaseId))===0,'stale automatic acknowledgement after reassessment must append no settlement command');
     dzn_mas_assert($evidenceCount($reviewRaceCaseId)===$reviewRaceEvidenceBefore&&$outcomeCount((int)$reviewRaceOccurrence['lesson_id'])===1&&$lessonState((int)$reviewRaceOccurrence['lesson_id'])==='completed','reassessment race must preserve evidence, one delivered outcome and completion');
 }finally{
     wp_set_current_user(1);
@@ -3868,7 +3872,8 @@ try{
 }
 
 // 5av. Settlement acknowledgement racing administrator adjudication (settle_delivered) shares the
-// same Phase-P lock order and converges without deadlock or duplicate settlement decisions/commands.
+// same Phase-P lock order and refuses the stale automatic acknowledgement after administrative
+// finalization won, without deadlock or duplicate settlement decisions/commands.
 $adjudicationRaceDir='';
 try{
     $adjudicationRaceOccurrence=$occurrence($meetChain,'settlement-review-adjudication-race',700);
@@ -3950,13 +3955,15 @@ try{
     dzn_mas_assert($adjudicationRaceError===null,'acknowledgement racing adjudication must not deadlock: '.($adjudicationRaceError?$adjudicationRaceError->getMessage():'no-error'));
     dzn_mas_assert(is_array($adjudicationRaceDecoded)&&$adjudicationRaceChildExit===0&&($adjudicationRaceDecoded['ok']??false)===true&&($adjudicationRaceDecoded['occurrence_locked']??false)===true&&($adjudicationRaceDecoded['mode']??'')==='adjudicate','adjudication helper must hold occurrence locks and complete through the shared order: '.wp_json_encode(array('exit'=>$adjudicationRaceChildExit,'stdout'=>$adjudicationRaceOut,'stderr'=>$adjudicationRaceErr)));
     dzn_mas_assert((int)($adjudicationRaceDecoded['connection_id']??0)>0&&(int)$adjudicationRaceDecoded['connection_id']!==$adjudicationRaceParentConnection&&(string)($adjudicationRaceDecoded['database']??'')===$adjudicationRaceDatabase,'adjudication race must run on a second database connection');
-    dzn_mas_assert(is_array($adjudicationRaceResult)&&(string)($adjudicationRaceResult['state']??'')==='settled','settlement acknowledgement must converge after concurrent adjudication');
+    dzn_mas_assert(is_array($adjudicationRaceResult)&&(string)($adjudicationRaceResult['state']??'')==='settled'&&!empty($adjudicationRaceResult['requires_review'])&&empty($adjudicationRaceResult['settlement'])&&empty($adjudicationRaceResult['already_settled']),'stale automatic acknowledgement must refuse after concurrent adjudication finalization won');
     dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='adjudicate'",$adjudicationRaceCaseId))===1,'concurrent adjudication must record exactly one adjudication command');
     dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='admin_adjudication'",$adjudicationRaceCaseId))===2,'concurrent adjudication must record its intent and final decisions');
-    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$adjudicationRaceCaseId))===1,'acknowledgement racing adjudication must append exactly one settlement decision');
-    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='settlement_completed'",$adjudicationRaceCaseId))===1,'acknowledgement racing adjudication must append exactly one settlement command');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$adjudicationRaceCaseId))===0,'stale automatic acknowledgement must append no settlement decision after administrative finalization');
+    dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='settlement_completed'",$adjudicationRaceCaseId))===0,'stale automatic acknowledgement must append no settlement command after administrative finalization');
     $adjudicationRaceFinalCase=$caseFor((int)$adjudicationRaceOccurrence['lesson_id'],(int)$adjudicationRaceOccurrence['version_id']);
     dzn_mas_assert($adjudicationRaceFinalCase!==null&&(string)$adjudicationRaceFinalCase->state==='settled','adjudication race must leave the case settled');
+    $adjudicationRaceLatestDecision=$adjudicationRaceFinalCase===null?null:$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE id=%d",(int)$adjudicationRaceFinalCase->latest_decision_id));
+    dzn_mas_assert($adjudicationRaceLatestDecision!==null&&(string)$adjudicationRaceLatestDecision->decision_kind==='admin_adjudication'&&(string)$adjudicationRaceLatestDecision->state_after==='settled'&&(string)$adjudicationRaceLatestDecision->decision_basis==='administrative_settle_delivered','adjudication finalization must remain the latest settled authority after stale automatic refusal');
     dzn_mas_assert($evidenceCount($adjudicationRaceCaseId)===$adjudicationRaceEvidenceBefore&&$outcomeCount((int)$adjudicationRaceOccurrence['lesson_id'])===1&&$lessonState((int)$adjudicationRaceOccurrence['lesson_id'])==='completed','adjudication race must preserve evidence, one delivered outcome and completion');
 }finally{
     wp_set_current_user(1);
@@ -4911,5 +4918,164 @@ $pinReuseOutcomeId=$outcomeCount($pinReuseLessonId)===1&&$outcome($pinReuseLesso
 $pinReusePins=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested' AND decision_basis='administrative_settle_delivered' AND result_outcome_id=%d",$pinReuseCaseId,$pinAOutcomeId));
 dzn_mas_assert($pinReuseLatestRow!==null&&(string)$pinReuseLatestRow->decision_kind==='admin_adjudication'&&(string)$pinReuseLatestRow->state_after==='settled'&&(int)$pinReuseLatestRow->result_outcome_id===$pinAOutcomeId,'fresh pin B final settlement must remain latest and linked to the exact delivered outcome');
 dzn_mas_assert($pinReuseOutcomeId===$pinAOutcomeId&&$pinReusePins===2&&$pinAStaleAfter['settlement_decisions']===0&&$pinAStaleAfter['settlement_commands']===0,'distinct pins A and B share the exact delivered outcome but stale A must append no settlement evidence');
+
+
+// 5bo. An automatic acknowledgement must bind to its attempted automatic assessment. If an
+// administrator publishes a newer same-outcome pin before the acknowledgement lock, the stale
+// automatic caller must refuse, append no settlement evidence, and leave the pin finalizable.
+[$autoPinRaceOccurrence,$autoPinRaceCase]=$pendingSettlementRaceFixture('automatic-ack-new-admin-pin-same-outcome',500,$claimChain);
+$autoPinRaceCaseId=(int)$autoPinRaceCase->id;
+$autoPinRaceLessonId=(int)$autoPinRaceOccurrence['lesson_id'];
+$autoPinRaceAdminKey=dzn_mas_key('auto-ack-admin-pin');
+$autoPinRaceAdminExpected=0;
+$autoPinRaceHookFired=false;$autoPinRacePinId=0;$autoPinRacePinOutcome=0;$autoPinRaceDecisionsAfterPin=0;$autoPinRaceCommandsAfterPin=0;
+$autoPinRaceInterrupt=function(int $caseId,int $outcomeId) use($autoPinRaceCaseId):void{
+    if($caseId===$autoPinRaceCaseId)throw new RuntimeException('simulated_admin_pin_before_auto_ack_finalization');
+};
+$autoPinRaceHook=function(int $caseId,int $outcomeId) use(&$autoPinRaceHookFired,&$autoPinRaceAdminExpected,&$autoPinRacePinId,&$autoPinRacePinOutcome,&$autoPinRaceDecisionsAfterPin,&$autoPinRaceCommandsAfterPin,$autoPinRaceCaseId,$autoPinRaceAdminKey,$autoPinRaceInterrupt,$intake,$wpdb,$p,$decisionCount):void{
+    if($caseId!==$autoPinRaceCaseId||$autoPinRaceHookFired)return;
+    $autoPinRaceHookFired=true;
+    $previousUser=get_current_user_id();
+    wp_set_current_user(1);
+    try{
+        $current=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_cases WHERE id=%d",$autoPinRaceCaseId));
+        dzn_mas_assert($current!==null,'auto-ack pin race fixture must read current case version');
+        $autoPinRaceAdminExpected=(int)$current->case_version;
+        add_action('dzn_phase_2a2p_before_adjudication_finalization',$autoPinRaceInterrupt,10,2);
+        try{
+            $intake->adjudicate($autoPinRaceCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$autoPinRaceAdminExpected),$autoPinRaceAdminKey);
+        }catch(Throwable $error){
+            if(!($error instanceof RuntimeException&&$error->getMessage()==='simulated_admin_pin_before_auto_ack_finalization'))throw $error;
+        }finally{
+            remove_action('dzn_phase_2a2p_before_adjudication_finalization',$autoPinRaceInterrupt,10);
+        }
+        $pinRow=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested' AND decision_basis='administrative_settle_delivered' ORDER BY decision_sequence DESC,id DESC LIMIT 1",$autoPinRaceCaseId));
+        dzn_mas_assert($pinRow!==null,'auto-ack pin race must publish an administrative settlement pin');
+        $autoPinRacePinId=(int)$pinRow->id;
+        $autoPinRacePinOutcome=(int)$pinRow->result_outcome_id;
+        $autoPinRaceDecisionsAfterPin=$decisionCount($autoPinRaceCaseId);
+        $autoPinRaceCommandsAfterPin=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d",$autoPinRaceCaseId));
+    }finally{
+        wp_set_current_user($previousUser);
+    }
+};
+add_action('dzn_phase_2a2p_before_settlement_acknowledgement',$autoPinRaceHook,10,2);
+$autoPinRaceResult=null;$autoPinRaceError=null;
+try{
+    $autoPinRaceResult=CanonicalAttendanceSettlementSystemActor::run(fn()=> $intake->settlePending($autoPinRaceCaseId));
+}catch(Throwable $error){
+    $autoPinRaceError=$error;
+}finally{
+    remove_action('dzn_phase_2a2p_before_settlement_acknowledgement',$autoPinRaceHook,10);
+    wp_set_current_user(1);
+}
+dzn_mas_assert($autoPinRaceHookFired===true&&$autoPinRacePinId>0&&$autoPinRacePinOutcome>0&&$autoPinRaceDecisionsAfterPin>0,'auto-ack pin race must publish a newer same-outcome administrative pin while automatic acknowledgement is paused');
+dzn_mas_assert($autoPinRaceError===null&&is_array($autoPinRaceResult)&&(string)($autoPinRaceResult['state']??'')==='settlement_pending'&&!empty($autoPinRaceResult['requires_review'])&&empty($autoPinRaceResult['already_settled'])&&empty($autoPinRaceResult['settlement']),'stale automatic acknowledgement must refuse and report review while preserving the newer administrative pin');
+$autoPinRaceCaseAfter=$caseFor($autoPinRaceLessonId,(int)$autoPinRaceOccurrence['version_id']);
+$autoPinRaceEffective=$outcome($autoPinRaceLessonId);
+dzn_mas_assert($autoPinRaceCaseAfter!==null&&(string)$autoPinRaceCaseAfter->state==='settlement_pending'&&(int)$autoPinRaceCaseAfter->latest_decision_id===$autoPinRacePinId&&$autoPinRaceEffective!==null&&(int)$autoPinRaceEffective->id===$autoPinRacePinOutcome&&(string)$autoPinRaceEffective->outcome_code==='delivered','stale automatic acknowledgement must leave the exact administrative pin as latest pending authority');
+dzn_mas_assert($decisionCount($autoPinRaceCaseId)===$autoPinRaceDecisionsAfterPin&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d",$autoPinRaceCaseId))===$autoPinRaceCommandsAfterPin&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$autoPinRaceCaseId))===0&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='settlement_completed'",$autoPinRaceCaseId))===0,'stale automatic acknowledgement must append no decision, command or settlement evidence against the newer pin');
+$autoPinRaceAdminResult=$intake->adjudicate($autoPinRaceCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$autoPinRaceAdminExpected),$autoPinRaceAdminKey);
+dzn_mas_assert((string)($autoPinRaceAdminResult['state']??'')==='settled'&&!empty($autoPinRaceAdminResult['idempotent'])&&(int)($autoPinRaceAdminResult['pin_decision_id']??0)===$autoPinRacePinId,'the original administrative pin command must remain finalizable by exact replay after stale automatic refusal');
+$autoPinRaceFinalCase=$caseFor($autoPinRaceLessonId,(int)$autoPinRaceOccurrence['version_id']);
+$autoPinRaceLatest=$autoPinRaceFinalCase===null?null:$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE id=%d",(int)$autoPinRaceFinalCase->latest_decision_id));
+dzn_mas_assert($autoPinRaceFinalCase!==null&&(string)$autoPinRaceFinalCase->state==='settled'&&$autoPinRaceLatest!==null&&(string)$autoPinRaceLatest->decision_kind==='admin_adjudication'&&(string)$autoPinRaceLatest->state_after==='settled'&&(string)$autoPinRaceLatest->decision_basis==='administrative_settle_delivered'&&(int)$autoPinRaceLatest->result_outcome_id===$autoPinRacePinOutcome,'original administrative reconciliation must finalize its exact published outcome');
+dzn_mas_assert($outcomeCount($autoPinRaceLessonId)===1&&$lessonState($autoPinRaceLessonId)==='completed'&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$autoPinRaceCaseId))===0,'administrative replay must preserve the single delivered outcome and completion without automatic settlement evidence');
+
+// 5bp. Pin A that already completed the Lesson and paused before acknowledgement must not report
+// convergence or append evidence after pin B replaces it, reuses the exact delivered outcome and
+// commits its own settlement command; exact pin identity remains binding.
+[$pinReplaceOccurrence,$pinReplaceCase]=$pendingSettlementRaceFixture('settlement-ack-pin-replaced-by-settled-pin-b',500,$tieChain);
+$pinReplaceCaseId=(int)$pinReplaceCase->id;
+$pinReplaceLessonId=(int)$pinReplaceOccurrence['lesson_id'];
+$pinReplaceInitialExpected=(int)$pinReplaceCase->case_version;
+$pinReplaceAKey=dzn_mas_key('pin-replace-a');
+$pinReplaceAInterrupt=function(int $caseId,int $outcomeId) use($pinReplaceCaseId):void{
+    if($caseId===$pinReplaceCaseId)throw new RuntimeException('simulated_pin_a_before_finalization');
+};
+add_action('dzn_phase_2a2p_before_adjudication_finalization',$pinReplaceAInterrupt,10,2);
+$pinReplaceACaught=null;
+try{
+    $intake->adjudicate($pinReplaceCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$pinReplaceInitialExpected),$pinReplaceAKey);
+}catch(Throwable $error){
+    $pinReplaceACaught=$error;
+}finally{
+    remove_action('dzn_phase_2a2p_before_adjudication_finalization',$pinReplaceAInterrupt,10);
+    wp_set_current_user(1);
+}
+dzn_mas_assert($pinReplaceACaught instanceof RuntimeException&&$pinReplaceACaught->getMessage()==='simulated_pin_a_before_finalization','pin replacement fixture must pause pin A after completion before finalization');
+$pinReplaceAPin=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested' AND decision_basis='administrative_settle_delivered' ORDER BY decision_sequence DESC,id DESC LIMIT 1",$pinReplaceCaseId));
+$pinReplaceAPinId=(int)($pinReplaceAPin->id??0);
+$pinReplaceOutcomeId=(int)($pinReplaceAPin->result_outcome_id??0);
+dzn_mas_assert($pinReplaceAPinId>0&&$pinReplaceOutcomeId>0&&$lessonState($pinReplaceLessonId)==='completed'&&$outcomeCount($pinReplaceLessonId)===1,'pin A fixture must hold a pending administrative pin for one completed delivered outcome');
+$pinReplaceHookFired=false;$pinReplaceBResult=null;$pinReplaceBSnapshot=null;$pinReplaceBExpected=0;
+$pinReplaceBKey=dzn_mas_key('pin-replace-b');
+$pinReplaceCloseKey=dzn_mas_key('pin-replace-close-a');
+$pinReplaceBInterrupt=function(int $caseId,int $outcomeId) use($pinReplaceCaseId):void{
+    if($caseId===$pinReplaceCaseId)throw new RuntimeException('simulated_pin_b_before_finalization');
+};
+$pinReplaceAckHook=function(int $caseId,int $outcomeId) use(&$pinReplaceHookFired,&$pinReplaceBResult,&$pinReplaceBSnapshot,&$pinReplaceBExpected,&$pinReplaceBInterrupt,$pinReplaceCaseId,$pinReplaceLessonId,$pinReplaceOutcomeId,$pinReplaceBKey,$pinReplaceCloseKey,$intake,$wpdb,$p):void{
+    if($caseId!==$pinReplaceCaseId||$pinReplaceHookFired)return;
+    $pinReplaceHookFired=true;
+    $previousUser=get_current_user_id();
+    wp_set_current_user(1);
+    try{
+        $current=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_cases WHERE id=%d",$pinReplaceCaseId));
+        dzn_mas_assert($current!==null,'pin replacement fixture must read current case version');
+        $closed=$intake->adjudicate($pinReplaceCaseId,array('adjudication'=>'record_no_change','expected_case_version'=>(int)$current->case_version),$pinReplaceCloseKey);
+        dzn_mas_assert((string)($closed['state']??'')==='closed_no_change','pin replacement fixture must close pin A disposition');
+        $closedRow=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_cases WHERE id=%d",$pinReplaceCaseId));
+        dzn_mas_assert($closedRow!==null,'pin replacement fixture must read closed case version');
+        $pinReplaceBExpected=(int)$closedRow->case_version;
+        add_action('dzn_phase_2a2p_before_adjudication_finalization',$pinReplaceBInterrupt,10,2);
+        try{
+            $intake->adjudicate($pinReplaceCaseId,array('adjudication'=>'settle_delivered','expected_case_version'=>$pinReplaceBExpected),$pinReplaceBKey);
+        }catch(Throwable $error){
+            if(!($error instanceof RuntimeException&&$error->getMessage()==='simulated_pin_b_before_finalization'))throw $error;
+        }finally{
+            remove_action('dzn_phase_2a2p_before_adjudication_finalization',$pinReplaceBInterrupt,10);
+        }
+        $pinB=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested' AND decision_basis='administrative_settle_delivered' ORDER BY decision_sequence DESC,id DESC LIMIT 1",$pinReplaceCaseId));
+        dzn_mas_assert($pinB!==null&&(int)$pinB->result_outcome_id===$pinReplaceOutcomeId,'fresh pin B must reuse the exact delivered outcome');
+        $pinReplaceBResult=$intake->settlePending($pinReplaceCaseId);
+        dzn_mas_assert(is_array($pinReplaceBResult)&&(string)($pinReplaceBResult['state']??'')==='settled'&&empty($pinReplaceBResult['requires_review']),'fresh pin B must settle and commit its own settlement acknowledgement');
+        $pinReplaceBSnapshot=array(
+            'case_version'=>(int)$wpdb->get_var($wpdb->prepare("SELECT case_version FROM {$p}canonical_attendance_cases WHERE id=%d",$pinReplaceCaseId)),
+            'decisions'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d",$pinReplaceCaseId)),
+            'commands'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d",$pinReplaceCaseId)),
+            'settlement_decisions'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$pinReplaceCaseId)),
+            'settlement_commands'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='settlement_completed'",$pinReplaceCaseId)),
+            'outcomes'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d",$pinReplaceLessonId)),
+        );
+    }finally{
+        wp_set_current_user($previousUser);
+    }
+};
+add_action('dzn_phase_2a2p_before_settlement_acknowledgement',$pinReplaceAckHook,10,2);
+$pinReplaceStaleResult=null;$pinReplaceStaleError=null;
+try{
+    $pinReplaceStaleResult=CanonicalAttendanceSettlementSystemActor::run(fn()=> $intake->settlePending($pinReplaceCaseId));
+}catch(Throwable $error){
+    $pinReplaceStaleError=$error;
+}finally{
+    remove_action('dzn_phase_2a2p_before_settlement_acknowledgement',$pinReplaceAckHook,10);
+    wp_set_current_user(1);
+}
+dzn_mas_assert($pinReplaceHookFired===true&&is_array($pinReplaceBResult)&&is_array($pinReplaceBSnapshot)&&$pinReplaceBSnapshot['settlement_decisions']===1&&$pinReplaceBSnapshot['settlement_commands']===1,'pin replacement fixture must settle fresh pin B for the same delivered outcome and commit its settlement command while stale pin A is paused');
+dzn_mas_assert($pinReplaceStaleError===null&&is_array($pinReplaceStaleResult)&&(string)($pinReplaceStaleResult['state']??'')==='settled'&&!empty($pinReplaceStaleResult['requires_review'])&&empty($pinReplaceStaleResult['already_settled'])&&empty($pinReplaceStaleResult['settlement']),'stale pin A acknowledgement must refuse without reporting pin B convergence or settling');
+$pinReplaceAfterA=array(
+    'case_version'=>(int)$wpdb->get_var($wpdb->prepare("SELECT case_version FROM {$p}canonical_attendance_cases WHERE id=%d",$pinReplaceCaseId)),
+    'decisions'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d",$pinReplaceCaseId)),
+    'commands'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d",$pinReplaceCaseId)),
+    'settlement_decisions'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_completed'",$pinReplaceCaseId)),
+    'settlement_commands'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_commands WHERE case_id=%d AND operation='settlement_completed'",$pinReplaceCaseId)),
+    'outcomes'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d",$pinReplaceLessonId)),
+);
+dzn_mas_assert($pinReplaceAfterA===$pinReplaceBSnapshot,'stale pin A acknowledgement must append no decision, command, settlement evidence or outcome after pin B settled');
+$pinReplaceFinalCase=$caseFor($pinReplaceLessonId,(int)$pinReplaceOccurrence['version_id']);
+$pinReplaceLatest=$pinReplaceFinalCase===null?null:$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE id=%d",(int)$pinReplaceFinalCase->latest_decision_id));
+$pinReplacePinB=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested' AND decision_basis='administrative_settle_delivered' ORDER BY decision_sequence DESC,id DESC LIMIT 1",$pinReplaceCaseId));
+dzn_mas_assert($pinReplaceLatest!==null&&$pinReplacePinB!==null&&(string)$pinReplaceLatest->decision_kind==='settlement_completed'&&(string)$pinReplaceLatest->state_after==='settled'&&(int)$pinReplaceLatest->result_outcome_id===$pinReplaceOutcomeId&&(int)$pinReplaceLatest->decision_sequence===(int)$pinReplacePinB->decision_sequence+1,'fresh pin B settlement must remain the exact latest recorded winner for the reused delivered outcome');
+dzn_mas_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='settlement_requested' AND decision_basis='administrative_settle_delivered' AND result_outcome_id=%d",$pinReplaceCaseId,$pinReplaceOutcomeId))===2&&$outcomeCount($pinReplaceLessonId)===1&&$lessonState($pinReplaceLessonId)==='completed','distinct pins A and B must share the exact delivered outcome without stale pin A convergence');
 
 echo "Meet attendance settlement runtime passed\n";

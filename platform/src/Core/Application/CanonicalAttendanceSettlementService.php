@@ -49,11 +49,12 @@ final class CanonicalAttendanceSettlementService {
      *
      * @return array{lesson_id:int,outcome_id:int,lesson_state:string,converged:bool}
      */
-    public function settleDelivered(int $caseId,bool $adjudicated=false,?int $expectedPinDecisionId=null):array{
+    public function settleDelivered(int $caseId,bool $adjudicated=false,?int $expectedPinDecisionId=null,?int $expectedAutomaticDecisionId=null):array{
         // P-2: only a durable, fully validated Phase-P case may reach canonical authority, and only
         // when a durable settlement intent is already recorded for it.
         $case=$this->repository->caseById($caseId);
         if(!$case)throw new \InvalidArgumentException('canonical_attendance_case_required');
+        if($expectedPinDecisionId!==null&&$expectedAutomaticDecisionId!==null)throw new \InvalidArgumentException('attendance_settlement_review_required');
         $attemptedPin=null;
         if($expectedPinDecisionId!==null){
             if($expectedPinDecisionId<1)throw new \InvalidArgumentException('attendance_settlement_review_required');
@@ -65,6 +66,7 @@ final class CanonicalAttendanceSettlementService {
                 ||(int)($pinRow->result_outcome_id??0)<1)throw new \InvalidArgumentException('attendance_settlement_review_required');
             $attemptedPin=$pinRow;
         }
+        if($expectedAutomaticDecisionId!==null&&$expectedAutomaticDecisionId<0)throw new \InvalidArgumentException('attendance_settlement_review_required');
         $state=(string)$case->state;
         $enteredSettled=$state==='settled';
         if(!in_array($state,array('settlement_pending','settled'),true))throw new \InvalidArgumentException('attendance_settlement_not_pending');
@@ -76,6 +78,11 @@ final class CanonicalAttendanceSettlementService {
         $uid=(string)$case->uid;
         $latestDecision=$this->repository->latestDecision($caseId);
         $adminIntent=$attemptedPin!==null?true:$this->isAdministrativeSettlementIntent($latestDecision);
+        if($expectedAutomaticDecisionId!==null&&$adminIntent){
+            // An automatic attempt is bound to its own assessment authority and must never adopt
+            // or converge a newer administrative intent/pin.
+            throw new \InvalidArgumentException('attendance_settlement_review_required');
+        }
         $pinnedAdminOutcomeId=$attemptedPin!==null?(int)$attemptedPin->result_outcome_id:($adminIntent?$this->administrativeSettlementIntentOutcome($latestDecision):0);
         $adminPinDecisionId=$attemptedPin!==null?(int)$attemptedPin->id:(($adminIntent&&$pinnedAdminOutcomeId>0&&(string)($latestDecision->decision_kind??'')==='settlement_requested')?(int)$latestDecision->id:0);
         do_action('dzn_phase_2a2p_before_settlement_state_recheck',$caseId,$state);
@@ -110,6 +117,12 @@ final class CanonicalAttendanceSettlementService {
                     throw new \InvalidArgumentException('attendance_settlement_review_required');
                 }
                 $settledConvergence=true;
+            }elseif($expectedAutomaticDecisionId!==null){
+                // Automatic convergence is convergence-only and bound to the exact attempted
+                // automatic assessment plus its immediate recorded settlement_completed winner.
+                $settledOutcomeId=$this->exactAutomaticSettlementOutcome($caseId,(int)$expectedAutomaticDecisionId,false);
+                if($settledOutcomeId<1)throw new \InvalidArgumentException('attendance_settlement_review_required');
+                $settledConvergence=true;
             }else{
                 $settledOutcomeId=$this->settledOutcomeId($caseId);
                 if($settledOutcomeId<1)throw new \InvalidArgumentException('attendance_settlement_review_required');
@@ -132,7 +145,7 @@ final class CanonicalAttendanceSettlementService {
         $automaticDecisionId=0;
         $automaticPredecessorId=0;
         if(!$settledConvergence&&$state==='settlement_pending'&&!$adjudicated&&!$adminIntent){
-            $automaticDecisionId=(int)($case->latest_decision_id??0);
+            $automaticDecisionId=$expectedAutomaticDecisionId!==null?(int)$expectedAutomaticDecisionId:(int)($case->latest_decision_id??0);
             $gate=$this->automaticSettlementGate($case);
             if(empty($gate['allowed']))throw new \InvalidArgumentException('attendance_settlement_review_required');
             if(!empty($gate['delivered_outcome_id']))$observedDeliveredOutcomeId=(int)$gate['delivered_outcome_id'];
@@ -230,7 +243,9 @@ final class CanonicalAttendanceSettlementService {
             // downstream capture from a no-longer-authoritative attendance intent.
             $this->assertAdministrativePinAuthoritative($caseId,$adminPinDecisionId,$deliveredOutcomeId,false);
         }elseif($automaticDecisionId>0){
-            if($this->isExactSettledConvergence($caseId,$deliveredOutcomeId,null,false)){
+            $exactAutomaticOutcome=$this->exactAutomaticSettlementOutcome($caseId,$automaticDecisionId,false);
+            if($exactAutomaticOutcome>0){
+                if($exactAutomaticOutcome!==$deliveredOutcomeId)throw new \InvalidArgumentException('attendance_settlement_review_required');
                 return $this->convergedSettlementResult($lessonId,$deliveredOutcomeId);
             }
             $this->assertAutomaticAssessmentAuthoritative($caseId,$automaticDecisionId,false);
@@ -264,6 +279,28 @@ final class CanonicalAttendanceSettlementService {
         return array('lesson_id'=>$lessonId,'outcome_id'=>$verified,'lesson_state'=>'completed','converged'=>true,'concurrent_winner'=>true);
     }
 
+    /**
+     * Exact delivered outcome recorded by the immediate settlement_completed winner for the
+     * attempted automatic assessment, or 0 when that attempt is not the recorded winner.
+     */
+    private function exactAutomaticSettlementOutcome(int $caseId,int $automaticDecisionId,bool $lock=false):int{
+        if($automaticDecisionId<1)return 0;
+        $case=$this->repository->caseById($caseId,$lock);
+        if(!$case||(string)$case->state!=='settled'||$case->latest_decision_id===null)return 0;
+        $latest=$this->repository->decision((int)$case->latest_decision_id,$lock);
+        if(!$latest||(int)$latest->case_id!==$caseId
+            ||(string)($latest->decision_kind??'')!=='settlement_completed'
+            ||(string)($latest->state_after??'')!=='settled'
+            ||(string)($latest->decision_basis??'')!=='accepted')return 0;
+        $outcomeId=(int)($latest->result_outcome_id??0);
+        if($outcomeId<1)return 0;
+        $attempt=$this->repository->decision($automaticDecisionId,$lock);
+        if(!$attempt||(int)$attempt->case_id!==$caseId
+            ||!in_array((string)($attempt->decision_kind??''),array('assessment','anomaly_opened','late_evidence_review'),true))return 0;
+        if((int)$latest->decision_sequence!==(int)$attempt->decision_sequence+1)return 0;
+        return $outcomeId;
+    }
+
     /** True only when the case is settled with the exact outcome linked to the exact pin (when supplied). */
     private function isExactSettledConvergence(int $caseId,int $outcomeId,?int $pinDecisionId=null,bool $lock=false):bool{
         if($outcomeId<1)return false;
@@ -291,9 +328,9 @@ final class CanonicalAttendanceSettlementService {
     /** Prove the automatic assessment identity is still the authoritative pending attendance state. */
     private function assertAutomaticAssessmentAuthoritative(int $caseId,int $decisionId,bool $lock=false):void{
         $case=$this->repository->caseById($caseId,$lock);
-        if(!$case||(string)$case->state!=='settlement_pending')throw new \InvalidArgumentException('attendance_settlement_not_pending');
+        if(!$case||(string)$case->state!=='settlement_pending')throw new \InvalidArgumentException('attendance_settlement_review_required');
         $latest=$case->latest_decision_id===null?0:(int)$case->latest_decision_id;
-        if($latest!==$decisionId)throw new \InvalidArgumentException('attendance_settlement_not_pending');
+        if($latest!==$decisionId)throw new \InvalidArgumentException('attendance_settlement_review_required');
         if($decisionId>0){
             $decision=$this->repository->decision($decisionId,$lock);
             if(!$decision||!in_array((string)$decision->decision_kind,array('assessment','anomaly_opened','late_evidence_review'),true)){

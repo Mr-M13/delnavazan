@@ -110,6 +110,7 @@ if ($mode === 'setup') {
         $p . 'commercial_commands' => $p . 'commercial_commands_hidden',
         $p . 'canonical_attendance_cases' => $p . 'canonical_attendance_cases_hidden',
         $p . 'teacher_principal_links' => $p . 'teacher_principal_links_hidden',
+        $p . 'teacher_availability_rules' => $p . 'teacher_availability_rules_hidden',
     );
     $broken = array();
     foreach ($renames as $from => $to) {
@@ -493,9 +494,9 @@ if ($mode === 'setup') {
 } elseif ($mode === 'availability_fixture') {
     $now = gmdate('Y-m-d H:i:s');
     $teacherId = 424242;
-    $wpdb->query($wpdb->prepare("DELETE FROM {$p}teacher_availability_rules WHERE teacher_id=%d", $teacherId));
-    $wpdb->query($wpdb->prepare("DELETE FROM {$p}teacher_availability_profiles WHERE teacher_id=%d", $teacherId));
-    $wpdb->query($wpdb->prepare("DELETE FROM {$p}teacher_availability_instrument_states WHERE teacher_id=%d", $teacherId));
+    dzn_release_diagnostic_runtime_assert($wpdb->query("DELETE FROM {$p}teacher_availability_rules") !== false, 'availability rules reset failed: ' . $wpdb->last_error);
+    dzn_release_diagnostic_runtime_assert($wpdb->query("DELETE FROM {$p}teacher_availability_profiles") !== false, 'availability profiles reset failed: ' . $wpdb->last_error);
+    dzn_release_diagnostic_runtime_assert($wpdb->query("DELETE FROM {$p}teacher_availability_instrument_states") !== false, 'availability instrument states reset failed: ' . $wpdb->last_error);
     $profileInserted = $wpdb->insert($p . 'teacher_availability_profiles', array(
         'teacher_id' => $teacherId, 'timezone' => 'UTC', 'status' => 'active', 'version' => 1,
         'reason_code' => null, 'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
@@ -528,6 +529,100 @@ if ($mode === 'setup') {
     ));
     dzn_release_diagnostic_runtime_assert($stateInserted !== false, 'availability instrument state fixture failed: ' . $wpdb->last_error);
     echo json_encode(array('availability_fixture' => true, 'profile_id' => $profileId, 'rule_count' => count($rules))), "\n";
+} elseif ($mode === 'review_case_fixture') {
+    $now = gmdate('Y-m-d H:i:s');
+    $uid = static function (string $prefix): string {
+        return substr($prefix . bin2hex(random_bytes(16)), 0, 26);
+    };
+    $insert = static function (string $table, array $data, string $label) use ($wpdb, $p): int {
+        $ok = $wpdb->insert($p . $table, $data);
+        dzn_release_diagnostic_runtime_assert($ok !== false && (int) $wpdb->insert_id > 0, $label . ' failed: ' . $wpdb->last_error);
+        return (int) $wpdb->insert_id;
+    };
+    $startA = '2031-01-02 03:04:00'; $endA = '2031-01-02 03:34:00'; $windowA = '2031-01-02 04:04:00';
+    $startB = '2031-01-03 05:06:00'; $endB = '2031-01-03 05:36:00'; $windowB = '2031-01-03 06:06:00';
+    $instrumentId = $insert('instruments', array(
+        'uid' => $uid('RDI'), 'reference_code' => 'RDI-RD999999', 'slug' => 'rd-fixture-instrument',
+        'name_fa' => 'Synthetic Review Instrument', 'name_en' => 'Synthetic Review Instrument',
+        'status' => 'active', 'created_at' => $now, 'updated_at' => $now,
+    ), 'review instrument fixture');
+    $courseId = $insert('courses', array(
+        'uid' => $uid('RDC'), 'reference_code' => 'RDC-RD999999', 'instrument_id' => $instrumentId,
+        'name_fa' => 'Synthetic Review Course', 'name_en' => 'Synthetic Review Course',
+        'course_type' => 'standard', 'status' => 'active', 'default_duration_minutes' => 30, 'default_buffer_minutes' => 0,
+        'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+    ), 'review course fixture');
+    $studentId = $insert('students', array(
+        'uid' => $uid('RDS'), 'reference_code' => 'DZN-STU-RD999999', 'status' => 'active',
+        'display_name' => 'Synthetic Review Student Secret', 'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+    ), 'review student fixture');
+    $teacherId = $insert('teachers', array(
+        'uid' => $uid('RDT'), 'reference_code' => 'DZN-TRM-RD999999', 'status' => 'active',
+        'display_name' => 'Synthetic Review Teacher Secret', 'timezone' => 'UTC',
+        'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+    ), 'review teacher fixture');
+    $enrolmentId = $insert('enrolments', array(
+        'uid' => $uid('RDE'), 'reference_code' => 'DZN-ENR-RD999999', 'student_id' => $studentId, 'teacher_id' => $teacherId,
+        'course_id' => $courseId, 'status' => 'active', 'record_model' => 'canonical_student_course_v1',
+        'lifecycle_state' => 'current', 'applicable_slot' => 1, 'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+    ), 'review enrolment fixture');
+    $termId = $insert('terms', array(
+        'uid' => $uid('RDT'), 'reference_code' => 'DZN-TRM-RDTERM', 'enrolment_id' => $enrolmentId,
+        'sequence_number' => 1, 'status' => 'active', 'lesson_allocation' => 12, 'replacement_allowance' => 2,
+        'payment_state' => 'not_applicable', 'record_model' => 'canonical_enrolment_term_v1',
+        'lifecycle_state' => 'current', 'applicable_slot' => 1, 'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+    ), 'review term fixture');
+    $assignmentId = $insert('teacher_assignments', array(
+        'uid' => $uid('RDA'), 'reference_code' => 'DZN-TAS-RD999999', 'enrolment_id' => $enrolmentId, 'teacher_id' => $teacherId,
+        'assignment_sequence' => 1, 'state' => 'assigned', 'applicable_slot' => 1, 'assignment_origin' => 'initial',
+        'assigned_at' => $now, 'assigned_by' => 1, 'created_at' => $now, 'created_by' => 1,
+    ), 'review assignment fixture');
+    $lessonId = $insert('lessons', array(
+        'uid' => $uid('RDL'), 'reference_code' => 'RD-LESSON-1', 'student_id' => $studentId, 'teacher_id' => $teacherId,
+        'course_id' => $courseId, 'enrolment_id' => $enrolmentId, 'term_id' => $termId, 'lesson_type' => 'standard',
+        'status' => 'scheduled', 'sequence_number' => 1, 'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+        'record_model' => 'canonical_term_lesson_v1', 'lifecycle_state' => 'authorised', 'canonical_sequence' => 1,
+        'teacher_assignment_id' => $assignmentId,
+    ), 'review lesson fixture');
+    $versionId = $insert('canonical_lesson_schedule_versions', array(
+        'uid' => $uid('RDV'), 'lesson_id' => $lessonId, 'version_number' => 1, 'applicable_slot' => 1,
+        'enrolment_id' => $enrolmentId, 'term_id' => $termId, 'teacher_assignment_id' => $assignmentId, 'teacher_id' => $teacherId,
+        'starts_at_utc' => $startA, 'ends_at_utc' => $endA, 'duration_minutes' => 30, 'buffer_minutes' => 0,
+        'duration_source' => 'course_default', 'occupied_ends_at_utc' => $endA,
+        'schedule_timezone' => 'UTC', 'local_wall_date' => '2031-01-02', 'local_wall_time' => '03:04:00',
+        'availability_basis' => 'teacher_availability', 'reason_code' => 'scheduled',
+        'evidence_channel' => 'staff_record', 'evidence_reference_digest' => hash('sha256', 'rd-review-schedule'),
+        'evidence_at' => $now, 'created_at' => $now, 'created_by' => 1,
+    ), 'review schedule version fixture');
+    $caseA = $insert('canonical_attendance_cases', array(
+        'uid' => $uid('RDC'), 'lesson_id' => $lessonId, 'schedule_version_id' => $versionId, 'enrolment_id' => $enrolmentId,
+        'term_id' => $termId, 'student_id' => $studentId, 'teacher_id' => $teacherId, 'teacher_assignment_id' => $assignmentId,
+        'occurrence_start_utc' => $startA, 'occurrence_end_utc' => $endA, 'window_end_utc' => $windowA,
+        'rule_version' => 'canonical_attendance_presence_v3', 'cutover_policy_id' => 1, 'state' => 'ready_for_review',
+        'case_version' => 1, 'latest_decision_id' => null, 'created_at' => $now, 'created_by' => 1, 'updated_at' => $now, 'updated_by' => 1,
+    ), 'review attendance case A fixture');
+    $caseB = $insert('canonical_attendance_cases', array(
+        'uid' => $uid('RDC'), 'lesson_id' => $lessonId, 'schedule_version_id' => 999999, 'enrolment_id' => $enrolmentId,
+        'term_id' => $termId, 'student_id' => $studentId, 'teacher_id' => $teacherId, 'teacher_assignment_id' => $assignmentId,
+        'occurrence_start_utc' => $startB, 'occurrence_end_utc' => $endB, 'window_end_utc' => $windowB,
+        'rule_version' => 'canonical_attendance_presence_v3', 'cutover_policy_id' => 1, 'state' => 'ready_for_review',
+        'case_version' => 1, 'latest_decision_id' => null, 'created_at' => $now, 'created_by' => 1, 'updated_at' => $now, 'updated_by' => 1,
+    ), 'review attendance case B fixture');
+    $insert('canonical_attendance_evidence', array(
+        'uid' => $uid('RDX'), 'case_id' => $caseA, 'lesson_id' => $lessonId, 'schedule_version_id' => $versionId,
+        'source_kind' => 'student', 'evidence_kind' => 'advance_absence_claim', 'verification_state' => 'unverified',
+        'observed_at' => $startA, 'received_at' => '2030-12-30 10:11:12', 'reason_code' => 'student_advance_absence',
+        'evidence_reference_digest' => hash('sha256', 'rd-review-absence-claim'), 'attribution' => 'own_principal',
+        'created_at' => $now, 'created_by' => 1,
+    ), 'review attendance evidence A fixture');
+    $insert('canonical_attendance_evidence', array(
+        'uid' => $uid('RDX'), 'case_id' => $caseB, 'lesson_id' => $lessonId, 'schedule_version_id' => 999999,
+        'source_kind' => 'teacher', 'evidence_kind' => 'delivery_claim', 'verification_state' => 'unverified',
+        'observed_at' => $startB, 'received_at' => '2030-12-31 11:12:13', 'reason_code' => 'teacher_delivery_issue',
+        'evidence_reference_digest' => hash('sha256', 'rd-review-teacher-issue-claim'), 'attribution' => 'own_principal',
+        'created_at' => $now, 'created_by' => 1,
+    ), 'review attendance evidence B fixture');
+    echo json_encode(array('review_case_fixture' => true, 'case_a_id' => $caseA, 'case_b_id' => $caseB, 'student_id' => $studentId, 'teacher_id' => $teacherId, 'lesson_id' => $lessonId, 'version_id' => $versionId)), "\n";
 } elseif ($mode === 'snapshot_after_salt_delete') {
     $placeholders = implode(',', array_fill(0, count($saltOptions), '%s'));
     $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name IN ({$placeholders})", ...$saltOptions));

@@ -153,8 +153,9 @@ run_diagnostic student_verification DZN-STU-000035
 helper_run snapshot "$state_dir/student_verification.after.json"
 assert_snapshot_equal "$state_dir/student_verification.before.json" "$state_dir/student_verification.after.json" student_verification
 
-# Synthetic teacher-availability rule shapes and attendance review presentation read: proves
+# Synthetic teacher-availability rule shapes and synthetic canonical attendance cases: proves
 # sanitized aggregate-only diagnostic fields (no identifiers/values/names) and zero writes.
+helper_run review_case_fixture "$state_dir/review-case-fixture.json"
 helper_run availability_fixture "$state_dir/availability-fixture.json"
 helper_run snapshot "$state_dir/availability.before.json"
 run_diagnostic availability_rule_fixture
@@ -411,29 +412,49 @@ check(len(student_ver.get('enrolments') or []) == 1, 'student_verification: synt
 check(len(student_ver.get('commercial_offers') or []) == 1, 'student_verification: synthetic Offer must be present')
 check((student_ver.get('summary') or {}).get('enrolment_count') == 1 and (student_ver.get('summary') or {}).get('offer_count') == 1, 'student_verification: summary counts wrong')
 
+review_fixture = load('review-case-fixture')
 availability_diag = load('availability_rule_fixture')
 availability = availability_diag.get('teacher_availability_integrity') or {}
 availability_status = availability.get('read_status') or {}
 check(availability.get('read_only') is True and availability_status.get('rules') == 'ok' and availability_status.get('profiles') == 'ok' and availability_status.get('instrument_states') == 'ok', 'availability: aggregate probe must be readable and read-only')
 for key, expected in {
-    'rules_total': 8, 'active_rules': 7, 'active_editor_loadable_rules': 6, 'active_skipped_by_editor_rules': 1,
-    'active_end_not_after_start_rules': 1, 'active_unaligned_rules': 1, 'active_weekday_invalid_rules': 0,
-    'active_timezone_mismatch_rules': 1, 'active_invalid_timezone_rules': 0, 'active_rules_without_profile': 0,
-    'active_overlap_pairs': 1, 'active_adjacent_pairs': 1, 'active_teacher_instrument_scopes': 1,
-    'active_teachers': 1, 'active_teachers_with_only_skipped_rules': 0, 'inactive_editor_skipped_rules': 1,
-    'instrument_states_total': 1,
+    'rules_total': 8, 'active_rules': 7, 'active_rules_without_instrument': 0, 'active_editor_loadable_rules': 6,
+    'active_skipped_by_editor_rules': 1, 'active_end_not_after_start_rules': 1, 'active_unaligned_rules': 1,
+    'active_weekday_invalid_rules': 0, 'active_timezone_mismatch_rules': 1, 'active_invalid_timezone_rules': 0,
+    'active_rules_without_profile': 0, 'active_overlap_pairs': 1, 'active_adjacent_pairs': 1,
+    'active_teacher_instrument_scopes': 1, 'active_teachers': 1, 'active_teachers_with_only_skipped_rules': 0,
+    'inactive_editor_skipped_rules': 1, 'instrument_states_total': 1,
 }.items():
     check(availability.get(key) == expected, 'availability: expected ' + key + '=' + str(expected) + ' got ' + str(availability.get(key)))
-check(availability.get('rules_by_status') == {'active': 7, 'inactive': 1} and availability.get('instrument_states_by_status') == {'active': 1}, 'availability: grouped status counts wrong')
+check(availability.get('rules_by_status') == {'active': 7, 'inactive': 1} and availability.get('rules_by_state') == {'preferred': 8} and availability.get('instrument_states_by_status') == {'active': 1}, 'availability: grouped status/state counts wrong')
 check(availability.get('profiles_by_status') == {'active': 1}, 'availability: profile status count wrong')
-availability_raw = open(os.path.join(base, 'availability_rule_fixture.json'), encoding='utf-8').read()
+availability_section_raw = json.dumps(availability)
 for forbidden_text in ('424242', '09:00:00', '10:00:00', 'Asia/Tehran', 'Synthetic Release Diagnostic Teacher'):
-    check(forbidden_text not in availability_raw, 'availability: raw identifier/value leaked: ' + forbidden_text)
+    check(forbidden_text not in availability_section_raw, 'availability: raw identifier/value leaked: ' + forbidden_text)
 review_diag = availability_diag.get('attendance_review_presentation') or {}
 check(review_diag.get('read_only') is True and review_diag.get('service_loaded') is True and review_diag.get('read_status') == 'ok', 'attendance_review_presentation: read service must execute read-only')
-check(isinstance(review_diag.get('queue_count'), int) and isinstance(review_diag.get('cases'), list) and isinstance(review_diag.get('timezone'), str) and review_diag.get('timezone') != '', 'attendance_review_presentation: queue summary shape invalid')
-for key in ('identity_issue_counts', 'category_counts', 'class_type_counts', 'teacher_presence_status_counts', 'student_presence_status_counts', 'rule_summary_status_counts'):
-    check(isinstance(review_diag.get(key), dict), 'attendance_review_presentation: missing counter map ' + key)
+check(review_diag.get('support_controller_available') is True and review_diag.get('support_shortcut_evaluation') == 'requires_authenticated_administrator', 'attendance_review_presentation: Support View evaluation must declare authenticated-admin requirement')
+check(isinstance(review_diag.get('timezone'), str) and review_diag.get('timezone') != '', 'attendance_review_presentation: Academy timezone missing')
+check(review_diag.get('queue_count') == 2 and review_diag.get('identity_reliable_count') == 1 and review_diag.get('identity_unreliable_count') == 1, 'attendance_review_presentation: queue identity counts wrong')
+check(review_diag.get('identity_issue_counts') == {'schedule_version_relationship_missing': 1}, 'attendance_review_presentation: identity issue counts wrong')
+check(review_diag.get('category_counts') == {'student_absence_request': 1, 'teacher_non_delivery': 1}, 'attendance_review_presentation: category counts wrong')
+check(review_diag.get('class_type_counts') == {'regular': 2}, 'attendance_review_presentation: class_type counts wrong')
+check(review_diag.get('teacher_presence_status_counts') == {'unavailable': 2} and review_diag.get('student_presence_status_counts') == {'unavailable': 2}, 'attendance_review_presentation: presence status counts wrong')
+check(review_diag.get('rule_summary_status_counts') == {'presence': 2}, 'attendance_review_presentation: rule summary status counts wrong')
+check(review_diag.get('absence_request_claims_count') == 1 and review_diag.get('support_html_present_count') == 0, 'attendance_review_presentation: absence/Support View counts wrong')
+cases = review_diag.get('cases') or []
+check(len(cases) == 2, 'attendance_review_presentation: expected two synthetic cases')
+by_case_id = {int(case.get('case_id') or 0): case for case in cases}
+case_a = by_case_id.get(int(review_fixture.get('case_a_id') or 0)) or {}
+case_b = by_case_id.get(int(review_fixture.get('case_b_id') or 0)) or {}
+check(case_a.get('identity_reliable') is True and case_a.get('identity_status') == 'verified' and case_a.get('identity_issues') == [], 'attendance_review_presentation: case A identity wrong')
+check(case_a.get('class_type') == 'regular' and case_a.get('category') == 'student_absence_request' and case_a.get('categories') == ['student_absence_request'], 'attendance_review_presentation: case A classification wrong')
+check(case_a.get('teacher_presence_status') == 'unavailable' and case_a.get('student_presence_status') == 'unavailable' and case_a.get('rule_status') == 'presence' and case_a.get('scheduled_time_available') is True and case_a.get('absence_request_count') == 1 and case_a.get('claim_count') == 1 and case_a.get('support_html_present') is False and case_a.get('technical_details_present') is True, 'attendance_review_presentation: case A fields wrong')
+check(case_b.get('identity_reliable') is False and case_b.get('identity_status') == 'unverified' and case_b.get('identity_issues') == ['schedule_version_relationship_missing'], 'attendance_review_presentation: case B identity wrong')
+check(case_b.get('class_type') == 'regular' and case_b.get('category') == 'teacher_non_delivery' and case_b.get('categories') == ['teacher_non_delivery'] and case_b.get('scheduled_time_available') is False and case_b.get('absence_request_count') == 0 and case_b.get('claim_count') == 1 and case_b.get('technical_details_present') is True, 'attendance_review_presentation: case B fields wrong')
+review_section_raw = json.dumps(review_diag)
+for forbidden_text in ('Synthetic Review Student Secret', 'Synthetic Review Teacher Secret', 'DZN-STU-RD999999', 'DZN-TRM-RD999999', 'DZN-ENR-RD999999', 'DZN-TRM-RDTERM', 'RD-LESSON-1', '2031-01-02', '2031-01-03', '2030-12-30', '2030-12-31', 'student_advance_absence', 'teacher_delivery_issue'):
+    check(forbidden_text not in review_section_raw, 'attendance_review_presentation: private value leaked: ' + forbidden_text)
 
 failed = load('failed_reads')
 isolated_checks(failed, 'failed_reads', expected_schema=None)
@@ -462,6 +483,8 @@ check(actors.get('pending_settlements_read') == 'read_failed', 'failed_reads: pe
 check(failed.get('attendance_cases') is None, 'failed_reads: grouped attendance_cases null')
 failed_review = failed.get('attendance_review_presentation') or {}
 check(failed_review.get('read_only') is True and failed_review.get('read_status') == 'read_failed' and failed_review.get('cases') is None, 'failed_reads: attendance review presentation must fail closed without leaking rows')
+failed_availability = failed.get('teacher_availability_integrity') or {}
+check(failed_availability.get('read_only') is True and (failed_availability.get('read_status') or {}).get('rules') == 'read_failed' and failed_availability.get('rules_total') is None and failed_availability.get('active_rules_without_profile') is None and failed_availability.get('active_timezone_mismatch_rules') is None, 'failed_reads: availability rules must fail closed with profile-dependent metrics null')
 missing_root = load('missing_plugin_root')
 isolated_checks(missing_root, 'missing_plugin_root', expected_schema=None, expected_plugin_root=False)
 bootstrap = missing_root.get('isolated_bootstrap') or {}

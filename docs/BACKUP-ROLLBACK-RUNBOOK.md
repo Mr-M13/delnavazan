@@ -33,9 +33,11 @@ an agent-side production write, and no agent restores a point or runs the drill 
 | --- | --- | --- |
 | `deployment/qa/backup-point.sh` | production host (cron or SSH) | take one verified full or database-only point, verify its upload to the encrypted remote, apply report-only tier retention by default and remove the verified local point |
 | `deployment/qa/restore-point.sh` | production host (operator) | restore the newest or a named point, fail closed |
-| `.github/workflows/install-production-host-tooling.yml` | GitHub Actions (`production`) | install both host scripts, append the daily full and hourly database-only cron lines, take the first point |
+| `deployment/qa/backup-health.sh` | production host (cron) | read-only backup health JSON report and alert exit status |
+| `.github/workflows/install-production-host-tooling.yml` | GitHub Actions (`production`) | install all three host scripts, append the daily full, hourly database-only and hourly health cron lines, take the first point |
 | `deployment/qa/backup-rollback-contract.sh` | CI and any workstation | source contract: no network, no real WP-CLI |
 | `deployment/qa/install-host-tooling-contract.sh` | CI and any workstation | source contract for the install workflow: no network |
+| `deployment/qa/backup-health-contract.sh` | CI and any workstation | source contract for the read-only health monitor: no network |
 | `docs/BACKUP-ROLLBACK-RUNBOOK.md` | — | this document |
 
 A point is a directory under `$DZN_BACKUP_ROOT/points/<UTC-of-take>/`:
@@ -177,19 +179,21 @@ The workflow refuses to run unless all of these hold:
 It then installs, over SSH with only the three protected production secrets, and nothing else:
 
 1. `~/bin` and the default rollback-point root, both `0700`;
-2. `deployment/qa/backup-point.sh` as `~/bin/dzn-backup-point.sh` and
-   `deployment/qa/restore-point.sh` as `~/bin/dzn-restore-point.sh`, both `0700`, each written to a
+2. `deployment/qa/backup-point.sh` as `~/bin/dzn-backup-point.sh`,
+   `deployment/qa/restore-point.sh` as `~/bin/dzn-restore-point.sh` and
+   `deployment/qa/backup-health.sh` as `~/bin/dzn-backup-health.sh`, all `0700`, each written to a
    sibling temporary file and moved into place so host cron never sees a partial script, then
    proven complete (byte count) and syntactically whole (`bash -n`);
-3. the daily full 03:07 host-cron line and the hourly database-only cron line below — **each
-   appended only when its marker is absent from `crontab -l`**, so a re-run never duplicates either
-   line and never drops or rewrites an existing line, and the run proves exactly one of each
-   exists;
+3. the daily full 03:07 host-cron line, the hourly database-only cron line and the hourly health
+   cron line below — **each appended only when its marker is absent from `crontab -l`**, so a
+   re-run never duplicates a line and never drops or rewrites an existing line, and the run proves
+   exactly one of each exists;
 4. one rollback point with the tool it just installed.
 
-Host cron: one daily full line (the workflow schedules it at 03:07 host-cron time; the host's cron
-timezone determines the actual UTC point timestamps, which must be verified from the logs) and one
-hourly database-only line below. The workflow installs the full line exactly as:
+Host cron: the daily full line (the workflow schedules it at 03:07 host-cron time; the host's cron
+timezone determines the actual UTC point timestamps, which must be verified from the logs), the
+hourly database-only line and the hourly health line below. The workflow installs the full line
+exactly as:
 
 ```cron
 7 3 * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" >> "$HOME/backups/delnavazan-rollback-points/cron.log" 2>&1
@@ -232,12 +236,13 @@ them, but a queued deploy is a reason to wait.
 
 ### Schedule, database-only points and tiered retention
 
-The protected host-tooling workflow maintains two append-only cron entries (both inherit the
-existing `DZN_BACKUP_REMOTE` environment line; neither enables pruning):
+The protected host-tooling workflow maintains three append-only cron entries (all inherit the
+existing `DZN_BACKUP_REMOTE` environment line; none enables pruning):
 
 ```cron
 7 3 * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" >> "$HOME/backups/delnavazan-rollback-points/cron.log" 2>&1
 23 * * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" --database-only >> "$HOME/backups/delnavazan-rollback-points/database-cron.log" 2>&1
+47 * * * * /bin/bash "$HOME/bin/dzn-backup-health.sh" >> "$HOME/backups/delnavazan-rollback-points/health.log" 2>&1
 ```
 
 - **Full points** remain format 1 at `points/<stamp>` and remote `<DZN_BACKUP_REMOTE>/<stamp>`, now
@@ -262,14 +267,30 @@ existing `DZN_BACKUP_REMOTE` environment line; neither enables pruning):
   format-1 full points and an operator must not improvise database-only recovery in production.
   When delivered it requires the live deployed build/schema pair to match the manifest.
 - **Observability:** full points log to `backup-point.log`; database points log to
-  `database-point.log`; cron stdout is captured in `cron.log` and `database-cron.log`. Each run
-  records `DURATION_MS`, compressed sizes and remote verification markers for measurement and
-  backup-health monitoring.
+  `database-point.log`; cron stdout is captured in `cron.log`, `database-cron.log` and
+  `health.log`. Each run records `DURATION_MS`, compressed sizes and remote verification markers for
+  measurement and backup-health monitoring.
+
+### Backup health monitoring
+
+`deployment/qa/backup-health.sh` is installed as `~/bin/dzn-backup-health.sh` and runs from the
+hourly minute-47 cron line above. It is **read-only**: it reads the host logs and local point
+directories and issues only read-only `rclone about`/`lsf` metadata calls; it never writes or deletes
+backups, changes rclone config/cron/WordPress, or prints raw log lines, tokens or credentials. It
+emits one sanitized `BACKUP_HEALTH=<json>` line and exits `0` only when healthy. Alerts detect
+missing or stale full/database runs (missed schedule), skipped/failed runs, checksum-mismatch and
+incomplete-upload failures, local fallback points left behind while a remote is configured,
+missing/unreadable remote inventory, fewer than the configured minimum complete full/database points,
+expired latest remote points and Google Drive quota headroom below threshold. Thresholds are the
+`DZN_HEALTH_*` environment variables documented in the script header; quota defaults to the crypt
+remote name with a `gdrive:` metadata fallback and can be pinned with `DZN_HEALTH_QUOTA_REMOTE`.
+Inspect the latest `health.log` line or run `bash "$HOME/bin/dzn-backup-health.sh"` by hand; a
+non-zero exit is an alert. Monitoring does not remediate automatically and does not enable pruning.
 
 **Restore remains operator-only and never runs from CI.** The workflow copies
 `restore-point.sh` to the host so the operator can use it by hand; it never invokes it, never opens a
-second maintenance window, and never imports a database. A workflow run can only copy two reviewed
-scripts, append the two idempotent cron lines and take a point — it cannot restore, delete, deploy,
+second maintenance window, and never imports a database. A workflow run can only copy three reviewed
+scripts, append the three idempotent cron lines and take a point — it cannot restore, delete, deploy,
 migrate, purge or read a credential.
 
 Every run appends one PII-free line to `$HOME/backups/delnavazan-rollback-points/backup-point.log`
@@ -374,8 +395,8 @@ rollback points; the tiered durable points live on the encrypted remote. It keep
   fails;
 - `~/backups/delnavazan-rollback-points/db-points` — empty after a verified database-only push;
   the newest two local database points remain only when no remote is configured or a push fails;
-- `~/backups/delnavazan-rollback-points/database-point.log` and `database-cron.log` — database-only
-  run and cron logs;
+- `~/backups/delnavazan-rollback-points/database-point.log`, `database-cron.log` and `health.log` —
+  database-only run/cron logs and the hourly read-only backup-health report;
 - `~/backups/delnavazan-production-cutover` — the newest **1** complete deploy preflight
   directory for the immediate rollback of the current release. Older complete preflight
   directories are removed whole, including their `database.sql`, `before.json` and
@@ -702,6 +723,37 @@ with an edited `wp-config.php` targeting a scratch database and a different `$ta
 - A point does not revert provider-side state. Google Calendar/Meet events, LiveKit rooms and
   Stripe objects created after the point still exist; reconcile them separately, exactly as the
   go-live purge runbook does.
+
+### Post-restoration external-provider reconciliation
+
+A restore returns Delnavazan's local database and files to the point's state; it does not roll back
+external providers. After any restore, the operator must reconcile provider-authoritative state
+read-only and **never replay payments, refunds, messages or calendar events** from the restored
+copy:
+
+1. **Stripe (payments/subscriptions/refunds/disputes):** compare the restored checkout, payment,
+   refund, subscription, obligation and settlement records with the Stripe dashboard/export for the
+   period after the point timestamp. Treat Stripe as the money authority for charges, refunds and
+   disputes; do not re-charge, re-refund, resend payment links or replay webhooks. Record any
+   provider event absent from the restored database for a controlled correction/operator review.
+2. **Google Calendar/Meet:** list events changed or created after the point and compare with the
+   restored lesson/class records. Do not recreate, resend or delete events automatically; reconcile
+   missing/duplicate events through the normal audited platform paths or operator action after
+   review.
+3. **Meta/WhatsApp, SMS.ir and email:** review provider delivery logs for messages sent after the
+   point; the restored database may show a reminder/notification as pending or unsent. Never resend
+   or replay messages from the restored snapshot; suppress duplicate sends and reconcile delivery
+   state from provider logs before any operator-authorised follow-up.
+4. **Other integrations (LiveKit, recording storage, Google OAuth):** verify current provider
+   resources/credentials fail closed until re-authorised; recording containment and notification
+   cutover remain OFF unless separately approved. Do not replay provider mutations.
+5. **Record evidence:** capture sanitized reconciliation counts, discrepancies, timestamps and the
+   operator decision/audit reference; keep the restore point and pre-restore export until the
+   reconciliation is signed off. Never print secrets or provider tokens in the record.
+
+This reconciliation is documented for operator execution after a restore; the AI session does not
+run production provider queries or mutations. See §8 for the database/code pairing rule and §9 for
+non-goals.
 
 ## 9. Non-goals
 

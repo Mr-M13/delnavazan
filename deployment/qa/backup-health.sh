@@ -233,8 +233,16 @@ if [[ -n "$DZN_BACKUP_REMOTE" ]]; then
   else
     quota_remote="$DZN_HEALTH_QUOTA_REMOTE"
     if [[ -z "$quota_remote" ]]; then quota_remote="${DZN_BACKUP_REMOTE%%:*}:"; fi
+    quota_ok=0
     quota_raw=""
-    if quota_raw="$("$rclone_bin" about "$quota_remote" --json --contimeout 10s --timeout 20s "$rclone_no_ask" 2>/dev/null)"; then
+    for quota_try in "$quota_remote" 'gdrive:'; do
+      if quota_raw="$("$rclone_bin" about "$quota_try" --json --contimeout 10s --timeout 20s "$rclone_no_ask" 2>/dev/null)"; then
+        quota_ok=1
+        break
+      fi
+      if [[ "$quota_remote" == 'gdrive:' ]]; then break; fi
+    done
+    if (( quota_ok == 1 )); then
       quota_status='ok'
       quota_num(){ printf '%s' "$quota_raw" | grep -Eo "\"$1\"[[:space:]]*:[[:space:]]*[0-9]+" | head -1 | grep -Eo '[0-9]+$' || true; }
       v="$(quota_num total)"; [[ "$v" =~ ^[0-9]+$ ]] && quota_total="$v"

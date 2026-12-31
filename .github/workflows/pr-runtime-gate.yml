@@ -847,6 +847,8 @@ jobs:
           bash deployment/qa/backup-rollback-contract.sh
           bash -n deployment/qa/install-host-tooling-contract.sh
           bash deployment/qa/install-host-tooling-contract.sh
+          bash -n deployment/qa/backup-health-contract.sh
+          bash deployment/qa/backup-health-contract.sh
           bash -n deployment/notifications/meta-whatsapp-template-create-contract.sh
           bash deployment/notifications/meta-whatsapp-template-create-contract.sh
           bash -n deployment/qa/production-mutation-guard.sh

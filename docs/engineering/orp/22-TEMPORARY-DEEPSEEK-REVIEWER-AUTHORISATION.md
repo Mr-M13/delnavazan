@@ -51,3 +51,11 @@ When ChatGPT reviewer access returns:
 2. Conduct a consolidated cross-model review of high-risk changes and material decisions approved during the temporary substitution, reusing existing evidence rather than repeating the entire audit.
 3. Resolve any substantive discrepancies before relying on or closing the affected findings.
 4. Retire or retain the temporary `deepseek-reviewer` configuration only through a separate governance PR; until retired it must not be presented as the primary reviewer.
+
+## 6. Pending mandatory GPT-6.2 consolidated cross-model review register
+
+**Status:** OPEN — primary ChatGPT/GPT-6.2 reviewer access must be restored and the consolidated cross-model review completed before relying on temporary-substitution approvals for certification/closure.
+
+| PR / change | Temporary substitution review (not GPT-6.2 approval) | Primary GPT-6.2 status | Mandatory consolidated GPT-6.2 review requirement |
+|---|---|---|---|
+| PR #1100 — `renewal/reminder-boundary-consistency-20261213` (ORP-ENR-008 / ORP-REM-049) | Exact head `ea179d8f46218582330de5e02636779d97617562` (tree `bfde6c5e2db6d98933d656e7512debb4ec838ff7`) reviewed by fresh `deepseek-reviewer` child `ses_d3895a460ffeBHWypk277v99g2` on `deepseek/deepseek-flash#max`; verdict **APPROVED**, no blocking findings, advisories: fixture wall-clock micro-flake and stale adjacent ORP-NOT-005 docs; merged `b509dbf155e5f453d1047f2304d5aac861423dd0`, deployed in `main-b509dbf155e5`. | Primary GPT-6.2 Sol child `ses_d3960e505ffeCdyBsUb79Zunc5` returned `CHANGES_REQUIRED` on `f2376d52` (P3 fixture Term-scope gap fixed in `ea179d8f`) and `BLOCKED` on `ea179d8f` with no blocking source findings pending exact-head CI; the final evidence call failed with `ChatGPT usage limit reached`; **no GPT-6.2 APPROVED verdict exists for this head**. | When primary reviewer access returns, conduct a fresh consolidated GPT-6.2 cross-model review of PR #1100 at the merged production lineage `b509dbf155e5` / original reviewed commit `ea179d8f` (source, reminder boundary change, timing/scheduling tests, ORP registration, exact-head CI/evidence and the temporary reviewer advisories). Record the verdict and any substantive discrepancy; do not close ORP-ENR-008/ORP-REM-049 or claim GPT-6.2 approval solely from the temporary substitution. |

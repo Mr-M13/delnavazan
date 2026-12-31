@@ -276,16 +276,25 @@ existing `DZN_BACKUP_REMOTE` environment line; none enables pruning):
 `deployment/qa/backup-health.sh` is installed as `~/bin/dzn-backup-health.sh` and runs from the
 hourly minute-47 cron line above. It is **read-only**: it reads the host logs and local point
 directories and issues only read-only `rclone about`/`lsf` metadata calls; it never writes or deletes
-backups, changes rclone config/cron/WordPress, or prints raw log lines, tokens or credentials. It
-emits one sanitized `BACKUP_HEALTH=<json>` line and exits `0` only when healthy. Alerts detect
-missing or stale full/database runs (missed schedule), skipped/failed runs, checksum-mismatch and
-incomplete-upload failures, local fallback points left behind while a remote is configured,
+backups, changes backup configuration/cron/WordPress, or prints raw log lines, tokens or credentials.
+(As with any rclone call, a metadata call may persist refreshed OAuth token metadata in the existing
+`rclone.conf`; that is normal token maintenance and does not change backup targets or configuration.)
+It emits one sanitized `BACKUP_HEALTH=<json>` line and exits `0` only when healthy. Alerts detect
+missing or stale full/database runs (missed schedule), skipped/failed runs, specific
+checksum-mismatch/incomplete-upload/manifest/upload/rclone/overwrite/retention-plan failures, local
+fallback points left behind while a remote is configured, unreadable age timestamps (fail closed),
 missing/unreadable remote inventory, fewer than the configured minimum complete full/database points,
-expired latest remote points and Google Drive quota headroom below threshold. Thresholds are the
-`DZN_HEALTH_*` environment variables documented in the script header; quota defaults to the crypt
-remote name with a `gdrive:` metadata fallback and can be pinned with `DZN_HEALTH_QUOTA_REMOTE`.
-Inspect the latest `health.log` line or run `bash "$HOME/bin/dzn-backup-health.sh"` by hand; a
-non-zero exit is an alert. Monitoring does not remediate automatically and does not enable pruning.
+expired latest remote points and Google Drive quota headroom below threshold or unreadable quota.
+Thresholds/defaults are documented in the script header: `DZN_HEALTH_FULL_MAX_AGE_HOURS=26`,
+`DZN_HEALTH_DB_MAX_AGE_HOURS=2`, `DZN_HEALTH_MIN_FREE_BYTES=5368709120` (5 GiB),
+`DZN_HEALTH_MIN_FULL_POINTS=2`, `DZN_HEALTH_MIN_DB_POINTS=2`; quota defaults to the crypt remote
+name with a `gdrive:` metadata fallback and can be pinned with `DZN_HEALTH_QUOTA_REMOTE` (when
+pinned, no fallback is attempted). Local-only/remote-unconfigured mode intentionally alerts
+`remote_not_configured`. Early `backup-point.sh` failures before the off-site push are detected by
+schedule freshness (age threshold) until the next successful point; inspect `cron.log` for the
+underlying error. Inspect the latest `health.log` line or run `bash "$HOME/bin/dzn-backup-health.sh"`
+by hand; a non-zero exit is an alert. Monitoring does not remediate automatically and does not
+enable pruning.
 
 **Restore remains operator-only and never runs from CI.** The workflow copies
 `restore-point.sh` to the host so the operator can use it by hand; it never invokes it, never opens a

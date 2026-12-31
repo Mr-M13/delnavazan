@@ -9,9 +9,26 @@
 #   - Google Drive quota availability/headroom via read-only metadata;
 #   - expired recovery points against configured age thresholds.
 #
-# It never changes files, backups, rclone configuration, cron or WordPress.
+# It never changes backup files, backup configuration, cron or WordPress; the
+# read-only rclone metadata calls may persist refreshed OAuth token metadata in
+# the existing rclone.conf (normal token maintenance, no target/config change).
 # It prints one sanitized BACKUP_HEALTH JSON line and exits 0 when healthy,
-# nonzero when any alert is raised.
+# nonzero when any alert is raised. Local-only/remote-unconfigured mode raises
+# remote_not_configured intentionally; early backup-point failures before the
+# off-site push are detected by schedule freshness until the next successful run.
+#
+# Environment (values only, never secrets; defaults in parentheses):
+#   DZN_BACKUP_ROOT              host backup root ($HOME/backups/delnavazan-rollback-points)
+#   DZN_BACKUP_REMOTE            encrypted rclone remote dir (unset; alert if unset)
+#   DZN_HEALTH_QUOTA_REMOTE      explicit rclone quota remote; when set no fallback
+#                                (unset: <crypt-remote>: then gdrive: fallback)
+#   DZN_HEALTH_FULL_MAX_AGE_HOURS full point age limit hours (26)
+#   DZN_HEALTH_DB_MAX_AGE_HOURS  database point age limit hours (2)
+#   DZN_HEALTH_MIN_FREE_BYTES    minimum Drive free bytes (5368709120)
+#   DZN_HEALTH_MIN_FULL_POINTS   minimum complete full points (2)
+#   DZN_HEALTH_MIN_DB_POINTS     minimum complete database points (2)
+#   DZN_RCLONE_BIN               optional explicit rclone binary
+#   DZN_HEALTH_NOW               optional epoch override for deterministic tests
 set -Eeuo pipefail
 
 readonly POINT_RE='^[0-9]{8}T[0-9]{6}Z$'
@@ -28,17 +45,17 @@ DZN_HEALTH_MIN_FULL_POINTS="${DZN_HEALTH_MIN_FULL_POINTS:-2}"
 DZN_HEALTH_MIN_DB_POINTS="${DZN_HEALTH_MIN_DB_POINTS:-2}"
 
 fail(){ printf 'FAIL  %s\n' "$1" >&2; exit 1; }
-is_uint(){ [[ "${1:-}" =~ ^[0-9]+$ ]]; }
-is_age_limit(){ [[ "${1:-}" =~ ^[0-9]+$ ]] && (( $1 > 0 )); }
+is_uint(){ [[ "${1:-}" =~ ^(0|[1-9][0-9]*)$ ]]; }
+is_epoch(){ [[ "${1:-}" =~ ^[0-9]+$ ]]; }
 
 for value in "$DZN_HEALTH_FULL_MAX_AGE_HOURS" "$DZN_HEALTH_DB_MAX_AGE_HOURS" \
   "$DZN_HEALTH_MIN_FREE_BYTES" "$DZN_HEALTH_MIN_FULL_POINTS" "$DZN_HEALTH_MIN_DB_POINTS"; do
-  is_uint "$value" || fail 'health thresholds must be non-negative integers'
+  is_uint "$value" || fail 'health thresholds must be canonical non-negative integers'
 done
 (( DZN_HEALTH_FULL_MAX_AGE_HOURS > 0 && DZN_HEALTH_DB_MAX_AGE_HOURS > 0 )) || fail 'age thresholds must be positive'
 
 now="${DZN_HEALTH_NOW:-$(date +%s)}"
-is_uint "$now" || fail 'DZN_HEALTH_NOW must be an epoch integer'
+is_epoch "$now" || fail 'DZN_HEALTH_NOW must be an epoch integer'
 checked_at="$(date -u -r "$now" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ)"
 [[ "$checked_at" =~ $TS_RE ]] || fail 'could not format check timestamp'
 
@@ -59,7 +76,8 @@ add_alert(){
   alerts="${alerts}\"${code}\""
 }
 bool_json(){ if [[ "${1:-}" == true ]]; then printf true; else printf false; fi; }
-json_str_or_null(){ local v="$1"; if [[ -z "$v" || "$v" == null ]]; then printf null; else printf '"%s"' "$v"; fi; }
+json_escape(){ printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
+json_str_or_null(){ local v="$1"; if [[ -z "$v" || "$v" == null ]]; then printf null; else printf '"%s"' "$(json_escape "$v")"; fi; }
 json_num_or_null(){ local v="$1"; if [[ "$v" =~ ^-?[0-9]+$ ]]; then printf '%s' "$v"; else printf null; fi; }
 
 php_time_age_hours(){
@@ -105,8 +123,14 @@ classify_failure_reason(){
     printf '%s' 'unknown'
     return 0
   fi
-  line="$(grep -E '^OFFSITE=failed' "$cron_log" 2>/dev/null | tail -1 || true)"
-  if [[ -z "$line" ]]; then printf '%s' 'unknown'; return 0; fi
+  # backup-point.sh writes the specific "OFFSITE=failed (<reason>)" line to stderr
+  # first, then its stdout summary emits a plain "OFFSITE=failed" line later.
+  # Match the reason-bearing line, never the trailing plain summary line.
+  line="$(grep -E '^OFFSITE=failed \(' "$cron_log" 2>/dev/null | tail -1 || true)"
+  if [[ -z "$line" ]]; then
+    if grep -Fxq 'OFFSITE=failed' "$cron_log" 2>/dev/null; then printf 'offsite_failed'; else printf 'unknown'; fi
+    return 0
+  fi
   case "$line" in
     *'remote checksum mismatch'*) reason='checksum_mismatch' ;;
     *'remote payload incomplete'*|*'remote point is incomplete'*) reason='incomplete_upload' ;;
@@ -114,8 +138,9 @@ classify_failure_reason(){
     *'upload of'*) reason='upload_failed' ;;
     *'rclone is not installed'*) reason='rclone_missing' ;;
     *'remote point already exists'*) reason='remote_point_exists' ;;
+    *'cannot verify remote point absence'*) reason='remote_absence_check_failed' ;;
+    *'local sha256 unavailable'*) reason='local_hash_unavailable' ;;
     *'retention plan unavailable'*) reason='retention_plan_unavailable' ;;
-    *'off-site copy failed'*) reason='offsite_copy_failed' ;;
     *) reason='offsite_failed' ;;
   esac
   printf '%s' "$reason"
@@ -173,7 +198,13 @@ inspect_remote_kind(){
   if [[ -n "$complete" ]]; then
     REMOTE_LATEST_POINT="$(printf '%s' "$complete" | LC_ALL=C sort -r | head -1 || true)"
     if [[ "$REMOTE_LATEST_POINT" =~ $POINT_RE ]]; then
-      REMOTE_LATEST_AGE_HOURS="$(php_stamp_age_hours "$REMOTE_LATEST_POINT" || true)"
+      if ! REMOTE_LATEST_AGE_HOURS="$(php_stamp_age_hours "$REMOTE_LATEST_POINT" 2>/dev/null)"; then
+        REMOTE_LATEST_AGE_HOURS=''
+        add_alert "${kind}_remote_age_unavailable"
+      elif ! [[ "$REMOTE_LATEST_AGE_HOURS" =~ ^-?[0-9]+$ ]]; then
+        REMOTE_LATEST_AGE_HOURS=''
+        add_alert "${kind}_remote_age_unavailable"
+      fi
     fi
   fi
 }
@@ -185,7 +216,15 @@ parse_log "$full_log"
 full_present="$LOG_PRESENT"; full_ts="$LOG_TS"; full_point="$LOG_POINT"; full_status="$LOG_OFFSITE"
 full_failure=''
 full_age=''
-if [[ -n "$full_ts" ]]; then full_age="$(php_time_age_hours "$full_ts" || true)"; fi
+if [[ -n "$full_ts" ]]; then
+  if ! full_age="$(php_time_age_hours "$full_ts" 2>/dev/null)"; then
+    full_age=''
+    add_alert full_age_unavailable
+  elif ! [[ "$full_age" =~ ^-?[0-9]+$ ]]; then
+    full_age=''
+    add_alert full_age_unavailable
+  fi
+fi
 if [[ "$full_status" == 'failed' ]]; then full_failure="$(classify_failure_reason "$full_cron_log")"; fi
 full_local_count="$(local_points_count "$DZN_BACKUP_ROOT/points")"
 
@@ -196,7 +235,15 @@ parse_log "$db_log"
 db_present="$LOG_PRESENT"; db_ts="$LOG_TS"; db_point="$LOG_POINT"; db_status="$LOG_OFFSITE"
 db_failure=''
 db_age=''
-if [[ -n "$db_ts" ]]; then db_age="$(php_time_age_hours "$db_ts" || true)"; fi
+if [[ -n "$db_ts" ]]; then
+  if ! db_age="$(php_time_age_hours "$db_ts" 2>/dev/null)"; then
+    db_age=''
+    add_alert database_age_unavailable
+  elif ! [[ "$db_age" =~ ^-?[0-9]+$ ]]; then
+    db_age=''
+    add_alert database_age_unavailable
+  fi
+fi
 if [[ "$db_status" == 'failed' ]]; then db_failure="$(classify_failure_reason "$db_cron_log")"; fi
 db_local_count="$(local_points_count "$DZN_BACKUP_ROOT/db-points")"
 
@@ -231,16 +278,18 @@ if [[ -n "$DZN_BACKUP_REMOTE" ]]; then
     quota_status='unavailable'; full_remote_status='unavailable'; db_remote_status='unavailable'
     add_alert rclone_unavailable
   else
-    quota_remote="$DZN_HEALTH_QUOTA_REMOTE"
-    if [[ -z "$quota_remote" ]]; then quota_remote="${DZN_BACKUP_REMOTE%%:*}:"; fi
+    if [[ -n "$DZN_HEALTH_QUOTA_REMOTE" ]]; then
+      quota_candidates=("$DZN_HEALTH_QUOTA_REMOTE")
+    else
+      quota_candidates=("${DZN_BACKUP_REMOTE%%:*}:" "gdrive:")
+    fi
     quota_ok=0
     quota_raw=""
-    for quota_try in "$quota_remote" 'gdrive:'; do
+    for quota_try in "${quota_candidates[@]}"; do
       if quota_raw="$("$rclone_bin" about "$quota_try" --json --contimeout 10s --timeout 20s "$rclone_no_ask" 2>/dev/null)"; then
         quota_ok=1
         break
       fi
-      if [[ "$quota_remote" == 'gdrive:' ]]; then break; fi
     done
     if (( quota_ok == 1 )); then
       quota_status='ok'
@@ -250,7 +299,12 @@ if [[ -n "$DZN_BACKUP_REMOTE" ]]; then
       v="$(quota_num free)"; [[ "$v" =~ ^[0-9]+$ ]] && quota_free="$v"
       v="$(quota_num trashed)"; [[ "$v" =~ ^[0-9]+$ ]] && quota_trashed="$v"
       v="$(quota_num other)"; [[ "$v" =~ ^[0-9]+$ ]] && quota_other="$v"
-      if [[ -n "$quota_free" ]] && (( quota_free < DZN_HEALTH_MIN_FREE_BYTES )); then add_alert insufficient_storage; fi
+      if ! [[ "$quota_free" =~ ^[0-9]+$ ]]; then
+        quota_status='unavailable'
+        add_alert drive_quota_unavailable
+      elif (( 10#$quota_free < DZN_HEALTH_MIN_FREE_BYTES )); then
+        add_alert insufficient_storage
+      fi
     else
       quota_status='unavailable'
       add_alert drive_quota_unavailable

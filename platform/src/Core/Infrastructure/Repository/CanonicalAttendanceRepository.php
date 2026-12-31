@@ -84,9 +84,10 @@ final class CanonicalAttendanceRepository {
             co.id joined_course_id,co.uid course_uid,co.name_fa course_name_fa,co.name_en course_name_en,
             ins.id joined_instrument_id,ins.uid instrument_uid,ins.name_fa instrument_name_fa,ins.name_en instrument_name_en,
             term.id joined_term_id,term.uid term_uid,term.reference_code term_reference,term.sequence_number term_sequence,
-            term.lesson_allocation term_lesson_allocation,term.lifecycle_state term_state,
-            en.id joined_enrolment_id,en.uid enrolment_uid,en.reference_code enrolment_reference,en.lifecycle_state enrolment_state,
-            origin.id origin_lesson_id,origin.canonical_sequence origin_sequence,origin.lesson_type origin_type
+            term.lesson_allocation term_lesson_allocation,term.lifecycle_state term_state,term.enrolment_id term_enrolment_id,
+            en.id joined_enrolment_id,en.uid enrolment_uid,en.reference_code enrolment_reference,en.lifecycle_state enrolment_state,en.student_id enrolment_student_id,
+            origin.id origin_lesson_id,origin.canonical_sequence origin_sequence,origin.lesson_type origin_type,
+            origin.term_id origin_term_id,origin.enrolment_id origin_enrolment_id,origin.student_id origin_student_id,origin.teacher_id origin_teacher_id
             FROM {$this->p}canonical_attendance_cases c
             LEFT JOIN {$this->p}lessons l ON l.id=c.lesson_id
             LEFT JOIN {$this->p}canonical_lesson_schedule_versions v ON v.id=c.schedule_version_id AND v.lesson_id=c.lesson_id

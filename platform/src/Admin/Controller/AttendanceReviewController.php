@@ -77,7 +77,7 @@ final class AttendanceReviewController {
             echo '</td><td>';
             echo '<strong>Teacher attendance:</strong> '.esc_html($item['teacher_presence']['label']).'<br>';
             echo '<strong>Student attendance:</strong> '.esc_html($item['student_presence']['label']).'<br>';
-            echo '<strong>Required verified overlap:</strong> '.esc_html($item['required_overlap_label']);
+            echo '<strong>Class attendance rule:</strong> '.esc_html($item['rule_summary']['label']);
             if($item['claims']!==array()){echo '<br><strong>Recorded claims:</strong> '.esc_html(implode('; ',array_map(static fn($claim)=>$claim['reason_label'].' ('.(!empty($claim['submitted_local'])?$claim['submitted_local'].' Academy time':'time unavailable').')',$item['claims'])));}
             echo '<details class="dzn-attendance-technical"><summary>Technical details</summary><div class="dzn-attendance-technical-body">';
             self::renderTechnical($item);
@@ -106,7 +106,8 @@ final class AttendanceReviewController {
         $line=static fn(string $label,string $value)=>'<p><strong>'.esc_html($label).':</strong> <code>'.esc_html($value).'</code></p>';
         echo $line('Case ID',(string)$item['case_id']).$line('Case UID',$item['case_uid']).$line('Case state / version',$item['state'].' / v'.$item['case_version']);
         echo $line('Lesson ID / UID / reference',$t['lesson_id'].' / '.$t['lesson_uid'].' / '.$t['lesson_reference']);
-        echo $line('Lesson type / model / sequence / state',$t['lesson_type'].' / '.$t['lesson_model'].' / '.$t['lesson_sequence'].' / '.$t['lesson_state'].($t['lesson_archived']!==''?' (archived '.$t['lesson_archived'].')':''));
+        $archived=(string)($t['lesson_archived']??'');
+        echo $line('Lesson type / model / sequence / state',$t['lesson_type'].' / '.$t['lesson_model'].' / '.$t['lesson_sequence'].' / '.$t['lesson_state'].($archived!==''?' (archived '.$archived.')':''));
         echo $line('Schedule version ID / UID / number / applicable / superseded',$t['schedule_version_id'].' / '.$t['schedule_version_uid'].' / '.$t['schedule_version_number'].' / '.(string)$t['schedule_applicable_slot'].' / '.(string)($t['schedule_superseded_at']??''));
         echo $line('Occurrence UTC start / end / window end',$t['occurrence_start_utc'].' / '.$t['occurrence_end_utc'].' / '.$t['window_end_utc']);
         echo $line('Exact version UTC start / end / timezone',$t['version_starts_at_utc'].' / '.$t['version_ends_at_utc'].' / '.$t['version_timezone']);
@@ -123,9 +124,11 @@ final class AttendanceReviewController {
             echo '<p><strong>Evidence records:</strong></p><ul>';
             foreach($t['evidence'] as $evidence){
                 if(($evidence['evidence_kind']??'')==='provider_interval'){
-                    echo '<li>#'.(int)$evidence['evidence_id'].' provider '.esc_html((string)($evidence['provider_code']??'')).' · role '.esc_html((string)$evidence['participant_role']).' · verification '.esc_html((string)$evidence['verification_state']).' · identity '.esc_html((string)$evidence['participant_identity_state']).' · resolved '.esc_html((string)$evidence['resolved_participant_id']).' · join '.(string)($evidence['join_at_utc']?:'open').' · leave '.(string)($evidence['leave_at_utc']?:'open').' · observed '.esc_html((string)$evidence['observed_at']).' UTC · reason '.esc_html((string)$evidence['reason_code']).'</li>';
+                    $joinUtc=(string)($evidence['join_at_utc']??'');$leaveUtc=(string)($evidence['leave_at_utc']??'');
+                    echo '<li>#'.(int)$evidence['evidence_id'].' provider '.esc_html((string)($evidence['provider_code']??'')).' · role '.esc_html((string)$evidence['participant_role']).' · verification '.esc_html((string)$evidence['verification_state']).' · identity '.esc_html((string)$evidence['participant_identity_state']).' · resolved '.esc_html((string)$evidence['resolved_participant_id']).' · join '.esc_html($joinUtc!==''?$joinUtc:'open').' · leave '.esc_html($leaveUtc!==''?$leaveUtc:'open').' · observed '.esc_html((string)$evidence['observed_at']).' UTC · reason '.esc_html((string)$evidence['reason_code']).'</li>';
                 }else{
-                    echo '<li>#'.(int)$evidence['evidence_id'].' '.esc_html((string)$evidence['evidence_kind']).' · source '.esc_html((string)$evidence['source_kind']).' · reason '.esc_html((string)$evidence['reason_code']).' · verification '.esc_html((string)$evidence['verification_state']).' · received '.(string)($evidence['submitted_at_utc']?:'unavailable').' UTC</li>';
+                    $receivedUtc=(string)($evidence['submitted_at_utc']??'');
+                    echo '<li>#'.(int)$evidence['evidence_id'].' '.esc_html((string)$evidence['evidence_kind']).' · source '.esc_html((string)$evidence['source_kind']).' · reason '.esc_html((string)$evidence['reason_code']).' · verification '.esc_html((string)$evidence['verification_state']).' · received '.esc_html($receivedUtc!==''?$receivedUtc:'unavailable').' UTC</li>';
                 }
             }
             echo '</ul>';

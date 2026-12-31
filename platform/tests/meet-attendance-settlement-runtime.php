@@ -8,7 +8,7 @@
  *   DZN_MEET_ATTENDANCE_SETTLEMENT_RUNTIME=authority wp eval-file .../meet-attendance-settlement-runtime.php
  */
 if(getenv('DZN_MEET_ATTENDANCE_SETTLEMENT_RUNTIME')!=='authority'||!defined('WP_CLI')||!WP_CLI||!in_array(wp_get_environment_type(),array('local','development'),true)){fwrite(STDERR,"Meet attendance settlement runtime refused.\n");exit(1);}
-use Delnavazan\Platform\Core\Application\{AdminAttendanceConfirmationService,AttendanceEscalationWorker,CanonicalAttendanceIdempotency,CanonicalAttendanceIdentityService,CanonicalAttendanceIntakeService,CanonicalAttendanceReadService,CanonicalAttendanceRule,CanonicalAttendanceSettlementService,CanonicalAttendanceSettlementSystemActor,CanonicalEnrolmentLifecycleService,CanonicalLessonAuthorityService,CanonicalLessonDeliveryService,CanonicalLessonScheduleService,CanonicalTermAuthorityService,IntegrationSecretService,ProviderEventIngestService,ProviderEvidenceSystemActor,ProviderIntegrationIdempotency,ProviderReferenceVault,TeacherAcceptingStateService,TeacherAssignmentService,TeacherAvailabilityService,TeacherService,TeachingEligibilityService};
+use Delnavazan\Platform\Core\Application\{AdminAttendanceConfirmationService,AttendanceEscalationWorker,CanonicalAttendanceIdempotency,CanonicalAttendanceIdentityService,CanonicalAttendanceIntakeService,CanonicalAttendanceReadService,CanonicalAttendanceReviewQueueReadService,CanonicalAttendanceRule,CanonicalAttendanceSettlementService,CanonicalAttendanceSettlementSystemActor,CanonicalEnrolmentLifecycleService,CanonicalLessonAuthorityService,CanonicalLessonDeliveryService,CanonicalLessonScheduleService,CanonicalTermAuthorityService,IntegrationSecretService,ProviderEventIngestService,ProviderEvidenceSystemActor,ProviderIntegrationIdempotency,ProviderReferenceVault,TeacherAcceptingStateService,TeacherAssignmentService,TeacherAvailabilityService,TeacherService,TeachingEligibilityService};
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalAttendanceRepository,CanonicalLessonAuthorityRepository};
 use Delnavazan\Platform\Core\Support\Identifier;
 use Delnavazan\Platform\Integrations\ContractProviderAdapters;
@@ -310,6 +310,27 @@ dzn_mas_assert($evidenceCount((int)$pendingCase->id)===$pendingEvidence&&$decisi
 $queue=$attendance->reviewQueue(100);
 $visible=false;foreach($queue as$row)if((int)$row->id===(int)$pendingCase->id&&(string)$row->state==='settlement_pending')$visible=true;
 dzn_mas_assert($visible,'a settlement_pending case must remain visible in the administrator review queue');
+$reviewRead=new CanonicalAttendanceReviewQueueReadService(null,'UTC');
+$detailedCase=$attendance->reviewCaseDetailed((int)$pendingCase->id);
+dzn_mas_assert($detailedCase!==null&&(int)$detailedCase->joined_lesson_id===(int)$pendingCase->lesson_id&&(int)$detailedCase->joined_version_id===(int)$pendingCase->schedule_version_id,'detailed review case read must join the exact lesson and schedule version');
+dzn_mas_assert((int)$detailedCase->joined_student_id===(int)$pendingCase->student_id&&(int)$detailedCase->joined_teacher_id===(int)$pendingCase->teacher_id&&trim((string)$detailedCase->student_name)!==''&&trim((string)$detailedCase->teacher_name)!=='','detailed review case must join student and teacher identity');
+$detailedQueue=$attendance->reviewQueueDetailed(250,array());
+$detailFound=false;foreach($detailedQueue as$row)if((int)$row->id===(int)$pendingCase->id){$detailFound=true;break;}
+dzn_mas_assert($detailFound,'detailed review queue must include the pending case');
+$filteredQueue=$attendance->reviewQueueDetailed(250,array('class_type'=>'regular'));
+foreach($filteredQueue as$row)dzn_mas_assert((string)$row->lesson_type==='standard'&&(string)$row->lesson_record_model==='canonical_term_lesson_v1','detailed review class-type filter must remain authoritative');
+$presented=$reviewRead->presentRow($detailedCase,'');
+dzn_mas_assert(!empty($presented['identity']['reliable'])&&$presented['student']['name']!==''&&$presented['teacher']['name']!==''&&$presented['class_type']==='regular'&&str_contains($presented['scheduled_label'],'UTC'),'detailed review presentation must resolve reliable class identity and Academy-time display');
+dzn_mas_assert(str_contains($presented['rule_summary']['label'],'Required presence: at least 2 participants')&&str_contains($presented['rule_summary']['label'],'Rule-assessed simultaneous presence:'),'detailed review presentation must show the rule-consistent v3 presence basis');
+dzn_mas_assert($presented['teacher_presence']['status']==='verified'&&$presented['student_presence']['status']==='verified'&&str_contains($presented['teacher_presence']['label'],'qualifying window'),'detailed review presence must be measured within the qualifying window');
+dzn_mas_assert(!in_array('provider_anomaly',$presented['categories'],true),'an eligible settlement_pending case with no anomalies must not be labelled a provider anomaly');
+dzn_mas_assert(trim((string)($presented['technical']['lesson_uid']??''))!==''&&trim((string)($presented['technical']['schedule_version_uid']??''))!=='','detailed review technical details must retain exact lesson and version identifiers');
+$gated=$reviewRead->resolveForCommand((int)$pendingCase->id);
+dzn_mas_assert(!empty($gated['identity']['reliable'])&&(int)$gated['case_id']===(int)$pendingCase->id,'server-side review command gate must allow an identity-verified case');
+$nonDeliveryFiltered=$reviewRead->queue(array('reason'=>'teacher_non_delivery'),250);
+foreach($nonDeliveryFiltered as$item)dzn_mas_assert((int)$item['case_id']!==(int)$pendingCase->id,'reason filter must exclude an eligible pending settlement case from teacher non-delivery');
+$missingRejected=false;try{$reviewRead->resolveForCommand(2147483640);}catch(InvalidArgumentException$error){$missingRejected=$error->getMessage()==='canonical_attendance_case_required';}
+dzn_mas_assert($missingRejected,'server-side review command gate must refuse a missing case');
 $review=$read->forOccurrence((int)$pendingOccurrence['lesson_id'],(int)$pendingOccurrence['version_id']);
 dzn_mas_assert(($review['case']['state']??'')==='settlement_pending','the protected review read must expose the pending state');
 (new AttendanceEscalationWorker())->run();

@@ -238,7 +238,7 @@ jobs:
           set -Eeuo pipefail
           readonly CRON_MARKER='dzn-backup-point.sh" >> "$HOME/backups/delnavazan-rollback-points/cron.log"'
           readonly CRON_LINE='7 3 * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" >> "$HOME/backups/delnavazan-rollback-points/cron.log" 2>&1'
-          readonly CRON_DB_MARKER='dzn-backup-point.sh --database-only'
+          readonly CRON_DB_MARKER='dzn-backup-point.sh" --database-only'
           readonly CRON_DB_LINE='23 * * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" --database-only >> "$HOME/backups/delnavazan-rollback-points/database-cron.log" 2>&1'
           readonly CRON_HEALTH_MARKER='dzn-backup-health.sh'
           readonly CRON_HEALTH_LINE='47 * * * * /bin/bash "$HOME/bin/dzn-backup-health.sh" >> "$HOME/backups/delnavazan-rollback-points/health.log" 2>&1'

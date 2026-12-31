@@ -266,6 +266,19 @@ need "$runbook" 'per UTC date for 7'
 need "$runbook" 'newest 24 complete database points'
 need "$runbook" 'manifest is uploaded last'
 pass 'runbook, README, PR gate wiring and AGENTS.md agree on the tooling'
+forbid "$readme" 'standalone prune is intended as a daily 03:17 cron job'
+forbid "$readme" 'Database-dump retention beyond the newest preflight and the encrypted remote is a separate, later policy decision'
+need "$readme" 'not confirmed on the production host'
+forbid "$runbook" 'Remote retention is the same newest two points'
+forbid "$runbook" 'append one cron line'
+forbid "$runbook" 'documented database recovery procedure'
+forbid "$runbook" 'A point is complete only when every expected file and both sidecars exist'
+need "$runbook" 'Format-2 database-only point restore tooling is'
+need "$runbook" 'daily full 03:07 host-cron line'
+forbid "$backup_sh" 'pruned to the newest DZN_BACKUP_KEEP points'
+forbid "$backup_sh" 'documented database recovery procedure'
+need "$backup_sh" 'PLANNED_REMOTE_PRUNE'
+need "$backup_sh" 'cannot verify remote point absence'
 
 # --------------------------------------------------------- retention unit ---
 points="$tmp/retention"
@@ -497,6 +510,7 @@ STUB
 cat > "$stub/rclone" <<'STUB'
 #!/usr/bin/env bash
 set -Eeuo pipefail
+if [[ -n "${RCLONE_STUB_LOG:-}" ]]; then printf '%s\n' "${1:-}" >> "$RCLONE_STUB_LOG"; fi
 root="${RCLONE_STUB_ROOT:?}"
 cmd="${1:-}"; shift || true
 map_path(){ printf '%s' "$root/${1#*:}"; }
@@ -511,6 +525,8 @@ case "$cmd" in
         *) path="$1"; shift ;;
       esac
     done
+    if [[ "${RCLONE_STUB_FAIL_LSF_EXIT:-}" =~ ^[0-9]+$ ]]; then exit "$RCLONE_STUB_FAIL_LSF_EXIT"; fi
+    if (( dirs == 1 )) && [[ "${RCLONE_STUB_FAIL_DIRS_LIST:-0}" == '1' ]]; then exit 5; fi
     target="$(map_path "$path")"
     [[ -d "$target" ]] || exit 3
     if (( dirs == 1 )); then
@@ -1912,19 +1928,58 @@ esac
 pass 'restore --force accepts an older schema and still verifies the restore'
 
 # ------------------------------------------ new schedule, DB-only, remote verification and retention ---
-# Retention selection unit: full tiers reuse eligible daily points; DB keeps hourly 24 + daily 7.
-retention_names="$(printf '%s\n' 20260101T030000Z 20260102T030000Z 20260103T030000Z 20260104T030000Z 20260105T030000Z 20260106T030000Z 20260107T030000Z 20260108T030000Z 20260112T030000Z 20260119T030000Z 20260126T030000Z 20260202T030000Z 20260209T030000Z 20260302T030000Z 20260401T030000Z)"
-selected_full="$(bash -c 'set -Eeuo pipefail; source "$1"; printf "%s" "$2" | dzn_select_retention full' _ "$backup_sh" "$retention_names")"
-for must_keep in 20260401T030000Z 20260302T030000Z 20260209T030000Z 20260119T030000Z 20260112T030000Z; do
-  printf '%s\n' "$selected_full" | grep -Fxq -- "$must_keep" || fail "full retention omitted required tier point $must_keep"
+# Retention selection unit: exact sets prove daily/weekly/monthly reuse, ISO week-year
+# boundaries, database hourly24/daily7 reuse and the minimum-two safety floor.
+full_retention_names="$(printf '%s\n' \
+  20260108T030000Z 20260107T030000Z 20260106T030000Z 20260105T030000Z 20260104T030000Z \
+  20260103T030000Z 20260102T030000Z 20260101T030000Z 20251231T030000Z 20251229T030000Z \
+  20251228T030000Z 20251227T030000Z 20251221T030000Z 20251220T030000Z 20251201T030000Z \
+  20251130T030000Z 20251101T030000Z 20251031T030000Z)"
+selected_full="$(bash -c 'set -Eeuo pipefail; source "$1"; printf "%s" "$2" | dzn_select_retention full' _ "$backup_sh" "$full_retention_names")"
+expected_full="$(printf '%s\n' \
+  20260108T030000Z 20260107T030000Z 20260106T030000Z 20260105T030000Z 20260104T030000Z \
+  20260103T030000Z 20260102T030000Z 20251231T030000Z 20251228T030000Z 20251221T030000Z 20251130T030000Z | LC_ALL=C sort -r)"
+[[ "$selected_full" == "$expected_full" ]] || fail "full retention exact set mismatch: got [$selected_full] expected [$expected_full]"
+# ISO week-year boundary: 2025-12-29 belongs to 2026-W01, 2025-12-28 to 2025-W52.
+for weekly_or_monthly in 20251231T030000Z 20251228T030000Z 20251221T030000Z 20251130T030000Z; do
+  printf '%s\n' "$selected_full" | grep -Fxq -- "$weekly_or_monthly" || fail "full retention omitted non-daily tier point $weekly_or_monthly"
 done
-printf '%s\n' "$selected_full" | grep -Fxq -- 20260101T030000Z && fail 'full retention kept an expired old point outside tiers'
-db_names="$(printf '%s\n' 20260101T000000Z 20260101T010000Z 20260101T020000Z 20260102T000000Z 20260103T000000Z 20260104T000000Z 20260105T000000Z 20260106T000000Z 20260107T000000Z 20260108T000000Z)"
-selected_db="$(bash -c 'set -Eeuo pipefail; source "$1"; printf "%s" "$2" | dzn_select_retention database' _ "$backup_sh" "$db_names")"
-for must_keep in 20260108T000000Z 20260107T000000Z 20260106T000000Z 20260105T000000Z 20260104T000000Z 20260103T000000Z 20260102T000000Z 20260101T020000Z; do
-  printf '%s\n' "$selected_db" | grep -Fxq -- "$must_keep" || fail "database retention omitted required point $must_keep"
+for expired in 20260101T030000Z 20251229T030000Z 20251227T030000Z 20251220T030000Z 20251201T030000Z 20251101T030000Z 20251031T030000Z; do
+  printf '%s\n' "$selected_full" | grep -Fxq -- "$expired" && fail "full retention kept expired point $expired"
 done
-pass 'retention selection implements full daily/weekly/monthly and database hourly/daily reuse tiers'
+
+# Minimum-two safety floor: three complete points in one day/week/month keep the newest two.
+same_day_names="$(printf '%s\n' 20260101T010000Z 20260101T020000Z 20260101T030000Z)"
+selected_same_day="$(bash -c 'set -Eeuo pipefail; source "$1"; printf "%s" "$2" | dzn_select_retention full' _ "$backup_sh" "$same_day_names")"
+expected_same_day="$(printf '%s\n' 20260101T030000Z 20260101T020000Z | LC_ALL=C sort -r)"
+[[ "$selected_same_day" == "$expected_same_day" ]] || fail "minimum-two full retention mismatch: got [$selected_same_day] expected [$expected_same_day]"
+selected_two="$(bash -c 'set -Eeuo pipefail; source "$1"; printf "%s" "$2" | dzn_select_retention database' _ "$backup_sh" "$(printf '%s\n' 20240101T000000Z 20230101T000000Z)")"
+expected_two="$(printf '%s\n' 20240101T000000Z 20230101T000000Z | LC_ALL=C sort -r)"
+[[ "$selected_two" == "$expected_two" ]] || fail "minimum-two database retention mismatch: got [$selected_two] expected [$expected_two]"
+
+# Empty input yields an empty plan (the caller refuses it); malformed stamps are ignored.
+selected_empty="$(bash -c 'set -Eeuo pipefail; source "$1"; printf "" | dzn_select_retention full' _ "$backup_sh")"
+[[ -z "$selected_empty" ]] || fail "empty retention input should produce an empty plan: [$selected_empty]"
+selected_invalid="$(bash -c 'set -Eeuo pipefail; source "$1"; printf "%s\n" not-a-point | dzn_select_retention full' _ "$backup_sh")"
+[[ -z "$selected_invalid" ]] || fail "malformed retention stamp should produce an empty plan: [$selected_invalid]"
+
+db_retention_names="$(
+  for h in 01 02 03 04 05 06; do printf '20260110T%s0000Z\n' "$h"; done
+  for d in 09 08 07; do for h in 01 02 03 04 05 06; do printf '202601%sT%s0000Z\n' "$d" "$h"; done; done
+  for d in 06 05 04; do for h in 01 02 03; do printf '202601%sT%s0000Z\n' "$d" "$h"; done; done
+  for d in 03 02 01; do for h in 01 02; do printf '202601%sT%s0000Z\n' "$d" "$h"; done; done
+)"
+selected_db="$(bash -c 'set -Eeuo pipefail; source "$1"; printf "%s" "$2" | dzn_select_retention database' _ "$backup_sh" "$db_retention_names")"
+expected_db="$(
+  for h in 01 02 03 04 05 06; do printf '20260110T%s0000Z\n' "$h"; done
+  for d in 09 08 07; do for h in 01 02 03 04 05 06; do printf '202601%sT%s0000Z\n' "$d" "$h"; done; done
+  for d in 06 05 04; do printf '202601%sT030000Z\n' "$d"; done
+)"
+expected_db="$(printf '%s\n' "$expected_db" | LC_ALL=C sort -r)"
+[[ "$selected_db" == "$expected_db" ]] || fail "database retention exact set mismatch: got [$selected_db] expected [$expected_db]"
+printf '%s\n' "$selected_db" | grep -Fxq -- '20260106T010000Z' && fail 'database retention kept an old hourly point outside the daily reuse set'
+printf '%s\n' "$selected_db" | grep -Fxq -- '20260103T020000Z' && fail 'database retention kept a point beyond seven UTC dates'
+pass 'retention selection implements exact full daily/weekly/monthly, ISO week-year, database hourly/daily reuse and minimum-two tiers'
 
 make_schedule_home(){
   local home="$1"
@@ -1944,10 +1999,42 @@ run_backup_extra(){
     DZN_BACKUP_PRUNE_ENABLED="$prune" RCLONE_STUB_ROOT="${RCLONE_STUB_ROOT:-}" \
     RCLONE_STUB_CORRUPT_FILE="${RCLONE_STUB_CORRUPT_FILE:-}" \
     RCLONE_STUB_UNEXPECTED_LOG="${RCLONE_STUB_UNEXPECTED_LOG:-}" \
+    RCLONE_STUB_LOG="${RCLONE_STUB_LOG:-}" \
+    RCLONE_STUB_FAIL_LSF_EXIT="${RCLONE_STUB_FAIL_LSF_EXIT:-}" \
+    RCLONE_STUB_FAIL_DIRS_LIST="${RCLONE_STUB_FAIL_DIRS_LIST:-}" \
     DZN_STUB_LOG="$home/stub.log" DZN_STUB_STATE="$home/stub-state" \
     DZN_STUB_BUILD="${STUB_BUILD:-main-aaaaaaaaaaaa}" DZN_STUB_DEPLOYED_SCHEMA="${STUB_DEPLOYED_SCHEMA:-77}" \
     DZN_STUB_DB_SCHEMA="${STUB_DB_SCHEMA:-77}" DZN_STUB_ENV="${STUB_ENV:-production}" \
     bash "$backup_sh" "$@"
+}
+
+# Invoke push_offsite directly for deterministic remote-retention, overwrite and
+# unsafe-plan tests. Extra arguments are env assignments consumed by env(1).
+run_push_offsite(){
+  local remote_root="$1" remote="$2" kind="$3" prune="$4" point="$5" name="$6"; shift 6
+  env PATH="$stub:$PATH" DZN_BACKUP_REMOTE="$remote" DZN_BACKUP_PRUNE_ENABLED="$prune" \
+    DZN_RCLONE_BIN="$stub/rclone" RCLONE_STUB_ROOT="$remote_root" \
+    RCLONE_STUB_CORRUPT_FILE='' RCLONE_STUB_FAIL_LSF_EXIT='' RCLONE_STUB_FAIL_DIRS_LIST='' RCLONE_STUB_LOG='' \
+    "$@" \
+    bash -c 'set -Eeuo pipefail; source "$1"; push_offsite "$2" "$3" "$4"' _ "$backup_sh" "$point" "$name" "$kind"
+}
+
+complete_point_names(){
+  local base="$1" kind="$2" dir name
+  for dir in "$base"/[0-9]*; do
+    [[ -d "$dir" ]] || continue
+    name="$(basename "$dir")"
+    [[ "$name" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || continue
+    if [[ "$kind" == 'database' ]]; then
+      if [[ -f "$dir/manifest.json" && -f "$dir/database.sql.gz" && -f "$dir/database.sql.gz.sha256" ]]; then
+        printf '%s\n' "$name"
+      fi
+    else
+      if [[ -f "$dir/manifest.json" && -f "$dir/database.sql.gz" && -f "$dir/database.sql.gz.sha256" && -f "$dir/public_html.tar.gz" && -f "$dir/public_html.tar.gz.sha256" ]]; then
+        printf '%s\n' "$name"
+      fi
+    fi
+  done | LC_ALL=C sort
 }
 
 # Database-only local fallback keeps format 2 DB points and no file archive.
@@ -1963,6 +2050,9 @@ db_local_point="$(printf '%s\n' "$db_local_out" | sed -n 's/^LOCAL_POINT=//p' | 
 grep -Fq '"format": 2' "$db_local_point/manifest.json" || fail 'database-only manifest format not 2'
 grep -Fq '"point_kind": "database"' "$db_local_point/manifest.json" || fail 'database-only manifest point kind missing'
 grep -Fq '"duration_ms":' "$db_local_point/manifest.json" || fail 'database-only manifest duration missing'
+grep -Fq '"local_fallback_keep": 2' "$db_local_point/manifest.json" || fail 'database-only manifest local fallback keep label missing'
+if grep -Fq '"retention_keep"' "$db_local_point/manifest.json"; then fail 'database-only manifest still uses ambiguous retention_keep'; fi
+grep -Fq 'local_fallback_keep=2' "$db_local_home/backups/database-point.log" || fail 'database-only log local fallback keep label missing'
 pass 'database-only local point uses format 2, carries duration and has no file archive'
 
 # Remote full push: approved verified upload removes local point and reports report-only retention.
@@ -2008,34 +2098,228 @@ db_stamp="$(printf '%s\n' "$db_remote_out" | sed -n 's/^LOCAL_POINT=.*\/\([0-9]\
 [[ ! -e "$tmp/rclone-db-remote/test-remote/db/$db_stamp/public_html.tar.gz" ]] || fail 'remote database point unexpectedly contains file archive'
 pass 'remote database-only upload uses db/ prefix with verified files'
 
-# Retention report preserves all remote points; enforcement prunes only complete planned points and preserves incomplete dirs.
-retention_remote="$tmp/rclone-retention-remote"
-mkdir -p "$retention_remote/test-remote"
-cp -R "$remote_point" "$retention_remote/test-remote/$remote_stamp"
-for stamp in 20260101T030000Z 20260102T030000Z 20260103T030000Z 20260104T030000Z 20260105T030000Z 20260106T030000Z 20260107T030000Z 20260108T030000Z 20260109T030000Z; do
-  cp -R "$remote_point" "$retention_remote/test-remote/$stamp"
+# Local database prune keeps the newest two complete points, preserves newer
+# incomplete points and ignores unrelated directories; keep=0 removes complete
+# database points after a verified remote push.
+db_point_source="$tmp/db-point-source"
+cp -R "$tmp/rclone-db-remote/test-remote/db/$db_stamp" "$db_point_source"
+local_db_prune="$tmp/local-db-prune"
+mkdir -p "$local_db_prune"
+for stamp in 20260101T000000Z 20260102T000000Z 20260103T000000Z 20260104T000000Z 20260105T000000Z; do
+  cp -R "$db_point_source" "$local_db_prune/$stamp"
 done
-mkdir -p "$retention_remote/test-remote/20260110T030000Z"
-cp "$remote_point/manifest.json" "$retention_remote/test-remote/20260110T030000Z/manifest.json"
-retention_home="$tmp/schedule-retention"
-make_schedule_home "$retention_home"
-sleep 1
-if ! report_out="$(RCLONE_STUB_ROOT="$retention_remote" run_backup_extra "$retention_home" 'rclone-crypt:test-remote' 0 2>&1)"; then fail "report-only remote retention run failed: $report_out"; fi
-case "$report_out" in *'mode=report'*'pruned=0'*) : ;; *) fail 'report-only retention mode did not report zero pruned' ;; esac
-report_complete=0
-for d in "$retention_remote/test-remote"/[0-9]*; do [[ -s "$d/public_html.tar.gz" ]] && report_complete=$((report_complete + 1)); done
-[[ "$report_complete" -ge 10 ]] || fail "report-only mode deleted remote complete points ($report_complete remain)"
-[[ -d "$retention_remote/test-remote/20260110T030000Z" ]] || fail 'report-only mode removed incomplete remote dir'
-enforce_home="$tmp/schedule-retention-enforce"
-make_schedule_home "$enforce_home"
-sleep 1
-if ! enforce_out="$(RCLONE_STUB_ROOT="$retention_remote" run_backup_extra "$enforce_home" 'rclone-crypt:test-remote' 1 2>&1)"; then fail "enforced remote retention run failed: $enforce_out"; fi
-case "$enforce_out" in *'mode=enforce'*'pruned='*) : ;; *) fail 'enforced retention did not report mode' ;; esac
-[[ -d "$retention_remote/test-remote/20260110T030000Z" ]] || fail 'enforced retention deleted incomplete remote dir'
-enforce_complete=0
-for d in "$retention_remote/test-remote"/[0-9]*; do [[ -s "$d/public_html.tar.gz" ]] && enforce_complete=$((enforce_complete + 1)); done
-[[ "$enforce_complete" -ge 2 && "$enforce_complete" -lt "$report_complete" ]] || fail "enforced retention kept unexpected count: $enforce_complete (report had $report_complete)"
-[[ -d "$retention_remote/test-remote/$(printf '%s\n' "$enforce_out" | sed -n 's/^LOCAL_POINT=.*\/\([0-9]\{8\}T[0-9]\{6\}Z\)$/\1/p' | head -1)" ]] || fail 'enforced retention removed the newly uploaded point'
-pass 'remote retention defaults to report-only and enforcement prunes only complete planned points'
+mkdir -p "$local_db_prune/20260106T000000Z" "$local_db_prune/not-a-point"
+cp "$db_point_source/manifest.json" "$local_db_prune/20260106T000000Z/manifest.json"
+: > "$local_db_prune/not-a-point/manifest.json"
+if ! ( . "$backup_sh"; dzn_prune_database_points "$local_db_prune" 2 ) > "$tmp/local-db-prune.out" 2>&1; then
+  fail "local database keep-2 prune failed: $(cat "$tmp/local-db-prune.out")"
+fi
+grep -Fq 'RETENTION kept=2 pruned=3 limit=2' "$tmp/local-db-prune.out" || fail 'local database keep-2 retention count mismatch'
+[[ -d "$local_db_prune/20260105T000000Z" && -d "$local_db_prune/20260104T000000Z" ]] || fail 'local database retention did not keep newest two complete points'
+for old in 20260101T000000Z 20260102T000000Z 20260103T000000Z; do
+  [[ ! -e "$local_db_prune/$old" ]] || fail "local database retention failed to prune $old"
+done
+[[ -d "$local_db_prune/20260106T000000Z" ]] || fail 'local database retention removed a newer incomplete point'
+[[ -d "$local_db_prune/not-a-point" ]] || fail 'local database retention removed an unrelated directory'
+local_db_zero="$tmp/local-db-prune-zero"
+mkdir -p "$local_db_zero"
+for stamp in 20260101T000000Z 20260102T000000Z 20260103T000000Z; do
+  cp -R "$db_point_source" "$local_db_zero/$stamp"
+done
+mkdir -p "$local_db_zero/not-a-point"
+if ! ( . "$backup_sh"; dzn_prune_database_points "$local_db_zero" 0 ) > "$tmp/local-db-zero.out" 2>&1; then
+  fail "local database keep-0 prune failed: $(cat "$tmp/local-db-zero.out")"
+fi
+grep -Fq 'RETENTION kept=0 pruned=3 limit=0' "$tmp/local-db-zero.out" || fail 'local database keep-0 retention count mismatch'
+for old in 20260101T000000Z 20260102T000000Z 20260103T000000Z; do
+  [[ ! -e "$local_db_zero/$old" ]] || fail "local database keep-0 retention failed to prune $old"
+done
+[[ -d "$local_db_zero/not-a-point" ]] || fail 'local database keep-0 removed an unrelated directory'
+pass 'local database retention keeps newest two complete points, preserves incomplete/unrelated, and removes complete points at keep=0'
+
+# Remote overwrite pre-checks fail closed: an existing point is refused and a
+# non-3 listing error is never treated as a missing target.
+overwrite_root="$tmp/rclone-overwrite"
+overwrite_target="$overwrite_root/test-remote/20260101T030000Z"
+mkdir -p "$overwrite_target"
+printf 'keep\n' > "$overwrite_target/keep.marker"
+overwrite_log="$tmp/overwrite-rclone.log"
+: > "$overwrite_log"
+if overwrite_out="$(run_push_offsite "$overwrite_root" 'rclone-crypt:test-remote' full 0 "$remote_point" 20260101T030000Z RCLONE_STUB_LOG="$overwrite_log" 2>&1)"; then
+  fail 'push_offsite overwrote an existing remote point'
+fi
+case "$overwrite_out" in *'remote point already exists: 20260101T030000Z'*) : ;; *) fail "existing remote point refusal was not reported: $overwrite_out" ;; esac
+[[ -f "$overwrite_target/keep.marker" ]] || fail 'existing remote point was modified on overwrite refusal'
+if grep -Eq '^(copy|copyto|purge|deletefile)$' "$overwrite_log"; then
+  fail "existing remote point refusal invoked a mutating rclone command: $(cat "$overwrite_log")"
+fi
+lsf_error_root="$tmp/rclone-lsf-error"
+lsf_error_target="$lsf_error_root/test-remote/20260101T030000Z"
+mkdir -p "$lsf_error_target"
+printf 'keep\n' > "$lsf_error_target/keep.marker"
+lsf_error_log="$tmp/lsf-error-rclone.log"
+: > "$lsf_error_log"
+if lsf_error_out="$(run_push_offsite "$lsf_error_root" 'rclone-crypt:test-remote' full 0 "$remote_point" 20260101T030000Z RCLONE_STUB_FAIL_LSF_EXIT=5 RCLONE_STUB_LOG="$lsf_error_log" 2>&1)"; then
+  fail 'push_offsite treated a failed remote listing as an absent target'
+fi
+case "$lsf_error_out" in *'cannot verify remote point absence: lsf exit 5'*) : ;; *) fail "failed remote listing was not refused closed: $lsf_error_out" ;; esac
+[[ -f "$lsf_error_target/keep.marker" ]] || fail 'failed remote listing pre-check modified the existing target'
+if grep -Eq '^(copy|copyto|purge|deletefile)$' "$lsf_error_log"; then
+  fail "failed remote listing pre-check still invoked mutating rclone commands: $(cat "$lsf_error_log")"
+fi
+pass 'remote upload refuses an existing point and fails closed on non-3 listing errors without copying'
+
+# Manifest checksum mismatch removes the completion marker and keeps the local point.
+manifest_corrupt_home="$tmp/schedule-manifest-corrupt"
+make_schedule_home "$manifest_corrupt_home"
+manifest_corrupt_log="$tmp/manifest-corrupt-rclone.log"
+: > "$manifest_corrupt_log"
+if manifest_corrupt_out="$(RCLONE_STUB_ROOT="$tmp/rclone-manifest-corrupt" RCLONE_STUB_CORRUPT_FILE='manifest.json' RCLONE_STUB_LOG="$manifest_corrupt_log" run_backup_extra "$manifest_corrupt_home" 'rclone-crypt:test-remote' 0 2>&1)"; then
+  fail 'remote upload accepted a manifest checksum mismatch'
+fi
+grep -Fq 'remote checksum mismatch for manifest.json' <<<"$manifest_corrupt_out" || fail "manifest checksum mismatch reason missing: $manifest_corrupt_out"
+manifest_corrupt_local="$(cd "$manifest_corrupt_home/backups/points" && ls -1 2>/dev/null | grep -Ec '^[0-9]{8}T[0-9]{6}Z$' || true)"
+[[ "$manifest_corrupt_local" == '1' ]] || fail 'manifest checksum mismatch must keep the local fallback point'
+manifest_corrupt_remote_point="$(find "$tmp/rclone-manifest-corrupt/test-remote" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | head -1 || true)"
+[[ -n "$manifest_corrupt_remote_point" && ! -e "$manifest_corrupt_remote_point/manifest.json" ]] || fail 'manifest checksum mismatch did not remove the remote completion manifest'
+grep -Fxq 'deletefile' "$manifest_corrupt_log" || fail 'manifest checksum mismatch did not invoke deletefile cleanup'
+pass 'remote manifest checksum mismatch removes the completion marker, keeps the local point and fails closed'
+
+# Unsafe retention plans are refused before any purge: base listing failure (complete_count=0)
+# and selector failure/empty keep (keep_count=0).
+unsafe_plan_root="$tmp/rclone-unsafe-plan"
+unsafe_plan_log="$tmp/unsafe-plan-rclone.log"
+: > "$unsafe_plan_log"
+if unsafe_plan_out="$(run_push_offsite "$unsafe_plan_root" 'rclone-crypt:test-remote' full 0 "$remote_point" 20260201T000000Z RCLONE_STUB_FAIL_DIRS_LIST=1 RCLONE_STUB_LOG="$unsafe_plan_log" 2>&1)"; then
+  fail 'push_offsite accepted a retention plan with zero complete points'
+fi
+grep -Fq 'retention plan unavailable; refusing unsafe prune' <<<"$unsafe_plan_out" || fail "zero-complete retention plan refusal missing: $unsafe_plan_out"
+if grep -Fxq 'purge' "$unsafe_plan_log"; then fail 'zero-complete retention plan invoked purge'; fi
+unsafe_keep_root="$tmp/rclone-unsafe-keep"
+mkdir -p "$unsafe_keep_root/test-remote"
+cp -R "$remote_point" "$unsafe_keep_root/test-remote/20260101T030000Z"
+unsafe_keep_log="$tmp/unsafe-keep-rclone.log"
+: > "$unsafe_keep_log"
+fake_php_dir="$tmp/fake-php-retention-fail"
+mkdir -p "$fake_php_dir"
+real_php_bin="$(command -v php)"
+{
+  printf '%s\n' '#!/usr/bin/env bash'
+  printf '%s\n' 'for arg in "$@"; do'
+  printf '%s\n' '  case "$arg" in *preg_split*) echo "fake php retention selector failure" >&2; exit 1 ;; esac'
+  printf '%s\n' 'done'
+  printf 'exec %q "$@"\n' "$real_php_bin"
+} > "$fake_php_dir/php"
+chmod +x "$fake_php_dir/php"
+if unsafe_keep_out="$(run_push_offsite "$unsafe_keep_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260201T000000Z "PATH=$fake_php_dir:$stub:$PATH" RCLONE_STUB_LOG="$unsafe_keep_log" 2>&1)"; then
+  fail 'push_offsite accepted an empty selector retention plan'
+fi
+grep -Fq 'retention plan unavailable; refusing unsafe prune' <<<"$unsafe_keep_out" || fail "empty-selector retention plan refusal missing: $unsafe_keep_out"
+if grep -Fxq 'purge' "$unsafe_keep_log"; then fail 'empty-selector retention plan invoked purge'; fi
+[[ -d "$unsafe_keep_root/test-remote/20260101T030000Z" ]] || fail 'unsafe retention refusal removed an existing complete point'
+pass 'unsafe retention plans (complete_count=0 and keep_count=0) fail closed without purging'
+
+# Full remote retention: exact daily7/weekly4/monthly3 set across the ISO week-year
+# boundary, report-mode planned names, enforcement pruning and incomplete preservation.
+full_seed_names="$(printf '%s\n' \
+  20260108T030000Z 20260107T030000Z 20260106T030000Z 20260105T030000Z 20260104T030000Z \
+  20260103T030000Z 20260102T030000Z 20260101T030000Z 20251231T030000Z 20251229T030000Z \
+  20251228T030000Z 20251227T030000Z 20251221T030000Z 20251220T030000Z 20251201T030000Z \
+  20251130T030000Z 20251101T030000Z 20251031T030000Z)"
+full_seed_root="$tmp/rclone-full-retention-seed"
+full_seed_base="$full_seed_root/test-remote"
+mkdir -p "$full_seed_base"
+for stamp in $full_seed_names; do cp -R "$remote_point" "$full_seed_base/$stamp"; done
+mkdir -p "$full_seed_base/20260110T030000Z" "$full_seed_base/not-a-point"
+cp "$remote_point/manifest.json" "$full_seed_base/20260110T030000Z/manifest.json"
+printf 'keep\n' > "$full_seed_base/not-a-point/keep.marker"
+full_report_root="$tmp/rclone-full-retention-report"
+full_enforce_root="$tmp/rclone-full-retention-enforce"
+cp -R "$full_seed_root" "$full_report_root"
+cp -R "$full_seed_root" "$full_enforce_root"
+full_report_log="$tmp/full-report-rclone.log"
+: > "$full_report_log"
+if ! full_report_out="$(run_push_offsite "$full_report_root" 'rclone-crypt:test-remote' full 0 "$remote_point" 20260108T120000Z RCLONE_STUB_LOG="$full_report_log" 2>&1)"; then
+  fail "full remote report retention run failed: $full_report_out"
+fi
+grep -Fq 'RETENTION kind=full complete=19 kept=12 planned_prune=7 pruned=0 mode=report' <<<"$full_report_out" || fail "full report retention counts mismatch: $full_report_out"
+for planned in 20260101T030000Z 20251229T030000Z 20251227T030000Z 20251220T030000Z 20251201T030000Z 20251101T030000Z 20251031T030000Z; do
+  grep -Fq "PLANNED_REMOTE_PRUNE kind=full point=$planned" <<<"$full_report_out" || fail "full report retention did not name planned prune $planned"
+done
+expected_all_full="$(printf '%s\n' "$full_seed_names" 20260108T120000Z | LC_ALL=C sort)"
+full_report_complete="$(complete_point_names "$full_report_root/test-remote" full)"
+[[ "$full_report_complete" == "$expected_all_full" ]] || fail "full report retention deleted or changed remote complete points: [$full_report_complete]"
+[[ -d "$full_report_root/test-remote/20260110T030000Z" && -d "$full_report_root/test-remote/not-a-point" ]] || fail 'full report retention removed incomplete or unrelated remote content'
+full_enforce_log="$tmp/full-enforce-rclone.log"
+: > "$full_enforce_log"
+if ! full_enforce_out="$(run_push_offsite "$full_enforce_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260108T120000Z RCLONE_STUB_LOG="$full_enforce_log" 2>&1)"; then
+  fail "full remote enforced retention run failed: $full_enforce_out"
+fi
+grep -Fq 'RETENTION kind=full complete=19 kept=12 planned_prune=7 pruned=7 mode=enforce' <<<"$full_enforce_out" || fail "full enforce retention counts mismatch: $full_enforce_out"
+grep -Fq 'PRUNED-REMOTE 20251229T030000Z' <<<"$full_enforce_out" || fail 'full enforce retention did not prune the ISO-week-boundary expired point'
+expected_kept_full="$(printf '%s\n' \
+  20260108T120000Z 20260108T030000Z 20260107T030000Z 20260106T030000Z 20260105T030000Z 20260104T030000Z \
+  20260103T030000Z 20260102T030000Z 20251231T030000Z 20251228T030000Z 20251221T030000Z 20251130T030000Z | LC_ALL=C sort)"
+full_enforce_complete="$(complete_point_names "$full_enforce_root/test-remote" full)"
+[[ "$full_enforce_complete" == "$expected_kept_full" ]] || fail "full enforced retention kept wrong set: got [$full_enforce_complete] expected [$expected_kept_full]"
+for pruned in 20260101T030000Z 20251229T030000Z 20251227T030000Z 20251220T030000Z 20251201T030000Z 20251101T030000Z 20251031T030000Z; do
+  [[ ! -e "$full_enforce_root/test-remote/$pruned" ]] || fail "full enforced retention failed to prune $pruned"
+done
+[[ -d "$full_enforce_root/test-remote/20260110T030000Z" && -d "$full_enforce_root/test-remote/not-a-point" ]] || fail 'full enforced retention removed incomplete or unrelated remote content'
+pass 'full remote retention reports planned names, enforces the exact tiered set and preserves incomplete/unrelated content'
+
+# Database remote retention: exact hourly24/daily7 set under db/, report/enforce
+# modes and incomplete/unrelated preservation.
+db_seed_names="$(
+  for h in 01 02 03 04 05; do printf '20260110T%s0000Z\n' "$h"; done
+  for d in 09 08 07; do for h in 01 02 03 04 05 06; do printf '202601%sT%s0000Z\n' "$d" "$h"; done; done
+  for d in 06 05 04; do for h in 01 02 03; do printf '202601%sT%s0000Z\n' "$d" "$h"; done; done
+  for d in 03 02 01; do for h in 01 02; do printf '202601%sT%s0000Z\n' "$d" "$h"; done; done
+)"
+db_seed_root="$tmp/rclone-db-retention-seed"
+db_seed_base="$db_seed_root/test-remote/db"
+mkdir -p "$db_seed_base"
+for stamp in $db_seed_names; do cp -R "$db_point_source" "$db_seed_base/$stamp"; done
+mkdir -p "$db_seed_base/20260111T010000Z" "$db_seed_base/not-a-point"
+cp "$db_point_source/manifest.json" "$db_seed_base/20260111T010000Z/manifest.json"
+printf 'keep\n' > "$db_seed_base/not-a-point/keep.marker"
+db_report_root="$tmp/rclone-db-retention-report"
+db_enforce_root="$tmp/rclone-db-retention-enforce"
+cp -R "$db_seed_root" "$db_report_root"
+cp -R "$db_seed_root" "$db_enforce_root"
+db_report_log="$tmp/db-report-rclone.log"
+: > "$db_report_log"
+if ! db_report_out="$(run_push_offsite "$db_report_root" 'rclone-crypt:test-remote' database 0 "$db_point_source" 20260110T060000Z RCLONE_STUB_LOG="$db_report_log" 2>&1)"; then
+  fail "database remote report retention run failed: $db_report_out"
+fi
+grep -Fq 'RETENTION kind=database complete=39 kept=27 planned_prune=12 pruned=0 mode=report' <<<"$db_report_out" || fail "database report retention counts mismatch: $db_report_out"
+for planned in 20260106T010000Z 20260106T020000Z 20260105T010000Z 20260104T010000Z 20260103T010000Z 20260102T020000Z 20260101T010000Z; do
+  grep -Fq "PLANNED_REMOTE_PRUNE kind=database point=$planned" <<<"$db_report_out" || fail "database report retention did not name planned prune $planned"
+done
+expected_all_db="$(printf '%s\n' "$db_seed_names" 20260110T060000Z | LC_ALL=C sort)"
+db_report_complete="$(complete_point_names "$db_report_root/test-remote/db" database)"
+[[ "$db_report_complete" == "$expected_all_db" ]] || fail "database report retention deleted or changed remote complete points: [$db_report_complete]"
+[[ -d "$db_report_root/test-remote/db/20260111T010000Z" && -d "$db_report_root/test-remote/db/not-a-point" ]] || fail 'database report retention removed incomplete or unrelated remote content'
+db_enforce_log="$tmp/db-enforce-rclone.log"
+: > "$db_enforce_log"
+if ! db_enforce_out="$(run_push_offsite "$db_enforce_root" 'rclone-crypt:test-remote' database 1 "$db_point_source" 20260110T060000Z RCLONE_STUB_LOG="$db_enforce_log" 2>&1)"; then
+  fail "database remote enforced retention run failed: $db_enforce_out"
+fi
+grep -Fq 'RETENTION kind=database complete=39 kept=27 planned_prune=12 pruned=12 mode=enforce' <<<"$db_enforce_out" || fail "database enforce retention counts mismatch: $db_enforce_out"
+expected_kept_db="$(
+  for d in 10 09 08 07; do for h in 01 02 03 04 05 06; do printf '202601%sT%s0000Z\n' "$d" "$h"; done; done
+  for d in 06 05 04; do printf '202601%sT030000Z\n' "$d"; done
+)"
+expected_kept_db="$(printf '%s\n' "$expected_kept_db" | LC_ALL=C sort)"
+db_enforce_complete="$(complete_point_names "$db_enforce_root/test-remote/db" database)"
+[[ "$db_enforce_complete" == "$expected_kept_db" ]] || fail "database enforced retention kept wrong set: got [$db_enforce_complete] expected [$expected_kept_db]"
+db_pruned_expected="$(printf '%s\n' "$db_seed_names" | LC_ALL=C grep -Ev '^(20260110T0[1-6]0000Z|202601(09|08|07)T0[1-6]0000Z|202601(06|05|04)T030000Z)$' || true)"
+[[ -n "$db_pruned_expected" ]] || fail 'database prune expectation list unexpectedly empty'
+for pruned in $db_pruned_expected; do
+  [[ ! -e "$db_enforce_root/test-remote/db/$pruned" ]] || fail "database enforced retention failed to prune $pruned"
+done
+[[ -d "$db_enforce_root/test-remote/db/20260111T010000Z" && -d "$db_enforce_root/test-remote/db/not-a-point" ]] || fail 'database enforced retention removed incomplete or unrelated remote content'
+pass 'database remote retention reports planned names, enforces exact hourly24/daily7 reuse and preserves incomplete/unrelated content'
+
 
 printf 'PASS production backup and rollback source contract\n'

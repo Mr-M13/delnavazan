@@ -18,9 +18,10 @@ name: Install production host tooling
 #   2. copy the two reviewed scripts from the pinned checkout to
 #      ~/bin/dzn-backup-point.sh and ~/bin/dzn-restore-point.sh (0700), proving
 #      the installed bytes and the installed syntax match the checkout;
-#   3. append one 03:07 UTC cron line, and only when that marker is absent, so
-#      re-running never duplicates it and never drops an existing crontab line;
-#   4. take one rollback point with the tool it just installed.
+#   3. append the daily 03:07 full cron line and the hourly database-only cron
+#      line, each only when its marker is absent, so re-running never
+#      duplicates either line and never drops an existing crontab line;
+#   4. take one full rollback point with the tool it just installed.
 #
 # Restore is operator-only and never runs from CI. This workflow copies
 # deployment/qa/restore-point.sh to the host so the operator can use it by hand;
@@ -216,7 +217,7 @@ jobs:
             printf 'HOST_TOOL=%s bytes=%s syntax=ok\n' "$installed_name" "$local_bytes"
           done
 
-      - name: Install the nightly host cron idempotently
+      - name: Install the host cron entries idempotently
         shell: bash
         env:
           PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}

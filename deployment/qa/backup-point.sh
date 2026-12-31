@@ -3,11 +3,14 @@
 # archive of the live WordPress tree, and a manifest that binds both to the
 # deployed build identity and the database schema version.
 #
-# Owner decision (2026-11-22): the durable copies live on the encrypted rclone
-# remote, not on the host. Set DZN_BACKUP_REMOTE to keep the newest
-# DZN_BACKUP_KEEP (2) points there; after a verified push the local point and
-# older local points are removed. Without DZN_BACKUP_REMOTE the newest two local
-# points remain as the only fallback and the run prints OFFSITE=skipped.
+# Durable copies live on the encrypted rclone remote, not on the host. Set
+# DZN_BACKUP_REMOTE to upload each point (payload files verified by remote
+# SHA-256, manifest uploaded last); after a verified push the local point is
+# removed. Remote retention is tiered (full: daily 7 / weekly 4 / monthly 3;
+# database: hourly 24 / daily 7) and report-only by default; set
+# DZN_BACKUP_PRUNE_ENABLED=1 only after remote completion and retention safety
+# have been demonstrated. The local fallback keeps the newest DZN_BACKUP_KEEP (2)
+# points when no remote is configured or a push fails (OFFSITE=skipped).
 #
 # Runs on the production host as the restricted DirectAdmin account, from host
 # cron or piped over SSH:
@@ -17,11 +20,14 @@
 # WP-CLI, without a deployed main-<12 SHA> build identity, and whenever either
 # archive fails gzip/tar/SHA-256 verification. A failed run leaves no point.
 #
-# Off-site copy: the new point is pushed and verified remotely and the remote is
-# pruned to the newest DZN_BACKUP_KEEP points. Only after that verification is
-# the local point removed. A configured-but-failing push is reported as
-# OFFSITE=failed, keeps the local point, and exits non-zero, because a silent
-# off-site gap defeats the purpose of the copy.
+# Off-site copy: payload files are uploaded and verified against their local
+# SHA-256 on the encrypted remote before manifest.json is uploaded last as the
+# completion marker. Only after that verification is the local point removed.
+# Report-only retention emits the planned tier result without deleting anything;
+# exact DZN_BACKUP_PRUNE_ENABLED=1 enables safe tier pruning of complete remote
+# points (minimum two complete points; incomplete points are never pruned). A
+# configured-but-failing push is reported as OFFSITE=failed, keeps the local
+# point, and exits non-zero, because a silent off-site gap defeats the copy.
 #
 # The archives contain wp-config.php and therefore live database credentials and
 # salts. The backup root is created 0700 and every file 0600; never place it
@@ -488,11 +494,20 @@ push_offsite(){
   else
     required=(manifest.json database.sql.gz database.sql.gz.sha256 public_html.tar.gz public_html.tar.gz.sha256)
   fi
+  local ls_rc=0
   if listing="$("$rclone_bin" lsf --max-depth 1 "$target" --contimeout 15s --timeout 60s "$RCLONE_NO_ASK" 2>/dev/null)"; then
+    ls_rc=0
+  else
+    ls_rc=$?
+  fi
+  if (( ls_rc == 0 )); then
     if [[ -n "$listing" ]]; then
       printf 'OFFSITE=failed (remote point already exists: %s)\n' "$name" >&2
       return 1
     fi
+  elif (( ls_rc != 3 )); then
+    printf 'OFFSITE=failed (cannot verify remote point absence: lsf exit %s)\n' "$ls_rc" >&2
+    return 1
   fi
   if ! "$rclone_bin" copy "$point" "$target" --exclude 'manifest.json' "$RCLONE_NO_ASK" --contimeout 15s --timeout 300s >/dev/null 2>&1; then
     printf 'OFFSITE=failed (upload of %s)\n' "$name" >&2
@@ -560,6 +575,8 @@ push_offsite(){
       else
         warn "could not prune remote point: $entry"
       fi
+    else
+      printf 'PLANNED_REMOTE_PRUNE kind=%s point=%s\n' "$kind" "$entry"
     fi
   done <<< "$complete"
   if [[ "$DZN_BACKUP_PRUNE_ENABLED" == '1' ]]; then
@@ -804,9 +821,10 @@ main(){
   "environment": "production",
   "build_id": "$build",
   "schema_version": "$schema",
+  "local_fallback_keep": $DZN_BACKUP_KEEP,
   "retention_policy": "hourly24_daily7",
   "database": {"file": "database.sql.gz", "sha256": "$db_sha", "bytes": $db_bytes},
-  "restore_tool": "documented database recovery procedure"
+  "restore_tool": "pending_separate_restore_tooling"
 }
 JSON
     chmod 600 "$DZN_WORK/manifest.json" "$DZN_WORK/database.sql.gz" "$DZN_WORK/database.sql.gz.sha256"
@@ -824,7 +842,7 @@ JSON
   "environment": "production",
   "build_id": "$build",
   "schema_version": "$schema",
-  "retention_keep": $DZN_BACKUP_KEEP,
+  "local_fallback_keep": $DZN_BACKUP_KEEP,
   "retention_policy": "daily7_weekly4_monthly3",
   "wordpress_root": "$base",
   "database": {"file": "database.sql.gz", "sha256": "$db_sha", "bytes": $db_bytes},
@@ -884,7 +902,7 @@ JSON
     printf 'POINT=%s\n' "$point"
   fi
   printf 'OFFSITE=%s\n' "$offsite" | tee -a "$log_file"
-  printf '%s point=%s kind=%s build=%s schema=%s db_sha=%s files_sha=%s keep=%s offsite=%s duration_ms=%s db_bytes=%s files_bytes=%s\n' \
+  printf '%s point=%s kind=%s build=%s schema=%s db_sha=%s files_sha=%s local_fallback_keep=%s offsite=%s duration_ms=%s db_bytes=%s files_bytes=%s\n' \
     "$completed_utc" "$stamp" "$point_kind" "$build" "$schema" "$db_sha" "$files_sha" "$DZN_BACKUP_KEEP" "$offsite" "$duration_ms" "$db_bytes" "$files_bytes" \
     >> "$log_file"
 

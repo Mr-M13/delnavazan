@@ -1445,13 +1445,13 @@ is optional strict parity. Docker is required only for the runtime suites.
   protected, workflow-dispatch-only `.github/workflows/install-production-host-tooling.yml` from
   `main`, with the exact current `main` SHA, the literal `INSTALL_HOST_TOOLING` confirm token and
   the `production` environment. It creates `~/bin` (0700), copies the two reviewed scripts as
-  `~/bin/dzn-backup-point.sh` and `~/bin/dzn-restore-point.sh` (0700), appends the daily 03:07 UTC
-  full cron line and the hourly `--database-only` cron line only when each marker is absent, then
+  `~/bin/dzn-backup-point.sh` and `~/bin/dzn-restore-point.sh` (0700), appends the daily 03:07
+  host-cron full line and the hourly `--database-only` cron line only when each marker is absent, then
   takes one full point with `DZN_BACKUP_REMOTE` empty (`OFFSITE=skipped`). Its source contract,
   `bash deployment/qa/install-host-tooling-contract.sh`, runs in the same PR gate step and is
   offline. A dispatch can copy two reviewed scripts, append the two idempotent cron lines and take
-  a point; it cannot restore, delete, deploy, migrate, purge or read a credential. The nightly cron then runs on
-  the host, and the encrypted rclone remote stays an owner action. **Restore remains operator-only
+  a point; it cannot restore, delete, deploy, migrate, purge or read a credential. The installed cron
+  then runs on the host, and the encrypted rclone remote stays an owner action. **Restore remains operator-only
   and never runs from CI.** The procedure is `docs/BACKUP-ROLLBACK-RUNBOOK.md`.
 - **Meta WhatsApp template creation:** `.github/workflows/create-meta-whatsapp-templates.yml`
   creates the reviewed templates from `deployment/notifications/meta-whatsapp-templates.json` in

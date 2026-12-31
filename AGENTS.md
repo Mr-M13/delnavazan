@@ -1523,7 +1523,8 @@ is optional strict parity. Docker is required only for the runtime suites.
   validity and flag are established before any historical scan. After a new point is verified, report-mode historical retention
   inventory/plan faults are emitted as `status=degraded mode=report` `CUTOVER_OFFSITE=ok` without
   purge (so deploy is not blocked by an older damaged point), while enforcement remains fail-closed
-  without purging. Its offline
+  without purging. A timestamp plan excluding the current verified point refuses enforcement without
+  purge and degrades report mode while preserving that point without proposing its deletion. Its offline
   contract `bash deployment/qa/upload-cutover-backup-contract.sh` runs in the PR gate
   production-tooling step.
   The protected read-only release diagnostic reports metadata-only operational verification for

@@ -463,6 +463,13 @@ while IFS= read -r entry; do
     retention_fail 'cutover retention plan names an unverified point; refusing unsafe prune'
   fi
 done <<< "$keep"
+current_keep_rc=0
+grep -Fxq -- "$name" <<< "$keep" || current_keep_rc=$?
+if (( current_keep_rc == 1 )); then
+  retention_fail 'cutover retention plan excludes the current verified point (ordering anomaly); refusing unsafe prune'
+elif (( current_keep_rc != 0 )); then
+  retention_fail 'cutover retention current-point membership check failed; refusing unsafe prune'
+fi
 # Build the full purge candidate set before the first deletion; only clean
 # no-match exit 1 means "not kept", any membership-check error refuses.
 purge_candidates=''

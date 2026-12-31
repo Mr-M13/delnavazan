@@ -807,6 +807,40 @@ for ret_fault in listing uniqueness; do
 done
 pass 'missing current manifest cannot be masked by historical faults; duplicate manifest listing and failed current listing/uniqueness refuse deletefile/purge with operator warning'
 
+# A timestamp-ordering anomaly that would exclude the current verified point
+# from the keep set must refuse enforcement without purge and in report mode
+# preserve the new point without proposing its deletion.
+future_seq=0
+for future_mode in 0 1; do
+  future_seq=$((future_seq + 1))
+  future_root="$tmp/cutover-future-ordering-$future_mode"
+  mkdir -p "$future_root/test-remote/cutover"
+  for future_stamp in 20270101T030000Z 20270102T030000Z; do
+    future_name_saved="${future_stamp}-1234-${sha_payload}"
+    new_cutover_source "$future_name_saved" "$future_root/test-remote/cutover/$future_name_saved"
+  done
+  future_log="$tmp/cutover-future-ordering-$future_mode.log"; : > "$future_log"
+  future_new_time="$(printf '0700%02d' "$future_seq")"
+  future_new_name="20261231T${future_new_time}Z-1234-${sha_payload}"
+  make_cutover_backup_dir "$future_new_name"
+  rc=0
+  out="$(RCLONE_STUB_ROOT="$future_root" RCLONE_STUB_LOG="$future_log" run_upload "$backup_root/$future_new_name" 'rclone-crypt:test-remote/cutover' "$future_mode" 2>&1)" || rc=$?
+  if [[ "$future_mode" == '1' ]]; then
+    [[ "$rc" != 0 ]] || fail 'future-ordering enforcement accepted exclusion of current verified point'
+    if grep -Fq 'CUTOVER_OFFSITE=ok' <<< "$out"; then fail 'future-ordering enforcement emitted offsite success for excluded current point'; fi
+    grep -Fq 'excludes the current verified point' <<< "$out" || fail "future-ordering enforcement ordering-anomaly reason missing: $out"
+  else
+    [[ "$rc" == 0 ]] || fail "future-ordering report mode did not degrade cleanly: $out"
+    grep -Fq 'status=degraded mode=report' <<< "$out" || fail "future-ordering report mode missing degraded marker: $out"
+    grep -Fq 'excludes the current verified point' <<< "$out" || fail "future-ordering report mode ordering-anomaly reason missing: $out"
+    if grep -Fq "CUTOVER_PLANNED_REMOTE_PRUNE $future_new_name" <<< "$out"; then fail 'future-ordering report mode proposed deleting current verified point'; fi
+  fi
+  if grep -Fxq 'purge' "$future_log"; then fail "future-ordering mode $future_mode invoked purge"; fi
+  [[ -s "$future_root/test-remote/cutover/$future_new_name/manifest.json" ]] || fail "future-ordering mode $future_mode removed or damaged current point"
+  [[ -d "$future_root/test-remote/cutover/20270101T030000Z-1234-${sha_payload}" && -d "$future_root/test-remote/cutover/20270102T030000Z-1234-${sha_payload}" ]] || fail "future-ordering mode $future_mode removed future points"
+done
+pass 'timestamp-ordering anomaly excluding current verified point refuses enforcement without purge and preserves it in report mode'
+
 # A valid inventory larger than typical pipe buffering must succeed in report mode
 # without SIGPIPE and keep exactly the newest two distinct points.
 large_root="$tmp/cutover-large-report"

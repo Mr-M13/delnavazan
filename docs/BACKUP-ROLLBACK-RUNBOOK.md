@@ -477,7 +477,9 @@ the complete local preflight backup (`database.sql`, `application-files.tar.gz`,
   report mode: the uploader emits a `WARN`, reports `CUTOVER_RETENTION ... status=degraded mode=report`
   and `CUTOVER_OFFSITE=ok` without purging so deploy may proceed; enforcement
   (`DZN_BACKUP_PRUNE_ENABLED=1`) remains fail-closed on any inventory/plan fault and never purges on
-  failure. `dzn-upload-cutover-backup.sh` is installed by the
+  failure. The timestamp keep plan must include the current verified point: if ordering would exclude
+  it, enforcement refuses without purging and reports the ordering anomaly, while report mode
+  degrades and preserves the point without proposing its deletion. `dzn-upload-cutover-backup.sh` is installed by the
   same protected host-tooling workflow; no new remote account, destination or OAuth scope is added.
 
 ### Host storage growth

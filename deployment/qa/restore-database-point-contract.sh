@@ -12,7 +12,7 @@ sha256_of(){
 }
 [[ -f "$restore" ]] || fail 'restore-point.sh missing'
 bash -n "$restore" || fail 'restore-point.sh syntax'
-for needle in '--database-only' 'read_database_manifest' 'format 2' 'mode=database-only' 'database-only restore'; do
+for needle in '--database-only' 'read_database_manifest' 'format 2' 'mode=database-only' 'database-only restore' 'BUILD=live'; do
   grep -Fq -- "$needle" "$restore" || fail "restore-point missing database-only boundary: $needle"
 done
 pass 'restore-point declares database-only manifest verification and restore markers'
@@ -45,7 +45,7 @@ write_point(){
   bytes="$(wc -c < "$dir/database.sql.gz" | tr -d ' ')"
   printf '%s  database.sql.gz\n' "$sha" > "$dir/database.sql.gz.sha256"
   cat > "$dir/manifest.json" <<JSON
-{"tool":"deployment/qa/backup-point.sh","format":2,"point_kind":"database","point":"$stamp","created_utc":"2026-12-31T05:23:00Z","started_utc":"2026-12-31T05:23:00Z","completed_utc":"2026-12-31T05:23:01Z","duration_ms":900,"environment":"production","build_id":"$build","schema_version":"$schema","retention_policy":"hourly24_daily7","database":{"file":"database.sql.gz","sha256":"$sha","bytes":$bytes},"restore_tool":"deployment/qa/restore-point.sh"}
+{"tool":"deployment/qa/backup-point.sh","format":2,"point_kind":"database","point":"$stamp","created_utc":"2026-12-31T05:23:00Z","started_utc":"2026-12-31T05:23:00Z","completed_utc":"2026-12-31T05:23:01Z","duration_ms":900,"environment":"production","build_id":"$build","schema_version":"$schema","local_fallback_keep":2,"retention_policy":"hourly24_daily7","database":{"file":"database.sql.gz","sha256":"$sha","bytes":$bytes},"restore_tool":"deployment/qa/restore-point.sh --database-only"}
 JSON
   printf 'live-before\n' > "$root/live-marker.txt"
 }
@@ -105,7 +105,7 @@ STUB
 chmod 755 "$bin/wp" "$bin/curl"
 
 run_restore(){
-  env HOME="$home" DZN_BACKUP_ROOT="$backup" DZN_BACKUP_WP_ROOT="$root" \
+  env HOME="$home" DZN_BACKUP_ROOT="$backup" DZN_BACKUP_WP_ROOT="${DZN_TEST_WP_ROOT:-$root}" \
     DZN_STUB_LOG="$state/log" DZN_STUB_BUILD="${DZN_STUB_BUILD:-main-b509dbf155e5}" \
     DZN_STUB_SCHEMA="${DZN_STUB_SCHEMA:-66}" DZN_RESTORE_SMOKE_URL="http://127.0.0.1:18080" \
     DZN_STUB_FAIL_IMPORT="${DZN_STUB_FAIL_IMPORT:-0}" \
@@ -201,5 +201,90 @@ grep -Fq 'database import failed' <<< "$out" || fail "database-only import failu
 grep -Fq 'PHP_INT_MAX' "$root/.maintenance" || fail 'failed database-only restore did not restore persistent maintenance barrier'
 if [[ -e "$backup/restore.log" ]] && grep -Fq 'restore=ok' "$backup/restore.log"; then fail 'failed database-only restore appended a success log'; fi
 pass 'failed database-only import keeps maintenance active and live files untouched'
+
+# --force accepts a live build mismatch for database-only restore, imports the
+# database, and proves the unchanged live tree still reports the deployed build.
+setup_home
+write_point 20261231T052300Z
+write_plugin_identity 'main-111111111111' '66'
+out="$(run_restore --database-only --point 20261231T052300Z --force --confirm RESTORE 2>&1)" || fail "database-only --force build mismatch failed: $out"
+grep -Fq 'RESTORE=ok mode=database-only point=20261231T052300Z' <<< "$out" || fail 'database-only --force restore did not succeed'
+grep -Fq 'FILES=unchanged' <<< "$out" || fail 'database-only --force restore did not preserve files'
+grep -Fq 'BUILD=live main-111111111111 (forced database point build main-b509dbf155e5 mismatch accepted; application files unchanged)' <<< "$out" || fail 'database-only --force live build marker missing or misleading'
+[[ "$(cat "$root/live-marker.txt")" == 'live-before' ]] || fail 'database-only --force restore changed live marker'
+grep -Fq "define('DZN_PLATFORM_BUILD_ID', 'main-111111111111')" "$root/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" || fail 'database-only --force restore changed live plugin build identity'
+[[ ! -e "$root/.maintenance" ]] || fail 'database-only --force restore left maintenance marker'
+grep -Fq 'restore=ok mode=database-only' "$backup/restore.log" || fail 'database-only --force restore missing success log'
+pass 'database-only --force build mismatch succeeds, verifies live build unchanged and leaves files untouched'
+
+# Isolated drill: database-only with --allow-alt-root/--config-override leaves
+# the live wp-config.php and other application files byte-unchanged.
+setup_home
+write_point 20261231T052300Z
+alt_home="$tmp/drill-home"
+alt_root="$alt_home/site/public_html"
+alt_override="$alt_home/isolated-wp-config.php"
+rm -rf "$alt_home"
+mkdir -p "$alt_root/wp-content/plugins/delnavazan-platform" "$alt_root/wp-content/themes/delnavazan-theme/assets/css" "$alt_home/site"
+cat > "$alt_root/wp-config.php" <<'PHP'
+<?php
+define('DB_NAME', 'wptest');
+define('DB_USER', 'wp');
+define('DB_PASSWORD', 'pw');
+define('DB_HOST', 'localhost');
+define('AUTH_KEY', 'isolated-auth-key');
+define('WP_HOME', 'http://127.0.0.1:18080');
+define('WP_SITEURL', 'http://127.0.0.1:18080');
+define('WP_ENVIRONMENT_TYPE', 'production');
+require_once ABSPATH . 'wp-settings.php';
+PHP
+cp "$alt_root/wp-config.php" "$alt_override"
+chmod 600 "$alt_root/wp-config.php" "$alt_override"
+printf '%s\n' '<?php' > "$alt_root/wp-load.php"
+printf '%s\n' '<?php' "define('DZN_PLATFORM_SCHEMA_VERSION', '66');" "define('DZN_PLATFORM_BUILD_ID', 'main-b509dbf155e5');" > "$alt_root/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
+printf '/* theme */\n' > "$alt_root/wp-content/themes/delnavazan-theme/assets/css/theme.css"
+printf 'drill-live-before\n' > "$alt_root/live-marker.txt"
+config_sha_before="$(sha256_of "$alt_root/wp-config.php")"
+out="$(DZN_TEST_WP_ROOT="$alt_root" run_restore --database-only --allow-alt-root --config-override "$alt_override" --point 20261231T052300Z --confirm RESTORE 2>&1)" || fail "database-only isolated drill failed: $out"
+grep -Fq 'RESTORE=ok mode=database-only point=20261231T052300Z' <<< "$out" || fail 'database-only isolated drill did not succeed'
+grep -Fq 'FILES=unchanged' <<< "$out" || fail 'database-only isolated drill did not report unchanged files'
+[[ "$(sha256_of "$alt_root/wp-config.php")" == "$config_sha_before" ]] || fail 'database-only isolated drill replaced live wp-config.php'
+[[ "$(cat "$alt_root/live-marker.txt")" == 'drill-live-before' ]] || fail 'database-only isolated drill changed live files'
+if find "$alt_home/site" -maxdepth 1 -name '.dzn-restore-*' -print -quit 2>/dev/null | grep -q .; then fail 'database-only isolated drill created staging directory'; fi
+[[ ! -e "$alt_root/.maintenance" ]] || fail 'database-only isolated drill left maintenance marker'
+pass 'database-only isolated drill leaves live wp-config and application files byte-unchanged with no staging dir'
+
+# Config target mismatch is still refused before any mutation.
+printf 'drill-live-before\n' > "$alt_root/live-marker.txt"
+sed "s/define('DB_NAME', 'wptest')/define('DB_NAME', 'otherdb')/" "$alt_override" > "$alt_home/mismatch-wp-config.php"
+chmod 600 "$alt_home/mismatch-wp-config.php"
+: > "$state/log"
+rc=0
+out="$(DZN_TEST_WP_ROOT="$alt_root" run_restore --database-only --allow-alt-root --config-override "$alt_home/mismatch-wp-config.php" --point 20261231T052300Z --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'database-only isolated drill accepted config target mismatch'
+grep -Fq 'isolated config override database target does not match the live root wp-config.php' <<< "$out" || fail "database-only drill config mismatch refusal missing: $out"
+! grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$state/log" || fail 'database-only drill config mismatch refusal mutated state'
+pass 'database-only isolated drill refuses config target mismatch before mutation'
+
+# Format-1 or malformed manifests inside db-points/ are refused before mutation.
+setup_home
+write_point 20261231T052300Z
+php -r '$p=$argv[1]; $m=json_decode(file_get_contents($p),true); $m["format"]=1; file_put_contents($p,json_encode($m));' "$backup/db-points/20261231T052300Z/manifest.json"
+: > "$state/log"
+rc=0
+out="$(run_restore --database-only --point 20261231T052300Z --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'database-only restore accepted a format 1 manifest in db-points'
+grep -Fq 'unsupported database rollback-point manifest format: 1' <<< "$out" || fail "database-only format 1 manifest refusal missing: $out"
+! grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$state/log" || fail 'database-only format 1 manifest refusal mutated state'
+setup_home
+write_point 20261231T052300Z
+php -r '$p=$argv[1]; $m=json_decode(file_get_contents($p),true); unset($m["database"]["file"]); file_put_contents($p,json_encode($m));' "$backup/db-points/20261231T052300Z/manifest.json"
+: > "$state/log"
+rc=0
+out="$(run_restore --database-only --point 20261231T052300Z --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'database-only restore accepted a manifest missing database.file'
+grep -Fq 'manifest_missing_database_file' <<< "$out" || fail "database-only malformed manifest refusal missing: $out"
+! grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$state/log" || fail 'database-only malformed manifest refusal mutated state'
+pass 'database-only restore refuses format 1 and malformed manifests before mutation'
 
 printf 'PASS restore database point contract\n'

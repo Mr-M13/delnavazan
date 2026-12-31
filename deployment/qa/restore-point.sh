@@ -508,11 +508,11 @@ read_database_manifest(){
     $raw = is_file($file) ? (string) file_get_contents($file) : "";
     $m = "" === $raw ? null : json_decode($raw, true);
     if (!is_array($m)) { fwrite(STDERR, "manifest_unreadable\n"); exit(2); }
-    foreach (["format","point","point_kind","created_utc","build_id","schema_version","database"] as $key) {
-        if (!isset($m[$key])) { fwrite(STDERR, "manifest_missing_$key\n"); exit(2); }
+    foreach (["format","point","point_kind","created_utc","build_id","schema_version"] as $key) {
+        if (!isset($m[$key]) || !is_scalar($m[$key])) { fwrite(STDERR, "manifest_missing_$key\n"); exit(2); }
     }
+    if (!isset($m["database"]) || !is_array($m["database"])) { fwrite(STDERR, "manifest_missing_database\n"); exit(2); }
     if ((string) $m["point_kind"] !== "database") { fwrite(STDERR, "manifest_kind_mismatch\n"); exit(2); }
-    if (!is_array($m["database"])) { fwrite(STDERR, "manifest_missing_database\n"); exit(2); }
     foreach (["file","sha256","bytes"] as $key) {
         if (!isset($m["database"][$key]) || !is_scalar($m["database"][$key])) { fwrite(STDERR, "manifest_missing_database_$key\n"); exit(2); }
     }
@@ -1081,7 +1081,7 @@ main(){
     fi
     live_theme_ok=0
     for file in $STATIC_PROBE_FALLBACKS; do
-      if [[ -f "$DZN_ROOT/wp-content/themes/delnavazan-theme/$file" ]]; then live_theme_ok=1; break; fi
+      if [[ -f "$DZN_ROOT/wp-content/themes/delnavazan-theme/$file" && ! -L "$DZN_ROOT/wp-content/themes/delnavazan-theme/$file" ]]; then live_theme_ok=1; break; fi
     done
     (( live_theme_ok == 1 )) || fail 'live tree is missing a regular Delnavazan theme static probe asset; database-only restore cannot run the static probe'
   fi
@@ -1271,7 +1271,7 @@ main(){
   # be able to block the recovery that replaces it.
   static_rel=''
   for file in $STATIC_PROBE_FALLBACKS; do
-    if [[ -f "$DZN_ROOT/wp-content/themes/delnavazan-theme/$file" ]]; then
+    if [[ -f "$DZN_ROOT/wp-content/themes/delnavazan-theme/$file" && ! -L "$DZN_ROOT/wp-content/themes/delnavazan-theme/$file" ]]; then
       static_rel="/wp-content/themes/delnavazan-theme/$file"
       break
     fi
@@ -1284,8 +1284,18 @@ main(){
 
   plugin_file="$(platform_identity_file "$DZN_ROOT")"
   live_build="$(php_string_define "$plugin_file" DZN_PLATFORM_BUILD_ID || true)"
-  [[ "$live_build" == "$m_build" ]] || fail "restored application files report build '$live_build', expected '$m_build'; maintenance mode remains active"
-  printf 'BUILD=restored %s\n' "$live_build"
+  if (( database_only == 1 )); then
+    if [[ "$deployed_build" == "$m_build" ]]; then
+      [[ "$live_build" == "$m_build" ]] || fail "database-only restore changed the live deployed build from '$deployed_build' to '$live_build'; maintenance mode remains active"
+      printf 'BUILD=live %s\n' "$live_build"
+    else
+      [[ "$live_build" == "$deployed_build" ]] || fail "database-only restore changed the live deployed build from '$deployed_build' to '$live_build'; maintenance mode remains active"
+      printf 'BUILD=live %s (forced database point build %s mismatch accepted; application files unchanged)\n' "${live_build:-unknown}" "$m_build"
+    fi
+  else
+    [[ "$live_build" == "$m_build" ]] || fail "restored application files report build '$live_build', expected '$m_build'; maintenance mode remains active"
+    printf 'BUILD=restored %s\n' "$live_build"
+  fi
 
   smoke_expect_200 'static-asset' "$DZN_SMOKE_URL$static_rel" \
     || fail 'static HTTP probe failed while maintenance mode was active; maintenance stays on and the homepage was never verified'

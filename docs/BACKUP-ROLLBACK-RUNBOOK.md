@@ -536,12 +536,16 @@ sidecar/checksum, gzip integrity and a `CREATE TABLE` sanity probe; it checks th
 build ID and schema both match the manifest (refusing a mismatch before any mutation unless explicit
 `--force`), requires production environment and a live theme static probe, then applies the same
 maintenance barrier, verified pre-restore safety export, WP-CLI/direct fallback import, cache flush
-and static/homepage smoke as a full restore. No file archive is extracted: live application files
-stay unchanged (`FILES=unchanged`, `RESTORE=ok mode=database-only`). If a full-site rollback is
-required, use a matching format 1 full point instead. Omitted `--point` selects the newest complete
-database point under `db-points/`; `--allow-alt-root`/`--config-override` isolated-drill rules in
-this section apply equally (the override and live config must target the same fresh isolated
-database, and `--database-only` never replaces the live `wp-config.php` or other application files).
+and static/homepage smoke as a full restore. A forced build mismatch is accepted before mutation
+only for database-only recovery; after import the script proves the unchanged live tree still
+reports the accepted deployed build and prints `BUILD=live ... (forced database point build ...
+mismatch accepted; application files unchanged)`, never claiming files were restored. No file
+archive is extracted: live application files stay unchanged (`FILES=unchanged`,
+`RESTORE=ok mode=database-only`). If a full-site rollback is required, use a matching format 1 full
+point instead. Omitted `--point` selects the newest complete database point under `db-points/`;
+`--allow-alt-root`/`--config-override` isolated-drill rules in this section apply equally (the
+override and live config must target the same fresh isolated database, and `--database-only` never
+replaces the live `wp-config.php` or other application files).
 
 Maintenance mode answers every anonymous PHP request with HTTP 503, so the homepage check can
 only run after deactivation. If it fails, maintenance is re-activated immediately, the run fails,

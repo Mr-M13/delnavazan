@@ -97,6 +97,358 @@ fi
 printf 'RUNTIME_PROBE={"cli_php_bin":"%s","cli_php_version":"%s","web_handler_process_names":%s,"crontab_command_available":%s,"crontab_list_succeeded":%s,"cron_noncomment_lines":%s,"cron_wp_cli_lines":%s,"cron_wp_cron_lines":%s}\n' \
   "$runtime_php_bin" "$runtime_php_version" "$handler_json" "$crontab_command_available" "$crontab_list_succeeded" "$cron_noncomment_lines" "$cron_wp_cli_lines" "$cron_wp_cron_lines"
 # END_RUNTIME_PROBE
+
+# BEGIN_BACKUP_PROBE
+# Sanitized read-only backup/DR audit probe: metadata, allowlisted statuses and numeric
+# counts only. Never emits secrets, tokens, option values, file contents, raw cron lines or
+# paths; never mutates files, rclone remotes, cron, backups or WordPress.
+backup_probe_root="${root:-$HOME/domains/delnavazan.com/public_html}"
+backup_probe_home="$HOME"
+backup_probe_file_meta() {
+  local file="$1" mode="$2"
+  BP_FILE_PRESENT=false; BP_FILE_MODE_OK=false; BP_FILE_BYTES=null; BP_FILE_SHA=null
+  if [[ -f "$file" && ! -L "$file" ]]; then
+    BP_FILE_PRESENT=true
+    if find "$file" -maxdepth 0 -perm "$mode" -print 2>/dev/null | grep . >/dev/null; then BP_FILE_MODE_OK=true; fi
+    local bytes; bytes="$(wc -c < "$file" 2>/dev/null | tr -d '[:space:]' || true)"
+    if [[ "$bytes" =~ ^[0-9]+$ ]]; then BP_FILE_BYTES="$bytes"; fi
+    local hash=""
+    if command -v sha256sum >/dev/null 2>&1; then
+      hash="$(sha256sum "$file" 2>/dev/null | awk 'NR==1{print $1}' || true)"
+    elif command -v shasum >/dev/null 2>&1; then
+      hash="$(shasum -a 256 "$file" 2>/dev/null | awk 'NR==1{print $1}' || true)"
+    fi
+    if [[ "$hash" =~ ^[0-9a-f]{64}$ ]]; then BP_FILE_SHA="\"${hash}\""; fi
+  fi
+}
+backup_probe_dir_meta() {
+  local dir="$1"
+  BP_DIR_PRESENT=false; BP_DIR_ENTRIES=0; BP_DIR_BYTES=0
+  if [[ -d "$dir" && ! -L "$dir" ]]; then
+    BP_DIR_PRESENT=true
+    local entries; entries="$(find "$dir" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d '[:space:]' || true)"
+    if [[ "$entries" =~ ^[0-9]+$ ]]; then BP_DIR_ENTRIES="$entries"; fi
+    local kb; kb="$(du -sk "$dir" 2>/dev/null | awk 'NR==1{print $1}' || true)"
+    if [[ "$kb" =~ ^[0-9]+$ ]]; then BP_DIR_BYTES="$((kb * 1024))"; fi
+  fi
+}
+backup_probe_file_du_bytes() {
+  local path="$1"
+  if [[ -e "$path" && ! -L "$path" ]]; then
+    local kb; kb="$(du -sk "$path" 2>/dev/null | awk 'NR==1{print $1}' || true)"
+    if [[ "$kb" =~ ^[0-9]+$ ]]; then printf '%s' "$((kb * 1024))"; return 0; fi
+  fi
+  printf '%s' null
+}
+backup_probe_log_count() {
+  local file="$1" pattern="$2" count=0
+  if [[ -f "$file" && -r "$file" ]]; then
+    count="$(grep -Fc -- "$pattern" "$file" 2>/dev/null || true)"
+  fi
+  [[ "$count" =~ ^[0-9]+$ ]] || count=0
+  printf '%s' "$count"
+}
+
+backup_probe_file_meta "$backup_probe_home/bin/dzn-backup-point.sh" 700
+bp_backup_script_present=$BP_FILE_PRESENT
+bp_backup_script_mode=$BP_FILE_MODE_OK
+bp_backup_script_bytes=$BP_FILE_BYTES
+bp_backup_script_sha=$BP_FILE_SHA
+backup_probe_file_meta "$backup_probe_home/bin/dzn-restore-point.sh" 700
+bp_restore_script_present=$BP_FILE_PRESENT
+bp_restore_script_mode=$BP_FILE_MODE_OK
+bp_restore_script_bytes=$BP_FILE_BYTES
+bp_restore_script_sha=$BP_FILE_SHA
+
+bp_crontab_available=false
+bp_crontab_ok=false
+bp_cron_text=""
+if command -v crontab >/dev/null 2>&1; then
+  bp_crontab_available=true
+  if crontab -l >/dev/null 2>&1; then
+    bp_crontab_ok=true
+    bp_cron_text="$(crontab -l 2>/dev/null | grep -Ev '^[[:space:]]*($|#)' || true)"
+  fi
+fi
+bp_cron_count_text() {
+  local count
+  count="$(printf '%s\n' "$bp_cron_text" | grep -Fc -- "$1" || true)"
+  [[ "$count" =~ ^[0-9]+$ ]] || count=0
+  printf '%s' "$count"
+}
+bp_cron_backup_lines="$(bp_cron_count_text 'dzn-backup-point.sh')"
+bp_cron_prune_lines="$(bp_cron_count_text 'prune-production-backups.sh')"
+bp_cron_remote_env_lines="$(printf '%s\n' "$bp_cron_text" | grep -Ec '^[[:space:]]*(export[[:space:]]+)?DZN_BACKUP_REMOTE=' || true)"
+[[ "$bp_cron_remote_env_lines" =~ ^[0-9]+$ ]] || bp_cron_remote_env_lines=0
+bp_cron_schedule_expected=false
+if printf '%s\n' "$bp_cron_text" | grep -Fx -- '7 3 * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" >> "$HOME/backups/delnavazan-rollback-points/cron.log" 2>&1' >/dev/null; then
+  bp_cron_schedule_expected=true
+fi
+bp_cron_remote_canonical=false
+if printf '%s\n' "$bp_cron_text" | grep -E '^[[:space:]]*(export[[:space:]]+)?DZN_BACKUP_REMOTE=rclone-crypt:delnavazan-rollback-points[[:space:]]*$' >/dev/null; then
+  bp_cron_remote_canonical=true
+fi
+
+bp_rclone_available=false
+bp_rclone_on_path=false
+bp_rclone_home_bin=false
+bp_rclone_bin=""
+bp_rclone_version_json=null
+bp_rclone_config_present=false
+bp_rclone_config_mode=false
+bp_rclone_config_bytes=null
+bp_rclone_config_summary='{"parse_status":"unavailable"}'
+bp_quota_status=not_queried_to_preserve_read_only
+bp_quota_total=null; bp_quota_used=null; bp_quota_free=null; bp_quota_trashed=null
+bp_canonical_list_status=not_queried_to_preserve_read_only
+bp_remote_point_count=null
+bp_remote_latest_point=null
+bp_remote_recent_json='[]'
+bp_remote_files_status=not_queried_to_preserve_read_only
+bp_remote_manifest=null; bp_remote_db=null; bp_remote_files=null; bp_remote_db_sidecar=null; bp_remote_files_sidecar=null
+bp_canonical_size_status=not_queried_to_preserve_read_only
+bp_canonical_object_count=null; bp_canonical_bytes=null
+if command -v rclone >/dev/null 2>&1; then
+  bp_rclone_on_path=true
+  bp_rclone_bin="$(command -v rclone)"
+fi
+if [[ -x "$backup_probe_home/bin/rclone" ]]; then
+  bp_rclone_home_bin=true
+  if [[ -z "$bp_rclone_bin" ]]; then bp_rclone_bin="$backup_probe_home/bin/rclone"; fi
+fi
+if [[ -n "$bp_rclone_bin" ]]; then
+  bp_rclone_available=true
+  version="$("$bp_rclone_bin" version --config /dev/null --ask-password=false 2>/dev/null | awk 'NR==1{print $2}' || true)"
+  if [[ "$version" =~ ^v[0-9][0-9A-Za-z._-]{0,31}$ ]]; then bp_rclone_version_json="\"${version}\""; fi
+fi
+backup_probe_file_meta "$backup_probe_home/.config/rclone/rclone.conf" 600
+bp_rclone_config_present=$BP_FILE_PRESENT
+bp_rclone_config_mode=$BP_FILE_MODE_OK
+bp_rclone_config_bytes=$BP_FILE_BYTES
+if [[ "$bp_rclone_config_present" == true ]]; then
+  if command -v php >/dev/null 2>&1; then
+    bp_rclone_config_summary="$(php -r '
+      $file = (string) ($argv[1] ?? "");
+      $out = array(
+        "parse_status" => "unrecognized_or_encrypted",
+        "gdrive_remote_present" => false,
+        "gdrive_remote_type_drive" => false,
+        "gdrive_remote_custom_client_configured" => false,
+        "gdrive_remote_token_present" => false,
+        "crypt_remote_present" => false,
+        "crypt_remote_type_crypt" => false,
+        "crypt_remote_filename_encryption_standard" => false,
+        "crypt_remote_directory_encryption" => false,
+        "crypt_remote_references_gdrive" => false,
+      );
+      if (is_file($file) && !is_link($file) && is_readable($file)) {
+        $fh = @fopen($file, "rb");
+        if (is_resource($fh)) {
+          $section = null;
+          $sawSection = false;
+          while (($line = fgets($fh)) !== false) {
+            $line = trim($line);
+            if ($line === "" || $line[0] === ";" || $line[0] === "#") continue;
+            if (preg_match("/^\[([^\]]{1,64})\]$/", $line, $match) === 1) {
+              $section = strtolower(trim($match[1]));
+              $sawSection = true;
+              if ($section === "gdrive") $out["gdrive_remote_present"] = true;
+              if ($section === "rclone-crypt") $out["crypt_remote_present"] = true;
+              continue;
+            }
+            if ($section === null) continue;
+            $equal = strpos($line, "=");
+            if ($equal === false) continue;
+            $key = strtolower(trim(substr($line, 0, $equal)));
+            $value = trim(substr($line, $equal + 1));
+            if (preg_match("/^[a-z0-9_-]{1,64}$/", $key) !== 1) continue;
+            if ($section === "gdrive") {
+              if ($key === "type" && strtolower($value) === "drive") $out["gdrive_remote_type_drive"] = true;
+              if ($key === "client_id" && $value !== "") $out["gdrive_remote_custom_client_configured"] = true;
+              if ($key === "token" && $value !== "") $out["gdrive_remote_token_present"] = true;
+            } elseif ($section === "rclone-crypt") {
+              if ($key === "type" && strtolower($value) === "crypt") $out["crypt_remote_type_crypt"] = true;
+              if ($key === "filename_encryption" && strtolower($value) === "standard") $out["crypt_remote_filename_encryption_standard"] = true;
+              if ($key === "directory_name_encryption" && strtolower($value) === "true") $out["crypt_remote_directory_encryption"] = true;
+              if ($key === "remote" && strpos($value, "gdrive:") === 0) $out["crypt_remote_references_gdrive"] = true;
+            }
+          }
+          fclose($fh);
+          if ($sawSection) $out["parse_status"] = "parsed";
+        }
+      }
+      echo json_encode($out, JSON_UNESCAPED_SLASHES);
+    ' "$backup_probe_home/.config/rclone/rclone.conf" 2>/dev/null || true)"
+  else
+    bp_rclone_config_summary='{"parse_status":"php_unavailable"}'
+  fi
+  if ! [[ "$bp_rclone_config_summary" =~ ^\{.*\}$ ]] || [[ "$bp_rclone_config_summary" == *$'\n'* ]]; then
+    bp_rclone_config_summary='{"parse_status":"unavailable"}'
+  fi
+fi
+backup_probe_dir_meta "$backup_probe_home/backups/delnavazan-rollback-points"
+bp_backup_root_present=$BP_DIR_PRESENT
+bp_backup_root_mode=false
+if [[ "$bp_backup_root_present" == true ]]; then
+  if find "$backup_probe_home/backups/delnavazan-rollback-points" -maxdepth 0 -perm 700 -print 2>/dev/null | grep . >/dev/null; then bp_backup_root_mode=true; fi
+fi
+backup_probe_dir_meta "$backup_probe_home/backups/delnavazan-rollback-points/points"
+bp_points_dir_present=$BP_DIR_PRESENT
+bp_local_points_bytes=$BP_DIR_BYTES
+bp_local_points_count=0
+bp_local_latest_json=null
+bp_local_recent_json='[]'
+bp_local_point_names=""
+if [[ "$bp_points_dir_present" == true ]]; then
+  for bp_point_dir in "$backup_probe_home/backups/delnavazan-rollback-points/points"/*; do
+    [[ -d "$bp_point_dir" ]] || continue
+    bp_point_name="${bp_point_dir##*/}"
+    if [[ "$bp_point_name" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; then bp_local_point_names="${bp_local_point_names}${bp_point_name}"$'\n'; fi
+  done
+fi
+bp_local_sorted="$(printf '%s' "$bp_local_point_names" | LC_ALL=C sort || true)"
+bp_local_points_count="$(printf '%s\n' "$bp_local_sorted" | grep -c . || true)"
+[[ "$bp_local_points_count" =~ ^[0-9]+$ ]] || bp_local_points_count=0
+bp_local_latest="$(printf '%s\n' "$bp_local_sorted" | grep . | tail -1 || true)"
+if [[ "$bp_local_latest" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; then
+  bp_local_latest_json="\"${bp_local_latest}\""
+  bp_local_recent=''
+  for bp_point_name in $(printf '%s\n' "$bp_local_sorted" | grep . | tail -10 || true); do
+    if [[ -n "$bp_local_recent" ]]; then bp_local_recent="${bp_local_recent},"; fi
+    bp_local_recent="${bp_local_recent}\"${bp_point_name}\""
+  done
+  bp_local_recent_json="[${bp_local_recent}]"
+fi
+bp_manifest_json='{"status":"no_local_point"}'
+if [[ "$bp_local_latest_json" != null ]] && command -v php >/dev/null 2>&1; then
+  bp_manifest_json="$(php -r '
+    $dir = (string) ($argv[1] ?? "");
+    $file = $dir . "/manifest.json";
+    $out = array("status" => "absent");
+    if (is_file($file) && !is_link($file)) {
+      $raw = @file_get_contents($file);
+      $m = is_string($raw) ? json_decode($raw, true) : null;
+      if (is_array($m)) {
+        $safe = static function ($v, $p) { return (is_string($v) && preg_match($p, $v) === 1) ? $v : null; };
+        $uint = static function ($v) { return (is_int($v) && $v >= 0) ? $v : null; };
+        $expected = array("manifest.json", "database.sql.gz", "public_html.tar.gz", "database.sql.gz.sha256", "public_html.tar.gz.sha256");
+        $presence = array();
+        foreach ($expected as $f) { $path = $dir . "/" . $f; $presence[$f] = is_file($path) && !is_link($path) && is_readable($path); }
+        $db = is_array($m["database"] ?? null) ? $m["database"] : array();
+        $files = is_array($m["files"] ?? null) ? $m["files"] : array();
+        $out = array(
+          "status" => "ok",
+          "point" => $safe($m["point"] ?? null, "/^[0-9]{8}T[0-9]{6}Z\z/D"),
+          "created_utc" => $safe($m["created_utc"] ?? null, "/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z/D"),
+          "build_id" => $safe($m["build_id"] ?? null, "/^main-[0-9a-f]{12}\z/D"),
+          "schema_version" => $safe($m["schema_version"] ?? null, "/^[0-9]{1,6}\z/D"),
+          "retention_keep" => $uint($m["retention_keep"] ?? null),
+          "environment" => $safe($m["environment"] ?? null, "/^(production|staging|local)\z/D"),
+          "database_bytes" => $uint($db["bytes"] ?? null),
+          "database_sha256" => $safe($db["sha256"] ?? null, "/^[0-9a-f]{64}\z/D"),
+          "files_bytes" => $uint($files["bytes"] ?? null),
+          "files_sha256" => $safe($files["sha256"] ?? null, "/^[0-9a-f]{64}\z/D"),
+          "files_present" => $presence,
+        );
+      } else {
+        $out = array("status" => "invalid_json");
+      }
+    }
+    echo json_encode($out, JSON_UNESCAPED_SLASHES);
+  ' "$backup_probe_home/backups/delnavazan-rollback-points/points/$bp_local_latest" 2>/dev/null || true)"
+  if ! [[ "$bp_manifest_json" =~ ^\{.*\}$ ]] || [[ "$bp_manifest_json" == *$'\n'* ]]; then
+    bp_manifest_json='{"status":"unavailable"}'
+  fi
+fi
+
+bp_backup_log="$backup_probe_home/backups/delnavazan-rollback-points/backup-point.log"
+bp_backup_log_present=false
+if [[ -f "$bp_backup_log" && ! -L "$bp_backup_log" ]]; then bp_backup_log_present=true; fi
+bp_backup_log_rollback="$(backup_probe_log_count "$bp_backup_log" 'ROLLBACK_POINT=ok')"
+bp_backup_log_skip="$(backup_probe_log_count "$bp_backup_log" 'OFFSITE=skipped')"
+bp_backup_log_ok="$(backup_probe_log_count "$bp_backup_log" 'OFFSITE=ok')"
+bp_backup_log_failed="$(backup_probe_log_count "$bp_backup_log" 'OFFSITE=failed')"
+bp_backup_log_last_ts=null
+bp_backup_log_last_offsite=null
+if [[ "$bp_backup_log_present" == true ]]; then
+  bp_ts="$(grep -Eo '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z' "$bp_backup_log" 2>/dev/null | tail -1 || true)"
+  if [[ "$bp_ts" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then bp_backup_log_last_ts="\"${bp_ts}\""; fi
+  bp_offsite="$(grep -Eo 'offsite=(ok|skipped|failed)' "$bp_backup_log" 2>/dev/null | tail -1 | sed 's/^offsite=//' || true)"
+  if [[ "$bp_offsite" =~ ^(ok|skipped|failed)$ ]]; then bp_backup_log_last_offsite="\"${bp_offsite}\""; fi
+fi
+bp_cron_log="$backup_probe_home/backups/delnavazan-rollback-points/cron.log"
+bp_cron_log_present=false
+if [[ -f "$bp_cron_log" && ! -L "$bp_cron_log" ]]; then bp_cron_log_present=true; fi
+bp_cron_log_rollback="$(backup_probe_log_count "$bp_cron_log" 'ROLLBACK_POINT=ok')"
+bp_cron_log_skip="$(backup_probe_log_count "$bp_cron_log" 'OFFSITE=skipped')"
+bp_cron_log_ok="$(backup_probe_log_count "$bp_cron_log" 'OFFSITE=ok')"
+bp_cron_log_failed="$(backup_probe_log_count "$bp_cron_log" 'OFFSITE=failed')"
+bp_cron_log_warn="$(backup_probe_log_count "$bp_cron_log" 'WARN')"
+bp_cron_log_fail="$(backup_probe_log_count "$bp_cron_log" 'FAIL')"
+
+backup_probe_dir_meta "$backup_probe_home/backups/delnavazan-production-cutover"
+bp_cutover_present=$BP_DIR_PRESENT
+bp_cutover_entries=$BP_DIR_ENTRIES
+bp_cutover_bytes=$BP_DIR_BYTES
+bp_cutover_complete=0
+bp_cutover_latest=null
+if [[ "$bp_cutover_present" == true ]]; then
+  bp_cutover_names=""
+  for bp_cut_dir in "$backup_probe_home/backups/delnavazan-production-cutover"/*; do
+    [[ -d "$bp_cut_dir" ]] || continue
+    bp_cut_name="${bp_cut_dir##*/}"
+    if ! [[ "$bp_cut_name" =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9._-]{1,80}$ ]]; then continue; fi
+    if [[ -s "$bp_cut_dir/database.sql" ]] && { [[ -f "$bp_cut_dir/deployment.json" ]] || [[ -f "$bp_cut_dir/before.json" ]]; }; then
+      bp_cutover_complete=$((bp_cutover_complete + 1))
+      bp_cutover_names="${bp_cutover_names}${bp_cut_name}"$'\n'
+    fi
+  done
+  bp_cut_latest="$(printf '%s' "$bp_cutover_names" | LC_ALL=C sort | grep . | tail -1 || true)"
+  if [[ "$bp_cut_latest" =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9._-]{1,80}$ ]]; then bp_cutover_latest="\"${bp_cut_latest}\""; fi
+fi
+backup_probe_dir_meta "$backup_probe_home/softaculous_backups"
+bp_soft_present=$BP_DIR_PRESENT
+bp_soft_entries=$BP_DIR_ENTRIES
+bp_soft_bytes=$BP_DIR_BYTES
+
+backup_probe_dir_meta "$backup_probe_root/wp-content/updraft"
+bp_updraft_wp_present=$BP_DIR_PRESENT; bp_updraft_wp_entries=$BP_DIR_ENTRIES; bp_updraft_wp_bytes=$BP_DIR_BYTES
+backup_probe_dir_meta "$backup_probe_root/wp-content/uploads/updraft"
+bp_updraft_uploads_present=$BP_DIR_PRESENT; bp_updraft_uploads_entries=$BP_DIR_ENTRIES; bp_updraft_uploads_bytes=$BP_DIR_BYTES
+backup_probe_dir_meta "$backup_probe_root/wp-content/uploads/updraftplus"
+bp_updraft_uploadsplus_present=$BP_DIR_PRESENT; bp_updraft_uploadsplus_entries=$BP_DIR_ENTRIES; bp_updraft_uploadsplus_bytes=$BP_DIR_BYTES
+
+bp_disk_total=null; bp_disk_used=null; bp_disk_avail=null
+bp_df="$(df -Pk "$backup_probe_home" 2>/dev/null | awk 'NR==2{print $2" "$3" "$4}' || true)"
+read -r bp_df_total bp_df_used bp_df_avail <<< "$bp_df" || true
+if [[ "${bp_df_total:-}" =~ ^[0-9]+$ ]] && [[ "${bp_df_used:-}" =~ ^[0-9]+$ ]] && [[ "${bp_df_avail:-}" =~ ^[0-9]+$ ]]; then
+  bp_disk_total="$((bp_df_total * 1024))"
+  bp_disk_used="$((bp_df_used * 1024))"
+  bp_disk_avail="$((bp_df_avail * 1024))"
+fi
+bp_wp_tree_bytes="$(backup_probe_file_du_bytes "$backup_probe_root")"
+bp_backups_dir_bytes="$(backup_probe_file_du_bytes "$backup_probe_home/backups")"
+
+bp_bool() { if [[ "$1" == true ]]; then printf true; else printf false; fi; }
+printf 'BACKUP_PROBE={"read_only":true,"remote_queries_skipped_reason":"rclone_network_commands_can_persist_refreshed_oauth_token_to_config","canonical_tooling":{"backup_script":{"present":%s,"mode_700":%s,"bytes":%s,"sha256":%s},"restore_script":{"present":%s,"mode_700":%s,"bytes":%s,"sha256":%s}},"cron":{"crontab_command_available":%s,"crontab_list_succeeded":%s,"backup_point_line_count":%s,"backup_point_schedule_expected":%s,"prune_production_backups_line_count":%s,"backup_remote_env_line_count":%s,"backup_remote_canonical_target_configured":%s},"rclone":{"binary_available":%s,"binary_on_path":%s,"binary_in_home_bin":%s,"version":%s,"config_present":%s,"config_mode_600":%s,"config_bytes":%s,"config_summary":%s,"quota_status":"%s","quota_total_bytes":%s,"quota_used_bytes":%s,"quota_free_bytes":%s,"quota_trashed_bytes":%s,"canonical_remote_list_status":"%s","canonical_remote_point_count":%s,"canonical_remote_latest_point":%s,"canonical_remote_recent_points":%s,"canonical_remote_latest_files_status":"%s","canonical_remote_latest_files":{"manifest.json":%s,"database.sql.gz":%s,"public_html.tar.gz":%s,"database.sql.gz.sha256":%s,"public_html.tar.gz.sha256":%s},"canonical_remote_size_status":"%s","canonical_remote_object_count":%s,"canonical_remote_bytes":%s},"local_backup_points":{"root_present":%s,"root_mode_700":%s,"points_dir_present":%s,"point_count":%s,"recent_points":%s,"latest_point":%s,"points_bytes":%s,"latest_manifest":%s},"backup_log":{"present":%s,"rollback_point_ok_count":%s,"offsite_skipped_count":%s,"offsite_ok_count":%s,"offsite_failed_count":%s,"last_entry_timestamp":%s,"last_offsite_status":%s},"cron_log":{"present":%s,"rollback_point_ok_count":%s,"offsite_skipped_count":%s,"offsite_ok_count":%s,"offsite_failed_count":%s,"warn_count":%s,"fail_count":%s},"production_cutover_backup":{"directory_present":%s,"entry_count":%s,"complete_preflight_count":%s,"latest_complete_preflight":%s,"bytes":%s},"softaculous_backups":{"directory_present":%s,"entry_count":%s,"bytes":%s},"updraftplus_local_directories":{"wp_content_updraft":{"present":%s,"entry_count":%s,"bytes":%s},"uploads_updraft":{"present":%s,"entry_count":%s,"bytes":%s},"uploads_updraftplus":{"present":%s,"entry_count":%s,"bytes":%s}},"host_storage":{"disk_total_bytes":%s,"disk_used_bytes":%s,"disk_available_bytes":%s,"wordpress_tree_bytes":%s,"backups_directory_bytes":%s}}\n' \
+  "$(bp_bool "$bp_backup_script_present")" "$(bp_bool "$bp_backup_script_mode")" "${bp_backup_script_bytes}" "${bp_backup_script_sha}" \
+  "$(bp_bool "$bp_restore_script_present")" "$(bp_bool "$bp_restore_script_mode")" "${bp_restore_script_bytes}" "${bp_restore_script_sha}" \
+  "$(bp_bool "$bp_crontab_available")" "$(bp_bool "$bp_crontab_ok")" "$bp_cron_backup_lines" "$(bp_bool "$bp_cron_schedule_expected")" "$bp_cron_prune_lines" "$bp_cron_remote_env_lines" "$(bp_bool "$bp_cron_remote_canonical")" \
+  "$(bp_bool "$bp_rclone_available")" "$(bp_bool "$bp_rclone_on_path")" "$(bp_bool "$bp_rclone_home_bin")" "$bp_rclone_version_json" "$(bp_bool "$bp_rclone_config_present")" "$(bp_bool "$bp_rclone_config_mode")" "$bp_rclone_config_bytes" "$bp_rclone_config_summary" \
+  "$bp_quota_status" "$bp_quota_total" "$bp_quota_used" "$bp_quota_free" "$bp_quota_trashed" \
+  "$bp_canonical_list_status" "$bp_remote_point_count" "$bp_remote_latest_point" "$bp_remote_recent_json" "$bp_remote_files_status" \
+  "$bp_remote_manifest" "$bp_remote_db" "$bp_remote_files" "$bp_remote_db_sidecar" "$bp_remote_files_sidecar" \
+  "$bp_canonical_size_status" "$bp_canonical_object_count" "$bp_canonical_bytes" \
+  "$(bp_bool "$bp_backup_root_present")" "$(bp_bool "$bp_backup_root_mode")" "$(bp_bool "$bp_points_dir_present")" "$bp_local_points_count" "$bp_local_recent_json" "$bp_local_latest_json" "$bp_local_points_bytes" "$bp_manifest_json" \
+  "$(bp_bool "$bp_backup_log_present")" "$bp_backup_log_rollback" "$bp_backup_log_skip" "$bp_backup_log_ok" "$bp_backup_log_failed" "$bp_backup_log_last_ts" "$bp_backup_log_last_offsite" \
+  "$(bp_bool "$bp_cron_log_present")" "$bp_cron_log_rollback" "$bp_cron_log_skip" "$bp_cron_log_ok" "$bp_cron_log_failed" "$bp_cron_log_warn" "$bp_cron_log_fail" \
+  "$(bp_bool "$bp_cutover_present")" "$bp_cutover_entries" "$bp_cutover_complete" "$bp_cutover_latest" "$bp_cutover_bytes" \
+  "$(bp_bool "$bp_soft_present")" "$bp_soft_entries" "$bp_soft_bytes" \
+  "$(bp_bool "$bp_updraft_wp_present")" "$bp_updraft_wp_entries" "$bp_updraft_wp_bytes" \
+  "$(bp_bool "$bp_updraft_uploads_present")" "$bp_updraft_uploads_entries" "$bp_updraft_uploads_bytes" \
+  "$(bp_bool "$bp_updraft_uploadsplus_present")" "$bp_updraft_uploadsplus_entries" "$bp_updraft_uploadsplus_bytes" \
+  "$bp_disk_total" "$bp_disk_used" "$bp_disk_avail" "$bp_wp_tree_bytes" "$bp_backups_dir_bytes"
+# END_BACKUP_PROBE
 REMOTE_TAIL
 } | ssh -T "${PRODUCTION_SSH_USER}@${HOST}" bash -s -- "$ROOT_REL" "$student_reference"
 }

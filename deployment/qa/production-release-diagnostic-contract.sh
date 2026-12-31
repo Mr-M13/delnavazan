@@ -42,6 +42,22 @@ for core_cron_hook in wp_cron wp_schedule_update_checks wp_schedule_delete_old_p
 done
 grep -Fq "remove_action('shutdown', '_wp_cron')" "$script" || fail 'diagnostic must suppress core WP-Cron shutdown callback'
 grep -Fq 'RUNTIME_PROBE=' "$script" || fail 'diagnostic must emit sanitized runtime probe evidence'
+grep -Fq 'BEGIN_BACKUP_PROBE' "$script" || fail 'diagnostic must define sanitized backup recovery probe'
+grep -Fq 'BACKUP_PROBE=' "$script" || fail 'diagnostic must emit sanitized backup recovery probe evidence'
+for backup_probe_needle in 'canonical_tooling' 'cron' 'backup_remote_canonical_target_configured' 'gdrive_remote_type_drive' 'gdrive_remote_custom_client_configured' 'crypt_remote_filename_encryption_standard' 'quota_total_bytes' 'canonical_remote_latest_files' 'canonical_remote_latest_point' 'local_backup_points' 'latest_manifest' 'backup_log' 'cron_log' 'production_cutover_backup' 'softaculous_backups' 'updraftplus_local_directories' 'host_storage'; do
+  grep -Fq "$backup_probe_needle" "$script" || fail "backup recovery probe missing $backup_probe_needle"
+done
+grep -Fq 'config_summary' "$script" || fail 'backup recovery probe must parse rclone config metadata locally without printing it'
+grep -Fq 'binary_on_path' "$script" || fail 'backup recovery probe must report rclone path resolution'
+grep -Fq 'remote_queries_skipped_reason' "$script" || fail 'backup recovery probe must declare why rclone network queries are skipped'
+grep -Fq 'not_queried_to_preserve_read_only' "$script" || fail 'backup recovery probe must expose the skipped remote-query status'
+for forbidden_remote_query in 'listremotes' 'config show' 'about gdrive:' 'lsf --dirs-only' "size 'rclone-crypt" 'rclone about' 'rclone lsf' 'rclone size'; do
+  if grep -Fq -- "$forbidden_remote_query" "$script"; then fail "backup recovery probe must not run rclone config show/network commands that can expose or persist tokens: $forbidden_remote_query"; fi
+done
+grep -Fq "'backup_recovery'" "$payload" || fail 'diagnostic payload missing read-only backup recovery audit section'
+for backup_payload_needle in 'updraftplus' 'option_presence' 'google_drive_selected' 'google_drive_folder_set' 'google_drive_auth_material_present' 'encryption_configured' 'remote_inventory_status' 'not_queried_without_provider_token' 'withheld_by_sanitization' 'backup_set_count' 'latest_backup_status' 'remote_service_backup_count' 'licence_key_present' 'expires_utc'; do
+  grep -Fq "'$backup_payload_needle'" "$payload" || fail "backup recovery payload missing $backup_payload_needle"
+done
 grep -Fq 'cli_php_version' "$script" || fail 'runtime probe missing CLI PHP version'
 grep -Fq 'web_handler_process_names' "$script" || fail 'runtime probe missing web handler process field'
 grep -Fq 'cron_wp_cli_lines' "$script" || fail 'runtime probe missing cron worker evidence'
@@ -65,7 +81,7 @@ grep -Fq 'DZN_DIAGNOSTIC_STUDENT_REFERENCE' "$workflow" || fail 'diagnostic work
 grep -Fq 'DZN_DIAGNOSTIC_STUDENT_REFERENCE' "$script" || fail 'diagnostic script must validate/pass the optional student reference environment variable'
 grep -Fq 'DZN_DIAGNOSTIC_STUDENT_REFERENCE' "$payload" || fail 'diagnostic payload must read the optional student reference environment variable'
 grep -Fq '^DZN-STU-[0-9]{6}$' "$script" || fail 'diagnostic script must strictly validate the optional student reference format'
-for forbidden in 'option update' 'option delete' 'db query' 'cron event run' 'cache flush' 'plugin activate' 'plugin deactivate' 'theme activate' 'post delete' 'user create' 'maintenance-mode activate' 'maintenance-mode deactivate' 'wp_insert' 'wp_update' 'wp_delete' 'wp_schedule_event' 'wp_clear_scheduled_hook' 'wp_unschedule_event' 'ensureForLesson' 'ensureForBooking' 'retryClassroom' 'approveCoHostException' 'wp_remote_' 'wp_salt(' 'has_action(' '->verified(' '->sendReady(' '->webhookReady(' '->open(' '_get_cron_array(' '->health('; do
+for forbidden in 'option update' 'option delete' 'db query' 'cron event run' 'cache flush' 'plugin activate' 'plugin deactivate' 'theme activate' 'post delete' 'user create' 'maintenance-mode activate' 'maintenance-mode deactivate' 'wp_insert' 'wp_update' 'wp_delete' 'wp_schedule_event' 'wp_clear_scheduled_hook' 'wp_unschedule_event' 'ensureForLesson' 'ensureForBooking' 'retryClassroom' 'approveCoHostException' 'wp_remote_' 'wp_salt(' 'has_action(' '->verified(' '->sendReady(' '->webhookReady(' '->open(' '_get_cron_array(' '->health(' 'rclone copy' 'rclone sync' 'rclone move' 'rclone delete' 'rclone purge' 'rclone mkdir' 'rclone rmdir' 'rclone config create' 'rclone config delete' 'rclone config reconnect' 'rclone touch' 'rclone backend'; do
   if grep -Fq -- "$forbidden" "$script" "$payload"; then fail "diagnostic must remain read-only: $forbidden"; fi
 done
 runtime_script="$root/platform/runtime/bin/run-release-diagnostic-runtime.sh"
@@ -79,7 +95,7 @@ grep -Fq -- "WP_CLI::add_wp_hook('muplugins_loaded'" "$runtime_script" || fail '
 for core_cron_hook in wp_cron wp_schedule_update_checks wp_schedule_delete_old_privacy_export_files wp_schedule_personal_data_cleanup_requests; do
   grep -Fq "'$core_cron_hook'" "$runtime_script" || fail "release diagnostic runtime guard missing core cron hook: $core_cron_hook"
 done
-for runtime_case in 'hardening_fixture' 'snapshot_after_salt_delete' 'hide_plugin_root' 'user_lookup_failed' 'reconciliation_command_states' 'malformed schema' 'legacy_versionless' 'booking_recovery' 'release_diagnostic_cron_secret_marker' 'prepare_prior_plugin' 'use_prior_plugin' 'restore_candidate_plugin' 'legacyInconsistentWithOrganizerHealth' 'malformed_cron_fixture' 'third_party_cron_fixture' 'third_party_custom_interval' 'release_diagnostic_unknown_recurrence_marker' 'booking_recovery_isolated_read_unavailable' 'student_verification_fixture' 'DZN-STU-000035'; do
+for runtime_case in 'hardening_fixture' 'snapshot_after_salt_delete' 'hide_plugin_root' 'user_lookup_failed' 'reconciliation_command_states' 'malformed schema' 'legacy_versionless' 'booking_recovery' 'release_diagnostic_cron_secret_marker' 'prepare_prior_plugin' 'use_prior_plugin' 'restore_candidate_plugin' 'legacyInconsistentWithOrganizerHealth' 'malformed_cron_fixture' 'third_party_cron_fixture' 'third_party_custom_interval' 'release_diagnostic_unknown_recurrence_marker' 'booking_recovery_isolated_read_unavailable' 'student_verification_fixture' 'backup_recovery_fixture' 'backup_recovery' 'runtime-secret-updraft-passphrase' 'DZN-STU-000035'; do
   grep -Fq "$runtime_case" "$runtime_script" "$root/platform/tests/production-release-diagnostic-runtime.php" || fail "release diagnostic runtime exercise missing case: $runtime_case"
 done
 grep -Fq 'DZN_DIAGNOSTIC_CODE_COUNT' "$script" || fail 'diagnostic script must use chunked payload environment values'
@@ -146,6 +162,140 @@ for mode in normal many no-crontab; do
     }
   ' || fail "runtime probe behavioral assertion failed in mode $mode"
 done
+
+# Behavioral test for the sanitized shell BACKUP_PROBE: metadata, allowlisted statuses and
+# numeric counts only. Stubs cover rclone/cron output containing secrets and unrelated names;
+# the fixture never touches real remotes, cron, backups or production data.
+backup_home="$probe_dir/backup-home"
+backup_bin="$probe_dir/backup-bin"
+backup_root="$backup_home/domains/delnavazan.com/public_html"
+backup_points="$backup_home/backups/delnavazan-rollback-points/points"
+backup_point="$backup_points/20261230T145901Z"
+backup_cutover="$backup_home/backups/delnavazan-production-cutover/20261230T145901Z-1137900-b509dbf155e5"
+mkdir -p "$backup_home/bin" "$backup_home/.config/rclone" "$backup_home/backups/delnavazan-rollback-points" \
+  "$backup_point" "$backup_cutover" "$backup_home/softaculous_backups" \
+  "$backup_root/wp-content/updraft" "$backup_root/wp-content/uploads/updraft" \
+  "$backup_root/wp-content/uploads/updraftplus" "$backup_bin"
+chmod 700 "$backup_home/backups/delnavazan-rollback-points"
+printf '#!/usr/bin/env bash\n' > "$backup_home/bin/dzn-backup-point.sh"
+printf '#!/usr/bin/env bash\n' > "$backup_home/bin/dzn-restore-point.sh"
+chmod 700 "$backup_home/bin/dzn-backup-point.sh" "$backup_home/bin/dzn-restore-point.sh"
+cat > "$backup_home/.config/rclone/rclone.conf" <<'INI'
+[gdrive]
+type = drive
+client_id = secret-client-id.apps.googleusercontent.com
+token = {"refresh_token":"secret-token"}
+[unrelated]
+type = drive
+token = super-secret-token
+[rclone-crypt]
+type = crypt
+remote = gdrive:delnavazan-rollback
+filename_encryption = standard
+directory_name_encryption = true
+password_obscured = secret-crypt-value
+INI
+chmod 600 "$backup_home/.config/rclone/rclone.conf"
+for backup_file in database.sql.gz public_html.tar.gz database.sql.gz.sha256 public_html.tar.gz.sha256; do
+  printf 'synthetic\n' > "$backup_point/$backup_file"
+done
+cat > "$backup_point/manifest.json" <<'JSON'
+{"tool":"deployment/qa/backup-point.sh","format":1,"point":"20261230T145901Z","created_utc":"2026-12-30T15:00:00Z","environment":"production","build_id":"main-b509dbf155e5","schema_version":"66","retention_keep":2,"wordpress_root":"/home/user/secret/path","database":{"file":"database.sql.gz","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","bytes":1234},"files":{"file":"public_html.tar.gz","sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","bytes":5678}}
+JSON
+printf 'OFFSITE=skipped\n2026-12-30T15:00:00Z point=20261230T145901Z build=main-111111111111 schema=66 db_sha=aaa files_sha=bbb keep=2 offsite=skipped\n' \
+  > "$backup_home/backups/delnavazan-rollback-points/backup-point.log"
+printf 'ROLLBACK_POINT=ok\nOFFSITE=skipped\n' > "$backup_home/backups/delnavazan-rollback-points/cron.log"
+printf 'select 1;\n' > "$backup_cutover/database.sql"
+printf '{}\n' > "$backup_cutover/deployment.json"
+printf 'synthetic\n' > "$backup_home/softaculous_backups/secret-backup-file"
+printf 'synthetic\n' > "$backup_root/wp-content/updraft/backup.zip"
+printf 'synthetic\n' > "$backup_root/wp-content/uploads/updraftplus/temp.bin"
+cat > "$backup_bin/rclone" <<'STUB'
+#!/usr/bin/env bash
+case "${1:-}" in
+  version) printf 'rclone v1.76.0\n' ;;
+  *)
+    if [[ -n "${RCLONE_STUB_EXTRA_LOG:-}" ]]; then printf 'unexpected-rclone-command\n' >> "$RCLONE_STUB_EXTRA_LOG"; fi
+    exit 99 ;;
+esac
+STUB
+cat > "$backup_bin/crontab" <<'STUB'
+#!/usr/bin/env bash
+[[ "${1:-}" == '-l' ]] || exit 2
+printf '%s\n' '# secret cron comment' \
+  '7 3 * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" >> "$HOME/backups/delnavazan-rollback-points/cron.log" 2>&1' \
+  '17 3 * * * /bin/bash "$HOME/bin/prune-production-backups.sh"' \
+  'DZN_BACKUP_REMOTE=rclone-crypt:delnavazan-rollback-points' \
+  'SECRET_TOKEN=secret-cron-value'
+STUB
+chmod 755 "$backup_bin/rclone" "$backup_bin/crontab"
+{
+  printf 'set -Eeuo pipefail\nHOME=%q\nroot=%q\n' "$backup_home" "$backup_root"
+  sed -n '/^# BEGIN_BACKUP_PROBE$/,/^# END_BACKUP_PROBE$/p' "$script"
+} > "$probe_dir/backup-probe.sh"
+env HOME="$backup_home" root="$backup_root" PATH="$backup_bin:$PATH" \
+  RCLONE_STUB_EXTRA_LOG="$probe_dir/rclone-extra-called" \
+  bash "$probe_dir/backup-probe.sh" > "$probe_dir/backup-probe.txt"
+[[ ! -e "$probe_dir/rclone-extra-called" ]] || fail 'backup probe invoked an rclone command beyond config-free version check'
+for backup_secret in 'super-secret-token' 'secret-crypt-value' 'secret-client-id' \
+  'secret-unrelated-directory' 'secret-extra.txt' 'secret-backup-file' 'secret-cron-value' \
+  '/home/user/secret/path' 'SECRET_TOKEN'; do
+  if grep -Fq -- "$backup_secret" "$probe_dir/backup-probe.txt"; then
+    fail "backup probe leaked secret/raw path/name: $backup_secret"
+  fi
+done
+sed -n 's/^BACKUP_PROBE=//p' "$probe_dir/backup-probe.txt" > "$probe_dir/backup-probe.json"
+[[ -s "$probe_dir/backup-probe.json" ]] || fail 'backup probe emitted no JSON evidence'
+php -r '
+  $d = json_decode((string) file_get_contents($argv[1]), true);
+  if (!is_array($d)) { fwrite(STDERR, "backup probe JSON invalid\n"); exit(1); }
+  $ok = static function ($condition, $message): void { if (!$condition) { fwrite(STDERR, $message . "\n"); exit(1); } };
+  $ok(($d["read_only"] ?? false) === true, "backup probe must be read-only");
+  $tooling = $d["canonical_tooling"] ?? array();
+  $ok(($tooling["backup_script"]["present"] ?? false) === true && ($tooling["backup_script"]["mode_700"] ?? false) === true, "backup script metadata wrong");
+  $ok(preg_match("/^[0-9a-f]{64}$/", (string) ($tooling["backup_script"]["sha256"] ?? "")) === 1, "backup script sha missing");
+  $ok(($tooling["restore_script"]["present"] ?? false) === true && ($tooling["restore_script"]["mode_700"] ?? false) === true, "restore script metadata wrong");
+  $cron = $d["cron"] ?? array();
+  $ok(($cron["backup_point_line_count"] ?? 0) === 1 && ($cron["backup_point_schedule_expected"] ?? false) === true, "backup cron evidence wrong");
+  $ok(($cron["prune_production_backups_line_count"] ?? 0) === 1 && ($cron["backup_remote_env_line_count"] ?? 0) === 1 && ($cron["backup_remote_canonical_target_configured"] ?? false) === true, "cron remote evidence wrong");
+  $rclone = $d["rclone"] ?? array();
+  $ok(($rclone["binary_available"] ?? false) === true && ($rclone["binary_on_path"] ?? false) === true && ($rclone["binary_in_home_bin"] ?? true) === false && ($rclone["version"] ?? "") === "v1.76.0", "rclone version/path evidence wrong");
+  $ok(($rclone["config_present"] ?? false) === true && ($rclone["config_mode_600"] ?? false) === true, "rclone config evidence wrong");
+  $config = $rclone["config_summary"] ?? array();
+  $ok(($config["parse_status"] ?? "") === "parsed", "rclone config parse status wrong");
+  $ok(($config["gdrive_remote_present"] ?? false) === true && ($config["gdrive_remote_type_drive"] ?? false) === true && ($config["gdrive_remote_custom_client_configured"] ?? false) === true && ($config["gdrive_remote_token_present"] ?? false) === true, "gdrive remote metadata wrong");
+  $ok(($config["crypt_remote_present"] ?? false) === true && ($config["crypt_remote_type_crypt"] ?? false) === true && ($config["crypt_remote_filename_encryption_standard"] ?? false) === true && ($config["crypt_remote_directory_encryption"] ?? false) === true && ($config["crypt_remote_references_gdrive"] ?? false) === true, "crypt remote metadata wrong");
+  $isNullKey = static function (array $array, string $key): bool { return array_key_exists($key, $array) && $array[$key] === null; };
+  $ok(($rclone["quota_status"] ?? "") === "not_queried_to_preserve_read_only" && $isNullKey($rclone, "quota_total_bytes") && $isNullKey($rclone, "quota_used_bytes") && $isNullKey($rclone, "quota_free_bytes") && $isNullKey($rclone, "quota_trashed_bytes"), "quota skip status wrong");
+  $ok(($rclone["canonical_remote_list_status"] ?? "") === "not_queried_to_preserve_read_only" && $isNullKey($rclone, "canonical_remote_point_count") && $isNullKey($rclone, "canonical_remote_latest_point"), "canonical remote inventory skip wrong");
+  $ok(($rclone["canonical_remote_recent_points"] ?? array("x")) === array(), "canonical recent list must be empty when skipped");
+  $files = $rclone["canonical_remote_latest_files"] ?? array();
+  foreach (array("manifest.json", "database.sql.gz", "public_html.tar.gz", "database.sql.gz.sha256", "public_html.tar.gz.sha256") as $file) {
+    $ok(array_key_exists($file, $files) && $files[$file] === null, "canonical latest file presence must be null when skipped: " . $file);
+  }
+  $ok(($rclone["canonical_remote_size_status"] ?? "") === "not_queried_to_preserve_read_only" && $isNullKey($rclone, "canonical_remote_object_count") && $isNullKey($rclone, "canonical_remote_bytes"), "canonical remote size skip wrong");
+  $ok(($d["remote_queries_skipped_reason"] ?? "") === "rclone_network_commands_can_persist_refreshed_oauth_token_to_config", "remote skip reason wrong");
+  $local = $d["local_backup_points"] ?? array();
+  $ok(($local["root_present"] ?? false) === true && ($local["root_mode_700"] ?? false) === true && ($local["points_dir_present"] ?? false) === true, "local root evidence wrong");
+  $ok(($local["point_count"] ?? 0) === 1 && ($local["latest_point"] ?? "") === "20261230T145901Z" && ($local["recent_points"] ?? array()) === array("20261230T145901Z"), "local point inventory wrong");
+  $manifest = $local["latest_manifest"] ?? array();
+  $ok(($manifest["status"] ?? "") === "ok" && ($manifest["point"] ?? "") === "20261230T145901Z" && ($manifest["build_id"] ?? "") === "main-b509dbf155e5" && ($manifest["schema_version"] ?? "") === "66" && ($manifest["retention_keep"] ?? 0) === 2, "manifest allowlist wrong");
+  $ok(($manifest["database_bytes"] ?? 0) === 1234 && ($manifest["files_bytes"] ?? 0) === 5678, "manifest sizes wrong");
+  $presence = $manifest["files_present"] ?? array();
+  $ok(count($presence) === 5 && !in_array(false, $presence, true), "manifest file presence wrong");
+  $logs = array("backup_log" => $d["backup_log"] ?? array(), "cron_log" => $d["cron_log"] ?? array());
+  $ok(($logs["backup_log"]["present"] ?? false) === true && ($logs["backup_log"]["offsite_skipped_count"] ?? 0) === 1 && ($logs["backup_log"]["last_offsite_status"] ?? "") === "skipped" && ($logs["backup_log"]["last_entry_timestamp"] ?? "") === "2026-12-30T15:00:00Z", "backup log evidence wrong");
+  $ok(($logs["cron_log"]["present"] ?? false) === true && ($logs["cron_log"]["rollback_point_ok_count"] ?? 0) === 1 && ($logs["cron_log"]["offsite_skipped_count"] ?? 0) === 1, "cron log evidence wrong");
+  $cutover = $d["production_cutover_backup"] ?? array();
+  $ok(($cutover["directory_present"] ?? false) === true && ($cutover["complete_preflight_count"] ?? 0) === 1 && ($cutover["latest_complete_preflight"] ?? "") === "20261230T145901Z-1137900-b509dbf155e5", "cutover evidence wrong");
+  $soft = $d["softaculous_backups"] ?? array();
+  $ok(($soft["directory_present"] ?? false) === true && ($soft["entry_count"] ?? 0) === 1, "softaculous evidence wrong");
+  $upd = $d["updraftplus_local_directories"] ?? array();
+  $ok(($upd["wp_content_updraft"]["present"] ?? false) === true && ($upd["wp_content_updraft"]["entry_count"] ?? 0) === 1, "updraft local dir evidence wrong");
+  $ok(($upd["uploads_updraft"]["present"] ?? false) === true && ($upd["uploads_updraftplus"]["present"] ?? false) === true, "updraft upload dirs evidence wrong");
+  $host = $d["host_storage"] ?? array();
+  $ok(is_int($host["disk_available_bytes"] ?? null) && is_int($host["wordpress_tree_bytes"] ?? null) && is_int($host["backups_directory_bytes"] ?? null), "host storage evidence wrong");
+' "$probe_dir/backup-probe.json" || fail 'backup probe behavioral assertions failed'
 
 # Behavioral retry tests for the read-only diagnostic: only a pre-connect failure may retry
 # once, a successful retry emits one clean payload, auth failures never retry, and final

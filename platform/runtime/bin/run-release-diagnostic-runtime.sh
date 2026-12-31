@@ -136,6 +136,14 @@ run_diagnostic malformed_cron
 helper_run snapshot "$state_dir/malformed_cron.after.json"
 assert_snapshot_equal "$state_dir/malformed_cron.before.json" "$state_dir/malformed_cron.after.json" malformed_cron
 
+# Synthetic UpdraftPlus options/history fixture: proves sanitized read-only backup audit output
+# on real WordPress options and confirms the diagnostic leaves the stored settings unchanged.
+helper_run backup_recovery_fixture "$state_dir/backup-recovery-fixture.json"
+helper_run snapshot "$state_dir/backup-recovery.before.json"
+run_diagnostic backup_recovery
+helper_run snapshot "$state_dir/backup-recovery.after.json"
+assert_snapshot_equal "$state_dir/backup-recovery.before.json" "$state_dir/backup-recovery.after.json" backup_recovery
+
 # Optional student payment/entitlement verification fixture. Runs before break_reads so every
 # new SELECT shape is parsed/executed against the real disposable schema and the snapshot proof
 # confirms the diagnostic performs no writes.
@@ -343,6 +351,28 @@ check('release_diagnostic_unknown_recurrence_marker' not in malformed_raw, 'malf
 for secret_marker in ('release_diagnostic_invalid_bucket_marker', 'release_diagnostic_control_hook_marker', 'release_diagnostic_shape_hook_marker', 'release_diagnostic_schedule_hook_marker', 'not-an-event-list'):
     check(secret_marker not in malformed_raw, 'malformed_cron: malformed stored value leaked: ' + secret_marker)
 check('1970-01-01 00:00:00' not in malformed_raw, 'malformed_cron: fabricated epoch next run leaked')
+
+backup_diag = load('backup_recovery')
+isolated_checks(backup_diag, 'backup_recovery', expected_schema=None)
+backup_section = backup_diag.get('backup_recovery') or {}
+check(backup_section.get('read_only') is True, 'backup_recovery: audit section must be read-only')
+updraft = backup_section.get('updraftplus') or {}
+check(updraft.get('installed') is False and updraft.get('active') is False and updraft.get('component_count') == 0, 'backup_recovery: no UpdraftPlus plugin files are seeded in the fixture')
+check((updraft.get('option_presence') or {}).get('main_settings') is True and (updraft.get('option_presence') or {}).get('backup_history') is True and (updraft.get('option_presence') or {}).get('addons_options') is True and (updraft.get('option_presence') or {}).get('last_backup') is True, 'backup_recovery: option presence missing')
+check((updraft.get('schedule') or {}).get('files_frequency') == 'weekly' and (updraft.get('schedule') or {}).get('database_frequency') == 'daily', 'backup_recovery: schedule sanitization wrong')
+check((updraft.get('schedule') or {}).get('retain_files') == 2 and (updraft.get('schedule') or {}).get('retain_database') == 4, 'backup_recovery: retention sanitization wrong')
+check((updraft.get('remote') or {}).get('google_drive_selected') is True and (updraft.get('remote') or {}).get('google_drive_folder_set') is True and (updraft.get('remote') or {}).get('google_drive_auth_material_present') is True and (updraft.get('remote') or {}).get('encryption_configured') is True, 'backup_recovery: remote/encryption sanitization wrong')
+check((updraft.get('history') or {}).get('backup_set_count') == 1 and (updraft.get('history') or {}).get('latest_backup_status') == 'finished' and (updraft.get('history') or {}).get('latest_backup_db_bytes') == 4321 and (updraft.get('history') or {}).get('latest_backup_files_bytes') == 8765, 'backup_recovery: history sanitization wrong')
+check((updraft.get('licence') or {}).get('licence_key_present') is True and (updraft.get('licence') or {}).get('email_present') is True and (updraft.get('licence') or {}).get('status') == 'active' and (updraft.get('licence') or {}).get('expires_utc') == '2030-01-01 00:00:00', 'backup_recovery: licence sanitization wrong')
+backup_raw = open(os.path.join(base, 'backup_recovery.json'), encoding='utf-8').read()
+for forbidden_text in (
+    'runtime-secret-updraft-passphrase', 'runtime-secret-gdrive-folder', 'runtime-secret-gdrive-token',
+    'runtime-secret-history-nonce', 'runtime-secret-licence@example.invalid', 'runtime-secret-licence-key',
+    'runtime-secret-last-backup-value',
+):
+    check(forbidden_text not in backup_raw, 'backup_recovery: raw UpdraftPlus secret leaked: ' + forbidden_text[:32])
+stale_backup = (stale.get('backup_recovery') or {}).get('updraftplus') or {}
+check(stale_backup.get('installed') is False and (stale_backup.get('schedule') or {}).get('files_frequency') is None, 'stale_unconfigured: absent UpdraftPlus must report empty audit defaults')
 
 student_diag = load('student_verification')
 student_fixture = load('student-verification-fixture')

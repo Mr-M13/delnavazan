@@ -46,6 +46,7 @@ final class CanonicalAttendanceValidator {
         if(!$case)return false;
         $lesson=PortalReadQuery::guard(fn()=>$lessons->lesson((int)$case->lesson_id,$lock));
         $version=PortalReadQuery::guard(fn()=>$schedules->version((int)$case->schedule_version_id,$lock));
+        $enrolment=PortalReadQuery::guard(fn()=>$lessons->enrolment((int)$case->enrolment_id,$lock));
         $assignment=PortalReadQuery::guard(fn()=>$lessons->assignmentById((int)$case->teacher_assignment_id,$lock));
         $evidence=PortalReadQuery::guard(fn()=>$repository->evidenceForCase($caseId,$lock));
         $digests=array();
@@ -66,7 +67,8 @@ final class CanonicalAttendanceValidator {
             $mappings,
             $policy,
             $capabilityAudit,
-            $lock
+            $lock,
+            $enrolment
         );        if(!$ok)return false;
         // Any recorded Phase-O result link must resolve to an outcome of this exact Lesson.
         $outcomeIds=array();
@@ -79,7 +81,7 @@ final class CanonicalAttendanceValidator {
     }
 
     /** Pure aggregate validation over hydrated rows. */
-    public static function valid(object $case,array $evidence,array $decisions,array $anomalies,?object $lesson,?object $version,?object $assignment,array $mappings=array(),?object $policy=null,?array $capabilityAudit=null,bool $lock=false):bool{
+    public static function valid(object $case,array $evidence,array $decisions,array $anomalies,?object $lesson,?object $version,?object $assignment,array $mappings=array(),?object $policy=null,?array $capabilityAudit=null,bool $lock=false,?object $enrolment=null):bool{
         $caseId=(int)($case->id??0);
         if($caseId<1||(string)($case->uid??'')==='')return false;
         foreach(array('lesson_id','schedule_version_id','enrolment_id','term_id','student_id','teacher_id','teacher_assignment_id')as$field)if((int)($case->{$field}??0)<1)return false;
@@ -114,7 +116,9 @@ final class CanonicalAttendanceValidator {
         if((int)$lesson->teacher_assignment_id!==(int)$case->teacher_assignment_id)return false;
         if(!$version||(int)$version->lesson_id!==(int)$case->lesson_id)return false;
         if((string)$version->starts_at_utc!==$start||(string)$version->ends_at_utc!==$end)return false;
-        if(!$assignment||(int)$assignment->id!==(int)$case->teacher_assignment_id||(int)$assignment->enrolment_id!==(int)$case->enrolment_id)return false;
+        if(!$assignment||(int)$assignment->id!==(int)$case->teacher_assignment_id||(int)$assignment->enrolment_id!==(int)$case->enrolment_id||(int)($assignment->teacher_id??0)!==(int)$case->teacher_id)return false;
+        if(!$enrolment||(int)($enrolment->id??0)!==(int)$case->enrolment_id)return false;
+        if((int)($lesson->course_id??0)<1||(int)($enrolment->course_id??0)!==(int)$lesson->course_id)return false;
         $registry=self::registry($mappings);
         $seenEventKeys=array();
         foreach($evidence as$row){

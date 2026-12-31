@@ -153,8 +153,11 @@ need "$workflow" 'crontab -l 2>"$err"'
 need "$workflow" 'read_crontab(){'
 need "$workflow" 'no changes written'
 need "$workflow" 'crontab readback lost an existing unrelated line'
-need "$workflow" '| crontab -'
-need "$workflow" 'grep -Fc -- "${markers[$i]}"'
+need "$workflow" 'crontab - <<< "$desired"'
+need "$workflow" 'lock_dir="$HOME/.dzn-host-tooling-cron.lock"'
+need "$workflow" 'existing crontab changed during planning; no changes written'
+need "$workflow" 'no crontab for [^[:space:]]+'
+need "$workflow" 'grep -Fc -- "${markers[$i]}" <<< "$current"'
 need "$workflow" "labels=('CRON' 'CRON_DB' 'CRON_HEALTH')"
 need "$workflow" "states[\$i]='installed'"
 need "$workflow" "states[\$i]='existing-left-untouched'"
@@ -209,6 +212,17 @@ set -Eeuo pipefail
 state="${CRON_STUB_FILE:?}"; log="${CRON_STUB_LOG:?}"
 if [[ "${1:-}" == '-l' ]]; then
   if [[ "${CRON_STUB_FAIL_READ:-0}" == '1' ]]; then printf 'crontab: permission denied\n' >&2; exit 2; fi
+  if [[ "${CRON_STUB_AMBIGUOUS_READ:-0}" == '1' ]]; then printf '15 2 * * * /usr/bin/true existing-job\n'; printf 'no crontab for tester\nwarning: extra diagnostic\n' >&2; exit 1; fi
+  if [[ "${CRON_STUB_CHANGE_ON_SECOND_READ:-0}" == '1' ]]; then
+    count_file="${state}.reads"; reads=0
+    if [[ -f "$count_file" ]]; then reads="$(cat "$count_file")"; fi
+    reads=$((reads + 1)); printf '%s\n' "$reads" > "$count_file"
+    if (( reads >= 2 )); then
+      if [[ -f "$state" ]]; then cat "$state"; fi
+      printf '15 3 * * * /usr/bin/true concurrent-edit-job\n'
+      exit 0
+    fi
+  fi
   if [[ -f "$state" ]]; then cat "$state"; exit 0; fi
   printf 'no crontab for tester\n' >&2; exit 1
 fi
@@ -219,7 +233,9 @@ exit 99
 STUB
 chmod 700 "$cron_bin/crontab"
 run_cron(){
-  env HOME="$cron_home" PATH="$cron_bin:$PATH" CRON_STUB_FILE="$cron_state" CRON_STUB_LOG="$cron_log"     CRON_STUB_FAIL_READ="${CRON_STUB_FAIL_READ:-0}" bash "$cron_remote"
+  env HOME="$cron_home" PATH="$cron_bin:$PATH" CRON_STUB_FILE="$cron_state" CRON_STUB_LOG="$cron_log" \
+    CRON_STUB_FAIL_READ="${CRON_STUB_FAIL_READ:-0}" CRON_STUB_AMBIGUOUS_READ="${CRON_STUB_AMBIGUOUS_READ:-0}" \
+    CRON_STUB_CHANGE_ON_SECOND_READ="${CRON_STUB_CHANGE_ON_SECOND_READ:-0}" bash "$cron_remote"
 }
 full_line='7 3 * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" >> "$HOME/backups/delnavazan-rollback-points/cron.log" 2>&1'
 db_line='23 * * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" --database-only >> "$HOME/backups/delnavazan-rollback-points/database-cron.log" 2>&1'
@@ -254,7 +270,60 @@ grep -Fq 'CRON=existing-left-untouched' <<< "$out" && grep -Fq 'CRON_DB=existing
 [[ ! -s "$cron_log" ]] || fail 'cron repeat install must not write crontab'
 cmp -s "$cron_state" "$tmp/cron-state-after-first" || fail 'cron repeat install modified crontab'
 [[ "$(grep -Fxc -- "$full_line" "$cron_state")" == '1' && "$(grep -Fxc -- "$db_line" "$cron_state")" == '1' && "$(grep -Fxc -- "$health_line" "$cron_state")" == '1' ]] || fail 'cron repeat install duplicated or altered lines'
-pass 'cron install fails closed on failed read, preserves unrelated jobs and is idempotent on repeat'
+# 4) ambiguous failed read (stdout plus multi-line diagnostic) must refuse with no write
+printf '15 2 * * * /usr/bin/true unrelated-job\n' > "$cron_state"
+cp "$cron_state" "$tmp/cron-state-before"
+: > "$cron_log"
+rc=0
+out="$(CRON_STUB_AMBIGUOUS_READ=1 run_cron 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cron install accepted an ambiguous failed read'
+grep -Fq 'could not read existing crontab safely' <<< "$out" || fail "cron ambiguous-read refusal reason missing: $out"
+[[ ! -s "$cron_log" ]] || fail 'cron ambiguous-read refusal invoked a crontab write'
+cmp -s "$cron_state" "$tmp/cron-state-before" || fail 'cron ambiguous-read refusal modified the existing crontab'
+# 5) concurrent edit detected by pre-write recheck must refuse with no write
+rm -f "${cron_state}.reads"; : > "$cron_log"
+rc=0
+out="$(CRON_STUB_CHANGE_ON_SECOND_READ=1 run_cron 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cron install accepted a concurrent crontab edit during planning'
+grep -Fq 'changed during planning; no changes written' <<< "$out" || fail "cron concurrent-edit refusal reason missing: $out"
+[[ ! -s "$cron_log" ]] || fail 'cron concurrent-edit refusal invoked a crontab write'
+cmp -s "$cron_state" "$tmp/cron-state-before" || fail 'cron concurrent-edit refusal modified the existing crontab'
+rm -f "${cron_state}.reads"
+# 6) large existing crontab must preserve every line/order without SIGPIPE/pipefail false failure
+: > "$cron_state"; : > "$tmp/cron-expected-state"
+for i in $(seq 1 250); do printf '15 2 * * * /usr/bin/true unrelated-job-%s\n' "$i" >> "$cron_state"; done
+cp "$cron_state" "$tmp/cron-expected-state"
+printf '%s\n%s\n%s\n' "$full_line" "$db_line" "$health_line" >> "$tmp/cron-expected-state"
+: > "$cron_log"
+out="$(run_cron 2>&1)" || fail "cron large-crontab install failed: $out"
+[[ "$(wc -l < "$cron_log" | tr -d ' ')" == '1' ]] || fail 'cron large-crontab install must write once'
+cmp -s "$cron_state" "$tmp/cron-expected-state" || fail 'cron large-crontab install lost, reordered or duplicated existing lines'
+# 6b) duplicate unrelated existing lines must be preserved in order and multiplicity
+printf '15 2 * * * /usr/bin/true duplicate-job\n05 4 * * * /usr/bin/true middle-job\n15 2 * * * /usr/bin/true duplicate-job\n' > "$cron_state"
+cp "$cron_state" "$tmp/cron-expected-duplicate-state"
+printf '%s\n%s\n%s\n' "$full_line" "$db_line" "$health_line" >> "$tmp/cron-expected-duplicate-state"
+: > "$cron_log"
+out="$(run_cron 2>&1)" || fail "cron duplicate-unrelated-line install failed: $out"
+cmp -s "$cron_state" "$tmp/cron-expected-duplicate-state" || fail 'cron install did not preserve duplicate unrelated lines/order'
+# 7) duplicate marker lines refuse to modify
+{ printf '%s\n' "$full_line"; printf '%s\n' "$full_line"; } > "$cron_state"
+cp "$cron_state" "$tmp/cron-state-before"; : > "$cron_log"
+rc=0
+out="$(run_cron 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cron install accepted duplicate existing marker lines'
+grep -Fq 'refusing to modify' <<< "$out" || fail "cron duplicate-marker refusal reason missing: $out"
+[[ ! -s "$cron_log" ]] || fail 'cron duplicate-marker refusal invoked a crontab write'
+cmp -s "$cron_state" "$tmp/cron-state-before" || fail 'cron duplicate-marker refusal modified the existing crontab'
+# 8) existing host-local lock must refuse with no write
+mkdir -p "$cron_home/.dzn-host-tooling-cron.lock"
+: > "$cron_log"
+rc=0
+out="$(run_cron 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cron install ignored an existing host-local lock'
+grep -Fq 'another host-tooling cron install holds the lock' <<< "$out" || fail "cron lock refusal reason missing: $out"
+[[ ! -s "$cron_log" ]] || fail 'cron lock refusal invoked a crontab write'
+rmdir "$cron_home/.dzn-host-tooling-cron.lock"
+pass 'cron install fails closed on failed/ambiguous reads, concurrent edits, duplicate markers and locks; preserves large/unrelated jobs and is idempotent on repeat'
 
 # ---------------------------------------------- first point, off-site off ---
 need "$workflow" 'DZN_BACKUP_REMOTE= bash "$HOME/bin/dzn-backup-point.sh"'

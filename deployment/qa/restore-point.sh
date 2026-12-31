@@ -40,8 +40,11 @@
 # the run fails closed: the site is never left live on an unverified restore.
 #
 # Fail-closed: the exact `--confirm RESTORE` token is mandatory, a missing or
-# corrupt archive aborts before anything changes, and an older or newer database
-# schema than the deployed code expects is refused unless --force is given.
+# corrupt archive aborts before anything changes, and a database schema mismatch
+# is refused before mutation: a full restore may accept it only through the
+# explicit --force recovery exception (which replaces code and database together),
+# while --database-only keeps the live code and never overrides schema
+# compatibility even with --force.
 #
 # Environment (values only, never secrets):
 #   DZN_BACKUP_ROOT         rollback-point root
@@ -92,11 +95,14 @@ usage: bash deployment/qa/restore-point.sh [--database-only] [--point <UTC-point
                                            --confirm RESTORE
 
   --database-only      restore a verified format 2 database-only point from
-                       db-points/ against the matching deployed build/schema;
-                       application files are not replaced
+                       db-points/ against the exact matching deployed schema;
+                       schema compatibility is not overridable; application files
+                       are not replaced
   --point <UTC-point>  rollback point to restore (default: newest complete point)
-  --force              accept a database schema that differs from the deployed code
-                       (and, for --database-only, a live build mismatch)
+  --force              for a full restore, accept a database schema that differs
+                       from the deployed code (code and database are replaced
+                       together); for --database-only only a matching-schema live
+                       build-label mismatch may be accepted (never a schema mismatch)
   --dry-run            verify everything and print the plan; change nothing
   --allow-alt-root     permit a non-canonical DZN_BACKUP_WP_ROOT (drill only)
   --config-override    stage this absolute PHP file as the restored wp-config.php
@@ -696,6 +702,19 @@ database_only_schema_gate(){
   return 0
 }
 
+# Refuse any database-only schema incompatibility with the exact operator message.
+database_only_require_schema(){
+  local point_schema="$1" deployed_schema="$2" point="$3" point_build="$4" rc=0
+  database_only_schema_gate "$point_schema" "$deployed_schema" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    10) fail "refusing: database-only restore cannot proceed because the deployed Platform schema constant is unreadable, so schema compatibility with point $point (schema $point_schema, build $point_build) cannot be proven. --force does not override schema compatibility. Restore the matching application files/build with the full rollback point instead." ;;
+    11) fail "refusing: database-only restore cannot reopen deployed code schema $deployed_schema against OLDER rollback point schema $point_schema (point $point, build $point_build). --force does not override database-only schema compatibility; run a full rollback-point restore with the matching build, or a separate guarded operator recovery." ;;
+    12) fail "refusing: database-only restore cannot reopen deployed code schema $deployed_schema against NEWER rollback point schema $point_schema (point $point, build $point_build). --force does not override database-only schema compatibility; deploy the matching build and restore the full rollback point, or perform a separate guarded operator recovery." ;;
+    *) fail "refusing: database-only schema compatibility check failed unexpectedly (rc=$rc); nothing was restored." ;;
+  esac
+}
+
 restore_database(){
   local archive="$1"
   if ! restore_maintenance_barrier_exact "$DZN_ROOT"; then
@@ -1083,15 +1102,7 @@ main(){
     # schema, never reopen code against an older/newer or unreadable schema.
     # A schema mismatch needs the full rollback-point restore (which replaces
     # both code and database) or a separate operator recovery.
-    schema_gate_rc=0
-    database_only_schema_gate "$m_schema" "$deployed_schema" || schema_gate_rc=$?
-    case "$schema_gate_rc" in
-      0) ;;
-      10) fail "refusing: database-only restore cannot proceed because the deployed Platform schema constant is unreadable, so schema compatibility with point $point_name (schema $m_schema, build $m_build) cannot be proven. --force does not override schema compatibility. Restore the matching application files/build with the full rollback point instead." ;;
-      11) fail "refusing: database-only restore cannot reopen deployed code schema $deployed_schema against OLDER rollback point schema $m_schema (point $point_name, build $m_build). --force does not override database-only schema compatibility; run a full rollback-point restore with the matching build, or a separate guarded operator recovery." ;;
-      12) fail "refusing: database-only restore cannot reopen deployed code schema $deployed_schema against NEWER rollback point schema $m_schema (point $point_name, build $m_build). --force does not override database-only schema compatibility; deploy the matching build and restore the full rollback point, or perform a separate guarded operator recovery." ;;
-      *) fail "refusing: database-only schema compatibility check failed unexpectedly (rc=$schema_gate_rc); nothing was restored." ;;
-    esac
+    database_only_require_schema "$m_schema" "$deployed_schema" "$point_name" "$m_build"
   else
     if [[ -z "$deployed_schema" ]]; then
       (( force )) || fail "refusing: the deployed Platform schema constant is unreadable, so the rollback point cannot be paired with the live code. Point $point_name was taken from build $m_build (schema $m_schema). Redeploy that build, or pass --force to restore the pair anyway."
@@ -1230,6 +1241,20 @@ main(){
     fail 'could not write the restore lock owner token; refusing before changing anything'
   fi
 
+  # Re-read exact live code identity under the restore lock. A concurrent deploy or
+  # full restore may have changed the live code between preflight and lock acquisition;
+  # database-only restore must refuse before any mutation in that case.
+  if (( database_only == 1 )); then
+    locked_plugin="$(platform_identity_file "$DZN_ROOT")"
+    locked_schema="$(php_string_define "$locked_plugin" DZN_PLATFORM_SCHEMA_VERSION || true)"
+    [[ "$locked_schema" =~ $SCHEMA_RE ]] || locked_schema=''
+    locked_build="$(php_string_define "$locked_plugin" DZN_PLATFORM_BUILD_ID || true)"
+    database_only_require_schema "$m_schema" "$locked_schema" "$point_name" "$m_build"
+    if [[ "$locked_schema" != "$deployed_schema" || "$locked_build" != "$deployed_build" ]]; then
+      fail "refusing: live deployed code identity changed between preflight and restore lock acquisition (expected schema ${deployed_schema:-unknown} build ${deployed_build:-unknown}, now schema ${locked_schema:-unknown} build ${locked_build:-unknown}); nothing was restored"
+    fi
+  fi
+
   # Database-only restore leaves all application files untouched, including
   # wp-config.php: the live config was already validated to target the same
   # local database. Binding the override is only needed when files may be staged.
@@ -1315,6 +1340,15 @@ main(){
   plugin_file="$(platform_identity_file "$DZN_ROOT")"
   live_build="$(php_string_define "$plugin_file" DZN_PLATFORM_BUILD_ID || true)"
   if (( database_only == 1 )); then
+    # Re-read exact live code identity after the import and before reopening the site:
+    # a concurrent deploy/full restore must not leave the restored database reopened
+    # against code that changed during the restore. Failure keeps maintenance active.
+    live_schema="$(php_string_define "$plugin_file" DZN_PLATFORM_SCHEMA_VERSION || true)"
+    [[ "$live_schema" =~ $SCHEMA_RE ]] || live_schema=''
+    database_only_require_schema "$m_schema" "$live_schema" "$point_name" "$m_build"
+    if [[ "$live_schema" != "$deployed_schema" || "$live_build" != "$deployed_build" ]]; then
+      fail "refusing: live deployed code identity changed during database-only restore (expected schema ${deployed_schema:-unknown} build ${deployed_build:-unknown}, now schema ${live_schema:-unknown} build ${live_build:-unknown}); maintenance mode remains active"
+    fi
     if [[ "$deployed_build" == "$m_build" ]]; then
       [[ "$live_build" == "$m_build" ]] || fail "database-only restore changed the live deployed build from '$deployed_build' to '$live_build'; maintenance mode remains active"
       printf 'BUILD=live %s\n' "$live_build"
@@ -1330,6 +1364,17 @@ main(){
   smoke_expect_200 'static-asset' "$DZN_SMOKE_URL$static_rel" \
     || fail 'static HTTP probe failed while maintenance mode was active; maintenance stays on and the homepage was never verified'
 
+  if (( database_only == 1 )); then
+    # Final identity recheck immediately before reopening the site.
+    final_plugin="$(platform_identity_file "$DZN_ROOT")"
+    final_schema="$(php_string_define "$final_plugin" DZN_PLATFORM_SCHEMA_VERSION || true)"
+    [[ "$final_schema" =~ $SCHEMA_RE ]] || final_schema=''
+    final_build="$(php_string_define "$final_plugin" DZN_PLATFORM_BUILD_ID || true)"
+    database_only_require_schema "$m_schema" "$final_schema" "$point_name" "$m_build"
+    if [[ "$final_schema" != "$deployed_schema" || "$final_build" != "$deployed_build" ]]; then
+      fail "refusing: live deployed code identity changed before reopening database-only restore (expected schema ${deployed_schema:-unknown} build ${deployed_build:-unknown}, now schema ${final_schema:-unknown} build ${final_build:-unknown}); maintenance mode remains active"
+    fi
+  fi
   wp --path="$DZN_ROOT" --skip-plugins --skip-themes maintenance-mode deactivate >/dev/null || fail 'could not deactivate maintenance mode after a verified restore'
   if [[ -e "$DZN_ROOT/.maintenance" || -L "$DZN_ROOT/.maintenance" ]]; then
     fail 'maintenance mode deactivation did not clear the root maintenance marker; restore stopped'

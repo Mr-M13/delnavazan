@@ -96,6 +96,16 @@ namespace Delnavazan\Platform\Core\Application {
     }
 }
 
+namespace Delnavazan\Platform\Core\Application {
+    if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'legacy_attendance_service') {
+        final class CanonicalAttendanceReviewQueueReadService {
+            public function __construct(?object $repository = null, ?string $timezone = null) {}
+            public function queue(array $filters = array(), int $limit = 100, string $returnUrl = ''): array { return array(); }
+            public function timezone(): string { return 'Australia/Brisbane'; }
+        }
+    }
+}
+
 namespace Delnavazan\Platform\Integrations\Notifications {
     final class MetaWhatsAppConfiguration {
         public function __construct(private object $settings) {}
@@ -1266,6 +1276,11 @@ namespace {
     if ($mode === 'failed_reads') {
         $assert(($financeVerification['read_status']['open_exceptions'] ?? '') === 'read_failed' && ($attendanceVerification['read_status']['cases'] ?? '') === 'read_failed', 'Operational verification reads must fail closed when tables are unavailable.');
     }
+    if ($mode === 'legacy_attendance_service') {
+        $legacyReview = $out['attendance_review_presentation'] ?? null;
+        $assert(is_array($legacyReview) && ($legacyReview['read_only'] ?? false) === true && ($legacyReview['service_loaded'] ?? false) === true, 'Legacy attendance service probe must load read-only.');
+        $assert(($legacyReview['read_status'] ?? '') === 'unavailable', 'Legacy attendance service without lastReadStatus must report unavailable, not ok/read_failed.');
+    }
 
     if (in_array($mode, array('default', 'isolated_stub'), true)) {
         $assert(($migration['teacher_principal_projection_mismatch_count'] ?? null) === 1, 'Teacher principal projection drift count is wrong.');
@@ -1367,7 +1382,7 @@ namespace {
     }
 
     if ($mode === 'default') {
-        foreach (array('edges', 'options_absent', 'options_malformed', 'hardening', 'failed_reads', 'isolated_stub', 'legacy_cron', 'unknown_recurrence_cron', 'third_party_cron', 'malformed_cron', 'malformed_root_cron', 'malformed_structure_cron', 'legacy_booking_recovery', 'operational_verification') as $childMode) {
+        foreach (array('edges', 'options_absent', 'options_malformed', 'hardening', 'failed_reads', 'legacy_attendance_service', 'isolated_stub', 'legacy_cron', 'unknown_recurrence_cron', 'third_party_cron', 'malformed_cron', 'malformed_root_cron', 'malformed_structure_cron', 'legacy_booking_recovery', 'operational_verification') as $childMode) {
             $output = array();
             $exitCode = 0;
             exec('DZN_DIAG_UNIT_MODE=' . escapeshellarg($childMode) . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' 2>&1', $output, $exitCode);

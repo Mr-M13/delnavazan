@@ -244,22 +244,47 @@ jobs:
           readonly CRON_HEALTH_LINE='47 * * * * /bin/bash "$HOME/bin/dzn-backup-health.sh" >> "$HOME/backups/delnavazan-rollback-points/health.log" 2>&1'
           [[ -x "$HOME/bin/dzn-backup-point.sh" ]] || { printf 'FAIL  ~/bin/dzn-backup-point.sh is missing or not executable\n' >&2; exit 1; }
           [[ -x "$HOME/bin/dzn-backup-health.sh" ]] || { printf 'FAIL  ~/bin/dzn-backup-health.sh is missing or not executable\n' >&2; exit 1; }
-          # Checked atomic read/append/write/verify: a failed or ambiguous crontab read
-          # is never treated as "empty"; only a confirmed "no crontab for" result is
-          # accepted as absent. All three lines are planned from one read, written
-          # together at most once, and read back to prove unrelated lines survived.
+          # Host-local exclusive lock serializes this installer and defines a
+          # documented no-concurrent-crontab-edit window. External crontab editors
+          # must not run while the host-tooling install is in progress; a pre-write
+          # re-read detects any edit and fails closed before overwriting.
+          lock_dir="$HOME/.dzn-host-tooling-cron.lock"
+          if ! mkdir -m 700 "$lock_dir" 2>/dev/null; then
+            printf 'FAIL  another host-tooling cron install holds the lock or a stale lock exists at %s; no changes written\n' "$lock_dir" >&2
+            exit 1
+          fi
+          trap 'rmdir "$lock_dir" 2>/dev/null || true' EXIT
+          # Checked atomic read/plan/recheck/write/verify. A failed or ambiguous
+          # crontab read is never treated as empty: success requires empty stderr;
+          # confirmed absence requires exit 1, empty stdout and exactly one
+          # "no crontab for <user>" stderr line. All three lines are planned from
+          # one read, rechecked unchanged immediately before one write, then read
+          # back and compared byte-for-byte (after trailing-newline stripping) with
+          # the intended content so order, multiplicity and unrelated lines survive.
           read_crontab(){
-            local err rc
+            local err out rc line_count
             err="$(mktemp)" || return 2
-            if crontab -l 2>"$err"; then
-              rm -f -- "$err"
-              return 0
+            if out="$(crontab -l 2>"$err")"; then
+              rc=0
             else
               rc=$?
             fi
-            if [[ "$rc" == '1' ]] && grep -Eqi 'no crontab for|no crontab' "$err"; then
+            if (( rc == 0 )); then
+              if [[ -s "$err" ]]; then
+                printf 'FAIL  could not read existing crontab safely (unexpected stderr with exit 0); no changes written\n' >&2
+                rm -f -- "$err"
+                return 1
+              fi
+              if [[ -n "$out" ]]; then printf '%s\n' "$out"; fi
               rm -f -- "$err"
               return 0
+            fi
+            if [[ "$rc" == '1' && -z "$out" ]]; then
+              line_count="$(wc -l < "$err" | tr -d ' ')"
+              if [[ "$line_count" == '1' ]] && grep -Eqx 'no crontab for [^[:space:]]+' "$err"; then
+                rm -f -- "$err"
+                return 0
+              fi
             fi
             printf 'FAIL  could not read existing crontab safely (crontab exit %s); no changes written\n' "$rc" >&2
             rm -f -- "$err"
@@ -273,7 +298,7 @@ jobs:
           labels=('CRON' 'CRON_DB' 'CRON_HEALTH')
           declare -a states
           for i in 0 1 2; do
-            count="$(printf '%s\n' "$current" | grep -Fc -- "${markers[$i]}" || true)"
+            count="$(grep -Fc -- "${markers[$i]}" <<< "$current" || true)"
             if [[ "$count" == '0' ]]; then
               states[$i]='installed'
               if [[ -n "$desired" ]]; then desired="${desired}"$'\n'"${lines[$i]}"; else desired="${lines[$i]}"; fi
@@ -286,38 +311,43 @@ jobs:
             fi
           done
           if (( changed == 1 )); then
-            if ! printf '%s\n' "$desired" | crontab -; then
+            if ! recheck="$(read_crontab)"; then exit 1; fi
+            if [[ "$recheck" != "$current" ]]; then
+              printf 'FAIL  existing crontab changed during planning; no changes written\n' >&2
+              exit 1
+            fi
+            if ! crontab - <<< "$desired"; then
               printf 'FAIL  crontab write failed; crontab was not verified complete\n' >&2
               exit 1
             fi
           fi
           if ! readback="$(read_crontab)"; then exit 1; fi
-          while IFS= read -r line; do
-            [[ -n "$line" ]] || continue
-            printf '%s\n' "$readback" | grep -Fxq -- "$line" || { printf 'FAIL  crontab readback lost an existing unrelated line; manual inspection required\n' >&2; exit 1; }
-          done <<< "$current"
-          count="$(printf '%s\n' "$readback" | grep -Fc -- "$CRON_MARKER" || true)"
+          if [[ "$readback" != "$desired" ]]; then
+            printf 'FAIL  crontab readback lost an existing unrelated line or did not match intended content; manual inspection required\n' >&2
+            exit 1
+          fi
+          count="$(grep -Fc -- "$CRON_MARKER" <<< "$readback" || true)"
           [[ "$count" == '1' ]] || { printf 'FAIL  expected exactly one rollback-point cron line, found %s\n' "${count:-0}" >&2; exit 1; }
           printf '%s=%s\n' "${labels[0]}" "${states[0]}"
-          if printf '%s\n' "$readback" | grep -Fxq -- "$CRON_LINE"; then
+          if grep -Fx -- "$CRON_LINE" <<< "$readback" >/dev/null; then
             printf 'CRON_SCHEDULE=expected-host-0307\n'
           else
             printf 'CRON_SCHEDULE=pre-existing-line-differs-left-untouched\n'
           fi
           printf 'CRON_LINES=%s\n' "$count"
-          db_count="$(printf '%s\n' "$readback" | grep -Fc -- "$CRON_DB_MARKER" || true)"
+          db_count="$(grep -Fc -- "$CRON_DB_MARKER" <<< "$readback" || true)"
           [[ "$db_count" == '1' ]] || { printf 'FAIL  expected exactly one database-point cron line, found %s\n' "${db_count:-0}" >&2; exit 1; }
           printf '%s=%s\n' "${labels[1]}" "${states[1]}"
-          if printf '%s\n' "$readback" | grep -Fxq -- "$CRON_DB_LINE"; then
+          if grep -Fx -- "$CRON_DB_LINE" <<< "$readback" >/dev/null; then
             printf 'CRON_DB_SCHEDULE=expected-hourly-23\n'
           else
             printf 'CRON_DB_SCHEDULE=pre-existing-line-differs-left-untouched\n'
           fi
           printf 'CRON_DB_LINES=%s\n' "$db_count"
-          health_count="$(printf '%s\n' "$readback" | grep -Fc -- "$CRON_HEALTH_MARKER" || true)"
+          health_count="$(grep -Fc -- "$CRON_HEALTH_MARKER" <<< "$readback" || true)"
           [[ "$health_count" == '1' ]] || { printf 'FAIL  expected exactly one backup-health cron line, found %s\n' "${health_count:-0}" >&2; exit 1; }
           printf '%s=%s\n' "${labels[2]}" "${states[2]}"
-          if printf '%s\n' "$readback" | grep -Fxq -- "$CRON_HEALTH_LINE"; then
+          if grep -Fx -- "$CRON_HEALTH_LINE" <<< "$readback" >/dev/null; then
             printf 'CRON_HEALTH_SCHEDULE=expected-hourly-47\n'
           else
             printf 'CRON_HEALTH_SCHEDULE=pre-existing-line-differs-left-untouched\n'

@@ -102,10 +102,12 @@ how OpenCode must use them.
 - Dispatch the host-tooling install only through
   `.github/workflows/install-production-host-tooling.yml`, from `main`, with the exact `main` SHA
   and the `INSTALL_HOST_TOOLING` token. It installs the reviewed backup/restore scripts, the
-  read-only backup-health monitor and the pre-deployment cutover uploader, performs one checked
-  crontab read (distinguishing confirmed absence from read failure), preserves unrelated jobs,
-  appends the missing daily full, hourly database-only and hourly health host cron lines in one
-  write and verifies the read-back before taking one rollback point; it cannot restore, and restore
+  read-only backup-health monitor and the pre-deployment cutover uploader, holds a host-local
+  exclusive lock and performs one checked crontab read (distinguishing confirmed absence from
+  read failure), preserves unrelated jobs, plans the missing daily full, hourly database-only and
+  hourly health host cron lines, rechecks the crontab is unchanged immediately before one write,
+  and verifies the read-back matches the full intended content before taking one rollback point.
+  External crontab edits must not run concurrently with the install; it cannot restore, and restore
   stays an operator action (§2).
 - Do not dispatch a second production deployment while one is queued or running. On failure,
   diagnose and use the documented guarded retry or rollback procedure.

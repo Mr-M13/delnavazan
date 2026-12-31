@@ -533,7 +533,7 @@ case "$cmd" in
     [[ -d "$target" ]] || exit 3
     if (( dirs == 0 )) && [[ -n "${RCLONE_STUB_FAIL_POINT_LIST:-}" && "$(basename "$target")" == "$RCLONE_STUB_FAIL_POINT_LIST" ]]; then exit 5; fi
     if (( dirs == 1 )); then
-      find "$target" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort
+      find "$target" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort | awk -v dup="${RCLONE_STUB_DUPLICATE_DIRS:-0}" '{print; if (dup=="1") print}'
     else
       find "$target" -mindepth 1 -maxdepth 1 -type f -exec basename {} \; | sort
     fi
@@ -2019,7 +2019,7 @@ run_push_offsite(){
   copy_remote_point_with_stamp "$point" "$staged_point" "$name"
   env PATH="$stub:$PATH" DZN_BACKUP_REMOTE="$remote" DZN_BACKUP_PRUNE_ENABLED="$prune" \
     DZN_RCLONE_BIN="$stub/rclone" RCLONE_STUB_ROOT="$remote_root" \
-    RCLONE_STUB_CORRUPT_FILE='' RCLONE_STUB_FAIL_LSF_EXIT='' RCLONE_STUB_FAIL_DIRS_LIST='' RCLONE_STUB_FAIL_POINT_LIST='' RCLONE_STUB_LOG='' \
+    RCLONE_STUB_CORRUPT_FILE='' RCLONE_STUB_FAIL_LSF_EXIT='' RCLONE_STUB_FAIL_DIRS_LIST='' RCLONE_STUB_FAIL_POINT_LIST='' RCLONE_STUB_DUPLICATE_DIRS='' RCLONE_STUB_LOG='' \
     "$@" \
     bash -c 'set -Eeuo pipefail; source "$1"; push_offsite "$2" "$3" "$4"' _ "$backup_sh" "$staged_point" "$name" "$kind"
 }
@@ -2251,7 +2251,7 @@ full_seed_base="$full_seed_root/test-remote"
 mkdir -p "$full_seed_base"
 for stamp in $full_seed_names; do copy_remote_point_with_stamp "$remote_point" "$full_seed_base/$stamp" "$stamp"; done
 mkdir -p "$full_seed_base/20260110T030000Z" "$full_seed_base/not-a-point"
-cp "$remote_point/manifest.json" "$full_seed_base/20260110T030000Z/manifest.json"
+: > "$full_seed_base/20260110T030000Z/database.sql.gz"
 printf 'keep\n' > "$full_seed_base/not-a-point/keep.marker"
 full_report_root="$tmp/rclone-full-retention-report"
 full_enforce_root="$tmp/rclone-full-retention-enforce"
@@ -2301,7 +2301,7 @@ db_seed_base="$db_seed_root/test-remote/db"
 mkdir -p "$db_seed_base"
 for stamp in $db_seed_names; do copy_remote_point_with_stamp "$db_point_source" "$db_seed_base/$stamp" "$stamp"; done
 mkdir -p "$db_seed_base/20260111T010000Z" "$db_seed_base/not-a-point"
-cp "$db_point_source/manifest.json" "$db_seed_base/20260111T010000Z/manifest.json"
+: > "$db_seed_base/20260111T010000Z/database.sql.gz"
 printf 'keep\n' > "$db_seed_base/not-a-point/keep.marker"
 db_report_root="$tmp/rclone-db-retention-report"
 db_enforce_root="$tmp/rclone-db-retention-enforce"
@@ -2386,5 +2386,49 @@ grep -Fq 'refusing unsafe prune' <<<"$partial_list_out" || fail "partial listing
 if grep -Fxq 'purge' "$partial_list_log"; then fail 'partial listing still invoked purge'; fi
 [[ -d "$partial_list_root/test-remote/20260101T030000Z" && -d "$partial_list_root/test-remote/20260102T030000Z" ]] || fail 'partial listing refusal deleted an existing point'
 pass 'verified retention refuses corrupt retained points and partial listings without unsafe purge'
+
+# Damaged manifest-bearing points, legacy format-1 manifests and duplicate listings.
+damaged_root="$tmp/rclone-damaged-seed"
+damaged_base="$damaged_root/test-remote"
+mkdir -p "$damaged_base/20260101T030000Z"
+cp "$remote_point/manifest.json" "$damaged_base/20260101T030000Z/manifest.json"
+damaged_log="$tmp/damaged-rclone.log"; : > "$damaged_log"
+if damaged_out="$(run_push_offsite "$damaged_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260102T030000Z RCLONE_STUB_LOG="$damaged_log" 2>&1)"; then
+  fail 'push_offsite accepted a manifest-bearing point with missing payload/sidecar files'
+fi
+grep -Fq 'manifest-bearing point with missing required files' <<<"$damaged_out" || fail "damaged manifest-bearing point reason missing: $damaged_out"
+if grep -Fxq 'purge' "$damaged_log"; then fail 'damaged manifest-bearing point still invoked purge'; fi
+[[ -d "$damaged_base/20260101T030000Z" ]] || fail 'damaged manifest-bearing point refusal deleted the existing directory'
+
+legacy_root="$tmp/rclone-legacy-format1"
+legacy_base="$legacy_root/test-remote"
+mkdir -p "$legacy_base/20260101T030000Z"
+cp -R "$remote_point/." "$legacy_base/20260101T030000Z/"
+php -r '
+  $p=$argv[1]; $m=json_decode((string)file_get_contents($p),true);
+  unset($m["point_kind"],$m["started_utc"],$m["completed_utc"],$m["duration_ms"],$m["retention_policy"]);
+  file_put_contents($p,json_encode($m,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES)."\n");
+' "$legacy_base/20260101T030000Z/manifest.json"
+php -r '
+  $p=$argv[1]; $stamp=$argv[2]; $m=json_decode((string)file_get_contents($p),true);
+  $m["point"]=$stamp; file_put_contents($p,json_encode($m,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES)."\n");
+' "$legacy_base/20260101T030000Z/manifest.json" 20260101T030000Z
+if ! legacy_out="$(run_push_offsite "$legacy_root" 'rclone-crypt:test-remote' full 0 "$remote_point" 20260102T030000Z 2>&1)"; then
+  fail "legacy format-1 manifest without point_kind broke default report retention: $legacy_out"
+fi
+grep -Fq 'RETENTION kind=full complete=2 kept=2 planned_prune=0 pruned=0 mode=report' <<<"$legacy_out" || fail "legacy format-1 point was not accepted as a verified recovery point: $legacy_out"
+
+dup_root="$tmp/rclone-duplicate-dir-retained"
+dup_base="$dup_root/test-remote"
+mkdir -p "$dup_base"
+copy_remote_point_with_stamp "$remote_point" "$dup_base/20260101T020000Z" 20260101T020000Z
+copy_remote_point_with_stamp "$remote_point" "$dup_base/20260101T010000Z" 20260101T010000Z
+dup_log="$tmp/duplicate-dirs-rclone.log"; : > "$dup_log"
+if ! dup_out="$(run_push_offsite "$dup_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260101T030000Z RCLONE_STUB_DUPLICATE_DIRS=1 RCLONE_STUB_LOG="$dup_log" 2>&1)"; then
+  fail "duplicate remote directory listing broke enforced retention: $dup_out"
+fi
+grep -Fq 'RETENTION kind=full complete=3 kept=2 planned_prune=1 pruned=1 mode=enforce' <<<"$dup_out" || fail "duplicate directory listing inflated retention counts: $dup_out"
+[[ -d "$dup_base/20260101T030000Z" && -d "$dup_base/20260101T020000Z" && ! -e "$dup_base/20260101T010000Z" ]] || fail 'duplicate directory listing kept or pruned the wrong distinct points'
+pass 'verified retention rejects damaged manifest-bearing points, accepts legacy format-1 manifests and deduplicates listings'
 
 printf 'PASS production backup and rollback source contract\n'

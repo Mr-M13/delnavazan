@@ -413,7 +413,11 @@ dzn_remote_verify_point(){
       if (($m["format"] ?? null) !== 2 || ($m["point_kind"] ?? "") !== "database") $fail("manifest_kind");
       $payloads = array("database.sql.gz" => "database");
     } else {
-      if (($m["format"] ?? null) !== 1 || ($m["point_kind"] ?? "") !== "full") $fail("manifest_kind");
+      // Legacy format-1 full points predate point_kind; accept its absence while
+      // still rejecting an explicitly wrong kind.
+      if (($m["format"] ?? null) !== 1) $fail("manifest_kind");
+      $pk = $m["point_kind"] ?? null;
+      if ($pk !== null && $pk !== "full") $fail("manifest_kind");
       $payloads = array("database.sql.gz" => "database", "public_html.tar.gz" => "files");
     }
     $expected = array();
@@ -474,6 +478,9 @@ dzn_remote_complete_names(){
     warn "remote retention inventory cannot list remote point directories"
     return 1
   fi
+  # Deduplicate directory names before counting/planning retention: duplicate
+  # listings must never inflate the kept set or mask fewer than two points.
+  dirs="$(printf '%s\n' "$dirs" | LC_ALL=C sort -u)"
   while IFS= read -r name; do
     name="${name%/}"
     [[ "$name" =~ $POINT_RE ]] || continue
@@ -483,12 +490,18 @@ dzn_remote_complete_names(){
     fi
     missing=0
     for file in "${required[@]}"; do
-      if ! printf '%s\n' "$listing" | grep -Fxq -- "$file"; then
+      if ! grep -Fxq -- "$file" <<< "$listing"; then
         missing=1
         break
       fi
     done
     if (( missing == 1 )); then
+      # manifest.json is uploaded last, so its presence without every payload/
+      # sidecar is a damaged completed point, not an ordinary unfinished upload.
+      if grep -Fxq -- 'manifest.json' <<< "$listing"; then
+        warn "remote retention inventory found a manifest-bearing point with missing required files: $name"
+        return 1
+      fi
       continue
     fi
     if ! dzn_remote_verify_point "$rclone_bin" "$remote_base" "$name" "$kind" "$verify_payload"; then
@@ -496,7 +509,7 @@ dzn_remote_complete_names(){
     fi
     complete="${complete}${name}"$'\n'
   done <<< "$dirs"
-  printf '%s' "$complete" | LC_ALL=C sort -r || true
+  printf '%s' "$complete" | LC_ALL=C sort -r -u
 }
 
 # Emit the retention-kept point names for the given complete names on stdin.

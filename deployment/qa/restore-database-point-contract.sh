@@ -10,6 +10,8 @@ sha256_of(){
   elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}';
   else return 1; fi
 }
+REAL_DATE="$(command -v date)"
+[[ -n "$REAL_DATE" ]] || fail 'date tool missing for contract'
 [[ -f "$restore" ]] || fail 'restore-point.sh missing'
 bash -n "$restore" || fail 'restore-point.sh syntax'
 for needle in '--database-only' 'read_database_manifest' 'format 2' 'mode=database-only' 'database-only restore' 'BUILD=live'; do
@@ -85,6 +87,9 @@ case "$cmd" in
   '--skip-plugins --skip-themes db import -')
     bytes="$(wc -c | tr -d ' ')"; printf 'IMPORTED bytes=%s\n' "$bytes" >> "$log"
     if [[ "${DZN_STUB_FAIL_IMPORT:-0}" == '1' ]]; then printf 'stub wp: configured import failure\n' >&2; exit 5; fi
+    if [[ "${DZN_STUB_POST_IMPORT_IDENTITY_CHANGED:-0}" == '1' ]]; then
+      printf '%s\n' '<?php' "define('DZN_PLATFORM_SCHEMA_VERSION', '67');" "define('DZN_PLATFORM_BUILD_ID', 'main-b11111111111');" > "$root/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
+    fi
     printf 'Success: Import completed.\n'; exit 0 ;;
   --skip-plugins\ --skip-themes\ eval\ *)
     code="${cmd#*eval }"
@@ -103,12 +108,27 @@ cat > "$bin/curl" <<'STUB'
 printf '200'
 STUB
 chmod 755 "$bin/wp" "$bin/curl"
+cat > "$bin/date" <<STUB
+#!/usr/bin/env bash
+if [[ "\${DZN_STUB_RACE_SCHEMA_CHANGED:-0}" == '1' && -n "\${DZN_STUB_RACE_LOCK:-}" && -d "\$DZN_STUB_RACE_LOCK" && ! -e "\${DZN_STUB_RACE_DONE:-/dev/null}" ]]; then
+  printf '%s\n' '<?php' "define('DZN_PLATFORM_SCHEMA_VERSION', '67');" "define('DZN_PLATFORM_BUILD_ID', 'main-b509dbf155e5');" > "\${DZN_STUB_RACE_PLUGIN:?}"
+  : > "\${DZN_STUB_RACE_DONE:?}"
+fi
+exec "$REAL_DATE" "\$@"
+STUB
+chmod 755 "$bin/date"
 
 run_restore(){
-  env HOME="$home" DZN_BACKUP_ROOT="$backup" DZN_BACKUP_WP_ROOT="${DZN_TEST_WP_ROOT:-$root}" \
+  local test_root="${DZN_TEST_WP_ROOT:-$root}"
+  env HOME="$home" DZN_BACKUP_ROOT="$backup" DZN_BACKUP_WP_ROOT="$test_root" \
     DZN_STUB_LOG="$state/log" DZN_STUB_BUILD="${DZN_STUB_BUILD:-main-b509dbf155e5}" \
     DZN_STUB_SCHEMA="${DZN_STUB_SCHEMA:-66}" DZN_RESTORE_SMOKE_URL="http://127.0.0.1:18080" \
     DZN_STUB_FAIL_IMPORT="${DZN_STUB_FAIL_IMPORT:-0}" \
+    DZN_STUB_POST_IMPORT_IDENTITY_CHANGED="${DZN_STUB_POST_IMPORT_IDENTITY_CHANGED:-0}" \
+    DZN_STUB_RACE_SCHEMA_CHANGED="${DZN_STUB_RACE_SCHEMA_CHANGED:-0}" \
+    DZN_STUB_RACE_PLUGIN="$test_root/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" \
+    DZN_STUB_RACE_LOCK="$(dirname "$test_root")/.dzn-restore-$(basename "$test_root").lock" \
+    DZN_STUB_RACE_DONE="$tmp/race-done" \
     WP_ENVIRONMENT_TYPE=production PATH="$bin:$PATH" bash "$restore" "$@"
 }
 
@@ -192,6 +212,36 @@ grep -Fq -- '--force does not override schema compatibility' <<< "$out" || fail 
 ! grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$state/log" || fail 'unreadable-schema --force refusal mutated state'
 [[ ! -e "$root/.maintenance" ]] || fail 'unreadable-schema --force refusal activated maintenance'
 pass 'database-only restore refuses an unreadable deployed schema even with --force before mutation'
+
+# schema change between preflight and restore lock acquisition refuses before mutation
+setup_home
+write_point 20261231T052300Z
+rm -f "$tmp/race-done"; : > "$state/log"
+rc=0
+out="$(DZN_STUB_RACE_SCHEMA_CHANGED=1 run_restore --database-only --point 20261231T052300Z --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'database-only restore accepted schema change between preflight and lock acquisition'
+grep -Fq 'cannot reopen deployed code schema 67 against OLDER rollback point schema 66' <<< "$out" || fail "locked schema-change refusal missing: $out"
+! grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$state/log" || fail 'locked schema-change refusal mutated state'
+[[ ! -e "$root/.maintenance" ]] || fail 'locked schema-change refusal activated maintenance'
+[[ ! -e "$backup/restore.log" ]] || fail 'locked schema-change refusal appended restore log'
+[[ "$(cat "$root/live-marker.txt")" == 'live-before' ]] || fail 'locked schema-change refusal changed live files'
+if find "$(dirname "$root")" -maxdepth 1 -name '.dzn-restore-*.lock' -print -quit 2>/dev/null | grep -q .; then fail 'locked schema-change refusal left restore lock'; fi
+pass 'database-only restore refuses schema change between preflight and lock acquisition before mutation'
+
+# schema change during import refuses before reopening and keeps maintenance active
+setup_home
+write_point 20261231T052300Z
+: > "$state/log"
+rc=0
+out="$(DZN_STUB_POST_IMPORT_IDENTITY_CHANGED=1 run_restore --database-only --point 20261231T052300Z --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'database-only restore reopened after live schema changed during import'
+grep -Fq 'cannot reopen deployed code schema 67 against OLDER rollback point schema 66' <<< "$out" || fail "post-import schema-change refusal missing: $out"
+grep -qE 'maintenance-mode activate' "$state/log" || fail 'post-import schema-change test did not activate maintenance first'
+grep -qE 'db import' "$state/log" || fail 'post-import schema-change test did not import database'
+! grep -qE 'maintenance-mode deactivate' "$state/log" || fail 'post-import schema-change refusal deactivated maintenance'
+[[ -f "$root/.maintenance" ]] || fail 'post-import schema-change refusal did not leave maintenance active'
+[[ ! -e "$backup/restore.log" ]] || fail 'post-import schema-change refusal appended restore log'
+pass 'database-only restore refuses schema change during import before reopening and keeps maintenance active'
 
 # corrupt sidecar refuses before mutation
 setup_home

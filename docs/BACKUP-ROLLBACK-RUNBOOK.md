@@ -195,10 +195,14 @@ It then installs, over SSH with only the three protected production secrets, and
    `deployment/qa/upload-cutover-backup.sh` as `~/bin/dzn-upload-cutover-backup.sh`, all `0700`,
    each written to a sibling temporary file and moved into place so host cron never sees a partial
    script, then proven complete (byte count) and syntactically whole (`bash -n`);
-3. the daily full 03:07 host-cron line, the hourly database-only cron line and the hourly health
-   cron line below — **each appended only when its marker is absent from `crontab -l`**, so a
-   re-run never duplicates a line and never drops or rewrites an existing line, and the run proves
-   exactly one of each exists;
+3. an exclusive host-local install lock and one checked `crontab -l` read (failed/ambiguous reads
+   fail closed and are never treated as empty), then the daily full 03:07 host-cron line, the
+   hourly database-only cron line and the hourly health cron line below — **each appended only when
+   its marker is absent**, preserving unrelated lines; the crontab is re-read immediately before one
+   write and the read-back is compared with the full intended content so order, multiplicity and
+   existing jobs are preserved and exactly one of each marker exists. Do not run an external
+   crontab editor concurrently with the host-tooling install; an edit before the write fails closed
+   without overwriting;
 4. one rollback point with the tool it just installed.
 
 Host cron: the daily full line (the workflow schedules it at 03:07 host-cron time; the host's cron
@@ -269,9 +273,12 @@ existing `DZN_BACKUP_REMOTE` environment line; none enables pruning):
 - **Atomic completion and verified retention:** payload files are uploaded and checked remotely
   before `manifest.json` is uploaded last and verified. Retention validates every candidate point's
   manifest and sidecars (format/kind, point name, hashes and metadata); before destructive pruning
-  (`DZN_BACKUP_PRUNE_ENABLED=1`) it also re-proves every remote payload SHA-256. Incomplete uploads
-  missing required files are not recovery points and are never pruned automatically; any listing,
-  read, manifest, sidecar or payload failure refuses the retention plan and prevents unsafe purge.
+  (`DZN_BACKUP_PRUNE_ENABLED=1`) it also re-proves every remote payload SHA-256. Legacy valid
+  format-1 full points without the newer `point_kind` field remain accepted. Uploads without a
+  completion manifest that are missing required files are unfinished and never pruned; a
+  manifest-bearing point missing any required payload or sidecar is treated as damaged and fails
+  the inventory closed. Any listing, read, manifest, sidecar or payload failure refuses the
+  retention plan and prevents unsafe purge. Directory listings are deduplicated before counting.
   Report-only mode (default) validates manifests/sidecars and never deletes.
 - **Pruning safety:** `DZN_BACKUP_PRUNE_ENABLED` defaults to `0` (report-only retention plan).
   Setting it to exact `1` enables deletion of complete remote points outside the tier plan; the

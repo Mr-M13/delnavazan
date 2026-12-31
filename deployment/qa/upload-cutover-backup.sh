@@ -232,6 +232,9 @@ fi
 complete=''
 verify_payload=0
 if [[ "$prune_enabled" == '1' ]]; then verify_payload=1; fi
+# Deduplicate directory names before counting/planning retention: duplicate
+# listings must never count one path twice toward the two-point keep set.
+dirs="$(printf '%s\n' "$dirs" | LC_ALL=C sort -u)"
 while IFS= read -r entry; do
   entry="${entry%/}"
   [[ "$entry" =~ $POINT_RE ]] || continue
@@ -240,16 +243,20 @@ while IFS= read -r entry; do
   fi
   ok=1
   for file in "${required[@]}" manifest.json; do
-    if ! printf '%s\n' "$flist" | grep -Fxq -- "$file"; then ok=0; break; fi
+    if ! grep -Fxq -- "$file" <<< "$flist"; then ok=0; break; fi
   done
-  if (( ok == 1 )); then
-    if ! cutover_remote_verify_point "$rclone_bin" "$remote" "$entry" "$verify_payload"; then
-      fail 'remote cutover retention inventory is incomplete or corrupt; refusing unsafe prune'
+  if (( ok == 0 )); then
+    if grep -Fxq -- 'manifest.json' <<< "$flist"; then
+      fail "remote cutover retention found a manifest-bearing point with missing required files: $entry"
     fi
-    complete="${complete}${entry}"$'\n'
+    continue
   fi
+  if ! cutover_remote_verify_point "$rclone_bin" "$remote" "$entry" "$verify_payload"; then
+    fail 'remote cutover retention inventory is incomplete or corrupt; refusing unsafe prune'
+  fi
+  complete="${complete}${entry}"$'\n'
 done <<< "$dirs"
-complete="$(printf '%s' "$complete" | LC_ALL=C sort -r || true)"
+complete="$(printf '%s' "$complete" | LC_ALL=C sort -r -u)"
 complete_count="$(printf '%s\n' "$complete" | grep -c . || true)"
 [[ "$complete_count" =~ ^[0-9]+$ ]] || complete_count=0
 keep="$(printf '%s\n' "$complete" | grep . | head -n "$KEEP" || true)"

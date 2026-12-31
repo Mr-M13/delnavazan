@@ -45,9 +45,11 @@ final class TeacherAvailabilityPlanner {
     /**
      * Build the editable planner rows from saved rules without merging adjacent
      * or separate periods. Each weekday is initialised for 1..7 and returned as
-     * distinct start/end wall-clock strings sorted by start then end.
+     * distinct start/end wall-clock strings sorted by start then end, carrying the
+     * authoritative saved row state so the browser projection and serialization
+     * round-trip it without inventing a new state.
      *
-     * @return array<int,list<array{start:string,end:string}>>
+     * @return array<int,list<array{start:string,end:string,state:string}>>
      */
     public static function editorRanges(array $rules): array {
         $byDay = array();
@@ -62,11 +64,13 @@ final class TeacherAvailabilityPlanner {
             $key = $weekday . '|' . $start . '|' . $end;
             if (isset($seen[$key])) continue;
             $seen[$key] = true;
-            $byDay[$weekday][] = array('start' => self::clock($start), 'end' => self::clock($end), '_start' => $start, '_end' => $end);
+            $ruleState = (string) ($row['state'] ?? 'preferred');
+            if (!in_array($ruleState, array('preferred', 'requestable'), true)) $ruleState = 'preferred';
+            $byDay[$weekday][] = array('start' => self::clock($start), 'end' => self::clock($end), 'state' => $ruleState, '_start' => $start, '_end' => $end);
         }
         foreach ($byDay as $weekday => $rows) {
             usort($rows, static fn(array $a, array $b): int => ($a['_start'] <=> $b['_start']) ?: ($a['_end'] <=> $b['_end']));
-            $byDay[$weekday] = array_map(static fn(array $row): array => array('start' => $row['start'], 'end' => $row['end']), $rows);
+            $byDay[$weekday] = array_map(static fn(array $row): array => array('start' => $row['start'], 'end' => $row['end'], 'state' => $row['state']), $rows);
         }
         return $byDay;
     }

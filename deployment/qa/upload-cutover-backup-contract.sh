@@ -54,7 +54,7 @@ case "$cmd" in
     [[ -d "$target" ]] || exit 3
     if (( dirs == 0 )) && [[ -n "${RCLONE_STUB_FAIL_POINT_LIST:-}" && "$(basename "$target")" == "$RCLONE_STUB_FAIL_POINT_LIST" ]]; then exit 5; fi
     if (( dirs == 1 )); then
-      find "$target" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort | awk -v dup="${RCLONE_STUB_DUPLICATE_DIRS:-0}" -v omit="${RCLONE_STUB_OMIT_DIRS_NAME:-}" '{ if (omit != "" && $0 == omit) next; print; if (dup=="1") print }'
+      find "$target" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort | awk -v dup="${RCLONE_STUB_DUPLICATE_DIRS:-0}" -v dupname="${RCLONE_STUB_DUPLICATE_DIR_NAME:-}" -v omit="${RCLONE_STUB_OMIT_DIRS_NAME:-}" '{ if (omit != "" && $0 == omit) next; print; if (dup=="1" || (dupname != "" && $0 == dupname)) print }'
     else
       files="$(find "$target" -mindepth 1 -maxdepth 1 -type f -exec basename {} \; | sort)"
       if [[ -f "$target/manifest.json" && -n "${RCLONE_STUB_LSF_MANIFEST_COUNT_FILE:-}" && -n "${RCLONE_STUB_LSF_MANIFEST_COUNT_NAME:-}" && "$(basename "$target")" == "$RCLONE_STUB_LSF_MANIFEST_COUNT_NAME" ]]; then
@@ -62,6 +62,7 @@ case "$cmd" in
         [[ -f "$RCLONE_STUB_LSF_MANIFEST_COUNT_FILE" ]] && c="$(cat "$RCLONE_STUB_LSF_MANIFEST_COUNT_FILE")"
         c=$((c + 1))
         printf '%s\n' "$c" > "$RCLONE_STUB_LSF_MANIFEST_COUNT_FILE"
+        if (( c >= 2 )) && [[ "${RCLONE_STUB_FAIL_LSF_ON_RETENTION:-0}" == '1' ]]; then exit 5; fi
         if [[ -n "${RCLONE_STUB_OMIT_FILE_ON_MANIFEST_LIST_GE:-}" && -n "${RCLONE_STUB_OMIT_FILE_ON_MANIFEST_LIST_FROM:-}" && "$c" -ge "$RCLONE_STUB_OMIT_FILE_ON_MANIFEST_LIST_FROM" ]]; then
           files="$(printf '%s\n' "$files" | grep -Fvx -- "$RCLONE_STUB_OMIT_FILE_ON_MANIFEST_LIST_GE" || true)"
         fi
@@ -100,6 +101,8 @@ run_upload(){
     RCLONE_STUB_FAIL_LSF_AFTER_OUTPUT="${RCLONE_STUB_FAIL_LSF_AFTER_OUTPUT:-}" \
     RCLONE_STUB_FAIL_LSF_WITH_MANIFEST="${RCLONE_STUB_FAIL_LSF_WITH_MANIFEST:-}" \
     RCLONE_STUB_OMIT_DIRS_NAME="${RCLONE_STUB_OMIT_DIRS_NAME:-}" \
+    RCLONE_STUB_DUPLICATE_DIR_NAME="${RCLONE_STUB_DUPLICATE_DIR_NAME:-}" \
+    RCLONE_STUB_FAIL_LSF_ON_RETENTION="${RCLONE_STUB_FAIL_LSF_ON_RETENTION:-}" \
     RCLONE_STUB_DUPLICATE_MANIFEST_FOR="${RCLONE_STUB_DUPLICATE_MANIFEST_FOR:-}" \
     RCLONE_STUB_LSF_MANIFEST_COUNT_FILE="${RCLONE_STUB_LSF_MANIFEST_COUNT_FILE:-}" \
     RCLONE_STUB_LSF_MANIFEST_COUNT_NAME="${RCLONE_STUB_LSF_MANIFEST_COUNT_NAME:-}" \
@@ -187,7 +190,10 @@ out="$(RCLONE_STUB_ROOT="$unsafe_empty_remote" RCLONE_STUB_LOG="$unsafe_empty_lo
 [[ "$rc" != 0 ]] || fail 'cutover enforcer accepted an empty retention plan'
 grep -Fq 'current cutover point verification failed: point is missing from remote retention inventory' <<< "$out" || fail "cutover empty enforcement retention inventory current-point refusal missing: $out"
 if grep -Fxq 'purge' "$unsafe_empty_log"; then fail 'cutover empty enforcement retention plan invoked purge'; fi
-[[ ! -e "$unsafe_empty_remote/test-remote/cutover/$unsafe_empty_name/manifest.json" ]] || fail 'cutover empty enforcement retention failure left current manifest after current point was missing from inventory'
+if grep -Fxq 'deletefile' "$unsafe_empty_log"; then fail 'cutover empty enforcement retention plan deleted ambiguous/missing current manifest'; fi
+grep -Fq 'not removing completion manifest' <<< "$out" || fail "cutover empty enforcement retention failure missing ambiguous cleanup warning: $out"
+grep -Fq 'operator verification required' <<< "$out" || fail "cutover empty enforcement retention failure missing operator verification warning: $out"
+[[ -e "$unsafe_empty_remote/test-remote/cutover/$unsafe_empty_name/manifest.json" ]] || fail 'cutover empty enforcement retention failure removed current manifest without proven identity'
 pass 'cutover enforcement retention plan failures fail closed without purging'
 
 # retention report preserves existing remote points; enforce keeps newest 2 complete and never incomplete
@@ -513,7 +519,7 @@ grep_report_state="$grep_state_dir/report"; rm -f "$grep_report_state".*
 grep_report_log="$tmp/cutover-grep-report.log"; : > "$grep_report_log"
 grep_report_name="20261231T060054Z-1234-${sha_payload}"
 make_cutover_backup_dir "$grep_report_name"
-out="$(PATH="$fake_grep_dir:$PATH" REAL_GREP="$REAL_GREP" DZN_STUB_GREP_STATE="$grep_report_state" DZN_STUB_MANIFEST_ERROR_FROM=3 RCLONE_STUB_ROOT="$grep_fail_root" RCLONE_STUB_LOG="$grep_report_log" run_upload "$backup_root/$grep_report_name" 'rclone-crypt:test-remote/cutover' 0 2>&1)" || fail "grep-error report mode failed to degrade cleanly: $out"
+out="$(PATH="$fake_grep_dir:$PATH" REAL_GREP="$REAL_GREP" DZN_STUB_GREP_STATE="$grep_report_state" DZN_STUB_MANIFEST_ERROR_FROM=4 RCLONE_STUB_ROOT="$grep_fail_root" RCLONE_STUB_LOG="$grep_report_log" run_upload "$backup_root/$grep_report_name" 'rclone-crypt:test-remote/cutover' 0 2>&1)" || fail "grep-error report mode failed to degrade cleanly: $out"
 grep -Fq 'status=degraded mode=report' <<< "$out" || fail "grep-error report mode missing degraded marker: $out"
 grep -Fq 'file-presence check failed' <<< "$out" || fail "grep-error report mode missing file-presence reason: $out"
 if grep -Fxq 'purge' "$grep_report_log"; then fail 'grep-error report mode invoked purge'; fi
@@ -522,7 +528,7 @@ grep_enforce_log="$tmp/cutover-grep-enforce.log"; : > "$grep_enforce_log"
 grep_enforce_name="20261231T060055Z-1234-${sha_payload}"
 make_cutover_backup_dir "$grep_enforce_name"
 rc=0
-out="$(PATH="$fake_grep_dir:$PATH" REAL_GREP="$REAL_GREP" DZN_STUB_GREP_STATE="$grep_enforce_state" DZN_STUB_MANIFEST_ERROR_FROM=3 DZN_STUB_BEFORE_MISS_FROM=4 RCLONE_STUB_ROOT="$grep_fail_root" RCLONE_STUB_LOG="$grep_enforce_log" run_upload "$backup_root/$grep_enforce_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+out="$(PATH="$fake_grep_dir:$PATH" REAL_GREP="$REAL_GREP" DZN_STUB_GREP_STATE="$grep_enforce_state" DZN_STUB_MANIFEST_ERROR_FROM=4 DZN_STUB_BEFORE_MISS_FROM=4 RCLONE_STUB_ROOT="$grep_fail_root" RCLONE_STUB_LOG="$grep_enforce_log" run_upload "$backup_root/$grep_enforce_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
 [[ "$rc" != 0 ]] || fail 'grep manifest-presence error enforcement unexpectedly succeeded'
 grep -Fq 'manifest-presence check failed' <<< "$out" || fail "grep manifest-presence error enforcement reason missing: $out"
 if grep -Fxq 'purge' "$grep_enforce_log"; then fail 'grep manifest-presence error enforcement invoked purge'; fi
@@ -669,7 +675,11 @@ for ambiguity_case in duplicate_dir duplicate_manifest; do
     fi
     [[ "$rc" != 0 ]] || fail "ambiguous $ambiguity_case accepted in mode $ambiguity_mode"
     if grep -Fq 'CUTOVER_OFFSITE=ok' <<< "$out"; then fail "ambiguous $ambiguity_case emitted ok marker in mode $ambiguity_mode"; fi
-    grep -Fq 'current cutover point verification failed' <<< "$out" || fail "ambiguous $ambiguity_case reason missing in mode $ambiguity_mode: $out"
+    if [[ "$ambiguity_case" == 'duplicate_dir' ]]; then
+      grep -Fq 'current cutover point verification failed' <<< "$out" || fail "ambiguous $ambiguity_case reason missing in mode $ambiguity_mode: $out"
+    else
+      grep -Fq 'listing is ambiguous or unexpected' <<< "$out" || fail "ambiguous $ambiguity_case reason missing in mode $ambiguity_mode: $out"
+    fi
     grep -Fq 'operator verification required' <<< "$out" || fail "ambiguous $ambiguity_case operator verification warning missing in mode $ambiguity_mode: $out"
     if grep -Fxq 'deletefile' "$ambiguity_log"; then fail "ambiguous $ambiguity_case invoked deletefile in mode $ambiguity_mode"; fi
     if grep -Fxq 'purge' "$ambiguity_log"; then fail "ambiguous $ambiguity_case invoked purge in mode $ambiguity_mode"; fi
@@ -678,6 +688,113 @@ for ambiguity_case in duplicate_dir duplicate_manifest; do
   done
 done
 pass 'corrupt historical faults cannot short-circuit current-point checks; ambiguous current paths refuse deletefile/purge with operator warning'
+
+# Missing current manifest during retention must fail before any corrupt or
+# duplicate historical point can return degraded success; preserve manifest and
+# require operator verification (both modes).
+for hist_issue in corrupt duplicate; do
+  for missing_manifest_mode in 0 1; do
+    manifest_seq=$((manifest_seq + 1))
+    missing_time="$(printf '0650%02d' "$manifest_seq")"
+    missing_root="$tmp/cutover-missing-manifest-$hist_issue-$missing_manifest_mode"
+    seed_two_cutover_points "$missing_root"
+    missing_env=()
+    if [[ "$hist_issue" == 'corrupt' ]]; then
+      printf 'not-json\n' > "$missing_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}/manifest.json"
+    else
+      missing_env=(RCLONE_STUB_DUPLICATE_DIR_NAME="20260101T030000Z-1234-${sha_payload}")
+    fi
+    missing_log="$tmp/cutover-missing-manifest-$hist_issue-$missing_manifest_mode.log"; : > "$missing_log"
+    missing_name="20261231T${missing_time}Z-1234-${sha_payload}"
+    make_cutover_backup_dir "$missing_name"
+    missing_count="$tmp/cutover-missing-manifest-$hist_issue-$missing_manifest_mode.count"; rm -f "$missing_count"
+    rc=0
+    if [[ "$hist_issue" == 'corrupt' ]]; then
+      out="$(RCLONE_STUB_ROOT="$missing_root" RCLONE_STUB_LOG="$missing_log" RCLONE_STUB_LSF_MANIFEST_COUNT_FILE="$missing_count" RCLONE_STUB_LSF_MANIFEST_COUNT_NAME="$missing_name" RCLONE_STUB_OMIT_FILE_ON_MANIFEST_LIST_GE=manifest.json RCLONE_STUB_OMIT_FILE_ON_MANIFEST_LIST_FROM=2 run_upload "$backup_root/$missing_name" 'rclone-crypt:test-remote/cutover' "$missing_manifest_mode" 2>&1)" || rc=$?
+    else
+      out="$(RCLONE_STUB_ROOT="$missing_root" RCLONE_STUB_LOG="$missing_log" RCLONE_STUB_LSF_MANIFEST_COUNT_FILE="$missing_count" RCLONE_STUB_LSF_MANIFEST_COUNT_NAME="$missing_name" RCLONE_STUB_OMIT_FILE_ON_MANIFEST_LIST_GE=manifest.json RCLONE_STUB_OMIT_FILE_ON_MANIFEST_LIST_FROM=2 RCLONE_STUB_DUPLICATE_DIR_NAME="20260101T030000Z-1234-${sha_payload}" run_upload "$backup_root/$missing_name" 'rclone-crypt:test-remote/cutover' "$missing_manifest_mode" 2>&1)" || rc=$?
+    fi
+    [[ "$rc" != 0 ]] || fail "missing current manifest with $hist_issue historical point accepted in mode $missing_manifest_mode"
+    if grep -Fq 'CUTOVER_OFFSITE=ok' <<< "$out"; then fail "missing current manifest with $hist_issue historical emitted ok marker in mode $missing_manifest_mode"; fi
+    grep -Fq 'current cutover point verification failed' <<< "$out" || fail "missing current manifest with $hist_issue historical reason missing in mode $missing_manifest_mode: $out"
+    grep -Fq 'operator verification required' <<< "$out" || fail "missing current manifest with $hist_issue historical operator warning missing in mode $missing_manifest_mode: $out"
+    if grep -Fxq 'deletefile' "$missing_log"; then fail "missing current manifest with $hist_issue historical invoked deletefile in mode $missing_manifest_mode"; fi
+    if grep -Fxq 'purge' "$missing_log"; then fail "missing current manifest with $hist_issue historical invoked purge in mode $missing_manifest_mode"; fi
+    [[ -e "$missing_root/test-remote/cutover/$missing_name/manifest.json" ]] || fail "missing current manifest fixture manifest unexpectedly removed in mode $missing_manifest_mode"
+    [[ -d "$missing_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$missing_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail "missing current manifest fixture removed historical points in mode $missing_manifest_mode"
+  done
+done
+
+# Duplicate manifest entries in the first post-publication listing followed by a
+# failed readback must not trigger deletefile or purge (both modes).
+for dup_manifest_mode in 0 1; do
+  manifest_seq=$((manifest_seq + 1))
+  dup_time="$(printf '0660%02d' "$manifest_seq")"
+  dup_root="$tmp/cutover-dup-manifest-read-$dup_manifest_mode"
+  seed_two_cutover_points "$dup_root"
+  dup_log="$tmp/cutover-dup-manifest-read-$dup_manifest_mode.log"; : > "$dup_log"
+  dup_name="20261231T${dup_time}Z-1234-${sha_payload}"
+  make_cutover_backup_dir "$dup_name"
+  rc=0
+  out="$(RCLONE_STUB_ROOT="$dup_root" RCLONE_STUB_LOG="$dup_log" RCLONE_STUB_DUPLICATE_MANIFEST_FOR="$dup_name" RCLONE_STUB_CAT_EXIT_AFTER_FILE=manifest.json run_upload "$backup_root/$dup_name" 'rclone-crypt:test-remote/cutover' "$dup_manifest_mode" 2>&1)" || rc=$?
+  [[ "$rc" != 0 ]] || fail "duplicate post-publication manifest accepted in mode $dup_manifest_mode"
+  if grep -Fq 'CUTOVER_VERIFIED=ok' <<< "$out"; then fail "duplicate post-publication manifest emitted verified marker in mode $dup_manifest_mode"; fi
+  if grep -Fq 'CUTOVER_OFFSITE=ok' <<< "$out"; then fail "duplicate post-publication manifest emitted ok marker in mode $dup_manifest_mode"; fi
+  grep -Fq 'ambiguous or unexpected' <<< "$out" || fail "duplicate post-publication manifest reason missing in mode $dup_manifest_mode: $out"
+  grep -Fq 'operator verification required' <<< "$out" || fail "duplicate post-publication manifest operator warning missing in mode $dup_manifest_mode: $out"
+  if grep -Fxq 'deletefile' "$dup_log"; then fail "duplicate post-publication manifest invoked deletefile in mode $dup_manifest_mode"; fi
+  if grep -Fxq 'purge' "$dup_log"; then fail "duplicate post-publication manifest invoked purge in mode $dup_manifest_mode"; fi
+  [[ -e "$dup_root/test-remote/cutover/$dup_name/manifest.json" ]] || fail "duplicate post-publication manifest unexpectedly removed in mode $dup_manifest_mode"
+  [[ -d "$dup_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$dup_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail "duplicate post-publication manifest removed historical points in mode $dup_manifest_mode"
+done
+
+# A failed current-point listing or failed duplicate-file uniqueness check during
+# retention must hard fail without deletefile/purge and report operator verification.
+REAL_UNIQ="$(command -v uniq)"
+[[ -n "$REAL_UNIQ" ]] || fail 'uniq is required for cutover contract'
+fake_uniq_dir="$tmp/cutover-fake-uniq-filecheck"
+mkdir -p "$fake_uniq_dir"
+cat > "$fake_uniq_dir/uniq" <<'UNIQSTUB'
+#!/usr/bin/env bash
+tmpin="$(mktemp)"
+cat > "$tmpin"
+lines="$(wc -l < "$tmpin" | tr -d ' ')"
+if (( lines >= 5 )); then rm -f "$tmpin"; exit 2; fi
+"$REAL_UNIQ" "$@" < "$tmpin"
+rc=$?
+rm -f "$tmpin"
+exit "$rc"
+UNIQSTUB
+chmod 755 "$fake_uniq_dir/uniq"
+for ret_fault in listing uniqueness; do
+  for ret_fault_mode in 0 1; do
+    manifest_seq=$((manifest_seq + 1))
+    fault_time="$(printf '0670%02d' "$manifest_seq")"
+    fault_root="$tmp/cutover-retention-fault-$ret_fault-$ret_fault_mode"
+    seed_two_cutover_points "$fault_root"
+    fault_log="$tmp/cutover-retention-fault-$ret_fault-$ret_fault_mode.log"; : > "$fault_log"
+    fault_name="20261231T${fault_time}Z-1234-${sha_payload}"
+    make_cutover_backup_dir "$fault_name"
+    fault_count="$tmp/cutover-retention-fault-$ret_fault-$ret_fault_mode.count"; rm -f "$fault_count"
+    rc=0
+    if [[ "$ret_fault" == 'listing' ]]; then
+      out="$(RCLONE_STUB_ROOT="$fault_root" RCLONE_STUB_LOG="$fault_log" RCLONE_STUB_LSF_MANIFEST_COUNT_FILE="$fault_count" RCLONE_STUB_LSF_MANIFEST_COUNT_NAME="$fault_name" RCLONE_STUB_FAIL_LSF_ON_RETENTION=1 run_upload "$backup_root/$fault_name" 'rclone-crypt:test-remote/cutover' "$ret_fault_mode" 2>&1)" || rc=$?
+      expected_fault_reason='cannot list remote cutover point for retention'
+    else
+      out="$(PATH="$fake_uniq_dir:$PATH" REAL_UNIQ="$REAL_UNIQ" RCLONE_STUB_ROOT="$fault_root" RCLONE_STUB_LOG="$fault_log" run_upload "$backup_root/$fault_name" 'rclone-crypt:test-remote/cutover' "$ret_fault_mode" 2>&1)" || rc=$?
+      expected_fault_reason='duplicate-file check failed'
+    fi
+    [[ "$rc" != 0 ]] || fail "retention $ret_fault failure accepted in mode $ret_fault_mode"
+    if grep -Fq 'CUTOVER_OFFSITE=ok' <<< "$out"; then fail "retention $ret_fault failure emitted ok marker in mode $ret_fault_mode"; fi
+    grep -Fq "$expected_fault_reason" <<< "$out" || fail "retention $ret_fault failure reason missing in mode $ret_fault_mode: $out"
+    grep -Fq 'operator verification required' <<< "$out" || fail "retention $ret_fault failure operator warning missing in mode $ret_fault_mode: $out"
+    if grep -Fxq 'deletefile' "$fault_log"; then fail "retention $ret_fault failure invoked deletefile in mode $ret_fault_mode"; fi
+    if grep -Fxq 'purge' "$fault_log"; then fail "retention $ret_fault failure invoked purge in mode $ret_fault_mode"; fi
+    [[ -e "$fault_root/test-remote/cutover/$fault_name/manifest.json" ]] || fail "retention $ret_fault failure unexpectedly removed manifest in mode $ret_fault_mode"
+    [[ -d "$fault_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$fault_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail "retention $ret_fault failure removed historical points in mode $ret_fault_mode"
+  done
+done
+pass 'missing current manifest cannot be masked by historical faults; duplicate manifest listing and failed current listing/uniqueness refuse deletefile/purge with operator warning'
 
 # A valid inventory larger than typical pipe buffering must succeed in report mode
 # without SIGPIPE and keep exactly the newest two distinct points.

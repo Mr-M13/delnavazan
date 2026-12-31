@@ -21,6 +21,7 @@ deploy_workflow="$ROOT/.github/workflows/deploy-production.yml"
 purge_workflow="$ROOT/.github/workflows/purge-production-test-data.yml"
 backup_sh="$ROOT/deployment/qa/backup-point.sh"
 restore_sh="$ROOT/deployment/qa/restore-point.sh"
+cutover_sh="$ROOT/deployment/qa/upload-cutover-backup.sh"
 runbook="$ROOT/docs/BACKUP-ROLLBACK-RUNBOOK.md"
 agents="$ROOT/AGENTS.md"
 tmp="$(mktemp -d)"
@@ -39,7 +40,8 @@ forbid_re(){ if grep -Eqi -- "$2" "$1"; then fail "$(basename "$1") must not con
 [[ -f "$agents" ]] || fail 'AGENTS.md is missing'
 bash -n "$backup_sh" || fail 'backup-point.sh is not valid bash'
 bash -n "$restore_sh" || fail 'restore-point.sh is not valid bash'
-pass 'the workflow, the documents and both host tools are present and parse'
+bash -n "$cutover_sh" || fail 'upload-cutover-backup.sh is not valid bash'
+pass 'the workflow, the documents and all three host tools are present and parse'
 
 # ------------------------------------------------------- dispatch surface ---
 need "$workflow" 'workflow_dispatch:'
@@ -127,13 +129,15 @@ pass "every remote-shell step ($remote_steps) uses only the three documented sec
 # ------------------------------------------------------------- install body --
 need "$workflow" 'deployment/qa/backup-point.sh:dzn-backup-point.sh'
 need "$workflow" 'deployment/qa/restore-point.sh:dzn-restore-point.sh'
+need "$workflow" 'deployment/qa/upload-cutover-backup.sh:dzn-upload-cutover-backup.sh'
+need "$workflow" 'bash -n deployment/qa/upload-cutover-backup.sh'
 need "$workflow" 'mkdir -p "$HOME/bin"'
 need "$workflow" 'chmod 700 "$HOME/bin"'
 need "$workflow" 'chmod 700 "$HOME/bin/$name"'
 need "$workflow" 'mv -f "$HOME/bin/.$name.new" "$HOME/bin/$name"'
 need "$workflow" 'bash -n "$HOME/bin/$name"'
 need "$workflow" 'BYTES='
-pass 'the reviewed scripts are copied atomically, 0700, and proven complete and valid'
+pass 'all three reviewed scripts are copied atomically, 0700, and proven complete and valid'
 
 # ------------------------------------------------------ cron is idempotent ---
 need "$workflow" "readonly CRON_MARKER='dzn-backup-point.sh\" >> \"\$HOME/backups/delnavazan-rollback-points/cron.log\"'"
@@ -214,7 +218,10 @@ need "$runbook" 'INSTALL_HOST_TOOLING'
 need "$runbook" 'commit_sha'
 need "$runbook" 'operator-only'
 need "$runbook" 'DZN_BACKUP_REMOTE'
+need "$runbook" 'dzn-upload-cutover-backup.sh'
+need "$runbook" 'Encrypted pre-deployment cutover'
 need "$agents" 'install-production-host-tooling.yml'
+need "$agents" 'dzn-upload-cutover-backup.sh'
 need "$agents" 'install-host-tooling-contract.sh'
 need "$agents" 'INSTALL_HOST_TOOLING'
 pass 'the PR gate, the runbook and AGENTS.md describe this workflow and its limits'

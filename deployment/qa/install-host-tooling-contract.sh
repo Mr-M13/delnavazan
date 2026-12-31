@@ -146,7 +146,7 @@ pass 'all four reviewed scripts are copied atomically, 0700, and proven complete
 # ------------------------------------------------------ cron is idempotent ---
 need "$workflow" "readonly CRON_MARKER='dzn-backup-point.sh\" >> \"\$HOME/backups/delnavazan-rollback-points/cron.log\"'"
 need "$workflow" '7 3 * * *'
-need "$workflow" "readonly CRON_DB_MARKER='dzn-backup-point.sh --database-only'"
+need "$workflow" "readonly CRON_DB_MARKER='dzn-backup-point.sh\" --database-only'"
 need "$workflow" '23 * * * *'
 need "$workflow" 'database-cron.log'
 need "$workflow" 'crontab -l 2>/dev/null'
@@ -161,6 +161,15 @@ need "$workflow" "[[ \"\$count\" == '1' ]]"
 need "$workflow" "[[ \"\$db_count\" == '1' ]]"
 need "$workflow" 'CRON_LINES=%s'
 need "$workflow" 'CRON_DB_LINES=%s'
+db_marker="$(sed -n "s/^[[:space:]]*readonly CRON_DB_MARKER='\(.*\)'\$/\1/p" "$workflow" | head -1)"
+db_line="$(sed -n "s/^[[:space:]]*readonly CRON_DB_LINE='\(.*\)'\$/\1/p" "$workflow" | head -1)"
+[[ -n "$db_marker" && -n "$db_line" && "$db_line" == *"$db_marker"* ]] || fail "CRON_DB_MARKER must be a literal substring of CRON_DB_LINE (marker='$db_marker' line='$db_line')"
+full_marker="$(sed -n "s/^[[:space:]]*readonly CRON_MARKER='\(.*\)'\$/\1/p" "$workflow" | head -1)"
+full_line="$(sed -n "s/^[[:space:]]*readonly CRON_LINE='\(.*\)'\$/\1/p" "$workflow" | head -1)"
+[[ -n "$full_marker" && -n "$full_line" && "$full_line" == *"$full_marker"* ]] || fail "CRON_MARKER must be a literal substring of CRON_LINE"
+health_marker="$(sed -n "s/^[[:space:]]*readonly CRON_HEALTH_MARKER='\(.*\)'\$/\1/p" "$workflow" | head -1)"
+health_line="$(sed -n "s/^[[:space:]]*readonly CRON_HEALTH_LINE='\(.*\)'\$/\1/p" "$workflow" | head -1)"
+[[ -n "$health_marker" && -n "$health_line" && "$health_line" == *"$health_marker"* ]] || fail "CRON_HEALTH_MARKER must be a literal substring of CRON_HEALTH_LINE"
 need "$workflow" 'CRON_SCHEDULE=expected-0307-utc'
 need "$workflow" 'CRON_DB_SCHEDULE=expected-hourly-23'
 need "$workflow" "readonly CRON_HEALTH_MARKER='dzn-backup-health.sh'"

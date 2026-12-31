@@ -120,6 +120,19 @@ namespace {
     $failProposal = $failService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-admin-0003');
     $threw = false; try { $failService->decideForStudent(9, (string) $failProposal['proposal_uid'], 'accept', 'decision-key-fail-0001'); } catch (Throwable $e) { $threw = $e->getMessage() === 'teacher_unavailable'; }
     $fail('a permanent acceptance refusal closes the pending request', $threw && (string) $failStore->proposals[0]->state === 'failed' && (string) $failStore->proposals[0]->failure_code === 'teacher_unavailable');
+    $failedEvents = $failStore->eventsFor((int) $failStore->proposals[0]->id);
+    $fail('a permanent acceptance refusal records the visible failed event with its reason', count($failedEvents) === 2 && $failedEvents[1]->event_type === 'failed' && $failedEvents[1]->reason_code === 'reschedule_acceptance_failed' && (string) $failStore->proposals[0]->failure_code === 'teacher_unavailable');
+    $retryAfterFailure = $failService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-admin-0004');
+    $fail('a Teacher can submit a fresh request after a closed failure', $retryAfterFailure['state'] === 'pending' && count($failStore->proposals) === 2 && (string) $failStore->proposals[0]->state === 'failed' && (string) $failStore->proposals[1]->state === 'pending');
+
+    $expiryStore = new FakeRescheduleStore(); $expiryStore->context = $context();
+    $expiryService = new LessonRescheduleService($expiryStore, static fn() => array(), $adminCommit, static fn() => time(), static fn() => true);
+    $expiryProposal = $expiryService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-admin-0005');
+    $expiryStore->proposals[0]->expires_at = gmdate('Y-m-d H:i:s', time() - 60);
+    $threw = false; try { $expiryService->decideForStudent(9, (string) $expiryProposal['proposal_uid'], 'accept', 'decision-key-expired-0001'); } catch (Throwable $e) { $threw = $e->getMessage() === 'reschedule_proposal_expired'; }
+    $fail('an expired pending proposal is closed as failed instead of remaining silently pending', $threw && (string) $expiryStore->proposals[0]->state === 'failed' && (string) $expiryStore->proposals[0]->failure_code === 'reschedule_proposal_expired' && count($expiryStore->calendarJobs) === 0);
+    $afterExpiry = $expiryService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-admin-0006');
+    $fail('a fresh proposal is accepted after an expired proposal is closed', $afterExpiry['state'] === 'pending' && count($expiryStore->proposals) === 2 && (string) $expiryStore->proposals[1]->state === 'pending');
 
     $store->studentConflicts = array(array('lesson_id' => 12));
     $conflictService = new LessonRescheduleService($store, static fn() => array(), $commit, static fn() => time(), static fn() => true);

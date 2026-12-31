@@ -1641,6 +1641,7 @@ function dzn_theme_platform_student_model( $screen ) {
 		$post_intro[ $intro_index ]['timezone_label'] = dzn_theme_platform_timezone_label( $student_timezone ) ?: $student_timezone;
 	}
 	$reschedule_proposals = array_values( array_filter( (array) ( $data['reschedule_proposals'] ?? array() ), 'is_array' ) );
+	$reschedule_presented = dzn_theme_platform_student_reschedule_proposals( $reschedule_proposals, $student_timezone, $student_calendar, $student_locale );
 	$read_health = is_array( $data['read_health'] ?? null ) ? $data['read_health'] : array();
 	$read_unavailable = in_array( 'unavailable', array_map( static fn( $item ) => (string) ( $item['state'] ?? '' ), array_filter( $read_health, 'is_array' ) ), true );
 	$provisioning = dzn_theme_platform_provisioning_notice( $enrolments );
@@ -1700,6 +1701,7 @@ function dzn_theme_platform_student_model( $screen ) {
 		'navigation' => $navigation,
 		'provisioning' => $provisioning,
 		'support' => dzn_theme_platform_student_support_model( is_array( $data['support_group'] ?? null ) ? $data['support_group'] : array() ),
+		'reschedule_proposals' => $reschedule_presented,
 	);
 	$student_inbox = dzn_theme_platform_notification_model( $student_timezone, $student_calendar, $student_locale, 'student' );
 	$model['notifications']            = $student_inbox['items'];
@@ -1709,7 +1711,6 @@ function dzn_theme_platform_student_model( $screen ) {
 	$model['notification_actions']     = $student_inbox['actions'];
 	if ( 'schedule' === $screen ) {
 		$model['schedule'] = dzn_theme_platform_student_schedule_rows( $lessons, $booking_classes, $enrolments, $student_timezone, $now, $student_calendar, $student_locale );
-		$model['reschedule_proposals'] = dzn_theme_platform_student_reschedule_proposals( $reschedule_proposals, $student_timezone, $student_calendar, $student_locale );
 		$model['timezone_label'] = dzn_theme_platform_timezone_label( $student_timezone );
 		$schedule_enrolment = array();
 		foreach ( $enrolments as $candidate ) {
@@ -1960,7 +1961,6 @@ function dzn_theme_platform_student_model( $screen ) {
 	$model['history'] = array_map( static fn( array $lesson ) => dzn_theme_platform_history_item( $lesson, $student_calendar, $student_locale, $student_timezone ), array_slice( $history_lessons, 0, 5 ) );
 	$model['read_health'] = $read_health;
 	$model['post_intro'] = $post_intro;
-	$model['reschedule_proposals'] = dzn_theme_platform_student_reschedule_proposals( $reschedule_proposals, $student_timezone, $student_calendar, $student_locale );
 	return $model;
 }
 add_filter( 'dzn_theme_student_portal_view_model', function( $model, $screen ) {
@@ -3524,18 +3524,35 @@ function dzn_theme_platform_teacher_model( $screen ) {
 					&& '' !== (string) ( $declined['lesson_uid'] ?? '' )
 					&& '' !== (string) ( $declined['schedule_version_uid'] ?? '' );
 				$proposed_when = dzn_theme_platform_calendar_time( (string) ( $declined['proposed_starts_at_utc'] ?? '' ), $teacher_timezone, $teacher_calendar, $teacher_locale, 'datetime' );
-				$failed = 'failed' === (string) ( $declined['proposal_state'] ?? '' );
+				$proposal_state = (string) ( $declined['proposal_state'] ?? '' );
+				$failed = 'failed' === $proposal_state;
+				$expired = 'expired' === $proposal_state;
+				$failure_code = (string) ( $declined['failure_code'] ?? '' );
+				$failure_messages = array(
+					'teacher_unavailable' => 'در زمان بررسی دوباره، این زمان خارج از ساعات در دسترس مدرس بود؛ جلسه بدون تغییر ماند. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.',
+					'stale_schedule_version' => 'زمان کلاس هم‌زمان تغییر کرده بود و پیشنهاد قبلی منقضی شد. صفحه را تازه کنید و در صورت نیاز زمان تازه‌ای پیشنهاد دهید.',
+					'student_slot_conflict' => 'زمان پیشنهادی با کلاس دیگری از هنرجو تداخل داشت؛ جلسه بدون تغییر ماند. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.',
+					'teacher_slot_conflict' => 'زمان پیشنهادی با کلاس دیگری از مدرس تداخل داشت؛ جلسه بدون تغییر ماند. زمان تازه‌ای پیشنهاد دهید.',
+					'reschedule_proposal_expired' => 'مهلت پاسخ هنرجو به این پیشنهاد به پایان رسید؛ جلسه بدون تغییر ماند. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.',
+					'protected_interval_mismatch' => 'این زمان با یک تعهد ظرفیت ثبت‌شدهٔ کلاس مغایرت داشت؛ جلسه بدون تغییر ماند. با مدیر آموزشگاه هماهنگ کنید.',
+					'protected_interval_missing' => 'این زمان با یک تعهد ظرفیت ثبت‌شدهٔ کلاس مغایرت داشت؛ جلسه بدون تغییر ماند. با مدیر آموزشگاه هماهنگ کنید.',
+					'protected_interval_teacher_mismatch' => 'این زمان با یک تعهد ظرفیت ثبت‌شدهٔ کلاس مغایرت داشت؛ جلسه بدون تغییر ماند. با مدیر آموزشگاه هماهنگ کنید.',
+					'commercial_capacity_integrity_conflict' => 'این زمان با یک تعهد ظرفیت ثبت‌شدهٔ کلاس مغایرت داشت؛ جلسه بدون تغییر ماند. با مدیر آموزشگاه هماهنگ کنید.',
+					'teacher_not_available' => 'دسترسی مدرس برای این تغییر زمان فعال نیست؛ جلسه بدون تغییر ماند. با مدیر آموزشگاه هماهنگ کنید.',
+				);
 				$message = $escalated
 					? 'هنرجو سه بار زمان پیشنهادی را رد کرده است. این مورد به مدیر ارجاع شده تا زمان کلاس را بررسی و در صورت نیاز دستی اصلاح کند. تا هماهنگی مدیر زمان تازه نفرستید.'
-					: ( $failed
-						? 'پیشنهاد قبلی به دلیل محدودیت سامانه بسته شد و جلسه بدون تغییر ماند. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.'
-						: 'هنرجو زمان پیشنهادی ' . $proposed_when . ' را رد کرد. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.' );
+					: ( $expired
+						? 'مهلت پاسخ هنرجو به پیشنهاد قبلی به پایان رسید و جلسه بدون تغییر ماند. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.'
+						: ( $failed
+							? ( $failure_messages[ $failure_code ] ?? 'پیشنهاد قبلی به دلیل محدودیت سامانه بسته شد و جلسه بدون تغییر ماند. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.' )
+							: 'هنرجو زمان پیشنهادی ' . $proposed_when . ' را رد کرد. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.' ) );
 				$rescheduleAttention[] = array(
 					'ref' => 'declined-' . (int) ( $declined['proposal_id'] ?? 0 ),
 					'action_available' => true,
 					'authoritative_request' => false,
 					'state' => 'reschedule_declined',
-					'title' => $failed ? 'پیشنهاد زمان بسته شد' : 'زمان پیشنهادی رد شد',
+					'title' => $expired ? 'مهلت پیشنهاد زمان تمام شد' : ( $failed ? 'پیشنهاد زمان بسته شد' : 'زمان پیشنهادی رد شد' ),
 					'context' => trim( (string) ( $declined['student'] ?? '' ) . ( '' !== (string) ( $declined['course'] ?? '' ) ? ' · ' . (string) $declined['course'] : '' ) ),
 					'message' => $message,
 					'due' => $escalated ? 'ارجاع به مدیر' : 'نیازمند زمان تازه',

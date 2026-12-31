@@ -25,6 +25,10 @@ $support_active = null !== $support && 'student' === (string) ( $support['kind']
 // the classes and account tabs asks the student to act somewhere they cannot.
 $show_provisioning = 'ok' === $state && $provisioning
 	&& ( 'payments' === $screen || 'next_instalment_due' !== (string) ( $provisioning['message_code'] ?? '' ) );
+$reschedule_status = 'ok' === $state && function_exists( 'dzn_theme_student_reschedule_status' ) ? dzn_theme_student_reschedule_status() : null;
+$reschedule_pending_count = 'ok' === $state && ! empty( $model['reschedule_proposals'] ) && is_array( $model['reschedule_proposals'] )
+	? count( $model['reschedule_proposals'] )
+	: 0;
 ?>
 <main id="main-content" class="site-main dzn-portal dzn-portal--<?php echo esc_attr( $screen ); ?>" tabindex="-1"<?php echo $support_active ? ' data-dzn-support-view="1"' : ''; ?>>
 	<?php if ( $support_active ) { dzn_theme_support_view_banner( $support, 'student' ); } ?>
@@ -62,6 +66,27 @@ $show_provisioning = 'ok' === $state && $provisioning
 				<?php if ( '' !== $post_intro_reference ) : ?>
 					<p class="dzn-portal__status-reference">کد پیگیری: <code><?php echo esc_html( $post_intro_reference ); ?></code></p>
 				<?php endif; ?>
+			</div>
+		<?php endif; ?>
+		<?php if ( is_array( $reschedule_status ) ) : ?>
+			<?php $reschedule_tone = (string) ( $reschedule_status['tone'] ?? 'error' ); ?>
+			<div class="dzn-portal-action-status<?php echo 'error' === $reschedule_tone ? ' dzn-portal-action-status--warning' : ''; ?> dzn-portal__status" role="<?php echo 'error' === $reschedule_tone ? 'alert' : 'status'; ?>" dir="rtl">
+				<p><?php echo esc_html( (string) ( $reschedule_status['message'] ?? '' ) ); ?></p>
+			</div>
+		<?php endif; ?>
+		<?php if ( $reschedule_pending_count > 0 ) : ?>
+			<?php
+			$reschedule_count_label = function_exists( 'dzn_theme_platform_persian_digits' )
+				? dzn_theme_platform_persian_digits( (string) $reschedule_pending_count )
+				: (string) $reschedule_pending_count;
+			$reschedule_link = in_array( $screen, array( 'home', 'schedule' ), true )
+				? '#dzn-student-reschedule'
+				: home_url( '/student-portal/' ) . '#dzn-student-reschedule';
+			?>
+			<div class="dzn-reschedule-alert" role="status" dir="rtl">
+				<p><strong><?php echo esc_html( sprintf( '%s پیشنهاد تغییر زمان کلاس در انتظار پاسخ شماست.', $reschedule_count_label ) ); ?></strong></p>
+				<p><?php esc_html_e( 'برای دیدن زمان پیشنهادی و پذیرش یا رد آن، بخش «درخواست تغییر زمان کلاس» را باز کنید.', 'delnavazan-theme' ); ?></p>
+				<p><a class="dzn-button" href="<?php echo esc_url( $reschedule_link ); ?>"><?php esc_html_e( 'مشاهده و پاسخ به پیشنهاد', 'delnavazan-theme' ); ?></a></p>
 			</div>
 		<?php endif; ?>
 		<?php if ( $show_provisioning ) : ?>

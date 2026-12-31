@@ -531,12 +531,15 @@ final class TeacherWorkspaceView {
             foreach ($reschedules as $row) {
                 $when = self::utcLabel((string) $row->proposed_starts_at_utc, (string) $row->schedule_timezone);
                 $decision = '<a class="button button-small" href="' . esc_url(admin_url('admin.php?page=dzn-lesson&id=' . (int) $row->lesson_id)) . '">Open class</a>';
-                if ((string) $row->state === 'pending' && current_user_can('dzn_manage_lessons')) {
+                $proposalState = (string) ($row->state_label ?? $row->state);
+                if ($proposalState === 'pending' && current_user_can('dzn_manage_lessons')) {
                     foreach (array('confirm' => 'Confirm change', 'cancel' => 'Cancel proposal') as $operation => $label) {
                         $decision .= '<form method="post" class="dzn-tw-inline-form" onsubmit="return confirm(\'' . esc_js($label) . '?\')"><input type="hidden" name="dzn_action" value="' . esc_attr($operation === 'confirm' ? 'confirm_teacher_reschedule' : 'cancel_teacher_reschedule') . '"><input type="hidden" name="teacher_id" value="' . esc_attr((string) $teacherId) . '"><input type="hidden" name="proposal_uid" value="' . esc_attr((string) $row->proposal_uid) . '"><input type="hidden" name="decision_key" value="' . esc_attr(wp_generate_uuid4()) . '">' . wp_nonce_field('dzn_platform_' . ($operation === 'confirm' ? 'confirm_teacher_reschedule' : 'cancel_teacher_reschedule'), '_wpnonce', true, false) . '<button class="button button-small">' . esc_html($label) . '</button></form>';
                     }
                 }
-                echo '<tr><td>' . esc_html($when) . '</td><td>' . esc_html((string) $row->student_name . ' · ' . (string) $row->course_name) . '</td><td>' . esc_html(ucfirst(str_replace('_', ' ', (string) $row->state))) . '</td><td>' . $decision . '</td></tr>';
+                $stateLabel = ucfirst(str_replace('_', ' ', $proposalState));
+                if ((string) ($row->failure_code ?? '') !== '') $stateLabel .= ' · ' . (string) $row->failure_code;
+                echo '<tr><td>' . esc_html($when) . '</td><td>' . esc_html((string) $row->student_name . ' · ' . (string) $row->course_name) . '</td><td>' . esc_html($stateLabel) . '</td><td>' . $decision . '</td></tr>';
             }
             echo '</tbody></table>';
         }

@@ -23,7 +23,7 @@ final class TeacherRescheduleAttentionReadService {
         if(!(new PrincipalInvitationRepository())->hasActiveTeacherAuthority($this->principals->wordpressUserId(),$teacherId))throw new \InvalidArgumentException('teacher_onboarding_required');
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         $rows=$wpdb->get_results($wpdb->prepare(
-            "SELECT r.id proposal_id,r.uid proposal_uid,r.lesson_id,r.student_id,r.proposed_starts_at_utc,r.proposed_ends_at_utc,r.schedule_timezone,r.decided_at,r.state proposal_state,r.failure_code,
+            "SELECT r.id proposal_id,r.uid proposal_uid,r.lesson_id,r.student_id,r.proposed_starts_at_utc,r.proposed_ends_at_utc,r.schedule_timezone,r.decided_at,r.expires_at,r.state proposal_state,r.failure_code,
                     (SELECT COUNT(*) FROM {$p}lesson_reschedule_proposals x WHERE x.lesson_id=r.lesson_id AND x.state='rejected') rejection_count,
                     l.uid lesson_uid,l.lifecycle_state,
                     v.uid schedule_version_uid,v.starts_at_utc current_start_utc,v.ends_at_utc current_end_utc,
@@ -37,9 +37,9 @@ final class TeacherRescheduleAttentionReadService {
              INNER JOIN {$p}students s ON s.id=r.student_id
              LEFT JOIN {$p}courses c ON c.id=l.course_id
              LEFT JOIN {$p}instruments i ON i.id=c.instrument_id
-             WHERE r.teacher_id=%d AND r.state IN ('rejected','failed')
+             WHERE r.teacher_id=%d AND (r.state IN ('rejected','failed') OR (r.state='pending' AND r.expires_at IS NOT NULL AND r.expires_at<=UTC_TIMESTAMP()))
                AND NOT EXISTS (SELECT 1 FROM {$p}lesson_reschedule_proposals newer WHERE newer.lesson_id=r.lesson_id AND newer.id>r.id)
-             ORDER BY r.decided_at DESC,r.id DESC LIMIT 20",
+             ORDER BY COALESCE(r.decided_at,r.expires_at) DESC,r.id DESC LIMIT 20",
             $teacherId
         ));
         if($wpdb->last_error!=='')throw new \RuntimeException('teacher_reschedule_attention_unavailable');
@@ -50,6 +50,8 @@ final class TeacherRescheduleAttentionReadService {
             $outcome=(string)($row->delivery_outcome??'');
             $ended=strtotime((string)$row->current_end_utc.' UTC')<=$now;
             $kind=(string)($row->proposal_reason??'')==='teacher_replacement_proposed'?'replacement':($lifecycle==='completed'||$ended?'replacement':'reschedule');
+            $state=(string)$row->proposal_state;
+            $expired=$state==='pending'&&(string)($row->expires_at??'')!==''&&strtotime((string)$row->expires_at.' UTC')<=$now;
             $result[]=array(
                 'proposal_id'=>(int)$row->proposal_id,
                 'proposal_uid'=>(string)$row->proposal_uid,
@@ -60,9 +62,10 @@ final class TeacherRescheduleAttentionReadService {
                 'current_end_utc'=>(string)$row->current_end_utc,
                 'proposed_starts_at_utc'=>(string)$row->proposed_starts_at_utc,
                 'schedule_timezone'=>(string)$row->schedule_timezone,
-                'decided_at'=>(string)$row->decided_at,
-                'proposal_state'=>(string)$row->proposal_state,
-                'failure_code'=>$row->failure_code===null?null:(string)$row->failure_code,
+                'decided_at'=>(string)($row->decided_at??''),
+                'expires_at'=>(string)($row->expires_at??''),
+                'proposal_state'=>($expired?'expired':$state),
+                'failure_code'=>$expired?'proposal_expired':($row->failure_code===null?null:(string)$row->failure_code),
                 'request_kind'=>$kind,
                 'rejection_count'=>(int)$row->rejection_count,
                 'lifecycle_state'=>$lifecycle,

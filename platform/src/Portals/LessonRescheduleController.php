@@ -39,7 +39,7 @@ final class LessonRescheduleController {
                 (string)($post['request_key']??'')
             );
             $kind=(string)($result['kind']??'reschedule');
-            self::teacher_redirect('replacement'===$kind?'درخواست جلسهٔ جبرانی ثبت شد و برای پذیرش هنرجو ارسال می‌شود.':'درخواست تغییر زمان ثبت شد و برای پذیرش هنرجو ارسال می‌شود.',false);
+            self::teacher_redirect('replacement'===$kind?'درخواست جلسهٔ جبرانی ثبت شد و در بخش «درخواست تغییر زمان کلاس» در پرتال هنرجو نمایش داده می‌شود.':'درخواست تغییر زمان ثبت شد و در بخش «درخواست تغییر زمان کلاس» در پرتال هنرجو نمایش داده می‌شود.',false);
         }catch(\Throwable $error){
             self::teacher_redirect(self::teacher_message($error),true);
         }
@@ -53,12 +53,17 @@ final class LessonRescheduleController {
             $decision=(string)($post['decision']??'');
             $result=(new LessonRescheduleService())->decide((string)($post['proposal_uid']??''),$decision,(string)($post['decision_key']??''));
             $kind=(string)($result['kind']??'reschedule');
-            if('accept'===$decision)$notice='replacement'===$kind?'جلسهٔ جبرانی پذیرفته شد و زمان آن قطعی شد.':'زمان جدید کلاس پذیرفته شد.';
-            else $notice='replacement'===$kind?'پیشنهاد جلسهٔ جبرانی رد شد.':'پیشنهاد تغییر زمان رد شد.';
-            self::student_redirect($notice,false);
+            if('accept'===$decision)$code='replacement'===$kind?'replacement_accepted':'reschedule_accepted';
+            else $code='replacement'===$kind?'replacement_rejected':'reschedule_rejected';
+            self::student_redirect($code,false);
         }catch(\Throwable $error){
-            self::student_redirect(self::student_message($error),true);
+            self::student_redirect(self::student_code($error),true);
         }
+    }
+
+    private static function student_code(\Throwable $error):string{
+        $code=strtolower(trim($error->getMessage()));
+        return preg_match('/^[a-z0-9_]{1,64}$/',$code)===1?$code:'reschedule_failed';
     }
 
     private static function teacher_message(\Throwable $error):string{
@@ -92,6 +97,10 @@ final class LessonRescheduleController {
 
     private static function student_message(\Throwable $error):string{
         return match($error->getMessage()){
+            'reschedule_accepted'=>'زمان جدید کلاس پذیرفته شد و زمان آن قطعی شد.',
+            'replacement_accepted'=>'جلسهٔ جبرانی پذیرفته شد و زمان آن قطعی شد.',
+            'reschedule_rejected'=>'پیشنهاد تغییر زمان رد شد.',
+            'replacement_rejected'=>'پیشنهاد جلسهٔ جبرانی رد شد.',
             'reschedule_proposal_already_decided','reschedule_proposal_in_progress'=>'این پیشنهاد دیگر قابل پاسخ نیست.',
             'reschedule_proposal_not_found','portal_object_not_owned'=>'پیشنهاد تغییر زمان در دسترس نیست.',
             'student_slot_conflict','teacher_slot_conflict','stale_schedule_version','reschedule_proposal_expired'=>'زمان پیشنهادی دیگر معتبر نیست؛ از مدرس زمان تازه بخواهید.',
@@ -107,8 +116,10 @@ final class LessonRescheduleController {
         nocache_headers();if(wp_safe_redirect($url))exit;wp_die(esc_html($notice),'Delnavazan',array('response'=>$error?400:200));
     }
 
-    private static function student_redirect(string $notice,bool $error):never{
-        $url=add_query_arg(array('portal-view'=>'home','reschedule_status'=>$error?'failed':'ok','reschedule_notice'=>$notice),home_url('/student-portal/'));
+    private static function student_redirect(string $code,bool $error):never{
+        $code=preg_match('/^[a-z0-9_]{1,64}$/',$code)===1?$code:'reschedule_failed';
+        $url=add_query_arg(array('portal-view'=>'home','reschedule_status'=>$error?'failed':'ok','reschedule_code'=>$code),home_url('/student-portal/'));
+        $notice=self::student_message(new \InvalidArgumentException($code));
         nocache_headers();if(wp_safe_redirect($url))exit;wp_die(esc_html($notice),'Delnavazan',array('response'=>$error?400:200));
     }
 }

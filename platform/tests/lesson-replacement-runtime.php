@@ -251,4 +251,82 @@ try{$service->proposeForTeacher((int)$origin->teacher_id,'UTC',(string)$origin->
 dzn_rr_assert($threw!==null&&$threw->getMessage()==='replacement_already_issued','a second replacement for the same origin must be refused');
 dzn_rr_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE canonical_replacement_origin_lesson_id=%d AND archived_at IS NULL",$originId))===1,'exactly one replacement may exist per origin');
 
+// ORP-ENR-010: a permanent Student acceptance refusal is visible to the Teacher, closes the
+// proposal, leaves canonical schedule authority unchanged, allows a fresh Teacher request, and
+// expires visibly instead of disappearing from every portal.
+$futureLesson=$wpdb->get_row(
+    "SELECT l.id,l.uid lesson_uid,l.teacher_id,l.student_id,l.term_id,l.enrolment_id,l.teacher_assignment_id,
+            v.id version_id,v.uid version_uid,v.starts_at_utc
+     FROM {$p}lessons l
+     INNER JOIN {$p}canonical_lesson_schedule_versions v ON v.lesson_id=l.id AND v.applicable_slot=1 AND v.superseded_at IS NULL
+     WHERE l.record_model='canonical_term_lesson_v1' AND l.lesson_type='standard' AND l.lifecycle_state='authorised' AND l.archived_at IS NULL
+       AND v.starts_at_utc>UTC_TIMESTAMP() AND v.starts_at_utc<DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 DAY)
+       AND NOT EXISTS (SELECT 1 FROM {$p}canonical_lesson_delivery_outcomes d WHERE d.lesson_id=l.id AND d.applicable_slot=1)
+       AND NOT EXISTS (SELECT 1 FROM {$p}lesson_reschedule_proposals r WHERE r.lesson_id=l.id AND r.state IN ('pending','committing','accepted'))
+     ORDER BY v.starts_at_utc ASC,l.id ASC LIMIT 1"
+);
+dzn_rr_assert($futureLesson instanceof stdClass,'a future authorised standard lesson is required for the reschedule refusal proof');
+$futureLessonId=(int)$futureLesson->id;
+$futureBase=strtotime((string)$futureLesson->starts_at_utc.' UTC');
+$futureSlot=null;
+for($attempt=2;$attempt<26;$attempt++){
+    $candidateTimestamp=$futureBase+$attempt*86400;
+    $candidateStart=gmdate('Y-m-d H:i:s',$candidateTimestamp);
+    $candidateEnd=gmdate('Y-m-d H:i:s',$candidateTimestamp+3600);
+    if($candidateStart<=gmdate('Y-m-d H:i:s'))continue;
+    if($conflicts->studentConflict((int)$futureLesson->student_id,$candidateStart,$candidateEnd,$futureLessonId))continue;
+    if($occupancy->overlapping((int)$futureLesson->teacher_id,$candidateStart,$candidateEnd,$futureLessonId))continue;
+    $futureSlot=array('start'=>$candidateStart,'date'=>gmdate('Y-m-d',$candidateTimestamp),'time'=>gmdate('H:i',$candidateTimestamp));
+    break;
+}
+dzn_rr_assert(is_array($futureSlot),'a conflict-free future reschedule slot is required');
+$futureTeacherUserId=dzn_rr_principal((int)$futureLesson->teacher_id,'teacher');
+$futureStudentUserId=dzn_rr_principal((int)$futureLesson->student_id,'student');
+$wpdb->update($p.'teachers',array('timezone'=>'UTC'),array('id'=>(int)$futureLesson->teacher_id));
+$futureTeacher=get_user_by('id',$futureTeacherUserId);
+if($futureTeacher instanceof WP_User)$futureTeacher->add_cap('dzn_view_own_portal_schedule');
+$futureStudent=get_user_by('id',$futureStudentUserId);
+if($futureStudent instanceof WP_User)$futureStudent->add_cap('dzn_view_own_portal_schedule');
+wp_set_current_user($futureTeacherUserId);
+$futureProposal=$service->propose((string)$futureLesson->lesson_uid,(string)$futureLesson->version_uid,array(
+    'timezone'=>'UTC','calendar'=>'gregorian','local_date'=>$futureSlot['date'],'local_time'=>$futureSlot['time'],
+),'reschedule-runtime-request-'.wp_generate_uuid4());
+dzn_rr_assert((string)$futureProposal['state']==='pending'&&($futureProposal['kind']??'')==='reschedule','the Teacher can propose a future reschedule');
+$versionsBeforeFailure=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d",$futureLessonId));
+$refusingAcceptance=new LessonRescheduleService(
+    null,null,
+    static function(array $payload):array{ throw new InvalidArgumentException('teacher_unavailable'); },
+    static fn():int=>time(),
+    static fn(int $teacherId,string $starts,string $ends):bool=>true
+);
+wp_set_current_user($futureStudentUserId);
+$refusal=null;
+try{$refusingAcceptance->decide((string)$futureProposal['proposal_uid'],'accept','reschedule-runtime-refused-'.wp_generate_uuid4());}catch(Throwable $error){$refusal=$error;}
+dzn_rr_assert($refusal instanceof Throwable&&$refusal->getMessage()==='teacher_unavailable','the Student acceptance refusal must surface its exact controlled reason');
+$failedProposal=$wpdb->get_row($wpdb->prepare("SELECT state,failure_code,pending_slot FROM {$p}lesson_reschedule_proposals WHERE uid=%s LIMIT 1",(string)$futureProposal['proposal_uid']));
+dzn_rr_assert($failedProposal instanceof stdClass&&(string)$failedProposal->state==='failed'&&(string)$failedProposal->failure_code==='teacher_unavailable'&&$failedProposal->pending_slot===null,'a permanent acceptance refusal closes the proposal with its failure code');
+dzn_rr_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d",$futureLessonId))===$versionsBeforeFailure,'a refused acceptance must leave canonical schedule versions unchanged');
+wp_set_current_user($futureStudentUserId);
+$futureStudentRead=(new PortalAuthenticatedReadService())->student();
+dzn_rr_assert(empty(array_filter($futureStudentRead['reschedule_proposals'],static fn($row)=>(string)($row['proposal_uid']??'')===(string)$futureProposal['proposal_uid'])),'the failed proposal must leave the Student pending list');
+wp_set_current_user($futureTeacherUserId);
+$attention=(new \Delnavazan\Platform\Core\Application\TeacherRescheduleAttentionReadService())->own();
+$failedAttention=null;
+foreach($attention as $row){if((string)($row['proposal_uid']??'')===(string)$futureProposal['proposal_uid'])$failedAttention=$row;}
+dzn_rr_assert(is_array($failedAttention)&&(string)$failedAttention['proposal_state']==='failed'&&(string)$failedAttention['failure_code']==='teacher_unavailable'&&(string)$failedAttention['request_kind']==='reschedule','the Teacher must see the closed failure and its reason');
+wp_set_current_user($futureTeacherUserId);
+$freshProposal=$service->propose((string)$futureLesson->lesson_uid,(string)$futureLesson->version_uid,array(
+    'timezone'=>'UTC','calendar'=>'gregorian','local_date'=>$futureSlot['date'],'local_time'=>$futureSlot['time'],
+),'reschedule-runtime-retry-'.wp_generate_uuid4());
+dzn_rr_assert((string)$freshProposal['state']==='pending'&&($freshProposal['kind']??'')==='reschedule','a fresh proposal must be accepted after the failed one closed');
+$wpdb->update($p.'lesson_reschedule_proposals',array('expires_at'=>gmdate('Y-m-d H:i:s',time()-60)),array('uid'=>(string)$freshProposal['proposal_uid']));
+wp_set_current_user($futureTeacherUserId);
+$expiredAttention=(new \Delnavazan\Platform\Core\Application\TeacherRescheduleAttentionReadService())->own();
+$expiredRow=null;
+foreach($expiredAttention as $row){if((string)($row['proposal_uid']??'')===(string)$freshProposal['proposal_uid'])$expiredRow=$row;}
+dzn_rr_assert(is_array($expiredRow)&&(string)$expiredRow['proposal_state']==='expired'&&(string)$expiredRow['failure_code']==='proposal_expired','an expired proposal must remain visible to the Teacher with an explicit expired state');
+wp_set_current_user($futureStudentUserId);
+$expiredStudentRead=(new PortalAuthenticatedReadService())->student();
+dzn_rr_assert(empty(array_filter($expiredStudentRead['reschedule_proposals'],static fn($row)=>(string)($row['proposal_uid']??'')===(string)$freshProposal['proposal_uid'])),'the expired proposal must leave the Student actionable list');
+
 echo "Lesson replacement runtime: PASS\n";

@@ -488,7 +488,9 @@ final class TeacherWorkspaceReadService {
             $teacherId
         )) ?: array();
         $result['reschedules'] = $wpdb->get_results($wpdb->prepare(
-            "SELECT r.id,r.uid proposal_uid,r.lesson_id,r.state,r.created_at,r.proposed_starts_at_utc,r.proposed_ends_at_utc,r.schedule_timezone,
+            "SELECT r.id,r.uid proposal_uid,r.lesson_id,r.state,
+                    CASE WHEN r.state='pending' AND r.expires_at IS NOT NULL AND r.expires_at<=UTC_TIMESTAMP() THEN 'expired' ELSE r.state END state_label,
+                    r.failure_code,r.expires_at,r.created_at,r.proposed_starts_at_utc,r.proposed_ends_at_utc,r.schedule_timezone,
                     COALESCE(NULLIF(s.display_name,''),'Student') student_name,
                     COALESCE(NULLIF(c.name_en,''),c.name_fa,'Class') course_name
              FROM {$p}lesson_reschedule_proposals r
@@ -518,10 +520,13 @@ final class TeacherWorkspaceReadService {
         )) ?: array();
         foreach ($pending as $row) $tasks[] = array('task' => 'Booking request awaiting a Teacher decision', 'created_at' => (string) $row->created_at, 'priority' => 'high', 'status' => 'Pending', 'action' => 'Open booking request', 'url' => admin_url('admin.php?page=dzn-booking-requests&id=' . (int) ($row->booking_request_id ?? $row->id)));
         $reschedules = $wpdb->get_results($wpdb->prepare(
-            "SELECT id,created_at,state,lesson_id FROM {$p}lesson_reschedule_proposals WHERE teacher_id=%d AND state IN ('pending','rejected','failed') ORDER BY created_at DESC LIMIT 10",
+            "SELECT id,created_at,state,lesson_id,CASE WHEN state='pending' AND expires_at IS NOT NULL AND expires_at<=UTC_TIMESTAMP() THEN 'expired' ELSE state END state_label FROM {$p}lesson_reschedule_proposals WHERE teacher_id=%d AND state IN ('pending','rejected','failed') ORDER BY created_at DESC LIMIT 10",
             $teacherId
         )) ?: array();
-        foreach ($reschedules as $row) $tasks[] = array('task' => 'Replacement or reschedule lesson needs resolution', 'created_at' => (string) $row->created_at, 'priority' => (string) $row->state === 'pending' ? 'normal' : 'high', 'status' => ucfirst((string) $row->state), 'action' => 'Open class', 'url' => admin_url('admin.php?page=dzn-lesson&id=' . (int) $row->lesson_id));
+        foreach ($reschedules as $row) {
+            $stateLabel = (string) ($row->state_label ?? $row->state);
+            $tasks[] = array('task' => 'Replacement or reschedule lesson needs resolution', 'created_at' => (string) $row->created_at, 'priority' => $stateLabel === 'pending' ? 'normal' : 'high', 'status' => ucfirst($stateLabel), 'action' => 'Open class', 'url' => admin_url('admin.php?page=dzn-lesson&id=' . (int) $row->lesson_id));
+        }
         if ((int) ($record->stats['students'] ?? 0) === 0 && (string) ($record->availability_profile_status ?? '') !== 'active') $tasks[] = array('task' => 'Weekly availability is not configured', 'created_at' => '', 'priority' => 'high', 'status' => 'Blocked', 'action' => 'Configure availability', 'url' => '#teacher-availability');
         if ((string) ($record->accepting_state ?? '') === 'paused') $tasks[] = array('task' => 'Student intake is paused', 'created_at' => '', 'priority' => 'normal', 'status' => 'Paused', 'action' => 'Review intake', 'url' => '#teacher-status');
         if ((string) ($record->delivery_status ?? '') === 'failed') $tasks[] = array('task' => 'Invitation delivery failed; a replacement may be required', 'created_at' => (string) ($record->delivery_processed_at ?? ''), 'priority' => 'high', 'status' => 'Failed', 'action' => 'Review onboarding', 'url' => '#teacher-onboarding');

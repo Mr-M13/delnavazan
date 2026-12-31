@@ -516,7 +516,7 @@ final class StudentWorkspaceController {
         }
         if ($profile['reschedules']) {
             echo '<h3>Pending reschedule proposals</h3><div class="dzn-table-scroll"><table class="widefat striped"><thead><tr><th>Class</th><th>Proposed time</th><th>Teacher</th><th>State</th></tr></thead><tbody>';
-            foreach ($profile['reschedules'] as $proposal) echo '<tr><td>' . esc_html((string) ($proposal->course_name ?? 'Class')) . '</td><td>' . esc_html(self::human((string) $proposal->proposed_starts_at_utc)) . ' ' . esc_html((string) $proposal->schedule_timezone) . '</td><td>' . esc_html((string) ($proposal->teacher_name ?? '')) . '</td><td>' . esc_html(ucfirst(str_replace('_', ' ', (string) $proposal->state))) . '</td></tr>';
+            foreach ($profile['reschedules'] as $proposal) echo '<tr><td>' . esc_html((string) ($proposal->course_name ?? 'Class')) . '</td><td>' . esc_html(self::human((string) $proposal->proposed_starts_at_utc)) . ' ' . esc_html((string) $proposal->schedule_timezone) . '</td><td>' . esc_html((string) ($proposal->teacher_name ?? '')) . '</td><td>' . esc_html(ucfirst(str_replace('_', ' ', (string) ($proposal->state_label ?? $proposal->state)))) . '</td></tr>';
             echo '</tbody></table></div>';
         }
         self::sectionClose();

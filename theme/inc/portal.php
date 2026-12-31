@@ -13,6 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/nonce.php';
+require_once __DIR__ . '/reschedule-notice.php';
 
 /**
  * Portal templates owned by this presentation increment.

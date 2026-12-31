@@ -1049,7 +1049,11 @@ final class StudentWorkspaceReadService {
              ORDER BY rp.created_at DESC,rp.id DESC LIMIT 25",
             $studentId
         )) ?: array();
-        foreach ($rows as $row) $row->label = (string) ($row->course_name ?: 'Class') . ' · proposed ' . $this->zonedDateTime((string) $row->proposed_starts_at_utc, (string) $row->schedule_timezone) . ($row->schedule_timezone ? ' ' . (string) $row->schedule_timezone : '');
+        foreach ($rows as $row) {
+            $expired = (string) $row->state === 'pending' && !empty($row->expires_at) && (string) $row->expires_at <= gmdate('Y-m-d H:i:s');
+            $row->state_label = $expired ? 'expired' : (string) $row->state;
+            $row->label = (string) ($row->course_name ?: 'Class') . ' · proposed ' . $this->zonedDateTime((string) $row->proposed_starts_at_utc, (string) $row->schedule_timezone) . ($row->schedule_timezone ? ' ' . (string) $row->schedule_timezone : '');
+        }
         return $rows;
     }
 

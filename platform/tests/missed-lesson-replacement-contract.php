@@ -173,4 +173,23 @@ $assert(str_contains($bridge, "'request_kind'"), 'The Teacher portal must render
 $assert(str_contains($teacherForm, 'ثبت جلسهٔ جبرانی'), 'The shared form must explain replacement mode');
 $assert(str_contains($studentTemplate, 'زمان اصلی') && str_contains($studentTemplate, 'زمان پیشنهادی'), 'The Student portal must show original and proposed times');
 
+/* ORP-ENR-010: Student decision visibility, failure/expiry recovery and no silent dead ends. */
+$controller = $read('src/Portals/LessonRescheduleController.php');
+$portal = $read('../theme/inc/portal.php');
+$rescheduleNotice = $read('../theme/inc/reschedule-notice.php');
+$shell = $read('../theme/template-parts/portal/shell.php');
+$teacherView = $read('src/Admin/View/TeacherWorkspaceView.php');
+$studentWorkspace = $read('src/Core/Application/StudentWorkspaceReadService.php');
+$teacherWorkspace = $read('src/Core/Application/TeacherWorkspaceReadService.php');
+$assert(str_contains($controller, 'reschedule_code') && str_contains($controller, 'student_code') && str_contains($controller, "replacement_accepted") && str_contains($controller, "reschedule_accepted"), 'Student decision redirects must carry controlled success/failure outcome codes');
+$assert(!str_contains($controller, "'reschedule_notice'"), 'Student decision redirects must not carry free-text notices');
+$assert(str_contains($portal, "require_once __DIR__ . '/reschedule-notice.php'") && str_contains($rescheduleNotice, 'dzn_theme_student_reschedule_status_messages') && str_contains($rescheduleNotice, 'dzn_theme_student_reschedule_status') && str_contains($rescheduleNotice, "'reschedule_proposal_already_decided'") && str_contains($rescheduleNotice, "'reschedule_proposal_expired'"), 'The Theme must map controlled reschedule outcomes to specific Student messages');
+$assert(str_contains($shell, 'dzn_theme_student_reschedule_status') && str_contains($shell, 'dzn-reschedule-alert') && str_contains($shell, 'dzn-student-reschedule'), 'The Student shell must render decision outcome and pending-proposal action alerts');
+$assert(substr_count($bridge, '= dzn_theme_platform_student_reschedule_proposals(') === 1 && str_contains($bridge, "'reschedule_proposals' => \$reschedule_presented"), 'Pending proposals must be projected for every Student portal screen');
+$assert(str_contains($studentTemplate, 'id="dzn-student-reschedule"') && !str_contains($studentTemplate, "\$_GET['reschedule_notice']"), 'The Student action section must be anchored and never echo raw notices');
+$assert(str_contains($rejectedRead, "r.expires_at IS NOT NULL AND r.expires_at<=UTC_TIMESTAMP()") && str_contains($rejectedRead, "'expires_at'") && str_contains($rejectedRead, "proposal_expired"), 'Expired pending proposals must remain visible to the Teacher for a fresh time');
+$assert(str_contains($bridge, 'failure_messages') && str_contains($bridge, "'teacher_unavailable'") && str_contains($bridge, "'stale_schedule_version'"), 'Teacher attention must explain the recorded failure instead of a generic closure');
+$assert(str_contains($teacherView, 'state_label') && str_contains($teacherView, 'failure_code') && str_contains($teacherWorkspace, 'state_label'), 'Administrator class workspace must show expired/failed reschedule state and reason');
+$assert(str_contains($studentWorkspace, 'state_label') && str_contains($studentWorkspace, "expired ? 'expired'"), 'Administrator Student profile must not label an expired proposal as pending');
+
 echo "Missed-lesson replacement contract passed\n";

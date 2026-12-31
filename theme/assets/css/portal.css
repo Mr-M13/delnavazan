@@ -1622,6 +1622,9 @@
 }
 
 /* Pending teacher-initiated reschedule proposals. */
+.dzn-reschedule-alert{display:grid;gap:.45rem;border:1px solid var(--dzn-color-border);border-inline-start:5px solid var(--dzn-color-warning);border-radius:1rem;padding:.9rem 1rem;margin-block-end:1rem}
+.dzn-reschedule-alert p{margin:0}
+.dzn-portal-action-status.dzn-portal-action-status--warning{border-inline-start-color:var(--dzn-color-warning)}
 .dzn-reschedule-list{display:grid;gap:.75rem;list-style:none;margin:0;padding:0}
 .dzn-reschedule-card{display:grid;min-inline-size:0;gap:.85rem;border:1px solid var(--dzn-color-border);border-inline-start:5px solid var(--dzn-color-warning);border-radius:1rem;padding:.85rem 1rem}
 .dzn-reschedule-card__facts h3{margin:0 0 .25rem}

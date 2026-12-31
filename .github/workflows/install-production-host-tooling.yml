@@ -15,10 +15,10 @@ name: Install production host tooling
 #
 # What it can do, in full:
 #   1. create ~/bin (0700) and the default rollback-point root (0700);
-#   2. copy the three reviewed scripts from the pinned checkout to
-#      ~/bin/dzn-backup-point.sh, ~/bin/dzn-restore-point.sh and
-#      ~/bin/dzn-backup-health.sh (0700), proving the installed bytes and the
-#      installed syntax match the checkout;
+#   2. copy the four reviewed scripts from the pinned checkout to
+#      ~/bin/dzn-backup-point.sh, ~/bin/dzn-restore-point.sh,
+#      ~/bin/dzn-backup-health.sh and ~/bin/dzn-upload-cutover-backup.sh (0700),
+#      proving the installed bytes and syntax match the checkout;
 #   3. append the daily 03:07 full cron line, the hourly database-only cron line
 #      and the hourly 47 health-monitor cron line, each only when its marker is
 #      absent, so re-running never duplicates a line and never drops an existing
@@ -135,6 +135,7 @@ jobs:
           bash -n deployment/qa/backup-point.sh
           bash -n deployment/qa/restore-point.sh
           bash -n deployment/qa/backup-health.sh
+          bash -n deployment/qa/upload-cutover-backup.sh
 
       - name: Configure pinned production SSH access
         shell: bash
@@ -197,7 +198,7 @@ jobs:
           # place, so host cron can never observe a half-transferred script. The
           # byte count and `bash -n` of the installed file prove the transfer is
           # complete and syntactically whole, not merely attempted.
-          for pair in 'deployment/qa/backup-point.sh:dzn-backup-point.sh' 'deployment/qa/restore-point.sh:dzn-restore-point.sh' 'deployment/qa/backup-health.sh:dzn-backup-health.sh'; do
+          for pair in 'deployment/qa/backup-point.sh:dzn-backup-point.sh' 'deployment/qa/restore-point.sh:dzn-restore-point.sh' 'deployment/qa/backup-health.sh:dzn-backup-health.sh' 'deployment/qa/upload-cutover-backup.sh:dzn-upload-cutover-backup.sh'; do
             source_file="${pair%%:*}"
             installed_name="${pair##*:}"
             local_bytes="$(wc -c < "$source_file" | tr -d ' ')"
@@ -335,6 +336,7 @@ jobs:
             ${{ runner.temp }}/dzn-backup-point.sh.install
             ${{ runner.temp }}/dzn-restore-point.sh.install
             ${{ runner.temp }}/dzn-backup-health.sh.install
+            ${{ runner.temp }}/dzn-upload-cutover-backup.sh.install
             ${{ runner.temp }}/rollback-point.txt
           if-no-files-found: warn
           retention-days: 90

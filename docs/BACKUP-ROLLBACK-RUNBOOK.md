@@ -23,9 +23,11 @@ Owner decision recorded for 2026-11-16 (no staging environment exists):
 
 Agents prepare and review this tooling. The guarded install is a release-coordinator dispatch, never
 an agent-side production write, and no agent restores a point or runs the drill against production
-(`AGENTS.md` §2, §3). Two offline source contracts prove the guards in the PR gate:
-`deployment/qa/backup-rollback-contract.sh` for the tools and
-`deployment/qa/install-host-tooling-contract.sh` for the install workflow.
+(`AGENTS.md` §2, §3). Offline source contracts prove the guards in the PR gate:
+`deployment/qa/backup-rollback-contract.sh` for the tools,
+`deployment/qa/install-host-tooling-contract.sh` for the install workflow,
+`deployment/qa/backup-health-contract.sh` for the read-only health monitor and
+`deployment/qa/upload-cutover-backup-contract.sh` for the encrypted cutover off-site uploader.
 
 ## 1. What the tooling is
 
@@ -34,10 +36,12 @@ an agent-side production write, and no agent restores a point or runs the drill 
 | `deployment/qa/backup-point.sh` | production host (cron or SSH) | take one verified full or database-only point, verify its upload to the encrypted remote, apply report-only tier retention by default and remove the verified local point |
 | `deployment/qa/restore-point.sh` | production host (operator) | restore the newest or a named point, fail closed |
 | `deployment/qa/backup-health.sh` | production host (cron) | read-only backup health JSON report and alert exit status |
-| `.github/workflows/install-production-host-tooling.yml` | GitHub Actions (`production`) | install all three host scripts, append the daily full, hourly database-only and hourly health cron lines, take the first point |
+| `deployment/qa/upload-cutover-backup.sh` | production deploy pre-mutation (installed in `~/bin`) | verify and upload encrypted pre-deployment cutover backup to the existing remote `cutover/` area; report-only latest-2 retention |
+| `.github/workflows/install-production-host-tooling.yml` | GitHub Actions (`production`) | install all four host scripts, append the daily full, hourly database-only and hourly health cron lines, take the first point |
 | `deployment/qa/backup-rollback-contract.sh` | CI and any workstation | source contract: no network, no real WP-CLI |
 | `deployment/qa/install-host-tooling-contract.sh` | CI and any workstation | source contract for the install workflow: no network |
 | `deployment/qa/backup-health-contract.sh` | CI and any workstation | source contract for the read-only health monitor: no network |
+| `deployment/qa/upload-cutover-backup-contract.sh` | CI and any workstation | source contract for the encrypted cutover off-site uploader: no network |
 | `docs/BACKUP-ROLLBACK-RUNBOOK.md` | — | this document |
 
 A point is a directory under `$DZN_BACKUP_ROOT/points/<UTC-of-take>/`:
@@ -65,8 +69,10 @@ changes constantly. Uploads and everything else are inside the archive.
    the output. `wp-admin` updates are not deployed by the release workflow, so they have no other
    rollback path.
 2. **Take a point after every production deploy** that changed the site, before touching any data
-   in `wp-admin`. The deploy workflow already keeps a cutover backup, but that copy is pruned by
-   `deployment/qa/prune-production-backups.sh` and is not the one-step points below.
+   in `wp-admin`. The deploy workflow already keeps a cutover backup and uploads a verified
+   encrypted copy to the existing remote `cutover/` area before production mutation; the local
+   copy is pruned by `deployment/qa/prune-production-backups.sh` and is not the one-step points
+   below.
 3. **Never restore without reading the point first.** Run `--dry-run`; it verifies the manifest,
    both checksums, gzip/tar integrity and the schema pairing, and changes nothing.
 4. **Read the recorded build identity and schema pairing.** A point belongs to the code that
@@ -180,10 +186,11 @@ It then installs, over SSH with only the three protected production secrets, and
 
 1. `~/bin` and the default rollback-point root, both `0700`;
 2. `deployment/qa/backup-point.sh` as `~/bin/dzn-backup-point.sh`,
-   `deployment/qa/restore-point.sh` as `~/bin/dzn-restore-point.sh` and
-   `deployment/qa/backup-health.sh` as `~/bin/dzn-backup-health.sh`, all `0700`, each written to a
-   sibling temporary file and moved into place so host cron never sees a partial script, then
-   proven complete (byte count) and syntactically whole (`bash -n`);
+   `deployment/qa/restore-point.sh` as `~/bin/dzn-restore-point.sh`,
+   `deployment/qa/backup-health.sh` as `~/bin/dzn-backup-health.sh` and
+   `deployment/qa/upload-cutover-backup.sh` as `~/bin/dzn-upload-cutover-backup.sh`, all `0700`,
+   each written to a sibling temporary file and moved into place so host cron never sees a partial
+   script, then proven complete (byte count) and syntactically whole (`bash -n`);
 3. the daily full 03:07 host-cron line, the hourly database-only cron line and the hourly health
    cron line below — **each appended only when its marker is absent from `crontab -l`**, so a
    re-run never duplicates a line and never drops or rewrites an existing line, and the run proves
@@ -298,7 +305,7 @@ enable pruning.
 
 **Restore remains operator-only and never runs from CI.** The workflow copies
 `restore-point.sh` to the host so the operator can use it by hand; it never invokes it, never opens a
-second maintenance window, and never imports a database. A workflow run can only copy three reviewed
+second maintenance window, and never imports a database. A workflow run can only copy four reviewed
 scripts, append the three idempotent cron lines and take a point — it cannot restore, delete, deploy,
 migrate, purge or read a credential.
 
@@ -394,6 +401,26 @@ is report-only by default (`DZN_BACKUP_PRUNE_ENABLED=0`); when explicitly enable
 approved tiers with at least two complete points and only purges complete timestamp directories
 (`YYYYMMDDTHHMMSSZ`) outside the plan. Incomplete points and unrelated content are never deleted.
 
+### Encrypted pre-deployment cutover off-site copy
+
+Canonical deploy workflow passes `DZN_CUTOVER_OFFSITE_BACKUP=1` to `production-deploy.sh`. After
+the complete local preflight backup (`database.sql`, `application-files.tar.gz`, `before.json`,
+`deployment.json`) is created and before any production mutation, the deploy runs the installed
+`~/bin/dzn-upload-cutover-backup.sh <backup-directory>`. The uploader:
+
+- validates the absolute backup directory/name and four non-empty regular files (no symlinks);
+- requires an encrypted `rclone-crypt:` target and refuses an existing remote point or a non-3
+  `rclone lsf` error before any copy;
+- uploads payload files first to `<DZN_BACKUP_REMOTE>/cutover/<backup-name>` with `copyto`,
+  verifies every remote payload SHA-256 via `rclone cat`, uploads `manifest.json` last and verifies
+  it (removing it on mismatch); a configured remote failure aborts deploy before any production
+  change and leaves the local cutover backup in place;
+- never deletes local backups and applies remote cutover retention report-only by default
+  (`DZN_BACKUP_PRUNE_ENABLED=0`, emitting `CUTOVER_PLANNED_REMOTE_PRUNE` names); exact `1` keeps the
+  newest 2 complete cutover copies and purges only older complete timestamp directories, never
+  incomplete or unrelated remote content. `dzn-upload-cutover-backup.sh` is installed by the
+  same protected host-tooling workflow; no new remote account, destination or OAuth scope is added.
+
 ### Host storage growth
 
 The host is not the archive. When `DZN_BACKUP_REMOTE` is configured it keeps **no** nightly
@@ -409,7 +436,9 @@ rollback points; the tiered durable points live on the encrypted remote. It keep
 - `~/backups/delnavazan-production-cutover` — the newest **1** complete deploy preflight
   directory for the immediate rollback of the current release. Older complete preflight
   directories are removed whole, including their `database.sql`, `before.json` and
-  `deployment.json`; the deployment record is preserved in the workflow artifact and run log;
+  `deployment.json`; the deployment record is preserved in the workflow artifact and run log.
+  The encrypted remote keeps the newest **2** complete verified cutover copies under `cutover/`
+  (report-only retention by default), preserving the local backup on upload failure;
 - `~/softaculous_backups` — the newest **2** complete archives.
 
 The checked-in `deployment/qa/prune-production-backups.sh` now follows the same single-preflight

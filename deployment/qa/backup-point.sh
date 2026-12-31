@@ -371,10 +371,98 @@ dzn_prune_database_points(){
   printf 'RETENTION kept=%s pruned=%s limit=%s\n' "$kept" "$pruned" "$keep"
 }
 
-# Return the complete remote point names, one per line, newest sorted by stamp.
-# A point is complete only when every expected file is present in its directory.
+# Verify one remote point's manifest, sidecar files and (when requested) the
+# actual remote payload SHA-256 values. Returns non-zero on any read, parse or
+# integrity failure so retention can refuse an incomplete or corrupt inventory.
+dzn_remote_verify_point(){
+  local rclone_bin="$1" remote_base="$2" name="$3" kind="$4" verify_payload="${5:-0}"
+  local point="$remote_base/$name" tmp file expected remote_sha
+  local -a payloads
+  tmp="$(mktemp -d)" || return 1
+  if [[ "$kind" == 'database' ]]; then
+    payloads=(database.sql.gz)
+  else
+    payloads=(database.sql.gz public_html.tar.gz)
+  fi
+  if ! "$rclone_bin" cat "$point/manifest.json" "$RCLONE_NO_ASK" --contimeout 15s --timeout 60s > "$tmp/manifest.json" 2>/dev/null; then
+    warn "remote retention inventory cannot read manifest: $name"
+    rm -rf "$tmp"
+    return 1
+  fi
+  for file in "${payloads[@]}"; do
+    if ! "$rclone_bin" cat "$point/$file.sha256" "$RCLONE_NO_ASK" --contimeout 15s --timeout 60s > "$tmp/$file.sha256" 2>/dev/null; then
+      warn "remote retention inventory cannot read sidecar: $name/$file.sha256"
+      rm -rf "$tmp"
+      return 1
+    fi
+  done
+  if ! php -r '
+    $kind = (string) ($argv[1] ?? "");
+    $name = (string) ($argv[2] ?? "");
+    $dir = (string) ($argv[3] ?? "");
+    $fail = static function ($code) { fwrite(STDERR, $code . "\n"); exit(2); };
+    $raw = @file_get_contents($dir . "/manifest.json");
+    $m = is_string($raw) ? json_decode($raw, true) : null;
+    if (!is_array($m)) $fail("manifest_json");
+    if (($m["tool"] ?? "") !== "deployment/qa/backup-point.sh") $fail("manifest_tool");
+    if (($m["point"] ?? "") !== $name) $fail("manifest_point");
+    if (!preg_match("/^main-[0-9a-f]{12}\\z/D", (string) ($m["build_id"] ?? ""))) $fail("manifest_build");
+    if (!preg_match("/^[0-9]{1,6}\\z/D", (string) ($m["schema_version"] ?? ""))) $fail("manifest_schema");
+    if (($m["environment"] ?? "") !== "production") $fail("manifest_environment");
+    if ($kind === "database") {
+      if (($m["format"] ?? null) !== 2 || ($m["point_kind"] ?? "") !== "database") $fail("manifest_kind");
+      $payloads = array("database.sql.gz" => "database");
+    } else {
+      if (($m["format"] ?? null) !== 1 || ($m["point_kind"] ?? "") !== "full") $fail("manifest_kind");
+      $payloads = array("database.sql.gz" => "database", "public_html.tar.gz" => "files");
+    }
+    $expected = array();
+    foreach ($payloads as $file => $key) {
+      $sec = $m[$key] ?? null;
+      if (!is_array($sec) || ($sec["file"] ?? "") !== $file) $fail("manifest_" . $key);
+      $sha = $sec["sha256"] ?? "";
+      $bytes = $sec["bytes"] ?? null;
+      if (!is_string($sha) || preg_match("/^[0-9a-f]{64}\\z/D", $sha) !== 1) $fail("manifest_" . $key . "_sha");
+      if (!is_int($bytes) && !(is_string($bytes) && preg_match("/^[0-9]+\\z/D", $bytes) === 1)) $fail("manifest_" . $key . "_bytes");
+      if ((int) $bytes <= 0) $fail("manifest_" . $key . "_bytes_zero");
+      $sc = @file_get_contents($dir . "/" . $file . ".sha256");
+      if (!is_string($sc)) $fail("sidecar_" . $key);
+      if (trim($sc) !== $sha . "  " . $file) $fail("sidecar_" . $key . "_mismatch");
+      $expected[] = $file . "\t" . $sha;
+    }
+    if (@file_put_contents($dir . "/expected.tsv", implode("\n", $expected) . "\n") === false) $fail("expected_write");
+    exit(0);
+  ' "$kind" "$name" "$tmp" 2>/dev/null; then
+    warn "remote retention inventory found an invalid manifest or sidecar: $name"
+    rm -rf "$tmp"
+    return 1
+  fi
+  if [[ "$verify_payload" == '1' ]]; then
+    while IFS=$'\t' read -r file expected; do
+      [[ -n "$file" && -n "$expected" ]] || continue
+      if ! remote_sha="$(set -o pipefail; "$rclone_bin" cat "$point/$file" "$RCLONE_NO_ASK" --contimeout 15s --timeout 300s 2>/dev/null | sha256_of_stdin)"; then
+        warn "remote retention inventory cannot read payload: $name/$file"
+        rm -rf "$tmp"
+        return 1
+      fi
+      if [[ "$remote_sha" != "$expected" ]]; then
+        warn "remote retention inventory found a payload checksum mismatch: $name/$file"
+        rm -rf "$tmp"
+        return 1
+      fi
+    done < "$tmp/expected.tsv"
+  fi
+  rm -rf "$tmp"
+  return 0
+}
+
+# Return the verified remote recovery-point names, one per line, newest first.
+# A point is included only when every required file is present and its manifest
+# and sidecars validate. Payload SHA-256 is re-proved for every point when
+# verify_payload=1 (destructive retention). Any listing/read/integrity failure
+# returns non-zero so the caller refuses an incomplete inventory.
 dzn_remote_complete_names(){
-  local rclone_bin="$1" remote_base="$2" kind="$3"
+  local rclone_bin="$1" remote_base="$2" kind="$3" verify_payload="${4:-0}"
   local dirs name listing missing file complete=''
   local -a required
   if [[ "$kind" == 'database' ]]; then
@@ -382,11 +470,17 @@ dzn_remote_complete_names(){
   else
     required=(manifest.json database.sql.gz database.sql.gz.sha256 public_html.tar.gz public_html.tar.gz.sha256)
   fi
-  dirs="$("$rclone_bin" lsf --dirs-only --max-depth 1 "$remote_base" --contimeout 15s --timeout 60s "$RCLONE_NO_ASK" 2>/dev/null || true)"
+  if ! dirs="$("$rclone_bin" lsf --dirs-only --max-depth 1 "$remote_base" --contimeout 15s --timeout 60s "$RCLONE_NO_ASK" 2>/dev/null)"; then
+    warn "remote retention inventory cannot list remote point directories"
+    return 1
+  fi
   while IFS= read -r name; do
     name="${name%/}"
     [[ "$name" =~ $POINT_RE ]] || continue
-    listing="$("$rclone_bin" lsf --max-depth 1 "$remote_base/$name" --contimeout 15s --timeout 60s "$RCLONE_NO_ASK" 2>/dev/null || true)"
+    if ! listing="$("$rclone_bin" lsf --max-depth 1 "$remote_base/$name" --contimeout 15s --timeout 60s "$RCLONE_NO_ASK" 2>/dev/null)"; then
+      warn "remote retention inventory cannot list point: $name"
+      return 1
+    fi
     missing=0
     for file in "${required[@]}"; do
       if ! printf '%s\n' "$listing" | grep -Fxq -- "$file"; then
@@ -394,9 +488,13 @@ dzn_remote_complete_names(){
         break
       fi
     done
-    if (( missing == 0 )); then
-      complete="${complete}${name}"$'\n'
+    if (( missing == 1 )); then
+      continue
     fi
+    if ! dzn_remote_verify_point "$rclone_bin" "$remote_base" "$name" "$kind" "$verify_payload"; then
+      return 1
+    fi
+    complete="${complete}${name}"$'\n'
   done <<< "$dirs"
   printf '%s' "$complete" | LC_ALL=C sort -r || true
 }
@@ -550,7 +648,15 @@ push_offsite(){
   fi
   printf 'REMOTE_VERIFIED=ok point=%s files=%s\n' "$name" "${#required[@]}"
 
-  complete="$(dzn_remote_complete_names "$rclone_bin" "$remote_base" "$kind")"
+  local verify_payload=0 inventory_rc=0
+  if [[ "$DZN_BACKUP_PRUNE_ENABLED" == '1' ]]; then verify_payload=1; fi
+  if ! complete="$(dzn_remote_complete_names "$rclone_bin" "$remote_base" "$kind" "$verify_payload")"; then
+    inventory_rc=1
+  fi
+  if (( inventory_rc == 1 )); then
+    printf 'OFFSITE=failed (retention plan unavailable; refusing unsafe prune)\n' >&2
+    return 1
+  fi
   if [[ -n "$complete" ]]; then
     keep="$(printf '%s' "$complete" | dzn_select_retention "$kind" || true)"
   else

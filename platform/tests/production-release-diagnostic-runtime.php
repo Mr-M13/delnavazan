@@ -124,6 +124,26 @@ if ($mode === 'setup') {
     }
     dzn_release_diagnostic_runtime_assert(count($broken) === count($renames), 'all expected tables must be hidden');
     echo json_encode(array('broken_tables' => $broken)), "\n";
+} elseif ($mode === 'hide_review_table' || $mode === 'restore_review_table') {
+    $allowed = array(
+        'canonical_attendance_evidence' => 'canonical_attendance_evidence_hidden',
+        'canonical_attendance_decisions' => 'canonical_attendance_decisions_hidden',
+        'canonical_attendance_case_anomalies' => 'canonical_attendance_case_anomalies_hidden',
+    );
+    $table = (string) getenv('DZN_RELEASE_DIAGNOSTIC_REVIEW_TABLE');
+    dzn_release_diagnostic_runtime_assert(isset($allowed[$table]), 'review dependency table is not allowlisted: ' . $table);
+    $live = $p . $table;
+    $hidden = $p . $allowed[$table];
+    if ($mode === 'hide_review_table') {
+        dzn_release_diagnostic_runtime_assert((string) $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $live)) === $live, 'review dependency table missing: ' . $table);
+        dzn_release_diagnostic_runtime_assert((string) $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $hidden)) !== $hidden, 'hidden review dependency table already exists: ' . $table);
+        dzn_release_diagnostic_runtime_assert($wpdb->query("RENAME TABLE `{$live}` TO `{$hidden}`") !== false, 'could not hide review dependency table: ' . $table);
+    } else {
+        dzn_release_diagnostic_runtime_assert((string) $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $hidden)) === $hidden, 'hidden review dependency table missing: ' . $table);
+        dzn_release_diagnostic_runtime_assert((string) $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $live)) !== $live, 'live review dependency table already present: ' . $table);
+        dzn_release_diagnostic_runtime_assert($wpdb->query("RENAME TABLE `{$hidden}` TO `{$live}`") !== false, 'could not restore review dependency table: ' . $table);
+    }
+    echo json_encode(array('review_table' => $table, 'hidden' => $mode === 'hide_review_table')), "\n";
 } elseif ($mode === 'hardening_fixture') {
     $now = gmdate('Y-m-d H:i:s');
     $uid = static function (string $prefix): string {
@@ -615,6 +635,18 @@ if ($mode === 'setup') {
         'rule_version' => 'canonical_attendance_presence_v3', 'cutover_policy_id' => $policyId, 'state' => 'ready_for_review',
         'case_version' => 1, 'latest_decision_id' => null, 'created_at' => $now, 'created_by' => 1, 'updated_at' => $now, 'updated_by' => 1,
     ), 'review attendance case B fixture');
+    $decisionA = $insert('canonical_attendance_decisions', array(
+        'uid' => $uid('RDD'), 'case_id' => $caseA, 'decision_sequence' => 1, 'decision_kind' => 'assessment',
+        'state_after' => 'ready_for_review', 'rule_version' => 'canonical_attendance_presence_v3',
+        'threshold_seconds' => 1200, 'qualifying_overlap_seconds' => 0, 'decision_basis' => 'review_required',
+        'created_at' => $now, 'created_by' => 1,
+    ), 'review attendance decision A fixture');
+    $decisionB = $insert('canonical_attendance_decisions', array(
+        'uid' => $uid('RDD'), 'case_id' => $caseB, 'decision_sequence' => 1, 'decision_kind' => 'assessment',
+        'state_after' => 'ready_for_review', 'rule_version' => 'canonical_attendance_presence_v3',
+        'threshold_seconds' => 1200, 'qualifying_overlap_seconds' => 0, 'decision_basis' => 'review_required',
+        'created_at' => $now, 'created_by' => 1,
+    ), 'review attendance decision B fixture');
     $insert('canonical_attendance_evidence', array(
         'uid' => $uid('RDX'), 'case_id' => $caseA, 'lesson_id' => $lessonId, 'schedule_version_id' => $versionId,
         'source_kind' => 'student', 'evidence_kind' => 'advance_absence_claim', 'verification_state' => 'unverified',

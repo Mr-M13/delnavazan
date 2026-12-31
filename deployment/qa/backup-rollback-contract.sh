@@ -531,6 +531,7 @@ case "$cmd" in
     if (( dirs == 1 )) && [[ "${RCLONE_STUB_FAIL_DIRS_LIST:-0}" == '1' ]]; then exit 5; fi
     target="$(map_path "$path")"
     [[ -d "$target" ]] || exit 3
+    if (( dirs == 0 )) && [[ -n "${RCLONE_STUB_FAIL_POINT_LIST:-}" && "$(basename "$target")" == "$RCLONE_STUB_FAIL_POINT_LIST" ]]; then exit 5; fi
     if (( dirs == 1 )); then
       find "$target" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort
     else
@@ -2014,11 +2015,13 @@ run_backup_extra(){
 # unsafe-plan tests. Extra arguments are env assignments consumed by env(1).
 run_push_offsite(){
   local remote_root="$1" remote="$2" kind="$3" prune="$4" point="$5" name="$6"; shift 6
+  local staged_point="$tmp/push-point-$$-$RANDOM"
+  copy_remote_point_with_stamp "$point" "$staged_point" "$name"
   env PATH="$stub:$PATH" DZN_BACKUP_REMOTE="$remote" DZN_BACKUP_PRUNE_ENABLED="$prune" \
     DZN_RCLONE_BIN="$stub/rclone" RCLONE_STUB_ROOT="$remote_root" \
-    RCLONE_STUB_CORRUPT_FILE='' RCLONE_STUB_FAIL_LSF_EXIT='' RCLONE_STUB_FAIL_DIRS_LIST='' RCLONE_STUB_LOG='' \
+    RCLONE_STUB_CORRUPT_FILE='' RCLONE_STUB_FAIL_LSF_EXIT='' RCLONE_STUB_FAIL_DIRS_LIST='' RCLONE_STUB_FAIL_POINT_LIST='' RCLONE_STUB_LOG='' \
     "$@" \
-    bash -c 'set -Eeuo pipefail; source "$1"; push_offsite "$2" "$3" "$4"' _ "$backup_sh" "$point" "$name" "$kind"
+    bash -c 'set -Eeuo pipefail; source "$1"; push_offsite "$2" "$3" "$4"' _ "$backup_sh" "$staged_point" "$name" "$kind"
 }
 
 complete_point_names(){
@@ -2037,6 +2040,20 @@ complete_point_names(){
       fi
     fi
   done | LC_ALL=C sort
+}
+
+copy_remote_point_with_stamp(){
+  local src="$1" dst="$2" stamp="$3"
+  cp -R "$src" "$dst"
+  php -r '
+    $p = (string) ($argv[1] ?? "");
+    $stamp = (string) ($argv[2] ?? "");
+    $m = json_decode((string) file_get_contents($p), true);
+    if (!is_array($m)) { exit(2); }
+    if (array_key_exists("point", $m)) { $m["point"] = $stamp; }
+    if (array_key_exists("backup_name", $m)) { $m["backup_name"] = $stamp; }
+    file_put_contents($p, json_encode($m, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+  ' "$dst/manifest.json" "$stamp"
 }
 
 # Database-only local fallback keeps format 2 DB points and no file archive.
@@ -2200,7 +2217,7 @@ grep -Fq 'retention plan unavailable; refusing unsafe prune' <<<"$unsafe_plan_ou
 if grep -Fxq 'purge' "$unsafe_plan_log"; then fail 'zero-complete retention plan invoked purge'; fi
 unsafe_keep_root="$tmp/rclone-unsafe-keep"
 mkdir -p "$unsafe_keep_root/test-remote"
-cp -R "$remote_point" "$unsafe_keep_root/test-remote/20260101T030000Z"
+copy_remote_point_with_stamp "$remote_point" "$unsafe_keep_root/test-remote/20260101T030000Z" 20260101T030000Z
 unsafe_keep_log="$tmp/unsafe-keep-rclone.log"
 : > "$unsafe_keep_log"
 fake_php_dir="$tmp/fake-php-retention-fail"
@@ -2232,7 +2249,7 @@ full_seed_names="$(printf '%s\n' \
 full_seed_root="$tmp/rclone-full-retention-seed"
 full_seed_base="$full_seed_root/test-remote"
 mkdir -p "$full_seed_base"
-for stamp in $full_seed_names; do cp -R "$remote_point" "$full_seed_base/$stamp"; done
+for stamp in $full_seed_names; do copy_remote_point_with_stamp "$remote_point" "$full_seed_base/$stamp" "$stamp"; done
 mkdir -p "$full_seed_base/20260110T030000Z" "$full_seed_base/not-a-point"
 cp "$remote_point/manifest.json" "$full_seed_base/20260110T030000Z/manifest.json"
 printf 'keep\n' > "$full_seed_base/not-a-point/keep.marker"
@@ -2282,7 +2299,7 @@ db_seed_names="$(
 db_seed_root="$tmp/rclone-db-retention-seed"
 db_seed_base="$db_seed_root/test-remote/db"
 mkdir -p "$db_seed_base"
-for stamp in $db_seed_names; do cp -R "$db_point_source" "$db_seed_base/$stamp"; done
+for stamp in $db_seed_names; do copy_remote_point_with_stamp "$db_point_source" "$db_seed_base/$stamp" "$stamp"; done
 mkdir -p "$db_seed_base/20260111T010000Z" "$db_seed_base/not-a-point"
 cp "$db_point_source/manifest.json" "$db_seed_base/20260111T010000Z/manifest.json"
 printf 'keep\n' > "$db_seed_base/not-a-point/keep.marker"
@@ -2324,5 +2341,50 @@ done
 [[ -d "$db_enforce_root/test-remote/db/20260111T010000Z" && -d "$db_enforce_root/test-remote/db/not-a-point" ]] || fail 'database enforced retention removed incomplete or unrelated remote content'
 pass 'database remote retention reports planned names, enforces exact hourly24/daily7 reuse and preserves incomplete/unrelated content'
 
+
+# Verified retention inventory: corrupt retained payload blocks enforced pruning;
+# a corrupt manifest/sidecar blocks planning; and a per-point listing failure
+# refuses enforcement without purging any existing point.
+verified_seed_root="$tmp/rclone-verified-seed"
+verified_seed_base="$verified_seed_root/test-remote"
+mkdir -p "$verified_seed_base"
+for stamp in 20260101T030000Z 20260102T030000Z; do
+  copy_remote_point_with_stamp "$remote_point" "$verified_seed_base/$stamp" "$stamp"
+done
+corrupt_payload_root="$tmp/rclone-corrupt-retained"
+cp -R "$verified_seed_root" "$corrupt_payload_root"
+printf 'payload-bitrot\n' >> "$corrupt_payload_root/test-remote/20260101T030000Z/database.sql.gz"
+corrupt_payload_log="$tmp/corrupt-retained-rclone.log"
+: > "$corrupt_payload_log"
+if corrupt_payload_out="$(run_push_offsite "$corrupt_payload_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260103T030000Z RCLONE_STUB_LOG="$corrupt_payload_log" 2>&1)"; then
+  fail 'push_offsite accepted a corrupt retained point during enforced retention'
+fi
+grep -Fq 'payload checksum mismatch' <<<"$corrupt_payload_out" || fail "corrupt retained payload reason missing: $corrupt_payload_out"
+grep -Fq 'refusing unsafe prune' <<<"$corrupt_payload_out" || fail "corrupt retained payload did not refuse prune: $corrupt_payload_out"
+if grep -Fxq 'purge' "$corrupt_payload_log"; then fail 'corrupt retained payload still invoked purge'; fi
+[[ -d "$corrupt_payload_root/test-remote/20260101T030000Z" && -d "$corrupt_payload_root/test-remote/20260102T030000Z" ]] || fail 'corrupt retained point refusal deleted an existing point'
+corrupt_manifest_root="$tmp/rclone-corrupt-manifest-retained"
+cp -R "$verified_seed_root" "$corrupt_manifest_root"
+printf 'tampered-sidecar\n' > "$corrupt_manifest_root/test-remote/20260101T030000Z/database.sql.gz.sha256"
+corrupt_manifest_log="$tmp/corrupt-manifest-rclone.log"
+: > "$corrupt_manifest_log"
+if corrupt_manifest_out="$(run_push_offsite "$corrupt_manifest_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260103T030000Z RCLONE_STUB_LOG="$corrupt_manifest_log" 2>&1)"; then
+  fail 'push_offsite accepted a corrupt retained sidecar during enforced retention'
+fi
+grep -Fq 'invalid manifest or sidecar' <<<"$corrupt_manifest_out" || fail "corrupt retained sidecar reason missing: $corrupt_manifest_out"
+if grep -Fxq 'purge' "$corrupt_manifest_log"; then fail 'corrupt retained sidecar still invoked purge'; fi
+[[ -d "$corrupt_manifest_root/test-remote/20260101T030000Z" && -d "$corrupt_manifest_root/test-remote/20260102T030000Z" ]] || fail 'corrupt sidecar refusal deleted an existing point'
+partial_list_root="$tmp/rclone-partial-list-retained"
+cp -R "$verified_seed_root" "$partial_list_root"
+partial_list_log="$tmp/partial-list-rclone.log"
+: > "$partial_list_log"
+if partial_list_out="$(run_push_offsite "$partial_list_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260103T030000Z RCLONE_STUB_FAIL_POINT_LIST=20260101T030000Z RCLONE_STUB_LOG="$partial_list_log" 2>&1)"; then
+  fail 'push_offsite accepted a partial remote retention listing'
+fi
+grep -Fq 'cannot list point: 20260101T030000Z' <<<"$partial_list_out" || fail "partial listing reason missing: $partial_list_out"
+grep -Fq 'refusing unsafe prune' <<<"$partial_list_out" || fail "partial listing did not refuse prune: $partial_list_out"
+if grep -Fxq 'purge' "$partial_list_log"; then fail 'partial listing still invoked purge'; fi
+[[ -d "$partial_list_root/test-remote/20260101T030000Z" && -d "$partial_list_root/test-remote/20260102T030000Z" ]] || fail 'partial listing refusal deleted an existing point'
+pass 'verified retention refuses corrupt retained points and partial listings without unsafe purge'
 
 printf 'PASS production backup and rollback source contract\n'

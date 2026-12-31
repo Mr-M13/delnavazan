@@ -683,6 +683,19 @@ direct_database_import(){
   [[ "$rc" == '0' ]]
 }
 
+# Classify database-only schema compatibility: 0 exact match, 10 deployed schema
+# unreadable, 11 point older than deployed, 12 point newer than deployed.
+# Database-only restore keeps live code, so callers must refuse every non-zero
+# result regardless of --force; schema compatibility is never force-overridable.
+database_only_schema_gate(){
+  local point_schema="$1" deployed_schema="$2"
+  [[ "$deployed_schema" =~ ^[0-9]+$ ]] || return 10
+  [[ "$point_schema" =~ ^[0-9]+$ ]] || return 10
+  if (( 10#$point_schema < 10#$deployed_schema )); then return 11; fi
+  if (( 10#$point_schema > 10#$deployed_schema )); then return 12; fi
+  return 0
+}
+
 restore_database(){
   local archive="$1"
   if ! restore_maintenance_barrier_exact "$DZN_ROOT"; then
@@ -1064,13 +1077,30 @@ main(){
   plugin_file="$(platform_identity_file "$DZN_ROOT")"
   deployed_schema="$(php_string_define "$plugin_file" DZN_PLATFORM_SCHEMA_VERSION || true)"
   [[ "$deployed_schema" =~ $SCHEMA_RE ]] || deployed_schema=''
-  if [[ -z "$deployed_schema" ]]; then
-    (( force )) || fail "refusing: the deployed Platform schema constant is unreadable, so the rollback point cannot be paired with the live code. Point $point_name was taken from build $m_build (schema $m_schema). Redeploy that build, or pass --force to restore the pair anyway."
-    warn 'deployed schema constant is unreadable; continuing because --force was given'
-  elif (( 10#$m_schema < 10#$deployed_schema )); then
-    (( force )) || fail "refusing: rollback point schema $m_schema is OLDER than the deployed code schema $deployed_schema. Point $point_name was taken from build $m_build; redeploy the main commit whose SHA starts with $build_sha first, or pass --force to accept the older database."
-  elif (( 10#$m_schema > 10#$deployed_schema )); then
-    (( force )) || fail "refusing: rollback point schema $m_schema is NEWER than the deployed code schema $deployed_schema. Restore the matching build $m_build, or pass --force."
+  if (( database_only == 1 )); then
+    # Database-only restore keeps the live code. Schema compatibility is not a
+    # tunable: --force may only accept a build-label mismatch with the same
+    # schema, never reopen code against an older/newer or unreadable schema.
+    # A schema mismatch needs the full rollback-point restore (which replaces
+    # both code and database) or a separate operator recovery.
+    schema_gate_rc=0
+    database_only_schema_gate "$m_schema" "$deployed_schema" || schema_gate_rc=$?
+    case "$schema_gate_rc" in
+      0) ;;
+      10) fail "refusing: database-only restore cannot proceed because the deployed Platform schema constant is unreadable, so schema compatibility with point $point_name (schema $m_schema, build $m_build) cannot be proven. --force does not override schema compatibility. Restore the matching application files/build with the full rollback point instead." ;;
+      11) fail "refusing: database-only restore cannot reopen deployed code schema $deployed_schema against OLDER rollback point schema $m_schema (point $point_name, build $m_build). --force does not override database-only schema compatibility; run a full rollback-point restore with the matching build, or a separate guarded operator recovery." ;;
+      12) fail "refusing: database-only restore cannot reopen deployed code schema $deployed_schema against NEWER rollback point schema $m_schema (point $point_name, build $m_build). --force does not override database-only schema compatibility; deploy the matching build and restore the full rollback point, or perform a separate guarded operator recovery." ;;
+      *) fail "refusing: database-only schema compatibility check failed unexpectedly (rc=$schema_gate_rc); nothing was restored." ;;
+    esac
+  else
+    if [[ -z "$deployed_schema" ]]; then
+      (( force )) || fail "refusing: the deployed Platform schema constant is unreadable, so the rollback point cannot be paired with the live code. Point $point_name was taken from build $m_build (schema $m_schema). Redeploy that build, or pass --force to restore the pair anyway."
+      warn 'deployed schema constant is unreadable; continuing because --force was given'
+    elif (( 10#$m_schema < 10#$deployed_schema )); then
+      (( force )) || fail "refusing: rollback point schema $m_schema is OLDER than the deployed code schema $deployed_schema. Point $point_name was taken from build $m_build; redeploy the main commit whose SHA starts with $build_sha first, or pass --force to accept the older database."
+    elif (( 10#$m_schema > 10#$deployed_schema )); then
+      (( force )) || fail "refusing: rollback point schema $m_schema is NEWER than the deployed code schema $deployed_schema. Restore the matching build $m_build, or pass --force."
+    fi
   fi
 
   if (( database_only == 1 )); then

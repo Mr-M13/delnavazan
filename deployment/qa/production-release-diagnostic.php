@@ -2966,6 +2966,7 @@ $attendanceReviewPresentation = (static function () use ($wpdb): array {
     try {
         $service = new $class(null, null);
         $items = $service->queue(array(), 250, '');
+        $queueReadStatus = method_exists($service, 'lastReadStatus') ? (string) $service->lastReadStatus() : 'ok';
         $issueCounts = array(); $categoryCounts = array(); $classTypeCounts = array();
         $teacherPresenceCounts = array(); $studentPresenceCounts = array(); $ruleStatusCounts = array();
         $reliable = 0; $absenceClaims = 0; $supportHtmlCount = 0; $cases = array();
@@ -3014,7 +3015,7 @@ $attendanceReviewPresentation = (static function () use ($wpdb): array {
         }
         foreach (array(&$issueCounts, &$categoryCounts, &$classTypeCounts, &$teacherPresenceCounts, &$studentPresenceCounts, &$ruleStatusCounts) as &$counts) ksort($counts);
         unset($counts);
-        $base['read_status'] = 'ok';
+        $base['read_status'] = in_array($queueReadStatus, array('ok', 'degraded'), true) ? $queueReadStatus : 'read_failed';
         $base['timezone'] = (string) $service->timezone();
         $base['queue_count'] = count($items);
         $base['identity_reliable_count'] = $reliable;

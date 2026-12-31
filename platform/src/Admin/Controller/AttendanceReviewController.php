@@ -41,6 +41,7 @@ final class AttendanceReviewController {
         $rows=$read->queue($filters,250,$returnUrl);
         echo '<div class="wrap dzn-attendance-review">';
         echo '<h1>Canonical attendance review</h1>';
+        if($read->lastReadStatus()==='degraded')echo '<div class="notice notice-error"><p><strong>Some attendance review cases could not be read safely.</strong> Those rows are marked unavailable and all manual commands are disabled until their evidence, decisions and anomalies can be read. The queue is degraded, not healthy.</p></div>';
         $status=sanitize_key($getString('attendance_status'));
         if($status==='saved')echo '<div class="notice notice-success"><p>Attendance review command recorded.</p></div>';
         elseif($status==='error')echo '<div class="notice notice-error"><p>'.esc_html(self::message(sanitize_key($getString('attendance_reason')))).'</p></div>';
@@ -140,6 +141,8 @@ final class AttendanceReviewController {
             'lesson_relationship_missing_or_conflicting'=>'Lesson relationship is missing or conflicting',
             'lesson_identity_conflict'=>'Lesson does not match the case student, teacher or course',
             'lesson_term_enrolment_conflict'=>'Lesson Term, Enrolment or Teacher Assignment does not match this case',
+            'lesson_assignment_unverified'=>'Lesson Teacher Assignment is missing or does not match its Teacher/Enrolment',
+            'lesson_course_enrolment_conflict'=>'Lesson Course does not match its Enrolment',
             'lesson_model_unverified'=>'Lesson model cannot be verified as introductory or canonical term',
             'lesson_archived'=>'Lesson is archived',
             'schedule_version_relationship_missing'=>'Exact schedule version is missing',

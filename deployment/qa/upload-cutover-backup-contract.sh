@@ -52,6 +52,7 @@ case "$cmd" in
     if (( dirs == 1 )) && [[ "${RCLONE_STUB_EMPTY_DIRS_LIST:-0}" == '1' ]]; then exit 0; fi
     target="$(map_path "$path")"
     [[ -d "$target" ]] || exit 3
+    if (( dirs == 0 )) && [[ -n "${RCLONE_STUB_FAIL_POINT_LIST:-}" && "$(basename "$target")" == "$RCLONE_STUB_FAIL_POINT_LIST" ]]; then exit 5; fi
     if (( dirs == 1 )); then
       find "$target" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort
     else
@@ -78,6 +79,7 @@ run_upload(){
     RCLONE_STUB_LOG="${RCLONE_STUB_LOG:-}" \
     RCLONE_STUB_FAIL_LSF_EXIT="${RCLONE_STUB_FAIL_LSF_EXIT:-}" \
     RCLONE_STUB_FAIL_DIRS_LIST="${RCLONE_STUB_FAIL_DIRS_LIST:-}" \
+    RCLONE_STUB_FAIL_POINT_LIST="${RCLONE_STUB_FAIL_POINT_LIST:-}" \
     RCLONE_STUB_EMPTY_DIRS_LIST="${RCLONE_STUB_EMPTY_DIRS_LIST:-}" bash "$script" "$dir"
 }
 
@@ -161,6 +163,7 @@ mkdir -p "$ret_remote/test-remote/cutover"
 for stamp in 20260101T030000Z 20260102T030000Z 20260103T030000Z; do
   name="$stamp-1234-${sha_payload}"
   cp -R "$remote/test-remote/cutover/$backup_name" "$ret_remote/test-remote/cutover/$name"
+  php -r '$p=$argv[1]; $n=$argv[2]; $m=json_decode((string)file_get_contents($p),true); $m["backup_name"]=$n; file_put_contents($p,json_encode($m,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES)."\n");' "$ret_remote/test-remote/cutover/$name/manifest.json" "$name"
 done
 incomplete_name="20260104T030000Z-1234-${sha_payload}"
 mkdir -p "$ret_remote/test-remote/cutover/$incomplete_name"
@@ -194,5 +197,63 @@ for pruned_stamp in 20260103T030000Z 20260102T030000Z 20260101T030000Z; do
 done
 [[ -d "$ret_remote/test-remote/cutover/$incomplete_name" ]] || fail 'cutover enforce retention deleted incomplete remote directory'
 pass 'cutover retention defaults report-only; enforcement keeps newest two complete and preserves incomplete'
+
+# Corrupt retained cutover points and partial listings refuse unsafe purge.
+new_cutover_source(){
+  local src_name="$1" dst="$2"
+  cp -R "$remote/test-remote/cutover/$backup_name" "$dst"
+  php -r '$p=$argv[1]; $n=$argv[2]; $m=json_decode((string)file_get_contents($p),true); $m["backup_name"]=$n; file_put_contents($p,json_encode($m,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES)."\n");' "$dst/manifest.json" "$src_name"
+}
+seed_two_cutover_points(){
+  local root="$1"
+  mkdir -p "$root/test-remote/cutover"
+  for stamp in 20260101T030000Z 20260102T030000Z; do
+    name="$stamp-1234-${sha_payload}"
+    new_cutover_source "$name" "$root/test-remote/cutover/$name"
+  done
+}
+verified_bad_payload="$tmp/cutover-corrupt-payload"
+seed_two_cutover_points "$verified_bad_payload"
+printf 'bitrot\n' >> "$verified_bad_payload/test-remote/cutover/20260101T030000Z-1234-${sha_payload}/database.sql"
+bad_payload_log="$tmp/cutover-corrupt-payload.log"
+: > "$bad_payload_log"
+bad_payload_name="20261231T060030Z-1234-${sha_payload}"
+mkdir -p "$backup_root/$bad_payload_name"
+cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$bad_payload_name/"
+rc=0
+out="$(RCLONE_STUB_ROOT="$verified_bad_payload" RCLONE_STUB_LOG="$bad_payload_log" run_upload "$backup_root/$bad_payload_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cutover enforcer accepted a corrupt retained payload'
+grep -Fq 'payload checksum mismatch' <<< "$out" || fail "cutover corrupt retained payload reason missing: $out"
+grep -Fq 'refusing unsafe prune' <<< "$out" || fail "cutover corrupt retained payload did not refuse prune: $out"
+if grep -Fxq 'purge' "$bad_payload_log"; then fail 'cutover corrupt retained payload still invoked purge'; fi
+[[ -d "$verified_bad_payload/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$verified_bad_payload/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'cutover corrupt retained payload refusal deleted an existing point'
+verified_bad_manifest="$tmp/cutover-corrupt-manifest"
+seed_two_cutover_points "$verified_bad_manifest"
+printf 'not-json\n' > "$verified_bad_manifest/test-remote/cutover/20260101T030000Z-1234-${sha_payload}/manifest.json"
+bad_manifest_log="$tmp/cutover-corrupt-manifest.log"
+: > "$bad_manifest_log"
+bad_manifest_name="20261231T060031Z-1234-${sha_payload}"
+mkdir -p "$backup_root/$bad_manifest_name"
+cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$bad_manifest_name/"
+rc=0
+out="$(RCLONE_STUB_ROOT="$verified_bad_manifest" RCLONE_STUB_LOG="$bad_manifest_log" run_upload "$backup_root/$bad_manifest_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cutover enforcer accepted a corrupt retained manifest'
+grep -Fq 'invalid manifest' <<< "$out" || fail "cutover corrupt retained manifest reason missing: $out"
+if grep -Fxq 'purge' "$bad_manifest_log"; then fail 'cutover corrupt retained manifest still invoked purge'; fi
+[[ -d "$verified_bad_manifest/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$verified_bad_manifest/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'cutover corrupt manifest refusal deleted an existing point'
+verified_partial="$tmp/cutover-partial-list"
+seed_two_cutover_points "$verified_partial"
+partial_log="$tmp/cutover-partial-list.log"
+: > "$partial_log"
+partial_name="20261231T060032Z-1234-${sha_payload}"
+mkdir -p "$backup_root/$partial_name"
+cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$partial_name/"
+rc=0
+out="$(RCLONE_STUB_ROOT="$verified_partial" RCLONE_STUB_LOG="$partial_log" RCLONE_STUB_FAIL_POINT_LIST="20260101T030000Z-1234-${sha_payload}" run_upload "$backup_root/$partial_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cutover enforcer accepted a partial retention listing'
+grep -Fq 'cannot list remote cutover point for retention' <<< "$out" || fail "cutover partial listing reason missing: $out"
+if grep -Fxq 'purge' "$partial_log"; then fail 'cutover partial listing still invoked purge'; fi
+[[ -d "$verified_partial/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$verified_partial/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'cutover partial listing refusal deleted an existing point'
+pass 'cutover retention refuses corrupt retained points and partial listings without unsafe purge'
 
 printf 'PASS cutover offsite upload contract\n'

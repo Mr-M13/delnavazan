@@ -102,9 +102,11 @@ how OpenCode must use them.
 - Dispatch the host-tooling install only through
   `.github/workflows/install-production-host-tooling.yml`, from `main`, with the exact `main` SHA
   and the `INSTALL_HOST_TOOLING` token. It installs the reviewed backup/restore scripts, the
-  read-only backup-health monitor and the pre-deployment cutover uploader, appends the daily full,
-  hourly database-only and hourly health host cron lines and takes one rollback point; it cannot
-  restore, and restore stays an operator action (§2).
+  read-only backup-health monitor and the pre-deployment cutover uploader, performs one checked
+  crontab read (distinguishing confirmed absence from read failure), preserves unrelated jobs,
+  appends the missing daily full, hourly database-only and hourly health host cron lines in one
+  write and verifies the read-back before taking one rollback point; it cannot restore, and restore
+  stays an operator action (§2).
 - Do not dispatch a second production deployment while one is queued or running. On failure,
   diagnose and use the documented guarded retry or rollback procedure.
 - Do not access or disclose deployment secrets, and do not run direct production deploy scripts or
@@ -1427,16 +1429,21 @@ is optional strict parity. Docker is required only for the runtime suites.
   fallback keeps the newest `DZN_BACKUP_KEEP=2`; remote points are uploaded payload-first with
   per-file remote SHA-256 verification and manifest-last completion, then subject to tiered
   retention (full daily 7 / weekly 4 / monthly 3 reuse; database hourly 24 / daily 7 reuse; at
-  least two complete verified points). Remote pruning is report-only by default
-  (`DZN_BACKUP_PRUNE_ENABLED=0`) and only enabled after complete remote backups and retention
-  safety are demonstrated.
+  least two complete verified points). Retention inventories fail closed on listing/read errors,
+  validate each point's manifest and sidecars, and before destructive enforcement re-verify every
+  remote payload SHA-256; corrupt or partial inventories refuse pruning. Remote pruning is
+  report-only by default (`DZN_BACKUP_PRUNE_ENABLED=0`) and only enabled after complete remote
+  backups and retention safety are demonstrated.
   `deployment/qa/restore-point.sh --confirm RESTORE` restores the newest or a named format 1 full
   point under maintenance mode, refuses a corrupt archive, a missing token or a schema that does not
   pair with the deployed code, and prints the point's build identity to redeploy.
   `restore-point.sh --database-only --confirm RESTORE` restores a verified format 2 database-only
-  point from `db-points/` when the live deployed build/schema pair matches the manifest (refuses a
-  mismatch unless explicit `--force`), using the same maintenance barrier, pre-restore safety export,
-  WP-CLI/direct import fallback and smoke checks while leaving application files unchanged. Both its pre-restore safety
+  point from `db-points/` when the live deployed build/schema pair matches the manifest; schema
+  compatibility is exact and non-overridable (even `--force`; a schema mismatch needs a matching
+  full rollback-point restore or separate guarded operator recovery), while a matching-schema build
+  mismatch may still be accepted only for database-only recovery with `--force`. It uses the same
+  maintenance barrier, pre-restore safety export, WP-CLI/direct import fallback and smoke checks
+  while leaving application files unchanged. Both its pre-restore safety
   export and database import keep WP-CLI as primary and fall back to direct `mariadb-dump`/
   `mysqldump` and `mariadb`/`mysql` clients with the password only in `MYSQL_PWD` when the hardened
   production PHP CLI cannot run WP-CLI database commands. Isolated non-production drills require
@@ -1495,7 +1502,8 @@ is optional strict parity. Docker is required only for the runtime suites.
   preflight payload files, requires crypt remote, verifies remote SHA-256 payload-first and
   manifest-last, aborts deploy before mutation on failure, preserves local backups and applies
   report-only latest-2 complete cutover retention under existing `<DZN_BACKUP_REMOTE>/cutover`
-  (exact `DZN_BACKUP_PRUNE_ENABLED=1` enables purge; incomplete/unrelated preserved). Its offline
+  (exact `DZN_BACKUP_PRUNE_ENABLED=1` enables purge after verified manifest and payload checks;
+  incomplete/unrelated preserved). Its offline
   contract `bash deployment/qa/upload-cutover-backup-contract.sh` runs in the PR gate
   production-tooling step.
   The protected read-only release diagnostic reports metadata-only operational verification for
@@ -1510,9 +1518,11 @@ is optional strict parity. Docker is required only for the runtime suites.
   `main`, with the exact current `main` SHA, the literal `INSTALL_HOST_TOOLING` confirm token and
   the `production` environment. It creates `~/bin` (0700), copies the four reviewed scripts as
   `~/bin/dzn-backup-point.sh`, `~/bin/dzn-restore-point.sh`, `~/bin/dzn-backup-health.sh` and
-  `~/bin/dzn-upload-cutover-backup.sh` (0700), appends the daily 03:07 host-cron full line, the
-  hourly `--database-only` cron line and the hourly minute-47 health cron line only when each marker
-  is absent, then takes one full point with `DZN_BACKUP_REMOTE` empty (`OFFSITE=skipped`). Its
+  `~/bin/dzn-upload-cutover-backup.sh` (0700), performs one checked crontab read and fails closed on
+  any read/ambiguity instead of treating it as empty, appends the daily 03:07 host-cron full line,
+  the hourly `--database-only` cron line and the hourly minute-47 health cron line only when each
+  marker is absent, writes once and verifies the read-back preserved unrelated jobs, then takes one
+  full point with `DZN_BACKUP_REMOTE` empty (`OFFSITE=skipped`). Its
   source contract, `bash deployment/qa/install-host-tooling-contract.sh`, runs in the same PR gate
   step and is offline. A dispatch can copy four reviewed scripts, append the three idempotent cron
   lines and take a point; it cannot restore, delete, deploy, migrate, purge or read a credential. The

@@ -148,6 +148,51 @@ grep -Fq 'does not match database rollback point build' <<< "$out" || fail 'buil
 ! grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$state/log" || fail 'build mismatch refusal mutated state'
 pass 'database-only restore refuses a live build mismatch before mutation'
 
+# database-only schema mismatch is non-overridable even with --force: older point
+setup_home
+write_point 20261231T052300Z main-b509dbf155e5 65
+write_plugin_identity 'main-b509dbf155e5' '66'
+: > "$state/log"
+rc=0
+out="$(run_restore --database-only --point 20261231T052300Z --force --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'database-only --force accepted an older-schema point'
+grep -Fq 'cannot reopen deployed code schema 66 against OLDER rollback point schema 65' <<< "$out" || fail "older-schema --force refusal missing: $out"
+grep -Fq -- '--force does not override database-only schema compatibility' <<< "$out" || fail 'older-schema refusal did not state --force cannot override'
+! grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$state/log" || fail 'older-schema --force refusal mutated state'
+[[ ! -e "$root/.maintenance" ]] || fail 'older-schema --force refusal activated maintenance'
+[[ ! -e "$backup/restore.log" ]] || fail 'older-schema --force refusal appended restore log'
+[[ "$(cat "$root/live-marker.txt")" == 'live-before' ]] || fail 'older-schema --force refusal changed live files'
+pass 'database-only restore refuses an older schema point even with --force before mutation'
+
+# database-only schema mismatch is non-overridable even with --force: newer point
+setup_home
+write_point 20261231T052300Z main-b509dbf155e5 67
+write_plugin_identity 'main-b509dbf155e5' '66'
+: > "$state/log"
+rc=0
+out="$(run_restore --database-only --point 20261231T052300Z --force --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'database-only --force accepted a newer-schema point'
+grep -Fq 'cannot reopen deployed code schema 66 against NEWER rollback point schema 67' <<< "$out" || fail "newer-schema --force refusal missing: $out"
+grep -Fq -- '--force does not override database-only schema compatibility' <<< "$out" || fail 'newer-schema refusal did not state --force cannot override'
+! grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$state/log" || fail 'newer-schema --force refusal mutated state'
+[[ ! -e "$root/.maintenance" ]] || fail 'newer-schema --force refusal activated maintenance'
+[[ ! -e "$backup/restore.log" ]] || fail 'newer-schema --force refusal appended restore log'
+pass 'database-only restore refuses a newer schema point even with --force before mutation'
+
+# unreadable deployed schema is also non-overridable for database-only restore
+setup_home
+write_point 20261231T052300Z
+printf '%s\n' '<?php' "define('DZN_PLATFORM_BUILD_ID', 'main-b509dbf155e5');" > "$root/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
+: > "$state/log"
+rc=0
+out="$(run_restore --database-only --point 20261231T052300Z --force --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'database-only --force accepted an unreadable deployed schema'
+grep -Fq 'schema constant is unreadable' <<< "$out" || fail "unreadable-schema --force refusal missing: $out"
+grep -Fq -- '--force does not override schema compatibility' <<< "$out" || fail 'unreadable-schema refusal did not state --force cannot override'
+! grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$state/log" || fail 'unreadable-schema --force refusal mutated state'
+[[ ! -e "$root/.maintenance" ]] || fail 'unreadable-schema --force refusal activated maintenance'
+pass 'database-only restore refuses an unreadable deployed schema even with --force before mutation'
+
 # corrupt sidecar refuses before mutation
 setup_home
 write_point 20261231T052300Z

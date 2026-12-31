@@ -314,6 +314,7 @@ $reviewRead=new CanonicalAttendanceReviewQueueReadService(null,'UTC');
 $detailedCase=$attendance->reviewCaseDetailed((int)$pendingCase->id);
 dzn_mas_assert($detailedCase!==null&&(int)$detailedCase->joined_lesson_id===(int)$pendingCase->lesson_id&&(int)$detailedCase->joined_version_id===(int)$pendingCase->schedule_version_id,'detailed review case read must join the exact lesson and schedule version');
 dzn_mas_assert((int)$detailedCase->joined_student_id===(int)$pendingCase->student_id&&(int)$detailedCase->joined_teacher_id===(int)$pendingCase->teacher_id&&trim((string)$detailedCase->student_name)!==''&&trim((string)$detailedCase->teacher_name)!=='','detailed review case must join student and teacher identity');
+dzn_mas_assert((int)$detailedCase->current_assignment_id===(int)$detailedCase->lesson_teacher_assignment_id&&(int)$detailedCase->current_assignment_teacher_id===(int)$detailedCase->lesson_teacher_id&&(int)$detailedCase->current_assignment_enrolment_id===(int)$detailedCase->lesson_enrolment_id&&(int)$detailedCase->enrolment_course_id===(int)$detailedCase->lesson_course_id,'detailed review must project the current Teacher Assignment and Enrolment Course');
 $detailedQueue=$attendance->reviewQueueDetailed(250,array());
 $detailFound=false;foreach($detailedQueue as$row)if((int)$row->id===(int)$pendingCase->id){$detailFound=true;break;}
 dzn_mas_assert($detailFound,'detailed review queue must include the pending case');
@@ -331,6 +332,30 @@ $nonDeliveryFiltered=$reviewRead->queue(array('reason'=>'teacher_non_delivery'),
 foreach($nonDeliveryFiltered as$item)dzn_mas_assert((int)$item['case_id']!==(int)$pendingCase->id,'reason filter must exclude an eligible pending settlement case from teacher non-delivery');
 $missingRejected=false;try{$reviewRead->resolveForCommand(2147483640);}catch(InvalidArgumentException$error){$missingRejected=$error->getMessage()==='canonical_attendance_case_required';}
 dzn_mas_assert($missingRejected,'server-side review command gate must refuse a missing case');
+// Missing or cross-linked current Teacher Assignment and Lesson/Enrolment Course
+// mismatches must refuse before any command and leave all review facts untouched.
+$pendingLesson=(int)$pendingOccurrence['lesson_id'];
+$pendingLessonRow=$wpdb->get_row($wpdb->prepare("SELECT teacher_assignment_id,course_id FROM {$p}lessons WHERE id=%d",$pendingLesson));
+$pendingEnrolmentId=(int)$pendingLessonRow->teacher_assignment_id>0?(int)$wpdb->get_var($wpdb->prepare("SELECT enrolment_id FROM {$p}teacher_assignments WHERE id=%d",(int)$pendingLessonRow->teacher_assignment_id)):0;
+$originalAssignment=(int)$pendingLessonRow->teacher_assignment_id;
+$originalCourse=(int)$pendingLessonRow->course_id;
+$otherAssignmentId=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}teacher_assignments WHERE id<>%d AND enrolment_id<>%d LIMIT 1",$originalAssignment,$pendingEnrolmentId));
+dzn_mas_assert($originalAssignment>0&&$pendingEnrolmentId>0&&$otherAssignmentId>0,'identity refusal fixture requires current and cross-linked Teacher Assignments');
+$refusalCounts=static function()use($wpdb,$p,$pendingCase,$pendingLesson):array{return array('evidence'=> (int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_evidence WHERE case_id=%d",(int)$pendingCase->id)),'decisions'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d",(int)$pendingCase->id)),'outcomes'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d",$pendingLesson)),'case'=>$wpdb->get_row($wpdb->prepare("SELECT state,case_version FROM {$p}canonical_attendance_cases WHERE id=%d",(int)$pendingCase->id)));};
+$beforeRefusal=$refusalCounts();
+dzn_mas_assert($wpdb->update($p.'lessons',array('teacher_assignment_id'=>0),array('id'=>$pendingLesson))===1,'missing assignment refusal fixture update failed');
+$missingAssignmentRejected=false;try{$reviewRead->resolveForCommand((int)$pendingCase->id);}catch(InvalidArgumentException$error){$missingAssignmentRejected=$error->getMessage()==='attendance_identity_unverified';}
+dzn_mas_assert($missingAssignmentRejected,'server-side review command gate must refuse a missing current Teacher Assignment');
+dzn_mas_assert($wpdb->update($p.'lessons',array('teacher_assignment_id'=>$otherAssignmentId),array('id'=>$pendingLesson))===1,'cross-linked assignment refusal fixture update failed');
+$crossAssignmentRejected=false;try{$reviewRead->resolveForCommand((int)$pendingCase->id);}catch(InvalidArgumentException$error){$crossAssignmentRejected=$error->getMessage()==='attendance_identity_unverified';}
+dzn_mas_assert($crossAssignmentRejected,'server-side review command gate must refuse a cross-linked Teacher Assignment');
+dzn_mas_assert($wpdb->update($p.'lessons',array('teacher_assignment_id'=>$originalAssignment),array('id'=>$pendingLesson))===1,'assignment refusal fixture restore failed');
+dzn_mas_assert($wpdb->update($p.'enrolments',array('course_id'=>$originalCourse+1),array('id'=>$pendingEnrolmentId))===1,'course mismatch refusal fixture update failed');
+$courseRejected=false;try{$reviewRead->resolveForCommand((int)$pendingCase->id);}catch(InvalidArgumentException$error){$courseRejected=$error->getMessage()==='attendance_identity_unverified';}
+dzn_mas_assert($courseRejected,'server-side review command gate must refuse a Lesson/Enrolment Course mismatch');
+dzn_mas_assert($wpdb->update($p.'enrolments',array('course_id'=>$originalCourse),array('id'=>$pendingEnrolmentId))===1,'course refusal fixture restore failed');
+$afterRefusal=$refusalCounts();
+dzn_mas_assert($beforeRefusal===$afterRefusal,'identity refusals must not write evidence, decisions, outcomes or case state');
 $review=$read->forOccurrence((int)$pendingOccurrence['lesson_id'],(int)$pendingOccurrence['version_id']);
 dzn_mas_assert(($review['case']['state']??'')==='settlement_pending','the protected review read must expose the pending state');
 (new AttendanceEscalationWorker())->run();

@@ -195,7 +195,7 @@
                 4: [],
                 5: [],
                 6: [{ start: '09:00', end: '10:00' }, { start: '10:00', end: '11:00' }],
-                7: [],
+                7: [{ start: '07:00', end: '08:00', state: 'requestable' }],
             } },
             2: { id: 2, name: 'Tar', status: 'inherit', days: {
                 1: [], 2: [], 3: [], 4: [], 5: [], 6: [], 7: [],
@@ -295,9 +295,12 @@
     const nonQuarter = submit();
     assert(nonQuarter.prevented === false, 'Aligned 15-minute ranges including 24:00 end must be valid');
     const serialized = JSON.parse(dom.rangesField.value);
-    assert(serialized.length === 2, 'Saving must serialize each period independently');
-    assert(serialized[0].weekday === 6 && serialized[0].start === '09:00' && serialized[0].end === '10:00', 'First period serialization must be correct');
-    assert(serialized[1].weekday === 6 && serialized[1].start === '12:00' && serialized[1].end === '24:00', 'Second period serialization must be correct and preserve 24:00');
+    const serializedDay6 = serialized.filter((range) => range.weekday === 6);
+    const serializedDay7 = serialized.filter((range) => range.weekday === 7);
+    assert(serialized.length === 3 && serializedDay6.length === 2, 'Saving must serialize each period independently, including untouched days');
+    assert(serializedDay6[0].weekday === 6 && serializedDay6[0].start === '09:00' && serializedDay6[0].end === '10:00', 'First period serialization must be correct');
+    assert(serializedDay6[1].weekday === 6 && serializedDay6[1].start === '12:00' && serializedDay6[1].end === '24:00', 'Second period serialization must be correct and preserve 24:00');
+    assert(serializedDay7.length === 1 && serializedDay7[0].start === '07:00' && serializedDay7[0].state === 'requestable', 'Untouched requestable period must keep its state on serialization');
 
     // Switching days keeps independent rows and serializes both days.
     dom.days[1].button.dispatch('click', {});
@@ -310,7 +313,9 @@
     const event = submit();
     assert(event.prevented === false, 'Valid multi-day ranges must submit');
     const all = JSON.parse(dom.rangesField.value);
-    assert(all.length === 3 && all.filter((range) => range.weekday === 6).length === 2 && all.some((range) => range.weekday === 1 && range.start === '08:00' && range.end === '09:00'), 'Hidden payload must contain every active instrument day period');
+    assert(all.length === 4 && all.filter((range) => range.weekday === 6).length === 2 && all.some((range) => range.weekday === 1 && range.start === '08:00' && range.end === '09:00'), 'Hidden payload must contain every active instrument day period');
+    assert(all.some((range) => range.weekday === 7 && range.start === '07:00' && range.end === '08:00' && range.state === 'requestable'), 'Hidden payload must round-trip an untouched requestable period state');
+    assert(all.filter((range) => range.weekday === 6).every((range) => range.state === 'preferred' || range.state === 'requestable'), 'Serialized periods must carry an explicit availability state');
 
     // Invalid input is not normalized or reset when saving.
     dom.days[1].button.dispatch('click', {});

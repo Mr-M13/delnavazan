@@ -79,9 +79,11 @@ changes constantly. Uploads and everything else are inside the archive.
    both checksums, gzip/tar integrity and the schema pairing, and changes nothing.
 4. **Read the recorded build identity and schema pairing.** A point belongs to the code that
    produced it. The tool checks the point's schema against the deployed code's schema constant (not
-   build freshness): if the point's schema is older or newer it refuses unless `--force`, and it
-   prints the `main-<12 SHA>` to redeploy. Deploy matching build code before restoring; use
-   `--force` only for the documented recovery exception.
+   build freshness). Database-only restore requires an exact schema match and `--force` cannot
+   override a schema mismatch: redeploy matching code first, or use the matching full rollback point
+   (or a separate guarded operator recovery). Full restore may accept a schema mismatch only through
+   the documented `--force` recovery exception because it replaces both code and database; it prints
+   the `main-<12 SHA>` to redeploy.
 5. **Production is closed while a restore runs.** The tool enables maintenance mode itself,
    preserves an existing maintenance window, and only deactivates it after the restore verifies.
    If any step fails it leaves or re-enables maintenance mode; do not disable it by hand.
@@ -264,10 +266,13 @@ existing `DZN_BACKUP_REMOTE` environment line; none enables pruning):
   `<DZN_BACKUP_REMOTE>/db/<stamp>` with `point_kind: database`, the database file/sidecar/SHA-256
   and duration metadata. The hourly schedule retains the newest 24 complete database points plus
   the newest point per UTC date for 7 days (reusing hourly points for daily database retention).
-- **Atomic completion:** payload files are uploaded and checked remotely before `manifest.json` is
-  uploaded last and verified. A full point is complete only when every expected file and both
-  sidecars exist; a database-only point requires its one database sidecar. Incomplete uploads are
-  never treated as complete and are never pruned automatically.
+- **Atomic completion and verified retention:** payload files are uploaded and checked remotely
+  before `manifest.json` is uploaded last and verified. Retention validates every candidate point's
+  manifest and sidecars (format/kind, point name, hashes and metadata); before destructive pruning
+  (`DZN_BACKUP_PRUNE_ENABLED=1`) it also re-proves every remote payload SHA-256. Incomplete uploads
+  missing required files are not recovery points and are never pruned automatically; any listing,
+  read, manifest, sidecar or payload failure refuses the retention plan and prevents unsafe purge.
+  Report-only mode (default) validates manifests/sidecars and never deletes.
 - **Pruning safety:** `DZN_BACKUP_PRUNE_ENABLED` defaults to `0` (report-only retention plan).
   Setting it to exact `1` enables deletion of complete remote points outside the tier plan; the
   script refuses an empty/unavailable retention plan, never prunes incomplete timestamps, and
@@ -606,17 +611,21 @@ bash deployment/qa/restore-point.sh --database-only --point <UTC> --confirm REST
 ```
 
 `restore-point.sh --database-only` verifies the format 2 manifest/point kind, the single database
-sidecar/checksum, gzip integrity and a `CREATE TABLE` sanity probe; it checks that the live deployed
-build ID and schema both match the manifest (refusing a mismatch before any mutation unless explicit
-`--force`), requires production environment and a live theme static probe, then applies the same
-maintenance barrier, verified pre-restore safety export, WP-CLI/direct fallback import, cache flush
-and static/homepage smoke as a full restore. A forced build mismatch is accepted before mutation
-only for database-only recovery; after import the script proves the unchanged live tree still
-reports the accepted deployed build and prints `BUILD=live ... (forced database point build ...
-mismatch accepted; application files unchanged)`, never claiming files were restored. No file
-archive is extracted: live application files stay unchanged (`FILES=unchanged`,
-`RESTORE=ok mode=database-only`). If a full-site rollback is required, use a matching format 1 full
-point instead. Omitted `--point` selects the newest complete database point under `db-points/`;
+sidecar/checksum, gzip integrity and a `CREATE TABLE` sanity probe; it requires the live deployed
+schema to match the manifest exactly. Schema compatibility is non-overridable: even `--force`
+refuses an older, newer or unreadable deployed schema before any mutation, because database-only
+restore keeps the live code. A schema mismatch needs a matching full rollback-point restore (which
+replaces code and database together) or a separate guarded operator recovery. A matching-schema
+build label mismatch may be accepted with `--force` only for database-only recovery. The restore
+requires production environment and a live theme static probe, then applies the same maintenance
+barrier, verified pre-restore safety export, WP-CLI/direct fallback import, cache flush and
+static/homepage smoke as a full restore. After import the script proves the unchanged live tree
+still reports the deployed build and prints `BUILD=live ... (forced database point build ...
+mismatch accepted; application files unchanged)` only for an accepted build-label mismatch, never
+claiming files were restored. No file archive is extracted: live application files stay unchanged
+(`FILES=unchanged`, `RESTORE=ok mode=database-only`). If a full-site rollback is required, use a
+matching format 1 full point instead. Omitted `--point` selects the newest complete database point
+under `db-points/`;
 `--allow-alt-root`/`--config-override` isolated-drill rules in this section apply equally (the
 override and live config must target the same fresh isolated database, and `--database-only` never
 replaces the live `wp-config.php` or other application files).
@@ -873,8 +882,9 @@ containment boundary, and the disk must never be reused for another purpose.
   that value. That is safe because migrations are idempotent and verified, but it is a deliberate
   step: expect the deploy to take longer and re-check the diagnostics afterwards.
 - Never restore only the database against newer code, and never point newer code at an old
-  database outside that migration path. The schema guard exists to make that mistake impossible
-  without an explicit `--force`.
+  database outside that migration path. The schema guard makes that mistake impossible for
+  database-only restore even with `--force`; full restore requires the matching archived code or
+  the documented explicit `--force` recovery exception.
 - A point does not revert provider-side state. Google Calendar/Meet events, LiveKit rooms and
   Stripe objects created after the point still exist; reconcile them separately, exactly as the
   go-live purge runbook does.

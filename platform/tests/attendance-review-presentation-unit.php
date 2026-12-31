@@ -27,13 +27,17 @@ final class DznAttendanceReviewFakeRepository {
     public array $anomaliesByCase = array();
     public array $decisionsByCase = array();
     public bool $throwEvidence = false;
+    public bool $throwLatestDecision = false;
+    public bool $throwAnomalies = false;
+    public bool $throwDecisions = false;
+    public bool $throwQueue = false;
     public array $lastFilters = array();
-    public function reviewQueueDetailed(int $limit = 100, array $filters = array()): array { $this->lastFilters = $filters; return array_values($this->rows); }
+    public function reviewQueueDetailed(int $limit = 100, array $filters = array()): array { $this->lastFilters = $filters; if ($this->throwQueue) throw new RuntimeException('review_queue_read_failed'); return array_values($this->rows); }
     public function reviewCaseDetailed(int $caseId): ?object { return $this->caseRow; }
     public function evidenceForCase(int $caseId): array { if ($this->throwEvidence) throw new RuntimeException('review_read_failed'); return $this->evidenceByCase[$caseId] ?? array(); }
-    public function latestDecision(int $caseId): ?object { return $this->latestByCase[$caseId] ?? null; }
-    public function currentAnomaliesForCase(int $caseId): array { return $this->anomaliesByCase[$caseId] ?? array(); }
-    public function decisionsForCase(int $caseId): array { return $this->decisionsByCase[$caseId] ?? array(); }
+    public function latestDecision(int $caseId): ?object { if ($this->throwLatestDecision) throw new RuntimeException('decision_read_failed'); return $this->latestByCase[$caseId] ?? null; }
+    public function currentAnomaliesForCase(int $caseId): array { if ($this->throwAnomalies) throw new RuntimeException('anomaly_read_failed'); return $this->anomaliesByCase[$caseId] ?? array(); }
+    public function decisionsForCase(int $caseId): array { if ($this->throwDecisions) throw new RuntimeException('decisions_read_failed'); return $this->decisionsByCase[$caseId] ?? array(); }
 }
 
 $service = new CanonicalAttendanceReviewQueueReadService(null, 'Asia/Tehran');
@@ -81,7 +85,8 @@ $base = array(
     'joined_course_id' => 31, 'course_name_fa' => 'دورهٔ عادی', 'course_name_en' => 'Regular Course',
     'joined_instrument_id' => 3, 'instrument_name_fa' => 'سه‌تار', 'instrument_name_en' => 'Setar',
     'joined_term_id' => 13, 'term_lesson_allocation' => 12, 'term_state' => 'current', 'term_enrolment_id' => 19,
-    'joined_enrolment_id' => 19, 'enrolment_state' => 'current', 'enrolment_student_id' => 5,
+    'joined_enrolment_id' => 19, 'enrolment_state' => 'current', 'enrolment_student_id' => 5, 'enrolment_course_id' => 31,
+    'current_assignment_id' => 11, 'current_assignment_enrolment_id' => 19, 'current_assignment_teacher_id' => 7,
     'origin_lesson_id' => null, 'origin_sequence' => null, 'origin_type' => null,
     'origin_term_id' => null, 'origin_enrolment_id' => null, 'origin_student_id' => null, 'origin_teacher_id' => null,
     'origin_teacher_assignment_id' => null, 'origin_assignment_id' => null, 'origin_assignment_enrolment_id' => null, 'origin_assignment_teacher_id' => null,
@@ -258,6 +263,21 @@ $assert($legitOriginItem['identity']['reliable'] === true && $legitOriginItem['c
 $mismatchedOriginTeacher = $replacement; $mismatchedOriginTeacher['id'] = 142; $mismatchedOriginTeacher['origin_teacher_id'] = 8; $mismatchedOriginTeacher['origin_assignment_teacher_id'] = 9;
 $mismatchedOriginItem = $service->present($mismatchedOriginTeacher, array(), $baseDecision, array(), array($baseDecision));
 $assert($mismatchedOriginItem['identity']['reliable'] === false && in_array('replacement_origin_unverified', $mismatchedOriginItem['identity']['issues'], true), 'Replacement origin whose own Teacher does not match its recorded Assignment must disable manual adjudication');
+$missingAssignment = $base; $missingAssignment['id'] = 145; $missingAssignment['current_assignment_id'] = null;
+$missingAssignmentItem = $service->present($missingAssignment, array(), $baseDecision, array(), array($baseDecision));
+$assert($missingAssignmentItem['identity']['reliable'] === false && in_array('lesson_assignment_unverified', $missingAssignmentItem['identity']['issues'], true), 'A missing current Teacher Assignment must disable manual adjudication');
+$crossAssignmentTeacher = $base; $crossAssignmentTeacher['id'] = 146; $crossAssignmentTeacher['current_assignment_teacher_id'] = 9;
+$crossAssignmentTeacherItem = $service->present($crossAssignmentTeacher, array(), $baseDecision, array(), array($baseDecision));
+$assert($crossAssignmentTeacherItem['identity']['reliable'] === false && in_array('lesson_assignment_unverified', $crossAssignmentTeacherItem['identity']['issues'], true), 'A Teacher Assignment belonging to another Teacher must disable manual adjudication');
+$crossAssignmentEnrolment = $base; $crossAssignmentEnrolment['id'] = 147; $crossAssignmentEnrolment['current_assignment_enrolment_id'] = 20;
+$crossAssignmentEnrolmentItem = $service->present($crossAssignmentEnrolment, array(), $baseDecision, array(), array($baseDecision));
+$assert($crossAssignmentEnrolmentItem['identity']['reliable'] === false && in_array('lesson_assignment_unverified', $crossAssignmentEnrolmentItem['identity']['issues'], true), 'A Teacher Assignment belonging to another Enrolment must disable manual adjudication');
+$courseMismatch = $base; $courseMismatch['id'] = 148; $courseMismatch['enrolment_course_id'] = 32;
+$courseMismatchItem = $service->present($courseMismatch, array(), $baseDecision, array(), array($baseDecision));
+$assert($courseMismatchItem['identity']['reliable'] === false && in_array('lesson_course_enrolment_conflict', $courseMismatchItem['identity']['issues'], true), 'A Lesson Course that does not match its Enrolment must disable manual adjudication');
+$missingEnrolmentCourse = $base; $missingEnrolmentCourse['id'] = 149; $missingEnrolmentCourse['enrolment_course_id'] = null;
+$missingEnrolmentCourseItem = $service->present($missingEnrolmentCourse, array(), $baseDecision, array(), array($baseDecision));
+$assert($missingEnrolmentCourseItem['identity']['reliable'] === false && in_array('lesson_course_enrolment_conflict', $missingEnrolmentCourseItem['identity']['issues'], true), 'A missing Enrolment Course must disable manual adjudication');
 $missingOriginAssignment = $replacement; $missingOriginAssignment['id'] = 143; $missingOriginAssignment['origin_assignment_id'] = 0;
 $missingOriginAssignmentItem = $service->present($missingOriginAssignment, array(), $baseDecision, array(), array($baseDecision));
 $assert($missingOriginAssignmentItem['identity']['reliable'] === false && in_array('replacement_origin_unverified', $missingOriginAssignmentItem['identity']['issues'], true), 'Replacement origin with a missing Assignment must disable manual adjudication');
@@ -289,6 +309,10 @@ $fake->caseRow = (object) $conflict;
 $throws(static fn() => $repoService->resolveForCommand(135), 'attendance_identity_unverified', 'resolveForCommand must refuse a conflicting lesson identity');
 $fake->caseRow = (object) $missing;
 $throws(static fn() => $repoService->resolveForCommand(136), 'attendance_identity_unverified', 'resolveForCommand must refuse a missing schedule relationship');
+$fake->caseRow = (object) $crossAssignmentTeacher;
+$throws(static fn() => $repoService->resolveForCommand(146), 'attendance_identity_unverified', 'resolveForCommand must refuse a cross-linked Teacher Assignment');
+$fake->caseRow = (object) $courseMismatch;
+$throws(static fn() => $repoService->resolveForCommand(148), 'attendance_identity_unverified', 'resolveForCommand must refuse a Lesson/Enrolment Course mismatch');
 
 $queueFake = new DznAttendanceReviewFakeRepository();
 $issueRow = array_merge($base, array('id' => 130, 'state' => 'ready_for_review'));
@@ -316,8 +340,27 @@ $assert($queueFake->lastFilters['q'] === 'Sara' && $queueFake->lastFilters['clas
 $unavailableFake = new DznAttendanceReviewFakeRepository();
 $unavailableFake->rows = array((object) array('id' => 140, 'uid' => 'CASE140', 'state' => 'ready_for_review', 'case_version' => 1, 'student_id' => 5, 'teacher_id' => 7, 'term_id' => 13, 'enrolment_id' => 19));
 $unavailableFake->throwEvidence = true;
-$unavailable = (new CanonicalAttendanceReviewQueueReadService($unavailableFake, 'Asia/Tehran'))->queue();
+$unavailableService = new CanonicalAttendanceReviewQueueReadService($unavailableFake, 'Asia/Tehran');
+$unavailable = $unavailableService->queue();
 $assert(count($unavailable) === 1 && $unavailable[0]['identity']['reliable'] === false && $unavailable[0]['identity']['issues'] === array('review_row_unreadable'), 'Unreadable review rows must fail closed as unavailable');
+$assert($unavailableService->lastReadStatus() === 'degraded' && $unavailableService->lastUnavailableCount() === 1, 'Unreadable evidence must report a degraded queue status, not healthy');
+// Each dependent read must independently degrade the queue rather than look healthy.
+foreach (array('throwEvidence', 'throwLatestDecision', 'throwAnomalies', 'throwDecisions') as $failureFlag) {
+    $depFake = new DznAttendanceReviewFakeRepository();
+    $depFake->caseRow = (object) $base;
+    $depFake->rows = array((object) $base);
+    $depFake->$failureFlag = true;
+    $depService = new CanonicalAttendanceReviewQueueReadService($depFake, 'Asia/Tehran');
+    $depItems = $depService->queue();
+    $assert(count($depItems) === 1 && $depItems[0]['identity']['issues'] === array('review_row_unreadable'), 'Dependent read failure ' . $failureFlag . ' must fail closed as unavailable');
+    $assert($depService->lastReadStatus() === 'degraded' && $depService->lastUnavailableCount() === 1, 'Dependent read failure ' . $failureFlag . ' must report degraded, not ok');
+}
+$queueFailFake = new DznAttendanceReviewFakeRepository();
+$queueFailFake->throwQueue = true;
+$queueFailService = new CanonicalAttendanceReviewQueueReadService($queueFailFake, 'Asia/Tehran');
+$queueFailed = false;
+try { $queueFailService->queue(); } catch (RuntimeException $error) { $queueFailed = $error->getMessage() === 'review_queue_read_failed'; }
+$assert($queueFailed && $queueFailService->lastReadStatus() === 'read_failed', 'Queue read failure must propagate and report read_failed');
 $requiredTechnicalKeys = array('lesson_id', 'lesson_uid', 'lesson_reference', 'lesson_type', 'lesson_model', 'lesson_sequence', 'lesson_state', 'lesson_archived', 'schedule_version_id', 'schedule_version_uid', 'schedule_version_number', 'schedule_applicable_slot', 'schedule_superseded_at', 'occurrence_start_utc', 'occurrence_end_utc', 'window_end_utc', 'version_starts_at_utc', 'version_ends_at_utc', 'version_timezone', 'student_id', 'teacher_id', 'term_id', 'enrolment_id', 'teacher_assignment_id', 'rule_version', 'latest_decision', 'anomaly_codes', 'evidence', 'provider_evidence', 'decision_history', 'identity_issues');
 foreach ($requiredTechnicalKeys as $key) {
     $assert(array_key_exists($key, $unavailable[0]['technical']), 'Unavailable row technical details must include ' . $key);

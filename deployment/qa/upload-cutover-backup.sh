@@ -162,20 +162,92 @@ if ! [[ "$remote_manifest_sha" =~ $SHA_RE ]] || [[ "$remote_manifest_sha" != "$m
 fi
 printf 'CUTOVER_VERIFIED=ok point=%s files=4 manifest_bytes=%s source_sha=%s\n' "$name" "$manifest_bytes" "${source_sha:-unknown}"
 
+# Verify one remote cutover point's manifest (and, when enforcing destructive
+# retention, the actual remote payload SHA-256 values). Returns non-zero on any
+# read, parse or integrity failure so retention refuses an incomplete inventory.
+cutover_remote_verify_point(){
+  local rclone_bin="$1" remote="$2" name="$3" verify_payload="${4:-0}"
+  local point="$remote/$name" tmp file expected remote_sha
+  local -a payloads=(database.sql application-files.tar.gz before.json deployment.json)
+  tmp="$(mktemp -d)" || return 1
+  if ! "$rclone_bin" cat "$point/manifest.json" "$rclone_no_ask" --contimeout 15s --timeout 60s > "$tmp/manifest.json" 2>/dev/null; then
+    printf 'WARN  remote cutover retention cannot read manifest: %s\n' "$name" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! php -r '
+    $name = (string) ($argv[1] ?? "");
+    $dir = (string) ($argv[2] ?? "");
+    $fail = static function ($code) { fwrite(STDERR, $code . "\n"); exit(2); };
+    $raw = @file_get_contents($dir . "/manifest.json");
+    $m = is_string($raw) ? json_decode($raw, true) : null;
+    if (!is_array($m)) $fail("manifest_json");
+    if (($m["tool"] ?? "") !== "deployment/qa/upload-cutover-backup.sh") $fail("manifest_tool");
+    if (($m["format"] ?? null) !== 1 || ($m["point_kind"] ?? "") !== "cutover") $fail("manifest_kind");
+    if (($m["backup_name"] ?? "") !== $name) $fail("manifest_name");
+    $files = $m["files"] ?? null;
+    if (!is_array($files)) $fail("manifest_files");
+    $required = array("database.sql", "application-files.tar.gz", "before.json", "deployment.json");
+    $expected = array();
+    foreach ($required as $file) {
+      $sec = $files[$file] ?? null;
+      if (!is_array($sec)) $fail("manifest_file_" . $file);
+      $sha = $sec["sha256"] ?? "";
+      $bytes = $sec["bytes"] ?? null;
+      if (!is_string($sha) || preg_match("/^[0-9a-f]{64}\\z/D", $sha) !== 1) $fail("manifest_sha_" . $file);
+      if (!is_int($bytes) && !(is_string($bytes) && preg_match("/^[0-9]+\\z/D", $bytes) === 1)) $fail("manifest_bytes_" . $file);
+      if ((int) $bytes <= 0) $fail("manifest_bytes_zero_" . $file);
+      $expected[] = $file . "\t" . $sha;
+    }
+    if (@file_put_contents($dir . "/expected.tsv", implode("\n", $expected) . "\n") === false) $fail("expected_write");
+    exit(0);
+  ' "$name" "$tmp" 2>/dev/null; then
+    printf 'WARN  remote cutover retention found an invalid manifest: %s\n' "$name" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if [[ "$verify_payload" == '1' ]]; then
+    while IFS=$'\t' read -r file expected; do
+      [[ -n "$file" && -n "$expected" ]] || continue
+      if ! remote_sha="$(set -o pipefail; "$rclone_bin" cat "$point/$file" "$rclone_no_ask" --contimeout 15s --timeout 300s 2>/dev/null | sha256_stdin)"; then
+        printf 'WARN  remote cutover retention cannot read payload: %s/%s\n' "$name" "$file" >&2
+        rm -rf "$tmp"
+        return 1
+      fi
+      if [[ "$remote_sha" != "$expected" ]]; then
+        printf 'WARN  remote cutover retention found a payload checksum mismatch: %s/%s\n' "$name" "$file" >&2
+        rm -rf "$tmp"
+        return 1
+      fi
+    done < "$tmp/expected.tsv"
+  fi
+  rm -rf "$tmp"
+  return 0
+}
+
 # Inventory complete remote cutover copies for report/enforce retention.
 if ! dirs="$("$rclone_bin" lsf --dirs-only --max-depth 1 "$remote" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
   fail 'cannot list remote cutover points for retention'
 fi
 complete=''
+verify_payload=0
+if [[ "$prune_enabled" == '1' ]]; then verify_payload=1; fi
 while IFS= read -r entry; do
   entry="${entry%/}"
   [[ "$entry" =~ $POINT_RE ]] || continue
-  flist="$("$rclone_bin" lsf --max-depth 1 "$remote/$entry" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null || true)"
+  if ! flist="$("$rclone_bin" lsf --max-depth 1 "$remote/$entry" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
+    fail "cannot list remote cutover point for retention: $entry"
+  fi
   ok=1
   for file in "${required[@]}" manifest.json; do
     if ! printf '%s\n' "$flist" | grep -Fxq -- "$file"; then ok=0; break; fi
   done
-  if (( ok == 1 )); then complete="${complete}${entry}"$'\n'; fi
+  if (( ok == 1 )); then
+    if ! cutover_remote_verify_point "$rclone_bin" "$remote" "$entry" "$verify_payload"; then
+      fail 'remote cutover retention inventory is incomplete or corrupt; refusing unsafe prune'
+    fi
+    complete="${complete}${entry}"$'\n'
+  fi
 done <<< "$dirs"
 complete="$(printf '%s' "$complete" | LC_ALL=C sort -r || true)"
 complete_count="$(printf '%s\n' "$complete" | grep -c . || true)"

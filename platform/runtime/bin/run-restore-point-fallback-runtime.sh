@@ -170,4 +170,15 @@ if grep -Fq "$db_password" "$work/wp.log" "$work/client.log" "$work/import.out";
   exit 1
 fi
 
-echo 'Restore-point database fallback runtime: PASS (real MariaDB 11.4 direct dump/import; simulated proc_open-disabled WP-CLI)'
+# Database-only restore keeps live application code, so schema compatibility is
+# non-overridable. Prove the real gate refuses older/newer/unreadable schemas.
+gate_rc=0; database_only_schema_gate 66 66 || gate_rc=$?
+[[ "$gate_rc" == '0' ]] || { echo "equal database-only schema gate failed: rc=$gate_rc" >&2; exit 1; }
+gate_rc=0; database_only_schema_gate 65 66 || gate_rc=$?
+[[ "$gate_rc" == '11' ]] || { echo "older database-only schema gate did not refuse: rc=$gate_rc" >&2; exit 1; }
+gate_rc=0; database_only_schema_gate 67 66 || gate_rc=$?
+[[ "$gate_rc" == '12' ]] || { echo "newer database-only schema gate did not refuse: rc=$gate_rc" >&2; exit 1; }
+gate_rc=0; database_only_schema_gate 66 '' || gate_rc=$?
+[[ "$gate_rc" == '10' ]] || { echo "unreadable database-only schema gate did not refuse: rc=$gate_rc" >&2; exit 1; }
+
+echo 'Restore-point database fallback runtime: PASS (real MariaDB 11.4 direct dump/import; simulated proc_open-disabled WP-CLI; schema gate refuses mismatches)'

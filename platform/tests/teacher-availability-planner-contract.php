@@ -58,6 +58,8 @@ $assert(str_contains($service, 'replaceOwnWeeklySchedule'), 'The canonical servi
 $assert(str_contains($service, 'copyOwnScheduleToAllInstruments'), 'The canonical service must expose the copy-to-all-instruments operation.');
 $assert(str_contains($service, 'retireOwnInstrumentRules'), 'The schedule replacement must retire only the selected instrument.');
 $assert(str_contains($service, 'saveInstrumentState'), 'The schedule replacement must persist the explicit/empty instrument state.');
+$assert(str_contains($service, 'activeRulesForUpdate') && str_contains($service, '$keepRuleIds'), 'The schedule replacement must keep exact unchanged active rule rows untouched to preserve state such as requestable.');
+$assert(str_contains($script, "state: entry.state === 'requestable' ? 'requestable' : 'preferred'"), 'The editor must round-trip an untouched requestable period state on save.');
 
 // Administrator parity. The workspace used to add one window per submit, so a
 // whole week cost one page reload per window per instrument. The batch editor is

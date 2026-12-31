@@ -85,7 +85,8 @@ final class CanonicalAttendanceRepository {
             ins.id joined_instrument_id,ins.uid instrument_uid,ins.name_fa instrument_name_fa,ins.name_en instrument_name_en,
             term.id joined_term_id,term.uid term_uid,term.reference_code term_reference,term.sequence_number term_sequence,
             term.lesson_allocation term_lesson_allocation,term.lifecycle_state term_state,term.enrolment_id term_enrolment_id,
-            en.id joined_enrolment_id,en.uid enrolment_uid,en.reference_code enrolment_reference,en.lifecycle_state enrolment_state,en.student_id enrolment_student_id,
+            en.id joined_enrolment_id,en.uid enrolment_uid,en.reference_code enrolment_reference,en.lifecycle_state enrolment_state,en.student_id enrolment_student_id,en.course_id enrolment_course_id,
+            ta.id current_assignment_id,ta.enrolment_id current_assignment_enrolment_id,ta.teacher_id current_assignment_teacher_id,
             origin.id origin_lesson_id,origin.canonical_sequence origin_sequence,origin.lesson_type origin_type,
             origin.term_id origin_term_id,origin.enrolment_id origin_enrolment_id,origin.student_id origin_student_id,
             origin.teacher_id origin_teacher_id,origin.teacher_assignment_id origin_teacher_assignment_id,
@@ -99,6 +100,7 @@ final class CanonicalAttendanceRepository {
             LEFT JOIN {$this->p}instruments ins ON ins.id=co.instrument_id
             LEFT JOIN {$this->p}terms term ON term.id=c.term_id
             LEFT JOIN {$this->p}enrolments en ON en.id=c.enrolment_id
+            LEFT JOIN {$this->p}teacher_assignments ta ON ta.id=l.teacher_assignment_id
             LEFT JOIN {$this->p}lessons origin ON origin.id=l.canonical_replacement_origin_lesson_id
             LEFT JOIN {$this->p}teacher_assignments oa ON oa.id=origin.teacher_assignment_id";
     }
@@ -172,8 +174,8 @@ final class CanonicalAttendanceRepository {
     }
 
     public function evidenceForCase(int $caseId,bool $lock=false):array{
-        global $wpdb;$suffix=$lock?' FOR UPDATE':'';
-        return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}canonical_attendance_evidence WHERE case_id=%d ORDER BY id{$suffix}",$caseId))?:array();
+        $suffix=$lock?' FOR UPDATE':'';
+        return $this->rowsChecked('canonical_attendance_evidence_read_failed',"SELECT * FROM {$this->p}canonical_attendance_evidence WHERE case_id=%d ORDER BY id{$suffix}",$caseId);
     }
     public function evidenceByEventKey(string $eventKeyDigest,bool $lock=false):?object{
         return $this->one("SELECT * FROM {$this->p}canonical_attendance_evidence WHERE provider_event_key_digest=%s".($lock?' FOR UPDATE':''),$eventKeyDigest);
@@ -184,14 +186,14 @@ final class CanonicalAttendanceRepository {
     public function insertEvidence(array $data):int{return $this->insert('canonical_attendance_evidence',$data,'Canonical attendance evidence persistence failed');}
 
     public function decisionsForCase(int $caseId,bool $lock=false):array{
-        global $wpdb;$suffix=$lock?' FOR UPDATE':'';
-        return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}canonical_attendance_decisions WHERE case_id=%d ORDER BY decision_sequence,id{$suffix}",$caseId))?:array();
+        $suffix=$lock?' FOR UPDATE':'';
+        return $this->rowsChecked('canonical_attendance_decision_read_failed',"SELECT * FROM {$this->p}canonical_attendance_decisions WHERE case_id=%d ORDER BY decision_sequence,id{$suffix}",$caseId);
     }
     public function decision(int $decisionId,bool $lock=false):?object{
         return $this->one("SELECT * FROM {$this->p}canonical_attendance_decisions WHERE id=%d".($lock?' FOR UPDATE':''),$decisionId);
     }
     public function latestDecision(int $caseId,bool $lock=false):?object{
-        return $this->one("SELECT * FROM {$this->p}canonical_attendance_decisions WHERE case_id=%d ORDER BY decision_sequence DESC,id DESC LIMIT 1".($lock?' FOR UPDATE':''),$caseId);
+        return $this->rowChecked('canonical_attendance_decision_read_failed',"SELECT * FROM {$this->p}canonical_attendance_decisions WHERE case_id=%d ORDER BY decision_sequence DESC,id DESC LIMIT 1".($lock?' FOR UPDATE':''),$caseId);
     }
     public function maxDecisionSequence(int $caseId):int{
         global $wpdb;return(int)$wpdb->get_var($wpdb->prepare("SELECT COALESCE(MAX(decision_sequence),0) FROM {$this->p}canonical_attendance_decisions WHERE case_id=%d",$caseId));
@@ -203,8 +205,7 @@ final class CanonicalAttendanceRepository {
     public function insertDecision(array $data):int{return $this->insert('canonical_attendance_decisions',$data,'Canonical attendance decision persistence failed');}
 
     public function anomaliesForCase(int $caseId):array{
-        global $wpdb;
-        return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}canonical_attendance_case_anomalies WHERE case_id=%d ORDER BY id",$caseId))?:array();
+        return $this->rowsChecked('canonical_attendance_anomaly_read_failed',"SELECT * FROM {$this->p}canonical_attendance_case_anomalies WHERE case_id=%d ORDER BY id",$caseId);
     }
 
     /**
@@ -218,12 +219,11 @@ final class CanonicalAttendanceRepository {
      * @return array<int,object>
      */
     public function currentAnomaliesForCase(int $caseId):array{
-        global $wpdb;
         $latest=$this->latestDecision($caseId);
         if(!$latest||!in_array((string)$latest->decision_kind,array('assessment','anomaly_opened'),true))return array();
-        $assessmentId=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$this->p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment' ORDER BY decision_sequence DESC,id DESC LIMIT 1",$caseId));
+        $assessmentId=(int)$this->varChecked('canonical_attendance_decision_read_failed',"SELECT id FROM {$this->p}canonical_attendance_decisions WHERE case_id=%d AND decision_kind='assessment' ORDER BY decision_sequence DESC,id DESC LIMIT 1",$caseId);
         if($assessmentId<1)return array();
-        return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}canonical_attendance_case_anomalies WHERE case_id=%d AND decision_id=%d ORDER BY id",$caseId,$assessmentId))?:array();
+        return $this->rowsChecked('canonical_attendance_anomaly_read_failed',"SELECT * FROM {$this->p}canonical_attendance_case_anomalies WHERE case_id=%d AND decision_id=%d ORDER BY id",$caseId,$assessmentId);
     }
     public function insertAnomaly(array $data):int{return $this->insert('canonical_attendance_case_anomalies',$data,'Canonical attendance anomaly persistence failed');}
 
@@ -413,6 +413,33 @@ final class CanonicalAttendanceRepository {
         return $value===null?-1:(int)$value;
     }
     private function one(string $sql,...$args):?object{global $wpdb;return $wpdb->get_row($wpdb->prepare($sql,...$args));}
+    /** Checked array read: a SQL error throws instead of masquerading as an empty result. */
+    private function rowsChecked(string $errorCode,string $sql,...$args):array{
+        global $wpdb;
+        $wpdb->last_error='';
+        $statement=$args?$wpdb->prepare($sql,...$args):$sql;
+        $rows=$wpdb->get_results($statement);
+        if($wpdb->last_error!==''||!is_array($rows))throw new \RuntimeException($errorCode);
+        return $rows;
+    }
+    /** Checked single-row read: null is only a genuine no-row result. */
+    private function rowChecked(string $errorCode,string $sql,...$args):?object{
+        global $wpdb;
+        $wpdb->last_error='';
+        $statement=$args?$wpdb->prepare($sql,...$args):$sql;
+        $row=$wpdb->get_row($statement);
+        if($wpdb->last_error!=='')throw new \RuntimeException($errorCode);
+        return $row?:null;
+    }
+    /** Checked scalar read: SQL failure throws, null is only a genuine SQL NULL result. */
+    private function varChecked(string $errorCode,string $sql,...$args):mixed{
+        global $wpdb;
+        $wpdb->last_error='';
+        $statement=$args?$wpdb->prepare($sql,...$args):$sql;
+        $value=$wpdb->get_var($statement);
+        if($wpdb->last_error!=='')throw new \RuntimeException($errorCode);
+        return $value;
+    }
     private function insert(string $table,array $data,string $message):int{
         global $wpdb;
         $old=$wpdb->suppress_errors(true);

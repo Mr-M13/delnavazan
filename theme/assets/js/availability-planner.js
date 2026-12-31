@@ -82,8 +82,8 @@
 		};
 		if (ids.indexOf(state.instrument) === -1) state.instrument = ids[0];
 
-		function row(start, end) {
-			return { id: state.nextId++, start: displayClock(start || ''), end: displayClock(end || '') };
+		function row(start, end, ruleState) {
+			return { id: state.nextId++, start: displayClock(start || ''), end: displayClock(end || ''), state: ruleState === 'requestable' ? 'requestable' : 'preferred' };
 		}
 
 		ids.forEach(function (id) {
@@ -96,7 +96,7 @@
 					var start = parseTime(range && range.start, false);
 					var end = parseTime(range && range.end, true);
 					if (start === null || end === null || end <= start) return;
-					rows.push(row(clock(start), clock(end)));
+					rows.push(row(clock(start), clock(end), range && range.state));
 				});
 				schedule[Number(weekday)] = rows;
 			});
@@ -189,7 +189,7 @@
 						return { ok: false, weekday: weekday, message: 'ساعت پایان بازهٔ ' + fa(index + 1) + ' در روز ' + dayName + ' باید بعد از ساعت شروع باشد؛ برای پایان روز 24:00 بگذارید.', rowId: entry.id, field: 'end' };
 					}
 					var interval = { weekday: weekday, start: start, end: end, row: index + 1, id: entry.id };
-					ranges.push({ weekday: weekday, start: clock(start), end: clock(end), _start: start, _end: end, _row: index + 1 });
+					ranges.push({ weekday: weekday, start: clock(start), end: clock(end), state: entry.state === 'requestable' ? 'requestable' : 'preferred', _start: start, _end: end, _row: index + 1 });
 					validByDay[weekday].push(interval);
 				}
 			}
@@ -207,7 +207,7 @@
 				}
 			}
 			ranges.sort(function (a, b) { return a.weekday - b.weekday || a.start.localeCompare(b.start) || a.end.localeCompare(b.end); });
-			return { ok: true, ranges: ranges.map(function (entry) { return { weekday: entry.weekday, start: entry.start, end: entry.end }; }) };
+			return { ok: true, ranges: ranges.map(function (entry) { return { weekday: entry.weekday, start: entry.start, end: entry.end, state: entry.state }; }) };
 		}
 
 		function setFieldInvalid(rowId, field) {

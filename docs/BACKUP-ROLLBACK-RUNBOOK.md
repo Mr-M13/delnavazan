@@ -466,11 +466,15 @@ the complete local preflight backup (`database.sql`, `application-files.tar.gz`,
 - never deletes local backups and applies remote cutover retention report-only by default
   (`DZN_BACKUP_PRUNE_ENABLED=0`, emitting `CUTOVER_PLANNED_REMOTE_PRUNE` names); exact `1` keeps the
   newest 2 complete cutover copies and purges only older complete timestamp directories, never
-  incomplete or unrelated remote content. A verified new point is not blocked by historical
-  retention inventory/plan faults in report mode: the uploader emits a `WARN`, reports
-  `CUTOVER_RETENTION ... status=degraded mode=report` and `CUTOVER_OFFSITE=ok` without purging so
-  deploy may proceed; enforcement (`DZN_BACKUP_PRUNE_ENABLED=1`) remains fail-closed on any
-  inventory/plan fault and never purges on failure. `dzn-upload-cutover-backup.sh` is installed by the
+  incomplete or unrelated remote content. Any failed post-manifest listing/readback or
+  current-point inventory defect fails the upload in both modes, never emits `CUTOVER_OFFSITE=ok`
+  and never purges; failures after manifest publication remove the current run's unverified/
+  invalidated completion manifest, warning explicitly if cleanup fails while still failing the
+  upload. A verified new point is not blocked by historical retention inventory/plan faults in
+  report mode: the uploader emits a `WARN`, reports `CUTOVER_RETENTION ... status=degraded mode=report`
+  and `CUTOVER_OFFSITE=ok` without purging so deploy may proceed; enforcement
+  (`DZN_BACKUP_PRUNE_ENABLED=1`) remains fail-closed on any inventory/plan fault and never purges on
+  failure. `dzn-upload-cutover-backup.sh` is installed by the
   same protected host-tooling workflow; no new remote account, destination or OAuth scope is added.
 
 ### Host storage growth

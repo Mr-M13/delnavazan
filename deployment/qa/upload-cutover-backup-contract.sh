@@ -56,8 +56,19 @@ case "$cmd" in
     if (( dirs == 1 )); then
       find "$target" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort | awk -v dup="${RCLONE_STUB_DUPLICATE_DIRS:-0}" '{print; if (dup=="1") print}'
     else
-      find "$target" -mindepth 1 -maxdepth 1 -type f -exec basename {} \; | sort
+      files="$(find "$target" -mindepth 1 -maxdepth 1 -type f -exec basename {} \; | sort)"
+      if [[ -f "$target/manifest.json" && -n "${RCLONE_STUB_LSF_MANIFEST_COUNT_FILE:-}" && -n "${RCLONE_STUB_LSF_MANIFEST_COUNT_NAME:-}" && "$(basename "$target")" == "$RCLONE_STUB_LSF_MANIFEST_COUNT_NAME" ]]; then
+        c=0
+        [[ -f "$RCLONE_STUB_LSF_MANIFEST_COUNT_FILE" ]] && c="$(cat "$RCLONE_STUB_LSF_MANIFEST_COUNT_FILE")"
+        c=$((c + 1))
+        printf '%s\n' "$c" > "$RCLONE_STUB_LSF_MANIFEST_COUNT_FILE"
+        if [[ -n "${RCLONE_STUB_OMIT_FILE_ON_MANIFEST_LIST_GE:-}" && -n "${RCLONE_STUB_OMIT_FILE_ON_MANIFEST_LIST_FROM:-}" && "$c" -ge "$RCLONE_STUB_OMIT_FILE_ON_MANIFEST_LIST_FROM" ]]; then
+          files="$(printf '%s\n' "$files" | grep -Fvx -- "$RCLONE_STUB_OMIT_FILE_ON_MANIFEST_LIST_GE" || true)"
+        fi
+      fi
+      if [[ -n "$files" ]]; then printf '%s\n' "$files"; fi
       if [[ "${RCLONE_STUB_FAIL_LSF_AFTER_OUTPUT:-0}" == '1' ]]; then exit 5; fi
+      if [[ "${RCLONE_STUB_FAIL_LSF_WITH_MANIFEST:-0}" == '1' && -f "$target/manifest.json" ]]; then exit 5; fi
     fi ;;
   copyto)
     src="$1"; dest="$2"; target="$(map_path "$dest")"; mkdir -p "$(dirname "$target")"; cp "$src" "$target" ;;
@@ -71,7 +82,9 @@ case "$cmd" in
   purge)
     target="$(map_path "$1")"; rm -rf -- "$target" ;;
   deletefile)
-    target="$(map_path "$1")"; rm -f -- "$target" ;;
+    target="$(map_path "$1")"
+    if [[ "${RCLONE_STUB_FAIL_DELETE_MANIFEST:-0}" == '1' && "$(basename "$target")" == 'manifest.json' ]]; then exit 5; fi
+    rm -f -- "$target" ;;
   *) exit 99 ;;
 esac
 STUB
@@ -82,6 +95,12 @@ run_upload(){
     DZN_RCLONE_BIN="$tmp/bin/rclone" RCLONE_STUB_ROOT="${RCLONE_STUB_ROOT:-$remote}" DZN_BACKUP_PRUNE_ENABLED="$prune" \
     RCLONE_STUB_CORRUPT_FILE="${RCLONE_STUB_CORRUPT_FILE:-}" \
     RCLONE_STUB_FAIL_LSF_AFTER_OUTPUT="${RCLONE_STUB_FAIL_LSF_AFTER_OUTPUT:-}" \
+    RCLONE_STUB_FAIL_LSF_WITH_MANIFEST="${RCLONE_STUB_FAIL_LSF_WITH_MANIFEST:-}" \
+    RCLONE_STUB_LSF_MANIFEST_COUNT_FILE="${RCLONE_STUB_LSF_MANIFEST_COUNT_FILE:-}" \
+    RCLONE_STUB_LSF_MANIFEST_COUNT_NAME="${RCLONE_STUB_LSF_MANIFEST_COUNT_NAME:-}" \
+    RCLONE_STUB_OMIT_FILE_ON_MANIFEST_LIST_GE="${RCLONE_STUB_OMIT_FILE_ON_MANIFEST_LIST_GE:-}" \
+    RCLONE_STUB_OMIT_FILE_ON_MANIFEST_LIST_FROM="${RCLONE_STUB_OMIT_FILE_ON_MANIFEST_LIST_FROM:-}" \
+    RCLONE_STUB_FAIL_DELETE_MANIFEST="${RCLONE_STUB_FAIL_DELETE_MANIFEST:-}" \
     RCLONE_STUB_CAT_EXIT_AFTER_FILE="${RCLONE_STUB_CAT_EXIT_AFTER_FILE:-}" \
     RCLONE_STUB_LOG="${RCLONE_STUB_LOG:-}" \
     RCLONE_STUB_FAIL_LSF_EXIT="${RCLONE_STUB_FAIL_LSF_EXIT:-}" \
@@ -161,8 +180,9 @@ unsafe_empty_log="$tmp/unsafe-empty.log"
 rc=0
 out="$(RCLONE_STUB_ROOT="$unsafe_empty_remote" RCLONE_STUB_LOG="$unsafe_empty_log" RCLONE_STUB_EMPTY_DIRS_LIST=1 run_upload "$backup_root/$unsafe_empty_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
 [[ "$rc" != 0 ]] || fail 'cutover enforcer accepted an empty retention plan'
-grep -Fq 'cutover retention plan unavailable; refusing unsafe prune' <<< "$out" || fail "cutover empty enforcement retention plan refusal missing: $out"
-if grep -Eq '^(purge|deletefile)$' "$unsafe_empty_log"; then fail 'cutover empty enforcement retention plan invoked destructive command'; fi
+grep -Fq 'current cutover point verification failed: point is missing from the verified retention inventory' <<< "$out" || fail "cutover empty enforcement retention inventory current-point refusal missing: $out"
+if grep -Fxq 'purge' "$unsafe_empty_log"; then fail 'cutover empty enforcement retention plan invoked purge'; fi
+[[ ! -e "$unsafe_empty_remote/test-remote/cutover/$unsafe_empty_name/manifest.json" ]] || fail 'cutover empty enforcement retention failure left current manifest after current point was missing from inventory'
 pass 'cutover enforcement retention plan failures fail closed without purging'
 
 # retention report preserves existing remote points; enforce keeps newest 2 complete and never incomplete
@@ -536,6 +556,65 @@ for verify_case in listing payload_read manifest_read; do
   done
 done
 pass 'new-point listing/readback command failures fail before verified/ok markers and never purge in either mode'
+
+# A failed post-manifest listing must remove the unverified completion manifest
+# when cleanup succeeds and report cleanup failure explicitly; report mode must
+# not turn either into success.
+manifest_seq=0
+for manifest_mode in 0 1; do
+  manifest_seq=$((manifest_seq + 1))
+  manifest_time="$(printf '0620%02d' "$manifest_seq")"
+  manifest_root="$tmp/cutover-postmanifest-$manifest_mode"
+  seed_two_cutover_points "$manifest_root"
+  manifest_log="$tmp/cutover-postmanifest-$manifest_mode.log"; : > "$manifest_log"
+  manifest_name="20261231T${manifest_time}Z-1234-${sha_payload}"
+  make_cutover_backup_dir "$manifest_name"
+  rc=0
+  out="$(RCLONE_STUB_FAIL_LSF_WITH_MANIFEST=1 RCLONE_STUB_ROOT="$manifest_root" RCLONE_STUB_LOG="$manifest_log" run_upload "$backup_root/$manifest_name" 'rclone-crypt:test-remote/cutover' "$manifest_mode" 2>&1)" || rc=$?
+  [[ "$rc" != 0 ]] || fail "post-manifest listing failure accepted in mode $manifest_mode"
+  if grep -Fq 'CUTOVER_VERIFIED=ok' <<< "$out"; then fail "post-manifest listing failure emitted verified marker in mode $manifest_mode"; fi
+  if grep -Fq 'CUTOVER_OFFSITE=ok' <<< "$out"; then fail "post-manifest listing failure emitted ok marker in mode $manifest_mode"; fi
+  grep -Fq 'remote cutover point listing failed' <<< "$out" || fail "post-manifest listing failure reason missing in mode $manifest_mode: $out"
+  if grep -Fxq 'purge' "$manifest_log"; then fail "post-manifest listing failure invoked purge in mode $manifest_mode"; fi
+  [[ ! -e "$manifest_root/test-remote/cutover/$manifest_name/manifest.json" ]] || fail "post-manifest listing failure left unverified manifest after cleanup succeeded in mode $manifest_mode"
+  [[ -d "$manifest_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$manifest_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail "post-manifest listing failure removed historical points in mode $manifest_mode"
+
+  manifest_fail_cleanup_name="20261231T${manifest_time}9Z-1234-${sha_payload}"
+  make_cutover_backup_dir "$manifest_fail_cleanup_name"
+  # Use a distinct valid timestamp for the cleanup-failure fixture.
+  manifest_fail_cleanup_name="20261231T$(printf '0621%02d' "$manifest_seq")Z-1234-${sha_payload}"
+  make_cutover_backup_dir "$manifest_fail_cleanup_name"
+  rc=0
+  out="$(RCLONE_STUB_FAIL_LSF_WITH_MANIFEST=1 RCLONE_STUB_FAIL_DELETE_MANIFEST=1 RCLONE_STUB_ROOT="$manifest_root" RCLONE_STUB_LOG="$manifest_log" run_upload "$backup_root/$manifest_fail_cleanup_name" 'rclone-crypt:test-remote/cutover' "$manifest_mode" 2>&1)" || rc=$?
+  [[ "$rc" != 0 ]] || fail "post-manifest listing failure with cleanup failure accepted in mode $manifest_mode"
+  if grep -Fq 'CUTOVER_OFFSITE=ok' <<< "$out"; then fail "cleanup-failure run emitted ok marker in mode $manifest_mode"; fi
+  grep -Fq 'could not remove unverified completion manifest' <<< "$out" || fail "post-manifest cleanup failure warning missing in mode $manifest_mode: $out"
+  if grep -Fxq 'purge' "$manifest_log"; then fail "cleanup-failure run invoked purge in mode $manifest_mode"; fi
+  [[ -e "$manifest_root/test-remote/cutover/$manifest_fail_cleanup_name/manifest.json" ]] || fail "cleanup-failure fixture did not preserve manifest after failed delete in mode $manifest_mode"
+  [[ -d "$manifest_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$manifest_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail "cleanup-failure run removed historical points in mode $manifest_mode"
+done
+
+# A current-point defect discovered during retention after initial verification
+# must fail closed in both modes, clean up its manifest, and never purge.
+for retention_mode in 0 1; do
+  manifest_seq=$((manifest_seq + 1))
+  retention_time="$(printf '0622%02d' "$manifest_seq")"
+  retention_root="$tmp/cutover-current-retention-$retention_mode"
+  seed_two_cutover_points "$retention_root"
+  retention_log="$tmp/cutover-current-retention-$retention_mode.log"; : > "$retention_log"
+  retention_name="20261231T${retention_time}Z-1234-${sha_payload}"
+  make_cutover_backup_dir "$retention_name"
+  retention_count="$tmp/cutover-current-retention-$retention_mode.count"; rm -f "$retention_count"
+  rc=0
+  out="$(RCLONE_STUB_ROOT="$retention_root" RCLONE_STUB_LOG="$retention_log" RCLONE_STUB_LSF_MANIFEST_COUNT_FILE="$retention_count" RCLONE_STUB_LSF_MANIFEST_COUNT_NAME="$retention_name" RCLONE_STUB_OMIT_FILE_ON_MANIFEST_LIST_GE=before.json RCLONE_STUB_OMIT_FILE_ON_MANIFEST_LIST_FROM=2 run_upload "$backup_root/$retention_name" 'rclone-crypt:test-remote/cutover' "$retention_mode" 2>&1)" || rc=$?
+  [[ "$rc" != 0 ]] || fail "current-point retention defect accepted in mode $retention_mode"
+  if grep -Fq 'CUTOVER_OFFSITE=ok' <<< "$out"; then fail "current-point retention defect emitted ok marker in mode $retention_mode"; fi
+  grep -Fq 'current cutover point verification failed' <<< "$out" || fail "current-point retention defect reason missing in mode $retention_mode: $out"
+  if grep -Fxq 'purge' "$retention_log"; then fail "current-point retention defect invoked purge in mode $retention_mode"; fi
+  [[ ! -e "$retention_root/test-remote/cutover/$retention_name/manifest.json" ]] || fail "current-point retention defect left the manifest behind in mode $retention_mode"
+  [[ -d "$retention_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$retention_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail "current-point retention defect removed historical points in mode $retention_mode"
+done
+pass 'post-manifest listing failures clean current manifest/report cleanup failure and current-point retention defects fail closed in both modes'
 
 # A valid inventory larger than typical pipe buffering must succeed in report mode
 # without SIGPIPE and keep exactly the newest two distinct points.

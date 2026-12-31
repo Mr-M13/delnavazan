@@ -1514,7 +1514,10 @@ is optional strict parity. Docker is required only for the runtime suites.
   manifest-last, aborts deploy before mutation on failure, preserves local backups and applies
   report-only latest-2 complete cutover retention under existing `<DZN_BACKUP_REMOTE>/cutover`
   (exact `DZN_BACKUP_PRUNE_ENABLED=1` enables purge after verified manifest and payload checks;
-  incomplete/unrelated preserved). After a new point is verified, report-mode historical retention
+  incomplete/unrelated preserved). Current-point post-manifest listing/readback or retention
+  inventory defects fail in both modes without `CUTOVER_OFFSITE=ok` or purge, removing the current
+  run's unverified/invalidated completion manifest after publication (cleanup failure warns and
+  still fails). After a new point is verified, report-mode historical retention
   inventory/plan faults are emitted as `status=degraded mode=report` `CUTOVER_OFFSITE=ok` without
   purge (so deploy is not blocked by an older damaged point), while enforcement remains fail-closed
   without purging. Its offline

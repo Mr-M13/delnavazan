@@ -136,18 +136,29 @@ need "$workflow" 'BYTES='
 pass 'the reviewed scripts are copied atomically, 0700, and proven complete and valid'
 
 # ------------------------------------------------------ cron is idempotent ---
-need "$workflow" "readonly CRON_MARKER='dzn-backup-point.sh'"
+need "$workflow" "readonly CRON_MARKER='dzn-backup-point.sh\" >> \"\$HOME/backups/delnavazan-rollback-points/cron.log\"'"
 need "$workflow" '7 3 * * *'
+need "$workflow" "readonly CRON_DB_MARKER='dzn-backup-point.sh --database-only'"
+need "$workflow" '23 * * * *'
+need "$workflow" 'database-cron.log'
 need "$workflow" 'crontab -l 2>/dev/null'
 need "$workflow" '| crontab -'
 need "$workflow" 'grep -Fq -- "$CRON_MARKER"'
+need "$workflow" 'grep -Fq -- "$CRON_DB_MARKER"'
 need "$workflow" 'CRON=installed'
 need "$workflow" 'CRON=existing-left-untouched'
+need "$workflow" 'CRON_DB=installed'
+need "$workflow" 'CRON_DB=existing-left-untouched'
 need "$workflow" "[[ \"\$count\" == '1' ]]"
+need "$workflow" "[[ \"\$db_count\" == '1' ]]"
 need "$workflow" 'CRON_LINES=%s'
+need "$workflow" 'CRON_DB_LINES=%s'
+need "$workflow" 'CRON_SCHEDULE=expected-0307-utc'
+need "$workflow" 'CRON_DB_SCHEDULE=expected-hourly-23'
 forbid "$workflow" 'crontab -r'
 forbid "$workflow" 'crontab -i'
-pass 'the host cron line is append-only, marker-guarded and proven single after install'
+forbid "$workflow" 'prune-production-backups'
+pass 'the host full and hourly database cron lines are append-only, marker-guarded and proven single after install'
 
 # ---------------------------------------------- first point, off-site off ---
 need "$workflow" 'DZN_BACKUP_REMOTE= bash "$HOME/bin/dzn-backup-point.sh"'

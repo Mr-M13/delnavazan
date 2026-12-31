@@ -122,8 +122,18 @@ need "$backup_sh" 'DZN_PLATFORM_BUILD_ID'
 need "$backup_sh" 'dzn_platform_schema_version'
 need "$backup_sh" 'dzn_prune_points'
 need "$backup_sh" 'DZN_BACKUP_REMOTE'
-need "$backup_sh" 'rclone copy'
-need "$backup_sh" 'rclone purge'
+need "$backup_sh" '"$rclone_bin" copy'
+need "$backup_sh" '"$rclone_bin" purge'
+need "$backup_sh" '--database-only'
+need "$backup_sh" 'DZN_BACKUP_PRUNE_ENABLED'
+need "$backup_sh" 'REMOTE_VERIFIED=ok'
+need "$backup_sh" 'dzn_select_retention'
+need "$backup_sh" 'dzn_remote_complete_names'
+need "$backup_sh" 'dzn_prune_database_points'
+need "$backup_sh" 'copyto'
+need "$backup_sh" 'format": 2'
+need "$backup_sh" 'daily7_weekly4_monthly3'
+need "$backup_sh" 'hourly24_daily7'
 
 prune_sh="$ROOT/deployment/qa/prune-production-backups.sh"
 deploy_sh="$ROOT/deployment/production-deploy.sh"
@@ -250,6 +260,11 @@ need "$readme" 'DZN_BACKUP_KEEP=2'
 forbid "$readme" 'four newest full backups'
 forbid "$readme" 'delete only `application-files.tar.gz`'
 need "$runbook" 'embeds the same keep=1'
+need "$runbook" '--database-only'
+need "$runbook" 'DZN_BACKUP_PRUNE_ENABLED'
+need "$runbook" 'per UTC date for 7'
+need "$runbook" 'newest 24 complete database points'
+need "$runbook" 'manifest is uploaded last'
 pass 'runbook, README, PR gate wiring and AGENTS.md agree on the tooling'
 
 # --------------------------------------------------------- retention unit ---
@@ -479,7 +494,78 @@ if [[ "${DZN_IMPORT_FAIL:-0}" == '1' ]]; then
 fi
 exit 0
 STUB
-chmod +x "$stub/wp" "$stub/curl" "$stub/sleep" "$stub/mariadb-dump" "$stub/mariadb"
+cat > "$stub/rclone" <<'STUB'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+root="${RCLONE_STUB_ROOT:?}"
+cmd="${1:-}"; shift || true
+map_path(){ printf '%s' "$root/${1#*:}"; }
+case "$cmd" in
+  lsf)
+    dirs=0; path=''
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --dirs-only) dirs=1; shift ;;
+        --max-depth|--contimeout|--timeout) shift 2 ;;
+        --ask-pass*|--*) shift ;;
+        *) path="$1"; shift ;;
+      esac
+    done
+    target="$(map_path "$path")"
+    [[ -d "$target" ]] || exit 3
+    if (( dirs == 1 )); then
+      find "$target" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort
+    else
+      find "$target" -mindepth 1 -maxdepth 1 -type f -exec basename {} \; | sort
+    fi
+    ;;
+  copy)
+    src="$1"; shift; dest="$1"; shift
+    exclude_manifest=0
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --exclude) [[ "${2:-}" == 'manifest.json' ]] && exclude_manifest=1; shift 2 ;;
+        --ask-pass*|--contimeout|--timeout|--*) shift ;;
+        *) shift ;;
+      esac
+    done
+    target="$(map_path "$dest")"
+    mkdir -p "$target"
+    for file in "$src"/*; do
+      name="$(basename "$file")"
+      if (( exclude_manifest == 1 )) && [[ "$name" == 'manifest.json' ]]; then continue; fi
+      cp "$file" "$target/$name"
+    done
+    ;;
+  copyto)
+    src="$1"; dest="$2"
+    target="$(map_path "$dest")"
+    mkdir -p "$(dirname "$target")"
+    cp "$src" "$target"
+    ;;
+  cat)
+    target="$(map_path "$1")"
+    if [[ "${RCLONE_STUB_CORRUPT_FILE:-}" == "$(basename "$target")" ]]; then
+      printf 'corrupted'
+    else
+      cat "$target"
+    fi
+    ;;
+  purge)
+    target="$(map_path "$1")"
+    rm -rf -- "$target"
+    ;;
+  deletefile)
+    target="$(map_path "$1")"
+    rm -f -- "$target"
+    ;;
+  *)
+    if [[ -n "${RCLONE_STUB_UNEXPECTED_LOG:-}" ]]; then printf 'unexpected:%s\n' "$cmd" >> "$RCLONE_STUB_UNEXPECTED_LOG"; fi
+    exit 99
+    ;;
+esac
+STUB
+chmod +x "$stub/wp" "$stub/curl" "$stub/sleep" "$stub/mariadb-dump" "$stub/mariadb" "$stub/rclone"
 
 fixture="$tmp/fixture"
 mkdir -p "$fixture/public_html/wp-content/plugins/delnavazan-platform" \
@@ -1824,5 +1910,130 @@ case "$force_out" in
   *) fail 'restore --force did not complete' ;;
 esac
 pass 'restore --force accepts an older schema and still verifies the restore'
+
+# ------------------------------------------ new schedule, DB-only, remote verification and retention ---
+# Retention selection unit: full tiers reuse eligible daily points; DB keeps hourly 24 + daily 7.
+retention_names="$(printf '%s\n' 20260101T030000Z 20260102T030000Z 20260103T030000Z 20260104T030000Z 20260105T030000Z 20260106T030000Z 20260107T030000Z 20260108T030000Z 20260112T030000Z 20260119T030000Z 20260126T030000Z 20260202T030000Z 20260209T030000Z 20260302T030000Z 20260401T030000Z)"
+selected_full="$(bash -c 'set -Eeuo pipefail; source "$1"; printf "%s" "$2" | dzn_select_retention full' _ "$backup_sh" "$retention_names")"
+for must_keep in 20260401T030000Z 20260302T030000Z 20260209T030000Z 20260119T030000Z 20260112T030000Z; do
+  printf '%s\n' "$selected_full" | grep -Fxq -- "$must_keep" || fail "full retention omitted required tier point $must_keep"
+done
+printf '%s\n' "$selected_full" | grep -Fxq -- 20260101T030000Z && fail 'full retention kept an expired old point outside tiers'
+db_names="$(printf '%s\n' 20260101T000000Z 20260101T010000Z 20260101T020000Z 20260102T000000Z 20260103T000000Z 20260104T000000Z 20260105T000000Z 20260106T000000Z 20260107T000000Z 20260108T000000Z)"
+selected_db="$(bash -c 'set -Eeuo pipefail; source "$1"; printf "%s" "$2" | dzn_select_retention database' _ "$backup_sh" "$db_names")"
+for must_keep in 20260108T000000Z 20260107T000000Z 20260106T000000Z 20260105T000000Z 20260104T000000Z 20260103T000000Z 20260102T000000Z 20260101T020000Z; do
+  printf '%s\n' "$selected_db" | grep -Fxq -- "$must_keep" || fail "database retention omitted required point $must_keep"
+done
+pass 'retention selection implements full daily/weekly/monthly and database hourly/daily reuse tiers'
+
+make_schedule_home(){
+  local home="$1"
+  mkdir -p "$home/domains/delnavazan.com/public_html/wp-content/plugins/delnavazan-platform" \
+    "$home/domains/delnavazan.com/public_html/wp-content/themes/delnavazan-theme/assets/css" "$home/stub-state"
+  write_contract_config "$home/domains/delnavazan.com/public_html/wp-config.php" '<?php // live fixture' 'wptest_db'
+  printf '<?php // live fixture\n' > "$home/domains/delnavazan.com/public_html/wp-load.php"
+  write_plugin_identity "$home/domains/delnavazan.com/public_html/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" "${STUB_BUILD:-main-aaaaaaaaaaaa}" "${STUB_DEPLOYED_SCHEMA:-77}"
+  printf '/* live fixture */\n' > "$home/domains/delnavazan.com/public_html/wp-content/themes/delnavazan-theme/assets/css/theme.css"
+  : > "$home/stub.log"
+}
+run_backup_extra(){
+  local home="$1"; shift
+  local remote="${1:-}"; shift || true
+  local prune="${1:-0}"; shift || true
+  env HOME="$home" PATH="$stub:$PATH" DZN_BACKUP_ROOT="$home/backups" DZN_BACKUP_REMOTE="$remote" \
+    DZN_BACKUP_PRUNE_ENABLED="$prune" RCLONE_STUB_ROOT="${RCLONE_STUB_ROOT:-}" \
+    RCLONE_STUB_CORRUPT_FILE="${RCLONE_STUB_CORRUPT_FILE:-}" \
+    RCLONE_STUB_UNEXPECTED_LOG="${RCLONE_STUB_UNEXPECTED_LOG:-}" \
+    DZN_STUB_LOG="$home/stub.log" DZN_STUB_STATE="$home/stub-state" \
+    DZN_STUB_BUILD="${STUB_BUILD:-main-aaaaaaaaaaaa}" DZN_STUB_DEPLOYED_SCHEMA="${STUB_DEPLOYED_SCHEMA:-77}" \
+    DZN_STUB_DB_SCHEMA="${STUB_DB_SCHEMA:-77}" DZN_STUB_ENV="${STUB_ENV:-production}" \
+    bash "$backup_sh" "$@"
+}
+
+# Database-only local fallback keeps format 2 DB points and no file archive.
+db_local_home="$tmp/schedule-db-local"
+make_schedule_home "$db_local_home"
+if ! db_local_out="$(run_backup_extra "$db_local_home" '' 0 --database-only 2>&1)"; then
+  fail "database-only local backup failed: $db_local_out"
+fi
+case "$db_local_out" in *'POINT_KIND=database'*'ROLLBACK_POINT=ok'*) : ;; *) fail "database-only backup markers missing: $db_local_out" ;; esac
+db_local_point="$(printf '%s\n' "$db_local_out" | sed -n 's/^LOCAL_POINT=//p' | head -1)"
+[[ -f "$db_local_point/manifest.json" && -f "$db_local_point/database.sql.gz" && -f "$db_local_point/database.sql.gz.sha256" ]] || fail 'database-only point files missing'
+[[ ! -e "$db_local_point/public_html.tar.gz" ]] || fail 'database-only point unexpectedly contains a file archive'
+grep -Fq '"format": 2' "$db_local_point/manifest.json" || fail 'database-only manifest format not 2'
+grep -Fq '"point_kind": "database"' "$db_local_point/manifest.json" || fail 'database-only manifest point kind missing'
+grep -Fq '"duration_ms":' "$db_local_point/manifest.json" || fail 'database-only manifest duration missing'
+pass 'database-only local point uses format 2, carries duration and has no file archive'
+
+# Remote full push: approved verified upload removes local point and reports report-only retention.
+remote_root="$tmp/rclone-remote"
+mkdir -p "$remote_root"
+remote_home="$tmp/schedule-remote-full"
+make_schedule_home "$remote_home"
+if ! remote_out="$(RCLONE_STUB_ROOT="$remote_root" run_backup_extra "$remote_home" 'rclone-crypt:test-remote' 0 2>&1)"; then
+  fail "remote full backup failed: $remote_out"
+fi
+case "$remote_out" in *'REMOTE_VERIFIED=ok'*'mode=report'*'OFFSITE=ok'*'ROLLBACK_POINT=ok'*) : ;; *) fail "remote full backup markers missing: $remote_out" ;; esac
+remote_stamp="$(printf '%s\n' "$remote_out" | sed -n 's/^LOCAL_POINT=.*\/\([0-9]\{8\}T[0-9]\{6\}Z\)$/\1/p' | head -1)"
+[[ -n "$remote_stamp" ]] || fail 'remote full backup did not report local point stamp'
+remote_point="$remote_root/test-remote/$remote_stamp"
+for file in manifest.json database.sql.gz database.sql.gz.sha256 public_html.tar.gz public_html.tar.gz.sha256; do
+  [[ -s "$remote_point/$file" ]] || fail "remote point missing expected file: $file"
+done
+local_count="$(cd "$remote_home/backups/points" && ls -1 2>/dev/null | grep -Ec '^[0-9]{8}T[0-9]{6}Z$' || true)"
+[[ "$local_count" == '0' ]] || fail "verified remote push must remove local point, found $local_count"
+pass 'remote full upload verifies all five files, removes local point and keeps report-only retention'
+
+# Remote checksum mismatch fails closed and keeps the local point.
+corrupt_home="$tmp/schedule-remote-corrupt"
+make_schedule_home "$corrupt_home"
+if RCLONE_STUB_ROOT="$tmp/rclone-corrupt" RCLONE_STUB_CORRUPT_FILE='database.sql.gz' run_backup_extra "$corrupt_home" 'rclone-crypt:test-remote' 0 >"$tmp/corrupt.out" 2>&1; then
+  fail 'remote upload accepted a remote checksum mismatch'
+fi
+grep -Fq 'remote checksum mismatch' "$tmp/corrupt.out" || fail 'remote checksum mismatch failure reason missing'
+corrupt_count="$(cd "$corrupt_home/backups/points" && ls -1 2>/dev/null | grep -Ec '^[0-9]{8}T[0-9]{6}Z$' || true)"
+[[ "$corrupt_count" == '1' ]] || fail 'remote checksum mismatch must keep the local fallback point'
+corrupt_remote_point="$(find "$tmp/rclone-corrupt/test-remote" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | head -1 || true)"
+[[ -n "$corrupt_remote_point" && ! -e "$corrupt_remote_point/manifest.json" ]] || fail 'failed payload verification must not upload the completion manifest'
+pass 'remote checksum mismatch fails closed and retains local point'
+
+# Remote DB upload uses db/ prefix and db-points local cleanup.
+db_remote_home="$tmp/schedule-remote-db"
+make_schedule_home "$db_remote_home"
+if ! db_remote_out="$(RCLONE_STUB_ROOT="$tmp/rclone-db-remote" run_backup_extra "$db_remote_home" 'rclone-crypt:test-remote' 0 --database-only 2>&1)"; then
+  fail "remote database-only backup failed: $db_remote_out"
+fi
+db_stamp="$(printf '%s\n' "$db_remote_out" | sed -n 's/^LOCAL_POINT=.*\/\([0-9]\{8\}T[0-9]\{6\}Z\)$/\1/p' | head -1)"
+[[ -n "$db_stamp" && -s "$tmp/rclone-db-remote/test-remote/db/$db_stamp/manifest.json" && -s "$tmp/rclone-db-remote/test-remote/db/$db_stamp/database.sql.gz" ]] || fail 'remote database point missing under db/ prefix'
+[[ ! -e "$tmp/rclone-db-remote/test-remote/db/$db_stamp/public_html.tar.gz" ]] || fail 'remote database point unexpectedly contains file archive'
+pass 'remote database-only upload uses db/ prefix with verified files'
+
+# Retention report preserves all remote points; enforcement prunes only complete planned points and preserves incomplete dirs.
+retention_remote="$tmp/rclone-retention-remote"
+mkdir -p "$retention_remote/test-remote"
+cp -R "$remote_point" "$retention_remote/test-remote/$remote_stamp"
+for stamp in 20260101T030000Z 20260102T030000Z 20260103T030000Z 20260104T030000Z 20260105T030000Z 20260106T030000Z 20260107T030000Z 20260108T030000Z 20260109T030000Z; do
+  cp -R "$remote_point" "$retention_remote/test-remote/$stamp"
+done
+mkdir -p "$retention_remote/test-remote/20260110T030000Z"
+cp "$remote_point/manifest.json" "$retention_remote/test-remote/20260110T030000Z/manifest.json"
+retention_home="$tmp/schedule-retention"
+make_schedule_home "$retention_home"
+report_out="$(RCLONE_STUB_ROOT="$retention_remote" run_backup_extra "$retention_home" 'rclone-crypt:test-remote' 0 2>&1)" || fail 'report-only remote retention run failed'
+case "$report_out" in *'mode=report'*'pruned=0'*) : ;; *) fail 'report-only retention mode did not report zero pruned' ;; esac
+report_complete=0
+for d in "$retention_remote/test-remote"/[0-9]*; do [[ -s "$d/public_html.tar.gz" ]] && report_complete=$((report_complete + 1)); done
+[[ "$report_complete" -ge 10 ]] || fail "report-only mode deleted remote complete points ($report_complete remain)"
+[[ -d "$retention_remote/test-remote/20260110T030000Z" ]] || fail 'report-only mode removed incomplete remote dir'
+enforce_home="$tmp/schedule-retention-enforce"
+make_schedule_home "$enforce_home"
+if ! enforce_out="$(RCLONE_STUB_ROOT="$retention_remote" run_backup_extra "$enforce_home" 'rclone-crypt:test-remote' 1 2>&1)"; then fail "enforced remote retention run failed: $enforce_out"; fi
+case "$enforce_out" in *'mode=enforce'*'pruned='*) : ;; *) fail 'enforced retention did not report mode' ;; esac
+[[ -d "$retention_remote/test-remote/20260110T030000Z" ]] || fail 'enforced retention deleted incomplete remote dir'
+enforce_complete=0
+for d in "$retention_remote/test-remote"/[0-9]*; do [[ -s "$d/public_html.tar.gz" ]] && enforce_complete=$((enforce_complete + 1)); done
+[[ "$enforce_complete" -ge 2 && "$enforce_complete" -lt "$report_complete" ]] || fail "enforced retention kept unexpected count: $enforce_complete (report had $report_complete)"
+[[ -d "$retention_remote/test-remote/$(printf '%s\n' "$enforce_out" | sed -n 's/^LOCAL_POINT=.*\/\([0-9]\{8\}T[0-9]\{6\}Z\)$/\1/p' | head -1)" ]] || fail 'enforced retention removed the newly uploaded point'
+pass 'remote retention defaults to report-only and enforcement prunes only complete planned points'
 
 printf 'PASS production backup and rollback source contract\n'

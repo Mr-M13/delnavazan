@@ -201,9 +201,12 @@ the host crontab as its own environment line when rclone is configured:
 DZN_BACKUP_REMOTE=rclone-crypt:delnavazan-rollback-points
 ```
 
-Leave that line out to stay local-only. With it set, the point is pushed, verified and pruned to
-the newest two on the remote, and then the verified local point is removed: the host keeps no
-nightly rollback points. A failed push prints `OFFSITE=failed`, keeps the local point and exits
+Leave that line out to stay local-only. With it set, the point is pushed and every payload file is
+verified against its local SHA-256 on the encrypted remote before the manifest is uploaded last as
+the completion marker; the verified local point is then removed so the host keeps no nightly
+rollback points. Remote tier pruning is report-only by default (`DZN_BACKUP_PRUNE_ENABLED=0`) and
+only runs after complete remote backups and retention safety have been demonstrated and the setting
+is explicitly enabled. A failed push prints `OFFSITE=failed`, keeps the local point and exits
 non-zero and therefore mails cron, because a silent off-site gap defeats the copy. Setting up rclone
 stays an **owner action**: neither the workflow nor an agent configures a remote or stores a crypt
 password.
@@ -220,10 +223,44 @@ only copy stays on the host. The first run after adding the line must report `OF
 `skipped` in the log is a defect, not a preference.
 
 Re-dispatching the workflow is safe by design: the script copies are rewritten from the pinned SHA,
-the cron line is left alone because its marker is present, and the run simply takes another point
-(the remote keeps the newest two; the local point is removed after the verified push). Do not dispatch it while a deploy is running — both share the
-`delnavazan-production-deploy` concurrency group, so GitHub serializes them, but a queued deploy is a
-reason to wait.
+each cron line is left alone because its marker is present, and the run takes another full point
+with off-site copy deliberately disabled for that install step. Do not dispatch it while a deploy
+is running — both share the `delnavazan-production-deploy` concurrency group, so GitHub serializes
+them, but a queued deploy is a reason to wait.
+
+### Schedule, database-only points and tiered retention
+
+The protected host-tooling workflow maintains two append-only cron entries (both inherit the
+existing `DZN_BACKUP_REMOTE` environment line; neither enables pruning):
+
+```cron
+7 3 * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" >> "$HOME/backups/delnavazan-rollback-points/cron.log" 2>&1
+23 * * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" --database-only >> "$HOME/backups/delnavazan-rollback-points/database-cron.log" 2>&1
+```
+
+- **Full points** remain format 1 at `points/<stamp>` and remote `<DZN_BACKUP_REMOTE>/<stamp>`, now
+  including `point_kind`, `started_utc`, `completed_utc`, `duration_ms`, `retention_policy` and the
+  existing manifest/sidecar hashes. Daily full retention keeps the newest point per UTC date for 7
+  days, the newest per ISO week for 4 weeks and the newest per calendar month for 3 months; weekly
+  and monthly retention reuse eligible daily points. At least two complete verified points are
+  always retained.
+- **Database-only points** (`--database-only`) are format 2 at `db-points/<stamp>` and remote
+  `<DZN_BACKUP_REMOTE>/db/<stamp>` with `point_kind: database`, the database file/sidecar/SHA-256
+  and duration metadata. The hourly schedule retains the newest 24 complete database points plus
+  the newest point per UTC date for 7 days (reusing hourly points for daily database retention).
+- **Atomic completion:** payload files are uploaded and checked remotely before `manifest.json` is
+  uploaded last and verified. A point is complete only when every expected file and both sidecars
+  exist; incomplete uploads are never treated as complete and are never pruned automatically.
+- **Pruning safety:** `DZN_BACKUP_PRUNE_ENABLED` defaults to `0` (report-only retention plan).
+  Setting it to exact `1` enables deletion of complete remote points outside the tier plan; the
+  script refuses an empty/unavailable retention plan, never prunes incomplete timestamps, and
+  always keeps at least two complete points. Database points are restored only when the deployed
+  build/schema pair matches the manifest; the full-point restore tool remains
+  `deployment/qa/restore-point.sh`.
+- **Observability:** full points log to `backup-point.log`; database points log to
+  `database-point.log`; cron stdout is captured in `cron.log` and `database-cron.log`. Each run
+  records `DURATION_MS`, compressed sizes and remote verification markers for measurement and
+  backup-health monitoring.
 
 **Restore remains operator-only and never runs from CI.** The workflow copies
 `restore-point.sh` to the host so the operator can use it by hand; it never invokes it, never opens a
@@ -327,9 +364,13 @@ ever purged, so unrelated content on the remote is never deleted.
 The host is not the archive. When `DZN_BACKUP_REMOTE` is configured it keeps **no** nightly
 rollback points; the two durable points live on the encrypted remote. It keeps only:
 
-- `~/backups/delnavazan-rollback-points/points` — empty after a verified push
+- `~/backups/delnavazan-rollback-points/points` — empty after a verified full push
   (`LOCAL_POINT=removed`); two local points remain only when no remote is configured or a push
   fails;
+- `~/backups/delnavazan-rollback-points/db-points` — empty after a verified database-only push;
+  the newest two local database points remain only when no remote is configured or a push fails;
+- `~/backups/delnavazan-rollback-points/database-point.log` and `database-cron.log` — database-only
+  run and cron logs;
 - `~/backups/delnavazan-production-cutover` — the newest **1** complete deploy preflight
   directory for the immediate rollback of the current release. Older complete preflight
   directories are removed whole, including their `database.sql`, `before.json` and
@@ -388,11 +429,13 @@ Expected output:
 
 ```
 LOCAL_POINT=/home/<user>/backups/delnavazan-rollback-points/points/20261116T031700Z
+POINT_KIND=full
 BUILD=main-<12 hex>
 SCHEMA=<n>
 DB_SHA256=<64 hex>
 FILES_SHA256=<64 hex>
 KB=<db>/<files>
+DURATION_MS=<milliseconds>
 POINT=<remote>/20261116T031700Z   # with a configured remote; LOCAL_POINT=removed
 OFFSITE=ok
 ROLLBACK_POINT=ok
@@ -401,7 +444,10 @@ ROLLBACK_POINT=ok
 The tool refuses, changing nothing, when the WordPress root is not a production installation,
 when WP-CLI is missing, when the deployed build identity is not `main-<12 hex>`, when the schema
 option is not numeric, or when either archive fails gzip, tar or SHA-256 verification. A failed
-run leaves no half-written point.
+full run leaves no half-written point. `--database-only` produces a verified format 2
+database-only point under `db-points`/`db/` with no file archive; restore it only alongside a
+matching deployed build/schema after the documented pre-restore safety export and maintenance
+barrier checks (or restore the latest matching full point when files also need recovery).
 
 ## 6. Restore procedure
 

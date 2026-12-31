@@ -65,6 +65,83 @@ final class CanonicalAttendanceRepository {
      * never presented as a current review item. This is the same schedule discipline the protected
      * occurrence read enforces.
      */
+    /** Joined review-queue projection with authoritative class identity inputs. */
+    private function reviewSelectSql():string{
+        return "SELECT c.*,
+            l.id joined_lesson_id,l.uid lesson_uid,l.reference_code lesson_reference,l.lesson_type,l.canonical_sequence lesson_sequence,
+            l.record_model lesson_record_model,l.lifecycle_state lesson_state,l.archived_at lesson_archived_at,
+            l.student_id lesson_student_id,l.teacher_id lesson_teacher_id,l.course_id lesson_course_id,
+            l.enrolment_id lesson_enrolment_id,l.term_id lesson_term_id,l.teacher_assignment_id lesson_teacher_assignment_id,
+            l.canonical_replacement_origin_lesson_id replacement_origin_lesson_id,
+            v.id joined_version_id,v.uid version_uid,v.version_number,v.starts_at_utc version_starts_at_utc,v.ends_at_utc version_ends_at_utc,
+            v.schedule_timezone version_timezone,v.local_wall_date version_local_date,v.local_wall_time version_local_time,
+            v.applicable_slot version_applicable_slot,v.superseded_at version_superseded_at,
+            v.enrolment_id version_enrolment_id,v.term_id version_term_id,v.teacher_id version_teacher_id,
+            v.teacher_assignment_id version_teacher_assignment_id,
+            s.id joined_student_id,s.display_name student_name,s.reference_code student_reference,s.uid student_uid,s.status student_status,
+            t.id joined_teacher_id,t.display_name teacher_name,t.english_name teacher_english_name,t.persian_name teacher_persian_name,
+            t.reference_code teacher_reference,t.uid teacher_uid,t.status teacher_status,
+            co.id joined_course_id,co.uid course_uid,co.name_fa course_name_fa,co.name_en course_name_en,
+            ins.id joined_instrument_id,ins.uid instrument_uid,ins.name_fa instrument_name_fa,ins.name_en instrument_name_en,
+            term.id joined_term_id,term.uid term_uid,term.reference_code term_reference,term.sequence_number term_sequence,
+            term.lesson_allocation term_lesson_allocation,term.lifecycle_state term_state,
+            en.id joined_enrolment_id,en.uid enrolment_uid,en.reference_code enrolment_reference,en.lifecycle_state enrolment_state,
+            origin.id origin_lesson_id,origin.canonical_sequence origin_sequence,origin.lesson_type origin_type
+            FROM {$this->p}canonical_attendance_cases c
+            LEFT JOIN {$this->p}lessons l ON l.id=c.lesson_id
+            LEFT JOIN {$this->p}canonical_lesson_schedule_versions v ON v.id=c.schedule_version_id AND v.lesson_id=c.lesson_id
+            LEFT JOIN {$this->p}students s ON s.id=c.student_id
+            LEFT JOIN {$this->p}teachers t ON t.id=c.teacher_id
+            LEFT JOIN {$this->p}courses co ON co.id=l.course_id
+            LEFT JOIN {$this->p}instruments ins ON ins.id=co.instrument_id
+            LEFT JOIN {$this->p}terms term ON term.id=c.term_id
+            LEFT JOIN {$this->p}enrolments en ON en.id=c.enrolment_id
+            LEFT JOIN {$this->p}lessons origin ON origin.id=l.canonical_replacement_origin_lesson_id";
+    }
+
+    /**
+     * Current review queue with authoritative joins and lightweight SQL filters.
+     * The controller remains read-only; no command/authority write occurs here.
+     *
+     * @param array{q?:string,class_type?:string,date_start_utc?:string,date_end_utc?:string} $filters
+     * @return array<int,object>
+     */
+    public function reviewQueueDetailed(int $limit=100,array $filters=array()):array{
+        global $wpdb;$limit=max(1,min(250,$limit));
+        $where=array(
+            "c.state IN ('open','ready_for_review','settlement_pending')",
+            "(v.id IS NULL OR (v.applicable_slot=1 AND v.superseded_at IS NULL))",
+            "NOT EXISTS (SELECT 1 FROM {$this->p}lesson_reschedule_proposals rp WHERE rp.lesson_id=c.lesson_id AND rp.created_at>=c.created_at AND (rp.state IN ('committing','accepted') OR (rp.state='pending' AND (rp.expires_at IS NULL OR rp.expires_at>UTC_TIMESTAMP()))))",
+        );
+        $params=array();
+        $q=trim((string)($filters['q']??''));
+        if($q!==''){
+            $like='%'.$wpdb->esc_like($q).'%';
+            $where[]="(s.display_name LIKE %s OR s.reference_code LIKE %s OR s.uid LIKE %s OR t.display_name LIKE %s OR t.english_name LIKE %s OR t.persian_name LIKE %s OR t.reference_code LIKE %s OR t.uid LIKE %s)";
+            array_push($params,$like,$like,$like,$like,$like,$like,$like,$like);
+        }
+        $type=(string)($filters['class_type']??'');
+        if($type==='introductory')$where[]="l.lesson_type='introductory'";
+        elseif($type==='replacement')$where[]="l.lesson_type='replacement'";
+        elseif($type==='regular')$where[]="(l.lesson_type='standard' AND l.record_model='canonical_term_lesson_v1')";
+        $start=trim((string)($filters['date_start_utc']??''));$end=trim((string)($filters['date_end_utc']??''));
+        if($start!==''&&$end!==''){$where[]="v.starts_at_utc>=%s AND v.starts_at_utc<%s";$params[]=$start;$params[]=$end;}
+        $sql=$this->reviewSelectSql().' WHERE '.implode(' AND ',$where)." ORDER BY c.occurrence_start_utc ASC,c.id ASC LIMIT {$limit}";
+        if($params)$sql=$wpdb->prepare($sql,...$params);
+        $rows=$wpdb->get_results($sql);
+        if($wpdb->last_error!=='')throw new \RuntimeException('canonical_attendance_review_queue_read_failed');
+        return is_array($rows)?$rows:array();
+    }
+
+    /** Joined case projection for server-side identity validation before a review command. */
+    public function reviewCaseDetailed(int $caseId):?object{
+        global $wpdb;
+        $sql=$wpdb->prepare($this->reviewSelectSql().' WHERE c.id=%d LIMIT 1',$caseId);
+        $row=$wpdb->get_row($sql);
+        if($wpdb->last_error!=='')throw new \RuntimeException('canonical_attendance_review_case_read_failed');
+        return $row?:null;
+    }
+
     public function reviewQueue(int $limit=100):array{
         global $wpdb;$limit=max(1,min(250,$limit));
         // A pending or accepted replacement proposal is an in-progress party-led resolution. It is

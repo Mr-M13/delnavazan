@@ -738,6 +738,16 @@ is optional strict parity. Docker is required only for the runtime suites.
   job retains the disposable MariaDB/WordPress persistence and coverage proof, extended for adjacent
   same-day periods, adding periods without changing earlier periods/other instruments and downstream
   coverage.
+  The canonical attendance review queue presentation is covered by
+  `php platform/tests/attendance-review-presentation-unit.php` and
+  `php platform/tests/attendance-review-contract.php` in the `PHP source contracts` job: authoritative
+  Lesson/exact-schedule-version occurrence identity, student/teacher Support View shortcuts,
+  instrument/course/class-type/session and Academy-timezone scheduled-time display, plain-language
+  review reasons distinguishing student absence requests/provider anomalies/teacher non-delivery/
+  other, reliable teacher/student presence duration with explicit unavailable/unverified evidence,
+  expandable technical details for internal IDs/UTC fields/blocker codes/audit history, lightweight
+  search/filter without new infrastructure, reassessment-first canonical commands, and server/UI
+  refusal of consequential commands where class identity is missing, historical or conflicting.
   The direct (no-intro) Term renewal surface is covered by
   `php platform/tests/direct-term-renewal-contract.php` and
   `php platform/tests/direct-term-renewal-unit.php`: an Administrator sends a payment link for an

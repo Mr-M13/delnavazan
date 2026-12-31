@@ -85,8 +85,9 @@ $assert(str_contains($financeOrchestration, 'LessonFinanceCaptureContext::forCom
 $assert(str_contains($read('src/Core/Application/Finance/LessonFinanceCaptureRecoveryService.php'), "DEBT_REASON='snapshot_missing_for_lesson'") && str_contains($financeOrchestration, 'recordPending'), 'A Finance capture blocker must leave a durable, retryable operator debt');
 $attendanceRepository = $read('src/Core/Infrastructure/Repository/CanonicalAttendanceRepository.php');
 $reviewController = $read('src/Admin/Controller/AttendanceReviewController.php');
-$assert(str_contains($attendanceRepository, 'public function currentAnomaliesForCase(') && str_contains($reviewController, 'currentAnomaliesForCase'), 'The review queue must show only the anomalies raised by the latest assessment');
-$assert(!str_contains($reviewController, 'anomaliesForCase('), 'The review screen must not present append-only anomaly history as current');
+$reviewRead = $read('src/Core/Application/CanonicalAttendanceReviewQueueReadService.php');
+$assert(str_contains($attendanceRepository, 'public function currentAnomaliesForCase(') && str_contains($reviewRead, 'currentAnomaliesForCase'), 'The review queue must show only the anomalies raised by the latest assessment');
+$assert(!str_contains($reviewController, 'anomaliesForCase(') && !str_contains($reviewRead, 'anomaliesForCase('), 'The review screen must not present append-only anomaly history as current');
 $assert(str_contains($reviewController, 'wp_generate_uuid4()') && str_contains($reviewController, 'type="hidden" name="operator_key"') && !str_contains($reviewController, 'minlength="24"'), 'The review form must generate its idempotency key instead of asking the operator to type one');
 $assert(str_contains($reviewController, 'attendance_reason') && str_contains($reviewController, "'stale_case_version'") && str_contains($reviewController, 'error_log('), 'A refused review command must log the cause and show a controlled operator reason');
 $assert(str_contains($reviewController, 'Reassess evidence first') && str_contains($reviewController, 'Settle delivered') && str_contains($reviewController, 'without changing the Lesson outcome'), 'The review screen must explain reassessment and each outcome in plain language');

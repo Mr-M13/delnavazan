@@ -512,10 +512,11 @@ if ($mode === 'setup') {
         array(4, '15:00:00', '14:00:00', 'preferred', 'inactive', 'UTC'),
         array(5, '09:05:00', '09:50:00', 'preferred', 'active', 'UTC'),
         array(6, '09:00:00', '10:00:00', 'preferred', 'active', 'Asia/Tehran'),
+        array(7, '09:00:00', '10:00:00', 'blocked', 'active', 'UTC', null),
     );
     foreach ($rules as $index => $rule) {
         $inserted = $wpdb->insert($p . 'teacher_availability_rules', array(
-            'profile_id' => $profileId, 'teacher_id' => $teacherId, 'instrument_id' => 7,
+            'profile_id' => $profileId, 'teacher_id' => $teacherId, 'instrument_id' => count($rule) > 6 ? $rule[6] : 7,
             'weekday' => $rule[0], 'local_start_time' => $rule[1], 'local_end_time' => $rule[2],
             'state' => $rule[3], 'timezone' => $rule[5], 'status' => $rule[4], 'version' => 1,
             'reason_code' => $rule[4] === 'inactive' ? 'teacher_self_service_schedule' : null,
@@ -524,7 +525,7 @@ if ($mode === 'setup') {
         dzn_release_diagnostic_runtime_assert($inserted !== false, 'availability rule fixture failed: ' . $index . ' ' . $wpdb->last_error);
     }
     $stateInserted = $wpdb->insert($p . 'teacher_availability_instrument_states', array(
-        'teacher_id' => $teacherId, 'instrument_id' => 7, 'status' => 'active', 'version' => 1,
+        'teacher_id' => $teacherId, 'instrument_id' => 7, 'status' => 'configured', 'version' => 1,
         'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
     ));
     dzn_release_diagnostic_runtime_assert($stateInserted !== false, 'availability instrument state fixture failed: ' . $wpdb->last_error);
@@ -557,13 +558,14 @@ if ($mode === 'setup') {
         'display_name' => 'Synthetic Review Student Secret', 'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
     ), 'review student fixture');
     $teacherId = $insert('teachers', array(
-        'uid' => $uid('RDT'), 'reference_code' => 'DZN-TRM-RD999999', 'status' => 'active',
+        'uid' => $uid('RDT'), 'reference_code' => 'DZN-TCH-RD999999', 'status' => 'active',
         'display_name' => 'Synthetic Review Teacher Secret', 'timezone' => 'UTC',
         'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
     ), 'review teacher fixture');
     $enrolmentId = $insert('enrolments', array(
         'uid' => $uid('RDE'), 'reference_code' => 'DZN-ENR-RD999999', 'student_id' => $studentId, 'teacher_id' => $teacherId,
-        'course_id' => $courseId, 'status' => 'active', 'record_model' => 'canonical_student_course_v1',
+        'course_id' => $courseId, 'status' => 'canonical', 'record_model' => 'canonical_student_course_v1',
+        'accepted_service_arrangement_id' => null, 'direct_source' => 'operator_term_renewal',
         'lifecycle_state' => 'current', 'applicable_slot' => 1, 'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
     ), 'review enrolment fixture');
     $termId = $insert('terms', array(
@@ -590,22 +592,27 @@ if ($mode === 'setup') {
         'starts_at_utc' => $startA, 'ends_at_utc' => $endA, 'duration_minutes' => 30, 'buffer_minutes' => 0,
         'duration_source' => 'course_default', 'occupied_ends_at_utc' => $endA,
         'schedule_timezone' => 'UTC', 'local_wall_date' => '2031-01-02', 'local_wall_time' => '03:04:00',
-        'availability_basis' => 'teacher_availability', 'reason_code' => 'scheduled',
+        'availability_basis' => 'within_availability', 'reason_code' => 'scheduled',
         'evidence_channel' => 'staff_record', 'evidence_reference_digest' => hash('sha256', 'rd-review-schedule'),
         'evidence_at' => $now, 'created_at' => $now, 'created_by' => 1,
     ), 'review schedule version fixture');
+    $policyId = $insert('canonical_attendance_cutover_policies', array(
+        'uid' => $uid('RDP'), 'policy_version' => 'rd-fixture-policy-v1', 'cutover_utc' => '2026-01-01 00:00:00',
+        'rule_version' => 'canonical_attendance_presence_v3', 'threshold_seconds' => 1200,
+        'pre_grace_seconds' => 1800, 'post_grace_seconds' => 1800, 'created_at' => $now, 'created_by' => 1,
+    ), 'review cutover policy fixture');
     $caseA = $insert('canonical_attendance_cases', array(
         'uid' => $uid('RDC'), 'lesson_id' => $lessonId, 'schedule_version_id' => $versionId, 'enrolment_id' => $enrolmentId,
         'term_id' => $termId, 'student_id' => $studentId, 'teacher_id' => $teacherId, 'teacher_assignment_id' => $assignmentId,
         'occurrence_start_utc' => $startA, 'occurrence_end_utc' => $endA, 'window_end_utc' => $windowA,
-        'rule_version' => 'canonical_attendance_presence_v3', 'cutover_policy_id' => 1, 'state' => 'ready_for_review',
+        'rule_version' => 'canonical_attendance_presence_v3', 'cutover_policy_id' => $policyId, 'state' => 'ready_for_review',
         'case_version' => 1, 'latest_decision_id' => null, 'created_at' => $now, 'created_by' => 1, 'updated_at' => $now, 'updated_by' => 1,
     ), 'review attendance case A fixture');
     $caseB = $insert('canonical_attendance_cases', array(
         'uid' => $uid('RDC'), 'lesson_id' => $lessonId, 'schedule_version_id' => 999999, 'enrolment_id' => $enrolmentId,
         'term_id' => $termId, 'student_id' => $studentId, 'teacher_id' => $teacherId, 'teacher_assignment_id' => $assignmentId,
         'occurrence_start_utc' => $startB, 'occurrence_end_utc' => $endB, 'window_end_utc' => $windowB,
-        'rule_version' => 'canonical_attendance_presence_v3', 'cutover_policy_id' => 1, 'state' => 'ready_for_review',
+        'rule_version' => 'canonical_attendance_presence_v3', 'cutover_policy_id' => $policyId, 'state' => 'ready_for_review',
         'case_version' => 1, 'latest_decision_id' => null, 'created_at' => $now, 'created_by' => 1, 'updated_at' => $now, 'updated_by' => 1,
     ), 'review attendance case B fixture');
     $insert('canonical_attendance_evidence', array(

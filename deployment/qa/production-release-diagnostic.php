@@ -2840,7 +2840,7 @@ $teacherAvailabilityIntegrity = (static function () use ($wpdb, $p): array {
         $activeScopes = array(); $activeTeachers = array(); $teacherLoadable = array();
         $scoped = array();
         $ruleStatusAllowlist = array('active','inactive');
-        $ruleStateAllowlist = array('preferred','requestable');
+        $ruleStateAllowlist = array('preferred','requestable','blocked');
         foreach ($rules as $row) {
             $status = (string) ($row['status'] ?? '');
             $state = (string) ($row['state'] ?? '');
@@ -2926,7 +2926,7 @@ $teacherAvailabilityIntegrity = (static function () use ($wpdb, $p): array {
     if ($statesRead) {
         $stateStatusCounts = array();
         foreach ($stateRows as $row) {
-            $key = in_array((string) ($row['status'] ?? ''), array('active','inactive','configured_empty'), true) ? (string) $row['status'] : 'other';
+            $key = in_array((string) ($row['status'] ?? ''), array('configured','inactive'), true) ? (string) $row['status'] : 'other';
             $stateStatusCounts[$key] = ($stateStatusCounts[$key] ?? 0) + 1;
         }
         ksort($stateStatusCounts);

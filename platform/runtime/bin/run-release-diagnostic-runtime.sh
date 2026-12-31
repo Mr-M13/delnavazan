@@ -418,15 +418,15 @@ availability = availability_diag.get('teacher_availability_integrity') or {}
 availability_status = availability.get('read_status') or {}
 check(availability.get('read_only') is True and availability_status.get('rules') == 'ok' and availability_status.get('profiles') == 'ok' and availability_status.get('instrument_states') == 'ok', 'availability: aggregate probe must be readable and read-only')
 for key, expected in {
-    'rules_total': 8, 'active_rules': 7, 'active_rules_without_instrument': 0, 'active_editor_loadable_rules': 6,
+    'rules_total': 9, 'active_rules': 8, 'active_rules_without_instrument': 1, 'active_editor_loadable_rules': 7,
     'active_skipped_by_editor_rules': 1, 'active_end_not_after_start_rules': 1, 'active_unaligned_rules': 1,
     'active_weekday_invalid_rules': 0, 'active_timezone_mismatch_rules': 1, 'active_invalid_timezone_rules': 0,
     'active_rules_without_profile': 0, 'active_overlap_pairs': 1, 'active_adjacent_pairs': 1,
-    'active_teacher_instrument_scopes': 1, 'active_teachers': 1, 'active_teachers_with_only_skipped_rules': 0,
+    'active_teacher_instrument_scopes': 2, 'active_teachers': 1, 'active_teachers_with_only_skipped_rules': 0,
     'inactive_editor_skipped_rules': 1, 'instrument_states_total': 1,
 }.items():
     check(availability.get(key) == expected, 'availability: expected ' + key + '=' + str(expected) + ' got ' + str(availability.get(key)))
-check(availability.get('rules_by_status') == {'active': 7, 'inactive': 1} and availability.get('rules_by_state') == {'preferred': 8} and availability.get('instrument_states_by_status') == {'active': 1}, 'availability: grouped status/state counts wrong')
+check(availability.get('rules_by_status') == {'active': 8, 'inactive': 1} and availability.get('rules_by_state') == {'blocked': 1, 'preferred': 8} and availability.get('instrument_states_by_status') == {'configured': 1}, 'availability: grouped status/state counts wrong')
 check(availability.get('profiles_by_status') == {'active': 1}, 'availability: profile status count wrong')
 availability_section_raw = json.dumps(availability)
 for forbidden_text in ('424242', '09:00:00', '10:00:00', 'Asia/Tehran', 'Synthetic Release Diagnostic Teacher'):
@@ -453,7 +453,7 @@ check(case_a.get('teacher_presence_status') == 'unavailable' and case_a.get('stu
 check(case_b.get('identity_reliable') is False and case_b.get('identity_status') == 'unverified' and case_b.get('identity_issues') == ['schedule_version_relationship_missing'], 'attendance_review_presentation: case B identity wrong')
 check(case_b.get('class_type') == 'regular' and case_b.get('category') == 'teacher_non_delivery' and case_b.get('categories') == ['teacher_non_delivery'] and case_b.get('scheduled_time_available') is False and case_b.get('absence_request_count') == 0 and case_b.get('claim_count') == 1 and case_b.get('technical_details_present') is True, 'attendance_review_presentation: case B fields wrong')
 review_section_raw = json.dumps(review_diag)
-for forbidden_text in ('Synthetic Review Student Secret', 'Synthetic Review Teacher Secret', 'DZN-STU-RD999999', 'DZN-TRM-RD999999', 'DZN-ENR-RD999999', 'DZN-TRM-RDTERM', 'RD-LESSON-1', '2031-01-02', '2031-01-03', '2030-12-30', '2030-12-31', 'student_advance_absence', 'teacher_delivery_issue'):
+for forbidden_text in ('Synthetic Review Student Secret', 'Synthetic Review Teacher Secret', 'DZN-STU-RD999999', 'DZN-TCH-RD999999', 'DZN-ENR-RD999999', 'DZN-TRM-RDTERM', 'RD-LESSON-1', '2031-01-02', '2031-01-03', '2030-12-30', '2030-12-31', 'student_advance_absence', 'teacher_delivery_issue'):
     check(forbidden_text not in review_section_raw, 'attendance_review_presentation: private value leaked: ' + forbidden_text)
 
 failed = load('failed_reads')

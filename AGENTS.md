@@ -1109,6 +1109,13 @@ is optional strict parity. Docker is required only for the runtime suites.
   before WordPress loads without changing `DISABLE_WP_CRON`), a version-2 cron fixture with invalid
   timestamps and unknown recurrence text fails closed with sanitized labels/no fabricated next run
   and unchanged storage, and a missing plugin root still reports hook observability unavailable.
+  The same runtime proof seeds synthetic availability rules and proves the sanitized aggregate-only
+  `teacher_availability_integrity` section reports invalid/reversed/unaligned/overlap/adjacent/
+  timezone-mismatch counts without teacher identifiers or rule values, and proves
+  `attendance_review_presentation` executes the deployed review read service read-only with
+  identity/category/class-type/presence/rule/Support-View/technical-detail counters, failing closed
+  (`read_failed`, no rows) when the attendance table is missing; database checksums remain
+  unchanged and no names or personal data are emitted.
   The restore-point database fallback proof is covered by
   `platform/runtime/bin/run-restore-point-fallback-runtime.sh`, which provisions a fresh disposable
   stack and drives the real `restore-point.sh` direct dump/import fallback functions inside the same

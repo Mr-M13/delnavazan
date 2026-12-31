@@ -490,6 +490,44 @@ if ($mode === 'setup') {
     dzn_release_diagnostic_runtime_assert($jobInserted !== false, 'student verification direct-term job fixture failed: ' . $wpdb->last_error);
     $jobId = (int) $wpdb->insert_id;
     echo json_encode(array('student_verification_fixture' => true, 'student_id' => $studentId, 'enrolment_id' => $enrolmentId, 'offer_id' => $offerId, 'exception_id' => $exceptionId, 'direct_term_job_id' => $jobId, 'legacy_lesson_id' => $legacyLessonId)), "\n";
+} elseif ($mode === 'availability_fixture') {
+    $now = gmdate('Y-m-d H:i:s');
+    $teacherId = 424242;
+    $wpdb->query($wpdb->prepare("DELETE FROM {$p}teacher_availability_rules WHERE teacher_id=%d", $teacherId));
+    $wpdb->query($wpdb->prepare("DELETE FROM {$p}teacher_availability_profiles WHERE teacher_id=%d", $teacherId));
+    $wpdb->query($wpdb->prepare("DELETE FROM {$p}teacher_availability_instrument_states WHERE teacher_id=%d", $teacherId));
+    $profileInserted = $wpdb->insert($p . 'teacher_availability_profiles', array(
+        'teacher_id' => $teacherId, 'timezone' => 'UTC', 'status' => 'active', 'version' => 1,
+        'reason_code' => null, 'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+    ));
+    dzn_release_diagnostic_runtime_assert($profileInserted !== false, 'availability profile fixture failed: ' . $wpdb->last_error);
+    $profileId = (int) $wpdb->insert_id;
+    $rules = array(
+        array(1, '09:00:00', '10:00:00', 'preferred', 'active', 'UTC'),
+        array(1, '10:00:00', '11:00:00', 'preferred', 'active', 'UTC'),
+        array(2, '12:00:00', '11:00:00', 'preferred', 'active', 'UTC'),
+        array(3, '09:00:00', '11:00:00', 'preferred', 'active', 'UTC'),
+        array(3, '10:00:00', '12:00:00', 'preferred', 'active', 'UTC'),
+        array(4, '15:00:00', '14:00:00', 'preferred', 'inactive', 'UTC'),
+        array(5, '09:05:00', '09:50:00', 'preferred', 'active', 'UTC'),
+        array(6, '09:00:00', '10:00:00', 'preferred', 'active', 'Asia/Tehran'),
+    );
+    foreach ($rules as $index => $rule) {
+        $inserted = $wpdb->insert($p . 'teacher_availability_rules', array(
+            'profile_id' => $profileId, 'teacher_id' => $teacherId, 'instrument_id' => 7,
+            'weekday' => $rule[0], 'local_start_time' => $rule[1], 'local_end_time' => $rule[2],
+            'state' => $rule[3], 'timezone' => $rule[5], 'status' => $rule[4], 'version' => 1,
+            'reason_code' => $rule[4] === 'inactive' ? 'teacher_self_service_schedule' : null,
+            'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+        ));
+        dzn_release_diagnostic_runtime_assert($inserted !== false, 'availability rule fixture failed: ' . $index . ' ' . $wpdb->last_error);
+    }
+    $stateInserted = $wpdb->insert($p . 'teacher_availability_instrument_states', array(
+        'teacher_id' => $teacherId, 'instrument_id' => 7, 'status' => 'active', 'version' => 1,
+        'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+    ));
+    dzn_release_diagnostic_runtime_assert($stateInserted !== false, 'availability instrument state fixture failed: ' . $wpdb->last_error);
+    echo json_encode(array('availability_fixture' => true, 'profile_id' => $profileId, 'rule_count' => count($rules))), "\n";
 } elseif ($mode === 'snapshot_after_salt_delete') {
     $placeholders = implode(',', array_fill(0, count($saltOptions), '%s'));
     $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name IN ({$placeholders})", ...$saltOptions));

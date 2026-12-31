@@ -153,6 +153,14 @@ run_diagnostic student_verification DZN-STU-000035
 helper_run snapshot "$state_dir/student_verification.after.json"
 assert_snapshot_equal "$state_dir/student_verification.before.json" "$state_dir/student_verification.after.json" student_verification
 
+# Synthetic teacher-availability rule shapes and attendance review presentation read: proves
+# sanitized aggregate-only diagnostic fields (no identifiers/values/names) and zero writes.
+helper_run availability_fixture "$state_dir/availability-fixture.json"
+helper_run snapshot "$state_dir/availability.before.json"
+run_diagnostic availability_rule_fixture
+helper_run snapshot "$state_dir/availability.after.json"
+assert_snapshot_equal "$state_dir/availability.before.json" "$state_dir/availability.after.json" availability_rule_fixture
+
 helper_run break_reads "$state_dir/break-reads.json"
 run_scenario failed_reads
 
@@ -403,6 +411,30 @@ check(len(student_ver.get('enrolments') or []) == 1, 'student_verification: synt
 check(len(student_ver.get('commercial_offers') or []) == 1, 'student_verification: synthetic Offer must be present')
 check((student_ver.get('summary') or {}).get('enrolment_count') == 1 and (student_ver.get('summary') or {}).get('offer_count') == 1, 'student_verification: summary counts wrong')
 
+availability_diag = load('availability_rule_fixture')
+availability = availability_diag.get('teacher_availability_integrity') or {}
+availability_status = availability.get('read_status') or {}
+check(availability.get('read_only') is True and availability_status.get('rules') == 'ok' and availability_status.get('profiles') == 'ok' and availability_status.get('instrument_states') == 'ok', 'availability: aggregate probe must be readable and read-only')
+for key, expected in {
+    'rules_total': 8, 'active_rules': 7, 'active_editor_loadable_rules': 6, 'active_skipped_by_editor_rules': 1,
+    'active_end_not_after_start_rules': 1, 'active_unaligned_rules': 1, 'active_weekday_invalid_rules': 0,
+    'active_timezone_mismatch_rules': 1, 'active_invalid_timezone_rules': 0, 'active_rules_without_profile': 0,
+    'active_overlap_pairs': 1, 'active_adjacent_pairs': 1, 'active_teacher_instrument_scopes': 1,
+    'active_teachers': 1, 'active_teachers_with_only_skipped_rules': 0, 'inactive_editor_skipped_rules': 1,
+    'instrument_states_total': 1,
+}.items():
+    check(availability.get(key) == expected, 'availability: expected ' + key + '=' + str(expected) + ' got ' + str(availability.get(key)))
+check(availability.get('rules_by_status') == {'active': 7, 'inactive': 1} and availability.get('instrument_states_by_status') == {'active': 1}, 'availability: grouped status counts wrong')
+check(availability.get('profiles_by_status') == {'active': 1}, 'availability: profile status count wrong')
+availability_raw = open(os.path.join(base, 'availability_rule_fixture.json'), encoding='utf-8').read()
+for forbidden_text in ('424242', '09:00:00', '10:00:00', 'Asia/Tehran', 'Synthetic Release Diagnostic Teacher'):
+    check(forbidden_text not in availability_raw, 'availability: raw identifier/value leaked: ' + forbidden_text)
+review_diag = availability_diag.get('attendance_review_presentation') or {}
+check(review_diag.get('read_only') is True and review_diag.get('service_loaded') is True and review_diag.get('read_status') == 'ok', 'attendance_review_presentation: read service must execute read-only')
+check(isinstance(review_diag.get('queue_count'), int) and isinstance(review_diag.get('cases'), list) and isinstance(review_diag.get('timezone'), str) and review_diag.get('timezone') != '', 'attendance_review_presentation: queue summary shape invalid')
+for key in ('identity_issue_counts', 'category_counts', 'class_type_counts', 'teacher_presence_status_counts', 'student_presence_status_counts', 'rule_summary_status_counts'):
+    check(isinstance(review_diag.get(key), dict), 'attendance_review_presentation: missing counter map ' + key)
+
 failed = load('failed_reads')
 isolated_checks(failed, 'failed_reads', expected_schema=None)
 migration = failed.get('migration_readiness') or {}
@@ -428,6 +460,8 @@ actors = (failed.get('meet_operational') or {}).get('attendance_actors') or {}
 check(actors.get('pending_settlements_count') is None, 'failed_reads: pending settlements count null')
 check(actors.get('pending_settlements_read') == 'read_failed', 'failed_reads: pending settlements read_failed')
 check(failed.get('attendance_cases') is None, 'failed_reads: grouped attendance_cases null')
+failed_review = failed.get('attendance_review_presentation') or {}
+check(failed_review.get('read_only') is True and failed_review.get('read_status') == 'read_failed' and failed_review.get('cases') is None, 'failed_reads: attendance review presentation must fail closed without leaking rows')
 missing_root = load('missing_plugin_root')
 isolated_checks(missing_root, 'missing_plugin_root', expected_schema=None, expected_plugin_root=False)
 bootstrap = missing_root.get('isolated_bootstrap') or {}

@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Offline contract for restoring verified format 2 database-only points.
+set -Eeuo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+restore="$ROOT/deployment/qa/restore-point.sh"
+fail(){ printf 'FAIL  %s\n' "$1" >&2; exit 1; }
+pass(){ printf 'PASS  %s\n' "$1"; }
+[[ -f "$restore" ]] || fail 'restore-point.sh missing'
+bash -n "$restore" || fail 'restore-point.sh syntax'
+for needle in '--database-only' 'read_database_manifest' 'format 2' 'mode=database-only' 'database-only restore'; do
+  grep -Fq -- "$needle" "$restore" || fail "restore-point missing database-only boundary: $needle"
+done
+pass 'restore-point declares database-only manifest verification and restore markers'
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+home="$tmp/home"
+root="$home/domains/delnavazan.com/public_html"
+backup="$home/backups"
+state="$tmp/state"
+bin="$tmp/bin"
+mkdir -p "$root/wp-content/plugins/delnavazan-platform" \
+  "$root/wp-content/themes/delnavazan-theme/assets/css" "$backup/db-points" "$backup/points" "$state" "$bin"
+write_plugin_identity(){
+  local build="${1:-main-b509dbf155e5}" schema="${2:-66}"
+  printf '%s\n' '<?php' "define('DZN_PLATFORM_SCHEMA_VERSION', '$schema');" "define('DZN_PLATFORM_BUILD_ID', '$build');" \
+    > "$root/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
+}
+write_point(){
+  local stamp="$1" build="${2:-main-b509dbf155e5}" schema="${3:-66}"
+  local dir="$backup/db-points/$stamp" sha bytes
+  mkdir -p "$dir"
+  {
+    printf '%s\n' "-- synthetic database point $stamp"
+    for i in $(seq 1 60); do printf 'CREATE TABLE wp_dbtest_%s (id int);\n' "$i"; done
+    head -c 4096 /dev/urandom | base64
+  } > "$tmp/db-src.sql"
+  gzip -9 -c "$tmp/db-src.sql" > "$dir/database.sql.gz"
+  sha="$(shasum -a 256 "$dir/database.sql.gz" | awk '{print $1}')"
+  bytes="$(wc -c < "$dir/database.sql.gz" | tr -d ' ')"
+  printf '%s  database.sql.gz\n' "$sha" > "$dir/database.sql.gz.sha256"
+  cat > "$dir/manifest.json" <<JSON
+{"tool":"deployment/qa/backup-point.sh","format":2,"point_kind":"database","point":"$stamp","created_utc":"2026-12-31T05:23:00Z","started_utc":"2026-12-31T05:23:00Z","completed_utc":"2026-12-31T05:23:01Z","duration_ms":900,"environment":"production","build_id":"$build","schema_version":"$schema","retention_policy":"hourly24_daily7","database":{"file":"database.sql.gz","sha256":"$sha","bytes":$bytes},"restore_tool":"deployment/qa/restore-point.sh"}
+JSON
+  printf 'live-before\n' > "$root/live-marker.txt"
+}
+setup_home(){
+  rm -rf "$root" "$backup"
+  mkdir -p "$root/wp-content/plugins/delnavazan-platform" \
+    "$root/wp-content/themes/delnavazan-theme/assets/css" "$backup/db-points" "$backup/points" "$state"
+  printf '%s\n' '<?php' "define('DB_NAME', 'wptest');" "define('DB_USER', 'wp');" "define('DB_PASSWORD', 'pw');" "define('DB_HOST', 'localhost');" > "$root/wp-config.php"
+  printf '%s\n' '<?php' > "$root/wp-load.php"
+  write_plugin_identity
+  printf '/* theme */\n' > "$root/wp-content/themes/delnavazan-theme/assets/css/theme.css"
+  printf 'keep-live-files\n' > "$root/live-marker.txt"
+  : > "$state/log"
+}
+cat > "$bin/wp" <<'STUB'
+#!/usr/bin/env bash
+set -u
+log="${DZN_STUB_LOG:?}"
+root=''; args=()
+for a in "$@"; do
+  case "$a" in --path=*) root="${a#--path=}";; *) args+=("$a");; esac
+done
+cmd="${args[*]:-}"
+printf 'wp %s\n' "$cmd" >> "$log"
+case "$cmd" in
+  '--skip-plugins --skip-themes maintenance-mode is-active') [[ -f "$root/.maintenance" ]] && exit 0 || exit 1 ;;
+  '--skip-plugins --skip-themes maintenance-mode activate')
+    printf '%s\n' '<?php $upgrading = PHP_INT_MAX; // DZN-RESTORE-BARRIER' > "$root/.maintenance"; printf 'Maintenance mode activated.\n'; exit 0 ;;
+  '--skip-plugins --skip-themes maintenance-mode deactivate') rm -f "$root/.maintenance"; printf 'Maintenance mode deactivated.\n'; exit 0 ;;
+  '--skip-plugins --skip-themes cache flush') printf 'Success\n'; exit 0 ;;
+  '--skip-plugins --skip-themes core is-installed') exit 0 ;;
+  '--skip-plugins --skip-themes db export '*)
+    target="${args[4]:-}"
+    [[ -n "$target" ]] || exit 8
+    { printf '-- pre-restore export\n'; for i in $(seq 1 80); do printf 'CREATE TABLE wp_pre_%s (id int);\n' "$i"; done; head -c 4096 /dev/urandom | base64; } > "$target"
+    exit 0 ;;
+  '--skip-plugins --skip-themes db import -')
+    bytes="$(wc -c | tr -d ' ')"; printf 'IMPORTED bytes=%s\n' "$bytes" >> "$log"; printf 'Success: Import completed.\n'; exit 0 ;;
+  --skip-plugins\ --skip-themes\ eval\ *)
+    code="${cmd#*eval }"
+    case "$code" in
+      *wp_get_environment_type*) printf 'production' ;;
+      *DZN_PLATFORM_BUILD_ID*) printf '%s' "$DZN_STUB_BUILD" ;;
+      *DZN_PLATFORM_SCHEMA_VERSION*) printf '%s' "$DZN_STUB_SCHEMA" ;;
+      *dzn_platform_schema_version*) printf '%s' "$DZN_STUB_SCHEMA" ;;
+      *) printf '' ;;
+    esac; exit 0 ;;
+  *) printf 'stub wp: unhandled command: %s\n' "$cmd" >&2; exit 9 ;;
+esac
+STUB
+cat > "$bin/curl" <<'STUB'
+#!/usr/bin/env bash
+printf '200'
+STUB
+chmod 755 "$bin/wp" "$bin/curl"
+
+run_restore(){
+  env HOME="$home" DZN_BACKUP_ROOT="$backup" DZN_BACKUP_WP_ROOT="$root" \
+    DZN_STUB_LOG="$state/log" DZN_STUB_BUILD="${DZN_STUB_BUILD:-main-b509dbf155e5}" \
+    DZN_STUB_SCHEMA="${DZN_STUB_SCHEMA:-66}" DZN_RESTORE_SMOKE_URL="http://127.0.0.1:18080" \
+    WP_ENVIRONMENT_TYPE=production PATH="$bin:$PATH" bash "$restore" "$@"
+}
+
+setup_home
+write_point 20261231T052300Z
+# dry-run performs no mutation
+: > "$state/log"
+out="$(run_restore --database-only --point 20261231T052300Z --dry-run --confirm RESTORE 2>&1)" || fail "database-only dry-run failed: $out"
+grep -Fq 'VERIFY=ok mode=database-only' <<< "$out" || fail 'database-only dry-run verification marker missing'
+grep -Fq 'application files unchanged' <<< "$out" || fail 'database-only dry-run plan missing unchanged files note'
+! grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$state/log" || fail 'database-only dry-run mutated state'
+[[ "$(cat "$root/live-marker.txt")" == 'live-before' ]] || fail 'database-only dry-run changed live files'
+pass 'database-only dry-run verifies the format 2 point without mutation'
+
+# real restore imports the database and leaves live application files untouched
+out="$(run_restore --database-only --point 20261231T052300Z --confirm RESTORE 2>&1)" || fail "database-only restore failed: $out"
+grep -Fq 'RESTORE=ok mode=database-only point=20261231T052300Z' <<< "$out" || fail 'database-only restore marker missing'
+grep -Fq 'FILES=unchanged' <<< "$out" || fail 'database-only restore did not report unchanged files'
+grep -qE 'maintenance-mode activate' "$state/log" || fail 'database-only restore did not activate maintenance first'
+grep -qE 'db import' "$state/log" || fail 'database-only restore did not import database'
+[[ "$(cat "$root/live-marker.txt")" == 'live-before' ]] || fail 'database-only restore changed live files'
+[[ ! -e "$root/.maintenance" ]] || fail 'database-only restore left maintenance marker after success'
+[[ -s "$backup/restore.log" ]] || fail 'database-only restore did not append restore.log'
+pass 'database-only restore imports database, preserves files and clears maintenance'
+
+# build mismatch refuses before mutation unless --force
+setup_home
+write_point 20261231T052300Z
+write_plugin_identity 'main-111111111111' '66'
+: > "$state/log"
+rc=0
+out="$(run_restore --database-only --point 20261231T052300Z --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'database-only restore accepted live build mismatch'
+grep -Fq 'does not match database rollback point build' <<< "$out" || fail 'build mismatch refusal missing'
+! grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$state/log" || fail 'build mismatch refusal mutated state'
+pass 'database-only restore refuses a live build mismatch before mutation'
+
+# corrupt sidecar refuses before mutation
+setup_home
+write_point 20261231T052300Z
+printf '%064d  database.sql.gz\n' 0 > "$backup/db-points/20261231T052300Z/database.sql.gz.sha256"
+: > "$state/log"
+rc=0
+out="$(run_restore --database-only --point 20261231T052300Z --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'database-only restore accepted corrupt sidecar'
+grep -Fq 'disagrees with the manifest' <<< "$out" || fail 'corrupt sidecar refusal missing'
+! grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$state/log" || fail 'corrupt sidecar refusal mutated state'
+pass 'database-only restore refuses sidecar corruption before mutation'
+
+# default full-point restore does not select db-points
+setup_home
+write_point 20261231T052300Z
+rc=0
+out="$(run_restore --point 20261231T052300Z --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'default full restore accepted a database-only point'
+pass 'default full-point selection does not consume database-only points'
+
+printf 'PASS restore database point contract\n'

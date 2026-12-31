@@ -81,13 +81,17 @@ warn(){ printf 'WARN  %s\n' "$1" >&2; }
 
 usage(){
   cat >&2 <<'EOF'
-usage: bash deployment/qa/restore-point.sh [--point <UTC-point>] [--force]
+usage: bash deployment/qa/restore-point.sh [--database-only] [--point <UTC-point>] [--force]
                                            [--dry-run] [--allow-alt-root]
                                            [--config-override <path>]
                                            --confirm RESTORE
 
+  --database-only      restore a verified format 2 database-only point from
+                       db-points/ against the matching deployed build/schema;
+                       application files are not replaced
   --point <UTC-point>  rollback point to restore (default: newest complete point)
   --force              accept a database schema that differs from the deployed code
+                       (and, for --database-only, a live build mismatch)
   --dry-run            verify everything and print the plan; change nothing
   --allow-alt-root     permit a non-canonical DZN_BACKUP_WP_ROOT (drill only)
   --config-override    stage this absolute PHP file as the restored wp-config.php
@@ -493,6 +497,26 @@ read_manifest(){
   ' "$1"
 }
 
+read_database_manifest(){
+  php -r '
+    $file = (string) ($argv[1] ?? "");
+    $raw = is_file($file) ? (string) file_get_contents($file) : "";
+    $m = "" === $raw ? null : json_decode($raw, true);
+    if (!is_array($m)) { fwrite(STDERR, "manifest_unreadable\n"); exit(2); }
+    foreach (["format","point","point_kind","created_utc","build_id","schema_version","database"] as $key) {
+        if (!isset($m[$key])) { fwrite(STDERR, "manifest_missing_$key\n"); exit(2); }
+    }
+    if ((string) $m["point_kind"] !== "database") { fwrite(STDERR, "manifest_kind_mismatch\n"); exit(2); }
+    if (!is_array($m["database"])) { fwrite(STDERR, "manifest_missing_database\n"); exit(2); }
+    foreach (["file","sha256","bytes"] as $key) {
+        if (!isset($m["database"][$key]) || !is_scalar($m["database"][$key])) { fwrite(STDERR, "manifest_missing_database_$key\n"); exit(2); }
+    }
+    printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+        $m["format"], $m["point"], $m["created_utc"], $m["build_id"], $m["schema_version"],
+        $m["database"]["file"], $m["database"]["sha256"], $m["database"]["bytes"]);
+  ' "$1"
+}
+
 require_sha(){
   local file="$1" expected="$2" actual
   actual="$(sha256_of "$file")" || fail 'no SHA-256 tool is available'
@@ -842,10 +866,10 @@ swap_files(){
 }
 
 main(){
-  local point_name='latest' force=0 dry_run=0 allow_alt=0 confirm='' config_override=''
+  local point_name='latest' force=0 dry_run=0 allow_alt=0 confirm='' config_override='' database_only=0 point_root=''
   local point_dir='' manifest_line='' file='' name='' static_rel='' base='' prod_root='' archive_listing='' archive_layout_ok=0
   local m_format m_point m_created m_build m_schema m_dbfile m_dbsha m_dbbytes m_filesfile m_filessha m_filesbytes
-  local deployed_schema build_sha env_type live_build restored_schema db_bytes files_bytes plugin_file=''
+  local deployed_schema deployed_build build_sha env_type live_build restored_schema db_bytes files_bytes plugin_file='' live_theme_ok=0
   local archive_plugin='' archived_build='' archived_schema='' member='' member_types='' stage_path='' prev_path=''
   local live_config_mode='' stable_override='' live_config_backup='' lock_dir=''
 
@@ -854,6 +878,7 @@ main(){
       --point|-point)
         [[ $# -ge 2 ]] || usage
         point_name="$2"; shift 2 ;;
+      --database-only) database_only=1; shift ;;
       --force) force=1; shift ;;
       --dry-run) dry_run=1; shift ;;
       --allow-alt-root) allow_alt=1; shift ;;
@@ -896,21 +921,29 @@ main(){
     [[ -n "$DZN_VALIDATED_OVERRIDE_SHA" ]] || fail 'isolated config override hash could not be derived'
   fi
   [[ "$DZN_BACKUP_ROOT" == /* ]] || fail 'DZN_BACKUP_ROOT must be an absolute path'
-  [[ -d "$DZN_BACKUP_ROOT/points" ]] || fail "no rollback points under $DZN_BACKUP_ROOT/points"
+  if (( database_only == 1 )); then point_root="$DZN_BACKUP_ROOT/db-points"; else point_root="$DZN_BACKUP_ROOT/points"; fi
+  [[ -d "$point_root" ]] || fail "no rollback points under $point_root"
 
   if [[ "$point_name" == 'latest' ]]; then
     point_list="$(mktemp)" || fail 'temporary file is unavailable'
-    if ! ( cd "$DZN_BACKUP_ROOT/points" && ls -1 | LC_ALL=C sort -r ) > "$point_list"; then
+    if ! ( cd "$point_root" && ls -1 | LC_ALL=C sort -r ) > "$point_list"; then
       rm -f "$point_list"
       fail 'rollback point listing failed'
     fi
     while IFS= read -r name; do
       [[ -n "$name" ]] || continue
-      [[ -d "$DZN_BACKUP_ROOT/points/$name" ]] || continue
+      [[ -d "$point_root/$name" ]] || continue
       [[ "$name" =~ $POINT_RE ]] || continue
-      if [[ -f "$DZN_BACKUP_ROOT/points/$name/manifest.json" && -f "$DZN_BACKUP_ROOT/points/$name/$DB_FILE" && -f "$DZN_BACKUP_ROOT/points/$name/$FILES_FILE" ]]; then
-        point_dir="$DZN_BACKUP_ROOT/points/$name"
-        break
+      if (( database_only == 1 )); then
+        if [[ -f "$point_root/$name/manifest.json" && -f "$point_root/$name/$DB_FILE" && -f "$point_root/$name/$DB_FILE.sha256" ]]; then
+          point_dir="$point_root/$name"
+          break
+        fi
+      else
+        if [[ -f "$point_root/$name/manifest.json" && -f "$point_root/$name/$DB_FILE" && -f "$point_root/$name/$FILES_FILE" ]]; then
+          point_dir="$point_root/$name"
+          break
+        fi
       fi
     done < "$point_list"
     rm -f "$point_list"
@@ -918,79 +951,104 @@ main(){
     point_name="$(basename "$point_dir")"
   else
     [[ "$point_name" =~ $POINT_RE ]] || fail "refusing: '$point_name' is not a UTC rollback-point name"
-    point_dir="$DZN_BACKUP_ROOT/points/$point_name"
+    point_dir="$point_root/$point_name"
     [[ -d "$point_dir" ]] || fail "rollback point is missing: $point_name"
   fi
 
   [[ -s "$point_dir/manifest.json" ]] || fail "rollback point manifest is missing: $point_name"
-  manifest_line="$(read_manifest "$point_dir/manifest.json")" \
-    || fail "rollback point manifest is unreadable or incomplete: $point_name"
-  IFS=$'\t' read -r m_format m_point m_created m_build m_schema m_dbfile m_dbsha m_dbbytes m_filesfile m_filessha m_filesbytes <<< "$manifest_line"
-  [[ "$m_format" == '1' ]] || fail "unsupported rollback-point manifest format: $m_format"
-  [[ "$m_point" == "$point_name" ]] || fail "manifest point '$m_point' does not match directory '$point_name'"
-  [[ "$m_build" =~ $BUILD_RE ]] || fail "manifest build identity '$m_build' is not main-<12 hex>"
-  [[ "$m_schema" =~ $SCHEMA_RE ]] || fail "manifest schema version '$m_schema' is not numeric"
-  [[ "$m_dbfile" == "$DB_FILE" && "$m_filesfile" == "$FILES_FILE" ]] || fail 'manifest archive names are not the expected rollback-point files'
-  [[ "$m_dbsha" =~ $SHA_RE && "$m_filessha" =~ $SHA_RE ]] || fail 'manifest checksums are malformed'
-  [[ "$m_dbbytes" =~ ^[0-9]+$ && "$m_filesbytes" =~ ^[0-9]+$ ]] || fail 'manifest archive sizes are malformed'
-  build_sha="${m_build#main-}"
+  build_sha=''
+  if (( database_only == 1 )); then
+    manifest_line="$(read_database_manifest "$point_dir/manifest.json")" \
+      || fail "database rollback point manifest is unreadable or incomplete: $point_name"
+    IFS=$'\t' read -r m_format m_point m_created m_build m_schema m_dbfile m_dbsha m_dbbytes <<< "$manifest_line"
+    [[ "$m_format" == '2' ]] || fail "unsupported database rollback-point manifest format: $m_format"
+    [[ "$m_point" == "$point_name" ]] || fail "manifest point '$m_point' does not match directory '$point_name'"
+    [[ "$m_build" =~ $BUILD_RE ]] || fail "manifest build identity '$m_build' is not main-<12 hex>"
+    [[ "$m_schema" =~ $SCHEMA_RE ]] || fail "manifest schema version '$m_schema' is not numeric"
+    [[ "$m_dbfile" == "$DB_FILE" ]] || fail 'manifest database archive name is not the expected rollback-point file'
+    [[ "$m_dbsha" =~ $SHA_RE ]] || fail 'manifest database checksum is malformed'
+    [[ "$m_dbbytes" =~ ^[0-9]+$ ]] || fail 'manifest database archive size is malformed'
+    build_sha="${m_build#main-}"
+    [[ -s "$point_dir/$DB_FILE" ]] || fail "rollback point database archive is missing: $DB_FILE"
+    verify_sidecar "$point_dir" "$DB_FILE" "$m_dbsha"
+    require_sha "$point_dir/$DB_FILE" "$m_dbsha"
+    db_bytes="$(file_bytes "$point_dir/$DB_FILE")"
+    [[ "$db_bytes" == "$m_dbbytes" ]] || fail 'database archive size does not match the manifest'
+    gzip -t "$point_dir/$DB_FILE" || fail 'database archive failed gzip integrity'
+    if ! gzip -dc "$point_dir/$DB_FILE" | grep -c 'CREATE TABLE' >/dev/null; then
+      fail 'database archive contains no CREATE TABLE statement'
+    fi
+    printf 'VERIFY=ok mode=database-only point=%s created=%s build=%s schema=%s db_bytes=%s\n' \
+      "$point_name" "$m_created" "$m_build" "$m_schema" "$db_bytes"
+  else
+      manifest_line="$(read_manifest "$point_dir/manifest.json")" \
+      || fail "rollback point manifest is unreadable or incomplete: $point_name"
+    IFS=$'\t' read -r m_format m_point m_created m_build m_schema m_dbfile m_dbsha m_dbbytes m_filesfile m_filessha m_filesbytes <<< "$manifest_line"
+    [[ "$m_format" == '1' ]] || fail "unsupported rollback-point manifest format: $m_format"
+    [[ "$m_point" == "$point_name" ]] || fail "manifest point '$m_point' does not match directory '$point_name'"
+    [[ "$m_build" =~ $BUILD_RE ]] || fail "manifest build identity '$m_build' is not main-<12 hex>"
+    [[ "$m_schema" =~ $SCHEMA_RE ]] || fail "manifest schema version '$m_schema' is not numeric"
+    [[ "$m_dbfile" == "$DB_FILE" && "$m_filesfile" == "$FILES_FILE" ]] || fail 'manifest archive names are not the expected rollback-point files'
+    [[ "$m_dbsha" =~ $SHA_RE && "$m_filessha" =~ $SHA_RE ]] || fail 'manifest checksums are malformed'
+    [[ "$m_dbbytes" =~ ^[0-9]+$ && "$m_filesbytes" =~ ^[0-9]+$ ]] || fail 'manifest archive sizes are malformed'
+    build_sha="${m_build#main-}"
 
-  for file in "$DB_FILE" "$FILES_FILE"; do
-    [[ -s "$point_dir/$file" ]] || fail "rollback point archive is missing: $file"
-  done
-  verify_sidecar "$point_dir" "$DB_FILE" "$m_dbsha"
-  verify_sidecar "$point_dir" "$FILES_FILE" "$m_filessha"
-  require_sha "$point_dir/$DB_FILE" "$m_dbsha"
-  require_sha "$point_dir/$FILES_FILE" "$m_filessha"
-  db_bytes="$(file_bytes "$point_dir/$DB_FILE")"
-  files_bytes="$(file_bytes "$point_dir/$FILES_FILE")"
-  [[ "$db_bytes" == "$m_dbbytes" ]] || fail 'database archive size does not match the manifest'
-  [[ "$files_bytes" == "$m_filesbytes" ]] || fail 'file archive size does not match the manifest'
-  gzip -t "$point_dir/$DB_FILE" || fail 'database archive failed gzip integrity'
-  gzip -t "$point_dir/$FILES_FILE" || fail 'file archive failed gzip integrity'
-  if ! gzip -dc "$point_dir/$DB_FILE" | grep -c 'CREATE TABLE' >/dev/null; then
-    fail 'database archive contains no CREATE TABLE statement'
-  fi
-  archive_listing="$(mktemp)" || fail 'temporary file is unavailable'
-  if ! tar -tvzf "$point_dir/$FILES_FILE" > "$archive_listing"; then
+    for file in "$DB_FILE" "$FILES_FILE"; do
+      [[ -s "$point_dir/$file" ]] || fail "rollback point archive is missing: $file"
+    done
+    verify_sidecar "$point_dir" "$DB_FILE" "$m_dbsha"
+    verify_sidecar "$point_dir" "$FILES_FILE" "$m_filessha"
+    require_sha "$point_dir/$DB_FILE" "$m_dbsha"
+    require_sha "$point_dir/$FILES_FILE" "$m_filessha"
+    db_bytes="$(file_bytes "$point_dir/$DB_FILE")"
+    files_bytes="$(file_bytes "$point_dir/$FILES_FILE")"
+    [[ "$db_bytes" == "$m_dbbytes" ]] || fail 'database archive size does not match the manifest'
+    [[ "$files_bytes" == "$m_filesbytes" ]] || fail 'file archive size does not match the manifest'
+    gzip -t "$point_dir/$DB_FILE" || fail 'database archive failed gzip integrity'
+    gzip -t "$point_dir/$FILES_FILE" || fail 'file archive failed gzip integrity'
+    if ! gzip -dc "$point_dir/$DB_FILE" | grep -c 'CREATE TABLE' >/dev/null; then
+      fail 'database archive contains no CREATE TABLE statement'
+    fi
+    archive_listing="$(mktemp)" || fail 'temporary file is unavailable'
+    if ! tar -tvzf "$point_dir/$FILES_FILE" > "$archive_listing"; then
+      rm -f "$archive_listing"
+      fail 'file archive failed tar integrity'
+    fi
+    for member in "$base/wp-config.php" "$base/wp-load.php" "$base/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"; do
+      member_types="$(awk -v member="$member" 'NF { if ($NF == member) print substr($0,1,1) }' "$archive_listing")"
+      if [[ -z "$member_types" ]]; then
+        rm -f "$archive_listing"
+        fail "application-file archive does not contain expected root member $member for root basename $base; check DZN_BACKUP_WP_ROOT"
+      fi
+      if [[ "$member_types" != '-' ]]; then
+        rm -f "$archive_listing"
+        fail "application-file archive member $member must be a regular file"
+      fi
+    done
+    archive_layout_ok=0
+    for file in $STATIC_PROBE_FALLBACKS; do
+      member="$base/wp-content/themes/delnavazan-theme/$file"
+      member_types="$(awk -v member="$member" 'NF { if ($NF == member) print substr($0,1,1) }' "$archive_listing")"
+      if [[ "$member_types" == '-' ]]; then
+        archive_layout_ok=1
+        break
+      fi
+    done
     rm -f "$archive_listing"
-    fail 'file archive failed tar integrity'
-  fi
-  for member in "$base/wp-config.php" "$base/wp-load.php" "$base/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"; do
-    member_types="$(awk -v member="$member" 'NF { if ($NF == member) print substr($0,1,1) }' "$archive_listing")"
-    if [[ -z "$member_types" ]]; then
-      rm -f "$archive_listing"
-      fail "application-file archive does not contain expected root member $member for root basename $base; check DZN_BACKUP_WP_ROOT"
+    (( archive_layout_ok == 1 )) || fail "application-file archive is missing a regular Delnavazan theme static probe asset for root basename $base"
+    archive_plugin="$(mktemp)" || fail 'temporary file is unavailable'
+    if ! tar -xOzf "$point_dir/$FILES_FILE" "$base/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" > "$archive_plugin" 2>/dev/null; then
+      rm -f "$archive_plugin"
+      fail 'application-file archive platform identity file could not be read'
     fi
-    if [[ "$member_types" != '-' ]]; then
-      rm -f "$archive_listing"
-      fail "application-file archive member $member must be a regular file"
-    fi
-  done
-  archive_layout_ok=0
-  for file in $STATIC_PROBE_FALLBACKS; do
-    member="$base/wp-content/themes/delnavazan-theme/$file"
-    member_types="$(awk -v member="$member" 'NF { if ($NF == member) print substr($0,1,1) }' "$archive_listing")"
-    if [[ "$member_types" == '-' ]]; then
-      archive_layout_ok=1
-      break
-    fi
-  done
-  rm -f "$archive_listing"
-  (( archive_layout_ok == 1 )) || fail "application-file archive is missing a regular Delnavazan theme static probe asset for root basename $base"
-  archive_plugin="$(mktemp)" || fail 'temporary file is unavailable'
-  if ! tar -xOzf "$point_dir/$FILES_FILE" "$base/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" > "$archive_plugin" 2>/dev/null; then
+    archived_build="$(php_string_define "$archive_plugin" DZN_PLATFORM_BUILD_ID || true)"
+    archived_schema="$(php_string_define "$archive_plugin" DZN_PLATFORM_SCHEMA_VERSION || true)"
     rm -f "$archive_plugin"
-    fail 'application-file archive platform identity file could not be read'
+    [[ "$archived_build" == "$m_build" ]] || fail "application-file archive platform build '$archived_build' does not match manifest build '$m_build'; refusing before any restore mutation"
+    [[ "$archived_schema" == "$m_schema" ]] || fail "application-file archive platform schema '$archived_schema' does not match manifest schema '$m_schema'; refusing before any restore mutation"
+    printf 'VERIFY=ok point=%s created=%s build=%s schema=%s db_bytes=%s files_bytes=%s\n' \
+      "$point_name" "$m_created" "$m_build" "$m_schema" "$db_bytes" "$files_bytes"
   fi
-  archived_build="$(php_string_define "$archive_plugin" DZN_PLATFORM_BUILD_ID || true)"
-  archived_schema="$(php_string_define "$archive_plugin" DZN_PLATFORM_SCHEMA_VERSION || true)"
-  rm -f "$archive_plugin"
-  [[ "$archived_build" == "$m_build" ]] || fail "application-file archive platform build '$archived_build' does not match manifest build '$m_build'; refusing before any restore mutation"
-  [[ "$archived_schema" == "$m_schema" ]] || fail "application-file archive platform schema '$archived_schema' does not match manifest schema '$m_schema'; refusing before any restore mutation"
-  printf 'VERIFY=ok point=%s created=%s build=%s schema=%s db_bytes=%s files_bytes=%s\n' \
-    "$point_name" "$m_created" "$m_build" "$m_schema" "$db_bytes" "$files_bytes"
-
   if [[ "$DZN_ROOT" != "$prod_root" ]]; then
     [[ "${WP_ENVIRONMENT_TYPE:-}" == 'production' ]] || fail "refusing: isolated drill requires WP_ENVIRONMENT_TYPE=production in the exported environment (wp_get_environment_type must be production)"
   else
@@ -1010,6 +1068,19 @@ main(){
     (( force )) || fail "refusing: rollback point schema $m_schema is NEWER than the deployed code schema $deployed_schema. Restore the matching build $m_build, or pass --force."
   fi
 
+  if (( database_only == 1 )); then
+    deployed_build="$(php_string_define "$plugin_file" DZN_PLATFORM_BUILD_ID || true)"
+    if [[ "$deployed_build" != "$m_build" ]]; then
+      (( force )) || fail "refusing: live deployed build '$deployed_build' does not match database rollback point build '$m_build'; restore matching application files first, or pass --force."
+      warn "live deployed build '$deployed_build' differs from database point build '$m_build'; continuing because --force was given"
+    fi
+    live_theme_ok=0
+    for file in $STATIC_PROBE_FALLBACKS; do
+      if [[ -f "$DZN_ROOT/wp-content/themes/delnavazan-theme/$file" ]]; then live_theme_ok=1; break; fi
+    done
+    (( live_theme_ok == 1 )) || fail 'live tree is missing a regular Delnavazan theme static probe asset; database-only restore cannot run the static probe'
+  fi
+
   local maintenance_active=0
   if maintenance_barrier_ok "$DZN_ROOT"; then
     maintenance_active=1
@@ -1024,7 +1095,11 @@ main(){
     if [[ -n "$config_override" ]]; then
       printf 'DRY_RUN config_override=planned file=%s\n' "$(basename "$config_override")"
     fi
-    printf 'DRY_RUN plan: enable maintenance -> pre-restore database export -> import %s -> replace files from %s -> cache flush -> static probe -> deactivate maintenance -> homepage smoke\n' "$DB_FILE" "$FILES_FILE"
+    if (( database_only == 1 )); then
+      printf 'DRY_RUN plan: enable maintenance -> pre-restore database export -> import %s -> cache flush -> static probe -> deactivate maintenance -> homepage smoke (application files unchanged)\n' "$DB_FILE"
+    else
+      printf 'DRY_RUN plan: enable maintenance -> pre-restore database export -> import %s -> replace files from %s -> cache flush -> static probe -> deactivate maintenance -> homepage smoke\n' "$DB_FILE" "$FILES_FILE"
+    fi
     return 0
   fi
 
@@ -1156,7 +1231,9 @@ main(){
   maintenance_barrier_ok "$DZN_ROOT" || fail 'maintenance mode barrier is not active before database operations; nothing was restored'
   printf 'MAINTENANCE=active\n'
 
-  stage_files "$point_dir/$FILES_FILE" "${DZN_STABLE_OVERRIDE:-$config_override}"
+  if (( database_only == 0 )); then
+    stage_files "$point_dir/$FILES_FILE" "${DZN_STABLE_OVERRIDE:-$config_override}"
+  fi
 
   take_pre_restore_export
 
@@ -1169,11 +1246,18 @@ main(){
     fail 'restored database is not a readable WordPress installation; application files were not replaced and maintenance mode remains active'
   fi
   printf 'DATABASE=restored schema=%s\n' "$restored_schema"
-  activate_maintenance_verified "$DZN_ROOT" || fail 'maintenance barrier could not be refreshed before the file swap; restore stopped'
-  swap_files
-  maintenance_barrier_ok "$DZN_ROOT" || fail 'restored tree was not in maintenance mode after the file swap; restore stopped'
-  activate_maintenance_verified "$DZN_ROOT" || fail 'could not refresh and verify maintenance mode in the restored tree; restore stopped'
-  printf 'MAINTENANCE=active (restored tree verified)\n'
+  if (( database_only == 1 )); then
+    maintenance_barrier_ok "$DZN_ROOT" || fail 'maintenance mode was not active after database-only restore; restore stopped'
+    activate_maintenance_verified "$DZN_ROOT" || fail 'could not refresh and verify maintenance mode after database-only restore; restore stopped'
+    printf 'MAINTENANCE=active (live tree verified; database-only restore)\n'
+    printf 'FILES=unchanged\n'
+  else
+    activate_maintenance_verified "$DZN_ROOT" || fail 'maintenance barrier could not be refreshed before the file swap; restore stopped'
+    swap_files
+    maintenance_barrier_ok "$DZN_ROOT" || fail 'restored tree was not in maintenance mode after the file swap; restore stopped'
+    activate_maintenance_verified "$DZN_ROOT" || fail 'could not refresh and verify maintenance mode in the restored tree; restore stopped'
+    printf 'MAINTENANCE=active (restored tree verified)\n'
+  fi
 
   # The probe path comes from the restored tree: a broken deployed tree must not
   # be able to block the recovery that replaces it.
@@ -1209,12 +1293,20 @@ main(){
     fail 'post-restore homepage smoke failed; restore stopped'
   fi
 
-  printf 'RESTORE=ok point=%s build=%s schema=%s previous_tree=%s\n' \
-    "$point_name" "$m_build" "$m_schema" "$DZN_ROOT.dzn-pre-restore-$DZN_STAMP"
-  printf 'NEXT=confirm the site by hand, then delete %s when satisfied\n' \
-    "$DZN_ROOT.dzn-pre-restore-$DZN_STAMP"
-  printf '%s restore=ok point=%s build=%s schema=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$point_name" "$m_build" "$m_schema" \
-    >> "$DZN_BACKUP_ROOT/restore.log" 2>/dev/null || true
+  if (( database_only == 1 )); then
+    printf 'RESTORE=ok mode=database-only point=%s build=%s schema=%s\n' \
+      "$point_name" "$m_build" "$m_schema"
+    printf 'NEXT=confirm the site by hand; application files were not replaced\n'
+    printf '%s restore=ok mode=database-only point=%s build=%s schema=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$point_name" "$m_build" "$m_schema" \
+      >> "$DZN_BACKUP_ROOT/restore.log" 2>/dev/null || true
+  else
+    printf 'RESTORE=ok point=%s build=%s schema=%s previous_tree=%s\n' \
+      "$point_name" "$m_build" "$m_schema" "$DZN_ROOT.dzn-pre-restore-$DZN_STAMP"
+    printf 'NEXT=confirm the site by hand, then delete %s when satisfied\n' \
+      "$DZN_ROOT.dzn-pre-restore-$DZN_STAMP"
+    printf '%s restore=ok point=%s build=%s schema=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$point_name" "$m_build" "$m_schema" \
+      >> "$DZN_BACKUP_ROOT/restore.log" 2>/dev/null || true
+  fi
 }
 
 if [[ "${BASH_SOURCE[0]:-}" == "$0" || -z "${BASH_SOURCE[0]:-}" ]]; then

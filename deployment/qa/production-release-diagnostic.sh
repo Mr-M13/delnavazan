@@ -527,12 +527,12 @@ if [[ "$bp_cron_log_present" == true ]] && command -v php >/dev/null 2>&1; then
       while (($line = fgets($fh)) !== false) {
         if (strpos($line, "FAIL") === false) continue;
         if (preg_match("/WP-CLI is required|gzip is required|tar is required|no SHA-256 tool is available/", $line) === 1) $cats["wp_cli_or_tools_missing"]++;
-        elseif (preg_match("/expected WordPress root is unavailable|captured platform identity|captured plugin build|captured plugin schema|theme static probe/", $line) === 1) $cats["root_or_build_identity"]++;
+        elseif (preg_match("/expected WordPress root is unavailable|captured platform identity|captured plugin build|captured plugin schema|wp_get_environment_type\(\)|deployed build identity|dzn_platform_schema_version|deployed Platform schema constant/", $line) === 1) $cats["root_or_build_identity"]++;
         elseif (preg_match("/database |direct database |database credentials|database host|database name|database password|database socket|database transport|database user/", $line) === 1) $cats["database_export"]++;
-        elseif (preg_match("/file archive|archive is missing|checksum sidecar|SHA-256 mismatch|gzip integrity/", $line) === 1) $cats["file_archive_integrity"]++;
-        elseif (preg_match("/off-site copy failed|OFFSITE=failed/", $line) === 1) $cats["offsite_copy_failure"]++;
+        elseif (preg_match("/file archive|theme static probe|archive is missing|checksum sidecar|SHA-256 mismatch|gzip integrity/", $line) === 1) $cats["file_archive_integrity"]++;
+        elseif (preg_match("/off-site copy failed|OFFSITE=failed|upload of|manifest upload|remote point is incomplete|remote payload incomplete|remote checksum mismatch|remote point already exists|rclone is not installed|retention plan unavailable|local sha256 unavailable/", $line) === 1) $cats["offsite_copy_failure"]++;
         elseif (preg_match("/cannot open the run lock|could not create the rollback-point workspace|could not derive a UTC point name|could not publish the rollback point/", $line) === 1) $cats["lock_or_workspace"]++;
-        elseif (preg_match("/DZN_BACKUP_ROOT must/", $line) === 1) $cats["backup_root_config"]++;
+        elseif (preg_match("/DZN_BACKUP_ROOT must|backup root is unavailable/", $line) === 1) $cats["backup_root_config"]++;
         else $cats["other"]++;
       }
       fclose($fh);

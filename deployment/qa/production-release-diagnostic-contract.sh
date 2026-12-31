@@ -54,7 +54,8 @@ grep -Fq 'about gdrive: --json' "$script" || fail 'backup recovery probe must qu
 grep -Fq "lsf --dirs-only --max-depth 1 'rclone-crypt:delnavazan-rollback-points'" "$script" || fail 'backup recovery probe must list encrypted canonical point metadata'
 grep -Fq 'lsjson --files-only --max-depth 1' "$script" || fail 'backup recovery probe must verify remote point file inventory metadata'
 grep -Fq 'cat "$bp_remote_target/manifest.json"' "$script" || fail 'backup recovery probe must parse remote manifest allowlisted metadata'
-for forbidden_remote_query in 'listremotes' 'config show' 'rclone copy' 'rclone sync' 'rclone move' 'rclone delete' 'rclone purge' 'rclone config create' 'rclone config delete' 'rclone config reconnect'; do
+grep -Fq "size 'rclone-crypt:delnavazan-rollback-points' --json" "$script" || fail 'backup recovery probe must query remote size metadata against the fixed canonical target'
+for forbidden_remote_query in 'listremotes' 'config show' 'rclone copy' 'rclone sync' 'rclone move' 'rclone delete' 'rclone deletefile' 'rclone rmdirs' 'rclone moveto' 'rclone copyto' 'rclone purge' 'rclone config create' 'rclone config delete' 'rclone config reconnect' 'rclone config update' 'rclone config password' 'rclone config edit'; do
   if grep -Fq -- "$forbidden_remote_query" "$script"; then fail "backup recovery probe must not run config-show or mutating rclone command: $forbidden_remote_query"; fi
 done
 grep -Fq "'backup_recovery'" "$payload" || fail 'diagnostic payload missing read-only backup recovery audit section'
@@ -211,10 +212,16 @@ cat > "$backup_home/backups/delnavazan-rollback-points/cron.log" <<'LOG'
 ROLLBACK_POINT=ok
 OFFSITE=skipped
 FAIL  WP-CLI is required on the production host secret-wp-cli-fail
+FAIL  refusing: wp_get_environment_type() is 'staging', not 'production'
+FAIL  refusing: deployed build identity 'bad' is not main-<12 hex>; deploy the current production build first secret-build-fail
+FAIL  refusing: dzn_platform_schema_version is 'bad', not a numeric schema version
+FAIL  refusing: deployed Platform schema constant is unreadable; cannot take a restorable point
 FAIL  direct database export failed secret-db-fail
-FAIL  file archive failed verification secret-file-fail
+FAIL  file archive is missing a regular Delnavazan theme static probe asset secret-theme-fail
 FAIL  rollback point 20261230T145901Z is valid locally but the off-site copy failed secret-offsite-fail
 FAIL  could not publish the rollback point secret-workspace-fail
+FAIL  backup root is unavailable: /secret/root/path secret-root-fail
+FAIL  DZN_BACKUP_ROOT must be an absolute path secret-root-config-fail
 FAIL  unexpected failure secret-other-fail
 LOG
 printf 'select 1;\n' > "$backup_cutover/database.sql"
@@ -268,8 +275,8 @@ env HOME="$backup_home" root="$backup_root" PATH="$backup_bin:$PATH" \
 [[ ! -e "$probe_dir/rclone-extra-called" ]] || fail 'backup probe invoked an rclone command outside the approved metadata-query allowlist'
 for backup_secret in 'super-secret-token' 'secret-crypt-value' 'secret-client-id' \
   'secret-unrelated-directory' 'secret-extra.txt' 'secret-backup-file' 'secret-cron-value' \
-  'secret-wp-cli-fail' 'secret-db-fail' 'secret-file-fail' 'secret-offsite-fail' 'secret-workspace-fail' 'secret-other-fail' \
-  '/home/user/secret/path' 'SECRET_TOKEN'; do
+  'secret-wp-cli-fail' 'secret-build-fail' 'secret-db-fail' 'secret-theme-fail' 'secret-offsite-fail' 'secret-workspace-fail' 'secret-root-fail' 'secret-root-config-fail' 'secret-other-fail' \
+  'secret-token' '/home/user/secret/path' 'SECRET_TOKEN'; do
   if grep -Fq -- "$backup_secret" "$probe_dir/backup-probe.txt"; then
     fail "backup probe leaked secret/raw path/name: $backup_secret"
   fi
@@ -320,10 +327,10 @@ php -r '
   $ok(count($presence) === 5 && !in_array(false, $presence, true), "manifest file presence wrong");
   $logs = array("backup_log" => $d["backup_log"] ?? array(), "cron_log" => $d["cron_log"] ?? array());
   $ok(($logs["backup_log"]["present"] ?? false) === true && ($logs["backup_log"]["offsite_skipped_count"] ?? 0) === 1 && ($logs["backup_log"]["last_offsite_status"] ?? "") === "skipped" && ($logs["backup_log"]["last_entry_timestamp"] ?? "") === "2026-12-30T15:00:00Z", "backup log evidence wrong");
-  $ok(($logs["cron_log"]["present"] ?? false) === true && ($logs["cron_log"]["rollback_point_ok_count"] ?? 0) === 1 && ($logs["cron_log"]["offsite_skipped_count"] ?? 0) === 1 && ($logs["cron_log"]["fail_count"] ?? 0) === 6, "cron log evidence wrong");
+  $ok(($logs["cron_log"]["present"] ?? false) === true && ($logs["cron_log"]["rollback_point_ok_count"] ?? 0) === 1 && ($logs["cron_log"]["offsite_skipped_count"] ?? 0) === 1 && ($logs["cron_log"]["fail_count"] ?? 0) === 12, "cron log evidence wrong");
   $categories = $logs["cron_log"]["fail_categories"] ?? array();
-  $ok(($categories["wp_cli_or_tools_missing"] ?? 0) === 1 && ($categories["root_or_build_identity"] ?? -1) === 0 && ($categories["database_export"] ?? 0) === 1 && ($categories["file_archive_integrity"] ?? 0) === 1 && ($categories["offsite_copy_failure"] ?? 0) === 1 && ($categories["lock_or_workspace"] ?? 0) === 1 && ($categories["backup_root_config"] ?? -1) === 0 && ($categories["other"] ?? 0) === 1, "failure category classification wrong");
-  $ok(array_sum($categories) === 6, "failure category sum wrong");
+  $ok(($categories["wp_cli_or_tools_missing"] ?? 0) === 1 && ($categories["root_or_build_identity"] ?? -1) === 4 && ($categories["database_export"] ?? 0) === 1 && ($categories["file_archive_integrity"] ?? 0) === 1 && ($categories["offsite_copy_failure"] ?? 0) === 1 && ($categories["lock_or_workspace"] ?? 0) === 1 && ($categories["backup_root_config"] ?? -1) === 2 && ($categories["other"] ?? 0) === 1, "failure category classification wrong");
+  $ok(array_sum($categories) === 12, "failure category sum wrong");
   $cutover = $d["production_cutover_backup"] ?? array();
   $ok(($cutover["directory_present"] ?? false) === true && ($cutover["complete_preflight_count"] ?? 0) === 1 && ($cutover["latest_complete_preflight"] ?? "") === "20261230T145901Z-1137900-b509dbf155e5", "cutover evidence wrong");
   $ok(($cutover["prune_script_present"] ?? false) === true && preg_match("/^[0-9a-f]{64}$/", (string) ($cutover["prune_script_sha256"] ?? "")) === 1 && ($cutover["prune_script_bytes"] ?? 0) > 0, "prune script metadata wrong");

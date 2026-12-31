@@ -446,4 +446,7 @@ is `DZN_BACKUP_PRUNE_ENABLED=0` (report-only) until complete remote backups and
 retention safety are demonstrated; full points use daily 7 / weekly 4 / monthly
 3 reuse and database points use hourly 24 / daily 7 reuse, with at least two
 verified complete points retained. Remote payload hashes are checked before the
-manifest is uploaded last as the completion marker.
+manifest is uploaded last as the completion marker. The hourly read-only
+`backup-health.sh` monitor runs at minute 47 and appends sanitized
+`BACKUP_HEALTH=<json>` alerts to `health.log`; see the runbook backup
+health-monitoring and post-restoration external-provider reconciliation sections.

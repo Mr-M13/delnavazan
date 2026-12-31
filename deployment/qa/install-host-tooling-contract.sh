@@ -21,6 +21,7 @@ deploy_workflow="$ROOT/.github/workflows/deploy-production.yml"
 purge_workflow="$ROOT/.github/workflows/purge-production-test-data.yml"
 backup_sh="$ROOT/deployment/qa/backup-point.sh"
 restore_sh="$ROOT/deployment/qa/restore-point.sh"
+health_sh="$ROOT/deployment/qa/backup-health.sh"
 cutover_sh="$ROOT/deployment/qa/upload-cutover-backup.sh"
 runbook="$ROOT/docs/BACKUP-ROLLBACK-RUNBOOK.md"
 agents="$ROOT/AGENTS.md"
@@ -40,8 +41,9 @@ forbid_re(){ if grep -Eqi -- "$2" "$1"; then fail "$(basename "$1") must not con
 [[ -f "$agents" ]] || fail 'AGENTS.md is missing'
 bash -n "$backup_sh" || fail 'backup-point.sh is not valid bash'
 bash -n "$restore_sh" || fail 'restore-point.sh is not valid bash'
+bash -n "$health_sh" || fail 'backup-health.sh is not valid bash'
 bash -n "$cutover_sh" || fail 'upload-cutover-backup.sh is not valid bash'
-pass 'the workflow, the documents and all three host tools are present and parse'
+pass 'the workflow, the documents and all four host tools are present and parse'
 
 # ------------------------------------------------------- dispatch surface ---
 need "$workflow" 'workflow_dispatch:'
@@ -129,6 +131,8 @@ pass "every remote-shell step ($remote_steps) uses only the three documented sec
 # ------------------------------------------------------------- install body --
 need "$workflow" 'deployment/qa/backup-point.sh:dzn-backup-point.sh'
 need "$workflow" 'deployment/qa/restore-point.sh:dzn-restore-point.sh'
+need "$workflow" 'deployment/qa/backup-health.sh:dzn-backup-health.sh'
+need "$workflow" 'bash -n deployment/qa/backup-health.sh'
 need "$workflow" 'deployment/qa/upload-cutover-backup.sh:dzn-upload-cutover-backup.sh'
 need "$workflow" 'bash -n deployment/qa/upload-cutover-backup.sh'
 need "$workflow" 'mkdir -p "$HOME/bin"'
@@ -137,7 +141,7 @@ need "$workflow" 'chmod 700 "$HOME/bin/$name"'
 need "$workflow" 'mv -f "$HOME/bin/.$name.new" "$HOME/bin/$name"'
 need "$workflow" 'bash -n "$HOME/bin/$name"'
 need "$workflow" 'BYTES='
-pass 'all three reviewed scripts are copied atomically, 0700, and proven complete and valid'
+pass 'all four reviewed scripts are copied atomically, 0700, and proven complete and valid'
 
 # ------------------------------------------------------ cron is idempotent ---
 need "$workflow" "readonly CRON_MARKER='dzn-backup-point.sh\" >> \"\$HOME/backups/delnavazan-rollback-points/cron.log\"'"
@@ -159,10 +163,19 @@ need "$workflow" 'CRON_LINES=%s'
 need "$workflow" 'CRON_DB_LINES=%s'
 need "$workflow" 'CRON_SCHEDULE=expected-0307-utc'
 need "$workflow" 'CRON_DB_SCHEDULE=expected-hourly-23'
+need "$workflow" "readonly CRON_HEALTH_MARKER='dzn-backup-health.sh'"
+need "$workflow" '47 * * * *'
+need "$workflow" 'health.log'
+need "$workflow" 'grep -Fq -- "$CRON_HEALTH_MARKER"'
+need "$workflow" 'CRON_HEALTH=installed'
+need "$workflow" 'CRON_HEALTH=existing-left-untouched'
+need "$workflow" "[[ \"\$health_count\" == '1' ]]"
+need "$workflow" 'CRON_HEALTH_LINES=%s'
+need "$workflow" 'CRON_HEALTH_SCHEDULE=expected-hourly-47'
 forbid "$workflow" 'crontab -r'
 forbid "$workflow" 'crontab -i'
 forbid "$workflow" 'prune-production-backups'
-pass 'the host full and hourly database cron lines are append-only, marker-guarded and proven single after install'
+pass 'the host full, hourly database and hourly health cron lines are append-only, marker-guarded and proven single after install'
 
 # ---------------------------------------------- first point, off-site off ---
 need "$workflow" 'DZN_BACKUP_REMOTE= bash "$HOME/bin/dzn-backup-point.sh"'
@@ -213,17 +226,24 @@ pass 'no deploy, delete, purge, web-tree write, download or hardcoded credential
 # ------------------------------------------------ documentation agreement ---
 need "$pr_gate" 'bash -n deployment/qa/install-host-tooling-contract.sh'
 need "$pr_gate" 'bash deployment/qa/install-host-tooling-contract.sh'
+need "$pr_gate" 'bash -n deployment/qa/backup-health-contract.sh'
+need "$pr_gate" 'bash deployment/qa/backup-health-contract.sh'
 need "$runbook" 'install-production-host-tooling.yml'
 need "$runbook" 'INSTALL_HOST_TOOLING'
 need "$runbook" 'commit_sha'
 need "$runbook" 'operator-only'
 need "$runbook" 'DZN_BACKUP_REMOTE'
+need "$runbook" 'dzn-backup-health.sh'
+need "$runbook" '47 * * * *'
+need "$runbook" 'external-provider reconciliation'
 need "$runbook" 'dzn-upload-cutover-backup.sh'
 need "$runbook" 'Encrypted pre-deployment cutover'
+need "$runbook" 'copy four reviewed'
 need "$agents" 'install-production-host-tooling.yml'
 need "$agents" 'dzn-upload-cutover-backup.sh'
 need "$agents" 'install-host-tooling-contract.sh'
 need "$agents" 'INSTALL_HOST_TOOLING'
+need "$agents" 'dzn-backup-health.sh'
 pass 'the PR gate, the runbook and AGENTS.md describe this workflow and its limits'
 
 # The install path must never be duplicated into the release or purge paths.

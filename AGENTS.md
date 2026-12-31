@@ -1466,6 +1466,13 @@ is optional strict parity. Docker is required only for the runtime suites.
   (exact `DZN_BACKUP_PRUNE_ENABLED=1` enables purge; incomplete/unrelated preserved). Its offline
   contract `bash deployment/qa/upload-cutover-backup-contract.sh` runs in the PR gate
   production-tooling step.
+  The protected read-only release diagnostic reports metadata-only operational verification for
+  the backup surface: installed four script presence/mode/bytes/SHA-256, full/DB/health cron line
+  counts and expected schedules, health log sanitized summary and remote full/DB/cutover metadata
+  inventories (no raw cron lines, paths, secrets or tokens). Its source contract is
+  `bash deployment/qa/production-release-diagnostic-contract.sh` in the PR gate production-tooling
+  step. Dispatch host-tooling install before the next canonical deploy after any cutover uploader
+  update: deploy intentionally fails closed before mutation when the installed uploader is missing.
   Installing the tooling on the host and taking the first point is dispatched only through the
   protected, workflow-dispatch-only `.github/workflows/install-production-host-tooling.yml` from
   `main`, with the exact current `main` SHA, the literal `INSTALL_HOST_TOOLING` confirm token and

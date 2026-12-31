@@ -44,7 +44,7 @@ grep -Fq "remove_action('shutdown', '_wp_cron')" "$script" || fail 'diagnostic m
 grep -Fq 'RUNTIME_PROBE=' "$script" || fail 'diagnostic must emit sanitized runtime probe evidence'
 grep -Fq 'BEGIN_BACKUP_PROBE' "$script" || fail 'diagnostic must define sanitized backup recovery probe'
 grep -Fq 'BACKUP_PROBE=' "$script" || fail 'diagnostic must emit sanitized backup recovery probe evidence'
-for backup_probe_needle in 'canonical_tooling' 'cron' 'backup_remote_canonical_target_configured' 'gdrive_remote_type_drive' 'gdrive_remote_custom_client_configured' 'crypt_remote_filename_encryption_standard' 'quota_total_bytes' 'quota_other_bytes' 'canonical_remote_latest_listing' 'canonical_remote_manifest' 'canonical_remote_latest_point' 'local_backup_points' 'latest_manifest' 'backup_log' 'cron_log' 'fail_categories' 'production_cutover_backup' 'prune_script_present' 'prune_script_sha256' 'softaculous_backups' 'updraftplus_local_directories' 'host_storage' 'remote_query_authority'; do
+for backup_probe_needle in 'canonical_tooling' 'cron' 'backup_remote_canonical_target_configured' 'gdrive_remote_type_drive' 'gdrive_remote_custom_client_configured' 'crypt_remote_filename_encryption_standard' 'quota_total_bytes' 'quota_other_bytes' 'canonical_remote_latest_listing' 'canonical_remote_manifest' 'canonical_remote_latest_point' 'local_backup_points' 'latest_manifest' 'backup_log' 'cron_log' 'fail_categories' 'production_cutover_backup' 'prune_script_present' 'prune_script_sha256' 'softaculous_backups' 'updraftplus_local_directories' 'host_storage' 'remote_query_authority' 'health_script' 'cutover_script' 'backup_point_full_line_count' 'backup_point_db_line_count' 'backup_health_line_count' 'backup_point_db_schedule_expected' 'backup_health_schedule_expected' 'database_remote' 'cutover_remote' 'health_log'; do
   grep -Fq "$backup_probe_needle" "$script" || fail "backup recovery probe missing $backup_probe_needle"
 done
 grep -Fq 'config_summary' "$script" || fail 'backup recovery probe must parse rclone config metadata locally without printing it'
@@ -183,7 +183,9 @@ mkdir -p "$backup_home/bin" "$backup_home/.config/rclone" "$backup_home/backups/
 chmod 700 "$backup_home/backups/delnavazan-rollback-points"
 printf '#!/usr/bin/env bash\n' > "$backup_home/bin/dzn-backup-point.sh"
 printf '#!/usr/bin/env bash\n' > "$backup_home/bin/dzn-restore-point.sh"
-chmod 700 "$backup_home/bin/dzn-backup-point.sh" "$backup_home/bin/dzn-restore-point.sh"
+printf '#!/usr/bin/env bash\n' > "$backup_home/bin/dzn-backup-health.sh"
+printf '#!/usr/bin/env bash\n' > "$backup_home/bin/dzn-upload-cutover-backup.sh"
+chmod 700 "$backup_home/bin/dzn-backup-point.sh" "$backup_home/bin/dzn-restore-point.sh" "$backup_home/bin/dzn-backup-health.sh" "$backup_home/bin/dzn-upload-cutover-backup.sh"
 cat > "$backup_home/.config/rclone/rclone.conf" <<'INI'
 [gdrive]
 type = drive
@@ -224,6 +226,7 @@ FAIL  backup root is unavailable: /secret/root/path secret-root-fail
 FAIL  DZN_BACKUP_ROOT must be an absolute path secret-root-config-fail
 FAIL  unexpected failure secret-other-fail
 LOG
+printf 'BACKUP_HEALTH={"read_only":true,"status":"ok","checked_at":"2026-12-31T06:00:00Z","alerts":[],"full":{"remote_complete_count":2,"remote_incomplete_count":0},"database":{"remote_complete_count":3,"remote_incomplete_count":1},"storage":{"quota_status":"ok","free_bytes":11106127360},"secret_extra":"secret-health-marker"}\n' > "$backup_home/backups/delnavazan-rollback-points/health.log"
 printf 'select 1;\n' > "$backup_cutover/database.sql"
 printf '{}\n' > "$backup_cutover/deployment.json"
 printf '#!/usr/bin/env bash\n' > "$backup_home/backups/delnavazan-production-cutover/prune-production-backups.sh"
@@ -237,10 +240,27 @@ case "${1:-}" in
   version) printf 'rclone v1.76.0\n' ;;
   about) printf '{"total":16106127360,"used":5000000000,"free":11106127360,"trashed":250000000,"other":100000000}\n' ;;
   lsf)
-    if [[ " $* " == *' --dirs-only '* ]]; then
-      printf '20261230T145901Z/\n20261229T030700Z/\nsecret-unrelated-directory/\n'
+    dirs=0; path=''
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --dirs-only) dirs=1; shift ;;
+        --max-depth|--contimeout|--timeout) shift 2 ;;
+        --ask-pass*) shift ;;
+        *) path="$1"; shift ;;
+      esac
+    done
+    if (( dirs == 1 )); then
+      case "$path" in
+        */db) printf '20261231T060000Z/\n20261230T060000Z/\n20261231T050000Z/\nsecret-unrelated-db/\n' ;;
+        */cutover) printf '20261231T060000Z-1234-0000000000000000000000000000000000000000/\n20261230T060000Z-1234-0000000000000000000000000000000000000000/\nsecret-unrelated-cutover/\n' ;;
+        *) printf '20261230T145901Z/\n20261229T030700Z/\nsecret-unrelated-directory/\n' ;;
+      esac
     else
-      exit 98
+      case "$path" in
+        */db/20261231T060000Z) printf 'manifest.json\ndatabase.sql.gz\ndatabase.sql.gz.sha256\n' ;;
+        */cutover/20261231T060000Z-1234-0000000000000000000000000000000000000000) printf 'manifest.json\ndatabase.sql\napplication-files.tar.gz\nbefore.json\ndeployment.json\n' ;;
+        *) exit 98 ;;
+      esac
     fi ;;
   lsjson)
     printf '[{"Path":"manifest.json","Size":111,"IsDir":false},{"Path":"database.sql.gz","Size":1234,"IsDir":false},{"Path":"public_html.tar.gz","Size":5678,"IsDir":false},{"Path":"database.sql.gz.sha256","Size":80,"IsDir":false},{"Path":"public_html.tar.gz.sha256","Size":81,"IsDir":false},{"Path":"secret-extra.txt","Size":999,"IsDir":false}]\n' ;;
@@ -260,6 +280,8 @@ cat > "$backup_bin/crontab" <<'STUB'
 [[ "${1:-}" == '-l' ]] || exit 2
 printf '%s\n' '# secret cron comment' \
   '7 3 * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" >> "$HOME/backups/delnavazan-rollback-points/cron.log" 2>&1' \
+  '23 * * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" --database-only >> "$HOME/backups/delnavazan-rollback-points/database-cron.log" 2>&1' \
+  '47 * * * * /bin/bash "$HOME/bin/dzn-backup-health.sh" >> "$HOME/backups/delnavazan-rollback-points/health.log" 2>&1' \
   '17 3 * * * /bin/bash "$HOME/bin/prune-production-backups.sh"' \
   'DZN_BACKUP_REMOTE=rclone-crypt:delnavazan-rollback-points' \
   'SECRET_TOKEN=secret-cron-value'
@@ -276,7 +298,7 @@ env HOME="$backup_home" root="$backup_root" PATH="$backup_bin:$PATH" \
 for backup_secret in 'super-secret-token' 'secret-crypt-value' 'secret-client-id' \
   'secret-unrelated-directory' 'secret-extra.txt' 'secret-backup-file' 'secret-cron-value' \
   'secret-wp-cli-fail' 'secret-build-fail' 'secret-db-fail' 'secret-theme-fail' 'secret-offsite-fail' 'secret-workspace-fail' 'secret-root-fail' 'secret-root-config-fail' 'secret-other-fail' \
-  'secret-token' '/home/user/secret/path' 'SECRET_TOKEN'; do
+  'secret-token' '/home/user/secret/path' 'SECRET_TOKEN' 'secret-health-marker' 'secret-unrelated-db' 'secret-unrelated-cutover'; do
   if grep -Fq -- "$backup_secret" "$probe_dir/backup-probe.txt"; then
     fail "backup probe leaked secret/raw path/name: $backup_secret"
   fi
@@ -292,9 +314,23 @@ php -r '
   $ok(($tooling["backup_script"]["present"] ?? false) === true && ($tooling["backup_script"]["mode_700"] ?? false) === true, "backup script metadata wrong");
   $ok(preg_match("/^[0-9a-f]{64}$/", (string) ($tooling["backup_script"]["sha256"] ?? "")) === 1, "backup script sha missing");
   $ok(($tooling["restore_script"]["present"] ?? false) === true && ($tooling["restore_script"]["mode_700"] ?? false) === true, "restore script metadata wrong");
+  foreach (array("health_script", "cutover_script") as $scriptKey) {
+    $ok(($tooling[$scriptKey]["present"] ?? false) === true && ($tooling[$scriptKey]["mode_700"] ?? false) === true, $scriptKey . " metadata wrong");
+    $ok(preg_match("/^[0-9a-f]{64}$/", (string) ($tooling[$scriptKey]["sha256"] ?? "")) === 1, $scriptKey . " sha missing");
+  }
   $cron = $d["cron"] ?? array();
-  $ok(($cron["backup_point_line_count"] ?? 0) === 1 && ($cron["backup_point_schedule_expected"] ?? false) === true, "backup cron evidence wrong");
+  $ok(($cron["backup_point_line_count"] ?? 0) === 2 && ($cron["backup_point_full_line_count"] ?? 0) === 1 && ($cron["backup_point_db_line_count"] ?? 0) === 1 && ($cron["backup_health_line_count"] ?? 0) === 1, "backup cron counts wrong");
+  $ok(($cron["backup_point_schedule_expected"] ?? false) === true && ($cron["backup_point_db_schedule_expected"] ?? false) === true && ($cron["backup_health_schedule_expected"] ?? false) === true, "backup cron schedules wrong");
   $ok(($cron["prune_production_backups_line_count"] ?? 0) === 1 && ($cron["backup_remote_env_line_count"] ?? 0) === 1 && ($cron["backup_remote_canonical_target_configured"] ?? false) === true, "cron remote evidence wrong");
+  $dbRemote = $d["database_remote"] ?? array();
+  $ok(($dbRemote["list_status"] ?? "") === "ok" && ($dbRemote["point_count"] ?? 0) === 3 && ($dbRemote["latest_point"] ?? "") === "20261231T060000Z" && ($dbRemote["latest_files_status"] ?? "") === "ok" && ($dbRemote["latest_files_ok"] ?? false) === true, "database remote inventory wrong");
+  $cutRemote = $d["cutover_remote"] ?? array();
+  $ok(($cutRemote["list_status"] ?? "") === "ok" && ($cutRemote["point_count"] ?? 0) === 2 && ($cutRemote["latest_point"] ?? "") === "20261231T060000Z-1234-0000000000000000000000000000000000000000" && ($cutRemote["latest_files_status"] ?? "") === "ok" && ($cutRemote["latest_files_ok"] ?? false) === true, "cutover remote inventory wrong");
+  $healthLog = $d["health_log"] ?? array();
+  $ok(($healthLog["present"] ?? false) === true && is_int($healthLog["bytes"] ?? null) && ($healthLog["bytes"] ?? 0) > 0, "health log metadata wrong");
+  $summary = $healthLog["summary"] ?? array();
+  $ok(($summary["parse_status"] ?? "") === "ok" && ($summary["status"] ?? "") === "ok" && ($summary["checked_at"] ?? "") === "2026-12-31T06:00:00Z" && ($summary["alerts"] ?? array("x")) === array(), "health log summary status wrong");
+  $ok(($summary["full_remote_complete_count"] ?? -1) === 2 && ($summary["database_remote_complete_count"] ?? -1) === 3 && ($summary["full_remote_incomplete_count"] ?? -1) === 0 && ($summary["database_remote_incomplete_count"] ?? -1) === 1 && ($summary["quota_status"] ?? "") === "ok" && ($summary["quota_free_bytes"] ?? 0) === 11106127360, "health log summary counts wrong");
   $rclone = $d["rclone"] ?? array();
   $ok(($rclone["binary_available"] ?? false) === true && ($rclone["binary_on_path"] ?? false) === true && ($rclone["binary_in_home_bin"] ?? true) === false && ($rclone["version"] ?? "") === "v1.76.0", "rclone version/path evidence wrong");
   $ok(($rclone["config_present"] ?? false) === true && ($rclone["config_mode_600"] ?? false) === true, "rclone config evidence wrong");

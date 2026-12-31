@@ -7,8 +7,16 @@ fail(){ printf 'FAIL  %s\n' "$1" >&2; exit 1; }
 pass(){ printf 'PASS  %s\n' "$1"; }
 sha256_of(){ if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'; else shasum -a 256 "$1" | awk '{print $1}'; fi; }
 snapshot_tree(){
-  local base="$1" f
-  find "$base" -type f -print | LC_ALL=C sort | while IFS= read -r f; do printf '%s %s\n' "$f" "$(sha256_of "$f")"; done
+  local base="$1" entry
+  find "$base" -print | LC_ALL=C sort | while IFS= read -r entry; do
+    if [[ -f "$entry" && ! -L "$entry" ]]; then
+      printf 'F %s %s\n' "$entry" "$(sha256_of "$entry")"
+    elif [[ -d "$entry" && ! -L "$entry" ]]; then
+      printf 'D %s\n' "$entry"
+    else
+      printf 'O %s\n' "$entry"
+    fi
+  done
 }
 [[ -x "$health" ]] || fail 'backup-health.sh is missing or not executable'
 bash -n "$health" || fail 'backup-health.sh shell syntax'
@@ -17,7 +25,7 @@ for forbidden in 'crontab -r' 'crontab -e' 'crontab -i' 'rclone copy ' 'rclone c
   if grep -Fq -- "$forbidden" "$health"; then fail "health monitor must remain read-only: $forbidden"; fi
 done
 pass 'health monitor is present, read-only and has no mutation commands'
-for needle in DZN_HEALTH_FULL_MAX_AGE_HOURS DZN_HEALTH_DB_MAX_AGE_HOURS DZN_HEALTH_MIN_FREE_BYTES DZN_HEALTH_MIN_FULL_POINTS DZN_HEALTH_MIN_DB_POINTS DZN_HEALTH_QUOTA_REMOTE DZN_RCLONE_BIN DZN_HEALTH_NOW; do
+for needle in DZN_BACKUP_ROOT DZN_BACKUP_REMOTE DZN_HEALTH_FULL_MAX_AGE_HOURS DZN_HEALTH_DB_MAX_AGE_HOURS DZN_HEALTH_MIN_FREE_BYTES DZN_HEALTH_MIN_FULL_POINTS DZN_HEALTH_MIN_DB_POINTS DZN_HEALTH_QUOTA_REMOTE DZN_RCLONE_BIN DZN_HEALTH_NOW; do
   grep -Fq -- "$needle" "$health" || fail "health monitor missing documented config variable: $needle"
 done
 grep -Fq 'existing rclone.conf' "$health" || fail 'health monitor missing rclone OAuth token metadata caveat'
@@ -93,13 +101,13 @@ run_health(){
     DZN_HEALTH_MIN_FREE_BYTES=5368709120 DZN_HEALTH_MIN_FULL_POINTS=2 DZN_HEALTH_MIN_DB_POINTS=2 \
     PATH="${HEALTH_PATH_PREFIX:-}$PATH" bash "$health" > "$out" 2>&1
 }
-snapshot_tree "$home" > "$tmp/home-before.snap"
+{ snapshot_tree "$home"; snapshot_tree "$remote"; } > "$tmp/trees-before.snap"
 if ! run_health "$tmp/healthy.out"; then
   fail "healthy fixture reported alerts: $(cat "$tmp/healthy.out")"
 fi
-snapshot_tree "$home" > "$tmp/home-after.snap"
-[[ "$(cat "$tmp/home-before.snap")" == "$(cat "$tmp/home-after.snap")" ]] || fail 'healthy health run modified host/remote fixture files'
-pass 'healthy health run leaves host and remote files byte-identical'
+{ snapshot_tree "$home"; snapshot_tree "$remote"; } > "$tmp/trees-after.snap"
+[[ "$(cat "$tmp/trees-before.snap")" == "$(cat "$tmp/trees-after.snap")" ]] || fail 'healthy health run modified host or remote fixture trees'
+pass 'healthy health run leaves host and remote fixture trees byte-identical including directory entries'
 sed -n 's/^BACKUP_HEALTH=//p' "$tmp/healthy.out" > "$tmp/healthy.json"
 [[ -s "$tmp/healthy.json" ]] || fail 'healthy health output missing JSON'
 php -r '

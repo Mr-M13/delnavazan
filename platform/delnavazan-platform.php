@@ -71,6 +71,7 @@ add_action( 'plugins_loaded', static function () {
 	Delnavazan\Platform\Portals\PortalNotificationController::register();
 	Delnavazan\Platform\Core\Application\Finance\FinanceCashAutomationListener::register();
 	Delnavazan\Platform\Core\Application\PortalNotificationRecorder::register();
+	Delnavazan\Platform\Core\Application\TeacherRoleAuthority::register();
 	Delnavazan\Platform\Core\Application\Recording\RecordingInvalidationListener::register();
 	Delnavazan\Platform\Core\Application\Recording\RecordingWithdrawalListener::register();
 	Delnavazan\Platform\Core\Application\Recording\RecordingReconciliationWorker::register();

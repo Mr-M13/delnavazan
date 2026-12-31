@@ -116,4 +116,33 @@ foreach (array(
     $assert(str_contains($support, $needle), 'Support View diagnostics missing teacher role integrity evidence: ' . $needle);
 }
 
+/* 7. Durable role authority: transactional grants, guarded removal, canonical fallback and drift alert. */
+$plugin = $read($project . '/platform/delnavazan-platform.php');
+$authority = $read($root . '/src/Core/Application/TeacherRoleAuthority.php');
+foreach (array('TeacherRoleAuthority::register()') as $needle) {
+    $assert(str_contains($plugin, $needle), 'Plugin bootstrap must register TeacherRoleAuthority: ' . $needle);
+}
+foreach (array(
+    'grantWithinTransaction', 'mayRemoveTeacherRole', 'allowCanonicalScheduleCapability', 'recordDriftForUser',
+    'user_has_cap', 'wp_login', 'dzn_view_own_portal_schedule', 'teacher_role_integrity_drift',
+    "teacher_principal_links WHERE wordpress_user_id=%d AND status='active' AND revoked_at IS NULL",
+) as $needle) {
+    $assert(str_contains($authority, $needle), 'TeacherRoleAuthority missing required control: ' . $needle);
+}
+$claimService = $read($root . '/src/Core/Application/PrincipalInvitationService.php');
+$finalizeStart = strpos($claimService, 'public function finalizeClaim');
+$linkStart = strpos($claimService, 'public function linkExistingPrincipal');
+$offboardStart = strpos($claimService, 'public function offboard');
+$assert($finalizeStart !== false && $linkStart !== false && $offboardStart !== false, 'PrincipalInvitationService claim/link/offboard methods must exist');
+$finalizeBlock = substr($claimService, $finalizeStart, $linkStart - $finalizeStart);
+$linkBlock = substr($claimService, $linkStart, $offboardStart - $linkStart);
+$assert(str_contains($finalizeBlock, 'TeacherRoleAuthority::grantWithinTransaction') && str_contains($finalizeBlock, "teacher_role.granted") && str_contains($finalizeBlock, "clean_user_cache"), 'Claim finalization must grant the Teacher role inside the canonical transaction');
+$assert(str_contains($linkBlock, 'TeacherRoleAuthority::grantWithinTransaction') && str_contains($linkBlock, "teacher_role.granted") && str_contains($linkBlock, "clean_user_cache") && !str_contains($linkBlock, '->add_role('), 'Administrator link must grant the Teacher role inside the canonical transaction without a post-commit gap');
+$assert(str_contains($claimService, 'TeacherRoleAuthority::mayRemoveTeacherRole($userId)'), 'Offboarding must guard Teacher-role removal against another active principal link');
+$assert(str_contains($read($root . '/src/Core/Application/TeacherLifecycleService.php'), 'TeacherRoleAuthority::mayRemoveTeacherRole($userId)'), 'Teacher archive must guard role removal against another active principal link');
+$assert(str_contains($read($root . '/src/Core/Application/TeacherOnboardingLifecycleService.php'), 'TeacherRoleAuthority::mayRemoveTeacherRole($userId)'), 'Onboarding reset must guard role removal against another active principal link');
+$assert(str_contains($read($root . '/src/Core/Application/ExceptionService.php'), "'teacher_role_integrity_drift'"), 'Operational exception allowlist must include Teacher role drift');
+$assert(str_contains($support, 'teacher_role.granted') && str_contains($diagnostic, 'teacher_role.granted'), 'Role integrity diagnostics must include the platform role-grant audit event');
+require __DIR__ . '/teacher-role-integrity-unit.php';
+
 echo "Teacher role integrity contract passed\n";

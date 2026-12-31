@@ -32,7 +32,7 @@ final class TeacherLifecycleService {
             $this->repo->audit('teacher',$teacherId,'teacher.archived',$actor,hash('sha256','teacher-archive:'.$teacherId.':'.wp_generate_uuid4()),'teacher_access_and_invitations_revoked');
             $this->repo->commit();
         }catch(\Throwable$e){$this->repo->rollback();throw$e;}
-        if($userId>0){$principal=get_userdata($userId);if($principal)$principal->remove_role('dzn_teacher');}
+        if($userId>0&&TeacherRoleAuthority::mayRemoveTeacherRole($userId)){$principal=get_userdata($userId);if($principal)$principal->remove_role('dzn_teacher');}
     }
 
     /** Restore eligibility only; revoked access never comes back implicitly. */

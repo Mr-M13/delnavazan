@@ -197,6 +197,7 @@ final class TeacherOnboardingLifecycleService {
             require_once ABSPATH . 'wp-admin/includes/user.php';
             return (bool) wp_delete_user($userId);
         }
+        if (!TeacherRoleAuthority::mayRemoveTeacherRole($userId)) return false;
         $user->remove_role('dzn_teacher');
         return false;
     }

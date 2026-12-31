@@ -266,6 +266,10 @@ final class OperatorRefusalCopy {
         'test_delivery_not_found'                      => 'That test notification attempt no longer exists. Refresh the panel and send a new test.',
         'test_email_invalid'                           => 'Enter a valid test email address before sending or saving.',
         'test_phone_invalid'                           => 'Enter a valid E.164 test phone number, including the country code (for example +61481122452).',
+        'teacher_role_account_required'               => 'Choose a linked WordPress account before granting Teacher access.',
+        'teacher_role_account_unavailable'            => 'The linked WordPress account could not be read, so Teacher access was not granted. Refresh the record and retry.',
+        'teacher_role_grant_failed'                    => 'The Teacher role could not be saved, so the account link was rolled back. Check the WordPress user record and retry.',
+        'teacher_role_missing'                         => 'The Delnavazan Teacher role is missing from WordPress. Restore the role definition before linking or claiming a Teacher account.',
     );
 
     /** The sentence for a refusal code, or null when this registry does not own it. */

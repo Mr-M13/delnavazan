@@ -3,6 +3,8 @@
 **Date:** 2026-12-31
 **Status:** Operational evidence record. Two corrective PRs are merged and canonically deployed; corresponding findings/remediations remain **OPEN/IN_PROGRESS** pending real-admin/operator operational verification and formal closure. No finding is closed, downgraded or waived by this record. O-1 technical safety hold, feature-development freeze, recording containment, notification cutover OFF and O-6 blocked/open remain unchanged.
 
+**Update 2026-12-31 (PR #1456):** production baseline advanced to **`main-8c5537ce2afb`** (`8c5537ce2afb35e0dd5bd4b64c35dc8dfad31856`) via canonical retry deploy `52963442985` after pre-mutation SSH failure `52963063615`; protected diagnostic `52964423044` recorded read-only availability integrity and attendance-review live evidence in record `54` (cutover remote 3 verified points, DB remote 5 verified points, health alert still pre-daily-full expected state).
+
 ## 1. PR #1451 — Teacher availability editor (`ORP-ENR-009` / `ATF-062` / `ORP-REM-050`)
 
 - **Review and merge:** PR #1451 exact reviewed head `03e2ab06d7e9ec664bf555e65e9e07fe85f16ea5` (tree `7bd40709675402ea6286ff213dabdcc5f9d6d8c1`) approved by temporary independent DeepSeek review (cycle 4 child `ses_d346fd8d1ffeeku97KsV22MqoU` on `deepseek/deepseek-flash#max`; cycles 1–3 CHANGES_REQUIRED; never GPT-6.2 approval). Exact-head CI run `52944939717` SUCCESS 27/27; merged `e6b117ca22cf13b7bb1967372703406687a1a392` at 2026-12-31T10:16:27Z; post-merge main gate `52946467068` SUCCESS for exact `e6b117ca`.

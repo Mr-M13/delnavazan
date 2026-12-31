@@ -2772,6 +2772,270 @@ $backupRecovery = array(
     ),
 );
 
+$teacherAvailabilityIntegrity = (static function () use ($wpdb, $p): array {
+    $base = array(
+        'read_only' => true,
+        'read_status' => array('rules' => 'read_failed', 'profiles' => 'read_failed', 'instrument_states' => 'read_failed'),
+        'rules_total' => null,
+        'rules_by_status' => null,
+        'rules_by_state' => null,
+        'profiles_by_status' => null,
+        'instrument_states_total' => null,
+        'instrument_states_by_status' => null,
+        'active_rules' => null,
+        'active_rules_without_instrument' => null,
+        'active_editor_loadable_rules' => null,
+        'active_skipped_by_editor_rules' => null,
+        'active_end_not_after_start_rules' => null,
+        'active_unaligned_rules' => null,
+        'active_weekday_invalid_rules' => null,
+        'active_timezone_mismatch_rules' => null,
+        'active_invalid_timezone_rules' => null,
+        'active_rules_without_profile' => null,
+        'active_overlap_pairs' => null,
+        'active_adjacent_pairs' => null,
+        'active_teacher_instrument_scopes' => null,
+        'active_teachers' => null,
+        'active_teachers_with_only_skipped_rules' => null,
+        'inactive_editor_skipped_rules' => null,
+    );
+    $rulesRead = false;
+    $wpdb->last_error = '';
+    $rules = $wpdb->get_results("SELECT teacher_id,instrument_id,weekday,local_start_time,local_end_time,state,timezone,status FROM {$p}teacher_availability_rules ORDER BY teacher_id,instrument_id,weekday,local_start_time,id", ARRAY_A);
+    if ($wpdb->last_error === '' && is_array($rules)) $rulesRead = true;
+    $profilesRead = false;
+    $profiles = array();
+    $wpdb->last_error = '';
+    $profileRows = $wpdb->get_results("SELECT teacher_id,timezone,status FROM {$p}teacher_availability_profiles", ARRAY_A);
+    if ($wpdb->last_error === '' && is_array($profileRows)) {
+        $profilesRead = true;
+        foreach ($profileRows as $row) $profiles[(int) ($row['teacher_id'] ?? 0)] = array('timezone' => (string) ($row['timezone'] ?? ''), 'status' => (string) ($row['status'] ?? ''));
+    }
+    $statesRead = false;
+    $wpdb->last_error = '';
+    $stateRows = $wpdb->get_results("SELECT status FROM {$p}teacher_availability_instrument_states", ARRAY_A);
+    if ($wpdb->last_error === '' && is_array($stateRows)) $statesRead = true;
+    $out = $base;
+    $out['read_status'] = array(
+        'rules' => $rulesRead ? 'ok' : 'read_failed',
+        'profiles' => $profilesRead ? 'ok' : 'read_failed',
+        'instrument_states' => $statesRead ? 'ok' : 'read_failed',
+    );
+    $minuteOf = static function (string $value, bool $endOfDay = false): ?int {
+        $value = trim($value);
+        if ($value === '24:00' || $value === '24:00:00') return $endOfDay ? 1440 : null;
+        if (preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?$/D', $value) !== 1) return null;
+        return ((int) substr($value, 0, 2)) * 60 + ((int) substr($value, 3, 2));
+    };
+    $validTimezone = static function (string $timezone): bool {
+        if ($timezone === '') return false;
+        try { new DateTimeZone($timezone); return true; } catch (Throwable $error) { return false; }
+    };
+    if ($rulesRead) {
+        $out['rules_total'] = count($rules);
+        $byStatus = array(); $byState = array();
+        $activeRules = 0; $activeLoadable = 0; $activeSkipped = 0; $activeEndNotAfter = 0;
+        $activeUnaligned = 0; $activeWeekdayInvalid = 0; $activeTimezoneMismatch = 0; $activeInvalidTimezone = 0; $activeNoProfile = 0;
+        $activeNoInstrument = 0; $activeOverlapPairs = 0; $activeAdjacentPairs = 0; $inactiveSkipped = 0;
+        $activeScopes = array(); $activeTeachers = array(); $teacherLoadable = array();
+        $scoped = array();
+        $ruleStatusAllowlist = array('active','inactive');
+        $ruleStateAllowlist = array('preferred','requestable','blocked');
+        foreach ($rules as $row) {
+            $status = (string) ($row['status'] ?? '');
+            $state = (string) ($row['state'] ?? '');
+            $statusKey = in_array($status, $ruleStatusAllowlist, true) ? $status : 'other';
+            $stateKey = in_array($state, $ruleStateAllowlist, true) ? $state : 'other';
+            $byStatus[$statusKey] = ($byStatus[$statusKey] ?? 0) + 1;
+            $byState[$stateKey] = ($byState[$stateKey] ?? 0) + 1;
+            $weekday = (int) ($row['weekday'] ?? 0);
+            $start = $minuteOf((string) ($row['local_start_time'] ?? ''), false);
+            $end = $minuteOf((string) ($row['local_end_time'] ?? ''), true);
+            $weekdayValid = $weekday >= 1 && $weekday <= 7;
+            $shapeValid = $weekdayValid && $start !== null && $end !== null && $end > $start;
+            if ($status !== 'active') {
+                if (!$shapeValid) $inactiveSkipped++;
+                continue;
+            }
+            $activeRules++;
+            $teacher = (int) ($row['teacher_id'] ?? 0);
+            $instrument = (int) ($row['instrument_id'] ?? 0);
+            $activeTeachers[$teacher] = true;
+            $activeScopes[$teacher . '|' . $instrument] = true;
+            if ($instrument < 1) $activeNoInstrument++;
+            if (!$weekdayValid) $activeWeekdayInvalid++;
+            if ($start !== null && $end !== null && $end <= $start) $activeEndNotAfter++;
+            if ($start !== null && $end !== null && ($start % 15 !== 0 || $end % 15 !== 0)) $activeUnaligned++;
+            $timezone = trim((string) ($row['timezone'] ?? ''));
+            if (!$validTimezone($timezone)) $activeInvalidTimezone++;
+            if ($profilesRead) {
+                if (!isset($profiles[$teacher])) $activeNoProfile++;
+                elseif (trim((string) ($profiles[$teacher]['timezone'] ?? '')) !== $timezone) $activeTimezoneMismatch++;
+            }
+            if ($shapeValid) {
+                $activeLoadable++;
+                $teacherLoadable[$teacher] = true;
+                $scoped[$teacher . '|' . $instrument . '|' . $weekday][] = array('start' => (int) $start, 'end' => (int) $end);
+            } else {
+                $activeSkipped++;
+            }
+        }
+        foreach ($scoped as $intervals) {
+            $count = count($intervals);
+            for ($i = 0; $i < $count; $i++) {
+                for ($j = $i + 1; $j < $count; $j++) {
+                    $a = $intervals[$i]; $b = $intervals[$j];
+                    if (max($a['start'], $b['start']) < min($a['end'], $b['end'])) $activeOverlapPairs++;
+                    if ($a['end'] === $b['start'] || $b['end'] === $a['start']) $activeAdjacentPairs++;
+                }
+            }
+        }
+        $onlySkipped = 0;
+        foreach (array_keys($activeTeachers) as $teacher) if (!isset($teacherLoadable[$teacher])) $onlySkipped++;
+        ksort($byStatus); ksort($byState);
+        $out['rules_by_status'] = $byStatus;
+        $out['rules_by_state'] = $byState;
+        $out['active_rules'] = $activeRules;
+        $out['active_rules_without_instrument'] = $activeNoInstrument;
+        $out['active_editor_loadable_rules'] = $activeLoadable;
+        $out['active_skipped_by_editor_rules'] = $activeSkipped;
+        $out['active_end_not_after_start_rules'] = $activeEndNotAfter;
+        $out['active_unaligned_rules'] = $activeUnaligned;
+        $out['active_weekday_invalid_rules'] = $activeWeekdayInvalid;
+        $out['active_invalid_timezone_rules'] = $activeInvalidTimezone;
+        if ($profilesRead) {
+            $out['active_timezone_mismatch_rules'] = $activeTimezoneMismatch;
+            $out['active_rules_without_profile'] = $activeNoProfile;
+        }
+        $out['active_overlap_pairs'] = $activeOverlapPairs;
+        $out['active_adjacent_pairs'] = $activeAdjacentPairs;
+        $out['active_teacher_instrument_scopes'] = count($activeScopes);
+        $out['active_teachers'] = count($activeTeachers);
+        $out['active_teachers_with_only_skipped_rules'] = $onlySkipped;
+        $out['inactive_editor_skipped_rules'] = $inactiveSkipped;
+    }
+    if ($profilesRead) {
+        $profileStatusCounts = array();
+        foreach ($profiles as $profile) {
+            $key = in_array((string) ($profile['status'] ?? ''), array('active','inactive','archived'), true) ? (string) $profile['status'] : 'other';
+            $profileStatusCounts[$key] = ($profileStatusCounts[$key] ?? 0) + 1;
+        }
+        ksort($profileStatusCounts);
+        $out['profiles_by_status'] = $profileStatusCounts;
+    }
+    if ($statesRead) {
+        $stateStatusCounts = array();
+        foreach ($stateRows as $row) {
+            $key = in_array((string) ($row['status'] ?? ''), array('configured','inactive'), true) ? (string) $row['status'] : 'other';
+            $stateStatusCounts[$key] = ($stateStatusCounts[$key] ?? 0) + 1;
+        }
+        ksort($stateStatusCounts);
+        $out['instrument_states_total'] = count($stateRows);
+        $out['instrument_states_by_status'] = $stateStatusCounts;
+    }
+    return $out;
+})();
+
+$attendanceReviewPresentation = (static function () use ($wpdb): array {
+    $base = array(
+        'read_only' => true,
+        'read_status' => 'unavailable',
+        'service_loaded' => false,
+        'support_controller_available' => false,
+        'support_shortcut_evaluation' => 'requires_authenticated_administrator',
+        'support_html_present_count' => null,
+        'timezone' => null,
+        'queue_count' => null,
+        'identity_reliable_count' => null,
+        'identity_unreliable_count' => null,
+        'identity_issue_counts' => null,
+        'category_counts' => null,
+        'class_type_counts' => null,
+        'teacher_presence_status_counts' => null,
+        'student_presence_status_counts' => null,
+        'rule_summary_status_counts' => null,
+        'absence_request_claims_count' => null,
+        'cases' => null,
+    );
+    $class = 'Delnavazan\\Platform\\Core\\Application\\CanonicalAttendanceReviewQueueReadService';
+    if (!class_exists($class)) return $base;
+    $base['service_loaded'] = true;
+    $base['support_controller_available'] = class_exists('Delnavazan\\Platform\\Admin\\Controller\\SupportViewController');
+    $previousUserId = function_exists('get_current_user_id') ? (int) get_current_user_id() : 0;
+    if (function_exists('wp_set_current_user')) wp_set_current_user(0);
+    try {
+        $service = new $class(null, null);
+        $items = $service->queue(array(), 250, '');
+        $issueCounts = array(); $categoryCounts = array(); $classTypeCounts = array();
+        $teacherPresenceCounts = array(); $studentPresenceCounts = array(); $ruleStatusCounts = array();
+        $reliable = 0; $absenceClaims = 0; $supportHtmlCount = 0; $cases = array();
+        foreach ($items as $item) {
+            if (!is_array($item)) continue;
+            $identity = is_array($item['identity'] ?? null) ? $item['identity'] : array();
+            $isReliable = !empty($identity['reliable']);
+            if ($isReliable) $reliable++;
+            foreach ((array) ($identity['issues'] ?? array()) as $issue) {
+                $key = (string) $issue;
+                if ($key !== '') $issueCounts[$key] = ($issueCounts[$key] ?? 0) + 1;
+            }
+            $category = (string) ($item['category'] ?? '');
+            if ($category !== '') $categoryCounts[$category] = ($categoryCounts[$category] ?? 0) + 1;
+            $classType = (string) ($item['class_type'] ?? '');
+            if ($classType !== '') $classTypeCounts[$classType] = ($classTypeCounts[$classType] ?? 0) + 1;
+            $teacherPresence = (string) ($item['teacher_presence']['status'] ?? '');
+            if ($teacherPresence !== '') $teacherPresenceCounts[$teacherPresence] = ($teacherPresenceCounts[$teacherPresence] ?? 0) + 1;
+            $studentPresence = (string) ($item['student_presence']['status'] ?? '');
+            if ($studentPresence !== '') $studentPresenceCounts[$studentPresence] = ($studentPresenceCounts[$studentPresence] ?? 0) + 1;
+            $ruleStatus = (string) ($item['rule_summary']['status'] ?? '');
+            if ($ruleStatus !== '') $ruleStatusCounts[$ruleStatus] = ($ruleStatusCounts[$ruleStatus] ?? 0) + 1;
+            $absenceCount = is_array($item['absence_requests'] ?? null) ? count($item['absence_requests']) : 0;
+            $absenceClaims += $absenceCount;
+            $supportHtmlPresent = (string) ($item['student']['support_html'] ?? '') !== '' || (string) ($item['teacher']['support_html'] ?? '') !== '';
+            if ($supportHtmlPresent) $supportHtmlCount++;
+            $technical = is_array($item['technical'] ?? null) ? $item['technical'] : array();
+            $cases[] = array(
+                'case_id' => (int) ($item['case_id'] ?? 0),
+                'state' => (string) ($item['state'] ?? ''),
+                'identity_reliable' => $isReliable,
+                'identity_status' => (string) ($identity['status'] ?? ''),
+                'identity_issues' => array_values(array_map('strval', (array) ($identity['issues'] ?? array()))),
+                'class_type' => $classType,
+                'category' => $category,
+                'categories' => array_values(array_map('strval', (array) ($item['categories'] ?? array()))),
+                'teacher_presence_status' => $teacherPresence,
+                'student_presence_status' => $studentPresence,
+                'rule_status' => $ruleStatus,
+                'scheduled_time_available' => ($item['scheduled_date_time'] ?? null) !== null,
+                'absence_request_count' => $absenceCount,
+                'claim_count' => is_array($item['claims'] ?? null) ? count($item['claims']) : 0,
+                'support_html_present' => $supportHtmlPresent,
+                'technical_details_present' => (int) ($technical['lesson_id'] ?? 0) > 0 && (int) ($technical['schedule_version_id'] ?? 0) > 0,
+            );
+        }
+        foreach (array(&$issueCounts, &$categoryCounts, &$classTypeCounts, &$teacherPresenceCounts, &$studentPresenceCounts, &$ruleStatusCounts) as &$counts) ksort($counts);
+        unset($counts);
+        $base['read_status'] = 'ok';
+        $base['timezone'] = (string) $service->timezone();
+        $base['queue_count'] = count($items);
+        $base['identity_reliable_count'] = $reliable;
+        $base['identity_unreliable_count'] = max(0, count($items) - $reliable);
+        $base['identity_issue_counts'] = $issueCounts;
+        $base['category_counts'] = $categoryCounts;
+        $base['class_type_counts'] = $classTypeCounts;
+        $base['teacher_presence_status_counts'] = $teacherPresenceCounts;
+        $base['student_presence_status_counts'] = $studentPresenceCounts;
+        $base['rule_summary_status_counts'] = $ruleStatusCounts;
+        $base['absence_request_claims_count'] = $absenceClaims;
+        $base['support_html_present_count'] = $supportHtmlCount;
+        $base['cases'] = $cases;
+    } catch (Throwable $error) {
+        $base['read_status'] = 'read_failed';
+    }
+    if (function_exists('wp_set_current_user') && $previousUserId > 0) wp_set_current_user($previousUserId);
+    $wpdb->last_error = '';
+    return $base;
+})();
+
 $out = array(
     'schema' => $schemaOptionValue,
     'schema_status' => $schemaOptionStatus,
@@ -2904,6 +3168,8 @@ $out = array(
     'plan_choices' => $count('post_intro_plan_choices'),
     'attendance_cases' => $group('canonical_attendance_cases', 'state'),
     'attendance_conflicts' => $count('canonical_attendance_conflicts'),
+    'teacher_availability_integrity' => $teacherAvailabilityIntegrity,
+    'attendance_review_presentation' => $attendanceReviewPresentation,
     'payability' => array(
         'pending_total' => $count('finance_payability_evaluations', "disposition='pending' AND applicable_slot=1"),
         'presumed_completion_review' => $count('finance_payability_evaluations', "basis_code='presumed_completion_review' AND applicable_slot=1"),

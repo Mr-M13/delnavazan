@@ -305,29 +305,95 @@ grep -Fq 'refusing unsafe prune' <<< "$out" || fail "cutover duplicate-name chec
 if grep -Fxq 'purge' "$cutover_uniq_log"; then fail 'cutover failed duplicate-name detection still invoked purge'; fi
 [[ -d "$cutover_uniq_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$cutover_uniq_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'cutover failed duplicate-name detection deleted an existing point'
 
-for head_mode in one_exit1 one_exit0; do
-  fake_head_dir="$tmp/cutover-fake-head-$head_mode"
-  mkdir -p "$fake_head_dir"
-  cat > "$fake_head_dir/head" <<HEADSTUB
+REAL_AWK="$(command -v awk)"
+[[ -n "$REAL_AWK" ]] || fail 'awk is required for cutover contract'
+for keep_mode in one_exit1 one_exit0; do
+  fake_keep_dir="$tmp/cutover-fake-keep-$keep_mode"
+  mkdir -p "$fake_keep_dir"
+  cat > "$fake_keep_dir/awk" <<'AWKSTUB'
 #!/usr/bin/env bash
-printf '%s\n' '20260102T030000Z-1234-${sha_payload}'
-if [[ '$head_mode' == 'one_exit1' ]]; then exit 1; fi
-exit 0
-HEADSTUB
-  chmod 755 "$fake_head_dir/head"
-  cutover_partial_root="$tmp/cutover-partial-$head_mode"
+if [[ "$*" == *'-v keep='* ]]; then
+  printf '%s\n' "${FAKE_KEEP_LINE:?}"
+  if [[ "${FAKE_KEEP_MODE:-}" == 'one_exit1' ]]; then exit 1; fi
+  exit 0
+fi
+exec "$REAL_AWK" "$@"
+AWKSTUB
+  chmod 755 "$fake_keep_dir/awk"
+  cutover_partial_root="$tmp/cutover-partial-$keep_mode"
   seed_two_cutover_points "$cutover_partial_root"
-  cutover_partial_log="$tmp/cutover-partial-$head_mode.log"; : > "$cutover_partial_log"
+  cutover_partial_log="$tmp/cutover-partial-$keep_mode.log"; : > "$cutover_partial_log"
   cutover_partial_name="20261231T060036Z-1234-${sha_payload}"
   mkdir -p "$backup_root/$cutover_partial_name"
   cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$cutover_partial_name/"
   rc=0
-  out="$(PATH="$fake_head_dir:$PATH" RCLONE_STUB_ROOT="$cutover_partial_root" RCLONE_STUB_LOG="$cutover_partial_log" run_upload "$backup_root/$cutover_partial_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
-  [[ "$rc" != 0 ]] || fail "cutover enforcer accepted a partial keep plan ($head_mode)"
-  grep -Eq 'cutover retention plan (unavailable|below two-point minimum); refusing unsafe prune' <<< "$out" || fail "cutover partial keep refusal missing ($head_mode): $out"
-  if grep -Fxq 'purge' "$cutover_partial_log"; then fail "cutover partial keep plan still invoked purge ($head_mode)"; fi
-  [[ -d "$cutover_partial_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$cutover_partial_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail "cutover partial keep refusal deleted an existing point ($head_mode)"
+  out="$(PATH="$fake_keep_dir:$PATH" REAL_AWK="$REAL_AWK" FAKE_KEEP_MODE="$keep_mode" FAKE_KEEP_LINE="20260102T030000Z-1234-${sha_payload}" RCLONE_STUB_ROOT="$cutover_partial_root" RCLONE_STUB_LOG="$cutover_partial_log" run_upload "$backup_root/$cutover_partial_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+  [[ "$rc" != 0 ]] || fail "cutover enforcer accepted a partial keep plan ($keep_mode)"
+  grep -Eq 'cutover retention plan (unavailable|below two-point minimum); refusing unsafe prune' <<< "$out" || fail "cutover partial keep refusal missing ($keep_mode): $out"
+  if grep -Fxq 'purge' "$cutover_partial_log"; then fail "cutover partial keep plan still invoked purge ($keep_mode)"; fi
+  [[ -d "$cutover_partial_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$cutover_partial_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail "cutover partial keep refusal deleted an existing point ($keep_mode)"
 done
 pass 'cutover retention refuses failed duplicate detection and partial keep plans without purge'
+
+# Failed keep-membership check after keep validation refuses before any purge.
+REAL_GREP="$(command -v grep)"
+[[ -n "$REAL_GREP" ]] || fail 'grep is required for cutover contract'
+cutover_fake_grep="$tmp/cutover-fake-grep"
+mkdir -p "$cutover_fake_grep"
+cat > "$cutover_fake_grep/grep" <<'GREPSTUB'
+#!/usr/bin/env bash
+if [[ -n "${DZN_STUB_FAIL_GREP_PATTERN:-}" && "$*" == *"$DZN_STUB_FAIL_GREP_PATTERN"* ]]; then
+  count=0
+  if [[ -n "${DZN_STUB_GREP_COUNT_FILE:-}" && -f "$DZN_STUB_GREP_COUNT_FILE" ]]; then count="$("$REAL_GREP" -c . "$DZN_STUB_GREP_COUNT_FILE" 2>/dev/null || true)"; fi
+  count=$((count + 1))
+  if [[ -n "${DZN_STUB_GREP_COUNT_FILE:-}" ]]; then printf 'x\n' >> "$DZN_STUB_GREP_COUNT_FILE"; fi
+  if (( count >= 2 )); then exit 2; fi
+fi
+exec "$REAL_GREP" "$@"
+GREPSTUB
+chmod 755 "$cutover_fake_grep/grep"
+cutover_membership_root="$tmp/cutover-membership-fail"
+seed_two_cutover_points "$cutover_membership_root"
+cutover_membership_log="$tmp/cutover-membership-fail.log"; : > "$cutover_membership_log"
+cutover_membership_count="$tmp/cutover-membership-grep.count"; : > "$cutover_membership_count"
+cutover_membership_name="20261231T060037Z-1234-${sha_payload}"
+mkdir -p "$backup_root/$cutover_membership_name"
+cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$cutover_membership_name/"
+rc=0
+out="$(PATH="$cutover_fake_grep:$PATH" REAL_GREP="$REAL_GREP" DZN_STUB_FAIL_GREP_PATTERN="20260102T030000Z-1234-${sha_payload}" DZN_STUB_GREP_COUNT_FILE="$cutover_membership_count" RCLONE_STUB_ROOT="$cutover_membership_root" RCLONE_STUB_LOG="$cutover_membership_log" run_upload "$backup_root/$cutover_membership_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cutover enforcer accepted a failed keep-membership check'
+grep -Fq 'keep-membership check failed; refusing unsafe prune' <<< "$out" || fail "cutover keep-membership failure reason missing: $out"
+if grep -Fxq 'purge' "$cutover_membership_log"; then fail 'cutover keep-membership failure still invoked purge'; fi
+[[ -d "$cutover_membership_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$cutover_membership_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'cutover keep-membership failure deleted an existing point'
+
+# A valid inventory larger than typical pipe buffering must succeed in report mode
+# without SIGPIPE and keep exactly the newest two distinct points.
+large_root="$tmp/cutover-large-report"
+large_remote="$large_root/test-remote/cutover"
+mkdir -p "$large_remote"
+large_template="$remote/test-remote/cutover/$backup_name"
+large_digits="$(printf '%0187d' 0)"
+for i in $(seq 0 259); do
+  large_id="$(printf '%03d' "$i")$large_digits"
+  large_stamp_name="20260101T000000Z-${large_id}-${sha_payload}"
+  large_dir="$large_remote/$large_stamp_name"
+  mkdir -p "$large_dir"
+  cp "$large_template/database.sql" "$large_template/application-files.tar.gz" "$large_template/before.json" "$large_template/deployment.json" "$large_dir/"
+  sed 's/"backup_name": "[^"]*"/"backup_name": "'"$large_stamp_name"'"/' "$large_template/manifest.json" > "$large_dir/manifest.json"
+done
+large_new_name="20261231T060038Z-1234-${sha_payload}"
+mkdir -p "$backup_root/$large_new_name"
+cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$large_new_name/"
+large_log="$tmp/cutover-large-report.log"; : > "$large_log"
+if ! out="$(RCLONE_STUB_ROOT="$large_root" RCLONE_STUB_LOG="$large_log" run_upload "$backup_root/$large_new_name" 'rclone-crypt:test-remote/cutover' 0 2>&1)"; then
+  fail "cutover large report inventory failed: $out"
+fi
+grep -Fq 'CUTOVER_RETENTION kind=cutover complete=261 kept=2 planned_prune=259 pruned=0 mode=report' <<< "$out" || fail "cutover large report retention counts wrong: $out"
+latest_large_seed="20260101T000000Z-$(printf '%03d' 259)$large_digits-${sha_payload}"
+if grep -Fq "CUTOVER_PLANNED_REMOTE_PRUNE $latest_large_seed" <<< "$out" || grep -Fq "CUTOVER_PLANNED_REMOTE_PRUNE $large_new_name" <<< "$out"; then fail 'cutover large report planned to prune a newest-two point'; fi
+if grep -Fxq 'purge' "$large_log"; then fail 'cutover large report mode invoked purge'; fi
+large_count="$(find "$large_remote" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+[[ "$large_count" == '261' ]] || fail "cutover large report mode removed remote directories (count=$large_count)"
+pass 'cutover retention succeeds on large report inventory and refuses failed keep-membership checks before purge'
 
 printf 'PASS cutover offsite upload contract\n'

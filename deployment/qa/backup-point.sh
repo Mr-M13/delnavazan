@@ -728,9 +728,23 @@ push_offsite(){
       return 1
     fi
   done <<< "$keep"
+  # Compute and validate the complete purge candidate set before any deletion.
+  # A membership-check error (grep exit 2/other), unlike clean no-match exit 1,
+  # must refuse instead of treating a kept point as removable.
+  purge_candidates=''
   while IFS= read -r entry; do
     [[ -n "$entry" ]] || continue
-    if grep -Fxq -- "$entry" <<< "$keep"; then continue; fi
+    grep_rc=0
+    grep -Fxq -- "$entry" <<< "$keep" || grep_rc=$?
+    if (( grep_rc == 0 )); then continue; fi
+    if (( grep_rc != 1 )); then
+      printf 'OFFSITE=failed (retention keep-membership check failed; refusing unsafe prune)\n' >&2
+      return 1
+    fi
+    purge_candidates="${purge_candidates}${entry}"$'\n'
+  done <<< "$complete"
+  while IFS= read -r entry; do
+    [[ -n "$entry" ]] || continue
     prune_count=$((prune_count + 1))
     if [[ "$DZN_BACKUP_PRUNE_ENABLED" == '1' ]]; then
       if "$rclone_bin" purge "$remote_base/$entry" "$RCLONE_NO_ASK" --contimeout 15s --timeout 120s >/dev/null 2>&1; then
@@ -742,7 +756,7 @@ push_offsite(){
     else
       printf 'PLANNED_REMOTE_PRUNE kind=%s point=%s\n' "$kind" "$entry"
     fi
-  done <<< "$complete"
+  done <<< "$purge_candidates"
   if [[ "$DZN_BACKUP_PRUNE_ENABLED" == '1' ]]; then
     printf 'RETENTION kind=%s complete=%s kept=%s planned_prune=%s pruned=%s mode=enforce\n' "$kind" "$complete_count" "$keep_count" "$prune_count" "$pruned"
   else

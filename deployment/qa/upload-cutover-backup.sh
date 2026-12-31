@@ -275,7 +275,9 @@ complete="$(printf '%s' "$complete" | LC_ALL=C sort -r)"
 complete_count="$(awk 'NF{n++} END{print n+0}' <<< "$complete")"
 [[ "$complete_count" =~ ^[0-9]+$ ]] || complete_count=0
 if [[ -n "$complete" ]]; then
-  if ! keep="$(printf '%s\n' "$complete" | awk 'NF' | head -n "$KEEP")"; then
+  # Read the entire sorted inventory in memory without a short-circuiting pipe:
+  # a large valid report-mode inventory must never fail on upstream SIGPIPE.
+  if ! keep="$(awk -v keep="$KEEP" 'NF { if (++n <= keep) print }' <<< "$complete")"; then
     fail 'cutover retention plan unavailable; refusing unsafe prune'
   fi
 else
@@ -302,10 +304,22 @@ while IFS= read -r entry; do
     fail 'cutover retention plan names an unverified point; refusing unsafe prune'
   fi
 done <<< "$keep"
+# Build the full purge candidate set before the first deletion; only clean
+# no-match exit 1 means "not kept", any membership-check error refuses.
+purge_candidates=''
+while IFS= read -r entry; do
+  [[ -n "$entry" ]] || continue
+  grep_rc=0
+  grep -Fxq -- "$entry" <<< "$keep" || grep_rc=$?
+  if (( grep_rc == 0 )); then continue; fi
+  if (( grep_rc != 1 )); then
+    fail 'cutover retention keep-membership check failed; refusing unsafe prune'
+  fi
+  purge_candidates="${purge_candidates}${entry}"$'\n'
+done <<< "$complete"
 prune_count=0; pruned=0
 while IFS= read -r entry; do
   [[ -n "$entry" ]] || continue
-  if grep -Fxq -- "$entry" <<< "$keep"; then continue; fi
   prune_count=$((prune_count + 1))
   if [[ "$prune_enabled" == '1' ]]; then
     if [[ "$complete_count" -gt 2 ]]; then
@@ -319,7 +333,7 @@ while IFS= read -r entry; do
   else
     printf 'CUTOVER_PLANNED_REMOTE_PRUNE %s\n' "$entry"
   fi
-done <<< "$complete"
+done <<< "$purge_candidates"
 if [[ "$prune_enabled" == '1' ]]; then mode='enforce'; else mode='report'; fi
 printf 'CUTOVER_RETENTION kind=cutover complete=%s kept=%s planned_prune=%s pruned=%s mode=%s\n' "$complete_count" "$keep_count" "$prune_count" "$pruned" "$mode"
 printf 'CUTOVER_OFFSITE=ok point=%s\n' "$name"

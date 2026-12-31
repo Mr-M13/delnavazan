@@ -2486,4 +2486,36 @@ for keep_mode in one_exit1 one_exit0; do
 done
 pass 'verified retention refuses failed duplicate detection and partial keep plans without purge'
 
+# A keep-membership check error after keep validation must refuse before any purge.
+REAL_GREP="$(command -v grep)"
+[[ -n "$REAL_GREP" ]] || fail 'grep is required for retention contract'
+fake_grep_dir="$tmp/fake-grep-fail"
+mkdir -p "$fake_grep_dir"
+cat > "$fake_grep_dir/grep" <<'GREPSTUB'
+#!/usr/bin/env bash
+if [[ -n "${DZN_STUB_FAIL_GREP_PATTERN:-}" && "$*" == *"$DZN_STUB_FAIL_GREP_PATTERN"* ]]; then
+  count=0
+  if [[ -n "${DZN_STUB_GREP_COUNT_FILE:-}" && -f "$DZN_STUB_GREP_COUNT_FILE" ]]; then count="$("$REAL_GREP" -c . "$DZN_STUB_GREP_COUNT_FILE" 2>/dev/null || true)"; fi
+  count=$((count + 1))
+  if [[ -n "${DZN_STUB_GREP_COUNT_FILE:-}" ]]; then printf 'x\n' >> "$DZN_STUB_GREP_COUNT_FILE"; fi
+  if (( count >= 2 )); then exit 2; fi
+fi
+exec "$REAL_GREP" "$@"
+GREPSTUB
+chmod 755 "$fake_grep_dir/grep"
+membership_root="$tmp/rclone-membership-fail"
+membership_base="$membership_root/test-remote"
+mkdir -p "$membership_base"
+copy_remote_point_with_stamp "$remote_point" "$membership_base/20260101T030000Z" 20260101T030000Z
+copy_remote_point_with_stamp "$remote_point" "$membership_base/20260101T040000Z" 20260101T040000Z
+membership_log="$tmp/membership-fail.log"; : > "$membership_log"
+membership_count="$tmp/membership-grep.count"; : > "$membership_count"
+if membership_out="$(run_push_offsite "$membership_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260101T050000Z "PATH=$fake_grep_dir:$stub:$PATH" "REAL_GREP=$REAL_GREP" DZN_STUB_FAIL_GREP_PATTERN=20260101T040000Z "DZN_STUB_GREP_COUNT_FILE=$membership_count" RCLONE_STUB_LOG="$membership_log" 2>&1)"; then
+  fail 'push_offsite accepted a failed keep-membership check'
+fi
+grep -Fq 'keep-membership check failed; refusing unsafe prune' <<<"$membership_out" || fail "keep-membership failure reason missing: $membership_out"
+if grep -Fxq 'purge' "$membership_log"; then fail 'keep-membership failure still invoked purge'; fi
+[[ -d "$membership_base/20260101T030000Z" && -d "$membership_base/20260101T040000Z" && -d "$membership_base/20260101T050000Z" ]] || fail 'keep-membership failure deleted an existing point before candidate validation completed'
+pass 'verified retention refuses failed keep-membership checks before any purge'
+
 printf 'PASS production backup and rollback source contract\n'

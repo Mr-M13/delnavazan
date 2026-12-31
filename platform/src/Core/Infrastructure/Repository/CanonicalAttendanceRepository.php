@@ -87,7 +87,9 @@ final class CanonicalAttendanceRepository {
             term.lesson_allocation term_lesson_allocation,term.lifecycle_state term_state,term.enrolment_id term_enrolment_id,
             en.id joined_enrolment_id,en.uid enrolment_uid,en.reference_code enrolment_reference,en.lifecycle_state enrolment_state,en.student_id enrolment_student_id,
             origin.id origin_lesson_id,origin.canonical_sequence origin_sequence,origin.lesson_type origin_type,
-            origin.term_id origin_term_id,origin.enrolment_id origin_enrolment_id,origin.student_id origin_student_id,origin.teacher_id origin_teacher_id
+            origin.term_id origin_term_id,origin.enrolment_id origin_enrolment_id,origin.student_id origin_student_id,
+            origin.teacher_id origin_teacher_id,origin.teacher_assignment_id origin_teacher_assignment_id,
+            oa.id origin_assignment_id,oa.enrolment_id origin_assignment_enrolment_id,oa.teacher_id origin_assignment_teacher_id
             FROM {$this->p}canonical_attendance_cases c
             LEFT JOIN {$this->p}lessons l ON l.id=c.lesson_id
             LEFT JOIN {$this->p}canonical_lesson_schedule_versions v ON v.id=c.schedule_version_id AND v.lesson_id=c.lesson_id
@@ -97,7 +99,8 @@ final class CanonicalAttendanceRepository {
             LEFT JOIN {$this->p}instruments ins ON ins.id=co.instrument_id
             LEFT JOIN {$this->p}terms term ON term.id=c.term_id
             LEFT JOIN {$this->p}enrolments en ON en.id=c.enrolment_id
-            LEFT JOIN {$this->p}lessons origin ON origin.id=l.canonical_replacement_origin_lesson_id";
+            LEFT JOIN {$this->p}lessons origin ON origin.id=l.canonical_replacement_origin_lesson_id
+            LEFT JOIN {$this->p}teacher_assignments oa ON oa.id=origin.teacher_assignment_id";
     }
 
     /**

@@ -84,6 +84,7 @@ $base = array(
     'joined_enrolment_id' => 19, 'enrolment_state' => 'current', 'enrolment_student_id' => 5,
     'origin_lesson_id' => null, 'origin_sequence' => null, 'origin_type' => null,
     'origin_term_id' => null, 'origin_enrolment_id' => null, 'origin_student_id' => null, 'origin_teacher_id' => null,
+    'origin_teacher_assignment_id' => null, 'origin_assignment_id' => null, 'origin_assignment_enrolment_id' => null, 'origin_assignment_teacher_id' => null,
 );
 $baseDecision = (object) array('id' => 80, 'decision_sequence' => 3, 'decision_kind' => 'anomaly_opened', 'state_after' => 'ready_for_review', 'decision_basis' => 'scoped_review', 'rule_version' => 'canonical_attendance_presence_v3', 'qualifying_overlap_seconds' => 600, 'created_at' => '2026-12-31 12:45:00');
 $windowV3 = 'qualifying window (30m before to 30m after the scheduled class)';
@@ -142,6 +143,7 @@ $replacement['id'] = 125; $replacement['lesson_id'] = 108; $replacement['schedul
 $replacement['joined_lesson_id'] = 108; $replacement['lesson_type'] = 'replacement'; $replacement['lesson_sequence'] = 13;
 $replacement['origin_lesson_id'] = 88; $replacement['origin_sequence'] = 3; $replacement['origin_type'] = 'standard';
 $replacement['origin_term_id'] = 13; $replacement['origin_enrolment_id'] = 19; $replacement['origin_student_id'] = 5; $replacement['origin_teacher_id'] = 7;
+$replacement['origin_teacher_assignment_id'] = 11; $replacement['origin_assignment_id'] = 11; $replacement['origin_assignment_enrolment_id'] = 19; $replacement['origin_assignment_teacher_id'] = 7;
 $replacement['joined_version_id'] = 149;
 $rep = $service->present($replacement, array(), $baseDecision, array((object) array('id' => 11, 'code' => 'open_interval')), array($baseDecision));
 $assert($rep['class_type'] === 'replacement' && $rep['class_type_label'] === 'Replacement class' && $rep['session_label'] === 'Replacement for session 3 of 12', 'Replacement class must identify origin session and term total');
@@ -249,6 +251,19 @@ $assert($adminConfirmation['claims'][0]['reason_label'] === 'Administrator recor
 $badOrigin = $replacement; $badOrigin['id'] = 137; $badOrigin['origin_term_id'] = 99;
 $originItem = $service->present($badOrigin, array(), $baseDecision, array(), array($baseDecision));
 $assert($originItem['identity']['reliable'] === false && in_array('replacement_origin_unverified', $originItem['identity']['issues'], true), 'Replacement origin from another Term must disable manual adjudication');
+$legitOrigin = $replacement; $legitOrigin['id'] = 141;
+$legitOrigin['origin_teacher_id'] = 8; $legitOrigin['origin_teacher_assignment_id'] = 12; $legitOrigin['origin_assignment_id'] = 12; $legitOrigin['origin_assignment_teacher_id'] = 8;
+$legitOriginItem = $service->present($legitOrigin, array(), $baseDecision, array(), array($baseDecision));
+$assert($legitOriginItem['identity']['reliable'] === true && $legitOriginItem['class_type'] === 'replacement', 'A replacement origin legitimately issued under a prior Teacher Assignment must remain reliable');
+$mismatchedOriginTeacher = $replacement; $mismatchedOriginTeacher['id'] = 142; $mismatchedOriginTeacher['origin_teacher_id'] = 8; $mismatchedOriginTeacher['origin_assignment_teacher_id'] = 9;
+$mismatchedOriginItem = $service->present($mismatchedOriginTeacher, array(), $baseDecision, array(), array($baseDecision));
+$assert($mismatchedOriginItem['identity']['reliable'] === false && in_array('replacement_origin_unverified', $mismatchedOriginItem['identity']['issues'], true), 'Replacement origin whose own Teacher does not match its recorded Assignment must disable manual adjudication');
+$missingOriginAssignment = $replacement; $missingOriginAssignment['id'] = 143; $missingOriginAssignment['origin_assignment_id'] = 0;
+$missingOriginAssignmentItem = $service->present($missingOriginAssignment, array(), $baseDecision, array(), array($baseDecision));
+$assert($missingOriginAssignmentItem['identity']['reliable'] === false && in_array('replacement_origin_unverified', $missingOriginAssignmentItem['identity']['issues'], true), 'Replacement origin with a missing Assignment must disable manual adjudication');
+$mismatchedOriginEnrolment = $replacement; $mismatchedOriginEnrolment['id'] = 144; $mismatchedOriginEnrolment['origin_assignment_enrolment_id'] = 20;
+$mismatchedOriginEnrolmentItem = $service->present($mismatchedOriginEnrolment, array(), $baseDecision, array(), array($baseDecision));
+$assert($mismatchedOriginEnrolmentItem['identity']['reliable'] === false && in_array('replacement_origin_unverified', $mismatchedOriginEnrolmentItem['identity']['issues'], true), 'Replacement origin Assignment/Enrolment mismatch must disable manual adjudication');
 $badTerm = $base; $badTerm['id'] = 138; $badTerm['term_enrolment_id'] = 99;
 $termItem = $service->present($badTerm, array(), $baseDecision, array(), array($baseDecision));
 $assert($termItem['identity']['reliable'] === false && in_array('lesson_term_enrolment_conflict', $termItem['identity']['issues'], true), 'Term/Enrolment relationship conflict must disable manual adjudication');

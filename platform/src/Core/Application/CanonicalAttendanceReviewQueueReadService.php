@@ -13,7 +13,8 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAttendanceReposi
  *
  * Attendance presence is summarised through the same frozen rule helpers used for
  * assessment (qualifying window, per-participant interval union and v3 simultaneous
- * presence) so the review surface can never contradict the stored assessment.
+ * presence) so the review surface follows the frozen rule semantics; unmarked
+ * historical legacy decisions retain their recorded overlap in technical details.
  */
 final class CanonicalAttendanceReviewQueueReadService {
     private const FINAL_REASONS=array('student_absence_request','provider_anomaly','teacher_non_delivery','other_review');
@@ -196,7 +197,7 @@ final class CanonicalAttendanceReviewQueueReadService {
             if(($kind==='delivery_claim'||$source==='teacher')&&(in_array($reasonCode,self::TEACHER_ISSUE_CODES,true)||str_contains($reasonCode,'non_delivery')))$teacherIssue=true;
             $administratorRecorded=$attribution==='administrator_on_behalf'||str_starts_with($reasonCode,'administrator_');
             $isStudentAbsence=($kind==='advance_absence_claim'&&$source==='student')
-                ||(in_array($kind,array('attendance_claim','review_request'),true)&&$source==='student'&&!$administratorRecorded);
+                ||($kind==='attendance_claim'&&$source==='student'&&!$administratorRecorded);
             if($isStudentAbsence)$absenceRequests[]=$claim;
         }
         foreach(array('teacher','student')as$role){
@@ -290,10 +291,16 @@ final class CanonicalAttendanceReviewQueueReadService {
         if($type==='introductory')return array('type'=>'introductory','label'=>'Introductory lesson','session'=>null,'total'=>null,'session_label'=>'Not term-based','lesson_sequence'=>$sequence);
         if($type==='replacement'){
             $originId=(int)self::val($row,'origin_lesson_id');
+            $originTeacher=(int)self::val($row,'origin_teacher_id');
+            $originAssignment=(int)self::val($row,'origin_assignment_id');
             $originOk=$originId>=1&&$originId!==(int)self::val($row,'lesson_id')
                 &&(string)self::val($row,'origin_type')==='standard'&&(int)self::val($row,'origin_sequence')>=1
                 &&(int)self::val($row,'origin_term_id')===$termId&&(int)self::val($row,'origin_enrolment_id')===$enrolmentId
-                &&(int)self::val($row,'origin_student_id')===$studentId&&(int)self::val($row,'origin_teacher_id')===$teacherId;
+                &&(int)self::val($row,'origin_student_id')===$studentId
+                &&$originTeacher>=1&&$originAssignment>=1
+                &&$originAssignment===(int)self::val($row,'origin_teacher_assignment_id')
+                &&(int)self::val($row,'origin_assignment_enrolment_id')===(int)self::val($row,'origin_enrolment_id')
+                &&(int)self::val($row,'origin_assignment_teacher_id')===$originTeacher;
             if(!$originOk)$issues[]='replacement_origin_unverified';
             if($total<1){$issues[]='term_total_unavailable';$total=0;}
             $originSequence=(int)self::val($row,'origin_sequence');
@@ -330,7 +337,8 @@ final class CanonicalAttendanceReviewQueueReadService {
     private function presenceSummary(array $stats,bool $providerEvidenceExists,string $role,string $windowDescription):array{
         $seconds=(int)$stats['verified_seconds'];
         if($seconds>0)return array('status'=>'verified','seconds'=>$seconds,'label'=>'Verified presence: '.$this->duration($seconds).' within the '.$windowDescription.'.');
-        if($stats['outside_window']>0&&$stats['scope_unverified']===0)return array('status'=>'verified_zero','seconds'=>0,'label'=>'Verified presence was recorded, but none fell within the '.$windowDescription.'.');
+        $otherIssues=$stats['open']+$stats['unverified']+$stats['mismatch']+$stats['invalid']+$stats['scope_unverified'];
+        if($stats['outside_window']>0&&$otherIssues===0)return array('status'=>'verified_zero','seconds'=>0,'label'=>'Verified presence was recorded, but none fell within the '.$windowDescription.'.');
         if($stats['any']===0){
             if(!$providerEvidenceExists)return array('status'=>'unavailable','seconds'=>null,'label'=>'Unavailable — no provider attendance evidence recorded.');
             return array('status'=>'unavailable','seconds'=>null,'label'=>'Unavailable — no provider attendance interval was recorded for the '.$role.'.');
@@ -340,7 +348,8 @@ final class CanonicalAttendanceReviewQueueReadService {
         if($stats['unverified']>0)$parts[]='evidence is unverified';
         if($stats['mismatch']>0)$parts[]='participant identity is mismatched';
         if($stats['invalid']>0)$parts[]='interval times are invalid';
-        if($stats['scope_unverified']>0)$parts[]='the provider conference could not be verified';
+        if($stats['scope_unverified']>0)$parts[]='the provider conference or organizer exclusion could not be verified';
+        if($stats['outside_window']>0)$parts[]='recorded intervals fell outside the qualifying window';
         return array('status'=>'unavailable','seconds'=>null,'label'=>'Unavailable — provider evidence is incomplete or unverified'.($parts!==array()?' ('.implode(', ',$parts).')':'').'.');
     }
 

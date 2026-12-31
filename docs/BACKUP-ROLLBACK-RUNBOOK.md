@@ -786,6 +786,54 @@ Never rehearse by copying `public_html` on the host and importing into it: the c
 `wp-config.php` points at the **production** database. A throwaway host directory is only safe
 with an edited `wp-config.php` targeting a scratch database and a different `$table_prefix`.
 
+### Owner-only credential handoff for the isolated O-6 restore rehearsal
+
+This procedure is executed by the owner **outside OpenCode**. Never paste an rclone OAuth token,
+crypt password or salt into an OpenCode prompt/chat, an AI-run shell, a repository file, a log, a
+diagnostic artifact, a shared/synced folder or the production host. The session must never ask for
+or read these values; it receives only the point name and the staged path after owner cleanup.
+
+1. **Owner preconditions.** Create a fresh disposable Linux VM on the existing Mac (FileVault On;
+   no shared/synced folders; bounded disk; PHP 8.1/MariaDB 11.4/WP-CLI installed). Before any
+   backup data is introduced, configure default-deny VM egress allowing only loopback/local console
+   access, and record sanitized isolation evidence (external HTTP/DNS/TCP blocked). Choose one
+   complete canonical full point; the point name is not secret.
+2. **Stage only ciphertext (no crypt secret on the Mac).** In the owner's own Terminal (not
+   OpenCode), use a temporary owner-only `gdrive` rclone config with mode `0600` and read-only
+   access to copy the chosen point's raw encrypted directory
+   (`gdrive:delnavazan-rollback-points/<encrypted-dir>`) to a private `0700` staging directory.
+   Do not configure the crypt remote or enter the crypt password/salt on the Mac. Authorise
+   interactively and never pass a token on a command line, in an environment variable or in shell
+   history. Transfer the encrypted directory into the isolated VM over the local Lima/SSH
+   file-transfer path (`limactl copy` or a tar stream; no shared mount), then delete the Mac staging
+   copy, temporary config and rclone cache and verify they are gone.
+3. **Owner decrypts inside the VM only.** In a VM console opened from the owner's own Terminal
+   (`limactl shell <vm>`), create a temporary owner-only rclone config (`0700` directory, `0600`
+   file). Add a crypt remote whose `remote` points at the staged ciphertext directory (e.g.
+   `/staging/cipher`), using the exact original crypt settings (`filename_encryption=standard`,
+   `directory_name_encryption=true`, default encoding), and enter the crypt password and salt only
+   at rclone's interactive hidden prompts. Do not pass them as flags, environment variables or
+   shell variables, and do not copy the production host's `rclone.conf`. Run `rclone copy` from that
+   crypt remote to `/staging/point/<POINT_UTC>` (mode `0700`) so only the chosen point is decrypted
+   inside the VM. Confirm the five required files are present and the two `.sha256` sidecars verify
+   (`sha256sum -c`) with manifest point/build/schema identity; do not print secrets or unrelated
+   content. Immediately delete the temporary rclone config and cache, verify the paths are absent,
+   and clear the owner console scrollback/history of any transient output. Only then notify the
+   authorised session that the staged point is ready, giving the point name and path only.
+4. **Authorised session handoff and destruction.** The session verifies that no rclone
+   config/credential file exists in the VM or staging path, verifies the manifest/sidecars/hashes
+   and build/schema identity, then performs the isolated restore with fresh isolated DB config,
+   fresh salts, `--allow-alt-root`, `--config-override` and loopback smoke (§6/§7), measuring
+   RTO/RPO from sanitized timestamps. No production DB connection or live provider call is allowed.
+   After evidence capture and verification, destroy the VM, disks, snapshots, staged/decrypted
+   copies and temporary configs; verify no copies remain on the Mac or in synced folders and record
+   sanitized destruction evidence. O-6/ORP-DEP-003 remain OPEN/unwaived until restoration evidence
+   and formal acceptance are recorded.
+
+Flash-storage note: file deletion inside a disposable VM cannot guarantee physical erasure of
+every flash block; destruction of the disposable VM disk and any host snapshot/copy is the
+containment boundary, and the disk must never be reused for another purpose.
+
 ## 8. Rolling back schema migrations (code + database pairing)
 
 - The Platform migrator is forward-only and records `dzn_platform_schema_version` plus the

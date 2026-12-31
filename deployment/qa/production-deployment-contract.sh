@@ -69,6 +69,13 @@ need "$workflow" 'actions: read'
 need "$workflow" 'validated-commit-gate.sh'
 need "$workflow" 'Verify previously validated commit'
 need "$workflow" 'deployment/production-deploy.sh "$TARGET" "$COMMIT_SHA"'
+need "$workflow" 'DZN_CUTOVER_OFFSITE_BACKUP:'
+need "$deploy" 'dzn-upload-cutover-backup.sh'
+need "$deploy" "DZN_CUTOVER_BACKUP_REMOTE='rclone-crypt:delnavazan-rollback-points/cutover'"
+need "$deploy" 'encrypted pre-deployment cutover backup upload failed; no production change was made'
+cutover_line="$(grep -nF 'bash "$cutover_uploader" "$backup"' "$deploy" | head -1 | cut -d: -f1)"
+mutation_line="$(grep -nF 'deployment_mutation_started=1' "$deploy" | tail -1 | cut -d: -f1)"
+[[ -n "$cutover_line" && -n "$mutation_line" && "$cutover_line" -lt "$mutation_line" ]] || { echo 'FAIL encrypted cutover backup upload must complete before production mutation starts' >&2; exit 1; }
 need "$workflow" 'deployment/qa/production-smoke.sh https://delnavazan.com'
 need "$workflow" 'PRODUCTION_KNOWN_HOSTS'
 need "$smoke" 'https://delnavazan.com'

@@ -119,8 +119,16 @@ manifest_sha="$(sha256_of "$tmp/manifest.json")" || fail 'sha256 unavailable for
 manifest_bytes="$(file_bytes "$tmp/manifest.json")"
 
 target="$remote/$name"
+ls_rc=0
 if listing="$("$rclone_bin" lsf --max-depth 1 "$target" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
+  ls_rc=0
+else
+  ls_rc=$?
+fi
+if (( ls_rc == 0 )); then
   if [[ -n "$listing" ]]; then fail 'remote cutover point already exists'; fi
+elif (( ls_rc != 3 )); then
+  fail "cannot verify remote cutover point absence: lsf exit $ls_rc"
 fi
 
 required=(database.sql application-files.tar.gz before.json deployment.json)
@@ -155,7 +163,9 @@ fi
 printf 'CUTOVER_VERIFIED=ok point=%s files=4 manifest_bytes=%s source_sha=%s\n' "$name" "$manifest_bytes" "${source_sha:-unknown}"
 
 # Inventory complete remote cutover copies for report/enforce retention.
-dirs="$("$rclone_bin" lsf --dirs-only --max-depth 1 "$remote" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null || true)"
+if ! dirs="$("$rclone_bin" lsf --dirs-only --max-depth 1 "$remote" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
+  fail 'cannot list remote cutover points for retention'
+fi
 complete=''
 while IFS= read -r entry; do
   entry="${entry%/}"
@@ -173,6 +183,9 @@ complete_count="$(printf '%s\n' "$complete" | grep -c . || true)"
 keep="$(printf '%s\n' "$complete" | grep . | head -n "$KEEP" || true)"
 keep_count="$(printf '%s\n' "$keep" | grep -c . || true)"
 [[ "$keep_count" =~ ^[0-9]+$ ]] || keep_count=0
+if (( complete_count == 0 || keep_count == 0 )); then
+  fail 'cutover retention plan unavailable; refusing unsafe prune'
+fi
 prune_count=0; pruned=0
 while IFS= read -r entry; do
   [[ -n "$entry" ]] || continue
@@ -187,6 +200,8 @@ while IFS= read -r entry; do
         printf 'WARN could not prune remote cutover point: %s\n' "$entry" >&2
       fi
     fi
+  else
+    printf 'CUTOVER_PLANNED_REMOTE_PRUNE %s\n' "$entry"
   fi
 done <<< "$complete"
 if [[ "$prune_enabled" == '1' ]]; then mode='enforce'; else mode='report'; fi

@@ -118,6 +118,41 @@ $activeB = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}teacher
 $assert($activeB === 1, 'Adding hours after an empty state must clear the empty state and persist the new range.');
 $assert($availability->coverage($teacher, $tuesday . ' 09:30:00', $tuesday . ' 10:00:00', $instrumentB) === 'preferred', 'Availability must return after the explicit empty state is cleared.');
 
+// Multiple same-day periods, including adjacent periods and a newly added
+// period, must persist independently without rewriting other periods/days or
+// other instruments, and must feed the same coverage authority used by booking.
+wp_set_current_user((int) $teacherUser);
+$availability->replaceOwnWeeklySchedule($instrumentC, array(
+    array('weekday' => 4, 'start' => '09:00', 'end' => '10:00'),
+    array('weekday' => 4, 'start' => '10:00', 'end' => '11:00'),
+    array('weekday' => 4, 'start' => '14:00', 'end' => '15:30'),
+));
+$cRows = $wpdb->get_results($wpdb->prepare("SELECT weekday,local_start_time,local_end_time FROM {$p}teacher_availability_rules WHERE teacher_id=%d AND instrument_id=%d AND status='active' ORDER BY weekday,local_start_time", $teacher, $instrumentC), ARRAY_A);
+$assert(is_array($cRows) && count($cRows) === 3, 'Adjacent and separate same-day periods must remain three active rows.');
+$assert($cRows[0]['weekday'] === '4' && $cRows[0]['local_start_time'] === '09:00:00' && $cRows[0]['local_end_time'] === '10:00:00', 'First adjacent period must persist unchanged.');
+$assert($cRows[1]['weekday'] === '4' && $cRows[1]['local_start_time'] === '10:00:00' && $cRows[1]['local_end_time'] === '11:00:00', 'Second adjacent period must persist independently, not merged.');
+$assert($cRows[2]['weekday'] === '4' && $cRows[2]['local_start_time'] === '14:00:00' && $cRows[2]['local_end_time'] === '15:30:00', 'Separate third period must persist unchanged.');
+$thursday = (new DateTimeImmutable('next thursday', new DateTimeZone('UTC')))->format('Y-m-d');
+$assert($availability->coverage($teacher, $thursday . ' 09:30:00', $thursday . ' 10:00:00', $instrumentC) === 'preferred', 'First adjacent period must be effective for downstream scheduling.');
+$assert($availability->coverage($teacher, $thursday . ' 10:30:00', $thursday . ' 11:00:00', $instrumentC) === 'preferred', 'Second adjacent period must be effective for downstream scheduling.');
+$assert($availability->coverage($teacher, $thursday . ' 15:00:00', $thursday . ' 15:30:00', $instrumentC) === 'preferred', 'Third same-day period must be effective for downstream scheduling.');
+$assert($availability->coverage($teacher, $thursday . ' 12:00:00', $thursday . ' 12:30:00', $instrumentC) === null, 'Gap between same-day periods must remain unavailable.');
+$bBefore = $wpdb->get_results($wpdb->prepare("SELECT weekday,local_start_time,local_end_time FROM {$p}teacher_availability_rules WHERE teacher_id=%d AND instrument_id=%d AND status='active' ORDER BY id", $teacher, $instrumentB), ARRAY_A);
+$availability->replaceOwnWeeklySchedule($instrumentC, array(
+    array('weekday' => 4, 'start' => '09:00', 'end' => '10:00'),
+    array('weekday' => 4, 'start' => '10:00', 'end' => '11:00'),
+    array('weekday' => 4, 'start' => '14:00', 'end' => '15:30'),
+    array('weekday' => 4, 'start' => '16:00', 'end' => '17:00'),
+));
+$cRowsAfter = $wpdb->get_results($wpdb->prepare("SELECT weekday,local_start_time,local_end_time FROM {$p}teacher_availability_rules WHERE teacher_id=%d AND instrument_id=%d AND status='active' ORDER BY weekday,local_start_time", $teacher, $instrumentC), ARRAY_A);
+$assert(is_array($cRowsAfter) && count($cRowsAfter) === 4, 'Adding a fourth period must persist four active rows.');
+$assert(array_slice($cRowsAfter, 0, 3) === $cRows, 'Adding a period must not alter previously saved periods.');
+$assert($availability->coverage($teacher, $thursday . ' 16:30:00', $thursday . ' 17:00:00', $instrumentC) === 'preferred', 'Newly added same-day period must become effective.');
+$bAfter = $wpdb->get_results($wpdb->prepare("SELECT weekday,local_start_time,local_end_time FROM {$p}teacher_availability_rules WHERE teacher_id=%d AND instrument_id=%d AND status='active' ORDER BY id", $teacher, $instrumentB), ARRAY_A);
+$assert($bAfter === $bBefore, 'Saving one instrument must not modify another instrument schedule.');
+$friday = (new DateTimeImmutable('next friday', new DateTimeZone('UTC')))->format('Y-m-d');
+$assert($availability->coverage($teacher, $friday . ' 09:30:00', $friday . ' 10:00:00', $instrumentC) === null, 'Periods must remain scoped to their weekday.');
+
 $legacy = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}teacher_availability_rules WHERE teacher_id=%d AND instrument_id IS NULL AND status='active'", $teacher));
 $assert($legacy === 1, 'Planner saves must never retire or rewrite the legacy unscoped rule.');
 

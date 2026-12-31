@@ -28,9 +28,7 @@ final class TeacherAvailabilitySelfServiceController {
  public static function schedule():never{
   if(!is_user_logged_in())wp_die('Access denied.','Delnavazan',['response'=>403]);check_admin_referer('dzn_teacher_availability_schedule');
   try{
-   $raw=isset($_POST['ranges'])?wp_unslash((string)$_POST['ranges']):'[]';
-   $ranges=json_decode($raw,true);
-   if(!is_array($ranges))throw new \InvalidArgumentException('Invalid availability ranges');
+   $ranges=self::schedulePayload(wp_unslash($_POST));
    $availability=new TeacherAvailabilityService();
    $timezone=sanitize_text_field(wp_unslash((string)($_POST['timezone']??'')));
    // Invitation-linked Teachers may not have an availability profile yet. The
@@ -53,6 +51,13 @@ final class TeacherAvailabilitySelfServiceController {
  public static function removeDayOff():never{if(!is_user_logged_in())wp_die('Access denied.','Delnavazan',['response'=>403]);check_admin_referer('dzn_teacher_day_off_remove');try{(new TeacherAvailabilityService())->retireActiveOwnException((int)($_POST['exception_id']??0));self::go('استثنای روز تعطیل حذف شد.',false,'tp-exceptions');}catch(\Throwable){self::go('حذف روز تعطیل انجام نشد.',true,'tp-exceptions');}}
  public static function instruments():never{if(!is_user_logged_in())wp_die('Access denied.','Delnavazan',['response'=>403]);check_admin_referer('dzn_teacher_instruments');try{$ids=isset($_POST['instrument_ids'])?(array)wp_unslash($_POST['instrument_ids']):array();(new TeachingEligibilityService())->setOwnInstruments($ids);self::go('سازهای قابل تدریس ذخیره شدند.',false,'tp-instruments');}catch(\Throwable){self::go('سازها ذخیره نشدند. فقط گزینه‌های آکادمی را انتخاب کنید.',true,'tp-instruments');}}
  public static function accepting():never{if(!is_user_logged_in())wp_die('Access denied.','Delnavazan',['response'=>403]);check_admin_referer('dzn_teacher_accepting');try{(new TeachingEligibilityService())->setOwnAcceptingState(sanitize_key(wp_unslash($_POST['state']??'')));self::go('وضعیت پذیرش هنرجو ذخیره شد.');}catch(\Throwable){self::go('وضعیت پذیرش ذخیره نشد.',true);}}
+ /** Validate the guarded planner payload before any service/profile mutation. */
+ public static function schedulePayload(array $post):array{
+  if(!isset($post['ranges'])||is_array($post['ranges'])||(string)($post['planner_ready']??'')!=='1')throw new \InvalidArgumentException('Invalid availability ranges');
+  $ranges=json_decode((string)$post['ranges'],true);
+  if(!is_array($ranges))throw new \InvalidArgumentException('Invalid availability ranges');
+  return $ranges;
+ }
  /** Turn a domain refusal into an actionable sentence instead of one generic failure. */
  private static function availabilityError(\Throwable $error,string $fallback):string{
   return match($error->getMessage()){

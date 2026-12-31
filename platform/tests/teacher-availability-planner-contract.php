@@ -24,30 +24,35 @@ $assert(!str_contains($account, 'ظرفیت هفتگی'), 'The obsolete weekly-c
 $assert(!str_contains($account, 'روزهای تعطیل و تاریخ‌های استثنایی'), 'The day-off section must be removed from the account screen for now.');
 $assert(!str_contains($account, 'دایره فقط یک نمای ساده'), 'The display-only circle copy must not return.');
 
-$assert(str_contains($planner, 'data-dzn-ap-dial'), 'The planner must render the interactive dial mount point.');
-$assert(str_contains($planner, 'data-dzn-ap-ranges'), 'The planner must render the range editor.');
+$assert(!str_contains($planner, 'data-dzn-ap-dial'), 'The graphical clock diagram must be removed from the planner template.');
+$assert(!str_contains($planner, 'onsubmit='), 'Copy/other destructive confirmations must be handled by the editor JS submit listener, not an inline handler that cannot protect unsaved state.');
+$assert(str_contains($script, 'data-dzn-ap-copy-form') && str_contains($script, 'window.confirm'), 'The copy confirmation must be handled in the JS submit listener before clearing dirty state.');
+$assert(str_contains($planner, 'data-dzn-ap-ranges'), 'The planner must render the independent range rows.');
+$assert(str_contains($planner, 'data-dzn-ap-add'), 'The planner must expose the add availability period control.');
+$assert(str_contains($planner, 'data-dzn-ap-save'), 'The planner must expose the save changes control.');
 $assert(str_contains($planner, 'dzn_teacher_availability_schedule'), 'The planner must post to the bulk schedule route.');
 $assert(str_contains($planner, 'dzn_teacher_availability_copy_all'), 'The planner must offer the copy-schedule-to-all-instruments action.');
 $assert(str_contains($planner, 'dzn_teacher_availability_instrument_empty'), 'The planner must retain the explicit empty action.');
 $assert(str_contains($planner, 'data-dzn-planner-data'), 'The planner must ship its instrument, golden and gap payload.');
+$assert(str_contains($planner, 'novalidate'), 'The schedule form must use save-time validation messages instead of per-field browser popups.');
+$assert(str_contains($planner, 'name="planner_ready"') && str_contains($controller, 'schedulePayload') && str_contains($controller, "(string)(\$post['planner_ready']??'')!=='1'"), 'A missing/uninitialised planner payload must never wipe the saved schedule.');
 
-$assert(str_contains($script, 'DAY_START = 360'), 'The planner dial must start the day at 06:00 at the top.');
-$assert(str_contains($script, 'hour % 6 === 0'), 'The planner dial must distinguish six-hour majors from intermediate hours.');
-$assert(str_contains($script, 'pointerdown'), 'The planner dial must accept direct pointer selection.');
-$assert(str_contains($script, "step = '900'"), 'The native time inputs must keep 15-minute precision.');
-$assert(str_contains($script, 'is-golden') && str_contains($script, 'is-gap'), 'The planner must render Golden Hour and coverage-gap overlays.');
-$assert(str_contains($script, 'is-booked'), 'The planner must render the existing-classes inner ring.');
+$assert(!str_contains($script, 'createElementNS') && !str_contains($script, 'pointerdown') && !str_contains($script, 'drawBlocks'), 'The planner script must not render a graphical clock dial or SVG interaction.');
+$assert(!str_contains($script, "type = 'time'"), 'The planner must not use the browser clock/time picker control.');
+$assert(str_contains($script, "input.type = 'text'"), 'Time fields must be directly editable text inputs.');
+$assert(str_contains($script, "setAttribute('placeholder', 'HH:MM')"), 'Time fields must show the 24-hour HH:MM format.');
+$assert(str_contains($script, "row('', '')"), 'A new availability period must start with empty time fields.');
+$assert(str_contains($script, 'activeSchedule().push(entry)'), 'Adding a period must append an independent row without modifying existing rows.');
+$assert(str_contains($script, 'buildRanges(true)'), 'Range validation must run when saving the form.');
+$assert(str_contains($script, 'aria-invalid'), 'Invalid fields must be marked without clearing entered values.');
+$assert(str_contains($script, 'data-row-id'), 'Rows must carry stable identifiers for independent add/edit/remove operations.');
 $assert(str_contains($script, 'copyInstrumentField'), 'The copy-to-all action must follow the selected instrument tab.');
-$assert(str_contains($script, 'drawBlocks'), 'The planner must render time segments as discrete blocks like the admin coverage clock.');
-$assert(str_contains($script, 'is-unallocated'), 'The full availability ring must segment unallocated time too.');
-$assert(str_contains($script, 'ranges.push'), 'The planner must serialize multiple ranges per instrument.');
+$assert(str_contains($script, 'rangesField.value = JSON.stringify(result.ranges)'), 'The planner must serialize multiple independent ranges per instrument on save.');
 
-$assert(str_contains($style, '.dzn-ap__band.is-selected'), 'The planner stylesheet must style selected ranges.');
-$assert(str_contains($style, '.dzn-ap__band.is-golden'), 'The planner stylesheet must style Golden Hour bands.');
-$assert(str_contains($style, '.dzn-ap__band.is-booked'), 'The planner stylesheet must style the existing-classes inner ring.');
-$assert(str_contains($style, '.dzn-ap__band.is-unallocated'), 'The planner stylesheet must style the unallocated ring segments.');
-$assert(str_contains($style, '@media (max-width: 40rem)') && str_contains($style, '.dzn-ap__hour.is-minor'), 'Mobile captions must reduce to readable major labels.');
-$assert(str_contains($style, '.dzn-ap__band.is-gap'), 'The planner stylesheet must style coverage-gap bands.');
+$assert(str_contains($style, '.dzn-ap__range') && str_contains($style, '.dzn-ap__time'), 'The compact stylesheet must style independent range rows and HH:MM inputs.');
+$assert(str_contains($style, '.dzn-ap__unsaved[hidden]') && str_contains($style, 'display: none;'), 'The unsaved indicator must respect the hidden attribute and not override it with display:inline-flex.');
+$assert(str_contains($style, '@media (max-width: 40rem)'), 'The compact editor must provide a mobile layout.');
+$assert(!str_contains($style, '.dzn-ap__dial') && !str_contains($style, 'dzn-ap__svg') && !str_contains($style, '.dzn-ap__band'), 'The stylesheet must not retain graphical clock dial styles.');
 
 $assert(str_contains($service, 'replaceOwnWeeklySchedule'), 'The canonical service must expose the atomic weekly-schedule replacement.');
 $assert(str_contains($service, 'copyOwnScheduleToAllInstruments'), 'The canonical service must expose the copy-to-all-instruments operation.');
@@ -76,13 +81,14 @@ $assert(!str_contains($workspaceView, 'RecordActionRenderer::renderSelected($rec
 $assert(str_contains($controller, 'dzn_teacher_availability_schedule'), 'The self-service controller must register the bulk schedule route.');
 $assert(str_contains($controller, 'dzn_teacher_availability_copy_all'), 'The self-service controller must register the copy-to-all route.');
 $assert(str_contains($bridge, 'dzn_theme_platform_teacher_availability_planner'), 'The portal model must build the planner payload.');
+$assert(str_contains($bridge, 'editorRanges'), 'The portal model must load independent saved periods without merging adjacent rows.');
 $assert(str_contains($bridge, 'dzn_theme_platform_teacher_coverage_clock'), 'The planner must reuse the canonical teacher coverage clock data.');
 $assert(str_contains($bridge, 'dzn_theme_platform_teacher_booked_bands') && str_contains($bridge, "'booked_bands'"), 'The planner must expose the Teacher-local existing-class bands.');
 $assert(str_contains($bridge, 'dzn_theme_platform_teacher_golden_windows'), 'Golden Hour bands must come from the configured effective-dated policy.');
 
 $assert(str_contains($service, 'TeacherAvailabilityPlanner::localTime'), 'Availability input must accept HH:MM and HHMM as well as HH:MM:SS.');
 $assert(str_contains($service, '$this->endTime('), 'Rule and exception end times must accept 24:00 and 2400 as end of day.');
-$assert(str_contains($script, 'span === 720 && first > second'), 'Exactly half a day must follow the click order at midnight.');
+$assert(!str_contains($script, 'span === 720'), 'The removed dial must not keep midnight click-selection logic.');
 $assert(str_contains($admin, "self::selectField('instrument_id'"), 'The admin rule form must scope the window to an instrument.');
 $assert(str_contains($admin, 'Use 24:00 for the end of the day.'), 'The admin rule form must document the end-of-day input.');
 $assert(str_contains($controller, 'availabilityError'), 'Self-service failures must surface an actionable sentence.');

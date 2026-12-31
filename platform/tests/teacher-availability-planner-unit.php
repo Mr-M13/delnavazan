@@ -55,6 +55,14 @@ $assert(count($overnight) === 2, 'Noon–midnight plus midnight–01:00 must be 
 $assert($overnight[0]['start'] === 0 && $overnight[0]['end'] === 60, 'The 00:00–01:00 range must normalize to 0–60 minutes.');
 $assert($overnight[1]['start'] === 720 && $overnight[1]['end'] === 1440, 'The 12:00–24:00 range must normalize to 720–1440 minutes.');
 
+$editorRows = TeacherAvailabilityPlanner::editorRanges(array(
+    array('weekday' => 6, 'local_start_time' => '10:00:00', 'local_end_time' => '11:00:00'),
+    array('weekday' => 6, 'local_start_time' => '09:00:00', 'local_end_time' => '10:00:00'),
+    array('weekday' => 1, 'local_start_time' => '08:15:00', 'local_end_time' => '09:15:00'),
+));
+$assert(count($editorRows[6]) === 2 && $editorRows[6][0]['start'] === '09:00' && $editorRows[6][1]['start'] === '10:00', 'The editor must preserve adjacent saved periods as separate ordered rows.');
+$assert($editorRows[1][0]['start'] === '08:15' && $editorRows[1][0]['end'] === '09:15', 'Editor rows must keep other weekdays independent.');
+
 $merged = TeacherAvailabilityPlanner::mergeIntervals(array(
 	array('start' => 480, 'end' => 600),
 	array('start' => 600, 'end' => 720),
@@ -101,5 +109,13 @@ $assert(TeacherAvailabilityPlanner::recurringWindowConflict($window('11:00:00', 
 $expectInvalid(static fn() => AvailabilityLocalTime::interval('2026-01-05', '11:00:00', '10:00:00', 'Asia/Tehran'), 'A reversed window must be refused with the range-after-start message.');
 $assert(TeacherAvailabilityPlanner::recurringWindowConflict($window('09:00:00', '10:00:00', 'Asia/Tehran'), $window('09:00:00', '10:00:00', 'UTC'), false) === false, 'A timezone change must not turn the same wall clock (different instants) into a false overlap.');
 $assert(TeacherAvailabilityPlanner::recurringWindowConflict($window('12:00:00', '13:00:00', 'Asia/Tehran'), $window('09:00:00', '10:00:00', 'UTC'), false) === true, 'A genuine cross-timezone overlap must still be refused.');
+
+require_once $root . '/src/Portals/TeacherAvailabilitySelfServiceController.php';
+$controller = '\\Delnavazan\\Platform\\Portals\\TeacherAvailabilitySelfServiceController';
+$expectInvalid(static fn() => $controller::schedulePayload(array()), 'A missing ranges payload must be refused before any persistence.');
+$expectInvalid(static fn() => $controller::schedulePayload(array('ranges' => '[]', 'planner_ready' => '0')), 'An uninitialised planner payload must be refused before any persistence.');
+$expectInvalid(static fn() => $controller::schedulePayload(array('ranges' => 'not-json', 'planner_ready' => '1')), 'A malformed ranges JSON payload must be refused.');
+$parsed = $controller::schedulePayload(array('ranges' => json_encode(array(array('weekday' => 6, 'start' => '09:00', 'end' => '10:00'))), 'planner_ready' => '1'));
+$assert(count($parsed) === 1 && $parsed[0]['weekday'] === 6 && $parsed[0]['start'] === '09:00', 'A ready planner payload must decode ranges for the canonical service.');
 
 echo "teacher-availability-planner-unit: OK\n";

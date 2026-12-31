@@ -9,104 +9,205 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\PrincipalInvitationReposi
  * The canonical authority for an active Teacher portal principal is the active
  * `teacher_principal_links` row plus active onboarding/availability state, not a
  * WordPress role that native wp-admin or third-party plugin code can edit without
- * a platform audit event. This class closes three gaps around that projection:
- *  - initial role grant belongs to the same database transaction as claim/link;
- *  - removal is refused while another active Teacher principal link still owns
- *    the WordPress account;
- *  - read-only schedule access survives an unexpected role drift through the
- *    canonical authority, while a durable operational exception records it.
+ * a platform audit event. WordPress role writes are not transactional with the
+ * platform database transaction (WordPress hooks and persistent object caches run
+ * immediately), so the role projection is reconciled after the canonical state
+ * commits while the same per-principal advisory lock used by link and revoke is
+ * held. Revalidation happens under that lock before any grant or removal.
  */
 final class TeacherRoleAuthority {
     public const ROLE='dzn_teacher';
     public const SCHEDULE_CAPABILITY='dzn_view_own_portal_schedule';
-    /** @var array<int,bool> Per-request fallback decision cache. */
-    private static array $authorityCache=array();
 
     public static function register():void{
-        if(function_exists('add_filter'))add_filter('user_has_cap',array(__CLASS__,'allowCanonicalScheduleCapability'),20,4);
         if(function_exists('add_action'))add_action('wp_login',array(__CLASS__,'onLogin'),10,2);
     }
 
-    /** Clear the process-local fallback cache (tests and long-running workers). */
-    public static function resetRequestCache():void{
-        self::$authorityCache=array();
+    /**
+     * Serialize canonical link/revoke transitions and their role projection for
+     * one Teacher or WordPress principal using MySQL advisory locks.
+     *
+     * @param array<int,array{0:string,1:int}> $locks Ordered teacher ('t') then user ('u') locks.
+     */
+    public static function withLocks(array $locks,callable $callback):mixed{
+        $names=array();
+        foreach($locks as $lock){
+            $scope=(string)($lock[0]??'');
+            $id=(int)($lock[1]??0);
+            if(!in_array($scope,array('t','u'),true)||$id<1)throw new \RuntimeException('teacher_role_lock_subject_required');
+            $names[]='dzn_teacher_role_'.$scope.'_'.$id;
+        }
+        $acquired=array();
+        try{
+            foreach($names as $name){
+                self::acquireLock($name);
+                $acquired[]=$name;
+            }
+            return $callback();
+        }finally{
+            foreach(array_reverse($acquired) as $name)self::releaseLock($name);
+        }
     }
 
-    /** Grant the Teacher role inside the caller-owned database transaction. */
-    public static function grantWithinTransaction(int $wordpressUserId):bool{
-        if($wordpressUserId<1)throw new \RuntimeException('teacher_role_account_required');
-        if(!function_exists('get_role')||!get_role(self::ROLE))throw new \RuntimeException('teacher_role_missing');
-        $user=function_exists('get_userdata')?get_userdata($wordpressUserId):false;
-        if(!$user)throw new \RuntimeException('teacher_role_account_unavailable');
-        $roles=self::rolesOf($user);
-        if(in_array(self::ROLE,$roles,true))return false;
-        if(!method_exists($user,'add_role'))throw new \RuntimeException('teacher_role_grant_failed');
-        $user->add_role(self::ROLE);
-        self::refreshUserCache($wordpressUserId);
-        $fresh=function_exists('get_userdata')?get_userdata($wordpressUserId):false;
-        if(!$fresh||!in_array(self::ROLE,self::rolesOf($fresh),true))throw new \RuntimeException('teacher_role_grant_failed');
-        return true;
+    public static function withLock(string $scope,int $id,callable $callback):mixed{
+        return self::withLocks(array(array($scope,$id)),$callback);
     }
 
     /**
-     * Whether removing the Teacher role is safe after the canonical link/state
-     * transition committed. Any remaining active Teacher principal link wins.
+     * Reconcile the WordPress role projection from committed canonical authority.
+     * The caller must hold the principal lock through both the canonical commit
+     * and this call. A failure is recorded durably and never reverts canonical
+     * state or throws away a completed invitation claim.
      */
-    public static function mayRemoveTeacherRole(int $wordpressUserId):bool{
-        if($wordpressUserId<1)return false;
+    public static function reconcileLocked(int $wordpressUserId,string $source,?int $actor=null,?string $context=null):string{
+        if($wordpressUserId<1)return 'invalid';
         global $wpdb;
-        if(!is_object($wpdb)||!method_exists($wpdb,'get_results'))return false;
+        if(!is_object($wpdb)||!method_exists($wpdb,'get_results')||!method_exists($wpdb,'prepare')){
+            self::recordSystemFailure('teacher_role_authority_read_failed','teacher_role_authority_read_failed','source='.self::safeToken($source));
+            return 'failed';
+        }
         $p=$wpdb->prefix.'dzn_';
-        $rows=$wpdb->get_results($wpdb->prepare("SELECT id FROM {$p}teacher_principal_links WHERE wordpress_user_id=%d AND status='active' AND revoked_at IS NULL LIMIT 1",$wordpressUserId));
-        if($wpdb->last_error!=='')return false;
-        return empty($rows);
+        $links=$wpdb->get_results($wpdb->prepare(
+            "SELECT id,teacher_id FROM {$p}teacher_principal_links WHERE wordpress_user_id=%d AND status='active' AND revoked_at IS NULL ORDER BY id ASC",
+            $wordpressUserId
+        ));
+        if((string)($wpdb->last_error??'')!==''||!is_array($links)){
+            self::recordSystemFailure('teacher_role_authority_read_failed','teacher_role_authority_read_failed','source='.self::safeToken($source));
+            return 'failed';
+        }
+        if(count($links)>1){
+            self::recordSystemFailure('teacher_principal_ambiguous','teacher_principal_ambiguous','source='.self::safeToken($source));
+            return 'failed';
+        }
+        if(count($links)===1){
+            $teacherId=(int)($links[0]->teacher_id??0);
+            if($teacherId<1)return 'failed';
+            $user=function_exists('get_userdata')?get_userdata($wordpressUserId):false;
+            if(!$user){
+                self::recordDriftException($teacherId,'teacher_role_account_missing','missing_teacher_role_account',false);
+                return 'failed';
+            }
+            if(in_array(self::ROLE,self::rolesOf($user),true))return 'present';
+            if(!function_exists('get_role')||!get_role(self::ROLE)){
+                self::recordDriftException($teacherId,'teacher_role_missing','missing_dzn_teacher_role',true);
+                return 'failed';
+            }
+            if(!method_exists($user,'add_role')){
+                self::recordDriftException($teacherId,'teacher_role_grant_failed','missing_dzn_teacher_role',true);
+                return 'failed';
+            }
+            try{
+                $user->add_role(self::ROLE);
+                self::refreshUserCache($wordpressUserId);
+                $fresh=function_exists('get_userdata')?get_userdata($wordpressUserId):false;
+                if(!$fresh||!in_array(self::ROLE,self::rolesOf($fresh),true))throw new \RuntimeException('teacher_role_grant_failed');
+            }catch(\Throwable $error){
+                self::recordDriftException($teacherId,'teacher_role_grant_failed','missing_dzn_teacher_role',true);
+                return 'failed';
+            }
+            self::writeAudit($teacherId,'teacher_role.granted',$actor,'role=dzn_teacher;source='.self::safeToken($source),'granted:'.$wordpressUserId.':'.self::safeToken($source).':'.($context??self::nonce()));
+            if(function_exists('do_action'))do_action('dzn_teacher_role_integrity_reconciled',$teacherId,'granted');
+            return 'granted';
+        }
+
+        // No active link: only clean a role that has historical Teacher-link
+        // evidence. An unrelated manually assigned role is left untouched.
+        $history=$wpdb->get_results($wpdb->prepare(
+            "SELECT id,teacher_id,status FROM {$p}teacher_principal_links WHERE wordpress_user_id=%d ORDER BY id DESC",
+            $wordpressUserId
+        ));
+        if((string)($wpdb->last_error??'')!==''||!is_array($history)){
+            self::recordSystemFailure('teacher_role_authority_read_failed','teacher_role_authority_read_failed','source='.self::safeToken($source));
+            return 'failed';
+        }
+        if(count($history)===0)return 'not_applicable';
+        $teacherId=(int)($history[0]->teacher_id??0);
+        $user=function_exists('get_userdata')?get_userdata($wordpressUserId):false;
+        if(!$user)return 'absent';
+        if(!in_array(self::ROLE,self::rolesOf($user),true))return 'absent';
+        if(!method_exists($user,'remove_role')){
+            self::recordDriftException(max(1,$teacherId),'teacher_role_removal_failed','teacher_role_cleanup_pending',true);
+            return 'failed';
+        }
+        try{
+            $user->remove_role(self::ROLE);
+            self::refreshUserCache($wordpressUserId);
+            $fresh=function_exists('get_userdata')?get_userdata($wordpressUserId):false;
+            if($fresh&&in_array(self::ROLE,self::rolesOf($fresh),true))throw new \RuntimeException('teacher_role_removal_failed');
+        }catch(\Throwable $error){
+            self::recordDriftException(max(1,$teacherId),'teacher_role_removal_failed','teacher_role_cleanup_pending',true);
+            return 'failed';
+        }
+        self::writeAudit(max(1,$teacherId),'teacher_role.removed',$actor,'role=dzn_teacher;source='.self::safeToken($source),'removed:'.$wordpressUserId.':'.self::safeToken($source).':'.($context??self::nonce()));
+        if(function_exists('do_action'))do_action('dzn_teacher_role_integrity_reconciled',$teacherId,'removed');
+        return 'removed';
+    }
+
+    /** Reconcile one principal under its own lock; never throws to callers. */
+    public static function reconcileForUser(int $wordpressUserId,string $source='reconcile',?int $actor=null,?string $context=null):string{
+        if($wordpressUserId<1)return 'invalid';
+        try{
+            return self::withLock('u',$wordpressUserId,static function() use ($wordpressUserId,$source,$actor,$context):string{
+                return self::reconcileLocked($wordpressUserId,$source,$actor,$context);
+            });
+        }catch(\Throwable $error){
+            self::recordSystemFailure('teacher_role_reconcile_failed','teacher_role_reconcile_failed','source='.self::safeToken($source));
+            if(function_exists('do_action'))do_action('dzn_teacher_role_integrity_detection_failed',get_class($error));
+            return 'failed';
+        }
+    }
+
+    /** Whether this WordPress user is the single active canonical Teacher principal. */
+    public static function hasActiveCanonicalAuthorityFor(int $wordpressUserId,int $teacherId):bool{
+        if($wordpressUserId<1||$teacherId<1)return false;
+        global $wpdb;
+        if(!is_object($wpdb)||!method_exists($wpdb,'get_results')||!method_exists($wpdb,'prepare'))return false;
+        $p=$wpdb->prefix.'dzn_';
+        $links=$wpdb->get_results($wpdb->prepare("SELECT teacher_id FROM {$p}teacher_principal_links WHERE wordpress_user_id=%d AND status='active' AND revoked_at IS NULL ORDER BY id ASC",$wordpressUserId));
+        if((string)($wpdb->last_error??'')!==''||!is_array($links)||count($links)!==1)return false;
+        if((int)($links[0]->teacher_id??0)!==$teacherId)return false;
+        try{
+            $active=(new PrincipalInvitationRepository())->hasActiveTeacherAuthority($wordpressUserId,$teacherId);
+            return $active&&(string)($wpdb->last_error??'')==='';
+        }catch(\Throwable){return false;}
     }
 
     /** Whether the user is an active canonical Teacher principal with full authority. */
     public static function hasActiveCanonicalAuthority(int $wordpressUserId):bool{
         if($wordpressUserId<1)return false;
         global $wpdb;
-        if(!is_object($wpdb)||!method_exists($wpdb,'get_results'))return false;
+        if(!is_object($wpdb)||!method_exists($wpdb,'get_results')||!method_exists($wpdb,'prepare'))return false;
         $p=$wpdb->prefix.'dzn_';
-        $links=$wpdb->get_results($wpdb->prepare("SELECT teacher_id FROM {$p}teacher_principal_links WHERE wordpress_user_id=%d AND status='active' AND revoked_at IS NULL",$wordpressUserId));
-        if($wpdb->last_error!==''||!is_array($links)||count($links)!==1)return false;
+        $links=$wpdb->get_results($wpdb->prepare("SELECT teacher_id FROM {$p}teacher_principal_links WHERE wordpress_user_id=%d AND status='active' AND revoked_at IS NULL ORDER BY id ASC",$wordpressUserId));
+        if((string)($wpdb->last_error??'')!==''||!is_array($links)||count($links)!==1)return false;
         $teacherId=(int)($links[0]->teacher_id??0);
-        if($teacherId<1)return false;
-        $repo=new PrincipalInvitationRepository();
-        $active=$repo->hasActiveTeacherAuthority($wordpressUserId,$teacherId);
-        return $active&&(string)($wpdb->last_error??'')==='';
+        return $teacherId>0&&self::hasActiveCanonicalAuthorityFor($wordpressUserId,$teacherId);
     }
 
     /**
-     * A WordPress role downgrade must not remove read-only access to the
-     * Teacher's own scheduled classes while the canonical authority is intact.
-     *
-     * @param array<string,bool> $allcaps
-     * @param string[] $caps
-     * @param array<int,mixed> $args
+     * Owner-scoped schedule read authorization. The normal path is the Teacher
+     * portal capability. If the role was removed unexpectedly, access is granted
+     * only for the exact active canonical principal when the role is genuinely
+     * absent; an explicitly denied capability on an account still holding the
+     * role is respected and no authorization-time database writes occur.
      */
-    public static function allowCanonicalScheduleCapability(array $allcaps,array $caps,array $args,object $user):array{
-        $requested=(string)($args[0]??'');
-        if($requested!==self::SCHEDULE_CAPABILITY||!empty($allcaps[$requested]))return $allcaps;
-        $userId=(int)($user->ID??0);
-        if($userId<1)return $allcaps;
-        if(!array_key_exists($userId,self::$authorityCache)){
-            $active=false;
-            try{$active=self::hasActiveCanonicalAuthority($userId);}catch(\Throwable){$active=false;}
-            self::$authorityCache[$userId]=$active;
-            if($active)self::recordDriftForUser($userId);
-        }
-        if(!empty(self::$authorityCache[$userId]))$allcaps[$requested]=true;
-        return $allcaps;
+    public static function canReadOwnSchedule(int $wordpressUserId,int $teacherId):bool{
+        if($wordpressUserId<1||$teacherId<1)return false;
+        if(function_exists('user_can')&&user_can($wordpressUserId,self::SCHEDULE_CAPABILITY))return true;
+        $user=function_exists('get_userdata')?get_userdata($wordpressUserId):false;
+        if(!$user)return false;
+        if(in_array(self::ROLE,self::rolesOf($user),true))return false;
+        return self::hasActiveCanonicalAuthorityFor($wordpressUserId,$teacherId);
     }
 
-    /** Detect a missing Teacher role when the affected account signs in. */
+    /** Reconcile drift when an account signs in; this is separate from authorization. */
     public static function onLogin(mixed $userLogin,mixed $user):void{
         if(!is_object($user))return;
         $userId=(int)($user->ID??0);
-        if($userId<1||in_array(self::ROLE,self::rolesOf($user),true))return;
+        if($userId<1)return;
         try{
-            if(self::hasActiveCanonicalAuthority($userId))self::recordDriftForUser($userId);
+            $result=self::reconcileForUser($userId,'login_reconciliation',null,null);
+            if($result==='failed')self::recordDriftForUser($userId);
         }catch(\Throwable $error){
             if(function_exists('do_action'))do_action('dzn_teacher_role_integrity_detection_failed',get_class($error));
         }
@@ -119,27 +220,33 @@ final class TeacherRoleAuthority {
             $user=function_exists('get_userdata')?get_userdata($wordpressUserId):false;
             if(!$user||in_array(self::ROLE,self::rolesOf($user),true))return;
             global $wpdb;
-            if(!is_object($wpdb)||!method_exists($wpdb,'get_results'))return;
+            if(!is_object($wpdb)||!method_exists($wpdb,'get_results')||!method_exists($wpdb,'prepare'))return;
             $p=$wpdb->prefix.'dzn_';
-            $links=$wpdb->get_results($wpdb->prepare("SELECT teacher_id FROM {$p}teacher_principal_links WHERE wordpress_user_id=%d AND status='active' AND revoked_at IS NULL",$wordpressUserId));
-            if($wpdb->last_error!==''||!is_array($links)||count($links)!==1)return;
+            $links=$wpdb->get_results($wpdb->prepare("SELECT teacher_id FROM {$p}teacher_principal_links WHERE wordpress_user_id=%d AND status='active' AND revoked_at IS NULL ORDER BY id ASC",$wordpressUserId));
+            if((string)($wpdb->last_error??'')!==''||!is_array($links)||count($links)!==1)return;
             $teacherId=(int)($links[0]->teacher_id??0);
             if($teacherId<1)return;
-            (new ExceptionService())->recordTrusted(array(
-                'exception_type'=>'teacher_role_integrity_drift',
-                'severity'=>'warning',
-                'entity_type'=>'teacher',
-                'entity_id'=>$teacherId,
-                'fingerprint_key'=>'missing_dzn_teacher_role',
-                'summary'=>'Active Teacher principal is missing the dzn_teacher role',
-                'safe_detail'=>'canonical_teacher_authority=active;wordpress_role=dzn_teacher_missing',
-                'error_code'=>'teacher_role_missing',
-                'retry_available'=>false,
-            ));
-            if(function_exists('do_action'))do_action('dzn_teacher_role_integrity_drift',$teacherId);
+            self::recordDriftException($teacherId,'teacher_role_missing','missing_dzn_teacher_role',true);
         }catch(\Throwable $error){
             if(function_exists('do_action'))do_action('dzn_teacher_role_integrity_detection_failed',get_class($error));
         }
+    }
+
+    private static function acquireLock(string $name):void{
+        global $wpdb;
+        if(!is_object($wpdb)||!method_exists($wpdb,'get_var')||!method_exists($wpdb,'prepare'))throw new \RuntimeException('teacher_role_lock_unavailable');
+        $result=$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s,%d)',$name,10));
+        if($result===null||(string)$result!=='1'||(string)($wpdb->last_error??'')!=='')throw new \RuntimeException('teacher_role_lock_unavailable');
+    }
+
+    private static function releaseLock(string $name):void{
+        global $wpdb;
+        if(!is_object($wpdb)||!method_exists($wpdb,'get_var')||!method_exists($wpdb,'prepare'))return;
+        try{$wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)',$name));}catch(\Throwable){}
+    }
+
+    private static function refreshUserCache(int $wordpressUserId):void{
+        if(function_exists('clean_user_cache'))clean_user_cache($wordpressUserId);
     }
 
     /** @return string[] */
@@ -147,7 +254,61 @@ final class TeacherRoleAuthority {
         return array_values(array_unique(array_map('strval',(array)($user->roles??array()))));
     }
 
-    private static function refreshUserCache(int $wordpressUserId):void{
-        if(function_exists('clean_user_cache'))clean_user_cache($wordpressUserId);
+    private static function writeAudit(int $teacherId,string $event,?int $actor,string $detail,string $seed):void{
+        if($teacherId<1)return;
+        try{
+            $key=hash('sha256','teacher-role:'.$event.':'.$seed);
+            (new PrincipalInvitationRepository())->audit('teacher',$teacherId,$event,$actor,$key,$detail);
+        }catch(\Throwable $error){
+            self::recordSystemFailure('teacher_role_audit_failed','teacher_role_audit_failed','event='.self::safeToken($event));
+        }
+    }
+
+    private static function recordDriftException(int $teacherId,string $errorCode,string $fingerprintKey,bool $retry):void{
+        if($teacherId<1||!class_exists(ExceptionService::class))return;
+        try{
+            (new ExceptionService())->recordTrusted(array(
+                'exception_type'=>'teacher_role_integrity_drift',
+                'severity'=>'warning',
+                'entity_type'=>'teacher',
+                'entity_id'=>$teacherId,
+                'fingerprint_key'=>$fingerprintKey,
+                'summary'=>'Teacher role projection requires reconciliation for an active canonical principal',
+                'safe_detail'=>'controlling_authority=teacher_principal_link;role=dzn_teacher;error_code='.$errorCode,
+                'error_code'=>$errorCode,
+                'retry_available'=>$retry,
+            ));
+            if(function_exists('do_action'))do_action('dzn_teacher_role_integrity_drift',$teacherId);
+        }catch(\Throwable $error){
+            if(function_exists('do_action'))do_action('dzn_teacher_role_integrity_detection_failed',get_class($error));
+        }
+    }
+
+    private static function recordSystemFailure(string $errorCode,string $fingerprintKey,string $safeDetail):void{
+        if(!class_exists(ExceptionService::class))return;
+        try{
+            (new ExceptionService())->recordTrusted(array(
+                'exception_type'=>'teacher_role_integrity_drift',
+                'severity'=>'warning',
+                'entity_type'=>'system',
+                'fingerprint_key'=>$fingerprintKey,
+                'summary'=>'Teacher role authority could not complete reconciliation',
+                'safe_detail'=>$safeDetail,
+                'error_code'=>$errorCode,
+                'retry_available'=>true,
+            ));
+        }catch(\Throwable $error){
+            if(function_exists('do_action'))do_action('dzn_teacher_role_integrity_detection_failed',get_class($error));
+        }
+    }
+
+    private static function safeToken(string $value):string{
+        $token=strtolower((string)preg_replace('/[^a-zA-Z0-9_\-]/','', $value));
+        return $token!==''?substr($token,0,64):'manual';
+    }
+
+    private static function nonce():string{
+        if(function_exists('wp_generate_uuid4'))return (string)wp_generate_uuid4();
+        return bin2hex(random_bytes(8));
     }
 }

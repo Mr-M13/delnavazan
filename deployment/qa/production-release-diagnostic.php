@@ -1190,7 +1190,7 @@ $teacherRoleAuditEvents = array(
     'teacher_principal.admin_linked', 'teacher_principal.claim_finalized',
     'teacher_onboarding.reset', 'teacher_onboarding.access_unlinked',
     'teacher_onboarding.exclusive_user_deleted', 'teacher_invitation.removed',
-    'teacher_role.granted',
+    'teacher_role.granted', 'teacher_role.removed',
 );
 $teacherRoleAuditRead = $readGroupedRows(
     "SELECT event_type,COUNT(*) total,MAX(occurred_at) newest_utc FROM {$p}platform_audit_events ".

@@ -22,9 +22,15 @@ final class TeacherBookingProvisioningReadService {
         if ($teacherId < 1) throw new \InvalidArgumentException('portal_principal_unresolved');
         $principal = $this->principals->resolve('teacher');
         if ((int) $principal['id'] !== $teacherId) throw new \InvalidArgumentException('portal_object_not_owned');
+        $subjectUserId = $this->principals instanceof SupportViewPrincipalResolver
+            ? $this->principals->wordpressUserId()
+            : (function_exists('get_current_user_id') ? (int) get_current_user_id() : 0);
         $scheduleAllowed = $this->principals instanceof SupportViewPrincipalResolver
-            ? user_can($this->principals->wordpressUserId(), 'dzn_view_own_portal_schedule')
+            ? user_can($subjectUserId, 'dzn_view_own_portal_schedule')
             : current_user_can('dzn_view_own_portal_schedule');
+        if (!$scheduleAllowed && class_exists('\\Delnavazan\\Platform\\Core\\Application\\TeacherRoleAuthority')) {
+            $scheduleAllowed = \Delnavazan\Platform\Core\Application\TeacherRoleAuthority::canReadOwnSchedule($subjectUserId, $teacherId);
+        }
         if (!$scheduleAllowed) throw new \InvalidArgumentException('portal_object_not_owned');
         $rows = array();
         foreach ($this->repository->acceptedProvisioningForTeacher($teacherId, $limit) as $row) {

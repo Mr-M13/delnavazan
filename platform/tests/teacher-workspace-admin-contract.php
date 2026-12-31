@@ -75,7 +75,7 @@ $expect(!str_contains($service, 'INSERT ') && !str_contains($service, 'UPDATE ')
 $contains($lifecycle, array(
     'revokeAndRemove', 'resetOnboarding', 'protectedHistory',
     'teacher_history_exists', 'teacher_account_exists',
-    'isExclusiveOnboardingAccount', 'wp_delete_user', "remove_role('dzn_teacher')",
+    'isExclusiveOnboardingAccount', 'wp_delete_user', 'TeacherRoleAuthority::reconcileLocked',
     'teacher_onboarding.reset', 'teacher_invitation.removed',
 ), 'Invitation cleanup must be guarded, idempotent and preserve unrelated WordPress access.');
 $contains($unavailable, array(
@@ -106,7 +106,7 @@ $contains($screen, array(
 $contains($view, array('TeacherStatementDisbursementAuthority::canDisburse()'), 'The Teacher profile must not render Record payment without the disbursement authority.');
 $contains($view, array('show_all_classes', 'Show all records', 'Reschedule and replacement decisions', 'Attendance exceptions', 'Pause assignment', 'Resume assignment'), 'Teacher-scoped class, attendance and student decisions must be available inline with an untruncated history.');
 $contains($service, array('statementReconciliation', 'lesson_reschedule_proposals', 'case_version'), 'Teacher-scoped finance reconciliation and class decisions must come from canonical read models.');
-$contains($lifecycle, array('reset_pending', 'protectedHistory', 'teacher_history_exists', 'isExclusiveOnboardingAccount', "array('dzn_teacher')"), 'Reset must hide the failed attempt, preserve any additional role/content and expose the archive path.');
+$contains($lifecycle, array('reset_pending', 'protectedHistory', 'teacher_history_exists', 'isExclusiveOnboardingAccount', "array('dzn_teacher')", 'TeacherRoleAuthority::reconcileLocked'), 'Reset must hide the failed attempt, preserve any additional role/content and expose the archive path.');
 $contains($read('src/Admin/Controller/AdminShellController.php'), array('public static function viewport', "width=device-width"), 'The admin shell must declare a mobile viewport so the workspace reflows below 600px.');
 
 // Golden-hour overview moved to Overview, while teacher coverage stays in the profile.

@@ -5,6 +5,9 @@
  * Covers the 2026-12-27 Masoud Fatolahi incident investigation baseline:
  * - WordPress password recovery must never mutate roles or capabilities.
  * - No platform/theme hook may alter roles on password reset/profile update.
+ * - `dzn_teacher` role projection has one transactional-boundary authority:
+ *   canonical claim/link/revoke transitions commit first, then reconcile under
+ *   the self-same per-principal lock used by link and revoke.
  * - Every platform writer that removes `dzn_teacher` is allowlisted, audited by
  *   a lifecycle event, and never replaces unrelated roles (`set_role`).
  * - The release diagnostic and the Support View diagnostics expose aggregate
@@ -45,42 +48,74 @@ foreach (array_merge($platformFiles, $themeFiles) as $path) {
     $source = (string) file_get_contents($path);
     $assert(preg_match($forbiddenHookPattern, $source) !== 1, 'Role-mutating account hooks are not allowed: ' . basename($path));
 }
+$assert(preg_match('/add_filter\s*\(\s*[\'"]user_has_cap[\'"]/', $read($root . '/src/Core/Application/TeacherRoleAuthority.php')) !== 1, 'Teacher role authority must not install a global user_has_cap override.');
 
-/* 3. Teacher-role removal is allowlisted and every writer is audited. */
-$allowedRemovers = array(
-    'platform/src/Core/Application/TeacherOnboardingLifecycleService.php',
-    'platform/src/Core/Application/PrincipalInvitationService.php',
-    'platform/src/Core/Application/TeacherLifecycleService.php',
-);
+/* 3. Teacher-role removal has one allowlisted authority and every writer is audited. */
+$allowedRemovers = array('platform/src/Core/Application/TeacherRoleAuthority.php');
 $foundRemovers = array();
 foreach ($platformFiles as $path) {
     $source = (string) file_get_contents($path);
-    if (str_contains($source, "remove_role('dzn_teacher')") || str_contains($source, 'remove_role("dzn_teacher")')) {
+    if (str_contains($source, '->remove_role(') || str_contains($source, 'remove_role(')) {
         $foundRemovers[] = str_replace($project . '/', '', $path);
     }
 }
 sort($foundRemovers);
 $sortedAllowed = $allowedRemovers;
 sort($sortedAllowed);
-$assert($foundRemovers === $sortedAllowed, 'Teacher-role removal writers drifted from the audited allowlist: ' . implode(', ', $foundRemovers));
+$assert($foundRemovers === $sortedAllowed, 'Teacher-role removal writers drifted from the single authority: ' . implode(', ', $foundRemovers));
 foreach ($themeFiles as $path) {
-    $assert(!str_contains((string) file_get_contents($path), "remove_role('dzn_teacher')"), 'Theme code must never remove the Teacher role: ' . basename($path));
+    $source = (string) file_get_contents($path);
+    $assert(!str_contains($source, 'remove_role') && !str_contains($source, 'add_role'), 'Theme code must never mutate the Teacher role: ' . basename($path));
+}
+$allowlistedGrants = array(
+    'platform/src/Core/Application/TeacherRoleAuthority.php' => true,
+    'platform/src/Core/Infrastructure/Migration/Migrator.php' => true,
+);
+$foundGrants = array();
+foreach ($platformFiles as $path) {
+    $source = (string) file_get_contents($path);
+    if (str_contains($source, '->add_role(') || preg_match('/\badd_role\s*\(\s*[\'"]dzn_teacher[\'"]/', $source) === 1) {
+        $foundGrants[] = str_replace($project . '/', '', $path);
+    }
+}
+foreach ($foundGrants as $grantPath) {
+    $assert(isset($allowlistedGrants[$grantPath]), 'Teacher-role grant writer is not allowlisted: ' . $grantPath);
 }
 
 $auditExpectations = array(
-    'platform/src/Core/Application/TeacherOnboardingLifecycleService.php' => array('teacher_onboarding.reset', 'teacher_onboarding.access_unlinked', 'teacher_onboarding.exclusive_user_deleted'),
-    'platform/src/Core/Application/PrincipalInvitationService.php' => array('teacher_principal.offboarded', 'teacher_principal.admin_linked', 'teacher_principal.claim_finalized'),
-    'platform/src/Core/Application/TeacherLifecycleService.php' => array('teacher.archived', 'teacher.restored'),
-    'platform/src/Portals/TeacherInvitationController.php' => array("add_role( 'dzn_teacher' )"),
+    'platform/src/Core/Application/TeacherRoleAuthority.php' => array(
+        'reconcileLocked', 'teacher_role.granted', 'teacher_role.removed', 'teacher_role_integrity_drift',
+        'canReadOwnSchedule', 'withLocks', 'GET_LOCK', 'RELEASE_LOCK', 'hasActiveTeacherAuthority',
+        'clean_user_cache', 'wp_login', 'dzn_view_own_portal_schedule',
+    ),
+    'platform/src/Core/Application/TeacherOnboardingLifecycleService.php' => array(
+        'teacher_onboarding.reset', 'teacher_onboarding.access_unlinked', 'teacher_onboarding.exclusive_user_deleted',
+        'TeacherRoleAuthority::reconcileLocked', 'TeacherRoleAuthority::withLock', 'wp_delete_user',
+        'Teacher cleanup dependency read failed',
+    ),
+    'platform/src/Core/Application/PrincipalInvitationService.php' => array(
+        'teacher_principal.offboarded', 'teacher_principal.admin_linked', 'teacher_principal.claim_finalized',
+        'TeacherRoleAuthority::reconcileLocked', 'TeacherRoleAuthority::withLocks', 'Claim principal conflicts with durable attempt',
+    ),
+    'platform/src/Core/Application/TeacherLifecycleService.php' => array(
+        'teacher.archived', 'teacher.restored', 'TeacherRoleAuthority::reconcileLocked', 'TeacherRoleAuthority::withLock',
+    ),
+    'platform/src/Portals/TeacherInvitationController.php' => array(
+        'finalizeClaim', 'TeacherRoleAuthority::reconcileForUser', 'beginExistingClaim',
+    ),
 );
 foreach ($auditExpectations as $relative => $needles) {
     $source = $read($project . '/' . $relative);
     foreach ($needles as $needle) {
         $assert(str_contains($source, $needle), $relative . ' is missing expected role lifecycle evidence: ' . $needle);
     }
-    if (str_contains($relative, 'Teacher')) {
-        $assert(!str_contains($source, 'set_role('), $relative . ' must add/remove dzn_teacher without replacing unrelated roles');
-    }
+    $assert(!str_contains($source, 'set_role('), $relative . ' must not replace unrelated roles');
+}
+$controller = $read($project . '/platform/src/Portals/TeacherInvitationController.php');
+$assert(!str_contains($controller, 'add_role') && !str_contains($controller, 'remove_role'), 'Invitation controller must not write Teacher roles outside the authority.');
+foreach (array('PrincipalInvitationService.php', 'TeacherLifecycleService.php', 'TeacherOnboardingLifecycleService.php') as $file) {
+    $source = $read($root . '/src/Core/Application/' . $file);
+    $assert(!str_contains($source, '->add_role(') && !str_contains($source, '->remove_role('), $file . ' must delegate role projection to TeacherRoleAuthority.');
 }
 
 /* 4. Migration 093 backfill verification remains fail-closed. */
@@ -116,19 +151,20 @@ foreach (array(
     $assert(str_contains($support, $needle), 'Support View diagnostics missing teacher role integrity evidence: ' . $needle);
 }
 
-/* 7. Durable role authority: transactional grants, guarded removal, canonical fallback and drift alert. */
+/* 7. Durable role authority: post-commit reconciliation under lock, guarded removal,
+   owner-scoped schedule fallback, no authorization-time writes, drift alert. */
 $plugin = $read($project . '/platform/delnavazan-platform.php');
 $authority = $read($root . '/src/Core/Application/TeacherRoleAuthority.php');
 foreach (array('TeacherRoleAuthority::register()') as $needle) {
     $assert(str_contains($plugin, $needle), 'Plugin bootstrap must register TeacherRoleAuthority: ' . $needle);
 }
 foreach (array(
-    'grantWithinTransaction', 'mayRemoveTeacherRole', 'allowCanonicalScheduleCapability', 'recordDriftForUser',
-    'user_has_cap', 'wp_login', 'dzn_view_own_portal_schedule', 'teacher_role_integrity_drift',
-    "teacher_principal_links WHERE wordpress_user_id=%d AND status='active' AND revoked_at IS NULL",
+    'withLocks', 'reconcileLocked', 'reconcileForUser', 'canReadOwnSchedule', 'recordDriftForUser',
+    'teacher_role_integrity_drift', "teacher_principal_links WHERE wordpress_user_id=%d AND status='active' AND revoked_at IS NULL",
 ) as $needle) {
     $assert(str_contains($authority, $needle), 'TeacherRoleAuthority missing required control: ' . $needle);
 }
+$assert(!str_contains($authority, 'grantWithinTransaction') && !str_contains($authority, 'user_has_cap'), 'Role writes must not occur inside the canonical transaction or a capability-filter override.');
 $claimService = $read($root . '/src/Core/Application/PrincipalInvitationService.php');
 $finalizeStart = strpos($claimService, 'public function finalizeClaim');
 $linkStart = strpos($claimService, 'public function linkExistingPrincipal');
@@ -136,13 +172,23 @@ $offboardStart = strpos($claimService, 'public function offboard');
 $assert($finalizeStart !== false && $linkStart !== false && $offboardStart !== false, 'PrincipalInvitationService claim/link/offboard methods must exist');
 $finalizeBlock = substr($claimService, $finalizeStart, $linkStart - $finalizeStart);
 $linkBlock = substr($claimService, $linkStart, $offboardStart - $linkStart);
-$assert(str_contains($finalizeBlock, 'TeacherRoleAuthority::grantWithinTransaction') && str_contains($finalizeBlock, "teacher_role.granted") && str_contains($finalizeBlock, "clean_user_cache"), 'Claim finalization must grant the Teacher role inside the canonical transaction');
-$assert(str_contains($linkBlock, 'TeacherRoleAuthority::grantWithinTransaction') && str_contains($linkBlock, "teacher_role.granted") && str_contains($linkBlock, "clean_user_cache") && !str_contains($linkBlock, '->add_role('), 'Administrator link must grant the Teacher role inside the canonical transaction without a post-commit gap');
-$assert(str_contains($claimService, 'TeacherRoleAuthority::mayRemoveTeacherRole($userId)'), 'Offboarding must guard Teacher-role removal against another active principal link');
-$assert(str_contains($read($root . '/src/Core/Application/TeacherLifecycleService.php'), 'TeacherRoleAuthority::mayRemoveTeacherRole($userId)'), 'Teacher archive must guard role removal against another active principal link');
-$assert(str_contains($read($root . '/src/Core/Application/TeacherOnboardingLifecycleService.php'), 'TeacherRoleAuthority::mayRemoveTeacherRole($userId)'), 'Onboarding reset must guard role removal against another active principal link');
+$assert(str_contains($finalizeBlock, 'TeacherRoleAuthority::reconcileLocked') && str_contains($finalizeBlock, 'TeacherRoleAuthority::withLocks') && !str_contains($finalizeBlock, 'add_role') && !str_contains($finalizeBlock, 'grantWithinTransaction'), 'Claim finalization must reconcile role after canonical commit under lock, never inside the transaction.');
+$assert(str_contains($finalizeBlock, "if(\$attempt->state==='finalized'){\$this->repo->commit();return;}"), 'Finalized claim replay must be non-mutating.');
+$assert(str_contains($linkBlock, 'TeacherRoleAuthority::reconcileLocked') && str_contains($linkBlock, 'TeacherRoleAuthority::withLocks') && !str_contains($linkBlock, '->add_role('), 'Administrator link must reconcile role after canonical commit under lock without a separate role write.');
+$assert(str_contains($claimService, 'TeacherRoleAuthority::reconcileLocked($userId,\'offboard\'') && !str_contains($claimService, 'mayRemoveTeacherRole'), 'Offboarding must reconcile Teacher-role removal under the principal lock.');
+$assert(str_contains($read($root . '/src/Core/Application/TeacherLifecycleService.php'), 'TeacherRoleAuthority::reconcileLocked') && !str_contains($read($root . '/src/Core/Application/TeacherLifecycleService.php'), 'mayRemoveTeacherRole'), 'Teacher archive must reconcile role removal under the principal lock');
+$onboarding = $read($root . '/src/Core/Application/TeacherOnboardingLifecycleService.php');
+$assert(str_contains($onboarding, 'TeacherRoleAuthority::reconcileLocked') && str_contains($onboarding, 'TeacherRoleAuthority::withLock') && !str_contains($onboarding, 'mayRemoveTeacherRole'), 'Onboarding reset must reconcile role removal under the principal lock');
+$assert(str_contains($onboarding, "if ((string) (\$wpdb->last_error ?? '') !== '') throw new \\RuntimeException('Teacher cleanup dependency read failed')"), 'Onboarding cleanup must fail closed on dependency read errors.');
 $assert(str_contains($read($root . '/src/Core/Application/ExceptionService.php'), "'teacher_role_integrity_drift'"), 'Operational exception allowlist must include Teacher role drift');
-$assert(str_contains($support, 'teacher_role.granted') && str_contains($diagnostic, 'teacher_role.granted'), 'Role integrity diagnostics must include the platform role-grant audit event');
+$assert(str_contains($support, 'teacher_role.granted') && str_contains($support, 'teacher_role.removed') && str_contains($diagnostic, 'teacher_role.granted') && str_contains($diagnostic, 'teacher_role.removed'), 'Role integrity diagnostics must include the platform role grant and removal audit events');
+$portalOwner = $read($root . '/src/Portals/PortalOwnerPorts.php');
+$upcomingRead = $read($root . '/src/Portals/TeacherUpcomingBookingReadService.php');
+$provisioningRead = $read($root . '/src/Portals/TeacherBookingProvisioningReadService.php');
+$briefingRead = $read($root . '/src/Core/Application/TeacherClassroomBriefingReadService.php');
+foreach (array($portalOwner, $upcomingRead, $provisioningRead, $briefingRead) as $source) {
+    $assert(str_contains($source, 'TeacherRoleAuthority::canReadOwnSchedule'), 'Owner-scoped Teacher schedule read must use the canonical fallback helper.');
+}
 require __DIR__ . '/teacher-role-integrity-unit.php';
 
 echo "Teacher role integrity contract passed\n";

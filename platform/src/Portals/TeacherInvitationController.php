@@ -3,6 +3,7 @@ namespace Delnavazan\Platform\Portals;
 
 use Delnavazan\Platform\Core\Application\PrincipalInvitationService;
 use Delnavazan\Platform\Core\Application\TeacherInvitationAccountMismatch;
+use Delnavazan\Platform\Core\Application\TeacherRoleAuthority;
 
 /** One-time code claim boundary; invitation secrets are accepted only in POST bodies. */
 final class TeacherInvitationController {
@@ -19,8 +20,9 @@ final class TeacherInvitationController {
         try {
             if ( is_user_logged_in() ) {
                 $userId = (int) get_current_user_id();
-                $service->beginExistingClaim( $secret, $userId, $command );
-                $service->finalizeClaim( $command, $userId );
+                $attemptId = $service->beginExistingClaim( $secret, $userId, $command );
+                $service->finalizeClaim( $command, $userId, $attemptId );
+                TeacherRoleAuthority::reconcileForUser( $userId, 'claim_complete', $userId, $command );
             } else {
                 $password = (string) ( $post['account_password'] ?? '' );
                 $confirmation = (string) ( $post['account_password_confirmation'] ?? '' );
@@ -53,8 +55,8 @@ final class TeacherInvitationController {
                 $userId = (int) $userId;
                 $service->recordProvisioningResult( $command, $userId, true );
                 $service->finalizeClaim( $command, $userId );
+                TeacherRoleAuthority::reconcileForUser( $userId, 'claim_complete', null, $command );
             }
-            $user = get_userdata( $userId ); if ( $user && get_role( 'dzn_teacher' ) ) $user->add_role( 'dzn_teacher' );
             if ( ! is_user_logged_in() ) { wp_set_current_user( $userId ); wp_set_auth_cookie( $userId, true, is_ssl() ); }
             unset( $secret, $password, $confirmation );
             wp_safe_redirect( add_query_arg( array( 'teacher-view' => 'onboarding', 'welcome' => 'created' ), home_url( '/teacher-portal/' ) ) ); exit;

@@ -290,7 +290,7 @@ final class DiagnosticsReadService {
                 'teacher_principal.admin_linked', 'teacher_principal.claim_finalized',
                 'teacher_onboarding.reset', 'teacher_onboarding.access_unlinked',
                 'teacher_onboarding.exclusive_user_deleted', 'teacher_invitation.removed',
-                'teacher_role.granted',
+                'teacher_role.granted', 'teacher_role.removed',
             );
             $placeholders = implode(',', array_fill(0, count($roleEvents), '%s'));
             $eventsRaw = $wpdb->get_var($wpdb->prepare(

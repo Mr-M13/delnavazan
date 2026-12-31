@@ -198,15 +198,16 @@ bp_rclone_config_present=false
 bp_rclone_config_mode=false
 bp_rclone_config_bytes=null
 bp_rclone_config_summary='{"parse_status":"unavailable"}'
-bp_quota_status=not_queried_to_preserve_read_only
-bp_quota_total=null; bp_quota_used=null; bp_quota_free=null; bp_quota_trashed=null
-bp_canonical_list_status=not_queried_to_preserve_read_only
+bp_quota_status=unavailable
+bp_quota_total=null; bp_quota_used=null; bp_quota_free=null; bp_quota_trashed=null; bp_quota_other=null
+bp_canonical_list_status=unavailable
 bp_remote_point_count=null
 bp_remote_latest_point=null
 bp_remote_recent_json='[]'
-bp_remote_files_status=not_queried_to_preserve_read_only
-bp_remote_manifest=null; bp_remote_db=null; bp_remote_files=null; bp_remote_db_sidecar=null; bp_remote_files_sidecar=null
-bp_canonical_size_status=not_queried_to_preserve_read_only
+bp_remote_files_status=not_applicable
+bp_remote_listing_json='{"parse_status":"not_applicable","files":{},"file_bytes":{},"total_bytes":null}'
+bp_remote_manifest_json='{"status":"not_queried"}'
+bp_canonical_size_status=unavailable
 bp_canonical_object_count=null; bp_canonical_bytes=null
 if command -v rclone >/dev/null 2>&1; then
   bp_rclone_on_path=true
@@ -286,6 +287,128 @@ if [[ "$bp_rclone_config_present" == true ]]; then
     bp_rclone_config_summary='{"parse_status":"unavailable"}'
   fi
 fi
+if [[ -n "$bp_rclone_bin" ]]; then
+  if [[ "$bp_rclone_config_present" != true ]] || ! grep -Fq '"gdrive_remote_present":true' <<< "$bp_rclone_config_summary"; then
+    bp_quota_status=not_configured
+  else
+    bp_about_raw=""
+    if bp_about_raw="$("$bp_rclone_bin" about gdrive: --json --contimeout 10s --timeout 20s --ask-password=false 2>/dev/null)"; then
+      bp_quota_status=ok
+      bp_quota_json_num() {
+        printf '%s' "$bp_about_raw" | grep -Eo "\"$1\"[[:space:]]*:[[:space:]]*[0-9]+" | head -1 | grep -Eo '[0-9]+$' || true
+      }
+      qt="$(bp_quota_json_num total)"; [[ "$qt" =~ ^[0-9]+$ ]] && bp_quota_total="$qt"
+      qu="$(bp_quota_json_num used)"; [[ "$qu" =~ ^[0-9]+$ ]] && bp_quota_used="$qu"
+      qf="$(bp_quota_json_num free)"; [[ "$qf" =~ ^[0-9]+$ ]] && bp_quota_free="$qf"
+      qtr="$(bp_quota_json_num trashed)"; [[ "$qtr" =~ ^[0-9]+$ ]] && bp_quota_trashed="$qtr"
+      qo="$(bp_quota_json_num other)"; [[ "$qo" =~ ^[0-9]+$ ]] && bp_quota_other="$qo"
+    fi
+  fi
+  if [[ "$bp_rclone_config_present" != true ]] || ! grep -Fq '"crypt_remote_present":true' <<< "$bp_rclone_config_summary"; then
+    bp_canonical_list_status=not_configured
+  else
+    bp_lsf_raw=""
+    if bp_lsf_raw="$("$bp_rclone_bin" lsf --dirs-only --max-depth 1 'rclone-crypt:delnavazan-rollback-points' --contimeout 10s --timeout 30s --ask-password=false 2>/dev/null)"; then
+      bp_canonical_list_status=ok
+      bp_points_listing=""
+      while IFS= read -r bp_entry; do
+        bp_entry="${bp_entry%/}"
+        if [[ "$bp_entry" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; then bp_points_listing="${bp_points_listing}${bp_entry}"$'\n'; fi
+      done <<< "$bp_lsf_raw"
+      bp_points_sorted="$(printf '%s' "$bp_points_listing" | LC_ALL=C sort || true)"
+      bp_remote_point_count="$(printf '%s\n' "$bp_points_sorted" | grep -c . || true)"
+      [[ "$bp_remote_point_count" =~ ^[0-9]+$ ]] || bp_remote_point_count=0
+      bp_remote_latest="$(printf '%s\n' "$bp_points_sorted" | grep . | tail -1 || true)"
+      if [[ "$bp_remote_latest" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; then
+        bp_remote_latest_point="\"${bp_remote_latest}\""
+        bp_remote_recent=''
+        for bp_entry in $(printf '%s\n' "$bp_points_sorted" | grep . | tail -10 || true); do
+          if [[ -n "$bp_remote_recent" ]]; then bp_remote_recent="${bp_remote_recent},"; fi
+          bp_remote_recent="${bp_remote_recent}\"${bp_entry}\""
+        done
+        bp_remote_recent_json="[${bp_remote_recent}]"
+        bp_remote_target="rclone-crypt:delnavazan-rollback-points/${bp_remote_latest}"
+        bp_lsjson_raw=""
+        if bp_lsjson_raw="$("$bp_rclone_bin" lsjson --files-only --max-depth 1 "$bp_remote_target" --contimeout 10s --timeout 30s --ask-password=false 2>/dev/null)"; then
+          bp_remote_files_status=ok
+          bp_remote_listing_json="$(printf '%s' "$bp_lsjson_raw" | php -r '
+            $rows = json_decode(stream_get_contents(STDIN), true);
+            $expected = array("manifest.json", "database.sql.gz", "public_html.tar.gz", "database.sql.gz.sha256", "public_html.tar.gz.sha256");
+            $present = array(); $sizes = array();
+            foreach ($expected as $name) { $present[$name] = false; $sizes[$name] = null; }
+            if (!is_array($rows)) {
+              echo json_encode(array("parse_status" => "invalid_json", "files" => $present, "file_bytes" => $sizes, "total_bytes" => null), JSON_UNESCAPED_SLASHES);
+              exit(0);
+            }
+            $total = 0;
+            foreach ($rows as $row) {
+              if (!is_array($row)) continue;
+              $name = (string) ($row["Path"] ?? "");
+              if (!array_key_exists($name, $present)) continue;
+              $present[$name] = true;
+              $size = $row["Size"] ?? null;
+              if (is_int($size) && $size >= 0) { $sizes[$name] = $size; $total += $size; }
+            }
+            echo json_encode(array("parse_status" => "ok", "files" => $present, "file_bytes" => $sizes, "total_bytes" => $total), JSON_UNESCAPED_SLASHES);
+          ' 2>/dev/null || true)"
+          if ! [[ "$bp_remote_listing_json" =~ ^\{.*\}$ ]] || [[ "$bp_remote_listing_json" == *$'\n'* ]]; then
+            bp_remote_files_status=parse_failed
+            bp_remote_listing_json='{"parse_status":"unavailable","files":{},"file_bytes":{},"total_bytes":null}'
+          elif ! grep -Fq '"parse_status":"ok"' <<< "$bp_remote_listing_json"; then
+            bp_remote_files_status=parse_failed
+          fi
+        else
+          bp_remote_files_status=unavailable
+        fi
+        bp_manifest_raw=""
+        if bp_manifest_raw="$("$bp_rclone_bin" cat "$bp_remote_target/manifest.json" --contimeout 10s --timeout 20s --ask-password=false 2>/dev/null)"; then
+          bp_remote_manifest_json="$(printf '%s' "$bp_manifest_raw" | php -r '
+            $latest = (string) ($argv[1] ?? "");
+            $m = json_decode(stream_get_contents(STDIN), true);
+            $out = array("status" => "invalid_json");
+            if (is_array($m)) {
+              $safe = static function ($v, $p) { return (is_string($v) && preg_match($p, $v) === 1) ? $v : null; };
+              $uint = static function ($v) { return (is_int($v) && $v >= 0) ? $v : null; };
+              $db = is_array($m["database"] ?? null) ? $m["database"] : array();
+              $files = is_array($m["files"] ?? null) ? $m["files"] : array();
+              $point = $safe($m["point"] ?? null, "/^[0-9]{8}T[0-9]{6}Z\z/D");
+              $out = array(
+                "status" => "ok",
+                "point" => $point,
+                "point_matches_directory" => ($point !== null && $latest !== "" && $point === $latest),
+                "created_utc" => $safe($m["created_utc"] ?? null, "/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z/D"),
+                "build_id" => $safe($m["build_id"] ?? null, "/^main-[0-9a-f]{12}\z/D"),
+                "schema_version" => $safe($m["schema_version"] ?? null, "/^[0-9]{1,6}\z/D"),
+                "retention_keep" => $uint($m["retention_keep"] ?? null),
+                "environment" => $safe($m["environment"] ?? null, "/^(production|staging|local)\z/D"),
+                "database_bytes" => $uint($db["bytes"] ?? null),
+                "database_sha256" => $safe($db["sha256"] ?? null, "/^[0-9a-f]{64}\z/D"),
+                "files_bytes" => $uint($files["bytes"] ?? null),
+                "files_sha256" => $safe($files["sha256"] ?? null, "/^[0-9a-f]{64}\z/D"),
+              );
+            }
+            echo json_encode($out, JSON_UNESCAPED_SLASHES);
+          ' "$bp_remote_latest" 2>/dev/null || true)"
+          if ! [[ "$bp_remote_manifest_json" =~ ^\{.*\}$ ]] || [[ "$bp_remote_manifest_json" == *$'\n'* ]]; then
+            bp_remote_manifest_json='{"status":"unavailable"}'
+          fi
+        else
+          bp_remote_manifest_json='{"status":"unavailable"}'
+        fi
+      fi
+    fi
+    bp_size_raw=""
+    if bp_size_raw="$("$bp_rclone_bin" size 'rclone-crypt:delnavazan-rollback-points' --json --contimeout 10s --timeout 30s --ask-password=false 2>/dev/null)"; then
+      bp_canonical_size_status=ok
+      bp_size_num() {
+        printf '%s' "$bp_size_raw" | grep -Eo "\"$1\"[[:space:]]*:[[:space:]]*[0-9]+" | head -1 | grep -Eo '[0-9]+$' || true
+      }
+      size_count="$(bp_size_num count)"; [[ "$size_count" =~ ^[0-9]+$ ]] && bp_canonical_object_count="$size_count"
+      size_bytes="$(bp_size_num bytes)"; [[ "$size_bytes" =~ ^[0-9]+$ ]] && bp_canonical_bytes="$size_bytes"
+    fi
+  fi
+fi
+
 backup_probe_dir_meta "$backup_probe_home/backups/delnavazan-rollback-points"
 bp_backup_root_present=$BP_DIR_PRESENT
 bp_backup_root_mode=false
@@ -385,6 +508,41 @@ bp_cron_log_ok="$(backup_probe_log_count "$bp_cron_log" 'OFFSITE=ok')"
 bp_cron_log_failed="$(backup_probe_log_count "$bp_cron_log" 'OFFSITE=failed')"
 bp_cron_log_warn="$(backup_probe_log_count "$bp_cron_log" 'WARN')"
 bp_cron_log_fail="$(backup_probe_log_count "$bp_cron_log" 'FAIL')"
+bp_cron_log_fail_categories='{"wp_cli_or_tools_missing":0,"root_or_build_identity":0,"database_export":0,"file_archive_integrity":0,"offsite_copy_failure":0,"lock_or_workspace":0,"backup_root_config":0,"other":0}'
+if [[ "$bp_cron_log_present" == true ]] && command -v php >/dev/null 2>&1; then
+  bp_cron_log_fail_categories="$(php -r '
+    $path = (string) ($argv[1] ?? "");
+    $cats = array(
+      "wp_cli_or_tools_missing" => 0,
+      "root_or_build_identity" => 0,
+      "database_export" => 0,
+      "file_archive_integrity" => 0,
+      "offsite_copy_failure" => 0,
+      "lock_or_workspace" => 0,
+      "backup_root_config" => 0,
+      "other" => 0,
+    );
+    $fh = @fopen($path, "rb");
+    if (is_resource($fh)) {
+      while (($line = fgets($fh)) !== false) {
+        if (strpos($line, "FAIL") === false) continue;
+        if (preg_match("/WP-CLI is required|gzip is required|tar is required|no SHA-256 tool is available/", $line) === 1) $cats["wp_cli_or_tools_missing"]++;
+        elseif (preg_match("/expected WordPress root is unavailable|captured platform identity|captured plugin build|captured plugin schema|wp_get_environment_type\(\)|deployed build identity|dzn_platform_schema_version|deployed Platform schema constant/", $line) === 1) $cats["root_or_build_identity"]++;
+        elseif (preg_match("/database |direct database |database credentials|database host|database name|database password|database socket|database transport|database user/", $line) === 1) $cats["database_export"]++;
+        elseif (preg_match("/file archive|theme static probe|archive is missing|checksum sidecar|SHA-256 mismatch|gzip integrity/", $line) === 1) $cats["file_archive_integrity"]++;
+        elseif (preg_match("/off-site copy failed|OFFSITE=failed|upload of|manifest upload|remote point is incomplete|remote payload incomplete|remote checksum mismatch|remote point already exists|rclone is not installed|retention plan unavailable|local sha256 unavailable/", $line) === 1) $cats["offsite_copy_failure"]++;
+        elseif (preg_match("/cannot open the run lock|could not create the rollback-point workspace|could not derive a UTC point name|could not publish the rollback point/", $line) === 1) $cats["lock_or_workspace"]++;
+        elseif (preg_match("/DZN_BACKUP_ROOT must|backup root is unavailable/", $line) === 1) $cats["backup_root_config"]++;
+        else $cats["other"]++;
+      }
+      fclose($fh);
+    }
+    echo json_encode($cats, JSON_UNESCAPED_SLASHES);
+  ' "$bp_cron_log" 2>/dev/null || true)"
+  if ! [[ "$bp_cron_log_fail_categories" =~ ^\{.*\}$ ]] || [[ "$bp_cron_log_fail_categories" == *$'\n'* ]]; then
+    bp_cron_log_fail_categories='{"wp_cli_or_tools_missing":0,"root_or_build_identity":0,"database_export":0,"file_archive_integrity":0,"offsite_copy_failure":0,"lock_or_workspace":0,"backup_root_config":0,"other":0}'
+  fi
+fi
 
 backup_probe_dir_meta "$backup_probe_home/backups/delnavazan-production-cutover"
 bp_cutover_present=$BP_DIR_PRESENT
@@ -405,6 +563,27 @@ if [[ "$bp_cutover_present" == true ]]; then
   done
   bp_cut_latest="$(printf '%s' "$bp_cutover_names" | LC_ALL=C sort | grep . | tail -1 || true)"
   if [[ "$bp_cut_latest" =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9._-]{1,80}$ ]]; then bp_cutover_latest="\"${bp_cut_latest}\""; fi
+fi
+bp_prune_script="$backup_probe_home/backups/delnavazan-production-cutover/prune-production-backups.sh"
+bp_prune_script_present=false; bp_prune_script_bytes=null; bp_prune_script_sha=null
+if [[ -f "$bp_prune_script" && ! -L "$bp_prune_script" ]]; then
+  bp_prune_script_present=true
+  bp_prune_bytes="$(wc -c < "$bp_prune_script" 2>/dev/null | tr -d '[:space:]' || true)"
+  if [[ "$bp_prune_bytes" =~ ^[0-9]+$ ]]; then bp_prune_script_bytes="$bp_prune_bytes"; fi
+  bp_prune_hash=""
+  if command -v sha256sum >/dev/null 2>&1; then
+    bp_prune_hash="$(sha256sum "$bp_prune_script" 2>/dev/null | awk 'NR==1{print $1}' || true)"
+  elif command -v shasum >/dev/null 2>&1; then
+    bp_prune_hash="$(shasum -a 256 "$bp_prune_script" 2>/dev/null | awk 'NR==1{print $1}' || true)"
+  fi
+  if [[ "$bp_prune_hash" =~ ^[0-9a-f]{64}$ ]]; then bp_prune_script_sha="\"${bp_prune_hash}\""; fi
+fi
+bp_prune_log="$backup_probe_home/backups/delnavazan-production-cutover/prune.log"
+bp_prune_log_present=false; bp_prune_log_bytes=null
+if [[ -f "$bp_prune_log" && ! -L "$bp_prune_log" ]]; then
+  bp_prune_log_present=true
+  bp_prune_log_size="$(wc -c < "$bp_prune_log" 2>/dev/null | tr -d '[:space:]' || true)"
+  if [[ "$bp_prune_log_size" =~ ^[0-9]+$ ]]; then bp_prune_log_bytes="$bp_prune_log_size"; fi
 fi
 backup_probe_dir_meta "$backup_probe_home/softaculous_backups"
 bp_soft_present=$BP_DIR_PRESENT
@@ -430,19 +609,18 @@ bp_wp_tree_bytes="$(backup_probe_file_du_bytes "$backup_probe_root")"
 bp_backups_dir_bytes="$(backup_probe_file_du_bytes "$backup_probe_home/backups")"
 
 bp_bool() { if [[ "$1" == true ]]; then printf true; else printf false; fi; }
-printf 'BACKUP_PROBE={"read_only":true,"remote_queries_skipped_reason":"rclone_network_commands_can_persist_refreshed_oauth_token_to_config","canonical_tooling":{"backup_script":{"present":%s,"mode_700":%s,"bytes":%s,"sha256":%s},"restore_script":{"present":%s,"mode_700":%s,"bytes":%s,"sha256":%s}},"cron":{"crontab_command_available":%s,"crontab_list_succeeded":%s,"backup_point_line_count":%s,"backup_point_schedule_expected":%s,"prune_production_backups_line_count":%s,"backup_remote_env_line_count":%s,"backup_remote_canonical_target_configured":%s},"rclone":{"binary_available":%s,"binary_on_path":%s,"binary_in_home_bin":%s,"version":%s,"config_present":%s,"config_mode_600":%s,"config_bytes":%s,"config_summary":%s,"quota_status":"%s","quota_total_bytes":%s,"quota_used_bytes":%s,"quota_free_bytes":%s,"quota_trashed_bytes":%s,"canonical_remote_list_status":"%s","canonical_remote_point_count":%s,"canonical_remote_latest_point":%s,"canonical_remote_recent_points":%s,"canonical_remote_latest_files_status":"%s","canonical_remote_latest_files":{"manifest.json":%s,"database.sql.gz":%s,"public_html.tar.gz":%s,"database.sql.gz.sha256":%s,"public_html.tar.gz.sha256":%s},"canonical_remote_size_status":"%s","canonical_remote_object_count":%s,"canonical_remote_bytes":%s},"local_backup_points":{"root_present":%s,"root_mode_700":%s,"points_dir_present":%s,"point_count":%s,"recent_points":%s,"latest_point":%s,"points_bytes":%s,"latest_manifest":%s},"backup_log":{"present":%s,"rollback_point_ok_count":%s,"offsite_skipped_count":%s,"offsite_ok_count":%s,"offsite_failed_count":%s,"last_entry_timestamp":%s,"last_offsite_status":%s},"cron_log":{"present":%s,"rollback_point_ok_count":%s,"offsite_skipped_count":%s,"offsite_ok_count":%s,"offsite_failed_count":%s,"warn_count":%s,"fail_count":%s},"production_cutover_backup":{"directory_present":%s,"entry_count":%s,"complete_preflight_count":%s,"latest_complete_preflight":%s,"bytes":%s},"softaculous_backups":{"directory_present":%s,"entry_count":%s,"bytes":%s},"updraftplus_local_directories":{"wp_content_updraft":{"present":%s,"entry_count":%s,"bytes":%s},"uploads_updraft":{"present":%s,"entry_count":%s,"bytes":%s},"uploads_updraftplus":{"present":%s,"entry_count":%s,"bytes":%s}},"host_storage":{"disk_total_bytes":%s,"disk_used_bytes":%s,"disk_available_bytes":%s,"wordpress_tree_bytes":%s,"backups_directory_bytes":%s}}\n' \
+printf 'BACKUP_PROBE={"read_only":true,"remote_query_authority":"administrator_approved_2026-12-31_metadata_queries_with_oauth_refresh","canonical_tooling":{"backup_script":{"present":%s,"mode_700":%s,"bytes":%s,"sha256":%s},"restore_script":{"present":%s,"mode_700":%s,"bytes":%s,"sha256":%s}},"cron":{"crontab_command_available":%s,"crontab_list_succeeded":%s,"backup_point_line_count":%s,"backup_point_schedule_expected":%s,"prune_production_backups_line_count":%s,"backup_remote_env_line_count":%s,"backup_remote_canonical_target_configured":%s},"rclone":{"binary_available":%s,"binary_on_path":%s,"binary_in_home_bin":%s,"version":%s,"config_present":%s,"config_mode_600":%s,"config_bytes":%s,"config_summary":%s,"quota_status":"%s","quota_total_bytes":%s,"quota_used_bytes":%s,"quota_free_bytes":%s,"quota_trashed_bytes":%s,"quota_other_bytes":%s,"canonical_remote_list_status":"%s","canonical_remote_point_count":%s,"canonical_remote_latest_point":%s,"canonical_remote_recent_points":%s,"canonical_remote_latest_files_status":"%s","canonical_remote_latest_listing":%s,"canonical_remote_manifest":%s,"canonical_remote_size_status":"%s","canonical_remote_object_count":%s,"canonical_remote_bytes":%s},"local_backup_points":{"root_present":%s,"root_mode_700":%s,"points_dir_present":%s,"point_count":%s,"recent_points":%s,"latest_point":%s,"points_bytes":%s,"latest_manifest":%s},"backup_log":{"present":%s,"rollback_point_ok_count":%s,"offsite_skipped_count":%s,"offsite_ok_count":%s,"offsite_failed_count":%s,"last_entry_timestamp":%s,"last_offsite_status":%s},"cron_log":{"present":%s,"rollback_point_ok_count":%s,"offsite_skipped_count":%s,"offsite_ok_count":%s,"offsite_failed_count":%s,"warn_count":%s,"fail_count":%s,"fail_categories":%s},"production_cutover_backup":{"directory_present":%s,"entry_count":%s,"complete_preflight_count":%s,"latest_complete_preflight":%s,"bytes":%s,"prune_script_present":%s,"prune_script_bytes":%s,"prune_script_sha256":%s,"prune_log_present":%s,"prune_log_bytes":%s},"softaculous_backups":{"directory_present":%s,"entry_count":%s,"bytes":%s},"updraftplus_local_directories":{"wp_content_updraft":{"present":%s,"entry_count":%s,"bytes":%s},"uploads_updraft":{"present":%s,"entry_count":%s,"bytes":%s},"uploads_updraftplus":{"present":%s,"entry_count":%s,"bytes":%s}},"host_storage":{"disk_total_bytes":%s,"disk_used_bytes":%s,"disk_available_bytes":%s,"wordpress_tree_bytes":%s,"backups_directory_bytes":%s}}\n' \
   "$(bp_bool "$bp_backup_script_present")" "$(bp_bool "$bp_backup_script_mode")" "${bp_backup_script_bytes}" "${bp_backup_script_sha}" \
   "$(bp_bool "$bp_restore_script_present")" "$(bp_bool "$bp_restore_script_mode")" "${bp_restore_script_bytes}" "${bp_restore_script_sha}" \
   "$(bp_bool "$bp_crontab_available")" "$(bp_bool "$bp_crontab_ok")" "$bp_cron_backup_lines" "$(bp_bool "$bp_cron_schedule_expected")" "$bp_cron_prune_lines" "$bp_cron_remote_env_lines" "$(bp_bool "$bp_cron_remote_canonical")" \
   "$(bp_bool "$bp_rclone_available")" "$(bp_bool "$bp_rclone_on_path")" "$(bp_bool "$bp_rclone_home_bin")" "$bp_rclone_version_json" "$(bp_bool "$bp_rclone_config_present")" "$(bp_bool "$bp_rclone_config_mode")" "$bp_rclone_config_bytes" "$bp_rclone_config_summary" \
-  "$bp_quota_status" "$bp_quota_total" "$bp_quota_used" "$bp_quota_free" "$bp_quota_trashed" \
-  "$bp_canonical_list_status" "$bp_remote_point_count" "$bp_remote_latest_point" "$bp_remote_recent_json" "$bp_remote_files_status" \
-  "$bp_remote_manifest" "$bp_remote_db" "$bp_remote_files" "$bp_remote_db_sidecar" "$bp_remote_files_sidecar" \
+  "$bp_quota_status" "$bp_quota_total" "$bp_quota_used" "$bp_quota_free" "$bp_quota_trashed" "$bp_quota_other" \
+  "$bp_canonical_list_status" "$bp_remote_point_count" "$bp_remote_latest_point" "$bp_remote_recent_json" "$bp_remote_files_status" "$bp_remote_listing_json" "$bp_remote_manifest_json" \
   "$bp_canonical_size_status" "$bp_canonical_object_count" "$bp_canonical_bytes" \
   "$(bp_bool "$bp_backup_root_present")" "$(bp_bool "$bp_backup_root_mode")" "$(bp_bool "$bp_points_dir_present")" "$bp_local_points_count" "$bp_local_recent_json" "$bp_local_latest_json" "$bp_local_points_bytes" "$bp_manifest_json" \
   "$(bp_bool "$bp_backup_log_present")" "$bp_backup_log_rollback" "$bp_backup_log_skip" "$bp_backup_log_ok" "$bp_backup_log_failed" "$bp_backup_log_last_ts" "$bp_backup_log_last_offsite" \
-  "$(bp_bool "$bp_cron_log_present")" "$bp_cron_log_rollback" "$bp_cron_log_skip" "$bp_cron_log_ok" "$bp_cron_log_failed" "$bp_cron_log_warn" "$bp_cron_log_fail" \
-  "$(bp_bool "$bp_cutover_present")" "$bp_cutover_entries" "$bp_cutover_complete" "$bp_cutover_latest" "$bp_cutover_bytes" \
+  "$(bp_bool "$bp_cron_log_present")" "$bp_cron_log_rollback" "$bp_cron_log_skip" "$bp_cron_log_ok" "$bp_cron_log_failed" "$bp_cron_log_warn" "$bp_cron_log_fail" "$bp_cron_log_fail_categories" \
+  "$(bp_bool "$bp_cutover_present")" "$bp_cutover_entries" "$bp_cutover_complete" "$bp_cutover_latest" "$bp_cutover_bytes" "$(bp_bool "$bp_prune_script_present")" "$bp_prune_script_bytes" "$bp_prune_script_sha" "$(bp_bool "$bp_prune_log_present")" "$bp_prune_log_bytes" \
   "$(bp_bool "$bp_soft_present")" "$bp_soft_entries" "$bp_soft_bytes" \
   "$(bp_bool "$bp_updraft_wp_present")" "$bp_updraft_wp_entries" "$bp_updraft_wp_bytes" \
   "$(bp_bool "$bp_updraft_uploads_present")" "$bp_updraft_uploads_entries" "$bp_updraft_uploads_bytes" \

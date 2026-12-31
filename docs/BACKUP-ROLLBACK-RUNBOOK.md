@@ -786,6 +786,83 @@ Never rehearse by copying `public_html` on the host and importing into it: the c
 `wp-config.php` points at the **production** database. A throwaway host directory is only safe
 with an edited `wp-config.php` targeting a scratch database and a different `$table_prefix`.
 
+### Owner-only credential handoff for the isolated O-6 restore rehearsal
+
+Do not execute this procedure until the Administrator records explicit authorization for the O-6
+rehearsal; this subsection defines only the owner-only credential handoff. The owner executes every
+credential entry outside OpenCode. Never paste an rclone OAuth token, crypt password or salt into
+an OpenCode prompt/chat, an AI-run shell, a repository file, a log, a diagnostic artifact, a
+shared/synced folder or the production host. The session must never ask for or read these values;
+it receives only the point name and staged path after owner cleanup.
+
+1. **Owner preconditions and isolation.** Create a fresh disposable Linux VM on the existing Mac
+   (FileVault On; no shared/synced folders; bounded disk; PHP 8.1/MariaDB 11.4/WP-CLI installed).
+   Before any backup data is introduced, configure default-deny VM egress allowing only
+   loopback/local console access, and record sanitized isolation evidence (external HTTP/DNS/TCP
+   blocked). Choose one complete canonical full point (`POINT_UTC`; the point name is not secret).
+
+2. **Owner stages only ciphertext (no crypt secret on the Mac).**
+   - With `umask 077`, create a temporary owner-only staging directory on the Mac (mode `0700`) and
+     a temporary gdrive-only rclone config inside it (`--config <temp>/rclone.conf`, mode `0600`)
+     using `scope = drive.readonly` and interactive OAuth authorisation. Do not use or modify the
+     default `~/.config/rclone/rclone.conf`, and never pass tokens in flags, environment variables
+     or shell history. If the owner's OAuth client cannot issue a read-only Drive scope, stop and
+     fix the owner-only client/scope before copying; do not silently use a full-scope token.
+   - The encrypted points are stored beneath the production crypt remote's configured underlying
+     `remote` base (the path in the owner's records before the crypt layer; never copy the
+     production `rclone.conf`). With `directory_name_encryption=true`, every directory component
+     below that base is opaque and cannot be mapped to `POINT_UTC` without crypt credentials.
+     Copy the **entire raw ciphertext tree beneath that crypt remote base** from `gdrive:` (for
+     example `rclone --config <temp>/rclone.conf copy "gdrive:<crypt-base>" <temp>/cipher`) into
+     the private staging directory; copy no unrelated Drive content. If that base is not a
+     dedicated backup folder, stop and refine the owner-only procedure before copying. Transfer
+     `<temp>/cipher` into the isolated VM as `/staging/cipher` over the local Lima/SSH file-transfer
+     path (`limactl copy` or a tar stream; no shared mount). Delete the entire Mac `<temp>`
+     directory (ciphertext copy, config, cache) and verify the path is gone before handoff.
+
+3. **Owner selects and decrypts only the chosen point inside the VM.** In a VM console opened from
+   the owner's own Terminal (`limactl shell <vm>`), create a temporary owner-only config directory
+   (`$HOME/.config/rclone-o6`, mode `0700`) and file (`rclone.conf`, mode `0600`); use
+   `--config "$HOME/.config/rclone-o6/rclone.conf"` on every command so the default config is
+   untouched. Add a local crypt remote (for example `o6-crypt`) with `remote = /staging/cipher`,
+   using the exact original crypt settings (`filename_encryption=standard`,
+   `directory_name_encryption=true`, default encoding). Enter the crypt password and salt only at
+   rclone's hidden interactive prompts; confirm the installed rclone hides input (or wrap the
+   prompts with `stty -echo` / `stty echo`) and never pass them as flags, environment variables or
+   shell variables. List `o6-crypt:delnavazan-rollback-points` (or the crypt-relative path holding
+   the points), select exactly `POINT_UTC`, and decrypt only that point directly into the isolated
+   restore backup root:
+   `install -d -m 700 /srv/dzn-isolated/backups/points/<POINT_UTC>` followed by
+   `rclone --config "$HOME/.config/rclone-o6/rclone.conf" copy "o6-crypt:delnavazan-rollback-points/<POINT_UTC>" /srv/dzn-isolated/backups/points/<POINT_UTC>`.
+   Confirm the five required files (`manifest.json`, `database.sql.gz`, `public_html.tar.gz` and
+   both `.sha256` sidecars) exist; run `sha256sum -c database.sql.gz.sha256` and
+   `sha256sum -c public_html.tar.gz.sha256` with working directory
+   `/srv/dzn-isolated/backups/points/<POINT_UTC>`; check manifest point/build/schema identity
+   without printing unrelated content. Immediately remove the temporary config directory
+   (`rm -rf "$HOME/.config/rclone-o6"`), `$HOME/.cache/rclone` and any other temporary rclone
+   files, verify those exact paths no longer exist, clear the owner console scrollback/history of
+   transient output, and record sanitized confirmation. Only then notify the authorised session
+   with `POINT_UTC` and the staged path only.
+
+4. **Authorised session handoff and destruction.** The owner names the exact deleted temporary
+   config/cache paths; the session verifies existence/metadata only (never file contents) that
+   `$HOME/.config/rclone-o6`, `$HOME/.config/rclone`, `$HOME/.cache/rclone` and staging credential
+   paths are absent inside the VM, and verifies the staged
+   `/srv/dzn-isolated/backups/points/<POINT_UTC>` manifest/sidecars/hashes/build/schema. Run the
+   isolated restore with `DZN_BACKUP_ROOT=/srv/dzn-isolated/backups`,
+   `DZN_BACKUP_WP_ROOT=/srv/dzn-isolated/site/public_html`, fresh isolated DB config/salts,
+   `--allow-alt-root`, `--config-override /srv/dzn-isolated/site/isolated-wp-config.php` and
+   explicit loopback smoke as in §6, measuring RTO/RPO from sanitized timestamps. No production DB
+   connection or live provider call is allowed. After evidence capture and verification, destroy
+   the VM, disks, snapshots, `/staging/cipher`, staged/decrypted point copies and temporary
+   configs; verify no copies remain on the Mac or in synced folders and record sanitized
+   destruction evidence. O-6/ORP-DEP-003 remain OPEN/unwaived until restoration evidence and formal
+   acceptance are recorded.
+
+Flash-storage note: file deletion inside a disposable VM cannot guarantee physical erasure of
+every flash block; destruction of the disposable VM disk and any host snapshot/copy is the
+containment boundary, and the disk must never be reused for another purpose.
+
 ## 8. Rolling back schema migrations (code + database pairing)
 
 - The Platform migrator is forward-only and records `dzn_platform_schema_version` plus the

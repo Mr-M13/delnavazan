@@ -568,9 +568,8 @@ for verify_case in listing payload_read manifest_read; do
 done
 pass 'new-point listing/readback command failures fail before verified/ok markers and never purge in either mode'
 
-# A failed post-manifest listing must remove the unverified completion manifest
-# when cleanup succeeds and report cleanup failure explicitly; report mode must
-# not turn either into success.
+# A failed first post-publication listing has not proven manifest uniqueness:
+# preserve it, fail hard, emit operator warning, never delete/purge (both modes).
 manifest_seq=0
 for manifest_mode in 0 1; do
   manifest_seq=$((manifest_seq + 1))
@@ -586,23 +585,35 @@ for manifest_mode in 0 1; do
   if grep -Fq 'CUTOVER_VERIFIED=ok' <<< "$out"; then fail "post-manifest listing failure emitted verified marker in mode $manifest_mode"; fi
   if grep -Fq 'CUTOVER_OFFSITE=ok' <<< "$out"; then fail "post-manifest listing failure emitted ok marker in mode $manifest_mode"; fi
   grep -Fq 'remote cutover point listing failed' <<< "$out" || fail "post-manifest listing failure reason missing in mode $manifest_mode: $out"
+  grep -Fq 'not removing completion manifest' <<< "$out" || fail "post-manifest listing failure missing preservation warning in mode $manifest_mode: $out"
+  grep -Fq 'operator verification required' <<< "$out" || fail "post-manifest listing failure missing operator warning in mode $manifest_mode: $out"
+  if grep -Fxq 'deletefile' "$manifest_log"; then fail "post-manifest listing failure invoked deletefile in mode $manifest_mode"; fi
   if grep -Fxq 'purge' "$manifest_log"; then fail "post-manifest listing failure invoked purge in mode $manifest_mode"; fi
-  [[ ! -e "$manifest_root/test-remote/cutover/$manifest_name/manifest.json" ]] || fail "post-manifest listing failure left unverified manifest after cleanup succeeded in mode $manifest_mode"
+  [[ -e "$manifest_root/test-remote/cutover/$manifest_name/manifest.json" ]] || fail "post-manifest listing failure removed manifest without uniqueness proof in mode $manifest_mode"
   [[ -d "$manifest_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$manifest_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail "post-manifest listing failure removed historical points in mode $manifest_mode"
+done
 
-  manifest_fail_cleanup_name="20261231T${manifest_time}9Z-1234-${sha_payload}"
-  make_cutover_backup_dir "$manifest_fail_cleanup_name"
-  # Use a distinct valid timestamp for the cleanup-failure fixture.
-  manifest_fail_cleanup_name="20261231T$(printf '0621%02d' "$manifest_seq")Z-1234-${sha_payload}"
-  make_cutover_backup_dir "$manifest_fail_cleanup_name"
+# Cleanup failure after successful uniqueness proof is reported explicitly while
+# still failing upload, attempting deletefile but never purging (both modes).
+for cleanup_mode in 0 1; do
+  manifest_seq=$((manifest_seq + 1))
+  cleanup_time="$(printf '0621%02d' "$manifest_seq")"
+  cleanup_root="$tmp/cutover-manifest-cleanup-failure-$cleanup_mode"
+  seed_two_cutover_points "$cleanup_root"
+  cleanup_log="$tmp/cutover-manifest-cleanup-failure-$cleanup_mode.log"; : > "$cleanup_log"
+  cleanup_name="20261231T${cleanup_time}Z-1234-${sha_payload}"
+  make_cutover_backup_dir "$cleanup_name"
   rc=0
-  out="$(RCLONE_STUB_FAIL_LSF_WITH_MANIFEST=1 RCLONE_STUB_FAIL_DELETE_MANIFEST=1 RCLONE_STUB_ROOT="$manifest_root" RCLONE_STUB_LOG="$manifest_log" run_upload "$backup_root/$manifest_fail_cleanup_name" 'rclone-crypt:test-remote/cutover' "$manifest_mode" 2>&1)" || rc=$?
-  [[ "$rc" != 0 ]] || fail "post-manifest listing failure with cleanup failure accepted in mode $manifest_mode"
-  if grep -Fq 'CUTOVER_OFFSITE=ok' <<< "$out"; then fail "cleanup-failure run emitted ok marker in mode $manifest_mode"; fi
-  grep -Fq 'could not remove unverified completion manifest' <<< "$out" || fail "post-manifest cleanup failure warning missing in mode $manifest_mode: $out"
-  if grep -Fxq 'purge' "$manifest_log"; then fail "cleanup-failure run invoked purge in mode $manifest_mode"; fi
-  [[ -e "$manifest_root/test-remote/cutover/$manifest_fail_cleanup_name/manifest.json" ]] || fail "cleanup-failure fixture did not preserve manifest after failed delete in mode $manifest_mode"
-  [[ -d "$manifest_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$manifest_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail "cleanup-failure run removed historical points in mode $manifest_mode"
+  out="$(RCLONE_STUB_CAT_EXIT_AFTER_FILE=manifest.json RCLONE_STUB_FAIL_DELETE_MANIFEST=1 RCLONE_STUB_ROOT="$cleanup_root" RCLONE_STUB_LOG="$cleanup_log" run_upload "$backup_root/$cleanup_name" 'rclone-crypt:test-remote/cutover' "$cleanup_mode" 2>&1)" || rc=$?
+  [[ "$rc" != 0 ]] || fail "uniqueness-proven cleanup failure accepted in mode $cleanup_mode"
+  if grep -Fq 'CUTOVER_VERIFIED=ok' <<< "$out"; then fail "cleanup-failure run emitted verified marker in mode $cleanup_mode"; fi
+  if grep -Fq 'CUTOVER_OFFSITE=ok' <<< "$out"; then fail "cleanup-failure run emitted ok marker in mode $cleanup_mode"; fi
+  grep -Fq 'remote manifest checksum read failed' <<< "$out" || fail "cleanup-failure readback reason missing in mode $cleanup_mode: $out"
+  grep -Fq 'could not remove unverified completion manifest' <<< "$out" || fail "post-manifest cleanup failure warning missing in mode $cleanup_mode: $out"
+  grep -Fxq 'deletefile' "$cleanup_log" || fail "cleanup-failure run did not attempt deletefile after uniqueness proof in mode $cleanup_mode"
+  if grep -Fxq 'purge' "$cleanup_log"; then fail "cleanup-failure run invoked purge in mode $cleanup_mode"; fi
+  [[ -e "$cleanup_root/test-remote/cutover/$cleanup_name/manifest.json" ]] || fail "cleanup-failure fixture did not preserve manifest after failed delete in mode $cleanup_mode"
+  [[ -d "$cleanup_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$cleanup_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail "cleanup-failure run removed historical points in mode $cleanup_mode"
 done
 
 # A current-point defect discovered during retention after initial verification

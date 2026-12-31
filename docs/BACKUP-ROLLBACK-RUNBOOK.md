@@ -470,9 +470,9 @@ the complete local preflight backup (`database.sql`, `application-files.tar.gz`,
   current-point inventory defect fails the upload in both modes, never emits `CUTOVER_OFFSITE=ok`
   and never purges; failures after manifest publication remove the current run's unverified/
   invalidated completion manifest, warning explicitly if cleanup fails while still failing the
-  upload; ambiguous duplicate current directory/manifest paths, unproven manifest uniqueness,
-  missing current manifests or failed current-point listings/uniqueness checks are never deleted
-  and require operator verification. Historical points are scanned only after current-point
+  upload; ambiguous duplicate current directory/manifest paths, unproven manifest uniqueness
+  (including a failed first post-publication listing), missing current manifests or failed
+  current-point listings/uniqueness checks are never deleted and require operator verification. Historical points are scanned only after current-point
   presence, uniqueness and validity are established and its verification flag is set. A verified new point is not blocked by historical retention inventory/plan faults in
   report mode: the uploader emits a `WARN`, reports `CUTOVER_RETENTION ... status=degraded mode=report`
   and `CUTOVER_OFFSITE=ok` without purging so deploy may proceed; enforcement

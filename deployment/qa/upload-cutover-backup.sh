@@ -210,7 +210,6 @@ manifest_published=1
 if ! "$rclone_bin" copyto "$tmp/manifest.json" "$target/manifest.json" "$rclone_no_ask" --contimeout 15s --timeout 60s >/dev/null 2>&1; then
   fail 'manifest upload failed'
 fi
-manifest_cleanup_safe=1
 if ! listing="$("$rclone_bin" lsf --max-depth 1 "$target" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
   fail 'remote cutover point listing failed'
 fi
@@ -228,6 +227,10 @@ for file in "${required[@]}" manifest.json; do
   if (( grep_rc == 1 )); then fail "remote cutover point incomplete: $file"; fi
   fail "remote cutover point file-presence check failed: $file"
 done
+# Publication proves uniqueness only after a successful exact 5-file listing
+# (4 payload files + exactly one manifest). Until this point cleanup must not
+# delete by name.
+manifest_cleanup_safe=1
 if ! remote_manifest_sha="$(set -o pipefail; "$rclone_bin" cat "$target/manifest.json" "$rclone_no_ask" --contimeout 15s --timeout 60s 2>/dev/null | sha256_stdin)"; then
   fail 'remote manifest checksum read failed'
 fi

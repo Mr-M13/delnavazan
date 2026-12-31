@@ -2019,7 +2019,8 @@ mkdir -p "$retention_remote/test-remote/20260110T030000Z"
 cp "$remote_point/manifest.json" "$retention_remote/test-remote/20260110T030000Z/manifest.json"
 retention_home="$tmp/schedule-retention"
 make_schedule_home "$retention_home"
-report_out="$(RCLONE_STUB_ROOT="$retention_remote" run_backup_extra "$retention_home" 'rclone-crypt:test-remote' 0 2>&1)" || fail 'report-only remote retention run failed'
+sleep 1
+if ! report_out="$(RCLONE_STUB_ROOT="$retention_remote" run_backup_extra "$retention_home" 'rclone-crypt:test-remote' 0 2>&1)"; then fail "report-only remote retention run failed: $report_out"; fi
 case "$report_out" in *'mode=report'*'pruned=0'*) : ;; *) fail 'report-only retention mode did not report zero pruned' ;; esac
 report_complete=0
 for d in "$retention_remote/test-remote"/[0-9]*; do [[ -s "$d/public_html.tar.gz" ]] && report_complete=$((report_complete + 1)); done
@@ -2027,6 +2028,7 @@ for d in "$retention_remote/test-remote"/[0-9]*; do [[ -s "$d/public_html.tar.gz
 [[ -d "$retention_remote/test-remote/20260110T030000Z" ]] || fail 'report-only mode removed incomplete remote dir'
 enforce_home="$tmp/schedule-retention-enforce"
 make_schedule_home "$enforce_home"
+sleep 1
 if ! enforce_out="$(RCLONE_STUB_ROOT="$retention_remote" run_backup_extra "$enforce_home" 'rclone-crypt:test-remote' 1 2>&1)"; then fail "enforced remote retention run failed: $enforce_out"; fi
 case "$enforce_out" in *'mode=enforce'*'pruned='*) : ;; *) fail 'enforced retention did not report mode' ;; esac
 [[ -d "$retention_remote/test-remote/20260110T030000Z" ]] || fail 'enforced retention deleted incomplete remote dir'

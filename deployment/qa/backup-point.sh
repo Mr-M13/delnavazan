@@ -545,7 +545,7 @@ push_offsite(){
   keep_count="$(printf '%s\n' "$keep" | grep -c . || true)"
   [[ "$complete_count" =~ ^[0-9]+$ ]] || complete_count=0
   [[ "$keep_count" =~ ^[0-9]+$ ]] || keep_count=0
-  if (( complete_count > 2 && keep_count == 0 )); then
+  if (( complete_count == 0 || keep_count == 0 )); then
     printf 'OFFSITE=failed (retention plan unavailable; refusing unsafe prune)\n' >&2
     return 1
   fi

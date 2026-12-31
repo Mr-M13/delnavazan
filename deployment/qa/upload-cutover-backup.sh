@@ -141,13 +141,16 @@ target="$remote/$name"
 manifest_published=0
 manifest_verified=0
 manifest_invalidated=0
+manifest_cleanup_safe=1
 manifest_cleanup_attempted=0
 cleanup_cutover_tmp_and_manifest(){
   local rc=$?
   trap - EXIT
   if (( rc != 0 && manifest_published == 1 && manifest_cleanup_attempted == 0 && (manifest_verified == 0 || manifest_invalidated == 1) )); then
     manifest_cleanup_attempted=1
-    if ! "$rclone_bin" deletefile "$target/manifest.json" "$rclone_no_ask" --contimeout 15s --timeout 60s >/dev/null 2>&1; then
+    if (( manifest_cleanup_safe == 0 )); then
+      printf 'WARN  not removing completion manifest at %s because the remote manifest path is ambiguous; operator verification required\n' "$target/manifest.json" >&2
+    elif ! "$rclone_bin" deletefile "$target/manifest.json" "$rclone_no_ask" --contimeout 15s --timeout 60s >/dev/null 2>&1; then
       printf 'WARN  could not remove unverified completion manifest at %s; remote point is incomplete and must not be trusted\n' "$target/manifest.json" >&2
     fi
   fi
@@ -286,29 +289,47 @@ fi
 if ! dupes="$(printf '%s\n' "$dirs" | LC_ALL=C sort | uniq -d)"; then
   retention_fail 'remote cutover retention duplicate-name check failed; refusing unsafe prune'
 fi
+current_presence_rc=0
+grep -Fxq -- "$name" <<< "$dirs" || current_presence_rc=$?
+if (( current_presence_rc == 1 )); then
+  manifest_invalidated=1
+  fail 'current cutover point verification failed: point is missing from remote retention inventory'
+elif (( current_presence_rc != 0 )); then
+  fail 'remote cutover retention current-point presence check failed; refusing unsafe prune'
+fi
+historical_duplicate_names=0
 if [[ -n "$dupes" ]]; then
   dup_rc=0
   grep -Fxq -- "$name" <<< "$dupes" || dup_rc=$?
   if (( dup_rc == 0 )); then
     manifest_invalidated=1
-    fail 'current cutover point verification failed: remote cutover retention inventory has ambiguous duplicate point names'
+    manifest_cleanup_safe=0
+    fail 'current cutover point verification failed: remote cutover retention inventory has ambiguous duplicate point names; operator verification required'
   elif (( dup_rc != 1 )); then
     fail 'remote cutover retention duplicate-name check failed; refusing unsafe prune'
   fi
-  retention_fail 'remote cutover retention inventory has ambiguous duplicate point names; refusing unsafe prune'
+  historical_duplicate_names=1
 fi
 current_point_verified=0
-while IFS= read -r entry; do
-  entry="${entry%/}"
-  [[ "$entry" =~ $POINT_RE ]] || continue
+process_retention_entry(){
+  local entry="$1" is_current="$2" flist file_dupes grep_rc ok file
   if ! flist="$("$rclone_bin" lsf --max-depth 1 "$remote/$entry" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
     retention_point_fail "$entry" "cannot list remote cutover point for retention: $entry"
   fi
   if ! file_dupes="$(printf '%s\n' "$flist" | LC_ALL=C sort | uniq -d)"; then
-    retention_point_fail "$entry" "remote cutover retention duplicate-file check failed for point: $entry; refusing unsafe prune"
+    if (( is_current == 1 )); then
+      manifest_invalidated=1
+      fail "current cutover point verification failed: remote cutover retention duplicate-file check failed for point: $entry; refusing unsafe prune"
+    fi
+    retention_fail "remote cutover retention duplicate-file check failed for point: $entry; refusing unsafe prune"
   fi
   if [[ -n "$file_dupes" ]]; then
-    retention_point_fail "$entry" "remote cutover retention inventory has ambiguous duplicate files for point: $entry"
+    if (( is_current == 1 )); then
+      manifest_invalidated=1
+      manifest_cleanup_safe=0
+      fail "current cutover point verification failed: remote cutover retention inventory has ambiguous duplicate files for point: $entry; operator verification required"
+    fi
+    retention_fail "remote cutover retention inventory has ambiguous duplicate files for point: $entry"
   fi
   ok=1
   for file in "${required[@]}" manifest.json; do
@@ -326,13 +347,25 @@ while IFS= read -r entry; do
     elif (( grep_rc != 1 )); then
       retention_point_fail "$entry" "remote cutover retention manifest-presence check failed for point: $entry"
     fi
-    continue
+    return 0
   fi
   if ! cutover_remote_verify_point "$rclone_bin" "$remote" "$entry" "$verify_payload"; then
     retention_point_fail "$entry" 'remote cutover retention inventory is incomplete or corrupt; refusing unsafe prune'
   fi
   if [[ "$entry" == "$name" ]]; then current_point_verified=1; fi
   complete="${complete}${entry}"$'\n'
+}
+# Validate and establish the current run's point before any historical fault can
+# return degraded report success.
+process_retention_entry "$name" 1
+if (( historical_duplicate_names == 1 )); then
+  retention_fail 'remote cutover retention inventory has ambiguous duplicate point names; refusing unsafe prune'
+fi
+while IFS= read -r entry; do
+  entry="${entry%/}"
+  [[ "$entry" =~ $POINT_RE ]] || continue
+  [[ "$entry" == "$name" ]] && continue
+  process_retention_entry "$entry" 0
 done <<< "$dirs"
 if (( current_point_verified != 1 )); then
   manifest_invalidated=1

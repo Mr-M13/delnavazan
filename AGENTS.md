@@ -1517,7 +1517,9 @@ is optional strict parity. Docker is required only for the runtime suites.
   incomplete/unrelated preserved). Current-point post-manifest listing/readback or retention
   inventory defects fail in both modes without `CUTOVER_OFFSITE=ok` or purge, removing the current
   run's unverified/invalidated completion manifest after publication (cleanup failure warns and
-  still fails). After a new point is verified, report-mode historical retention
+  still fails; ambiguous duplicate current paths are never deleted and require operator
+  verification); current-point presence/uniqueness/validity is established before any historical
+  scan. After a new point is verified, report-mode historical retention
   inventory/plan faults are emitted as `status=degraded mode=report` `CUTOVER_OFFSITE=ok` without
   purge (so deploy is not blocked by an older damaged point), while enforcement remains fail-closed
   without purging. Its offline

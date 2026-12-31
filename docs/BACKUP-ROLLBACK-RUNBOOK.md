@@ -110,8 +110,10 @@ uncertain until an operator verifies recovery. In addition, any failed restore a
 has started writes a durable sibling restore recovery hold
 (`$(dirname "$DZN_ROOT")/.dzn-restore-recovery-required`, i.e.
 `$HOME/domains/delnavazan.com/.dzn-restore-recovery-required` for canonical production; non-canonical
-drills use a target-specific `.dzn-restore-recovery-required-<root-basename>` sibling so a sibling
-drill can never create or clear the production hold). Deploy and automatic rollback check
+drills use a target-specific fixed-length SHA-256 digest suffix of their canonical root path
+(`.dzn-restore-recovery-required-<sha256>`) and publish the hold by atomic replacement from a private
+same-directory file, never following an existing marker symlink, so a sibling drill can never create,
+clear or alter the production hold or another drill's hold). Deploy and automatic rollback check
 that production hold under the shared mutation lock and refuse before backup, prune or maintenance changes;
 neither ordinary deploy nor rollback removes it. A successful restore clears the hold after its
 verification, otherwise the operator must verify the database/site, leave maintenance active as

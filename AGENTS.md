@@ -116,7 +116,8 @@ how OpenCode must use them.
   cannot overlap or clear each other's maintenance state; keep the deployment lock and restore lock
   controls in place. A failed restore after database import has started writes a durable sibling
   recovery hold `.dzn-restore-recovery-required` for canonical production (non-canonical drills
-  use a target-specific `-<root-basename>` suffix so they never alter the production hold); deploy
+  use a target-specific fixed-length SHA-256 canonical-root digest suffix published atomically
+  without following marker symlinks, so they never alter the production hold); deploy
   and automatic rollback check the production hold under the shared lock and refuse until an
   operator verifies recovery and removes it (only a successful matching restore clears it).
 - Do not access or disclose deployment secrets, and do not run direct production deploy scripts or

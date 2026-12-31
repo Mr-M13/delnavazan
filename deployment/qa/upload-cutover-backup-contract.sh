@@ -57,11 +57,16 @@ case "$cmd" in
       find "$target" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort | awk -v dup="${RCLONE_STUB_DUPLICATE_DIRS:-0}" '{print; if (dup=="1") print}'
     else
       find "$target" -mindepth 1 -maxdepth 1 -type f -exec basename {} \; | sort
+      if [[ "${RCLONE_STUB_FAIL_LSF_AFTER_OUTPUT:-0}" == '1' ]]; then exit 5; fi
     fi ;;
   copyto)
     src="$1"; dest="$2"; target="$(map_path "$dest")"; mkdir -p "$(dirname "$target")"; cp "$src" "$target" ;;
   cat)
     target="$(map_path "$1")"
+    if [[ -n "${RCLONE_STUB_CAT_EXIT_AFTER_FILE:-}" && "$(basename "$target")" == "$RCLONE_STUB_CAT_EXIT_AFTER_FILE" ]]; then
+      cat "$target"
+      exit 5
+    fi
     if [[ "${RCLONE_STUB_CORRUPT_FILE:-}" == "$(basename "$target")" ]]; then printf 'corrupted'; else cat "$target"; fi ;;
   purge)
     target="$(map_path "$1")"; rm -rf -- "$target" ;;
@@ -76,6 +81,8 @@ run_upload(){
   HOME="$home" DZN_BACKUP_ROOT="$backup_root" DZN_CUTOVER_BACKUP_REMOTE="$remote_target" \
     DZN_RCLONE_BIN="$tmp/bin/rclone" RCLONE_STUB_ROOT="${RCLONE_STUB_ROOT:-$remote}" DZN_BACKUP_PRUNE_ENABLED="$prune" \
     RCLONE_STUB_CORRUPT_FILE="${RCLONE_STUB_CORRUPT_FILE:-}" \
+    RCLONE_STUB_FAIL_LSF_AFTER_OUTPUT="${RCLONE_STUB_FAIL_LSF_AFTER_OUTPUT:-}" \
+    RCLONE_STUB_CAT_EXIT_AFTER_FILE="${RCLONE_STUB_CAT_EXIT_AFTER_FILE:-}" \
     RCLONE_STUB_LOG="${RCLONE_STUB_LOG:-}" \
     RCLONE_STUB_FAIL_LSF_EXIT="${RCLONE_STUB_FAIL_LSF_EXIT:-}" \
     RCLONE_STUB_FAIL_DIRS_LIST="${RCLONE_STUB_FAIL_DIRS_LIST:-}" \
@@ -496,6 +503,39 @@ grep -Fq 'manifest-presence check failed' <<< "$out" || fail "grep manifest-pres
 if grep -Fxq 'purge' "$grep_enforce_log"; then fail 'grep manifest-presence error enforcement invoked purge'; fi
 [[ -d "$grep_fail_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$grep_fail_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'grep presence-error refusal removed existing points'
 pass 'post-verification sort/count/file-presence failures degrade report mode without purge and refuse enforcement'
+
+# New-point verification must require successful remote commands as well as
+# matching output; report mode may degrade only historical retention faults.
+verify_seq=0
+for verify_case in listing payload_read manifest_read; do
+  for verify_mode in 0 1; do
+    verify_seq=$((verify_seq + 1))
+    verify_time="$(printf '0610%02d' "$verify_seq")"
+    verify_root="$tmp/cutover-verify-$verify_case-$verify_mode"
+    seed_two_cutover_points "$verify_root"
+    verify_log="$tmp/cutover-verify-$verify_case-$verify_mode.log"; : > "$verify_log"
+    verify_name="20261231T${verify_time}Z-1234-${sha_payload}"
+    make_cutover_backup_dir "$verify_name"
+    rc=0
+    case "$verify_case" in
+      listing) out="$(RCLONE_STUB_FAIL_LSF_AFTER_OUTPUT=1 RCLONE_STUB_ROOT="$verify_root" RCLONE_STUB_LOG="$verify_log" run_upload "$backup_root/$verify_name" 'rclone-crypt:test-remote/cutover' "$verify_mode" 2>&1)" || rc=$? ;;
+      payload_read) out="$(RCLONE_STUB_CAT_EXIT_AFTER_FILE=database.sql RCLONE_STUB_ROOT="$verify_root" RCLONE_STUB_LOG="$verify_log" run_upload "$backup_root/$verify_name" 'rclone-crypt:test-remote/cutover' "$verify_mode" 2>&1)" || rc=$? ;;
+      manifest_read) out="$(RCLONE_STUB_CAT_EXIT_AFTER_FILE=manifest.json RCLONE_STUB_ROOT="$verify_root" RCLONE_STUB_LOG="$verify_log" run_upload "$backup_root/$verify_name" 'rclone-crypt:test-remote/cutover' "$verify_mode" 2>&1)" || rc=$? ;;
+    esac
+    [[ "$rc" != 0 ]] || fail "new-point $verify_case failure was accepted in mode $verify_mode"
+    if grep -Fq 'CUTOVER_VERIFIED=ok' <<< "$out"; then fail "new-point $verify_case failure emitted verified marker in mode $verify_mode: $out"; fi
+    if grep -Fq 'CUTOVER_OFFSITE=ok' <<< "$out"; then fail "new-point $verify_case failure emitted ok marker in mode $verify_mode: $out"; fi
+    case "$verify_case" in
+      listing) grep -Fq 'remote cutover payload listing failed' <<< "$out" || fail "new-point listing failure reason missing: $out" ;;
+      payload_read) grep -Fq 'remote checksum read failed for database.sql' <<< "$out" || fail "new-point payload read failure reason missing: $out" ;;
+      manifest_read) grep -Fq 'remote manifest checksum read failed' <<< "$out" || fail "new-point manifest read failure reason missing: $out" ;;
+    esac
+    if grep -Fxq 'purge' "$verify_log"; then fail "new-point $verify_case failure invoked purge in mode $verify_mode"; fi
+    [[ ! -e "$verify_root/test-remote/cutover/$verify_name/manifest.json" ]] || fail "new-point $verify_case failure left an unverified manifest in mode $verify_mode"
+    [[ -d "$verify_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$verify_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail "new-point $verify_case failure removed existing points in mode $verify_mode"
+  done
+done
+pass 'new-point listing/readback command failures fail before verified/ok markers and never purge in either mode'
 
 # A valid inventory larger than typical pipe buffering must succeed in report mode
 # without SIGPIPE and keep exactly the newest two distinct points.

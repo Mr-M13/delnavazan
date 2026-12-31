@@ -148,13 +148,17 @@ for file in "${required[@]}"; do
     fail "upload of $file failed"
   fi
 done
-listing="$("$rclone_bin" lsf --max-depth 1 "$target" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null || true)"
+if ! listing="$("$rclone_bin" lsf --max-depth 1 "$target" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
+  fail 'remote cutover payload listing failed'
+fi
 for file in "${required[@]}"; do
   if ! printf '%s\n' "$listing" | grep -Fxq -- "$file"; then fail "remote cutover payload incomplete: $file"; fi
 done
 for file in "${required[@]}"; do
   local_sha="$(sha256_of "$backup/$file")" || fail "local sha256 unavailable for $file"
-  remote_sha="$("$rclone_bin" cat "$target/$file" "$rclone_no_ask" --contimeout 15s --timeout 300s 2>/dev/null | sha256_stdin || true)"
+  if ! remote_sha="$(set -o pipefail; "$rclone_bin" cat "$target/$file" "$rclone_no_ask" --contimeout 15s --timeout 300s 2>/dev/null | sha256_stdin)"; then
+    fail "remote checksum read failed for $file"
+  fi
   if ! [[ "$remote_sha" =~ $SHA_RE ]] || [[ "$remote_sha" != "$local_sha" ]]; then
     fail "remote checksum mismatch for $file"
   fi
@@ -162,11 +166,16 @@ done
 if ! "$rclone_bin" copyto "$tmp/manifest.json" "$target/manifest.json" "$rclone_no_ask" --contimeout 15s --timeout 60s >/dev/null 2>&1; then
   fail 'manifest upload failed'
 fi
-listing="$("$rclone_bin" lsf --max-depth 1 "$target" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null || true)"
+if ! listing="$("$rclone_bin" lsf --max-depth 1 "$target" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
+  fail 'remote cutover point listing failed'
+fi
 for file in "${required[@]}" manifest.json; do
   if ! printf '%s\n' "$listing" | grep -Fxq -- "$file"; then fail "remote cutover point incomplete: $file"; fi
 done
-remote_manifest_sha="$("$rclone_bin" cat "$target/manifest.json" "$rclone_no_ask" --contimeout 15s --timeout 60s 2>/dev/null | sha256_stdin || true)"
+if ! remote_manifest_sha="$(set -o pipefail; "$rclone_bin" cat "$target/manifest.json" "$rclone_no_ask" --contimeout 15s --timeout 60s 2>/dev/null | sha256_stdin)"; then
+  "$rclone_bin" deletefile "$target/manifest.json" "$rclone_no_ask" --contimeout 15s --timeout 60s >/dev/null 2>&1 || true
+  fail 'remote manifest checksum read failed'
+fi
 if ! [[ "$remote_manifest_sha" =~ $SHA_RE ]] || [[ "$remote_manifest_sha" != "$manifest_sha" ]]; then
   "$rclone_bin" deletefile "$target/manifest.json" "$rclone_no_ask" --contimeout 15s --timeout 60s >/dev/null 2>&1 || true
   fail 'remote checksum mismatch for manifest.json'

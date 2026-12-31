@@ -376,39 +376,94 @@ if find "$alt_home/site" -maxdepth 1 -name '.dzn-restore-*' -print -quit 2>/dev/
 [[ ! -e "$alt_root/.maintenance" ]] || fail 'database-only isolated drill left maintenance marker'
 pass 'database-only isolated drill leaves live wp-config and application files byte-unchanged with no staging dir'
 
-# An isolated sibling drill sharing the production parent must use its own
-# target-specific recovery hold and must never create or clear the production hold.
+# Isolated sibling drills sharing the production parent must use unique
+# target-specific recovery holds (fixed-length digest of canonical root) and
+# atomic non-following publication, so they never create/clear/modify the
+# production hold or each other's hold.
+prod_hold="$(dirname "$root")/.dzn-restore-recovery-required"
+make_sibling_drill(){
+  local r="$1" ov="$2"
+  rm -rf "$r"
+  mkdir -p "$r/wp-content/plugins/delnavazan-platform" "$r/wp-content/themes/delnavazan-theme/assets/css"
+  cp "$alt_override" "$r/wp-config.php"
+  cp "$alt_override" "$ov"
+  chmod 600 "$r/wp-config.php" "$ov"
+  printf '%s\n' '<?php' > "$r/wp-load.php"
+  printf '%s\n' '<?php' "define('DZN_PLATFORM_SCHEMA_VERSION', '66');" "define('DZN_PLATFORM_BUILD_ID', 'main-b509dbf155e5');" > "$r/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
+  printf '/* theme */\n' > "$r/wp-content/themes/delnavazan-theme/assets/css/theme.css"
+  printf 'sibling-drill-before\n' > "$r/live-marker.txt"
+}
+drill_hold_for(){
+  local real digest
+  real="$(cd "$1" && pwd -P)"
+  digest="$(php -r 'echo hash("sha256", $argv[1]);' "$real")"
+  printf '%s/.dzn-restore-recovery-required-%s\n' "$(dirname "$real")" "$digest"
+}
 sibling_root="$home/domains/delnavazan.com/public_html-drill"
 sibling_override="$tmp/sibling-isolated-wp-config.php"
-prod_hold="$(dirname "$root")/.dzn-restore-recovery-required"
-sibling_hold="$(dirname "$sibling_root")/.dzn-restore-recovery-required-public_html-drill"
-rm -rf "$sibling_root"
-mkdir -p "$sibling_root/wp-content/plugins/delnavazan-platform" "$sibling_root/wp-content/themes/delnavazan-theme/assets/css"
-cp "$alt_override" "$sibling_root/wp-config.php"
-cp "$alt_override" "$sibling_override"
-chmod 600 "$sibling_root/wp-config.php" "$sibling_override"
-printf '%s\n' '<?php' > "$sibling_root/wp-load.php"
-printf '%s\n' '<?php' "define('DZN_PLATFORM_SCHEMA_VERSION', '66');" "define('DZN_PLATFORM_BUILD_ID', 'main-b509dbf155e5');" > "$sibling_root/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
-printf '/* theme */\n' > "$sibling_root/wp-content/themes/delnavazan-theme/assets/css/theme.css"
-printf 'sibling-drill-before\n' > "$sibling_root/live-marker.txt"
+make_sibling_drill "$sibling_root" "$sibling_override"
+sibling_hold="$(drill_hold_for "$sibling_root")"
 rm -f "$sibling_hold"
 printf 'production-hold-sentinel\n' > "$prod_hold"
 out="$(DZN_TEST_WP_ROOT="$sibling_root" run_restore --database-only --allow-alt-root --config-override "$sibling_override" --point 20261231T052300Z --confirm RESTORE 2>&1)" || fail "successful sibling drill failed: $out"
 grep -Fq 'RESTORE=ok mode=database-only' <<< "$out" || fail 'successful sibling drill missing restore marker'
 [[ "$(cat "$prod_hold")" == 'production-hold-sentinel' ]] || fail 'successful sibling drill modified or cleared the production restore recovery hold'
-[[ ! -e "$sibling_hold" ]] || fail 'successful sibling drill left its own recovery hold behind'
-[[ ! -e "$root/.maintenance" && ! -e "$root/.dzn-restore-recovery-required" || "$(cat "$prod_hold")" == 'production-hold-sentinel' ]] || fail 'successful sibling drill altered production maintenance/hold state'
-rm -f "$sibling_hold"; : > "$state/log"
+[[ ! -e "$sibling_hold" && ! -L "$sibling_hold" ]] || fail 'successful sibling drill left its own recovery hold behind'
+[[ ! -e "$root/.maintenance" ]] || fail 'successful sibling drill altered production maintenance state'
+: > "$state/log"
 rc=0
 out="$(DZN_TEST_WP_ROOT="$sibling_root" DZN_STUB_FAIL_IMPORT=1 run_restore --database-only --allow-alt-root --config-override "$sibling_override" --point 20261231T052300Z --confirm RESTORE 2>&1)" || rc=$?
 [[ "$rc" != 0 ]] || fail 'failed-import sibling drill unexpectedly succeeded'
 [[ "$(cat "$prod_hold")" == 'production-hold-sentinel' ]] || fail 'failed sibling drill modified the production restore recovery hold'
-[[ -f "$sibling_hold" ]] || fail 'failed sibling drill did not write its own target-specific recovery hold'
+[[ -f "$sibling_hold" && ! -L "$sibling_hold" ]] || fail 'failed sibling drill did not write its own regular target-specific recovery hold'
 grep -Fq 'point=20261231T052300Z' "$sibling_hold" || fail 'failed sibling drill recovery hold missing point identity'
 [[ -f "$sibling_root/.maintenance" ]] || fail 'failed sibling drill did not keep its own maintenance active'
 [[ ! -e "$root/.maintenance" ]] || fail 'failed sibling drill activated maintenance on production root'
-rm -f "$prod_hold" "$sibling_hold"
-pass 'sibling drills use target-specific recovery holds and never alter the production hold'
+
+# Colliding sanitized basenames must not collide after digest keying: one
+# drill's successful restore cannot clear another drill's hold.
+collide_a="$home/domains/delnavazan.com/public_html-drill@one"
+collide_b="$home/domains/delnavazan.com/public_html-drill_one"
+collide_a_override="$tmp/collide-a-wp-config.php"
+collide_b_override="$tmp/collide-b-wp-config.php"
+make_sibling_drill "$collide_a" "$collide_a_override"
+make_sibling_drill "$collide_b" "$collide_b_override"
+collide_a_hold="$(drill_hold_for "$collide_a")"
+collide_b_hold="$(drill_hold_for "$collide_b")"
+[[ "$collide_a_hold" != "$collide_b_hold" ]] || fail 'distinct sibling drill roots share a recovery hold path'
+rm -f "$collide_a_hold" "$collide_b_hold"
+printf 'drill-b-hold-sentinel\n' > "$collide_b_hold"
+out="$(DZN_TEST_WP_ROOT="$collide_a" run_restore --database-only --allow-alt-root --config-override "$collide_a_override" --point 20261231T052300Z --confirm RESTORE 2>&1)" || fail "successful colliding-name drill A failed: $out"
+grep -Fq 'RESTORE=ok mode=database-only' <<< "$out" || fail 'successful colliding-name drill A missing restore marker'
+[[ "$(cat "$collide_b_hold")" == 'drill-b-hold-sentinel' ]] || fail 'drill A cleared or modified drill B recovery hold'
+[[ "$(cat "$prod_hold")" == 'production-hold-sentinel' ]] || fail 'drill A modified production restore recovery hold'
+[[ ! -e "$collide_a_hold" && ! -L "$collide_a_hold" ]] || fail 'drill A left its own recovery hold behind'
+: > "$state/log"
+rc=0
+out="$(DZN_TEST_WP_ROOT="$collide_a" DZN_STUB_FAIL_IMPORT=1 run_restore --database-only --allow-alt-root --config-override "$collide_a_override" --point 20261231T052300Z --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'failed colliding-name drill A unexpectedly succeeded'
+[[ "$(cat "$collide_b_hold")" == 'drill-b-hold-sentinel' ]] || fail 'failed drill A modified drill B recovery hold'
+[[ "$(cat "$prod_hold")" == 'production-hold-sentinel' ]] || fail 'failed drill A modified production restore recovery hold'
+grep -Fq 'restore_failed_at=' "$collide_a_hold" || fail 'failed colliding-name drill A missing own hold'
+
+# A linked drill marker must be atomically replaced (not followed) on failure,
+# and unlinked without touching its production target on success.
+rm -f "$collide_a_hold"
+ln -s "$prod_hold" "$collide_a_hold"
+: > "$state/log"
+rc=0
+out="$(DZN_TEST_WP_ROOT="$collide_a" DZN_STUB_FAIL_IMPORT=1 run_restore --database-only --allow-alt-root --config-override "$collide_a_override" --point 20261231T052300Z --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'linked-marker failed drill unexpectedly succeeded'
+[[ "$(cat "$prod_hold")" == 'production-hold-sentinel' ]] || fail 'linked drill marker followed symlink into production hold on failure'
+[[ -f "$collide_a_hold" && ! -L "$collide_a_hold" ]] || fail 'linked drill marker was not atomically replaced with a regular hold'
+grep -Fq 'restore_failed_at=' "$collide_a_hold" || fail 'linked marker drill hold missing failure marker'
+rm -f "$collide_a_hold"
+ln -s "$prod_hold" "$collide_a_hold"
+out="$(DZN_TEST_WP_ROOT="$collide_a" run_restore --database-only --allow-alt-root --config-override "$collide_a_override" --point 20261231T052300Z --confirm RESTORE 2>&1)" || fail "linked-marker successful drill failed: $out"
+[[ "$(cat "$prod_hold")" == 'production-hold-sentinel' ]] || fail 'linked drill marker followed symlink into production hold on success clear'
+[[ ! -e "$collide_a_hold" && ! -L "$collide_a_hold" ]] || fail 'successful linked-marker drill left the symlink/hold behind'
+rm -f "$prod_hold" "$sibling_hold" "$collide_a_hold" "$collide_b_hold"
+pass 'sibling drills use unique digest-held target recovery holds, replace links atomically and never alter the production hold'
 
 # Config target mismatch is still refused before any mutation.
 printf 'drill-live-before\n' > "$alt_root/live-marker.txt"

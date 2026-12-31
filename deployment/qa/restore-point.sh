@@ -1158,8 +1158,24 @@ main(){
   if [[ "$DZN_ROOT" == "$prod_root" ]]; then
     restore_recovery_marker="$(dirname "$DZN_ROOT")/.dzn-restore-recovery-required"
   else
-    restore_recovery_marker="$(dirname "$DZN_ROOT")/.dzn-restore-recovery-required-$(printf '%s' "$(basename "$DZN_ROOT")" | tr -c 'A-Za-z0-9._-' '_')"
+    drill_digest="$(php -r 'echo hash("sha256", $argv[1]);' "$DZN_ROOT" 2>/dev/null || true)"
+    [[ "$drill_digest" =~ ^[0-9a-f]{64}$ ]] || fail 'could not derive target-specific drill restore recovery hold identity'
+    restore_recovery_marker="$(dirname "$DZN_ROOT")/.dzn-restore-recovery-required-${drill_digest}"
   fi
+  publish_restore_recovery_hold(){
+    local tmp=''
+    if [[ -e "$restore_recovery_marker" && ! -L "$restore_recovery_marker" && -d "$restore_recovery_marker" ]]; then return 1; fi
+    tmp="$(mktemp "$(dirname "$restore_recovery_marker")/.dzn-restore-recovery-hold.XXXXXXXX")" || return 1
+    if ! chmod 600 "$tmp" 2>/dev/null; then rm -f -- "$tmp" 2>/dev/null; return 1; fi
+    if ! printf 'restore_failed_at=%s point=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${point_name:-unknown}" > "$tmp" 2>/dev/null; then
+      rm -f -- "$tmp" 2>/dev/null; return 1
+    fi
+    if ! php -r 'if (!@rename($argv[1], $argv[2])) exit(1);' "$tmp" "$restore_recovery_marker" >/dev/null 2>&1; then
+      rm -f -- "$tmp" 2>/dev/null; return 1
+    fi
+    [[ -f "$restore_recovery_marker" && ! -L "$restore_recovery_marker" && -s "$restore_recovery_marker" ]] || return 1
+    return 0
+  }
   stage_path="$(dirname "$DZN_ROOT")/.dzn-restore-$DZN_STAMP"
   prev_path="$DZN_ROOT.dzn-pre-restore-$DZN_STAMP"
   [[ ! -e "$stage_path" ]] || fail "refusing: restore staging path already exists: $stage_path"
@@ -1217,7 +1233,7 @@ main(){
         fi
       fi
       if (( DZN_DATABASE_RESTORE_STARTED == 1 )); then
-        if printf 'restore_failed_at=%s point=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${point_name:-unknown}" > "$restore_recovery_marker" 2>/dev/null && chmod 600 "$restore_recovery_marker" 2>/dev/null; then
+        if publish_restore_recovery_hold; then
           printf 'FAIL  restore recovery hold written at %s; deployment and automatic rollback will refuse until an operator verifies production and removes the hold\n' "$restore_recovery_marker" >&2
         else
           keep_lock=1

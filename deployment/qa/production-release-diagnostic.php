@@ -2961,6 +2961,8 @@ $attendanceReviewPresentation = (static function () use ($wpdb): array {
     if (!class_exists($class)) return $base;
     $base['service_loaded'] = true;
     $base['support_controller_available'] = class_exists('Delnavazan\\Platform\\Admin\\Controller\\SupportViewController');
+    $previousUserId = function_exists('get_current_user_id') ? (int) get_current_user_id() : 0;
+    if (function_exists('wp_set_current_user')) wp_set_current_user(0);
     try {
         $service = new $class(null, null);
         $items = $service->queue(array(), 250, '');
@@ -3029,6 +3031,7 @@ $attendanceReviewPresentation = (static function () use ($wpdb): array {
     } catch (Throwable $error) {
         $base['read_status'] = 'read_failed';
     }
+    if (function_exists('wp_set_current_user') && $previousUserId > 0) wp_set_current_user($previousUserId);
     $wpdb->last_error = '';
     return $base;
 })();

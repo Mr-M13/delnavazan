@@ -102,8 +102,8 @@ how OpenCode must use them.
 - Dispatch the host-tooling install only through
   `.github/workflows/install-production-host-tooling.yml`, from `main`, with the exact `main` SHA
   and the `INSTALL_HOST_TOOLING` token. It installs the reviewed backup/restore scripts and the
-  nightly host cron and takes one rollback point; it cannot restore, and restore stays an operator
-  action (§2).
+  daily full plus hourly database-only host cron lines and takes one rollback point; it cannot
+  restore, and restore stays an operator action (§2).
 - Do not dispatch a second production deployment while one is queued or running. On failure,
   diagnose and use the documented guarded retry or rollback procedure.
 - Do not access or disclose deployment secrets, and do not run direct production deploy scripts or
@@ -1387,9 +1387,16 @@ is optional strict parity. Docker is required only for the runtime suites.
   `platform/runtime/bin/run-sms-114-recovery-runtime.sh` runs in the required
   `Post-intro runtime lifecycle` check. A session never runs the script directly.
 - **Backup and rollback tooling:** `deployment/qa/backup-point.sh` takes one verified production
-  rollback point on the host — a gzip + SHA-256 database export, a `public_html` archive without
-  `wp-content/cache`, and a manifest recording the `main-<12 SHA>` build identity and
-  `dzn_platform_schema_version` — and keeps only the newest `DZN_BACKUP_KEEP=2`.
+  rollback point on the host — by default a format 1 full-site point (gzip + SHA-256 database
+  export, a `public_html` archive without `wp-content/cache`, and a manifest recording the
+  `main-<12 SHA>` build identity, `dzn_platform_schema_version`, duration and hashes) or with
+  `--database-only` a format 2 database-only point under `db-points` with no file archive. Local
+  fallback keeps the newest `DZN_BACKUP_KEEP=2`; remote points are uploaded payload-first with
+  per-file remote SHA-256 verification and manifest-last completion, then subject to tiered
+  retention (full daily 7 / weekly 4 / monthly 3 reuse; database hourly 24 / daily 7 reuse; at
+  least two complete verified points). Remote pruning is report-only by default
+  (`DZN_BACKUP_PRUNE_ENABLED=0`) and only enabled after complete remote backups and retention
+  safety are demonstrated.
   `deployment/qa/restore-point.sh --confirm RESTORE` restores the newest or a named point under
   maintenance mode, refuses a corrupt archive, a missing token or a schema that does not pair with
   the deployed code, and prints the point's build identity to redeploy. Both its pre-restore safety
@@ -1438,13 +1445,13 @@ is optional strict parity. Docker is required only for the runtime suites.
   protected, workflow-dispatch-only `.github/workflows/install-production-host-tooling.yml` from
   `main`, with the exact current `main` SHA, the literal `INSTALL_HOST_TOOLING` confirm token and
   the `production` environment. It creates `~/bin` (0700), copies the two reviewed scripts as
-  `~/bin/dzn-backup-point.sh` and `~/bin/dzn-restore-point.sh` (0700), appends the single 03:07 UTC
-  cron line only when its marker is absent, then takes one point with `DZN_BACKUP_REMOTE` empty
-  (`OFFSITE=skipped`). Its source contract,
+  `~/bin/dzn-backup-point.sh` and `~/bin/dzn-restore-point.sh` (0700), appends the daily 03:07
+  host-cron full line and the hourly `--database-only` cron line only when each marker is absent, then
+  takes one full point with `DZN_BACKUP_REMOTE` empty (`OFFSITE=skipped`). Its source contract,
   `bash deployment/qa/install-host-tooling-contract.sh`, runs in the same PR gate step and is
-  offline. A dispatch can copy two reviewed scripts, append one cron line and take a point; it
-  cannot restore, delete, deploy, migrate, purge or read a credential. The nightly cron then runs on
-  the host, and the encrypted rclone remote stays an owner action. **Restore remains operator-only
+  offline. A dispatch can copy two reviewed scripts, append the two idempotent cron lines and take
+  a point; it cannot restore, delete, deploy, migrate, purge or read a credential. The installed cron
+  then runs on the host, and the encrypted rclone remote stays an owner action. **Restore remains operator-only
   and never runs from CI.** The procedure is `docs/BACKUP-ROLLBACK-RUNBOOK.md`.
 - **Meta WhatsApp template creation:** `.github/workflows/create-meta-whatsapp-templates.yml`
   creates the reviewed templates from `deployment/notifications/meta-whatsapp-templates.json` in

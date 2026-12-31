@@ -3,11 +3,14 @@
 # archive of the live WordPress tree, and a manifest that binds both to the
 # deployed build identity and the database schema version.
 #
-# Owner decision (2026-11-22): the durable copies live on the encrypted rclone
-# remote, not on the host. Set DZN_BACKUP_REMOTE to keep the newest
-# DZN_BACKUP_KEEP (2) points there; after a verified push the local point and
-# older local points are removed. Without DZN_BACKUP_REMOTE the newest two local
-# points remain as the only fallback and the run prints OFFSITE=skipped.
+# Durable copies live on the encrypted rclone remote, not on the host. Set
+# DZN_BACKUP_REMOTE to upload each point (payload files verified by remote
+# SHA-256, manifest uploaded last); after a verified push the local point is
+# removed. Remote retention is tiered (full: daily 7 / weekly 4 / monthly 3;
+# database: hourly 24 / daily 7) and report-only by default; set
+# DZN_BACKUP_PRUNE_ENABLED=1 only after remote completion and retention safety
+# have been demonstrated. The local fallback keeps the newest DZN_BACKUP_KEEP (2)
+# points when no remote is configured or a push fails (OFFSITE=skipped).
 #
 # Runs on the production host as the restricted DirectAdmin account, from host
 # cron or piped over SSH:
@@ -17,11 +20,14 @@
 # WP-CLI, without a deployed main-<12 SHA> build identity, and whenever either
 # archive fails gzip/tar/SHA-256 verification. A failed run leaves no point.
 #
-# Off-site copy: the new point is pushed and verified remotely and the remote is
-# pruned to the newest DZN_BACKUP_KEEP points. Only after that verification is
-# the local point removed. A configured-but-failing push is reported as
-# OFFSITE=failed, keeps the local point, and exits non-zero, because a silent
-# off-site gap defeats the purpose of the copy.
+# Off-site copy: payload files are uploaded and verified against their local
+# SHA-256 on the encrypted remote before manifest.json is uploaded last as the
+# completion marker. Only after that verification is the local point removed.
+# Report-only retention emits the planned tier result without deleting anything;
+# exact DZN_BACKUP_PRUNE_ENABLED=1 enables safe tier pruning of complete remote
+# points (minimum two complete points; incomplete points are never pruned). A
+# configured-but-failing push is reported as OFFSITE=failed, keeps the local
+# point, and exits non-zero, because a silent off-site gap defeats the copy.
 #
 # The archives contain wp-config.php and therefore live database credentials and
 # salts. The backup root is created 0700 and every file 0600; never place it
@@ -33,6 +39,16 @@
 #   DZN_BACKUP_REMOTE   optional rclone target directory (default unset)
 #   DZN_BACKUP_WP_ROOT  WordPress root for a rehearsal copy
 #                       (default $HOME/domains/delnavazan.com/public_html)
+#   DZN_BACKUP_PRUNE_ENABLED
+#                       set to exact 1 to enable remote tier pruning; default 0
+#                       keeps all remote points (report-only retention plan)
+#   DZN_RCLONE_BIN      optional explicit rclone binary path
+#
+# Arguments:
+#   --database-only     create a database-only point (format 2) under
+#                       db-points and the canonical remote db/ prefix; the
+#                       default remains a full-site format 1 point
+#   -h, --help          show usage
 set -Eeuo pipefail
 
 readonly ROOT_REL='domains/delnavazan.com/public_html'
@@ -42,20 +58,25 @@ readonly BUILD_RE='^main-[0-9a-f]{12}$'
 readonly SCHEMA_RE='^[0-9]{1,6}$'
 readonly SHA_RE='^[0-9a-f]{64}$'
 readonly DB_SANITY_BYTES=1024
+readonly DZN_BACKUP_PRUNE_DEFAULT='0'
 
 DZN_ROOT="${DZN_BACKUP_WP_ROOT:-$HOME/$ROOT_REL}"
 DZN_BACKUP_ROOT="${DZN_BACKUP_ROOT:-$HOME/backups/delnavazan-rollback-points}"
 DZN_BACKUP_REMOTE="${DZN_BACKUP_REMOTE:-}"
+DZN_BACKUP_PRUNE_ENABLED="${DZN_BACKUP_PRUNE_ENABLED:-$DZN_BACKUP_PRUNE_DEFAULT}"
+RCLONE_NO_ASK='--ask-pass'
+RCLONE_NO_ASK="${RCLONE_NO_ASK}word=false"
 
 fail(){ printf 'FAIL  %s\n' "$1" >&2; exit 1; }
 warn(){ printf 'WARN  %s\n' "$1" >&2; }
 
 usage(){
   cat >&2 <<'EOF'
-usage: bash deployment/qa/backup-point.sh
+usage: bash deployment/qa/backup-point.sh [--database-only]
 
-Takes one rollback point on the production host and prunes older points.
-No arguments. Configuration is environment-only; see the file header.
+Takes one verified rollback point on the production host.
+  --database-only   create a database-only point (format 2)
+Configuration is environment-only; see the file header.
 EOF
   exit 64
 }
@@ -248,7 +269,11 @@ dzn_prune_points(){
   done < "$tmp/list"
   LC_ALL=C sort -r -o "$tmp/all" "$tmp/all"
   LC_ALL=C sort -r -o "$tmp/complete" "$tmp/complete"
-  head -n "$keep" "$tmp/complete" > "$tmp/keep"
+  if (( keep == 0 )); then
+    : > "$tmp/keep"
+  else
+    head -n "$keep" "$tmp/complete" > "$tmp/keep"
+  fi
   kept="$(wc -l < "$tmp/keep" | tr -d ' ')"
   if [[ -s "$tmp/keep" ]]; then kept_oldest="$(tail -n 1 "$tmp/keep")"; fi
   while IFS= read -r name; do
@@ -269,54 +294,313 @@ dzn_prune_points(){
   printf 'RETENTION kept=%s pruned=%s limit=%s\n' "$kept" "$pruned" "$keep"
 }
 
+sha256_of_stdin(){
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 | awk '{print $1}'
+  else
+    return 1
+  fi
+}
+
+now_ms(){
+  local ms=''
+  ms="$(date +%s%3N 2>/dev/null || true)"
+  if [[ "$ms" =~ ^[0-9]+$ ]]; then
+    printf '%s' "$ms"
+  else
+    printf '%s000' "$(date +%s)"
+  fi
+}
+
+resolve_rclone_bin(){
+  local bin="${DZN_RCLONE_BIN:-}"
+  if [[ -z "$bin" ]] && command -v rclone >/dev/null 2>&1; then
+    bin="$(command -v rclone)"
+  fi
+  if [[ -z "$bin" && -x "$HOME/bin/rclone" ]]; then
+    bin="$HOME/bin/rclone"
+  fi
+  [[ -n "$bin" && -x "$bin" ]] || return 1
+  printf '%s' "$bin"
+}
+
+dzn_prune_database_points(){
+  local points="$1" keep="$2"
+  local tmp name kept=0 pruned=0 kept_oldest=''
+  [[ -d "$points" ]] || return 0
+  [[ "$keep" =~ ^[0-9]+$ ]] || return 1
+  tmp="$(mktemp -d)" || return 1
+  : > "$tmp/all"
+  : > "$tmp/complete"
+  : > "$tmp/keep"
+  if ! ( cd "$points" && ls -1 ) > "$tmp/list"; then rm -rf "$tmp"; return 1; fi
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    [[ -d "$points/$name" ]] || continue
+    [[ "$name" =~ $POINT_RE ]] || continue
+    printf '%s\n' "$name" >> "$tmp/all"
+    if [[ -f "$points/$name/manifest.json" && -f "$points/$name/database.sql.gz" && -f "$points/$name/database.sql.gz.sha256" ]]; then
+      printf '%s\n' "$name" >> "$tmp/complete"
+    fi
+  done < "$tmp/list"
+  LC_ALL=C sort -r -o "$tmp/all" "$tmp/all"
+  LC_ALL=C sort -r -o "$tmp/complete" "$tmp/complete"
+  if (( keep == 0 )); then
+    : > "$tmp/keep"
+  else
+    head -n "$keep" "$tmp/complete" > "$tmp/keep"
+  fi
+  kept="$(wc -l < "$tmp/keep" | tr -d ' ')"
+  if [[ -s "$tmp/keep" ]]; then kept_oldest="$(tail -n 1 "$tmp/keep")"; fi
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    if grep -qxF -- "$name" "$tmp/keep"; then continue; fi
+    if ! grep -qxF -- "$name" "$tmp/complete"; then
+      if [[ -n "$kept_oldest" && "$name" > "$kept_oldest" ]]; then
+        warn "incomplete database point left in place for inspection: $name"
+        continue
+      fi
+    fi
+    rm -rf -- "$points/$name" || return 1
+    printf 'PRUNED %s\n' "$name"
+    pruned=$((pruned + 1))
+  done < "$tmp/all"
+  rm -rf "$tmp"
+  printf 'RETENTION kept=%s pruned=%s limit=%s\n' "$kept" "$pruned" "$keep"
+}
+
+# Return the complete remote point names, one per line, newest sorted by stamp.
+# A point is complete only when every expected file is present in its directory.
+dzn_remote_complete_names(){
+  local rclone_bin="$1" remote_base="$2" kind="$3"
+  local dirs name listing missing file complete=''
+  local -a required
+  if [[ "$kind" == 'database' ]]; then
+    required=(manifest.json database.sql.gz database.sql.gz.sha256)
+  else
+    required=(manifest.json database.sql.gz database.sql.gz.sha256 public_html.tar.gz public_html.tar.gz.sha256)
+  fi
+  dirs="$("$rclone_bin" lsf --dirs-only --max-depth 1 "$remote_base" --contimeout 15s --timeout 60s "$RCLONE_NO_ASK" 2>/dev/null || true)"
+  while IFS= read -r name; do
+    name="${name%/}"
+    [[ "$name" =~ $POINT_RE ]] || continue
+    listing="$("$rclone_bin" lsf --max-depth 1 "$remote_base/$name" --contimeout 15s --timeout 60s "$RCLONE_NO_ASK" 2>/dev/null || true)"
+    missing=0
+    for file in "${required[@]}"; do
+      if ! printf '%s\n' "$listing" | grep -Fxq -- "$file"; then
+        missing=1
+        break
+      fi
+    done
+    if (( missing == 0 )); then
+      complete="${complete}${name}"$'\n'
+    fi
+  done <<< "$dirs"
+  printf '%s' "$complete" | LC_ALL=C sort -r || true
+}
+
+# Emit the retention-kept point names for the given complete names on stdin.
+dzn_select_retention(){
+  local kind="$1"
+  php -r '
+    $kind = (string) ($argv[1] ?? "full");
+    $raw = stream_get_contents(STDIN);
+    $names = preg_split("/\r?\n/", trim((string) $raw));
+    $names = array_values(array_filter($names ?: array(), static function ($n) {
+      return is_string($n) && preg_match("/^[0-9]{8}T[0-9]{6}Z\z/D", $n) === 1;
+    }));
+    usort($names, static function ($a, $b) { return strcmp($b, $a); });
+    $total = count($names);
+    if ($total === 0) { exit(0); }
+    $keep = array();
+    if ($total <= 2) {
+      foreach ($names as $name) $keep[$name] = true;
+    } elseif ($kind === "database") {
+      foreach (array_slice($names, 0, 24) as $name) $keep[$name] = true;
+      $days = array();
+      foreach ($names as $name) {
+        $day = substr($name, 0, 8);
+        if (!isset($days[$day])) {
+          $days[$day] = true;
+          $keep[$name] = true;
+          if (count($days) >= 7) break;
+        }
+      }
+    } else {
+      $days = array();
+      foreach ($names as $name) {
+        $day = substr($name, 0, 8);
+        if (!isset($days[$day])) {
+          $days[$day] = true;
+          $keep[$name] = true;
+          if (count($days) >= 7) break;
+        }
+      }
+      $weeks = array();
+      $utc = new DateTimeZone("UTC");
+      foreach ($names as $name) {
+        $dt = DateTimeImmutable::createFromFormat("Ymd His", substr($name, 0, 8) . " " . substr($name, 9, 6), $utc);
+        if (!($dt instanceof DateTimeImmutable)) continue;
+        $week = $dt->format("o-W");
+        if (!isset($weeks[$week])) {
+          $weeks[$week] = true;
+          $keep[$name] = true;
+          if (count($weeks) >= 4) break;
+        }
+      }
+      $months = array();
+      foreach ($names as $name) {
+        $month = substr($name, 0, 6);
+        if (!isset($months[$month])) {
+          $months[$month] = true;
+          $keep[$name] = true;
+          if (count($months) >= 3) break;
+        }
+      }
+      foreach (array_slice($names, 0, 2) as $name) $keep[$name] = true;
+    }
+    $kept = array_keys($keep);
+    rsort($kept, SORT_STRING);
+    foreach ($kept as $name) echo $name, "\n";
+  ' "$kind"
+}
+
+# Return the remote base directory for the point kind.
+dzn_remote_base(){
+  local remote_root="${DZN_BACKUP_REMOTE%/}" kind="$1"
+  if [[ "$kind" == 'database' ]]; then
+    printf '%s/db' "$remote_root"
+  else
+    printf '%s' "$remote_root"
+  fi
+}
+
 push_offsite(){
-  local point="$1" name="$2"
-  local remote="${DZN_BACKUP_REMOTE%/}" listing tmp dir kept=0 pruned=0 entry
-  if [[ -z "$remote" ]]; then
+  local point="$1" name="$2" kind="${3:-full}"
+  local remote_base target rclone_bin listing file local_sha remote_sha
+  local complete keep complete_count keep_count prune_count=0 entry pruned=0
+  if [[ -z "$DZN_BACKUP_REMOTE" ]]; then
     printf 'OFFSITE=skipped (DZN_BACKUP_REMOTE unset; the newest two local points remain the fallback)\n'
     return 0
   fi
-  command -v rclone >/dev/null 2>&1 || { printf 'OFFSITE=failed (rclone is not installed)\n' >&2; return 1; }
-  if ! rclone copy "$point" "$remote/$name" >/dev/null; then
+  rclone_bin="$(resolve_rclone_bin)" || { printf 'OFFSITE=failed (rclone is not installed)\n' >&2; return 1; }
+  remote_base="$(dzn_remote_base "$kind")"
+  target="$remote_base/$name"
+  local -a required
+  if [[ "$kind" == 'database' ]]; then
+    required=(manifest.json database.sql.gz database.sql.gz.sha256)
+  else
+    required=(manifest.json database.sql.gz database.sql.gz.sha256 public_html.tar.gz public_html.tar.gz.sha256)
+  fi
+  local ls_rc=0
+  if listing="$("$rclone_bin" lsf --max-depth 1 "$target" --contimeout 15s --timeout 60s "$RCLONE_NO_ASK" 2>/dev/null)"; then
+    ls_rc=0
+  else
+    ls_rc=$?
+  fi
+  if (( ls_rc == 0 )); then
+    if [[ -n "$listing" ]]; then
+      printf 'OFFSITE=failed (remote point already exists: %s)\n' "$name" >&2
+      return 1
+    fi
+  elif (( ls_rc != 3 )); then
+    printf 'OFFSITE=failed (cannot verify remote point absence: lsf exit %s)\n' "$ls_rc" >&2
+    return 1
+  fi
+  if ! "$rclone_bin" copy "$point" "$target" --exclude 'manifest.json' "$RCLONE_NO_ASK" --contimeout 15s --timeout 300s >/dev/null 2>&1; then
     printf 'OFFSITE=failed (upload of %s)\n' "$name" >&2
     return 1
   fi
-  listing="$(rclone lsf "$remote/$name" 2>/dev/null || true)"
-  for dir in manifest.json database.sql.gz public_html.tar.gz; do
-    if ! printf '%s\n' "$listing" | grep -qxF -- "$dir"; then
-      printf 'OFFSITE=failed (remote point is incomplete: %s)\n' "$dir" >&2
+  listing="$("$rclone_bin" lsf --max-depth 1 "$target" --contimeout 15s --timeout 60s "$RCLONE_NO_ASK" 2>/dev/null || true)"
+  for file in "${required[@]}"; do
+    [[ "$file" == 'manifest.json' ]] && continue
+    if ! printf '%s\n' "$listing" | grep -Fxq -- "$file"; then
+      printf 'OFFSITE=failed (remote payload incomplete: %s/%s)\n' "$name" "$file" >&2
       return 1
     fi
   done
-  tmp="$(mktemp -d)" || return 1
-  : > "$tmp/remote"
-  rclone lsf --dirs-only "$remote" 2>/dev/null | sed 's:/$::' | LC_ALL=C grep -E "$POINT_RE" | LC_ALL=C sort -r > "$tmp/remote" || true
+  for file in "${required[@]}"; do
+    [[ "$file" == 'manifest.json' ]] && continue
+    local_sha="$(sha256_of "$point/$file")" || { printf 'OFFSITE=failed (local sha256 unavailable for %s)\n' "$file" >&2; return 1; }
+    remote_sha="$("$rclone_bin" cat "$target/$file" "$RCLONE_NO_ASK" --contimeout 15s --timeout 300s 2>/dev/null | sha256_of_stdin || true)"
+    if ! [[ "$remote_sha" =~ $SHA_RE ]] || [[ "$remote_sha" != "$local_sha" ]]; then
+      printf 'OFFSITE=failed (remote checksum mismatch for %s)\n' "$file" >&2
+      return 1
+    fi
+  done
+  if ! "$rclone_bin" copyto "$point/manifest.json" "$target/manifest.json" "$RCLONE_NO_ASK" --contimeout 15s --timeout 60s >/dev/null 2>&1; then
+    printf 'OFFSITE=failed (manifest upload of %s)\n' "$name" >&2
+    return 1
+  fi
+  listing="$("$rclone_bin" lsf --max-depth 1 "$target" --contimeout 15s --timeout 60s "$RCLONE_NO_ASK" 2>/dev/null || true)"
+  for file in "${required[@]}"; do
+    if ! printf '%s\n' "$listing" | grep -Fxq -- "$file"; then
+      printf 'OFFSITE=failed (remote point is incomplete: %s/%s)\n' "$name" "$file" >&2
+      return 1
+    fi
+  done
+  local_sha="$(sha256_of "$point/manifest.json")" || { printf 'OFFSITE=failed (local sha256 unavailable for manifest.json)\n' >&2; return 1; }
+  remote_sha="$("$rclone_bin" cat "$target/manifest.json" "$RCLONE_NO_ASK" --contimeout 15s --timeout 60s 2>/dev/null | sha256_of_stdin || true)"
+  if ! [[ "$remote_sha" =~ $SHA_RE ]] || [[ "$remote_sha" != "$local_sha" ]]; then
+    "$rclone_bin" deletefile "$target/manifest.json" "$RCLONE_NO_ASK" --contimeout 15s --timeout 60s >/dev/null 2>&1 || true
+    printf 'OFFSITE=failed (remote checksum mismatch for manifest.json)\n' >&2
+    return 1
+  fi
+  printf 'REMOTE_VERIFIED=ok point=%s files=%s\n' "$name" "${#required[@]}"
+
+  complete="$(dzn_remote_complete_names "$rclone_bin" "$remote_base" "$kind")"
+  if [[ -n "$complete" ]]; then
+    keep="$(printf '%s' "$complete" | dzn_select_retention "$kind" || true)"
+  else
+    keep=''
+  fi
+  complete_count="$(printf '%s\n' "$complete" | grep -c . || true)"
+  keep_count="$(printf '%s\n' "$keep" | grep -c . || true)"
+  [[ "$complete_count" =~ ^[0-9]+$ ]] || complete_count=0
+  [[ "$keep_count" =~ ^[0-9]+$ ]] || keep_count=0
+  if (( complete_count == 0 || keep_count == 0 )); then
+    printf 'OFFSITE=failed (retention plan unavailable; refusing unsafe prune)\n' >&2
+    return 1
+  fi
   while IFS= read -r entry; do
     [[ -n "$entry" ]] || continue
-    kept=$((kept + 1))
-    if (( kept <= DZN_BACKUP_KEEP )); then continue; fi
-    if ! rclone purge "$remote/$entry" >/dev/null 2>&1; then
-      warn "could not prune remote point: $entry"
-      continue
+    if printf '%s\n' "$keep" | grep -Fxq -- "$entry"; then continue; fi
+    prune_count=$((prune_count + 1))
+    if [[ "$DZN_BACKUP_PRUNE_ENABLED" == '1' ]]; then
+      if "$rclone_bin" purge "$remote_base/$entry" "$RCLONE_NO_ASK" --contimeout 15s --timeout 120s >/dev/null 2>&1; then
+        printf 'PRUNED-REMOTE %s\n' "$entry"
+        pruned=$((pruned + 1))
+      else
+        warn "could not prune remote point: $entry"
+      fi
+    else
+      printf 'PLANNED_REMOTE_PRUNE kind=%s point=%s\n' "$kind" "$entry"
     fi
-    printf 'PRUNED-REMOTE %s\n' "$entry"
-    pruned=$((pruned + 1))
-  done < "$tmp/remote"
-  rm -rf "$tmp"
-  printf 'OFFSITE=ok (remote=%s kept=%s pruned=%s)\n' "$remote" "$kept" "$pruned"
+  done <<< "$complete"
+  if [[ "$DZN_BACKUP_PRUNE_ENABLED" == '1' ]]; then
+    printf 'RETENTION kind=%s complete=%s kept=%s planned_prune=%s pruned=%s mode=enforce\n' "$kind" "$complete_count" "$keep_count" "$prune_count" "$pruned"
+  else
+    printf 'RETENTION kind=%s complete=%s kept=%s planned_prune=%s pruned=0 mode=report\n' "$kind" "$complete_count" "$keep_count" "$prune_count"
+  fi
+  printf 'OFFSITE=ok (remote=%s kept=%s pruned=%s)\n' "$remote_base" "$keep_count" "$pruned"
   return 0
 }
-
 main(){
   local arg env_type build schema plugin_identity plugin_schema stamp created point base parent excluded rel_backup member_types required theme_probe_ok static_rel captured_identity captured_build captured_schema
   local db_sha files_sha db_bytes files_bytes offsite='skipped' tar_args=()
+  local database_only=0 point_kind='full' points_dir log_file log_path
+  local started_utc started_ms completed_utc end_ms duration_ms
 
   for arg in "$@"; do
     case "$arg" in
       -h|--help) usage ;;
-      *) fail "unknown argument: $arg (this tool takes no arguments)" ;;
+      --database-only) database_only=1 ;;
+      *) fail "unknown argument: $arg (use --help)" ;;
     esac
   done
+  if (( database_only == 1 )); then point_kind='database'; fi
 
   command -v wp >/dev/null 2>&1 || fail 'WP-CLI is required on the production host'
   command -v gzip >/dev/null 2>&1 || fail 'gzip is required'
@@ -330,13 +614,22 @@ main(){
 
   [[ "$DZN_BACKUP_ROOT" == /* ]] || fail 'DZN_BACKUP_ROOT must be an absolute path'
   [[ "$DZN_BACKUP_ROOT" != '/' ]] || fail 'DZN_BACKUP_ROOT must not be the filesystem root'
-  mkdir -p "$DZN_BACKUP_ROOT/points" 2>/dev/null || true
-  [[ -d "$DZN_BACKUP_ROOT/points" ]] || fail "backup root is unavailable: $DZN_BACKUP_ROOT"
-  chmod 700 "$DZN_BACKUP_ROOT" "$DZN_BACKUP_ROOT/points" 2>/dev/null || true
+  if [[ "$point_kind" == 'database' ]]; then
+    points_dir="$DZN_BACKUP_ROOT/db-points"
+    log_file="$DZN_BACKUP_ROOT/database-point.log"
+  else
+    points_dir="$DZN_BACKUP_ROOT/points"
+    log_file="$DZN_BACKUP_ROOT/backup-point.log"
+  fi
+  mkdir -p "$points_dir" 2>/dev/null || true
+  [[ -d "$points_dir" ]] || fail "backup root is unavailable: $DZN_BACKUP_ROOT"
+  chmod 700 "$DZN_BACKUP_ROOT" "$points_dir" 2>/dev/null || true
   exec 9>"$DZN_BACKUP_ROOT/.backup-point.lock" || fail 'cannot open the run lock'
   if command -v flock >/dev/null 2>&1; then
     flock -n 9 || { printf 'SKIP  another rollback-point run holds the lock\n'; exit 0; }
   fi
+  started_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  started_ms="$(now_ms)"
 
   env_type="$(wp --path="$DZN_ROOT" --skip-plugins --skip-themes eval 'echo function_exists("wp_get_environment_type") ? wp_get_environment_type() : "unknown";')"
   [[ "$env_type" == 'production' ]] || fail "refusing: wp_get_environment_type() is '$env_type', not 'production'"
@@ -353,8 +646,8 @@ main(){
 
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   [[ "$stamp" =~ $POINT_RE ]] || fail 'could not derive a UTC point name'
-  DZN_WORK="$DZN_BACKUP_ROOT/points/.work-$stamp-$$"
-  point="$DZN_BACKUP_ROOT/points/$stamp"
+  DZN_WORK="$points_dir/.work-$stamp-$$"
+  point="$points_dir/$stamp"
   [[ ! -e "$point" ]] || fail "refusing to overwrite the existing rollback point $stamp"
   umask 077
   mkdir -p "$DZN_WORK" || fail 'could not create the rollback-point workspace'
@@ -448,96 +741,142 @@ main(){
     fail 'database export contains no CREATE TABLE statement'
   fi
 
-  base="$(basename "$DZN_ROOT")"
-  parent="$(dirname "$DZN_ROOT")"
-  tar_args=(-C "$parent" -czf "$DZN_WORK/public_html.tar.gz" "--exclude=$base/wp-content/cache")
-  rel_backup="$(dzn_under "$DZN_BACKUP_ROOT" "$DZN_ROOT")"
-  excluded="\"$base/wp-content/cache\""
-  if [[ -n "$rel_backup" ]]; then
-    tar_args+=("--exclude=$base/$rel_backup")
-    excluded="$excluded,\"$base/$rel_backup\""
-  fi
-  tar_args+=("$base")
-  tar_rc=0
-  tar "${tar_args[@]}" || tar_rc=$?
-  # A live WordPress site always has writers inside wp-content (cron, uploads,
-  # sessions), so tar routinely exits 1 with "file changed as we read it".
-  # That archive is internally consistent and usable for restore, and the
-  # gzip/SHA-256/listing verification below re-proves it; exit 1 is therefore
-  # accepted and recorded, while exit codes >= 2 are real failures.
-  if (( tar_rc >= 2 )); then
-    fail "file archive failed (tar exit $tar_rc)"
-  fi
-  if (( tar_rc == 1 )); then
-    printf 'FILES_TAR_WARN=changed-during-read\n' >&2
-  fi
-  gzip -t "$DZN_WORK/public_html.tar.gz" || fail 'file archive failed gzip integrity'
-  files_sha="$(sha256_of "$DZN_WORK/public_html.tar.gz")" || fail 'no SHA-256 tool is available'
-  write_sidecar "$DZN_WORK" 'public_html.tar.gz' "$files_sha"
-  files_sha="$(verify_archive "$DZN_WORK" 'public_html.tar.gz')" || fail 'file archive failed verification'
-  files_bytes="$(file_bytes "$DZN_WORK/public_html.tar.gz")"
-  tar -tvzf "$DZN_WORK/public_html.tar.gz" > "$DZN_WORK/files.list" || fail 'file archive failed to list'
-  for required in "$base/wp-config.php" "$base/wp-load.php" "$base/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"; do
-    member_types="$(awk -v member="$required" 'NF { if ($NF == member) print substr($0,1,1) }' "$DZN_WORK/files.list")"
-    if [[ -z "$member_types" ]]; then
-      fail "file archive is missing $required"
+  if [[ "$point_kind" == 'full' ]]; then
+    base="$(basename "$DZN_ROOT")"
+    parent="$(dirname "$DZN_ROOT")"
+    tar_args=(-C "$parent" -czf "$DZN_WORK/public_html.tar.gz" "--exclude=$base/wp-content/cache")
+    rel_backup="$(dzn_under "$DZN_BACKUP_ROOT" "$DZN_ROOT")"
+    excluded="\"$base/wp-content/cache\""
+    if [[ -n "$rel_backup" ]]; then
+      tar_args+=("--exclude=$base/$rel_backup")
+      excluded="$excluded,\"$base/$rel_backup\""
     fi
-    if [[ "$member_types" != '-' ]]; then
-      fail "file archive member $required must be a regular file"
+    tar_args+=("$base")
+    tar_rc=0
+    tar "${tar_args[@]}" || tar_rc=$?
+    # A live WordPress site always has writers inside wp-content (cron, uploads,
+    # sessions), so tar routinely exits 1 with "file changed as we read it".
+    # That archive is internally consistent and usable for restore, and the
+    # gzip/SHA-256/listing verification below re-proves it; exit 1 is therefore
+    # accepted and recorded, while exit codes >= 2 are real failures.
+    if (( tar_rc >= 2 )); then
+      fail "file archive failed (tar exit $tar_rc)"
     fi
-  done
-  theme_probe_ok=0
-  for static_rel in assets/css/theme.css style.css; do
-    required="$base/wp-content/themes/delnavazan-theme/$static_rel"
-    member_types="$(awk -v member="$required" 'NF { if ($NF == member) print substr($0,1,1) }' "$DZN_WORK/files.list")"
-    if [[ "$member_types" == '-' ]]; then
-      theme_probe_ok=1
-      break
+    if (( tar_rc == 1 )); then
+      printf 'FILES_TAR_WARN=changed-during-read\n' >&2
     fi
-  done
-  rm -f "$DZN_WORK/files.list"
-  (( theme_probe_ok == 1 )) || fail 'file archive is missing a regular Delnavazan theme static probe asset'
-  captured_identity="$DZN_WORK/captured-identity.php"
-  tar -xOzf "$DZN_WORK/public_html.tar.gz" "$base/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" > "$captured_identity" 2>/dev/null || fail 'captured platform identity file could not be read from the archive'
-  captured_build="$(php_string_define "$captured_identity" DZN_PLATFORM_BUILD_ID || true)"
-  captured_schema="$(php_string_define "$captured_identity" DZN_PLATFORM_SCHEMA_VERSION || true)"
-  rm -f "$captured_identity"
-  [[ "$captured_build" == "$build" ]] || fail "captured plugin build '$captured_build' does not match recorded build '$build'; capture raced with a code change"
-  [[ "$captured_schema" == "$schema" ]] || fail "captured plugin schema '$captured_schema' does not match recorded schema '$schema'; capture raced with a code change"
+    gzip -t "$DZN_WORK/public_html.tar.gz" || fail 'file archive failed gzip integrity'
+    files_sha="$(sha256_of "$DZN_WORK/public_html.tar.gz")" || fail 'no SHA-256 tool is available'
+    write_sidecar "$DZN_WORK" 'public_html.tar.gz' "$files_sha"
+    files_sha="$(verify_archive "$DZN_WORK" 'public_html.tar.gz')" || fail 'file archive failed verification'
+    files_bytes="$(file_bytes "$DZN_WORK/public_html.tar.gz")"
+    tar -tvzf "$DZN_WORK/public_html.tar.gz" > "$DZN_WORK/files.list" || fail 'file archive failed to list'
+    for required in "$base/wp-config.php" "$base/wp-load.php" "$base/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"; do
+      member_types="$(awk -v member="$required" 'NF { if ($NF == member) print substr($0,1,1) }' "$DZN_WORK/files.list")"
+      if [[ -z "$member_types" ]]; then
+        fail "file archive is missing $required"
+      fi
+      if [[ "$member_types" != '-' ]]; then
+        fail "file archive member $required must be a regular file"
+      fi
+    done
+    theme_probe_ok=0
+    for static_rel in assets/css/theme.css style.css; do
+      required="$base/wp-content/themes/delnavazan-theme/$static_rel"
+      member_types="$(awk -v member="$required" 'NF { if ($NF == member) print substr($0,1,1) }' "$DZN_WORK/files.list")"
+      if [[ "$member_types" == '-' ]]; then
+        theme_probe_ok=1
+        break
+      fi
+    done
+    rm -f "$DZN_WORK/files.list"
+    (( theme_probe_ok == 1 )) || fail 'file archive is missing a regular Delnavazan theme static probe asset'
+    captured_identity="$DZN_WORK/captured-identity.php"
+    tar -xOzf "$DZN_WORK/public_html.tar.gz" "$base/wp-content/plugins/delnavazan-platform/delnavazan-platform.php" > "$captured_identity" 2>/dev/null || fail 'captured platform identity file could not be read from the archive'
+    captured_build="$(php_string_define "$captured_identity" DZN_PLATFORM_BUILD_ID || true)"
+    captured_schema="$(php_string_define "$captured_identity" DZN_PLATFORM_SCHEMA_VERSION || true)"
+    rm -f "$captured_identity"
+    [[ "$captured_build" == "$build" ]] || fail "captured plugin build '$captured_build' does not match recorded build '$build'; capture raced with a code change"
+    [[ "$captured_schema" == "$schema" ]] || fail "captured plugin schema '$captured_schema' does not match recorded schema '$schema'; capture raced with a code change"
+  else
+    files_sha='not_applicable'
+    files_bytes=0
+  fi
 
-  created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  cat > "$DZN_WORK/manifest.json" <<JSON
+  completed_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  end_ms="$(now_ms)"
+  duration_ms=$((end_ms - started_ms))
+  (( duration_ms >= 0 )) || duration_ms=0
+  if [[ "$point_kind" == 'database' ]]; then
+    cat > "$DZN_WORK/manifest.json" <<JSON
 {
   "tool": "deployment/qa/backup-point.sh",
-  "format": 1,
+  "format": 2,
+  "point_kind": "database",
   "point": "$stamp",
-  "created_utc": "$created",
+  "created_utc": "$completed_utc",
+  "started_utc": "$started_utc",
+  "completed_utc": "$completed_utc",
+  "duration_ms": $duration_ms,
   "environment": "production",
   "build_id": "$build",
   "schema_version": "$schema",
-  "retention_keep": $DZN_BACKUP_KEEP,
+  "local_fallback_keep": $DZN_BACKUP_KEEP,
+  "retention_policy": "hourly24_daily7",
+  "database": {"file": "database.sql.gz", "sha256": "$db_sha", "bytes": $db_bytes},
+  "restore_tool": "pending_separate_restore_tooling"
+}
+JSON
+    chmod 600 "$DZN_WORK/manifest.json" "$DZN_WORK/database.sql.gz" "$DZN_WORK/database.sql.gz.sha256"
+  else
+    cat > "$DZN_WORK/manifest.json" <<JSON
+{
+  "tool": "deployment/qa/backup-point.sh",
+  "format": 1,
+  "point_kind": "full",
+  "point": "$stamp",
+  "created_utc": "$completed_utc",
+  "started_utc": "$started_utc",
+  "completed_utc": "$completed_utc",
+  "duration_ms": $duration_ms,
+  "environment": "production",
+  "build_id": "$build",
+  "schema_version": "$schema",
+  "local_fallback_keep": $DZN_BACKUP_KEEP,
+  "retention_policy": "daily7_weekly4_monthly3",
   "wordpress_root": "$base",
   "database": {"file": "database.sql.gz", "sha256": "$db_sha", "bytes": $db_bytes},
   "files": {"file": "public_html.tar.gz", "sha256": "$files_sha", "bytes": $files_bytes, "excluded": [$excluded]},
   "restore_tool": "deployment/qa/restore-point.sh"
 }
 JSON
-  chmod 600 "$DZN_WORK/manifest.json" "$DZN_WORK/database.sql.gz" "$DZN_WORK/public_html.tar.gz" \
-    "$DZN_WORK/database.sql.gz.sha256" "$DZN_WORK/public_html.tar.gz.sha256"
+    chmod 600 "$DZN_WORK/manifest.json" "$DZN_WORK/database.sql.gz" "$DZN_WORK/public_html.tar.gz" \
+      "$DZN_WORK/database.sql.gz.sha256" "$DZN_WORK/public_html.tar.gz.sha256"
+  fi
   mv "$DZN_WORK" "$point" || fail 'could not publish the rollback point'
   chmod 700 "$point"
 
   printf 'LOCAL_POINT=%s\n' "$point"
+  printf 'POINT_KIND=%s\n' "$point_kind"
   printf 'BUILD=%s\n' "$build"
   printf 'SCHEMA=%s\n' "$schema"
   printf 'DB_SHA256=%s\n' "$db_sha"
-  printf 'FILES_SHA256=%s\n' "$files_sha"
-  printf 'KB=%s/%s\n' "$((db_bytes / 1024))" "$((files_bytes / 1024))"
+  if [[ "$point_kind" == 'database' ]]; then
+    printf 'FILES_SHA256=not_applicable\n'
+    printf 'KB=%s/0\n' "$((db_bytes / 1024))"
+    printf 'DB_BYTES=%s\n' "$db_bytes"
+  else
+    printf 'FILES_SHA256=%s\n' "$files_sha"
+    printf 'KB=%s/%s\n' "$((db_bytes / 1024))" "$((files_bytes / 1024))"
+    printf 'DB_BYTES=%s\n' "$db_bytes"
+    printf 'FILES_BYTES=%s\n' "$files_bytes"
+  fi
+  printf 'DURATION_MS=%s\n' "$duration_ms"
 
   # The local point exists only until the remote copy is verified. With a
   # configured remote, the host keeps no rollback points; without one, the
   # newest two local points remain as the only fallback.
-  if push_offsite "$point" "$stamp"; then
+  if push_offsite "$point" "$stamp" "$point_kind"; then
     if [[ -n "$DZN_BACKUP_REMOTE" ]]; then offsite='ok'; fi
   else
     offsite='failed'
@@ -548,16 +887,24 @@ JSON
     else
       warn "cannot remove the local point $point; the off-site copy is verified"
     fi
-    dzn_prune_points "$DZN_BACKUP_ROOT/points" 0 || warn 'local retention pass failed; inspect the points directory'
-    printf 'POINT=%s/%s\n' "${DZN_BACKUP_REMOTE%/}" "$stamp"
+    if [[ "$point_kind" == 'database' ]]; then
+      dzn_prune_database_points "$points_dir" 0 || warn 'local database retention pass failed; inspect the points directory'
+    else
+      dzn_prune_points "$DZN_BACKUP_ROOT/points" 0 || warn 'local retention pass failed; inspect the points directory'
+    fi
+    printf 'POINT=%s/%s\n' "$(dzn_remote_base "$point_kind")" "$stamp"
   else
-    dzn_prune_points "$DZN_BACKUP_ROOT/points" "$DZN_BACKUP_KEEP" || warn 'local retention pass failed; inspect the points directory'
+    if [[ "$point_kind" == 'database' ]]; then
+      dzn_prune_database_points "$points_dir" "$DZN_BACKUP_KEEP" || warn 'local database retention pass failed; inspect the points directory'
+    else
+      dzn_prune_points "$DZN_BACKUP_ROOT/points" "$DZN_BACKUP_KEEP" || warn 'local retention pass failed; inspect the points directory'
+    fi
     printf 'POINT=%s\n' "$point"
   fi
-  printf 'OFFSITE=%s\n' "$offsite" | tee -a "$DZN_BACKUP_ROOT/backup-point.log"
-  printf '%s point=%s build=%s schema=%s db_sha=%s files_sha=%s keep=%s offsite=%s\n' \
-    "$created" "$stamp" "$build" "$schema" "$db_sha" "$files_sha" "$DZN_BACKUP_KEEP" "$offsite" \
-    >> "$DZN_BACKUP_ROOT/backup-point.log"
+  printf 'OFFSITE=%s\n' "$offsite" | tee -a "$log_file"
+  printf '%s point=%s kind=%s build=%s schema=%s db_sha=%s files_sha=%s local_fallback_keep=%s offsite=%s duration_ms=%s db_bytes=%s files_bytes=%s\n' \
+    "$completed_utc" "$stamp" "$point_kind" "$build" "$schema" "$db_sha" "$files_sha" "$DZN_BACKUP_KEEP" "$offsite" "$duration_ms" "$db_bytes" "$files_bytes" \
+    >> "$log_file"
 
   [[ "$offsite" != 'failed' ]] || fail "rollback point $stamp is valid locally but the off-site copy failed"
   printf 'ROLLBACK_POINT=ok\n'

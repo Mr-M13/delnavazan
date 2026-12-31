@@ -33,6 +33,16 @@ need "$rollback" '.dzn-production-mutation.lock'
 need "$rollback" 'another production deployment, rollback or restore holds the shared host mutation lock'
 need "$ROOT/deployment/qa/restore-point.sh" '.dzn-production-mutation.lock'
 need "$ROOT/deployment/qa/restore-point.sh" 'another production deployment, rollback or restore holds the shared host mutation lock'
+for f in "$deploy" "$rollback"; do
+  need "$f" 'restore_recovery_marker="$(dirname "$root_real")/.dzn-restore-recovery-required"'
+  need "$f" 'assert_no_restore_recovery_hold(){'
+  need "$f" 'restore recovery hold is present'
+  need "$f" 'assert_no_restore_recovery_hold "$restore_recovery_marker"'
+done
+need "$ROOT/deployment/qa/restore-point.sh" '.dzn-restore-recovery-required'
+need "$ROOT/deployment/qa/restore-point.sh" 'restore recovery hold written at'
+need "$ROOT/deployment/qa/restore-point.sh" 'DZN_DATABASE_RESTORE_STARTED=1'
+need "$ROOT/deployment/qa/restore-point.sh" 'restore_failed_at='
 deploy_mutation_mkdir_line="$(grep -nF 'if ! mkdir -m 700 "$mutation_lock"' "$deploy" | head -1 | cut -d: -f1)"
 deploy_prune_line="$(grep -nF 'prune_deploy_backups ||' "$deploy" | head -1 | cut -d: -f1)"
 deploy_maint_line="$(grep -nF "maintenance-mode activate" "$deploy" | head -1 | cut -d: -f1)"
@@ -41,10 +51,16 @@ need "$deploy" 'capture_live_baseline(){'
 need "$deploy" 'live production baseline could not be re-captured under the shared mutation lock'
 deploy_capture2_line="$(grep -nF 'capture_live_baseline || {' "$deploy" | head -1 | cut -d: -f1)"
 deploy_backup_before_line="$(grep -nF 'before="$(php -r' "$deploy" | head -1 | cut -d: -f1)"
-[[ -n "$deploy_capture2_line" && -n "$deploy_backup_before_line" && "$deploy_mutation_mkdir_line" -lt "$deploy_capture2_line" && "$deploy_capture2_line" -lt "$deploy_prune_line" && "$deploy_capture2_line" -lt "$deploy_backup_before_line" ]] || fail 'deploy must recapture live baseline under the shared mutation lock before backup/prune/before.json'
+deploy_hold_line="$(grep -nF 'assert_no_restore_recovery_hold "$restore_recovery_marker" deployment' "$deploy" | head -1 | cut -d: -f1)"
+[[ -n "$deploy_hold_line" && -n "$deploy_capture2_line" && -n "$deploy_backup_before_line" && "$deploy_mutation_mkdir_line" -lt "$deploy_hold_line" && "$deploy_hold_line" -lt "$deploy_capture2_line" && "$deploy_capture2_line" -lt "$deploy_prune_line" && "$deploy_capture2_line" -lt "$deploy_backup_before_line" ]] || fail 'deploy must refuse a restore recovery hold and recapture live baseline under the shared mutation lock before backup/prune/before.json'
 rollback_mutation_mkdir_line="$(grep -nF 'if ! mkdir -m 700 "$mutation_lock"' "$rollback" | head -1 | cut -d: -f1)"
 rollback_stage_line="$(grep -nF 'tar -C "$stage/wp-content"' "$rollback" | head -1 | cut -d: -f1)"
-[[ -n "$rollback_mutation_mkdir_line" && -n "$rollback_stage_line" && "$rollback_mutation_mkdir_line" -lt "$rollback_stage_line" ]] || fail 'rollback must acquire shared mutation lock before staging/live work'
+rollback_hold_line="$(grep -nF 'assert_no_restore_recovery_hold "$restore_recovery_marker" automatic rollback' "$rollback" | head -1 | cut -d: -f1)"
+[[ -n "$rollback_mutation_mkdir_line" && -n "$rollback_hold_line" && -n "$rollback_stage_line" && "$rollback_mutation_mkdir_line" -lt "$rollback_hold_line" && "$rollback_hold_line" -lt "$rollback_stage_line" ]] || fail 'rollback must refuse a restore recovery hold under the shared mutation lock before staging/live work'
+[[ -n "$deploy_hold_line" && "$deploy_mutation_mkdir_line" -lt "$deploy_hold_line" ]] || fail 'deploy must refuse a restore recovery hold under the shared mutation lock'
+restore_flag_line="$(grep -nF 'DZN_DATABASE_RESTORE_STARTED=1' "$ROOT/deployment/qa/restore-point.sh" | head -1 | cut -d: -f1)"
+restore_import_line2="$(grep -nF 'if ! restore_database "$point_dir/$DB_FILE"' "$ROOT/deployment/qa/restore-point.sh" | head -1 | cut -d: -f1)"
+[[ -n "$restore_flag_line" && -n "$restore_import_line2" && "$restore_flag_line" -lt "$restore_import_line2" ]] || fail 'restore must mark database mutation-start before import so failures write the durable recovery hold'
 restore_script="$ROOT/deployment/qa/restore-point.sh"
 restore_mutation_mkdir_line="$(grep -nF 'if ! mkdir -m 700 "$mutation_lock"' "$restore_script" | head -1 | cut -d: -f1)"
 restore_maint_line="$(grep -nF 'could not enable, refresh and verify maintenance mode' "$restore_script" | head -1 | cut -d: -f1)"
@@ -251,6 +267,29 @@ rollback_release_fn="$(awk '/^release_lock\(\)\{/{f=1} f{print} f&&/^}/{exit}' "
 ) || fail 'lock ownership release behavior check failed'
 rm -rf "$lock_test_dir"; trap - EXIT
 
+# Restore recovery hold gate behavior for both deploy and rollback (regular file/symlink fail closed).
+hold_test_dir="$(mktemp -d)"
+trap 'rm -rf "$hold_test_dir"' EXIT
+for script in "$deploy" "$rollback"; do
+  gate_fn="$(awk '/^assert_no_restore_recovery_hold\(\)\{/{f=1} f{print} f&&/^}$/{exit}' "$script")"
+  [[ -n "$gate_fn" ]] || fail "missing assert_no_restore_recovery_hold in $(basename "$script")"
+  (
+    set -Eeuo pipefail
+    eval "$gate_fn"
+    marker="$hold_test_dir/marker-$(basename "$script")"
+    assert_no_restore_recovery_hold "$marker" deployment
+    printf 'restore_failed_at=test\n' > "$marker"
+    if assert_no_restore_recovery_hold "$marker" deployment > "$hold_test_dir/gate.out" 2>&1; then exit 41; fi
+    grep -Fq 'restore recovery hold is present' "$hold_test_dir/gate.out" || exit 42
+    rm -f "$marker"
+    ln -s "$hold_test_dir/missing-target" "$marker"
+    if assert_no_restore_recovery_hold "$marker" deployment > "$hold_test_dir/gate.out" 2>&1; then exit 43; fi
+    grep -Fq 'restore recovery hold is present' "$hold_test_dir/gate.out" || exit 44
+    rm -f "$marker"
+  ) || fail "restore recovery hold gate behavior failed in $(basename "$script")"
+done
+rm -rf "$hold_test_dir"; trap - EXIT
+
 # Offline extraction regression: the preflight archive is rooted at wp-content
 # (plugins/... and themes/...), and rollback must stage it under wp-content so
 # the copied build/style paths exist before any live swap. This reproduces the
@@ -396,6 +435,26 @@ grep -Fq 'shared host mutation lock' "$race_dir/shared_lock.out" || fail 'shared
 [[ ! -e "$race_backup_root/.deployment.lock" ]] || fail 'shared mutation lock refusal must release the rollback deployment lock'
 [[ -f "$race_home/domains/delnavazan.com/.dzn-production-mutation.lock/owner" && "$(cat "$race_home/domains/delnavazan.com/.dzn-production-mutation.lock/owner")" == 'other-shared-owner' ]] || fail 'shared mutation lock refusal modified the foreign lock'
 rm -f "$race_home/domains/delnavazan.com/.dzn-production-mutation.lock/owner"; rmdir "$race_home/domains/delnavazan.com/.dzn-production-mutation.lock"
+
+# 1c. A durable restore recovery hold blocks rollback before any live read/mutation
+# and leaves pre-existing maintenance and the hold untouched (sequence after a
+# failed restore that may have partially changed the database).
+restore_hold="$race_home/domains/delnavazan.com/.dzn-restore-recovery-required"
+printf 'restore_failed_at=2026-12-31T15:00:00Z point=20261231T052300Z\n' > "$restore_hold"
+mkdir -p "$race_home/stub-state"; printf 'active\n' > "$race_home/stub-state/active"
+rm -f "$race_log" "$race_count" "$race_dir/restore_hold.out"
+if env HOME="$race_home" PATH="$race_dir/bin:$PATH" PRODUCTION_SSH_USER='dzn-test' \
+  DZN_TEST_WP_LOG="$race_log" DZN_TEST_WP_COUNT="$race_count" DZN_TEST_WP_MODE='match' DZN_TEST_MAINT_FILE="$race_home/stub-state/active" \
+  bash "$rollback" "$race_sha" "$race_backup" > "$race_dir/restore_hold.out" 2>&1; then
+  fail 'rollback must refuse when a restore recovery hold is present'
+fi
+grep -Fq 'restore recovery hold is present' "$race_dir/restore_hold.out" || fail 'restore recovery hold refusal message missing for rollback'
+[[ ! -e "$race_log" ]] || fail 'restore recovery hold refusal must happen before any wp/live marker read'
+[[ -f "$restore_hold" ]] || fail 'restore recovery hold refusal must preserve the hold'
+[[ -f "$race_home/stub-state/active" ]] || fail 'restore recovery hold refusal must not clear maintenance state'
+[[ ! -e "$race_backup_root/.deployment.lock" ]] || fail 'restore recovery hold refusal must release the rollback deployment lock'
+[[ ! -e "$race_home/domains/delnavazan.com/.dzn-production-mutation.lock" ]] || fail 'restore recovery hold refusal must release the shared mutation lock'
+rm -f "$restore_hold" "$race_home/stub-state/active"
 
 # 2. A DB migration committed after the first check is caught by the pre-swap revalidation.
 if env HOME="$race_home" PATH="$race_dir/bin:$PATH" PRODUCTION_SSH_USER='dzn-test' \

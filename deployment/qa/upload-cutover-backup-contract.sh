@@ -7,7 +7,7 @@ fail(){ printf 'FAIL  %s\n' "$1" >&2; exit 1; }
 pass(){ printf 'PASS  %s\n' "$1"; }
 [[ -x "$script" ]] || fail 'upload-cutover-backup.sh missing or not executable'
 bash -n "$script" || fail 'upload-cutover-backup.sh syntax'
-for needle in 'rclone-crypt:' 'CUTOVER_VERIFIED=ok' 'CUTOVER_OFFSITE=ok' 'CUTOVER_RETENTION' 'DZN_BACKUP_PRUNE_ENABLED' 'manifest.json'; do
+for needle in 'rclone-crypt:' 'CUTOVER_VERIFIED=ok' 'CUTOVER_OFFSITE=ok' 'CUTOVER_RETENTION' 'status=degraded' 'DZN_BACKUP_PRUNE_ENABLED' 'manifest.json'; do
   grep -Fq -- "$needle" "$script" || fail "upload validator missing boundary: $needle"
 done
 for forbidden in 'rm -rf "$backup"' 'rm -rf -- "$backup"' 'rclone sync' 'rclone move' 'rclone config'; do
@@ -133,7 +133,7 @@ if grep -Eq '^(copyto|purge|deletefile)$' "$lsf_log"; then fail "cutover failed-
 [[ -s "$remote/test-remote/cutover/$backup_name/manifest.json" ]] || fail 'cutover pre-check altered existing remote point'
 pass 'cutover upload refuses existing remote points and fails closed on non-3 listing errors without copying'
 
-# unsafe retention inventories fail closed without purge
+# enforcement retention plan failures fail closed without purge
 unsafe_list_remote="$tmp/unsafe-list-remote"
 unsafe_name="20261231T060020Z-1234-${sha_payload}"
 mkdir -p "$backup_root/$unsafe_name"
@@ -141,10 +141,10 @@ cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.js
 unsafe_log="$tmp/unsafe-list.log"
 : > "$unsafe_log"
 rc=0
-out="$(RCLONE_STUB_ROOT="$unsafe_list_remote" RCLONE_STUB_LOG="$unsafe_log" RCLONE_STUB_FAIL_DIRS_LIST=1 run_upload "$backup_root/$unsafe_name" 2>&1)" || rc=$?
-[[ "$rc" != 0 ]] || fail 'cutover uploader accepted failed retention inventory'
-grep -Fq 'cannot list remote cutover points for retention' <<< "$out" || fail "cutover failed retention inventory refusal missing: $out"
-if grep -Eq '^(purge|deletefile)$' "$unsafe_log"; then fail 'cutover failed retention inventory invoked destructive command'; fi
+out="$(RCLONE_STUB_ROOT="$unsafe_list_remote" RCLONE_STUB_LOG="$unsafe_log" RCLONE_STUB_FAIL_DIRS_LIST=1 run_upload "$backup_root/$unsafe_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cutover enforcer accepted failed retention inventory'
+grep -Fq 'cannot list remote cutover points for retention' <<< "$out" || fail "cutover failed enforcement retention inventory refusal missing: $out"
+if grep -Eq '^(purge|deletefile)$' "$unsafe_log"; then fail 'cutover failed enforcement retention inventory invoked destructive command'; fi
 unsafe_empty_remote="$tmp/unsafe-empty-remote"
 unsafe_empty_name="20261231T060021Z-1234-${sha_payload}"
 mkdir -p "$backup_root/$unsafe_empty_name"
@@ -152,11 +152,11 @@ cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.js
 unsafe_empty_log="$tmp/unsafe-empty.log"
 : > "$unsafe_empty_log"
 rc=0
-out="$(RCLONE_STUB_ROOT="$unsafe_empty_remote" RCLONE_STUB_LOG="$unsafe_empty_log" RCLONE_STUB_EMPTY_DIRS_LIST=1 run_upload "$backup_root/$unsafe_empty_name" 2>&1)" || rc=$?
-[[ "$rc" != 0 ]] || fail 'cutover uploader accepted an empty retention plan'
-grep -Fq 'cutover retention plan unavailable; refusing unsafe prune' <<< "$out" || fail "cutover empty retention plan refusal missing: $out"
-if grep -Eq '^(purge|deletefile)$' "$unsafe_empty_log"; then fail 'cutover empty retention plan invoked destructive command'; fi
-pass 'cutover retention plan failures fail closed without purging'
+out="$(RCLONE_STUB_ROOT="$unsafe_empty_remote" RCLONE_STUB_LOG="$unsafe_empty_log" RCLONE_STUB_EMPTY_DIRS_LIST=1 run_upload "$backup_root/$unsafe_empty_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cutover enforcer accepted an empty retention plan'
+grep -Fq 'cutover retention plan unavailable; refusing unsafe prune' <<< "$out" || fail "cutover empty enforcement retention plan refusal missing: $out"
+if grep -Eq '^(purge|deletefile)$' "$unsafe_empty_log"; then fail 'cutover empty enforcement retention plan invoked destructive command'; fi
+pass 'cutover enforcement retention plan failures fail closed without purging'
 
 # retention report preserves existing remote points; enforce keeps newest 2 complete and never incomplete
 ret_remote="$tmp/retention-remote"
@@ -213,6 +213,33 @@ seed_two_cutover_points(){
     new_cutover_source "$name" "$root/test-remote/cutover/$name"
   done
 }
+# A verified new point is reported OK in report-only mode even when an older
+# retained point is corrupt, with no purge; enforcement still fails closed.
+report_degraded_root="$tmp/cutover-report-degraded"
+seed_two_cutover_points "$report_degraded_root"
+printf 'not-json\n' > "$report_degraded_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}/manifest.json"
+report_degraded_log="$tmp/cutover-report-degraded.log"; : > "$report_degraded_log"
+report_degraded_name="20261231T060039Z-1234-${sha_payload}"
+mkdir -p "$backup_root/$report_degraded_name"
+cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$report_degraded_name/"
+out="$(RCLONE_STUB_ROOT="$report_degraded_root" RCLONE_STUB_LOG="$report_degraded_log" run_upload "$backup_root/$report_degraded_name" 'rclone-crypt:test-remote/cutover' 0 2>&1)" || fail "cutover report degraded run failed: $out"
+grep -Fq 'CUTOVER_VERIFIED=ok' <<< "$out" || fail 'report degraded run did not verify the new point'
+grep -Fq 'status=degraded mode=report' <<< "$out" || fail "report degraded retention marker missing: $out"
+grep -Fq "CUTOVER_OFFSITE=ok point=$report_degraded_name" <<< "$out" || fail "report degraded run did not report verified offsite ok: $out"
+if grep -Fxq 'purge' "$report_degraded_log"; then fail 'report degraded retention invoked purge'; fi
+[[ -s "$report_degraded_root/test-remote/cutover/$report_degraded_name/manifest.json" ]] || fail 'report degraded run did not preserve the verified new point'
+[[ -d "$report_degraded_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$report_degraded_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'report degraded run removed an existing retained point'
+report_enforce_name="20261231T060040Z-1234-${sha_payload}"
+mkdir -p "$backup_root/$report_enforce_name"
+cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$report_enforce_name/"
+rc=0
+out="$(RCLONE_STUB_ROOT="$report_degraded_root" RCLONE_STUB_LOG="$report_degraded_log" run_upload "$backup_root/$report_enforce_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cutover enforcer accepted a corrupt older retained point'
+grep -Fq 'invalid manifest' <<< "$out" || fail "enforcement corrupt older point reason missing: $out"
+if grep -Fxq 'purge' "$report_degraded_log"; then fail 'enforcement corrupt older point invoked purge'; fi
+[[ -d "$report_degraded_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$report_degraded_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'enforcement corrupt older point refusal removed an existing point'
+pass 'verified new cutover point reports degraded retention without deploy block in report mode while enforcement stays fail-closed'
+
 verified_bad_payload="$tmp/cutover-corrupt-payload"
 seed_two_cutover_points "$verified_bad_payload"
 printf 'bitrot\n' >> "$verified_bad_payload/test-remote/cutover/20260101T030000Z-1234-${sha_payload}/database.sql"

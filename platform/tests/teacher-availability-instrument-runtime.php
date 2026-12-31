@@ -30,6 +30,9 @@ $courseB = (int) $second['introductory_course_id'];
 $third = $catalogue->setupInstrument(array('name' => 'Runtime Scope C ' . $suffix, 'standard_duration_minutes' => 30, 'gap_between_lessons_minutes' => 0, 'introductory_lesson_billing' => 'free'));
 $instrumentC = (int) $third['instrument_id'];
 $courseC = (int) $third['introductory_course_id'];
+$fourth = $catalogue->setupInstrument(array('name' => 'Runtime Scope D ' . $suffix, 'standard_duration_minutes' => 30, 'gap_between_lessons_minutes' => 0, 'introductory_lesson_billing' => 'free'));
+$instrumentD = (int) $fourth['instrument_id'];
+$courseD = (int) $fourth['introductory_course_id'];
 
 $teacher = (new TeacherService())->create(array('display_name' => 'Runtime instrument scope ' . $suffix, 'email' => 'runtime-scope-' . $suffix . '@example.invalid', 'timezone' => 'UTC'));
 $now = gmdate('Y-m-d H:i:s');
@@ -37,6 +40,7 @@ $assert($wpdb->insert($p . 'teacher_onboarding_states', array('teacher_id' => $t
 (new TeachingEligibilityService())->setEligibility(array('teacher_id' => $teacher, 'course_id' => $courseA, 'status' => 'active', 'reason_code' => 'runtime_fixture'));
 (new TeachingEligibilityService())->setEligibility(array('teacher_id' => $teacher, 'course_id' => $courseB, 'status' => 'active', 'reason_code' => 'runtime_fixture'));
 (new TeachingEligibilityService())->setEligibility(array('teacher_id' => $teacher, 'course_id' => $courseC, 'status' => 'active', 'reason_code' => 'runtime_fixture'));
+(new TeachingEligibilityService())->setEligibility(array('teacher_id' => $teacher, 'course_id' => $courseD, 'status' => 'active', 'reason_code' => 'runtime_fixture'));
 (new TeacherAcceptingStateService())->set(array('teacher_id' => $teacher, 'state' => 'accepting', 'reason_code' => 'runtime_fixture'));
 
 $availability = new TeacherAvailabilityService();
@@ -178,5 +182,59 @@ $assert($newFridayState === 'preferred', 'A newly added period must carry the pr
 
 $legacy = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}teacher_availability_rules WHERE teacher_id=%d AND instrument_id IS NULL AND status='active'", $teacher));
 $assert($legacy === 1, 'Planner saves must never retire or rewrite the legacy unscoped rule.');
+
+// Materialising inherited unscoped periods must preserve a matching period's
+// requestable state and leave the shared unscoped rules untouched; a newly
+// added period is still preferred.
+wp_set_current_user($admin);
+$availability->setRecurringRule(array('teacher_id' => $teacher, 'weekday' => 2, 'local_start_time' => '04:00:00', 'local_end_time' => '05:00:00', 'state' => 'requestable', 'timezone' => 'UTC', 'status' => 'active', 'reason_code' => 'runtime_legacy_requestable'));
+$unscopedBefore = $wpdb->get_results($wpdb->prepare("SELECT id,weekday,local_start_time,local_end_time,state,status,version FROM {$p}teacher_availability_rules WHERE teacher_id=%d AND instrument_id IS NULL AND status='active' ORDER BY id", $teacher), ARRAY_A);
+$assert(is_array($unscopedBefore) && count($unscopedBefore) === 2, 'Two active legacy unscoped rules must exist before inherited materialisation.');
+wp_set_current_user((int) $teacherUser);
+$availability->replaceOwnWeeklySchedule($instrumentD, array(
+    array('weekday' => 1, 'start' => '06:00', 'end' => '07:00'),
+    array('weekday' => 2, 'start' => '04:00', 'end' => '05:00'),
+    array('weekday' => 2, 'start' => '06:00', 'end' => '07:00'),
+));
+$dRows = $wpdb->get_results($wpdb->prepare("SELECT weekday,local_start_time,local_end_time,state FROM {$p}teacher_availability_rules WHERE teacher_id=%d AND instrument_id=%d AND status='active' ORDER BY weekday,local_start_time", $teacher, $instrumentD), ARRAY_A);
+$assert(is_array($dRows) && count($dRows) === 3, 'Materialising inherited periods must persist three explicit instrument rules.');
+$assert($dRows[0]['weekday'] === '1' && $dRows[0]['local_start_time'] === '06:00:00' && $dRows[0]['state'] === 'preferred', 'Inherited preferred period must stay preferred when materialised.');
+$assert($dRows[1]['weekday'] === '2' && $dRows[1]['local_start_time'] === '04:00:00' && $dRows[1]['state'] === 'requestable', 'Matching inherited requestable period must remain requestable when materialised.');
+$assert($dRows[2]['weekday'] === '2' && $dRows[2]['local_start_time'] === '06:00:00' && $dRows[2]['state'] === 'preferred', 'New period alongside inherited materialisation must be preferred.');
+$assert($availability->coverage($teacher, $monday . ' 06:15:00', $monday . ' 06:45:00', $instrumentD) === 'preferred', 'Materialised inherited preferred period must remain effective.');
+$assert($availability->coverage($teacher, $tuesday . ' 04:15:00', $tuesday . ' 04:45:00', $instrumentD) === 'requestable', 'Materialised inherited requestable period must remain effective as requestable.');
+$assert($availability->coverage($teacher, $tuesday . ' 06:15:00', $tuesday . ' 06:45:00', $instrumentD) === 'preferred', 'New period next to inherited materialisation must become effective as preferred.');
+$unscopedAfter = $wpdb->get_results($wpdb->prepare("SELECT id,weekday,local_start_time,local_end_time,state,status,version FROM {$p}teacher_availability_rules WHERE teacher_id=%d AND instrument_id IS NULL AND status='active' ORDER BY id", $teacher), ARRAY_A);
+$assert($unscopedAfter === $unscopedBefore, 'Saving a materialised instrument schedule must not retire or rewrite the shared unscoped rules.');
+
+// A failed availability projection must render the unavailable state with no
+// editable save form; after storage recovers the existing rules are untouched
+// and cannot have been cleared by a failed-load empty save.
+if (!function_exists('dzn_theme_platform_teacher_availability_planner')) { require_once dirname(__DIR__, 2) . '/theme/inc/platform-bridge.php'; }
+if (!function_exists('dzn_theme_nonce_field')) { require_once dirname(__DIR__, 2) . '/theme/inc/nonce.php'; }
+$catalogueRows = array((object) array('selected' => true, 'instrument_id' => $instrumentA, 'instrument' => 'Runtime Scope A'));
+$plannerBefore = dzn_theme_platform_teacher_availability_planner($teacher, $catalogueRows, array(), array(), 0, 'UTC');
+$assert(isset($plannerBefore['available']) && $plannerBefore['available'] === true, 'Planner must load normally before the unreadable-read fixture.');
+$ruleCountBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}teacher_availability_rules WHERE teacher_id=%d AND status='active'", $teacher));
+$hiddenTable = $p . 'teacher_availability_rules__runtime_hidden';
+$assert($wpdb->query("RENAME TABLE {$p}teacher_availability_rules TO {$hiddenTable}") !== false, 'Could not hide availability rules for the failed-read fixture.');
+try {
+    $unavailable = dzn_theme_platform_teacher_availability_planner($teacher, $catalogueRows, array(), array(), 0, 'UTC');
+    $assert(isset($unavailable['available']) && $unavailable['available'] === false, 'An unreadable availability projection must be reported unavailable, not as an empty schedule.');
+    $renderPlanner = static function (array $plannerModel): string {
+        $args = array('model' => array('profile' => array('timezone' => 'UTC'), 'availability_planner' => $plannerModel));
+        ob_start();
+        include dirname(__DIR__, 2) . '/theme/template-parts/teacher-portal/availability-planner.php';
+        return (string) ob_get_clean();
+    };
+    $unavailableHtml = $renderPlanner($unavailable);
+    $assert(!str_contains($unavailableHtml, 'data-dzn-ap-form') && !str_contains($unavailableHtml, 'planner_ready'), 'A failed availability read must not render an editable save form.');
+    $assert(str_contains($unavailableHtml, 'خوانده نشد') || str_contains($unavailableHtml, 'در دسترس نیست'), 'A failed availability read must render an unavailable state instead of an empty schedule.');
+} finally {
+    $assert($wpdb->query("RENAME TABLE {$hiddenTable} TO {$p}teacher_availability_rules") !== false, 'Could not restore availability rules after the failed-read fixture.');
+}
+$ruleCountAfter = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}teacher_availability_rules WHERE teacher_id=%d AND status='active'", $teacher));
+$assert($ruleCountAfter === $ruleCountBefore, 'A failed availability load followed by storage recovery must leave saved rules untouched.');
+$assert($availability->coverage($teacher, $tuesday . ' 04:15:00', $tuesday . ' 04:45:00', $instrumentD) === 'requestable', 'Saved requestable availability must remain effective after failed-read recovery.');
 
 echo "Teacher instrument availability runtime passed\n";

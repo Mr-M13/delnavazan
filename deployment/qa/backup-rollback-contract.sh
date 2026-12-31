@@ -1546,10 +1546,11 @@ case "$out" in
   *) fail "interrupted swap did not name the failure: $out" ;;
 esac
 [[ -f "$swap_fail_home/domains/delnavazan.com/public_html/live-marker.txt" ]] || fail 'interrupted swap did not recover the previous live tree'
-compgen -G "$swap_fail_home/domains/delnavazan.com/.dzn-restore-*" >/dev/null && fail 'interrupted swap left a staging directory behind'
+if find "$swap_fail_home/domains/delnavazan.com" -maxdepth 1 -name '.dzn-restore-*' ! -name '.dzn-restore-recovery-required' -print -quit 2>/dev/null | grep -q .; then fail 'interrupted swap left a staging directory behind'; fi
 compgen -G "$swap_fail_home/domains/delnavazan.com/public_html.dzn-pre-restore-*" >/dev/null && fail 'interrupted swap left a duplicate previous tree after recovery'
 [[ -f "$swap_fail_home/domains/delnavazan.com/public_html/.maintenance" ]] || fail 'interrupted swap left the live tree without maintenance mode'
-pass 'interrupted swap recovers the live tree, removes private staging and leaves maintenance active'
+[[ -f "$swap_fail_home/domains/delnavazan.com/.dzn-restore-recovery-required" ]] || fail 'interrupted swap after database import did not write the restore recovery hold'
+pass 'interrupted swap recovers the live tree, removes private staging, writes the recovery hold and leaves maintenance active'
 
 # Backup refuses a tree missing the Delnavazan theme asset restore now requires.
 theme_fail_home="$(fresh_home 'backup-theme-missing')"

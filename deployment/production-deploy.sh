@@ -286,6 +286,16 @@ if ! printf '%s\n' "$mutation_lock_token" > "$mutation_lock_owner" 2>/dev/null |
   echo 'FAIL could not record shared mutation lock ownership' >&2
   exit 1
 fi
+restore_recovery_marker="$(dirname "$root_real")/.dzn-restore-recovery-required"
+assert_no_restore_recovery_hold(){
+  local marker="$1" action="${2:-deployment}"
+  if [[ -e "$marker" || -L "$marker" ]]; then
+    echo "FAIL restore recovery hold is present at $marker; a failed restore may have left the database modified. Operator must verify production and remove the hold before $action." >&2
+    return 1
+  fi
+  return 0
+}
+assert_no_restore_recovery_hold "$restore_recovery_marker" deployment || exit 1
 # Bind the baseline to the shared lock: a restore/deploy cannot complete between
 # this recapture and the backup/export/swap while the lock is held.
 capture_live_baseline || { echo 'FAIL live production baseline could not be re-captured under the shared mutation lock' >&2; exit 1; }

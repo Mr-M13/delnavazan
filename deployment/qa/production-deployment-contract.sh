@@ -75,6 +75,9 @@ need "$deploy" 'dzn-upload-cutover-backup.sh'
 need "$deploy" '[[ -x "$cutover_uploader" ]]'
 need "$deploy" "DZN_CUTOVER_BACKUP_REMOTE='rclone-crypt:delnavazan-rollback-points/cutover'"
 need "$deploy" 'encrypted pre-deployment cutover backup upload failed; no production change was made'
+need "$deploy" 'bash "$cutover_uploader" "$backup" ||'
+need "$ROOT/docs/BACKUP-ROLLBACK-RUNBOOK.md" 'status=degraded mode=report'
+need "$ROOT/docs/BACKUP-ROLLBACK-RUNBOOK.md" 'deploy may proceed'
 need "$install_workflow" 'deployment/qa/upload-cutover-backup.sh:dzn-upload-cutover-backup.sh'
 cutover_line="$(grep -nF 'bash "$cutover_uploader" "$backup"' "$deploy" | head -1 | cut -d: -f1)"
 mutation_line="$(grep -nF 'deployment_mutation_started=1' "$deploy" | tail -1 | cut -d: -f1)"

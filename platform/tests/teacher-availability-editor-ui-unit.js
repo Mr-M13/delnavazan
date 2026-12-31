@@ -405,5 +405,28 @@
     dom.emptyForm.dispatch('submit', emptyConfirm);
     assert(emptyConfirm.prevented === false && dom.unsaved.hidden === true && beforeUnload().prevented === false, 'Confirming the explicit empty action must clear dirty state and suppress the native prompt');
 
+    // An inherited instrument schedule carries the same requestable row state through save serialization.
+    const inheritedPayload = {
+        instruments: { 3: { id: 3, name: 'Inherited', status: 'inherit', days: {
+            1: [], 2: [], 3: [], 4: [], 5: [], 6: [{ start: '07:00', end: '08:00', state: 'requestable' }], 7: [],
+        } } },
+        labels: { days: { 1: 'دوشنبه', 2: 'سه‌شنبه', 3: 'چهارشنبه', 4: 'پنجشنبه', 5: 'جمعه', 6: 'شنبه', 7: 'یکشنبه' } },
+        selected: 3,
+        timezone: 'UTC',
+        intake: 0,
+    };
+    const inheritedDom = makeRoot(inheritedPayload);
+    const inheritedDocument = {
+        querySelectorAll(selector) { return selector === '[data-dzn-planner-root]' ? [inheritedDom.root] : []; },
+        createElement(tagName) { return new Element(tagName); },
+    };
+    const inheritedWindow = { confirm: () => true, addEventListener() {} };
+    vm.runInNewContext(source, { document: inheritedDocument, window: inheritedWindow, console, String, Number, Object, Array, Math, JSON, Error }, { filename: 'availability-planner.js' });
+    const inheritedSubmit = { prevented: false, preventDefault() { this.prevented = true; } };
+    inheritedDom.form.dispatch('submit', inheritedSubmit);
+    assert(inheritedSubmit.prevented === false, 'Inherited instrument schedule must submit unchanged');
+    const inheritedSerialized = JSON.parse(inheritedDom.rangesField.value);
+    assert(inheritedSerialized.length === 1 && inheritedSerialized[0].weekday === 6 && inheritedSerialized[0].start === '07:00' && inheritedSerialized[0].end === '08:00' && inheritedSerialized[0].state === 'requestable', 'Inherited requestable period must keep its state on serialization');
+
     console.log('Teacher availability editor UI unit passed');
 })();

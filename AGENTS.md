@@ -114,7 +114,10 @@ how OpenCode must use them.
   automatic rollback and operator restore share the host mutation lock
   `$(dirname "$DZN_ROOT")/.dzn-production-mutation.lock` across mutation and maintenance so they
   cannot overlap or clear each other's maintenance state; keep the deployment lock and restore lock
-  controls in place.
+  controls in place. A failed restore after database import has started writes a durable sibling
+  recovery hold `.dzn-restore-recovery-required`; deploy and automatic rollback check it under the
+  shared lock and refuse until an operator verifies recovery and removes it (only a successful
+  restore clears it).
 - Do not access or disclose deployment secrets, and do not run direct production deploy scripts or
   production writes outside audited GitHub workflows.
 - Corrective production commands are dispatched the same way: from `main`, in the protected
@@ -1509,7 +1512,10 @@ is optional strict parity. Docker is required only for the runtime suites.
   manifest-last, aborts deploy before mutation on failure, preserves local backups and applies
   report-only latest-2 complete cutover retention under existing `<DZN_BACKUP_REMOTE>/cutover`
   (exact `DZN_BACKUP_PRUNE_ENABLED=1` enables purge after verified manifest and payload checks;
-  incomplete/unrelated preserved). Its offline
+  incomplete/unrelated preserved). After a new point is verified, report-mode historical retention
+  inventory/plan faults are emitted as `status=degraded mode=report` `CUTOVER_OFFSITE=ok` without
+  purge (so deploy is not blocked by an older damaged point), while enforcement remains fail-closed
+  without purging. Its offline
   contract `bash deployment/qa/upload-cutover-backup-contract.sh` runs in the PR gate
   production-tooling step.
   The protected read-only release diagnostic reports metadata-only operational verification for

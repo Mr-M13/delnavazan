@@ -106,7 +106,14 @@ and preserves the current lock. If the lock exists, a deploy/rollback refuses to
 second layer behind the workflow's non-cancelling concurrency group. Locks can remain after an
 abrupt host/runner termination **or deliberately**: restore preserves its private target-root
 restore lock and the shared production mutation lock when a failed swap/config recovery is
-uncertain until an operator verifies recovery. Before removing any stale `.deployment.lock`,
+uncertain until an operator verifies recovery. In addition, any failed restore after database import
+has started writes a durable sibling restore recovery hold
+(`$(dirname "$DZN_ROOT")/.dzn-restore-recovery-required`, i.e.
+`$HOME/domains/delnavazan.com/.dzn-restore-recovery-required`). Deploy and automatic rollback check
+that hold under the shared mutation lock and refuse before backup, prune or maintenance changes;
+neither ordinary deploy nor rollback removes it. A successful restore clears the hold after its
+verification, otherwise the operator must verify the database/site, leave maintenance active as
+required, and explicitly remove the hold only after confirming recovery. Before removing any stale `.deployment.lock`,
 `.dzn-restore-*.lock` or sibling `.dzn-production-mutation.lock`, prove no deployment workflow is
 queued/running (`gh run list --workflow deploy-production.yml`), no deploy, automatic-rollback or
 operator restore process is alive on the host, and no active restore/uncertain-maintenance recovery
@@ -455,7 +462,11 @@ the complete local preflight backup (`database.sql`, `application-files.tar.gz`,
 - never deletes local backups and applies remote cutover retention report-only by default
   (`DZN_BACKUP_PRUNE_ENABLED=0`, emitting `CUTOVER_PLANNED_REMOTE_PRUNE` names); exact `1` keeps the
   newest 2 complete cutover copies and purges only older complete timestamp directories, never
-  incomplete or unrelated remote content. `dzn-upload-cutover-backup.sh` is installed by the
+  incomplete or unrelated remote content. A verified new point is not blocked by historical
+  retention inventory/plan faults in report mode: the uploader emits a `WARN`, reports
+  `CUTOVER_RETENTION ... status=degraded mode=report` and `CUTOVER_OFFSITE=ok` without purging so
+  deploy may proceed; enforcement (`DZN_BACKUP_PRUNE_ENABLED=1`) remains fail-closed on any
+  inventory/plan fault and never purges on failure. `dzn-upload-cutover-backup.sh` is installed by the
   same protected host-tooling workflow; no new remote account, destination or OAuth scope is added.
 
 ### Host storage growth

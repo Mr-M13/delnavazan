@@ -53,6 +53,7 @@ JSON
 }
 setup_home(){
   rm -rf "$root" "$backup"
+  rm -f "$(dirname "$root")/.dzn-restore-recovery-required"
   mkdir -p "$root/wp-content/plugins/delnavazan-platform" \
     "$root/wp-content/themes/delnavazan-theme/assets/css" "$backup/db-points" "$backup/points" "$state"
   printf '%s\n' '<?php' "define('DB_NAME', 'wptest');" "define('DB_USER', 'wp');" "define('DB_PASSWORD', 'pw');" "define('DB_HOST', 'localhost');" > "$root/wp-config.php"
@@ -143,7 +144,8 @@ grep -Fq 'application files unchanged' <<< "$out" || fail 'database-only dry-run
 [[ "$(cat "$root/live-marker.txt")" == 'live-before' ]] || fail 'database-only dry-run changed live files'
 pass 'database-only dry-run verifies the format 2 point without mutation'
 
-# real restore imports the database and leaves live application files untouched
+# real restore imports the database, leaves live application files untouched and clears a stale hold
+printf 'restore_failed_at=old point=old\n' > "$(dirname "$root")/.dzn-restore-recovery-required"
 out="$(run_restore --database-only --point 20261231T052300Z --confirm RESTORE 2>&1)" || fail "database-only restore failed: $out"
 grep -Fq 'RESTORE=ok mode=database-only point=20261231T052300Z' <<< "$out" || fail 'database-only restore marker missing'
 grep -Fq 'FILES=unchanged' <<< "$out" || fail 'database-only restore did not report unchanged files'
@@ -151,6 +153,7 @@ grep -qE 'maintenance-mode activate' "$state/log" || fail 'database-only restore
 grep -qE 'db import' "$state/log" || fail 'database-only restore did not import database'
 [[ "$(cat "$root/live-marker.txt")" == 'live-before' ]] || fail 'database-only restore changed live files'
 [[ ! -e "$root/.maintenance" ]] || fail 'database-only restore left maintenance marker after success'
+[[ ! -e "$(dirname "$root")/.dzn-restore-recovery-required" ]] || fail 'verified restore did not clear stale restore recovery hold'
 [[ -s "$backup/restore.log" ]] || fail 'database-only restore did not append restore.log'
 grep -Fq 'restore=ok mode=database-only' "$backup/restore.log" || fail 'restore.log missing mode=database-only success marker'
 if find "$(dirname "$root")" -maxdepth 1 -name '.dzn-restore-*' -print -quit 2>/dev/null | grep -q .; then fail 'database-only restore created file staging directory'; fi
@@ -240,6 +243,8 @@ grep -qE 'maintenance-mode activate' "$state/log" || fail 'post-import schema-ch
 grep -qE 'db import' "$state/log" || fail 'post-import schema-change test did not import database'
 ! grep -qE 'maintenance-mode deactivate' "$state/log" || fail 'post-import schema-change refusal deactivated maintenance'
 [[ -f "$root/.maintenance" ]] || fail 'post-import schema-change refusal did not leave maintenance active'
+[[ -f "$(dirname "$root")/.dzn-restore-recovery-required" ]] || fail 'post-import schema-change refusal did not write restore recovery hold'
+grep -Fq 'restore_failed_at=' "$(dirname "$root")/.dzn-restore-recovery-required" || fail 'restore recovery hold missing failure marker'
 [[ ! -e "$backup/restore.log" ]] || fail 'post-import schema-change refusal appended restore log'
 pass 'database-only restore refuses schema change during import before reopening and keeps maintenance active'
 
@@ -313,8 +318,11 @@ grep -Fq 'database import failed' <<< "$out" || fail "database-only import failu
 [[ "$(cat "$root/live-marker.txt")" == 'live-before' ]] || fail 'failed database-only restore changed live files'
 [[ -f "$root/.maintenance" ]] || fail 'failed database-only restore did not leave maintenance active'
 grep -Fq 'PHP_INT_MAX' "$root/.maintenance" || fail 'failed database-only restore did not restore persistent maintenance barrier'
+[[ -f "$(dirname "$root")/.dzn-restore-recovery-required" ]] || fail 'failed database-only restore did not write restore recovery hold'
+grep -Fq 'restore_failed_at=' "$(dirname "$root")/.dzn-restore-recovery-required" || fail 'failed restore recovery hold missing failure marker'
+grep -Fq 'point=20261231T052300Z' "$(dirname "$root")/.dzn-restore-recovery-required" || fail 'failed restore recovery hold missing point identity'
 if [[ -e "$backup/restore.log" ]] && grep -Fq 'restore=ok' "$backup/restore.log"; then fail 'failed database-only restore appended a success log'; fi
-pass 'failed database-only import keeps maintenance active and live files untouched'
+pass 'failed database-only import keeps maintenance active, writes recovery hold and leaves live files untouched'
 
 # --force accepts a live build mismatch for database-only restore, imports the
 # database, and proves the unchanged live tree still reports the deployed build.

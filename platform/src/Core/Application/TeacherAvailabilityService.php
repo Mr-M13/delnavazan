@@ -75,16 +75,36 @@ final class TeacherAvailabilityService {
             if (!$profile || (string) $profile->status !== 'active') throw new \InvalidArgumentException('Active availability profile required');
             $timezone = $this->authorityTimezone((string) $profile->timezone);
             $profile = $this->profileForMutation($teacher, $timezone);
-            // Lock this instrument's existing active rules and keep every exact
-            // unchanged period row in place. Untouched rules retain their IDs,
-            // versions and state (including requestable); only removed/changed
-            // periods are retired, and only new/changed periods are inserted as
-            // preferred. Legacy/unscoped rules and other instruments are untouched.
-            $existingRules = $this->repo->activeRulesForUpdate($teacher, $instrument);
+            // Lock this Teacher's active rules and keep every exact unchanged
+            // instrument-scoped period row in place. Untouched rows retain their
+            // IDs, versions and state. When the instrument is not configured and
+            // has no explicit rules, the planner renders inherited unscoped
+            // periods; materialising a matching submitted period preserves that
+            // inherited row's state (including requestable) without modifying the
+            // shared unscoped rule itself. Only removed/changed explicit periods
+            // are retired, and new/changed periods are inserted as preferred.
+            $activeRules = $this->repo->activeRulesForUpdate($teacher, null);
+            $configured = $this->repo->instrumentConfigured($teacher, $instrument);
+            $existingRules = array();
+            $unscopedRules = array();
+            foreach ($activeRules as $activeRule) {
+                $scopeInstrument = isset($activeRule->instrument_id) && $activeRule->instrument_id !== null ? (int) $activeRule->instrument_id : null;
+                if ($scopeInstrument === $instrument) {
+                    $existingRules[] = $activeRule;
+                } elseif ($scopeInstrument === null) {
+                    $unscopedRules[] = $activeRule;
+                }
+            }
+            $inheritedRules = (!$configured && !$existingRules) ? $unscopedRules : array();
             $availableByKey = array();
             foreach ($existingRules as $existingRule) {
                 $key = (int) $existingRule->weekday . '|' . (string) $existingRule->local_start_time . '|' . (string) $existingRule->local_end_time . '|' . (string) $existingRule->timezone;
                 $availableByKey[$key][] = $existingRule;
+            }
+            $inheritedByKey = array();
+            foreach ($inheritedRules as $inheritedRule) {
+                $key = (int) $inheritedRule->weekday . '|' . (string) $inheritedRule->local_start_time . '|' . (string) $inheritedRule->local_end_time . '|' . (string) $inheritedRule->timezone;
+                $inheritedByKey[$key][] = $inheritedRule;
             }
             $keepRuleIds = array();
             $newRanges = array();
@@ -97,7 +117,14 @@ final class TeacherAvailabilityService {
                     $keepRuleIds[] = (int) $keptRule->id;
                     continue;
                 }
-                $newRanges[] = array('weekday' => (int) $range['weekday'], 'start' => $startTime, 'end' => $endTime);
+                $state = 'preferred';
+                if (!empty($inheritedByKey[$key])) {
+                    $inheritedRule = array_shift($inheritedByKey[$key]);
+                    if (in_array((string) $inheritedRule->state, array('preferred', 'requestable'), true)) {
+                        $state = (string) $inheritedRule->state;
+                    }
+                }
+                $newRanges[] = array('weekday' => (int) $range['weekday'], 'start' => $startTime, 'end' => $endTime, 'state' => $state);
             }
             $this->repo->retireOwnInstrumentRules($teacher, $instrument, $now, $actor, 'teacher_self_service_instrument_cleared', $keepRuleIds);
             // Mark the instrument as configured even when the list is empty. This is
@@ -110,7 +137,7 @@ final class TeacherAvailabilityService {
                     'weekday' => (int) $range['weekday'],
                     'local_start_time' => $range['start'],
                     'local_end_time' => $range['end'] === '24:00:00' ? '2400' : $range['end'],
-                    'state' => 'preferred',
+                    'state' => $range['state'],
                     'timezone' => $timezone,
                     'status' => 'active',
                     'reason_code' => 'teacher_self_service_schedule',

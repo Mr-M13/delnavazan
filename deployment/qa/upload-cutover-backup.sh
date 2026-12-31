@@ -6,6 +6,9 @@
 # Retention is report-only by default (DZN_BACKUP_PRUNE_ENABLED=0) and keeps
 # the newest 2 complete off-site cutover copies when enabled. Incomplete remote
 # copies are never pruned. Existing local backups are never deleted here.
+# Report-mode retention inventory/plan faults are surfaced as status=degraded
+# after the new point is verified, without blocking deployment or purging;
+# enforcement remains fail-closed on any inventory/plan fault.
 set -Eeuo pipefail
 
 readonly POINT_RE='^[0-9]{8}T[0-9]{6}Z-[0-9]+-[0-9a-f]{40}$'
@@ -15,6 +18,14 @@ readonly KEEP=2
 readonly ROLLBACK_SUFFIX='word=false'
 
 fail(){ printf 'CUTOVER_OFFSITE=failed (%s)\n' "$1" >&2; exit 1; }
+retention_fail(){
+  local reason="$1"
+  if [[ "${prune_enabled:-0}" == '1' ]]; then fail "$reason"; fi
+  printf 'WARN  cutover retention report degraded: %s\n' "$reason" >&2
+  printf 'CUTOVER_RETENTION kind=cutover status=degraded mode=report complete=unknown kept=0 planned_prune=0 pruned=0\n'
+  printf 'CUTOVER_OFFSITE=ok point=%s\n' "${name:-unknown}"
+  exit 0
+}
 
 [[ $# == 1 ]] || fail 'usage: upload-cutover-backup.sh <absolute-cutover-backup-directory>'
 backup="$1"
@@ -227,7 +238,7 @@ cutover_remote_verify_point(){
 
 # Inventory complete remote cutover copies for report/enforce retention.
 if ! dirs="$("$rclone_bin" lsf --dirs-only --max-depth 1 "$remote" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
-  fail 'cannot list remote cutover points for retention'
+  retention_fail 'cannot list remote cutover points for retention'
 fi
 complete=''
 verify_payload=0
@@ -236,25 +247,25 @@ if [[ "$prune_enabled" == '1' ]]; then verify_payload=1; fi
 # two same-name remote objects. Reject ambiguous duplicate names instead of
 # collapsing them, so verification and purge can never address different objects.
 if ! dirs="$(printf '%s\n' "$dirs" | sed 's:/$::')"; then
-  fail 'remote cutover retention could not normalize point directory names; refusing unsafe prune'
+  retention_fail 'remote cutover retention could not normalize point directory names; refusing unsafe prune'
 fi
 if ! dupes="$(printf '%s\n' "$dirs" | LC_ALL=C sort | uniq -d)"; then
-  fail 'remote cutover retention duplicate-name check failed; refusing unsafe prune'
+  retention_fail 'remote cutover retention duplicate-name check failed; refusing unsafe prune'
 fi
 if [[ -n "$dupes" ]]; then
-  fail 'remote cutover retention inventory has ambiguous duplicate point names; refusing unsafe prune'
+  retention_fail 'remote cutover retention inventory has ambiguous duplicate point names; refusing unsafe prune'
 fi
 while IFS= read -r entry; do
   entry="${entry%/}"
   [[ "$entry" =~ $POINT_RE ]] || continue
   if ! flist="$("$rclone_bin" lsf --max-depth 1 "$remote/$entry" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
-    fail "cannot list remote cutover point for retention: $entry"
+    retention_fail "cannot list remote cutover point for retention: $entry"
   fi
   if ! file_dupes="$(printf '%s\n' "$flist" | LC_ALL=C sort | uniq -d)"; then
-    fail "remote cutover retention duplicate-file check failed for point: $entry; refusing unsafe prune"
+    retention_fail "remote cutover retention duplicate-file check failed for point: $entry; refusing unsafe prune"
   fi
   if [[ -n "$file_dupes" ]]; then
-    fail "remote cutover retention inventory has ambiguous duplicate files for point: $entry"
+    retention_fail "remote cutover retention inventory has ambiguous duplicate files for point: $entry"
   fi
   ok=1
   for file in "${required[@]}" manifest.json; do
@@ -262,12 +273,12 @@ while IFS= read -r entry; do
   done
   if (( ok == 0 )); then
     if grep -Fxq -- 'manifest.json' <<< "$flist"; then
-      fail "remote cutover retention found a manifest-bearing point with missing required files: $entry"
+      retention_fail "remote cutover retention found a manifest-bearing point with missing required files: $entry"
     fi
     continue
   fi
   if ! cutover_remote_verify_point "$rclone_bin" "$remote" "$entry" "$verify_payload"; then
-    fail 'remote cutover retention inventory is incomplete or corrupt; refusing unsafe prune'
+    retention_fail 'remote cutover retention inventory is incomplete or corrupt; refusing unsafe prune'
   fi
   complete="${complete}${entry}"$'\n'
 done <<< "$dirs"
@@ -278,7 +289,7 @@ if [[ -n "$complete" ]]; then
   # Read the entire sorted inventory in memory without a short-circuiting pipe:
   # a large valid report-mode inventory must never fail on upstream SIGPIPE.
   if ! keep="$(awk -v keep="$KEEP" 'NF { if (++n <= keep) print }' <<< "$complete")"; then
-    fail 'cutover retention plan unavailable; refusing unsafe prune'
+    retention_fail 'cutover retention plan unavailable; refusing unsafe prune'
   fi
 else
   keep=''
@@ -286,22 +297,22 @@ fi
 keep_count="$(awk 'NF{n++} END{print n+0}' <<< "$keep")"
 [[ "$keep_count" =~ ^[0-9]+$ ]] || keep_count=0
 if (( complete_count == 0 || keep_count == 0 )); then
-  fail 'cutover retention plan unavailable; refusing unsafe prune'
+  retention_fail 'cutover retention plan unavailable; refusing unsafe prune'
 fi
 if (( complete_count >= 2 && keep_count < 2 )); then
-  fail 'cutover retention plan below two-point minimum; refusing unsafe prune'
+  retention_fail 'cutover retention plan below two-point minimum; refusing unsafe prune'
 fi
 if ! keep_unique="$(printf '%s\n' "$keep" | LC_ALL=C sort -u)"; then
-  fail 'cutover retention plan unavailable; refusing unsafe prune'
+  retention_fail 'cutover retention plan unavailable; refusing unsafe prune'
 fi
 keep_unique_count="$(awk 'NF{n++} END{print n+0}' <<< "$keep_unique")"
 if (( keep_unique_count != keep_count )); then
-  fail 'cutover retention plan contains duplicates; refusing unsafe prune'
+  retention_fail 'cutover retention plan contains duplicates; refusing unsafe prune'
 fi
 while IFS= read -r entry; do
   [[ -n "$entry" ]] || continue
   if ! grep -Fxq -- "$entry" <<< "$complete"; then
-    fail 'cutover retention plan names an unverified point; refusing unsafe prune'
+    retention_fail 'cutover retention plan names an unverified point; refusing unsafe prune'
   fi
 done <<< "$keep"
 # Build the full purge candidate set before the first deletion; only clean
@@ -313,7 +324,7 @@ while IFS= read -r entry; do
   grep -Fxq -- "$entry" <<< "$keep" || grep_rc=$?
   if (( grep_rc == 0 )); then continue; fi
   if (( grep_rc != 1 )); then
-    fail 'cutover retention keep-membership check failed; refusing unsafe prune'
+    retention_fail 'cutover retention keep-membership check failed; refusing unsafe prune'
   fi
   purge_candidates="${purge_candidates}${entry}"$'\n'
 done <<< "$complete"

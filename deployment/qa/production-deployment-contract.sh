@@ -3,6 +3,7 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 deploy="$ROOT/deployment/production-deploy.sh"
 workflow="$ROOT/.github/workflows/deploy-production.yml"
+install_workflow="$ROOT/.github/workflows/install-production-host-tooling.yml"
 risk_classifier="$ROOT/deployment/qa/deployment-risk-classifier.sh"
 risk_classifier_unit="$ROOT/deployment/qa/deployment-risk-classifier-unit.sh"
 validated_gate="$ROOT/deployment/qa/validated-commit-gate.sh"
@@ -71,8 +72,10 @@ need "$workflow" 'Verify previously validated commit'
 need "$workflow" 'deployment/production-deploy.sh "$TARGET" "$COMMIT_SHA"'
 need "$workflow" 'DZN_CUTOVER_OFFSITE_BACKUP:'
 need "$deploy" 'dzn-upload-cutover-backup.sh'
+need "$deploy" '[[ -x "$cutover_uploader" ]]'
 need "$deploy" "DZN_CUTOVER_BACKUP_REMOTE='rclone-crypt:delnavazan-rollback-points/cutover'"
 need "$deploy" 'encrypted pre-deployment cutover backup upload failed; no production change was made'
+need "$install_workflow" 'deployment/qa/upload-cutover-backup.sh:dzn-upload-cutover-backup.sh'
 cutover_line="$(grep -nF 'bash "$cutover_uploader" "$backup"' "$deploy" | head -1 | cut -d: -f1)"
 mutation_line="$(grep -nF 'deployment_mutation_started=1' "$deploy" | tail -1 | cut -d: -f1)"
 [[ -n "$cutover_line" && -n "$mutation_line" && "$cutover_line" -lt "$mutation_line" ]] || { echo 'FAIL encrypted cutover backup upload must complete before production mutation starts' >&2; exit 1; }

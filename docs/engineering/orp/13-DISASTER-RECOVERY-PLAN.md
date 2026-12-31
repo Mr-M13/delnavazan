@@ -6,6 +6,9 @@ demonstrated under ORP)
 **Procedure reference:** `docs/BACKUP-ROLLBACK-RUNBOOK.md` (authoritative operational steps; not
 duplicated here)
 
+
+**2026-12-31 revised strategy proposal (pending approval):** record [`47`](47-REVISED-GOOGLE-DRIVE-BACKUP-AND-DR-STRATEGY-20261231.md) audits the existing canonical/rclone/UpdraftPlus coverage and proposes consolidation on the existing paid Google Drive subscription with canonical rclone-crypt primary backups, bounded retention, encrypted conditional UpdraftPlus secondary/retirement, and Mac-first isolated O-6 rehearsal (US$0 incremental paid infrastructure). No backup configuration, backup file, production data transfer or paid resource change is made by the proposal; this DR plan and existing controls remain in force until Administrator approval; O-6/ORP-DEP-003 remain OPEN/unwaived and recovery readiness UNVERIFIED.
+
 > **Current status:** The repository contains backup/restore script and workflow tooling, but the
 > latest host backup point, offsite status, restore rehearsal and measured RTO/RPO are **not
 > independently verified**. RPO/RTO below are targets pending Phase 9 evidence.

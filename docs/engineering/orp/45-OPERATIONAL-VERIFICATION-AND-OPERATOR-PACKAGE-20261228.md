@@ -334,6 +334,8 @@ bash deployment/qa/restore-point.sh --point "$POINT" --allow-alt-root --config-o
 
 ### 8.5 O-6 Option B explicit Administrator approval request (prepared 2026-12-31; no resources/data committed)
 
+**Superseded storage/provider proposal (2026-12-31):** by Administrator direction, the revised strategy uses the existing paid Google Drive subscription and investigates the existing Mac for isolated O-6 rehearsal before any additional paid infrastructure; see record [`47`](47-REVISED-GOOGLE-DRIVE-BACKUP-AND-DR-STRATEGY-20261231.md). Do **not** provision the Hetzner/paid VM described in this §8.5 pending review/approval of record 47; no provider/VM/expenditure/data transfer has occurred, and this section remains the historical approval request only.
+
 **Approval status:** **AWAITING EXPLICIT ADMINISTRATOR APPROVAL.** No provider account/VM/network/disk/credential has been provisioned, no expenditure committed and no production backup/data transferred. This section is the single sign-off request for Option B (record `40` §3.2; detailed execution plan §8.4); it does not provision or execute.
 
 | Approval item | Requested bound / acceptance value |

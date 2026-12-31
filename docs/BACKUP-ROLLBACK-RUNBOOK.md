@@ -26,8 +26,9 @@ an agent-side production write, and no agent restores a point or runs the drill 
 (`AGENTS.md` §2, §3). Offline source contracts prove the guards in the PR gate:
 `deployment/qa/backup-rollback-contract.sh` for the tools,
 `deployment/qa/install-host-tooling-contract.sh` for the install workflow,
-`deployment/qa/backup-health-contract.sh` for the read-only health monitor and
-`deployment/qa/upload-cutover-backup-contract.sh` for the encrypted cutover off-site uploader.
+`deployment/qa/backup-health-contract.sh` for the read-only health monitor,
+`deployment/qa/upload-cutover-backup-contract.sh` for the encrypted cutover off-site uploader and
+`deployment/qa/restore-database-point-contract.sh` for verified database-only restore.
 
 ## 1. What the tooling is
 
@@ -40,6 +41,7 @@ an agent-side production write, and no agent restores a point or runs the drill 
 | `.github/workflows/install-production-host-tooling.yml` | GitHub Actions (`production`) | install all four host scripts, append the daily full, hourly database-only and hourly health cron lines, take the first point |
 | `deployment/qa/backup-rollback-contract.sh` | CI and any workstation | source contract: no network, no real WP-CLI |
 | `deployment/qa/install-host-tooling-contract.sh` | CI and any workstation | source contract for the install workflow: no network |
+| `deployment/qa/restore-database-point-contract.sh` | CI and any workstation | source contract for format 2 database-only restore behavior: no network |
 | `deployment/qa/backup-health-contract.sh` | CI and any workstation | source contract for the read-only health monitor: no network |
 | `deployment/qa/upload-cutover-backup-contract.sh` | CI and any workstation | source contract for the encrypted cutover off-site uploader: no network |
 | `docs/BACKUP-ROLLBACK-RUNBOOK.md` | — | this document |
@@ -269,10 +271,9 @@ existing `DZN_BACKUP_REMOTE` environment line; none enables pruning):
 - **Pruning safety:** `DZN_BACKUP_PRUNE_ENABLED` defaults to `0` (report-only retention plan).
   Setting it to exact `1` enables deletion of complete remote points outside the tier plan; the
   script refuses an empty/unavailable retention plan, never prunes incomplete timestamps, and
-  always keeps at least two complete points. Format-2 database-only point restore tooling is
-  pending a separate reviewed implementation; until that lands `restore-point.sh` only restores
-  format-1 full points and an operator must not improvise database-only recovery in production.
-  When delivered it requires the live deployed build/schema pair to match the manifest.
+  always keeps at least two complete points. Database-only format 2 points are restored with
+  `restore-point.sh --database-only` only when the live deployed build/schema pair matches the
+  manifest (see §6); format 1 full points restore both database and files.
 - **Observability:** full points log to `backup-point.log`; database points log to
   `database-point.log`; cron stdout is captured in `cron.log`, `database-cron.log` and
   `health.log`. Each run records `DURATION_MS`, compressed sizes and remote verification markers for
@@ -511,10 +512,9 @@ The tool refuses, changing nothing, when the WordPress root is not a production 
 when WP-CLI is missing, when the deployed build identity is not `main-<12 hex>`, when the schema
 option is not numeric, or when either archive fails gzip, tar or SHA-256 verification. A failed
 full run leaves no half-written point. `--database-only` produces a verified format 2
-database-only point under `db-points`/`db/` with no file archive. Format-2 restore tooling is
-pending a separate reviewed implementation; `restore-point.sh` rejects format 2 today, so
-database-only points are not yet an operator-restorable path (use a matching format-1 full point
-for recovery until that tooling is delivered).
+database-only point under `db-points`/`db/` with no file archive; restore it with
+`restore-point.sh --database-only` against the matching deployed build/schema after the same
+maintenance, safety-export, import and smoke guards described in §6.
 
 ## 6. Restore procedure
 
@@ -580,6 +580,32 @@ What it does, in order:
 9. runs a read-only static HTTP probe (no auth, no cookies) that still answers 200 while
    maintenance mode is on, because the web server serves it without PHP;
 10. deactivates maintenance mode and runs a read-only homepage smoke (HTTP 200, no auth).
+
+### Database-only restore
+
+A format 2 database-only point lives under `$DZN_BACKUP_ROOT/db-points/<UTC>` (fetch the remote
+`<DZN_BACKUP_REMOTE>/db/<UTC>` point into that directory first). Restore only the database with:
+
+```sh
+bash deployment/qa/restore-point.sh --database-only --point <UTC> --dry-run --confirm RESTORE
+bash deployment/qa/restore-point.sh --database-only --point <UTC> --confirm RESTORE
+```
+
+`restore-point.sh --database-only` verifies the format 2 manifest/point kind, the single database
+sidecar/checksum, gzip integrity and a `CREATE TABLE` sanity probe; it checks that the live deployed
+build ID and schema both match the manifest (refusing a mismatch before any mutation unless explicit
+`--force`), requires production environment and a live theme static probe, then applies the same
+maintenance barrier, verified pre-restore safety export, WP-CLI/direct fallback import, cache flush
+and static/homepage smoke as a full restore. A forced build mismatch is accepted before mutation
+only for database-only recovery; after import the script proves the unchanged live tree still
+reports the accepted deployed build and prints `BUILD=live ... (forced database point build ...
+mismatch accepted; application files unchanged)`, never claiming files were restored. No file
+archive is extracted: live application files stay unchanged (`FILES=unchanged`,
+`RESTORE=ok mode=database-only`). If a full-site rollback is required, use a matching format 1 full
+point instead. Omitted `--point` selects the newest complete database point under `db-points/`;
+`--allow-alt-root`/`--config-override` isolated-drill rules in this section apply equally (the
+override and live config must target the same fresh isolated database, and `--database-only` never
+replaces the live `wp-config.php` or other application files).
 
 Maintenance mode answers every anonymous PHP request with HTTP 503, so the homepage check can
 only run after deactivation. If it fails, maintenance is re-activated immediately, the run fails,

@@ -824,7 +824,7 @@ main(){
   "local_fallback_keep": $DZN_BACKUP_KEEP,
   "retention_policy": "hourly24_daily7",
   "database": {"file": "database.sql.gz", "sha256": "$db_sha", "bytes": $db_bytes},
-  "restore_tool": "pending_separate_restore_tooling"
+  "restore_tool": "deployment/qa/restore-point.sh --database-only"
 }
 JSON
     chmod 600 "$DZN_WORK/manifest.json" "$DZN_WORK/database.sql.gz" "$DZN_WORK/database.sql.gz.sha256"

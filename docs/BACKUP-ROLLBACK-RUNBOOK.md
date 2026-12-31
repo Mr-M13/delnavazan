@@ -401,6 +401,12 @@ The push uploads payload files first, verifies their remote SHA-256 values, uplo
 is report-only by default (`DZN_BACKUP_PRUNE_ENABLED=0`); when explicitly enabled it keeps the
 approved tiers with at least two complete points and only purges complete timestamp directories
 (`YYYYMMDDTHHMMSSZ`) outside the plan. Incomplete points and unrelated content are never deleted.
+Remote database-only points live under `<DZN_BACKUP_REMOTE>/db/<stamp>` and encrypted pre-deployment
+cutover copies under `<DZN_BACKUP_REMOTE>/cutover/<backup-name>` (existing remote root subpaths; no
+new remote account, destination or OAuth scope). The read-only production diagnostic reports
+installed script hashes, full/DB/health cron counts and expected schedules, health log sanitized
+summary and remote full/DB/cutover metadata inventories for operational verification without raw
+paths, cron lines, secrets or tokens.
 
 ### Encrypted pre-deployment cutover off-site copy
 
@@ -461,6 +467,14 @@ demonstrated.
 
 The durable copy is the encrypted rclone remote in §4. A local point that exists only under
 `~/backups` is not an off-site backup.
+
+**Install-before-next-deploy ordering:** after any host-tooling change that updates the
+pre-deployment cutover uploader, dispatch `install-production-host-tooling.yml` from the new `main`
+SHA before the next canonical deploy. The deploy intentionally fails closed before any production
+mutation if `~/bin/dzn-upload-cutover-backup.sh` is missing; the existing local newest-1 cutover
+backup remains preserved. The encrypted cutover copies live under the existing
+`<DZN_BACKUP_REMOTE>/cutover` subpath (implementation clarification of the plan's
+`canonical-cutover/` layout wording, with no new remote/OAuth scope).
 
 ### Rotating an exposed rclone credential
 

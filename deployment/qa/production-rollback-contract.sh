@@ -27,6 +27,24 @@ need "$deploy" 'deployment_lock_token='
 need "$deploy" 'deployment_lock_owner="$deployment_lock/owner"'
 need "$deploy" 'release_deployment_lock(){'
 need "$deploy" 'trap release_deployment_lock EXIT'
+need "$deploy" '.dzn-production-mutation.lock'
+need "$deploy" 'another production deployment, rollback or restore holds the shared host mutation lock'
+need "$rollback" '.dzn-production-mutation.lock'
+need "$rollback" 'another production deployment, rollback or restore holds the shared host mutation lock'
+need "$ROOT/deployment/qa/restore-point.sh" '.dzn-production-mutation.lock'
+need "$ROOT/deployment/qa/restore-point.sh" 'another production deployment, rollback or restore holds the shared host mutation lock'
+deploy_mutation_mkdir_line="$(grep -nF 'if ! mkdir -m 700 "$mutation_lock"' "$deploy" | head -1 | cut -d: -f1)"
+deploy_prune_line="$(grep -nF 'prune_deploy_backups ||' "$deploy" | head -1 | cut -d: -f1)"
+deploy_maint_line="$(grep -nF "maintenance-mode activate" "$deploy" | head -1 | cut -d: -f1)"
+[[ -n "$deploy_mutation_mkdir_line" && -n "$deploy_prune_line" && -n "$deploy_maint_line" && "$deploy_mutation_mkdir_line" -lt "$deploy_prune_line" && "$deploy_prune_line" -lt "$deploy_maint_line" ]] || fail 'deploy must acquire shared mutation lock before backup work and maintenance activation'
+rollback_mutation_mkdir_line="$(grep -nF 'if ! mkdir -m 700 "$mutation_lock"' "$rollback" | head -1 | cut -d: -f1)"
+rollback_stage_line="$(grep -nF 'tar -C "$stage/wp-content"' "$rollback" | head -1 | cut -d: -f1)"
+[[ -n "$rollback_mutation_mkdir_line" && -n "$rollback_stage_line" && "$rollback_mutation_mkdir_line" -lt "$rollback_stage_line" ]] || fail 'rollback must acquire shared mutation lock before staging/live work'
+restore_script="$ROOT/deployment/qa/restore-point.sh"
+restore_mutation_mkdir_line="$(grep -nF 'if ! mkdir -m 700 "$mutation_lock"' "$restore_script" | head -1 | cut -d: -f1)"
+restore_maint_line="$(grep -nF 'could not enable, refresh and verify maintenance mode' "$restore_script" | head -1 | cut -d: -f1)"
+restore_import_line="$(grep -nF 'restore_database "$point_dir/$DB_FILE"' "$restore_script" | head -1 | cut -d: -f1)"
+[[ -n "$restore_mutation_mkdir_line" && -n "$restore_maint_line" && -n "$restore_import_line" && "$restore_mutation_mkdir_line" -lt "$restore_maint_line" && "$restore_mutation_mkdir_line" -lt "$restore_import_line" ]] || fail 'restore must acquire shared mutation lock before maintenance/queries/import'
 need "$deploy" 'trap on_exit EXIT'
 need "$deploy" 'dzn_platform_completed_migrations'
 need "$deploy" 'db_compatibility'
@@ -149,9 +167,11 @@ rollback_release_fn="$(awk '/^release_lock\(\)\{/{f=1} f{print} f&&/^}/{exit}' "
   deployment_lock_owner="$deployment_lock/owner"
   deployment_lock_token="token-a"
   eval "$deploy_release_fn"
+  mutation_lock="$lock_test_dir/shared.lock"; mutation_lock_owner="$mutation_lock/owner"; mutation_lock_token="shared-a"
   mkdir -m 700 "$deployment_lock"; printf '%s\n' 'token-a' > "$deployment_lock_owner"
+  mkdir -m 700 "$mutation_lock"; printf '%s\n' 'shared-a' > "$mutation_lock_owner"
   release_deployment_lock
-  [[ ! -e "$deployment_lock" ]] || exit 11
+  [[ ! -e "$deployment_lock" && ! -e "$mutation_lock" ]] || exit 11
   mkdir -m 700 "$deployment_lock"
   release_deployment_lock >/dev/null 2>&1
   [[ -d "$deployment_lock" ]] || exit 12
@@ -164,9 +184,11 @@ rollback_release_fn="$(awk '/^release_lock\(\)\{/{f=1} f{print} f&&/^}/{exit}' "
   lock_owner="$lock/owner"
   lock_owner_token="token-r"
   eval "$rollback_release_fn"
+  mutation_lock="$lock_test_dir/shared-rollback.lock"; mutation_lock_owner="$mutation_lock/owner"; mutation_lock_token="shared-r"
   mkdir -m 700 "$lock"; printf '%s\n' 'token-r' > "$lock_owner"
+  mkdir -m 700 "$mutation_lock"; printf '%s\n' 'shared-r' > "$mutation_lock_owner"
   release_lock
-  [[ ! -e "$lock" ]] || exit 14
+  [[ ! -e "$lock" && ! -e "$mutation_lock" ]] || exit 14
   mkdir -m 700 "$lock"
   release_lock >/dev/null 2>&1
   [[ -d "$lock" ]] || exit 15
@@ -308,6 +330,21 @@ grep -Fq 'another deployment/rollback holds the host lock' "$race_dir/lock.out" 
 [[ ! -e "$race_log" ]] || fail 'held-lock refusal must happen before any live build/database marker read'
 [[ -f "$race_backup_root/.deployment.lock/owner" ]] || fail 'held lock must be preserved'
 rm -f "$race_backup_root/.deployment.lock/owner"; rmdir "$race_backup_root/.deployment.lock"
+
+# 1b. A held shared host mutation lock refuses rollback before any wp/live read or mutation.
+mkdir -p "$race_home/domains/delnavazan.com/.dzn-production-mutation.lock"
+printf '%s\n' 'other-shared-owner' > "$race_home/domains/delnavazan.com/.dzn-production-mutation.lock/owner"
+rm -f "$race_log" "$race_count" "$race_dir/lock.out"
+if env HOME="$race_home" PATH="$race_dir/bin:$PATH" PRODUCTION_SSH_USER='dzn-test' \
+  DZN_TEST_WP_LOG="$race_log" DZN_TEST_WP_COUNT="$race_count" DZN_TEST_WP_MODE='match' \
+  bash "$rollback" "$race_sha" "$race_backup" > "$race_dir/shared_lock.out" 2>&1; then
+  fail 'rollback must refuse when the shared host mutation lock is held'
+fi
+grep -Fq 'shared host mutation lock' "$race_dir/shared_lock.out" || fail 'shared mutation lock refusal message missing for rollback'
+[[ ! -e "$race_log" ]] || fail 'shared mutation lock refusal must happen before any wp/live marker read'
+[[ ! -e "$race_backup_root/.deployment.lock" ]] || fail 'shared mutation lock refusal must release the rollback deployment lock'
+[[ -f "$race_home/domains/delnavazan.com/.dzn-production-mutation.lock/owner" && "$(cat "$race_home/domains/delnavazan.com/.dzn-production-mutation.lock/owner")" == 'other-shared-owner' ]] || fail 'shared mutation lock refusal modified the foreign lock'
+rm -f "$race_home/domains/delnavazan.com/.dzn-production-mutation.lock/owner"; rmdir "$race_home/domains/delnavazan.com/.dzn-production-mutation.lock"
 
 # 2. A DB migration committed after the first check is caught by the pre-swap revalidation.
 if env HOME="$race_home" PATH="$race_dir/bin:$PATH" PRODUCTION_SSH_USER='dzn-test' \

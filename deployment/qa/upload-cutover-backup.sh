@@ -232,14 +232,21 @@ fi
 complete=''
 verify_payload=0
 if [[ "$prune_enabled" == '1' ]]; then verify_payload=1; fi
-# Deduplicate directory names before counting/planning retention: duplicate
-# listings must never count one path twice toward the two-point keep set.
-dirs="$(printf '%s\n' "$dirs" | LC_ALL=C sort -u)"
+# A name-only listing cannot distinguish duplicate output for one object from
+# two same-name remote objects. Reject ambiguous duplicate names instead of
+# collapsing them, so verification and purge can never address different objects.
+dirs="$(printf '%s\n' "$dirs" | sed 's:/$::')"
+if [[ -n "$(printf '%s\n' "$dirs" | LC_ALL=C sort | uniq -d)" ]]; then
+  fail 'remote cutover retention inventory has ambiguous duplicate point names; refusing unsafe prune'
+fi
 while IFS= read -r entry; do
   entry="${entry%/}"
   [[ "$entry" =~ $POINT_RE ]] || continue
   if ! flist="$("$rclone_bin" lsf --max-depth 1 "$remote/$entry" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
     fail "cannot list remote cutover point for retention: $entry"
+  fi
+  if [[ -n "$(printf '%s\n' "$flist" | LC_ALL=C sort | uniq -d)" ]]; then
+    fail "remote cutover retention inventory has ambiguous duplicate files for point: $entry"
   fi
   ok=1
   for file in "${required[@]}" manifest.json; do
@@ -256,7 +263,7 @@ while IFS= read -r entry; do
   fi
   complete="${complete}${entry}"$'\n'
 done <<< "$dirs"
-complete="$(printf '%s' "$complete" | LC_ALL=C sort -r -u)"
+complete="$(printf '%s' "$complete" | LC_ALL=C sort -r)"
 complete_count="$(printf '%s\n' "$complete" | grep -c . || true)"
 [[ "$complete_count" =~ ^[0-9]+$ ]] || complete_count=0
 keep="$(printf '%s\n' "$complete" | grep . | head -n "$KEEP" || true)"

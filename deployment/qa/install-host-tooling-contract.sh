@@ -149,14 +149,16 @@ need "$workflow" '7 3 * * *'
 need "$workflow" "readonly CRON_DB_MARKER='dzn-backup-point.sh\" --database-only'"
 need "$workflow" '23 * * * *'
 need "$workflow" 'database-cron.log'
-need "$workflow" 'crontab -l 2>"$err"'
 need "$workflow" 'read_crontab(){'
 need "$workflow" 'no changes written'
 need "$workflow" 'crontab readback lost an existing unrelated line'
 need "$workflow" 'crontab - <<< "$desired"'
 need "$workflow" 'lock_dir="$HOME/.dzn-host-tooling-cron.lock"'
 need "$workflow" 'existing crontab changed during planning; no changes written'
-need "$workflow" 'no crontab for [^[:space:]]+'
+need "$workflow" 'LC_ALL=C crontab -l >"$out" 2>"$err"'
+need "$workflow" 'no crontab for %s'
+need "$workflow" 'cmp -s "$err" "$expected"'
+need "$workflow" 'id -un'
 need "$workflow" 'grep -Fc -- "${markers[$i]}" <<< "$current"'
 need "$workflow" "labels=('CRON' 'CRON_DB' 'CRON_HEALTH')"
 need "$workflow" "states[\$i]='installed'"
@@ -212,7 +214,15 @@ set -Eeuo pipefail
 state="${CRON_STUB_FILE:?}"; log="${CRON_STUB_LOG:?}"
 if [[ "${1:-}" == '-l' ]]; then
   if [[ "${CRON_STUB_FAIL_READ:-0}" == '1' ]]; then printf 'crontab: permission denied\n' >&2; exit 2; fi
-  if [[ "${CRON_STUB_AMBIGUOUS_READ:-0}" == '1' ]]; then printf '15 2 * * * /usr/bin/true existing-job\n'; printf 'no crontab for tester\nwarning: extra diagnostic\n' >&2; exit 1; fi
+  if [[ "${CRON_STUB_AMBIGUOUS_READ:-0}" == '1' ]]; then printf '15 2 * * * /usr/bin/true existing-job\n'; printf 'no crontab for %s\nwarning: extra diagnostic\n' "$(id -un)" >&2; exit 1; fi
+  if [[ -n "${CRON_STUB_READ_CASE:-}" ]]; then
+    case "$CRON_STUB_READ_CASE" in
+      newline-stdout) printf '\n'; printf 'no crontab for %s\n' "$(id -un)" >&2; exit 1 ;;
+      unterminated-extra) printf 'no crontab for %s\nunexpected-extra' "$(id -un)" >&2; exit 1 ;;
+      wrong-account) printf 'no crontab for someone-else\n' >&2; exit 1 ;;
+      *) exit 99 ;;
+    esac
+  fi
   if [[ "${CRON_STUB_CHANGE_ON_SECOND_READ:-0}" == '1' ]]; then
     count_file="${state}.reads"; reads=0
     if [[ -f "$count_file" ]]; then reads="$(cat "$count_file")"; fi
@@ -224,7 +234,7 @@ if [[ "${1:-}" == '-l' ]]; then
     fi
   fi
   if [[ -f "$state" ]]; then cat "$state"; exit 0; fi
-  printf 'no crontab for tester\n' >&2; exit 1
+  printf 'no crontab for %s\n' "$(id -un)" >&2; exit 1
 fi
 if [[ "${1:-}" == '-' ]]; then
   tmpf="$(mktemp)"; cat > "$tmpf"; printf 'write\n' >> "$log"; mv -f "$tmpf" "$state"; exit 0
@@ -235,7 +245,7 @@ chmod 700 "$cron_bin/crontab"
 run_cron(){
   env HOME="$cron_home" PATH="$cron_bin:$PATH" CRON_STUB_FILE="$cron_state" CRON_STUB_LOG="$cron_log" \
     CRON_STUB_FAIL_READ="${CRON_STUB_FAIL_READ:-0}" CRON_STUB_AMBIGUOUS_READ="${CRON_STUB_AMBIGUOUS_READ:-0}" \
-    CRON_STUB_CHANGE_ON_SECOND_READ="${CRON_STUB_CHANGE_ON_SECOND_READ:-0}" bash "$cron_remote"
+    CRON_STUB_READ_CASE="${CRON_STUB_READ_CASE:-}" CRON_STUB_CHANGE_ON_SECOND_READ="${CRON_STUB_CHANGE_ON_SECOND_READ:-0}" bash "$cron_remote"
 }
 full_line='7 3 * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" >> "$HOME/backups/delnavazan-rollback-points/cron.log" 2>&1'
 db_line='23 * * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" --database-only >> "$HOME/backups/delnavazan-rollback-points/database-cron.log" 2>&1'
@@ -280,6 +290,17 @@ out="$(CRON_STUB_AMBIGUOUS_READ=1 run_cron 2>&1)" || rc=$?
 grep -Fq 'could not read existing crontab safely' <<< "$out" || fail "cron ambiguous-read refusal reason missing: $out"
 [[ ! -s "$cron_log" ]] || fail 'cron ambiguous-read refusal invoked a crontab write'
 cmp -s "$cron_state" "$tmp/cron-state-before" || fail 'cron ambiguous-read refusal modified the existing crontab'
+# 4b) newline-only stdout, unterminated extra stderr and wrong-account absence must all refuse with no write
+for read_case in newline-stdout unterminated-extra wrong-account; do
+  printf '15 2 * * * /usr/bin/true unrelated-job\n' > "$cron_state"
+  cp "$cron_state" "$tmp/cron-state-before"; : > "$cron_log"
+  rc=0
+  out="$(CRON_STUB_READ_CASE="$read_case" run_cron 2>&1)" || rc=$?
+  [[ "$rc" != 0 ]] || fail "cron install accepted malformed absence read case: $read_case"
+  grep -Fq 'could not read existing crontab safely' <<< "$out" || fail "cron malformed-absence refusal missing for $read_case: $out"
+  [[ ! -s "$cron_log" ]] || fail "cron malformed-absence refusal invoked a write for $read_case"
+  cmp -s "$cron_state" "$tmp/cron-state-before" || fail "cron malformed-absence refusal modified state for $read_case"
+done
 # 5) concurrent edit detected by pre-write recheck must refuse with no write
 rm -f "${cron_state}.reads"; : > "$cron_log"
 rc=0

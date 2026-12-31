@@ -110,7 +110,11 @@ how OpenCode must use them.
   External crontab edits must not run concurrently with the install; it cannot restore, and restore
   stays an operator action (§2).
 - Do not dispatch a second production deployment while one is queued or running. On failure,
-  diagnose and use the documented guarded retry or rollback procedure.
+  diagnose and use the documented guarded retry or rollback procedure. Production deploy, guarded
+  automatic rollback and operator restore share the host mutation lock
+  `$(dirname "$DZN_ROOT")/.dzn-production-mutation.lock` across mutation and maintenance so they
+  cannot overlap or clear each other's maintenance state; keep the deployment lock and restore lock
+  controls in place.
 - Do not access or disclose deployment secrets, and do not run direct production deploy scripts or
   production writes outside audited GitHub workflows.
 - Corrective production commands are dispatched the same way: from `main`, in the protected

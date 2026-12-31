@@ -2424,11 +2424,13 @@ mkdir -p "$dup_base"
 copy_remote_point_with_stamp "$remote_point" "$dup_base/20260101T020000Z" 20260101T020000Z
 copy_remote_point_with_stamp "$remote_point" "$dup_base/20260101T010000Z" 20260101T010000Z
 dup_log="$tmp/duplicate-dirs-rclone.log"; : > "$dup_log"
-if ! dup_out="$(run_push_offsite "$dup_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260101T030000Z RCLONE_STUB_DUPLICATE_DIRS=1 RCLONE_STUB_LOG="$dup_log" 2>&1)"; then
-  fail "duplicate remote directory listing broke enforced retention: $dup_out"
+if dup_out="$(run_push_offsite "$dup_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260101T030000Z RCLONE_STUB_DUPLICATE_DIRS=1 RCLONE_STUB_LOG="$dup_log" 2>&1)"; then
+  fail 'push_offsite accepted an ambiguous duplicate remote directory listing'
 fi
-grep -Fq 'RETENTION kind=full complete=3 kept=2 planned_prune=1 pruned=1 mode=enforce' <<<"$dup_out" || fail "duplicate directory listing inflated retention counts: $dup_out"
-[[ -d "$dup_base/20260101T030000Z" && -d "$dup_base/20260101T020000Z" && ! -e "$dup_base/20260101T010000Z" ]] || fail 'duplicate directory listing kept or pruned the wrong distinct points'
-pass 'verified retention rejects damaged manifest-bearing points, accepts legacy format-1 manifests and deduplicates listings'
+grep -Fq 'ambiguous duplicate point directory names' <<<"$dup_out" || fail "duplicate directory listing refusal reason missing: $dup_out"
+grep -Fq 'refusing unsafe prune' <<<"$dup_out" || fail "duplicate directory listing did not refuse prune: $dup_out"
+if grep -Fxq 'purge' "$dup_log"; then fail 'duplicate directory listing still invoked purge'; fi
+[[ -d "$dup_base/20260101T030000Z" && -d "$dup_base/20260101T020000Z" && -d "$dup_base/20260101T010000Z" ]] || fail 'duplicate directory listing refusal deleted an existing point'
+pass 'verified retention rejects damaged manifest-bearing points, accepts legacy format-1 manifests and rejects ambiguous duplicate listings'
 
 printf 'PASS production backup and rollback source contract\n'

@@ -478,14 +478,23 @@ dzn_remote_complete_names(){
     warn "remote retention inventory cannot list remote point directories"
     return 1
   fi
-  # Deduplicate directory names before counting/planning retention: duplicate
-  # listings must never inflate the kept set or mask fewer than two points.
-  dirs="$(printf '%s\n' "$dirs" | LC_ALL=C sort -u)"
+  # A name-only listing cannot distinguish duplicate output for one object from
+  # two same-name remote objects. Reject ambiguous duplicate names instead of
+  # collapsing them, so verification and purge can never address different objects.
+  dirs="$(printf '%s\n' "$dirs" | sed 's:/$::')"
+  if [[ -n "$(printf '%s\n' "$dirs" | LC_ALL=C sort | uniq -d)" ]]; then
+    warn 'remote retention inventory found ambiguous duplicate point directory names'
+    return 1
+  fi
   while IFS= read -r name; do
     name="${name%/}"
     [[ "$name" =~ $POINT_RE ]] || continue
     if ! listing="$("$rclone_bin" lsf --max-depth 1 "$remote_base/$name" --contimeout 15s --timeout 60s "$RCLONE_NO_ASK" 2>/dev/null)"; then
       warn "remote retention inventory cannot list point: $name"
+      return 1
+    fi
+    if [[ -n "$(printf '%s\n' "$listing" | LC_ALL=C sort | uniq -d)" ]]; then
+      warn "remote retention inventory found ambiguous duplicate files in point: $name"
       return 1
     fi
     missing=0
@@ -509,7 +518,7 @@ dzn_remote_complete_names(){
     fi
     complete="${complete}${name}"$'\n'
   done <<< "$dirs"
-  printf '%s' "$complete" | LC_ALL=C sort -r -u
+  printf '%s' "$complete" | LC_ALL=C sort -r
 }
 
 # Emit the retention-kept point names for the given complete names on stdin.

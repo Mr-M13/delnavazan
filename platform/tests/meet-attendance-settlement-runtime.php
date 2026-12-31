@@ -340,7 +340,8 @@ $pendingEnrolmentId=(int)$pendingLessonRow->teacher_assignment_id>0?(int)$wpdb->
 $originalAssignment=(int)$pendingLessonRow->teacher_assignment_id;
 $originalCourse=(int)$pendingLessonRow->course_id;
 $otherAssignmentId=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}teacher_assignments WHERE id<>%d AND enrolment_id<>%d LIMIT 1",$originalAssignment,$pendingEnrolmentId));
-dzn_mas_assert($originalAssignment>0&&$pendingEnrolmentId>0&&$otherAssignmentId>0,'identity refusal fixture requires current and cross-linked Teacher Assignments');
+$otherCourseId=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}courses WHERE id<>%d LIMIT 1",$originalCourse));
+dzn_mas_assert($originalAssignment>0&&$pendingEnrolmentId>0&&$otherAssignmentId>0&&$otherCourseId>0,'identity refusal fixture requires current/cross-linked Teacher Assignments and another known Course');
 $refusalCounts=static function()use($wpdb,$p,$pendingCase,$pendingLesson):array{return array(
     'evidence'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_evidence WHERE case_id=%d",(int)$pendingCase->id)),
     'decisions'=>(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_attendance_decisions WHERE case_id=%d",(int)$pendingCase->id)),
@@ -366,11 +367,13 @@ $crossAssignmentRejected=false;try{$reviewRead->resolveForCommand((int)$pendingC
 dzn_mas_assert($crossAssignmentRejected,'server-side review command gate must refuse a cross-linked Teacher Assignment');
 $assertMutationRefused('cross-linked-assignment');
 dzn_mas_assert($wpdb->update($p.'lessons',array('teacher_assignment_id'=>$originalAssignment),array('id'=>$pendingLesson))===1,'assignment refusal fixture restore failed');
-dzn_mas_assert($wpdb->update($p.'enrolments',array('course_id'=>$originalCourse+1),array('id'=>$pendingEnrolmentId))===1,'course mismatch refusal fixture update failed');
+// Change only the Lesson's Course to another known Course so the Enrolment root
+// remains valid and the request reaches the new Course-match validator itself.
+dzn_mas_assert($wpdb->update($p.'lessons',array('course_id'=>$otherCourseId),array('id'=>$pendingLesson))===1,'course mismatch refusal fixture update failed');
 $courseRejected=false;try{$reviewRead->resolveForCommand((int)$pendingCase->id);}catch(InvalidArgumentException$error){$courseRejected=$error->getMessage()==='attendance_identity_unverified';}
 dzn_mas_assert($courseRejected,'server-side review command gate must refuse a Lesson/Enrolment Course mismatch');
 $assertMutationRefused('course-mismatch');
-dzn_mas_assert($wpdb->update($p.'enrolments',array('course_id'=>$originalCourse),array('id'=>$pendingEnrolmentId))===1,'course refusal fixture restore failed');
+dzn_mas_assert($wpdb->update($p.'lessons',array('course_id'=>$originalCourse),array('id'=>$pendingLesson))===1,'course refusal fixture restore failed');
 $afterRefusal=$refusalCounts();
 dzn_mas_assert($beforeRefusal===$afterRefusal,'identity refusals must not write evidence, decisions, commands, outcomes or case state');
 $review=$read->forOccurrence((int)$pendingOccurrence['lesson_id'],(int)$pendingOccurrence['version_id']);

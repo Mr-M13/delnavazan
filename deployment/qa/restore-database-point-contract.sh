@@ -243,6 +243,25 @@ grep -qE 'db import' "$state/log" || fail 'post-import schema-change test did no
 [[ ! -e "$backup/restore.log" ]] || fail 'post-import schema-change refusal appended restore log'
 pass 'database-only restore refuses schema change during import before reopening and keeps maintenance active'
 
+# held shared host mutation lock (deployment/rollback/restore) refuses before mutation
+setup_home
+write_point 20261231T052300Z
+shared_lock="$(dirname "$root")/.dzn-production-mutation.lock"
+mkdir -p "$shared_lock"; printf '%s\n' 'deploy-owner' > "$shared_lock/owner"
+: > "$state/log"
+rc=0
+out="$(run_restore --database-only --point 20261231T052300Z --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'database-only restore ignored a held shared mutation lock'
+grep -Fq 'shared host mutation lock' <<< "$out" || fail "shared mutation lock refusal missing: $out"
+! grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$state/log" || fail 'shared mutation lock refusal mutated state'
+[[ ! -e "$root/.maintenance" ]] || fail 'shared mutation lock refusal activated maintenance'
+[[ ! -e "$backup/restore.log" ]] || fail 'shared mutation lock refusal appended restore log'
+[[ "$(cat "$root/live-marker.txt")" == 'live-before' ]] || fail 'shared mutation lock refusal changed live files'
+[[ -f "$shared_lock/owner" && "$(cat "$shared_lock/owner")" == 'deploy-owner' ]] || fail 'shared mutation lock refusal modified foreign lock'
+if find "$(dirname "$root")" -maxdepth 1 -name '.dzn-restore-*.lock' -print -quit 2>/dev/null | grep -q .; then fail 'shared mutation lock refusal left restore lock'; fi
+rm -f "$shared_lock/owner"; rmdir "$shared_lock"
+pass 'database-only restore refuses a held shared mutation lock before mutation'
+
 # corrupt sidecar refuses before mutation
 setup_home
 write_point 20261231T052300Z

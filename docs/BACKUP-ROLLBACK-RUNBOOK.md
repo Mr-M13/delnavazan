@@ -92,9 +92,15 @@ changes constantly. Uploads and everything else are inside the archive.
 
 ### 2.1 Guarded automatic application rollback and deployment lock
 
-Every production deploy and guarded automatic rollback share a host lock at
+Every production deploy, guarded automatic rollback and operator restore share a host mutation lock
+at the sibling of the canonical production root
+(`$(dirname "$DZN_ROOT")/.dzn-production-mutation.lock`, i.e.
+`$HOME/domains/delnavazan.com/.dzn-production-mutation.lock`), held across the entire backup/mutation
+and maintenance window so one path cannot import, swap code or clear another path's maintenance
+state. Deploy and guarded automatic rollback additionally keep the deployment lock at
 `$PRODUCTION_BACKUP_DIR/.deployment.lock` (atomic `mkdir`, mode 0700) after the backup root is
-present. The lock directory contains an `owner` token file written by the acquiring process;
+present; restore additionally keeps its private target-root restore lock. Each lock directory
+contains an `owner` token file written by the acquiring process;
 cleanup removes the lock only when that token still matches, so a run whose ownership changed warns
 and preserves the current lock. If the lock exists, a deploy/rollback refuses to start; this is a
 second layer behind the workflow's non-cancelling concurrency group. A stale lock can remain only
@@ -677,7 +683,8 @@ import so a drill cannot reach a remote/production database. The override must p
 fresh salts and isolated `WP_HOME`/`WP_SITEURL` and the isolated site URL, and must never contain
 production secrets. Existing encrypted provider settings then fail closed under the fresh salts.
 A private ownership-checked restore lock keyed to the target root parent (independent of backup
-storage) serializes mutations. File staging, archive regular-member/plugin-identity checks and
+storage) serializes restores, and the shared production mutation lock serializes the full restore
+mutation/maintenance window against deployment and automatic rollback. File staging, archive regular-member/plugin-identity checks and
 staged maintenance-barrier activation/verification all complete before the pre-restore
 export/import. The authoritative barrier is the WordPress root `.maintenance` file (not
 `wp-content/.maintenance`) with `$upgrading = PHP_INT_MAX`, an operator-cleared barrier that

@@ -256,15 +256,16 @@ jobs:
           trap 'rmdir "$lock_dir" 2>/dev/null || true' EXIT
           # Checked atomic read/plan/recheck/write/verify. A failed or ambiguous
           # crontab read is never treated as empty: success requires empty stderr;
-          # confirmed absence requires exit 1, empty stdout and exactly one
-          # "no crontab for <user>" stderr line. All three lines are planned from
+          # confirmed absence requires exit 1, zero-byte stdout and stderr byte-equal
+          # to "no crontab for <actual account>\n" in the C locale. All three lines are planned from
           # one read, rechecked unchanged immediately before one write, then read
           # back and compared byte-for-byte (after trailing-newline stripping) with
           # the intended content so order, multiplicity and unrelated lines survive.
           read_crontab(){
-            local err out rc line_count
+            local err out expected current_user rc
             err="$(mktemp)" || return 2
-            if out="$(crontab -l 2>"$err")"; then
+            out="$(mktemp)" || { rm -f -- "$err"; return 2; }
+            if LC_ALL=C crontab -l >"$out" 2>"$err"; then
               rc=0
             else
               rc=$?
@@ -272,22 +273,27 @@ jobs:
             if (( rc == 0 )); then
               if [[ -s "$err" ]]; then
                 printf 'FAIL  could not read existing crontab safely (unexpected stderr with exit 0); no changes written\n' >&2
-                rm -f -- "$err"
+                rm -f -- "$err" "$out"
                 return 1
               fi
-              if [[ -n "$out" ]]; then printf '%s\n' "$out"; fi
-              rm -f -- "$err"
+              if [[ -s "$out" ]]; then cat "$out"; fi
+              rm -f -- "$err" "$out"
               return 0
             fi
-            if [[ "$rc" == '1' && -z "$out" ]]; then
-              line_count="$(wc -l < "$err" | tr -d ' ')"
-              if [[ "$line_count" == '1' ]] && grep -Eqx 'no crontab for [^[:space:]]+' "$err"; then
-                rm -f -- "$err"
-                return 0
+            if [[ "$rc" == '1' && ! -s "$out" ]]; then
+              current_user="$(id -un 2>/dev/null || true)"
+              if [[ "$current_user" =~ ^[^[:space:]]+$ ]]; then
+                expected="$(mktemp)" || { rm -f -- "$err" "$out"; return 2; }
+                printf 'no crontab for %s\n' "$current_user" > "$expected"
+                if cmp -s "$err" "$expected"; then
+                  rm -f -- "$err" "$out" "$expected"
+                  return 0
+                fi
+                rm -f -- "$expected"
               fi
             fi
             printf 'FAIL  could not read existing crontab safely (crontab exit %s); no changes written\n' "$rc" >&2
-            rm -f -- "$err"
+            rm -f -- "$err" "$out"
             return 1
           }
           if ! current="$(read_crontab)"; then exit 1; fi

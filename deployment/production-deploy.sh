@@ -248,7 +248,18 @@ if ! printf '%s\n' "$deployment_lock_token" > "$deployment_lock_owner"; then
   echo 'FAIL could not record deployment lock ownership' >&2
   exit 1
 fi
+# Shared host mutation lock serializes deployment, automatic rollback and
+# operator restore across the entire mutation + maintenance window. It is a
+# sibling of the canonical production root so restore-point.sh resolves the
+# exact same path without depending on the deployment backup directory.
+mutation_lock="$(dirname "$root_real")/.dzn-production-mutation.lock"
+mutation_lock_token="$$-${RANDOM}-$(date +%s)"
+mutation_lock_owner="$mutation_lock/owner"
 release_deployment_lock(){
+  if [[ -n "${mutation_lock:-}" && -f "${mutation_lock_owner:-}" && "$(cat "$mutation_lock_owner" 2>/dev/null)" == "${mutation_lock_token:-}" ]]; then
+    rm -f "$mutation_lock_owner" 2>/dev/null || true
+    rmdir "$mutation_lock" 2>/dev/null || true
+  fi
   if [[ -f "$deployment_lock_owner" && "$(cat "$deployment_lock_owner" 2>/dev/null)" == "$deployment_lock_token" ]]; then
     rm -f "$deployment_lock_owner" 2>/dev/null || true
     rmdir "$deployment_lock" 2>/dev/null || true
@@ -257,6 +268,16 @@ release_deployment_lock(){
   fi
 }
 trap release_deployment_lock EXIT
+if ! mkdir -m 700 "$mutation_lock" 2>/dev/null; then
+  echo "FAIL another production deployment, rollback or restore holds the shared host mutation lock: $mutation_lock" >&2
+  exit 1
+fi
+if ! printf '%s\n' "$mutation_lock_token" > "$mutation_lock_owner" 2>/dev/null || ! chmod 600 "$mutation_lock_owner" 2>/dev/null; then
+  rm -f "$mutation_lock_owner" 2>/dev/null || true
+  rmdir "$mutation_lock" 2>/dev/null || true
+  echo 'FAIL could not record shared mutation lock ownership' >&2
+  exit 1
+fi
 # Free the oldest preflight application archive before creating this run's
 # backup, so a nearly-full disk does not turn a routine deploy into a failure.
 prune_deploy_backups || echo 'WARN pre-deploy backup retention pass failed; continuing' >&2

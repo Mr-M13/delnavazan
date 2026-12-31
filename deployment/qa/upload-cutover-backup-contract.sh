@@ -278,12 +278,12 @@ cutover_dup_log="$tmp/cutover-duplicate-dirs.log"; : > "$cutover_dup_log"
 cutover_dup_name="20261231T060034Z-1234-${sha_payload}"
 mkdir -p "$backup_root/$cutover_dup_name"
 cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$cutover_dup_name/"
-if ! out="$(RCLONE_STUB_ROOT="$cutover_dup_root" RCLONE_STUB_LOG="$cutover_dup_log" RCLONE_STUB_DUPLICATE_DIRS=1 run_upload "$backup_root/$cutover_dup_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)"; then
-  fail "cutover duplicate directory listing broke enforced retention: $out"
-fi
-grep -Fq 'CUTOVER_RETENTION kind=cutover complete=3 kept=2 planned_prune=1 pruned=1 mode=enforce' <<< "$out" || fail "cutover duplicate listing counts wrong: $out"
-[[ -s "$cutover_dup_root/test-remote/cutover/$cutover_dup_name/manifest.json" && -s "$cutover_dup_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}/manifest.json" ]] || fail 'cutover duplicate listing did not keep two distinct newest points'
-[[ ! -e "$cutover_dup_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" ]] || fail 'cutover duplicate listing failed to prune the distinct oldest point'
-pass 'cutover retention refuses damaged manifest-bearing points and deduplicates directory listings'
+rc=0
+out="$(RCLONE_STUB_ROOT="$cutover_dup_root" RCLONE_STUB_LOG="$cutover_dup_log" RCLONE_STUB_DUPLICATE_DIRS=1 run_upload "$backup_root/$cutover_dup_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cutover enforcer accepted ambiguous duplicate remote point names'
+grep -Fq 'ambiguous duplicate point names' <<< "$out" || fail "cutover duplicate listing refusal reason missing: $out"
+if grep -Fxq 'purge' "$cutover_dup_log"; then fail 'cutover duplicate listing still invoked purge'; fi
+[[ -d "$cutover_dup_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$cutover_dup_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'cutover duplicate listing refusal deleted an existing point'
+pass 'cutover retention refuses damaged manifest-bearing points and ambiguous duplicate listings'
 
 printf 'PASS cutover offsite upload contract\n'

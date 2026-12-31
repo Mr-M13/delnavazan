@@ -48,7 +48,16 @@ if ! printf '%s\n' "$lock_owner_token" > "$lock_owner"; then
   echo 'FAIL could not record rollback lock ownership' >&2
   exit 1
 fi
+# Shared host mutation lock: same sibling-of-production-root path used by
+# production-deploy.sh and restore-point.sh, covering mutation + maintenance.
+mutation_lock="$(dirname "$root_real")/.dzn-production-mutation.lock"
+mutation_lock_token="$$-${RANDOM}-$(date +%s)"
+mutation_lock_owner="$mutation_lock/owner"
 release_lock(){
+  if [[ -n "${mutation_lock:-}" && -f "${mutation_lock_owner:-}" && "$(cat "$mutation_lock_owner" 2>/dev/null)" == "${mutation_lock_token:-}" ]]; then
+    rm -f "$mutation_lock_owner" 2>/dev/null || true
+    rmdir "$mutation_lock" 2>/dev/null || true
+  fi
   if [[ -f "$lock_owner" && "$(cat "$lock_owner" 2>/dev/null)" == "$lock_owner_token" ]]; then
     rm -f "$lock_owner" 2>/dev/null || true
     rmdir "$lock" 2>/dev/null || true
@@ -56,6 +65,18 @@ release_lock(){
     echo 'WARN rollback lock ownership changed; preserving the current lock' >&2
   fi
 }
+if ! mkdir -m 700 "$mutation_lock" 2>/dev/null; then
+  release_lock >/dev/null 2>&1 || true
+  echo "FAIL another production deployment, rollback or restore holds the shared host mutation lock: $mutation_lock" >&2
+  exit 1
+fi
+if ! printf '%s\n' "$mutation_lock_token" > "$mutation_lock_owner" 2>/dev/null || ! chmod 600 "$mutation_lock_owner" 2>/dev/null; then
+  rm -f "$mutation_lock_owner" 2>/dev/null || true
+  rmdir "$mutation_lock" 2>/dev/null || true
+  release_lock >/dev/null 2>&1 || true
+  echo 'FAIL could not record shared mutation lock ownership' >&2
+  exit 1
+fi
 stage="$HOME/.dzn-auto-rollback-${sha}-$$"
 plugin_failed="${plugin}.dzn-rollback-failed-$$"
 theme_failed="${theme}.dzn-rollback-failed-$$"

@@ -70,6 +70,8 @@ readonly MAINTENANCE_BARRIER_LINE='<?php $upgrading = PHP_INT_MAX; // DZN-RESTOR
 DZN_STAGE_DIR=''
 DZN_RESTORE_LOCK=''
 DZN_RESTORE_LOCK_TOKEN=''
+DZN_MUTATION_LOCK=''
+DZN_MUTATION_LOCK_TOKEN=''
 DZN_STABLE_OVERRIDE=''
 DZN_ORIGINAL_LIVE_CONFIG=''
 DZN_LIVE_CONFIG_REPLACED=0
@@ -1215,6 +1217,11 @@ main(){
         rm -f -- "$DZN_ORIGINAL_LIVE_CONFIG" 2>/dev/null || true
       fi
     fi
+    if (( keep_lock == 0 )) && [[ -n "${DZN_MUTATION_LOCK:-}" && -f "$DZN_MUTATION_LOCK/owner" ]] && [[ "$(cat "$DZN_MUTATION_LOCK/owner" 2>/dev/null || true)" == "${DZN_MUTATION_LOCK_TOKEN:-}" ]]; then
+      rm -rf -- "$DZN_MUTATION_LOCK" 2>/dev/null || true
+    elif (( keep_lock == 1 )) && [[ -n "${DZN_MUTATION_LOCK:-}" ]]; then
+      printf 'FAIL  shared production mutation lock preserved at %s until recovery is verified\n' "$DZN_MUTATION_LOCK" >&2
+    fi
     if (( keep_lock == 0 )) && [[ -n "${DZN_RESTORE_LOCK:-}" && -f "$DZN_RESTORE_LOCK/owner" ]] && [[ "$(cat "$DZN_RESTORE_LOCK/owner" 2>/dev/null || true)" == "${DZN_RESTORE_LOCK_TOKEN:-}" ]]; then
       rm -rf -- "$DZN_RESTORE_LOCK" 2>/dev/null || true
     elif (( keep_lock == 1 )); then
@@ -1240,6 +1247,21 @@ main(){
     DZN_RESTORE_LOCK=''
     fail 'could not write the restore lock owner token; refusing before changing anything'
   fi
+  # Shared host mutation lock: the same sibling-of-production-root lock used by
+  # production-deploy.sh and production-auto-rollback.sh. Both sides hold it
+  # across mutation and maintenance so neither can import/swap/clear the other's
+  # maintenance state.
+  mutation_lock="$(dirname "$DZN_ROOT")/.dzn-production-mutation.lock"
+  if ! mkdir -m 700 "$mutation_lock" 2>/dev/null; then
+    fail "another production deployment, rollback or restore holds the shared host mutation lock: $mutation_lock"
+  fi
+  mutation_lock_token="$$-$(date -u +%s)-$RANDOM"
+  if ! printf '%s\n' "$mutation_lock_token" > "$mutation_lock/owner" 2>/dev/null || ! chmod 600 "$mutation_lock/owner" 2>/dev/null; then
+    rmdir "$mutation_lock" 2>/dev/null || true
+    fail 'could not record shared mutation lock ownership; nothing was restored'
+  fi
+  DZN_MUTATION_LOCK="$mutation_lock"
+  DZN_MUTATION_LOCK_TOKEN="$mutation_lock_token"
 
   # Re-read exact live code identity under the restore lock. A concurrent deploy or
   # full restore may have changed the live code between preflight and lock acquisition;

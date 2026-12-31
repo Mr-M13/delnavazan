@@ -52,6 +52,42 @@ if ($mode === 'setup') {
     delete_option('dzn_provider_evidence_system_user_id');
     delete_option('dzn_attendance_settlement_system_user_id');
     echo json_encode(array('setup' => true, 'schema' => (string) get_option('dzn_platform_schema_version'))), "\n";
+} elseif ($mode === 'backup_recovery_fixture') {
+    update_option('updraftplus', array(
+        'updraft_service' => array('googledrive'),
+        'updraft_interval' => 'weekly',
+        'updraft_interval_database' => 'daily',
+        'updraft_retain' => '2',
+        'updraft_retain_db' => '4',
+        'updraft_include_plugins' => '1',
+        'updraft_include_themes' => '1',
+        'updraft_include_uploads' => '1',
+        'updraft_include_others' => '1',
+        'updraft_include_wpcore' => '0',
+        'updraft_include_muplugins' => '1',
+        'updraft_encryptionphrase' => 'runtime-secret-updraft-passphrase',
+        'updraft_gdrive_folder' => 'runtime-secret-gdrive-folder',
+        'updraft_gdrive_token' => 'runtime-secret-gdrive-token',
+    ), false);
+    update_option('updraft_backup_history', array(
+        '1790000000' => array(
+            'service' => array('googledrive'),
+            'status' => 'finished',
+            'db' => '1',
+            'files' => '1',
+            'db_size' => 4321,
+            'files_size' => 8765,
+            'nonce' => 'runtime-secret-history-nonce',
+        ),
+    ), false);
+    update_option('updraftplus-addons_options', array(
+        'email' => 'runtime-secret-licence@example.invalid',
+        'updraft_licence' => 'runtime-secret-licence-key',
+        'status' => 'active',
+        'expires' => 1893456000,
+    ), false);
+    update_option('updraft_last_backup', 'runtime-secret-last-backup-value', false);
+    echo json_encode(array('backup_recovery_fixture' => true)), "\n";
 } elseif ($mode === 'provision_actors') {
     require_once dirname(__DIR__) . '/src/Core/Application/ProviderEvidenceSystemActor.php';
     require_once dirname(__DIR__) . '/src/Core/Application/CanonicalAttendanceSettlementSystemActor.php';

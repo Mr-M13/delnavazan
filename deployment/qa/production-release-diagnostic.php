@@ -2351,6 +2351,427 @@ $operationalVerification = array(
     'student_payment_verification' => $studentPaymentVerification,
 );
 
+// Read-only backup/DR audit: UpdraftPlus plugin presence, sanitized schedule/retention/coverage,
+// Google Drive selection, encryption presence, history counts and licence presence only. Never
+// emits option values, credentials, folder names, paths, filenames, PII or raw history entries.
+$backupStringOrNull = static function ($value, string $pattern): ?string {
+    if (!is_string($value) && !is_int($value)) return null;
+    $text = (string) $value;
+    return preg_match($pattern, $text) === 1 ? $text : null;
+};
+$backupNonNegativeInt = static function ($value): ?int {
+    if (is_int($value)) return $value >= 0 ? $value : null;
+    if (is_string($value) && preg_match('/^[0-9]{1,12}$/D', $value) === 1) return (int) $value;
+    return null;
+};
+$backupBoolOrNull = static function ($value): ?bool {
+    if (is_bool($value)) return $value;
+    if (is_int($value) && ($value === 0 || $value === 1)) return $value === 1;
+    if (is_string($value)) {
+        $normalized = strtolower(trim($value));
+        if (in_array($normalized, array('1', 'true', 'yes', 'on'), true)) return true;
+        if (in_array($normalized, array('0', 'false', 'no', 'off', ''), true)) return false;
+    }
+    return null;
+};
+$backupScheduleLabel = static function ($value): ?string {
+    if (!is_string($value)) return null;
+    $normalized = strtolower(trim($value));
+    $allowed = array(
+        'manual', 'hourly', 'every2hours', 'every4hours', 'every6hours', 'every8hours',
+        'every12hours', 'twicedaily', 'daily', 'weekly', 'fortnightly', 'monthly',
+    );
+    return in_array($normalized, $allowed, true) ? $normalized : ($normalized === '' ? null : 'other');
+};
+$backupServiceLabels = static function ($value): array {
+    $values = array();
+    if (is_array($value)) {
+        foreach ($value as $item) {
+            if (is_string($item) || is_int($item)) $values[] = strtolower(trim((string) $item));
+        }
+    } elseif (is_string($value) || is_int($value)) {
+        foreach (preg_split('/[\s,]+/', strtolower(trim((string) $value))) ?: array() as $item) {
+            if ($item !== '') $values[] = $item;
+        }
+    }
+    $allowed = array(
+        'googledrive', 'google drive', 'dropbox', 's3', 'amazons3', 'onedrive', 'azure',
+        'googlecloud', 'b2', 'backblaze', 'wasabi', 'sftp', 'ftp', 'webdav', 'email', 'none',
+    );
+    $labels = array();
+    foreach ($values as $value) {
+        if (in_array($value, $allowed, true)) {
+            $labels[] = in_array($value, array('google drive'), true) ? 'googledrive' : $value;
+        } elseif ($value !== '') {
+            $labels[] = 'other';
+        }
+    }
+    $labels = array_values(array_unique($labels));
+    sort($labels);
+    return $labels;
+};
+$backupSettingValue = static function (array $settings, array $keys) {
+    foreach ($keys as $key) {
+        if (array_key_exists($key, $settings)) return $settings[$key];
+    }
+    return null;
+};
+$backupCountList = static function ($value): int {
+    if (is_array($value)) {
+        $count = 0;
+        foreach ($value as $item) {
+            if (is_string($item)) $count += trim($item) === '' ? 0 : 1;
+            elseif (!empty($item)) $count++;
+        }
+        return $count;
+    }
+    if (is_string($value)) return trim($value) === '' ? 0 : 1;
+    return 0;
+};
+$backupDateUtcOrNull = static function ($value): ?string {
+    if (is_int($value) && $value >= 946684800 && $value <= 4102444800) {
+        return gmdate('Y-m-d H:i:s', $value);
+    }
+    if (is_string($value)) {
+        $trimmed = trim($value);
+        if (preg_match('/^[0-9]{9,12}$/D', $trimmed) === 1) {
+            $timestamp = (int) $trimmed;
+            return ($timestamp >= 946684800 && $timestamp <= 4102444800) ? gmdate('Y-m-d H:i:s', $timestamp) : null;
+        }
+        if ($trimmed !== '') {
+            $timestamp = strtotime($trimmed . (str_contains($trimmed, 'Z') ? '' : ' UTC'));
+            if ($timestamp !== false && $timestamp >= 946684800 && $timestamp <= 4102444800) {
+                return gmdate('Y-m-d H:i:s', $timestamp);
+            }
+        }
+    }
+    return null;
+};
+
+$updraftPluginDir = '';
+if (defined('WP_PLUGIN_DIR')) $updraftPluginDir = rtrim((string) WP_PLUGIN_DIR, '/\\');
+if ($updraftPluginDir === '' && defined('ABSPATH')) $updraftPluginDir = rtrim((string) ABSPATH, '/\\') . '/wp-content/plugins';
+$activePluginsRaw = get_option('active_plugins', array());
+$activePluginsForBackup = is_array($activePluginsRaw) ? array_map('strval', $activePluginsRaw) : array();
+$activeSitewideForBackup = array();
+if (function_exists('get_site_option')) {
+    $activeSitewideRaw = get_site_option('active_sitewide_plugins', array());
+    if (is_array($activeSitewideRaw)) $activeSitewideForBackup = array_map('strval', array_keys($activeSitewideRaw));
+}
+$updraftComponents = array();
+if ($updraftPluginDir !== '' && is_dir($updraftPluginDir)) {
+    $updraftEntries = @scandir($updraftPluginDir);
+    if (is_array($updraftEntries)) {
+        foreach ($updraftEntries as $updraftEntry) {
+            if ($updraftEntry === '.' || $updraftEntry === '..') continue;
+            if (count($updraftComponents) >= 10) break;
+            $updraftEntryPath = $updraftPluginDir . '/' . $updraftEntry;
+            $updraftCandidates = array();
+            if (is_dir($updraftEntryPath)) {
+                if (stripos($updraftEntry, 'updraft') === false) continue;
+                $updraftFiles = @scandir($updraftEntryPath);
+                if (is_array($updraftFiles)) {
+                    $candidateCount = 0;
+                    foreach ($updraftFiles as $updraftFile) {
+                        if ($updraftFile === '.' || $updraftFile === '..') continue;
+                        if (strtolower(substr($updraftFile, -4)) !== '.php') continue;
+                        if (!is_file($updraftEntryPath . '/' . $updraftFile)) continue;
+                        $updraftCandidates[] = $updraftEntry . '/' . $updraftFile;
+                        if (++$candidateCount >= 20) break;
+                    }
+                }
+            } elseif (strtolower(substr($updraftEntry, -4)) === '.php'
+                && stripos($updraftEntry, 'updraft') !== false
+                && is_file($updraftEntryPath)) {
+                $updraftCandidates[] = $updraftEntry;
+            }
+            foreach ($updraftCandidates as $updraftRelative) {
+                if (count($updraftComponents) >= 10) break;
+                $updraftHead = @file_get_contents($updraftPluginDir . '/' . $updraftRelative, false, null, 0, 16384);
+                if (!is_string($updraftHead)) continue;
+                if (preg_match('/^[ \t\/*#@]*Plugin Name:\s*(.+)$/mi', $updraftHead, $nameMatch) !== 1) continue;
+                if (stripos($nameMatch[1], 'updraft') === false) continue;
+                $version = null;
+                if (preg_match('/^[ \t\/*#@]*Version:\s*([0-9A-Za-z._+-]{1,32})/mi', $updraftHead, $versionMatch) === 1) {
+                    $version = $versionMatch[1];
+                }
+                $slug = strtolower($updraftEntry);
+                if ($slug === 'updraftplus') $kind = 'free';
+                elseif (str_contains($slug, 'premium')) $kind = 'premium';
+                elseif (str_contains($slug, 'addon')) $kind = 'addon';
+                else $kind = 'other';
+                $updraftComponents[] = array(
+                    'kind' => $kind,
+                    'version' => $version,
+                    'active' => in_array($updraftRelative, $activePluginsForBackup, true)
+                        || in_array($updraftRelative, $activeSitewideForBackup, true),
+                );
+                break;
+            }
+        }
+    }
+}
+$updraftInstalled = count($updraftComponents) > 0;
+$updraftActive = false;
+$updraftVersion = null;
+$updraftPremiumInstalled = false;
+$updraftPremiumActive = false;
+foreach ($updraftComponents as $component) {
+    if ($component['active']) $updraftActive = true;
+    if ($component['kind'] === 'free' && $updraftVersion === null) $updraftVersion = $component['version'];
+    if ($component['kind'] === 'premium') {
+        $updraftPremiumInstalled = true;
+        if ($component['active']) $updraftPremiumActive = true;
+    }
+}
+if ($updraftVersion === null && $updraftInstalled) $updraftVersion = $updraftComponents[0]['version'];
+
+$updraftSettingsRaw = get_option('updraftplus', null);
+$updraftSettingsPresent = $updraftSettingsRaw !== null;
+$updraftSettings = is_array($updraftSettingsRaw) ? $updraftSettingsRaw : array();
+$updraftHistoryRaw = get_option('updraft_backup_history', null);
+$updraftHistoryPresent = $updraftHistoryRaw !== null;
+$updraftHistory = is_array($updraftHistoryRaw) ? $updraftHistoryRaw : array();
+$updraftAddonsRaw = get_option('updraftplus-addons_options', null);
+$updraftAddonsPresent = $updraftAddonsRaw !== null;
+$updraftAddons = is_array($updraftAddonsRaw) ? $updraftAddonsRaw : array();
+
+$updraftServiceRaw = $backupSettingValue($updraftSettings, array('updraft_service', 'updraft_services', 'service'));
+$updraftServiceLabels = $backupServiceLabels($updraftServiceRaw);
+$updraftGoogleDriveSelected = in_array('googledrive', $updraftServiceLabels, true);
+$updraftFolderValue = $backupSettingValue($updraftSettings, array('updraft_gdrive_folder', 'updraft_googledrive_folder', 'updraft_gdrive_folder_id'));
+$updraftFolderSet = (is_string($updraftFolderValue) && trim($updraftFolderValue) !== '') || (is_int($updraftFolderValue) && $updraftFolderValue > 0);
+$updraftEncryptionValue = $updraftSettings['updraft_encryptionphrase'] ?? null;
+$updraftEncryptionConfigured = is_string($updraftEncryptionValue) && trim($updraftEncryptionValue) !== '';
+$updraftDriveAuthMaterial = false;
+$updraftHasDriveCredential = static function ($value, int $depth = 0) use (&$updraftHasDriveCredential): bool {
+    if (!is_array($value) || $depth > 5) return false;
+    foreach ($value as $key => $item) {
+        $keyLower = strtolower((string) $key);
+        $isDriveKey = preg_match('/gdrive|googledrive|google_drive/', $keyLower) === 1;
+        $isSecretKey = preg_match('/token|secret|client|auth|credential|refresh/', $keyLower) === 1;
+        if ($isDriveKey && $isSecretKey && (is_string($item) || is_int($item)) && trim((string) $item) !== '') return true;
+        if ($isDriveKey && is_array($item)) {
+            foreach ($item as $subKey => $subValue) {
+                $subLower = strtolower((string) $subKey);
+                if (preg_match('/token|secret|client|auth|credential|refresh/', $subLower) === 1
+                    && (is_string($subValue) || is_int($subValue)) && trim((string) $subValue) !== '') return true;
+            }
+        }
+        if ($updraftHasDriveCredential($item, $depth + 1)) return true;
+    }
+    return false;
+};
+$updraftDriveAuthMaterial = $updraftHasDriveCredential($updraftSettings);
+
+$updraftAddonsFlags = array('licence_key_present' => false, 'email_present' => false, 'password_present' => false);
+$updraftLicenceStatus = null;
+$updraftLicenceExpires = null;
+$walkUpdraftAddons = static function ($node, int $depth = 0) use (&$walkUpdraftAddons, &$updraftAddonsFlags, &$updraftLicenceStatus, &$updraftLicenceExpires): void {
+    if (!is_array($node) || $depth > 5) return;
+    foreach ($node as $key => $value) {
+        $keyLower = strtolower((string) $key);
+        if (is_array($value)) {
+            $walkUpdraftAddons($value, $depth + 1);
+            continue;
+        }
+        if (!is_scalar($value) || trim((string) $value) === '') continue;
+        if (str_contains($keyLower, 'licen')) {
+            if (preg_match('/expir|valid_until|renew|date|time/', $keyLower) === 1) {
+                $parsed = $backupDateUtcOrNull($value);
+                if ($parsed !== null) $updraftLicenceExpires = $parsed;
+            } elseif (preg_match('/status|state|valid|active/', $keyLower) === 1) {
+                $candidate = strtolower(trim((string) $value));
+                $allowedStatus = array('active', 'valid', 'expired', 'invalid', 'inactive', 'unlicensed', 'unknown');
+                if (in_array($candidate, $allowedStatus, true)) $updraftLicenceStatus = $candidate;
+            } else {
+                $updraftAddonsFlags['licence_key_present'] = true;
+            }
+        } elseif (str_contains($keyLower, 'email')) {
+            $updraftAddonsFlags['email_present'] = true;
+        } elseif (str_contains($keyLower, 'password')) {
+            $updraftAddonsFlags['password_present'] = true;
+        }
+    }
+};
+$walkUpdraftAddons($updraftAddons);
+if ($updraftAddonsPresent) {
+    foreach ($updraftAddons as $key => $value) {
+        $keyLower = strtolower((string) $key);
+        if ($updraftLicenceStatus === null
+            && (str_contains($keyLower, 'status') || str_contains($keyLower, 'state'))
+            && is_string($value)) {
+            $candidate = strtolower(trim($value));
+            $allowedStatus = array('active', 'valid', 'expired', 'invalid', 'inactive', 'unlicensed', 'unknown');
+            if (in_array($candidate, $allowedStatus, true)) $updraftLicenceStatus = $candidate;
+        }
+        if ($updraftLicenceExpires === null
+            && (str_contains($keyLower, 'expir') || str_contains($keyLower, 'valid_until') || str_contains($keyLower, 'renew'))
+            && is_scalar($value)) {
+            $parsed = $backupDateUtcOrNull($value);
+            if ($parsed !== null) $updraftLicenceExpires = $parsed;
+        }
+    }
+}
+
+$updraftHistoryEntries = array();
+$updraftHistoryMalformed = 0;
+foreach ($updraftHistory as $historyKey => $historyEntry) {
+    if (!is_array($historyEntry)) {
+        $updraftHistoryMalformed++;
+        continue;
+    }
+    $timestamp = null;
+    if (is_int($historyKey) || (is_string($historyKey) && preg_match('/^[0-9]{9,12}$/D', $historyKey) === 1)) {
+        $timestamp = (int) $historyKey;
+    } elseif (isset($historyEntry['backup_time']) && (is_int($historyEntry['backup_time']) || (is_string($historyEntry['backup_time']) && preg_match('/^[0-9]{9,12}$/D', $historyEntry['backup_time']) === 1))) {
+        $timestamp = (int) $historyEntry['backup_time'];
+    } elseif (isset($historyEntry['time']) && (is_int($historyEntry['time']) || (is_string($historyEntry['time']) && preg_match('/^[0-9]{9,12}$/D', $historyEntry['time']) === 1))) {
+        $timestamp = (int) $historyEntry['time'];
+    }
+    if ($timestamp === null || $timestamp < 946684800 || $timestamp > 4102444800) {
+        $updraftHistoryMalformed++;
+        continue;
+    }
+    $updraftHistoryEntries[$timestamp] = $historyEntry;
+}
+krsort($updraftHistoryEntries);
+$updraftHistoryCount = count($updraftHistoryEntries);
+$updraftLatestTimestamp = $updraftHistoryCount > 0 ? (int) array_key_first($updraftHistoryEntries) : null;
+$updraftLatestEntry = $updraftLatestTimestamp !== null ? $updraftHistoryEntries[$updraftLatestTimestamp] : null;
+$updraftLatestStatus = null;
+$updraftLatestHasDatabase = null;
+$updraftLatestHasFiles = null;
+$updraftLatestServices = array();
+$updraftLatestDbBytes = null;
+$updraftLatestFilesBytes = null;
+$updraftRemoteServiceBackupCount = 0;
+foreach ($updraftHistoryEntries as $timestamp => $entry) {
+    $services = $backupServiceLabels($entry['service'] ?? null);
+    if (in_array('googledrive', $services, true)) $updraftRemoteServiceBackupCount++;
+    if ($timestamp !== $updraftLatestTimestamp) continue;
+    $rawStatus = $entry['status'] ?? null;
+    if (is_string($rawStatus)) {
+        $statusLower = strtolower(trim($rawStatus));
+        $statusMap = array(
+            'finished' => 'finished', 'complete' => 'finished', 'completed' => 'finished',
+            'in_progress' => 'in_progress', 'in progress' => 'in_progress',
+            'failed' => 'failed', 'error' => 'failed', 'unknown' => 'unknown',
+        );
+        $updraftLatestStatus = $statusMap[$statusLower] ?? 'other';
+    }
+    if (array_key_exists('db', $entry)) $updraftLatestHasDatabase = !empty($entry['db']);
+    elseif (array_key_exists('database', $entry)) $updraftLatestHasDatabase = !empty($entry['database']);
+    if (array_key_exists('files', $entry)) $updraftLatestHasFiles = !empty($entry['files']);
+    elseif (array_key_exists('plugins', $entry) || array_key_exists('themes', $entry) || array_key_exists('uploads', $entry)) {
+        $updraftLatestHasFiles = !empty($entry['plugins']) || !empty($entry['themes']) || !empty($entry['uploads']);
+    }
+    $updraftLatestServices = $services;
+    $updraftLatestDbBytes = $backupNonNegativeInt($entry['db_size'] ?? $entry['database_size'] ?? null);
+    $updraftLatestFilesBytes = $backupNonNegativeInt($entry['files_size'] ?? null);
+}
+
+$updraftCoverage = array(
+    'core' => array_key_exists('updraft_include_wpcore', $updraftSettings) ? $backupBoolOrNull($updraftSettings['updraft_include_wpcore']) : null,
+    'plugins' => array_key_exists('updraft_include_plugins', $updraftSettings) ? $backupBoolOrNull($updraftSettings['updraft_include_plugins']) : null,
+    'themes' => array_key_exists('updraft_include_themes', $updraftSettings) ? $backupBoolOrNull($updraftSettings['updraft_include_themes']) : null,
+    'uploads' => array_key_exists('updraft_include_uploads', $updraftSettings) ? $backupBoolOrNull($updraftSettings['updraft_include_uploads']) : null,
+    'mu_plugins' => array_key_exists('updraft_include_muplugins', $updraftSettings) ? $backupBoolOrNull($updraftSettings['updraft_include_muplugins']) : null,
+    'others' => array_key_exists('updraft_include_others', $updraftSettings) ? $backupBoolOrNull($updraftSettings['updraft_include_others']) : null,
+    'wp_config' => array_key_exists('updraft_include_wpconfig', $updraftSettings) ? $backupBoolOrNull($updraftSettings['updraft_include_wpconfig']) : null,
+    'additional_directories_count' => $backupCountList($backupSettingValue($updraftSettings, array('updraft_include_more_path', 'updraft_include_more_paths'))),
+    'exclude_rule_count' => 0,
+    'database_exclusion_setting_detected' => false,
+);
+$updraftExcludeKeys = array(
+    'updraft_include_wpcore_exclude', 'updraft_include_uploads_exclude', 'updraft_include_others_exclude',
+    'updraft_include_plugins_exclude', 'updraft_include_themes_exclude', 'updraft_exclude_entity',
+    'updraft_exclude_files', 'updraft_exclude_dirs',
+);
+foreach ($updraftExcludeKeys as $excludeKey) {
+    if (array_key_exists($excludeKey, $updraftSettings)) {
+        $updraftCoverage['exclude_rule_count'] += $backupCountList($updraftSettings[$excludeKey]);
+    }
+}
+foreach ($updraftSettings as $settingKey => $settingValue) {
+    $settingKeyLower = strtolower((string) $settingKey);
+    if (preg_match('/exclude.*(table|database|db)|(table|database|db).*exclude/', $settingKeyLower) === 1) {
+        if (!empty($settingValue)) $updraftCoverage['database_exclusion_setting_detected'] = true;
+    }
+}
+$updraftSchedule = array(
+    'files_frequency' => $backupScheduleLabel($backupSettingValue($updraftSettings, array('updraft_interval', 'interval_files', 'updraft_files_interval'))),
+    'database_frequency' => $backupScheduleLabel($backupSettingValue($updraftSettings, array('updraft_interval_database', 'interval_database', 'updraft_database_interval'))),
+    'retain_files' => $backupNonNegativeInt($backupSettingValue($updraftSettings, array('updraft_retain', 'retain_files', 'updraft_files_retain'))),
+    'retain_database' => $backupNonNegativeInt($backupSettingValue($updraftSettings, array('updraft_retain_db', 'retain_db', 'retain_database'))),
+    'incremental' => array_key_exists('updraft_incremental', $updraftSettings) ? $backupBoolOrNull($updraftSettings['updraft_incremental']) : null,
+);
+$updraftAdditionalOptionPresence = array(
+    'last_backup_option_present' => get_option('updraft_last_backup', null) !== null,
+    'restore_in_progress_option_present' => get_option('updraftplus_restore_in_progress', null) !== null
+        || get_option('updraft_restore_in_progress', null) !== null,
+    'backup_in_progress_option_present' => get_option('updraftplus_backup_in_progress', null) !== null
+        || get_option('updraft_backup_in_progress', null) !== null,
+);
+$updraftLatestAgeHours = null;
+if ($updraftLatestTimestamp !== null) {
+    $age = time() - $updraftLatestTimestamp;
+    if (abs($age) <= 315360000) $updraftLatestAgeHours = (int) floor($age / 3600);
+}
+
+$backupRecovery = array(
+    'read_only' => true,
+    'updraftplus' => array(
+        'installed' => $updraftInstalled,
+        'active' => $updraftActive,
+        'version' => $updraftVersion,
+        'premium_installed' => $updraftPremiumInstalled,
+        'premium_active' => $updraftPremiumActive,
+        'component_count' => count($updraftComponents),
+        'components' => $updraftComponents,
+        'option_presence' => array(
+            'main_settings' => $updraftSettingsPresent,
+            'backup_history' => $updraftHistoryPresent,
+            'addons_options' => $updraftAddonsPresent,
+            'last_backup' => $updraftAdditionalOptionPresence['last_backup_option_present'],
+            'restore_in_progress' => $updraftAdditionalOptionPresence['restore_in_progress_option_present'],
+            'backup_in_progress' => $updraftAdditionalOptionPresence['backup_in_progress_option_present'],
+        ),
+        'schedule' => $updraftSchedule,
+        'coverage' => $updraftCoverage,
+        'remote' => array(
+            'service_labels' => $updraftServiceLabels,
+            'google_drive_selected' => $updraftGoogleDriveSelected,
+            'google_drive_folder_set' => $updraftFolderSet,
+            'google_drive_auth_material_present' => $updraftDriveAuthMaterial,
+            'encryption_configured' => $updraftEncryptionConfigured,
+            'remote_inventory_status' => 'not_queried_without_provider_token',
+            'account_identity' => 'withheld_by_sanitization',
+        ),
+        'history' => array(
+            'backup_set_count' => $updraftHistoryCount,
+            'malformed_entry_count' => $updraftHistoryMalformed,
+            'latest_backup_utc' => $updraftLatestTimestamp !== null ? gmdate('Y-m-d H:i:s', $updraftLatestTimestamp) : null,
+            'latest_backup_age_hours' => $updraftLatestAgeHours,
+            'latest_backup_status' => $updraftLatestStatus,
+            'latest_backup_has_database' => $updraftLatestHasDatabase,
+            'latest_backup_has_files' => $updraftLatestHasFiles,
+            'latest_backup_services' => $updraftLatestServices,
+            'latest_backup_db_bytes' => $updraftLatestDbBytes,
+            'latest_backup_files_bytes' => $updraftLatestFilesBytes,
+            'remote_service_backup_count' => $updraftRemoteServiceBackupCount,
+        ),
+        'licence' => array(
+            'addons_option_present' => $updraftAddonsPresent,
+            'licence_key_present' => $updraftAddonsFlags['licence_key_present'],
+            'email_present' => $updraftAddonsFlags['email_present'],
+            'password_present' => $updraftAddonsFlags['password_present'],
+            'status' => $updraftLicenceStatus,
+            'expires_utc' => $updraftLicenceExpires,
+        ),
+    ),
+);
+
 $out = array(
     'schema' => $schemaOptionValue,
     'schema_status' => $schemaOptionStatus,
@@ -2366,6 +2787,7 @@ $out = array(
     })(),
     'notification_operational' => $notificationOperational,
     'runtime_compatibility' => $runtimeCompatibility,
+    'backup_recovery' => $backupRecovery,
     'isolated_bootstrap' => array(
         'read_only' => true,
         'mode' => 'wp_cli_skip_plugins_themes_selective_class_definitions',

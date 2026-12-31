@@ -129,7 +129,47 @@ namespace {
     defined('ARRAY_A') || define('ARRAY_A', 'ARRAY_A');
 
     $GLOBALS['dzn_diag_options'] = array(
-        'active_plugins' => array('delnavazan-platform/delnavazan-platform.php'),
+        'active_plugins' => array('delnavazan-platform/delnavazan-platform.php', 'updraftplus/updraftplus.php'),
+        'updraftplus' => array(
+            'updraft_service' => array('googledrive'),
+            'updraft_interval' => 'weekly',
+            'updraft_interval_database' => 'daily',
+            'updraft_retain' => '2',
+            'updraft_retain_db' => '4',
+            'updraft_incremental' => '0',
+            'updraft_include_plugins' => '1',
+            'updraft_include_themes' => '1',
+            'updraft_include_uploads' => '1',
+            'updraft_include_others' => '1',
+            'updraft_include_wpcore' => '0',
+            'updraft_include_muplugins' => '1',
+            'updraft_include_wpconfig' => '1',
+            'updraft_include_more_path' => array('/secret/updraft-additional-path'),
+            'updraft_include_uploads_exclude' => array('secret-updraft-exclude-path'),
+            'updraft_encryptionphrase' => 'secret-updraft-encryption-passphrase',
+            'updraft_gdrive_folder' => 'secret-gdrive-folder-name',
+            'updraft_gdrive_token' => 'secret-gdrive-token',
+        ),
+        'updraft_backup_history' => array(
+            '1790000000' => array(
+                'service' => array('googledrive'),
+                'status' => 'finished',
+                'db' => '1',
+                'files' => '1',
+                'db_size' => 1234,
+                'files_size' => 5678,
+                'nonce' => 'secret-updraft-history-nonce',
+            ),
+            'not-a-timestamp' => array('status' => 'secret-malformed-history'),
+        ),
+        'updraftplus-addons_options' => array(
+            'email' => 'secret-licence-email@example.invalid',
+            'password' => 'secret-licence-password',
+            'updraft_licence' => 'secret-licence-key',
+            'status' => 'active',
+            'expires' => 1893456000,
+        ),
+        'updraft_last_backup' => 'secret-updraft-last-backup-value',
         'stylesheet' => 'delnavazan-theme',
         'dzn_platform_schema_version' => '58',
         'dzn_platform_completed_migrations' => array('052_payment_plan_choice'),
@@ -838,6 +878,25 @@ namespace {
         'AddHandler application/x-httpd-' . str_repeat('a', 100) . ' .php',
     )) . "\n");
     $dznIsolatedPluginRoot = '';
+    $dznUpdraftPluginRoot = $dznRuntimeFixture . '/wp-content/plugins/updraftplus';
+    $dznUpdraftPremiumRoot = $dznRuntimeFixture . '/wp-content/plugins/updraftplus-premium';
+    mkdir($dznUpdraftPluginRoot, 0700, true);
+    mkdir($dznUpdraftPremiumRoot, 0700, true);
+    file_put_contents($dznUpdraftPluginRoot . '/updraftplus.php', implode("\n", array(
+        '<?php',
+        '/*',
+        ' * Plugin Name: UpdraftPlus - Backup/Restore',
+        ' * Version: 1.24.99',
+        ' */',
+        "file_put_contents(__DIR__ . '/executed.marker', 'executed');",
+    )) . "\n");
+    file_put_contents($dznUpdraftPremiumRoot . '/updraftplus.php', implode("\n", array(
+        '<?php',
+        '/*',
+        ' * Plugin Name: UpdraftPlus Premium',
+        ' * Version: 2.24.99',
+        ' */',
+    )) . "\n");
     if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'isolated_stub') {
         $dznIsolatedPluginRoot = $dznRuntimeFixture . '/wp-content/plugins/delnavazan-platform';
         mkdir($dznIsolatedPluginRoot . '/src', 0700, true);
@@ -851,7 +910,7 @@ namespace {
         define('WP_PLUGIN_DIR', $dznRuntimeFixture . '/wp-content/plugins');
     }
     define('ABSPATH', $dznRuntimeFixture . '/');
-    register_shutdown_function(static function () use ($dznRuntimeFixture, $dznIsolatedPluginRoot): void {
+    register_shutdown_function(static function () use ($dznRuntimeFixture, $dznIsolatedPluginRoot, $dznUpdraftPluginRoot, $dznUpdraftPremiumRoot): void {
         if ($dznIsolatedPluginRoot !== '') {
             @unlink($dznIsolatedPluginRoot . '/delnavazan-platform.php');
             @rmdir($dznIsolatedPluginRoot . '/src');
@@ -859,6 +918,13 @@ namespace {
             @rmdir(dirname($dznIsolatedPluginRoot));
             @rmdir(dirname(dirname($dznIsolatedPluginRoot)));
         }
+        foreach (array($dznUpdraftPluginRoot, $dznUpdraftPremiumRoot) as $dznUpdraftRoot) {
+            @unlink($dznUpdraftRoot . '/updraftplus.php');
+            @unlink($dznUpdraftRoot . '/executed.marker');
+            @rmdir($dznUpdraftRoot);
+        }
+        @rmdir($dznRuntimeFixture . '/wp-content/plugins');
+        @rmdir($dznRuntimeFixture . '/wp-content');
         @unlink($dznRuntimeFixture . '/.htaccess');
         @rmdir($dznRuntimeFixture);
     });
@@ -1093,6 +1159,29 @@ namespace {
         $assert(strpos($runtimeJson, $forbidden) === false, 'Runtime compatibility diagnostic leaked raw .htaccess content: ' . $forbidden);
     }
     $assert(($runtime['web_php_version_status'] ?? '') === 'requires_authorised_host_operator_or_shell_probe_evidence' && ($runtime['worker_runtime_status'] ?? '') === 'requires_authorised_host_operator_or_shell_probe_evidence', 'Runtime compatibility unverified status must remain explicit.');
+
+    $backup = $out['backup_recovery'] ?? null;
+    $assert(is_array($backup) && ($backup['read_only'] ?? false) === true, 'Backup recovery audit section must be present and read-only.');
+    $updraft = $backup['updraftplus'] ?? null;
+    $assert(is_array($updraft) && ($updraft['installed'] ?? false) === true && ($updraft['active'] ?? false) === true && ($updraft['version'] ?? '') === '1.24.99', 'UpdraftPlus plugin metadata detection is wrong.');
+    $assert(($updraft['premium_installed'] ?? false) === true && ($updraft['premium_active'] ?? true) === false && ($updraft['component_count'] ?? 0) === 2, 'UpdraftPlus premium metadata detection is wrong.');
+    $assert(!is_file($dznUpdraftPluginRoot . '/executed.marker'), 'UpdraftPlus plugin header scan must never execute plugin code.');
+    $assert(($updraft['option_presence']['main_settings'] ?? false) === true && ($updraft['option_presence']['backup_history'] ?? false) === true && ($updraft['option_presence']['addons_options'] ?? false) === true && ($updraft['option_presence']['last_backup'] ?? false) === true, 'UpdraftPlus option presence is wrong.');
+    $assert(($updraft['schedule']['files_frequency'] ?? '') === 'weekly' && ($updraft['schedule']['database_frequency'] ?? '') === 'daily' && ($updraft['schedule']['retain_files'] ?? null) === 2 && ($updraft['schedule']['retain_database'] ?? null) === 4 && ($updraft['schedule']['incremental'] ?? true) === false, 'UpdraftPlus schedule/retention sanitization is wrong.');
+    $assert(($updraft['coverage']['core'] ?? true) === false && ($updraft['coverage']['plugins'] ?? false) === true && ($updraft['coverage']['themes'] ?? false) === true && ($updraft['coverage']['uploads'] ?? false) === true && ($updraft['coverage']['mu_plugins'] ?? false) === true && ($updraft['coverage']['others'] ?? false) === true && ($updraft['coverage']['wp_config'] ?? false) === true, 'UpdraftPlus coverage booleans are wrong.');
+    $assert(($updraft['coverage']['additional_directories_count'] ?? 0) === 1 && ($updraft['coverage']['exclude_rule_count'] ?? 0) === 1, 'UpdraftPlus directory/exclusion counts are wrong.');
+    $assert(($updraft['remote']['google_drive_selected'] ?? false) === true && ($updraft['remote']['google_drive_folder_set'] ?? false) === true && ($updraft['remote']['google_drive_auth_material_present'] ?? false) === true && ($updraft['remote']['encryption_configured'] ?? false) === true && ($updraft['remote']['service_labels'] ?? array()) === array('googledrive'), 'UpdraftPlus remote/encryption presence is wrong.');
+    $assert(($updraft['history']['backup_set_count'] ?? 0) === 1 && ($updraft['history']['malformed_entry_count'] ?? 0) === 1 && ($updraft['history']['latest_backup_utc'] ?? '') === gmdate('Y-m-d H:i:s', 1790000000) && ($updraft['history']['latest_backup_status'] ?? '') === 'finished' && ($updraft['history']['latest_backup_has_database'] ?? false) === true && ($updraft['history']['latest_backup_has_files'] ?? false) === true && ($updraft['history']['latest_backup_db_bytes'] ?? null) === 1234 && ($updraft['history']['latest_backup_files_bytes'] ?? null) === 5678 && ($updraft['history']['remote_service_backup_count'] ?? 0) === 1, 'UpdraftPlus history sanitization is wrong.');
+    $assert(($updraft['licence']['licence_key_present'] ?? false) === true && ($updraft['licence']['email_present'] ?? false) === true && ($updraft['licence']['password_present'] ?? false) === true && ($updraft['licence']['status'] ?? '') === 'active' && ($updraft['licence']['expires_utc'] ?? '') === gmdate('Y-m-d H:i:s', 1893456000), 'UpdraftPlus licence presence sanitization is wrong.');
+    $backupJson = (string) json_encode($backup, JSON_UNESCAPED_SLASHES);
+    foreach (array(
+        'secret-updraft-encryption-passphrase', 'secret-gdrive-folder-name', 'secret-gdrive-token',
+        'secret-updraft-history-nonce', 'secret-licence-email@example.invalid', 'secret-licence-password',
+        'secret-licence-key', 'secret-updraft-last-backup-value', 'secret-malformed-history',
+        '/secret/updraft-additional-path', 'secret-updraft-exclude-path', 'updraftplus/updraftplus.php',
+    ) as $forbidden) {
+        $assert(strpos($backupJson, $forbidden) === false, 'Backup recovery audit leaked a secret/raw option/path: ' . $forbidden);
+    }
 
     $isolated = $out['isolated_bootstrap'] ?? null;
     $assert(is_array($isolated) && ($isolated['read_only'] ?? false) === true, 'Isolated bootstrap section must be present and read-only.');

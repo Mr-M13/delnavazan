@@ -415,6 +415,14 @@ the same single-preflight retention policy:
   deployment lock before and after deployment and does not run the Softaculous
   pass; the standalone script uses its optional `.prune.lock` flock and prunes
   Softaculous.
+- When `DZN_CUTOVER_OFFSITE_BACKUP=1` (set by the canonical deploy workflow),
+  `production-deploy.sh` runs installed `~/bin/dzn-upload-cutover-backup.sh`
+  after the complete preflight backup and before any production mutation. It
+  uploads the four payload files to the existing encrypted remote `cutover/`
+  subpath with remote SHA-256 verification and manifest-last completion, aborts
+  before mutation on failure, preserves local backups, and uses report-only
+  retention by default; exact `DZN_BACKUP_PRUNE_ENABLED=1` keeps the newest two
+  complete remote cutover copies.
 
 The standalone script is dry-run by default and requires `--confirm` to delete.
 The runbook (`docs/BACKUP-ROLLBACK-RUNBOOK.md`) records the same retention and
@@ -438,4 +446,7 @@ is `DZN_BACKUP_PRUNE_ENABLED=0` (report-only) until complete remote backups and
 retention safety are demonstrated; full points use daily 7 / weekly 4 / monthly
 3 reuse and database points use hourly 24 / daily 7 reuse, with at least two
 verified complete points retained. Remote payload hashes are checked before the
-manifest is uploaded last as the completion marker.
+manifest is uploaded last as the completion marker. The hourly read-only
+`backup-health.sh` monitor runs at minute 47 and appends sanitized
+`BACKUP_HEALTH=<json>` alerts to `health.log`; see the runbook backup
+health-monitoring and post-restoration external-provider reconciliation sections.

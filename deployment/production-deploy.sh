@@ -118,14 +118,17 @@ if [[ -n "${DZN_RELEASE_ARTIFACT_DIR:-}" ]]; then
   printf '{"sha":"%s","build":"%s","schema":"%s","version":"%s","archive_sha256":"%s","theme_style_sha256":"%s"}\n' "$2" "$build" "$schema" "$version" "$archive_sha" "$theme_sha" > "$DZN_RELEASE_ARTIFACT_DIR/release-manifest.json"
 fi
 
+cutover_offsite="${DZN_CUTOVER_OFFSITE_BACKUP:-0}"
+[[ "$cutover_offsite" =~ ^(0|1)$ ]] || fail 'DZN_CUTOVER_OFFSITE_BACKUP must be 0 or 1'
 readonly ssh_target="${PRODUCTION_SSH_USER}@${PRODUCTION_HOST}"
 readonly upload=".dzn-production-deploy-${2}.tar.gz"
 scp "$scratch/deploy.tar.gz" "$ssh_target:$upload"
-ssh -T "$ssh_target" bash -s -- "$2" "$version" "$build" "$schema" "$PRODUCTION_ROOT" "$PRODUCTION_BACKUP_DIR" "$upload" "$archive_sha" "$declared_build" "$theme_sha" "$theme_css_sha" "$booking_css_sha" "$navigation_js_sha" "$booking_js_sha" <<'REMOTE'
+ssh -T "$ssh_target" bash -s -- "$2" "$version" "$build" "$schema" "$PRODUCTION_ROOT" "$PRODUCTION_BACKUP_DIR" "$upload" "$archive_sha" "$declared_build" "$theme_sha" "$theme_css_sha" "$booking_css_sha" "$navigation_js_sha" "$booking_js_sha" "$cutover_offsite" <<'REMOTE'
 set -Eeuo pipefail
-sha="$1"; version="$2"; build="$3"; expected_schema="$4"; root_rel="$5"; backup_root="$6"; upload="$7"; expected_archive_sha="$8"; declared_build="$9"; expected_theme_sha="${10}"; expected_theme_css_sha="${11}"; expected_booking_css_sha="${12}"; expected_navigation_js_sha="${13}"; expected_booking_js_sha="${14}"
+sha="$1"; version="$2"; build="$3"; expected_schema="$4"; root_rel="$5"; backup_root="$6"; upload="$7"; expected_archive_sha="$8"; declared_build="$9"; expected_theme_sha="${10}"; expected_theme_css_sha="${11}"; expected_booking_css_sha="${12}"; expected_navigation_js_sha="${13}"; expected_booking_js_sha="${14}"; cutover_offsite="${15:-0}"
 [[ "$sha" =~ ^[0-9a-f]{40}$ && "$root_rel" == 'domains/delnavazan.com/public_html' && "$expected_archive_sha" =~ ^[0-9a-f]{64}$ && "$expected_theme_sha" =~ ^[0-9a-f]{64}$ && "$expected_theme_css_sha" =~ ^[0-9a-f]{64}$ && "$expected_booking_css_sha" =~ ^[0-9a-f]{64}$ && "$expected_navigation_js_sha" =~ ^[0-9a-f]{64}$ && "$expected_booking_js_sha" =~ ^[0-9a-f]{64}$ ]] || { echo 'FAIL invalid deployment identity or target' >&2; exit 1; }
 [[ "$backup_root" == /* && "$backup_root" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo 'FAIL backup path must be absolute and contain only safe path characters' >&2; exit 1; }
+[[ "$cutover_offsite" =~ ^(0|1)$ ]] || { echo 'FAIL invalid cutover off-site backup flag' >&2; exit 1; }
 root="$HOME/$root_rel"; plugin="$root/wp-content/plugins/delnavazan-platform"; theme="$root/wp-content/themes/delnavazan-theme"
 [[ -f "$root/wp-load.php" && -f "$plugin/delnavazan-platform.php" && -f "$theme/style.css" ]] || { echo 'FAIL production WordPress/plugin/theme preflight failed' >&2; exit 1; }
 command -v wp >/dev/null && command -v tar >/dev/null && command -v realpath >/dev/null || { echo 'FAIL WP-CLI, tar, and realpath are required' >&2; exit 1; }
@@ -264,6 +267,12 @@ printf '%s\n' "$before" > "$backup/before.json"
 tar -C "$root/wp-content" -czf "$backup/application-files.tar.gz" plugins/delnavazan-platform themes/delnavazan-theme
 export_database "$backup/database.sql" || { echo 'FAIL database backup could not be created; no production change was made' >&2; exit 1; }
 printf '%s\n' "{\"target\":\"https://delnavazan.com\",\"sha\":\"$sha\",\"platform_version\":\"$version\",\"platform_build\":\"$build\",\"declared_source_build\":\"$declared_build\",\"expected_schema\":\"$expected_schema\",\"archive_sha256\":\"$expected_archive_sha\",\"theme_style_sha256\":\"$expected_theme_sha\",\"backup\":\"$backup\",\"status\":\"preflight_complete\"}" > "$backup/deployment.json"
+
+if [[ "$cutover_offsite" == '1' ]]; then
+  cutover_uploader="$HOME/bin/dzn-upload-cutover-backup.sh"
+  [[ -x "$cutover_uploader" ]] || { echo 'FAIL encrypted pre-deployment cutover backup uploader is not installed' >&2; exit 1; }
+  DZN_BACKUP_ROOT="$backup_root" DZN_CUTOVER_BACKUP_REMOTE='rclone-crypt:delnavazan-rollback-points/cutover' DZN_BACKUP_PRUNE_ENABLED="${DZN_CUTOVER_BACKUP_PRUNE_ENABLED:-0}" bash "$cutover_uploader" "$backup" || { echo 'FAIL encrypted pre-deployment cutover backup upload failed; no production change was made' >&2; exit 1; }
+fi
 
 maintenance=0
 deployment_mutation_started=0

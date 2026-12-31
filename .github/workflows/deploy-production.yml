@@ -125,6 +125,7 @@ jobs:
           COMMIT_SHA: ${{ inputs.commit_sha }}
           TARGET: ${{ inputs.target }}
           DZN_RELEASE_ARTIFACT_DIR: ${{ github.workspace }}/release-artifacts
+          DZN_CUTOVER_OFFSITE_BACKUP: '1'
         run: |
           set -Eeuo pipefail
           [[ -n "$PRODUCTION_SSH_USER" && -n "$PRODUCTION_BACKUP_DIR" ]] || { echo 'Production SSH user/backup path are not configured.' >&2; exit 1; }

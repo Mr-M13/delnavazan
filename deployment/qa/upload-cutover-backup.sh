@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+# Upload one complete local pre-deployment cutover backup to the encrypted
+# rclone-crypt remote and verify its payload hashes before the completion
+# manifest is uploaded last.
+#
+# Retention is report-only by default (DZN_BACKUP_PRUNE_ENABLED=0) and keeps
+# the newest 2 complete off-site cutover copies when enabled. Incomplete remote
+# copies are never pruned. Existing local backups are never deleted here.
+set -Eeuo pipefail
+
+readonly POINT_RE='^[0-9]{8}T[0-9]{6}Z-[0-9]+-[0-9a-f]{40}$'
+readonly TS_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+readonly SHA_RE='^[0-9a-f]{64}$'
+readonly KEEP=2
+readonly ROLLBACK_SUFFIX='word=false'
+
+fail(){ printf 'CUTOVER_OFFSITE=failed (%s)\n' "$1" >&2; exit 1; }
+
+[[ $# == 1 ]] || fail 'usage: upload-cutover-backup.sh <absolute-cutover-backup-directory>'
+backup="$1"
+[[ "$backup" == /* && "$backup" =~ ^/[A-Za-z0-9._/-]+$ ]] || fail 'backup directory path is unsafe'
+backup="${backup%/}"
+name="${backup##*/}"
+[[ "$name" =~ $POINT_RE ]] || fail 'backup directory name is not a complete cutover preflight name'
+backup_root="${DZN_BACKUP_ROOT:-$HOME/backups/delnavazan-production-cutover}"
+backup_root="${backup_root%/}"
+[[ "$backup_root" == /* ]] || fail 'backup root must be absolute'
+[[ "$(dirname "$backup")" == "$backup_root" ]] || fail 'backup directory is outside the expected cutover root'
+[[ -d "$backup" && ! -L "$backup" ]] || fail 'backup directory is missing or a symlink'
+[[ -d "$backup_root" && ! -L "$backup_root" ]] || fail 'backup root is missing or a symlink'
+
+remote="${DZN_CUTOVER_BACKUP_REMOTE:-}"
+if [[ -z "$remote" && -n "${DZN_BACKUP_REMOTE:-}" ]]; then remote="${DZN_BACKUP_REMOTE%/}/cutover"; fi
+[[ -n "$remote" ]] || fail 'encrypted cutover remote is not configured'
+remote="${remote%/}"
+[[ "$remote" =~ ^rclone-crypt:[A-Za-z0-9._/-]+$ ]] || fail 'cutover remote must be an encrypted rclone-crypt target'
+[[ "$remote" != *'/../'* && "$remote" != *'/..' && "$remote" != 'rclone-crypt:' ]] || fail 'cutover remote path is unsafe'
+
+prune_enabled="${DZN_BACKUP_PRUNE_ENABLED:-0}"
+[[ "$prune_enabled" =~ ^(0|1)$ ]] || fail 'DZN_BACKUP_PRUNE_ENABLED must be 0 or 1'
+
+rclone_bin="${DZN_RCLONE_BIN:-}"
+if [[ -z "$rclone_bin" ]] && command -v rclone >/dev/null 2>&1; then rclone_bin="$(command -v rclone)"; fi
+if [[ -z "$rclone_bin" && -x "$HOME/bin/rclone" ]]; then rclone_bin="$HOME/bin/rclone"; fi
+[[ -n "$rclone_bin" && -x "$rclone_bin" ]] || fail 'rclone is not installed'
+rclone_no_ask="--ask-pass${ROLLBACK_SUFFIX}"
+
+sha256_of(){
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}';
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}';
+  else return 1; fi
+}
+sha256_stdin(){
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum | awk '{print $1}';
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 | awk '{print $1}';
+  else return 1; fi
+}
+file_bytes(){ wc -c < "$1" | tr -d ' '; }
+
+for file in database.sql application-files.tar.gz before.json deployment.json; do
+  [[ -f "$backup/$file" && ! -L "$backup/$file" && -s "$backup/$file" ]] || fail "required cutover backup file is missing, empty or a symlink: $file"
+done
+database_sha="$(sha256_of "$backup/database.sql")" || fail 'sha256 unavailable for database.sql'
+files_sha="$(sha256_of "$backup/application-files.tar.gz")" || fail 'sha256 unavailable for application-files.tar.gz'
+before_sha="$(sha256_of "$backup/before.json")" || fail 'sha256 unavailable for before.json'
+deployment_sha="$(sha256_of "$backup/deployment.json")" || fail 'sha256 unavailable for deployment.json'
+database_bytes="$(file_bytes "$backup/database.sql")"
+files_bytes="$(file_bytes "$backup/application-files.tar.gz")"
+before_bytes="$(file_bytes "$backup/before.json")"
+deployment_bytes="$(file_bytes "$backup/deployment.json")"
+for value in "$database_bytes" "$files_bytes" "$before_bytes" "$deployment_bytes"; do
+  [[ "$value" =~ ^[0-9]+$ ]] || fail 'cutover backup file size is unavailable'
+done
+
+stamp="${name%%-*}"
+created_utc="$(php -r '
+  $stamp = (string) ($argv[1] ?? "");
+  $dt = DateTimeImmutable::createFromFormat("Ymd His", substr($stamp, 0, 8) . " " . substr($stamp, 9, 6), new DateTimeZone("UTC"));
+  echo ($dt instanceof DateTimeImmutable) ? $dt->format("Y-m-d\TH:i:s\Z") : "";
+' "$stamp" 2>/dev/null || true)"
+[[ "$created_utc" =~ $TS_RE ]] || fail 'could not derive cutover timestamp'
+
+source_sha="$(php -r '
+  $file = (string) ($argv[1] ?? "");
+  $d = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+  $sha = is_array($d) ? (string) ($d["sha"] ?? "") : "";
+  echo preg_match("/^[0-9a-f]{40}\z/D", $sha) === 1 ? $sha : ""; exit(0);
+' "$backup/deployment.json" 2>/dev/null || true)"
+[[ "$source_sha" =~ ^[0-9a-f]{40}$ ]] || source_sha=''
+build_id="$(php -r '
+  $file = (string) ($argv[1] ?? "");
+  $d = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+  $build = is_array($d) ? (string) ($d["platform_build"] ?? "") : "";
+  echo preg_match("/^main-[0-9a-f]{12}\z/D", $build) === 1 ? $build : ""; exit(0);
+' "$backup/deployment.json" 2>/dev/null || true)"
+[[ "$build_id" =~ ^main-[0-9a-f]{12}$ ]] || build_id=''
+
+tmp="$(mktemp -d)" || fail 'could not create private staging directory'
+trap 'rm -rf "$tmp"' EXIT
+chmod 700 "$tmp"
+cat > "$tmp/manifest.json" <<JSON
+{
+  "tool": "deployment/qa/upload-cutover-backup.sh",
+  "format": 1,
+  "point_kind": "cutover",
+  "backup_name": "$name",
+  "created_utc": "$created_utc",
+  "source_sha": "${source_sha:-}",
+  "build_id": "${build_id:-}",
+  "files": {
+    "database.sql": {"sha256": "$database_sha", "bytes": $database_bytes},
+    "application-files.tar.gz": {"sha256": "$files_sha", "bytes": $files_bytes},
+    "before.json": {"sha256": "$before_sha", "bytes": $before_bytes},
+    "deployment.json": {"sha256": "$deployment_sha", "bytes": $deployment_bytes}
+  }
+}
+JSON
+manifest_sha="$(sha256_of "$tmp/manifest.json")" || fail 'sha256 unavailable for manifest'
+manifest_bytes="$(file_bytes "$tmp/manifest.json")"
+
+target="$remote/$name"
+ls_rc=0
+if listing="$("$rclone_bin" lsf --max-depth 1 "$target" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
+  ls_rc=0
+else
+  ls_rc=$?
+fi
+if (( ls_rc == 0 )); then
+  if [[ -n "$listing" ]]; then fail 'remote cutover point already exists'; fi
+elif (( ls_rc != 3 )); then
+  fail "cannot verify remote cutover point absence: lsf exit $ls_rc"
+fi
+
+required=(database.sql application-files.tar.gz before.json deployment.json)
+for file in "${required[@]}"; do
+  if ! "$rclone_bin" copyto "$backup/$file" "$target/$file" "$rclone_no_ask" --contimeout 15s --timeout 300s >/dev/null 2>&1; then
+    fail "upload of $file failed"
+  fi
+done
+listing="$("$rclone_bin" lsf --max-depth 1 "$target" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null || true)"
+for file in "${required[@]}"; do
+  if ! printf '%s\n' "$listing" | grep -Fxq -- "$file"; then fail "remote cutover payload incomplete: $file"; fi
+done
+for file in "${required[@]}"; do
+  local_sha="$(sha256_of "$backup/$file")" || fail "local sha256 unavailable for $file"
+  remote_sha="$("$rclone_bin" cat "$target/$file" "$rclone_no_ask" --contimeout 15s --timeout 300s 2>/dev/null | sha256_stdin || true)"
+  if ! [[ "$remote_sha" =~ $SHA_RE ]] || [[ "$remote_sha" != "$local_sha" ]]; then
+    fail "remote checksum mismatch for $file"
+  fi
+done
+if ! "$rclone_bin" copyto "$tmp/manifest.json" "$target/manifest.json" "$rclone_no_ask" --contimeout 15s --timeout 60s >/dev/null 2>&1; then
+  fail 'manifest upload failed'
+fi
+listing="$("$rclone_bin" lsf --max-depth 1 "$target" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null || true)"
+for file in "${required[@]}" manifest.json; do
+  if ! printf '%s\n' "$listing" | grep -Fxq -- "$file"; then fail "remote cutover point incomplete: $file"; fi
+done
+remote_manifest_sha="$("$rclone_bin" cat "$target/manifest.json" "$rclone_no_ask" --contimeout 15s --timeout 60s 2>/dev/null | sha256_stdin || true)"
+if ! [[ "$remote_manifest_sha" =~ $SHA_RE ]] || [[ "$remote_manifest_sha" != "$manifest_sha" ]]; then
+  "$rclone_bin" deletefile "$target/manifest.json" "$rclone_no_ask" --contimeout 15s --timeout 60s >/dev/null 2>&1 || true
+  fail 'remote checksum mismatch for manifest.json'
+fi
+printf 'CUTOVER_VERIFIED=ok point=%s files=4 manifest_bytes=%s source_sha=%s\n' "$name" "$manifest_bytes" "${source_sha:-unknown}"
+
+# Inventory complete remote cutover copies for report/enforce retention.
+if ! dirs="$("$rclone_bin" lsf --dirs-only --max-depth 1 "$remote" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
+  fail 'cannot list remote cutover points for retention'
+fi
+complete=''
+while IFS= read -r entry; do
+  entry="${entry%/}"
+  [[ "$entry" =~ $POINT_RE ]] || continue
+  flist="$("$rclone_bin" lsf --max-depth 1 "$remote/$entry" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null || true)"
+  ok=1
+  for file in "${required[@]}" manifest.json; do
+    if ! printf '%s\n' "$flist" | grep -Fxq -- "$file"; then ok=0; break; fi
+  done
+  if (( ok == 1 )); then complete="${complete}${entry}"$'\n'; fi
+done <<< "$dirs"
+complete="$(printf '%s' "$complete" | LC_ALL=C sort -r || true)"
+complete_count="$(printf '%s\n' "$complete" | grep -c . || true)"
+[[ "$complete_count" =~ ^[0-9]+$ ]] || complete_count=0
+keep="$(printf '%s\n' "$complete" | grep . | head -n "$KEEP" || true)"
+keep_count="$(printf '%s\n' "$keep" | grep -c . || true)"
+[[ "$keep_count" =~ ^[0-9]+$ ]] || keep_count=0
+if (( complete_count == 0 || keep_count == 0 )); then
+  fail 'cutover retention plan unavailable; refusing unsafe prune'
+fi
+prune_count=0; pruned=0
+while IFS= read -r entry; do
+  [[ -n "$entry" ]] || continue
+  if printf '%s\n' "$keep" | grep -Fxq -- "$entry"; then continue; fi
+  prune_count=$((prune_count + 1))
+  if [[ "$prune_enabled" == '1' ]]; then
+    if [[ "$complete_count" -gt 2 ]]; then
+      if "$rclone_bin" purge "$remote/$entry" "$rclone_no_ask" --contimeout 15s --timeout 120s >/dev/null 2>&1; then
+        printf 'CUTOVER_PRUNED-REMOTE %s\n' "$entry"
+        pruned=$((pruned + 1))
+      else
+        printf 'WARN could not prune remote cutover point: %s\n' "$entry" >&2
+      fi
+    fi
+  else
+    printf 'CUTOVER_PLANNED_REMOTE_PRUNE %s\n' "$entry"
+  fi
+done <<< "$complete"
+if [[ "$prune_enabled" == '1' ]]; then mode='enforce'; else mode='report'; fi
+printf 'CUTOVER_RETENTION kind=cutover complete=%s kept=%s planned_prune=%s pruned=%s mode=%s\n' "$complete_count" "$keep_count" "$prune_count" "$pruned" "$mode"
+printf 'CUTOVER_OFFSITE=ok point=%s\n' "$name"

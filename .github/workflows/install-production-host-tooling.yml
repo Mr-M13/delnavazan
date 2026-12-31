@@ -15,12 +15,14 @@ name: Install production host tooling
 #
 # What it can do, in full:
 #   1. create ~/bin (0700) and the default rollback-point root (0700);
-#   2. copy the two reviewed scripts from the pinned checkout to
-#      ~/bin/dzn-backup-point.sh and ~/bin/dzn-restore-point.sh (0700), proving
-#      the installed bytes and the installed syntax match the checkout;
-#   3. append the daily 03:07 full cron line and the hourly database-only cron
-#      line, each only when its marker is absent, so re-running never
-#      duplicates either line and never drops an existing crontab line;
+#   2. copy the four reviewed scripts from the pinned checkout to
+#      ~/bin/dzn-backup-point.sh, ~/bin/dzn-restore-point.sh,
+#      ~/bin/dzn-backup-health.sh and ~/bin/dzn-upload-cutover-backup.sh (0700),
+#      proving the installed bytes and syntax match the checkout;
+#   3. append the daily 03:07 full cron line, the hourly database-only cron line
+#      and the hourly 47 health-monitor cron line, each only when its marker is
+#      absent, so re-running never duplicates a line and never drops an existing
+#      crontab line;
 #   4. take one full rollback point with the tool it just installed.
 #
 # Restore is operator-only and never runs from CI. This workflow copies
@@ -132,6 +134,8 @@ jobs:
           [[ "$(git rev-parse HEAD)" == "$COMMIT_SHA" ]] || { echo 'The checkout is not the requested commit.' >&2; exit 1; }
           bash -n deployment/qa/backup-point.sh
           bash -n deployment/qa/restore-point.sh
+          bash -n deployment/qa/backup-health.sh
+          bash -n deployment/qa/upload-cutover-backup.sh
 
       - name: Configure pinned production SSH access
         shell: bash
@@ -194,7 +198,7 @@ jobs:
           # place, so host cron can never observe a half-transferred script. The
           # byte count and `bash -n` of the installed file prove the transfer is
           # complete and syntactically whole, not merely attempted.
-          for pair in 'deployment/qa/backup-point.sh:dzn-backup-point.sh' 'deployment/qa/restore-point.sh:dzn-restore-point.sh'; do
+          for pair in 'deployment/qa/backup-point.sh:dzn-backup-point.sh' 'deployment/qa/restore-point.sh:dzn-restore-point.sh' 'deployment/qa/backup-health.sh:dzn-backup-health.sh' 'deployment/qa/upload-cutover-backup.sh:dzn-upload-cutover-backup.sh'; do
             source_file="${pair%%:*}"
             installed_name="${pair##*:}"
             local_bytes="$(wc -c < "$source_file" | tr -d ' ')"
@@ -236,7 +240,10 @@ jobs:
           readonly CRON_LINE='7 3 * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" >> "$HOME/backups/delnavazan-rollback-points/cron.log" 2>&1'
           readonly CRON_DB_MARKER='dzn-backup-point.sh --database-only'
           readonly CRON_DB_LINE='23 * * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" --database-only >> "$HOME/backups/delnavazan-rollback-points/database-cron.log" 2>&1'
+          readonly CRON_HEALTH_MARKER='dzn-backup-health.sh'
+          readonly CRON_HEALTH_LINE='47 * * * * /bin/bash "$HOME/bin/dzn-backup-health.sh" >> "$HOME/backups/delnavazan-rollback-points/health.log" 2>&1'
           [[ -x "$HOME/bin/dzn-backup-point.sh" ]] || { printf 'FAIL  ~/bin/dzn-backup-point.sh is missing or not executable\n' >&2; exit 1; }
+          [[ -x "$HOME/bin/dzn-backup-health.sh" ]] || { printf 'FAIL  ~/bin/dzn-backup-health.sh is missing or not executable\n' >&2; exit 1; }
           current="$(crontab -l 2>/dev/null || true)"
           if printf '%s\n' "$current" | grep -Fq -- "$CRON_MARKER"; then
             printf 'CRON=existing-left-untouched\n'
@@ -275,6 +282,25 @@ jobs:
             printf 'CRON_DB_SCHEDULE=pre-existing-line-differs-left-untouched\n'
           fi
           printf 'CRON_DB_LINES=%s\n' "$db_count"
+          current="$(crontab -l 2>/dev/null || true)"
+          if printf '%s\n' "$current" | grep -Fq -- "$CRON_HEALTH_MARKER"; then
+            printf 'CRON_HEALTH=existing-left-untouched\n'
+          else
+            if [[ -n "$current" ]]; then
+              printf '%s\n%s\n' "$current" "$CRON_HEALTH_LINE" | crontab -
+            else
+              printf '%s\n' "$CRON_HEALTH_LINE" | crontab -
+            fi
+            printf 'CRON_HEALTH=installed\n'
+          fi
+          health_count="$(crontab -l 2>/dev/null | grep -Fc -- "$CRON_HEALTH_MARKER" || true)"
+          [[ "$health_count" == '1' ]] || { printf 'FAIL  expected exactly one backup-health cron line, found %s\n' "${health_count:-0}" >&2; exit 1; }
+          if crontab -l 2>/dev/null | grep -Fxq -- "$CRON_HEALTH_LINE"; then
+            printf 'CRON_HEALTH_SCHEDULE=expected-hourly-47\n'
+          else
+            printf 'CRON_HEALTH_SCHEDULE=pre-existing-line-differs-left-untouched\n'
+          fi
+          printf 'CRON_HEALTH_LINES=%s\n' "$health_count"
           REMOTE
 
       - name: Take the first rollback point
@@ -309,6 +335,8 @@ jobs:
           path: |
             ${{ runner.temp }}/dzn-backup-point.sh.install
             ${{ runner.temp }}/dzn-restore-point.sh.install
+            ${{ runner.temp }}/dzn-backup-health.sh.install
+            ${{ runner.temp }}/dzn-upload-cutover-backup.sh.install
             ${{ runner.temp }}/rollback-point.txt
           if-no-files-found: warn
           retention-days: 90

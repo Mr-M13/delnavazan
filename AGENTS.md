@@ -101,8 +101,9 @@ how OpenCode must use them.
   reporting success.
 - Dispatch the host-tooling install only through
   `.github/workflows/install-production-host-tooling.yml`, from `main`, with the exact `main` SHA
-  and the `INSTALL_HOST_TOOLING` token. It installs the reviewed backup/restore scripts and the
-  daily full plus hourly database-only host cron lines and takes one rollback point; it cannot
+  and the `INSTALL_HOST_TOOLING` token. It installs the reviewed backup/restore scripts, the
+  read-only backup-health monitor and the pre-deployment cutover uploader, appends the daily full,
+  hourly database-only and hourly health host cron lines and takes one rollback point; it cannot
   restore, and restore stays an operator action (§2).
 - Do not dispatch a second production deployment while one is queued or running. On failure,
   diagnose and use the documented guarded retry or rollback procedure.
@@ -1447,18 +1448,38 @@ is optional strict parity. Docker is required only for the runtime suites.
   gate's production tooling step and are offline; the real-MariaDB proof runs via
   `platform/runtime/bin/run-restore-point-fallback-runtime.sh` in the required
   `Post-intro runtime lifecycle` check.
+  `deployment/qa/backup-health.sh` is installed as `~/bin/dzn-backup-health.sh` and runs hourly at
+  minute 47 read-only against host logs/local points and read-only `rclone about`/`lsf` metadata,
+  emitting one sanitized `BACKUP_HEALTH=<json>` line and exiting non-zero on alerts for missed or
+  stale schedules, failed/checksum/incomplete uploads, local fallback leftovers, insufficient
+  recovery points, expired remote points or low Drive quota; its offline source contract
+  `bash deployment/qa/backup-health-contract.sh` runs in the PR gate production-tooling step.
+  Post-restoration external-provider reconciliation (Stripe, Google Calendar/Meet, Meta/WhatsApp,
+  SMS.ir, email) is documented in `docs/BACKUP-ROLLBACK-RUNBOOK.md` and must never replay payments,
+  refunds, messages or calendar events.
+  `deployment/qa/upload-cutover-backup.sh` is installed as
+  `~/bin/dzn-upload-cutover-backup.sh` and invoked by `production-deploy.sh` before any production
+  mutation when `DZN_CUTOVER_OFFSITE_BACKUP=1` (canonical deploy workflow); it validates the four
+  preflight payload files, requires crypt remote, verifies remote SHA-256 payload-first and
+  manifest-last, aborts deploy before mutation on failure, preserves local backups and applies
+  report-only latest-2 complete cutover retention under existing `<DZN_BACKUP_REMOTE>/cutover`
+  (exact `DZN_BACKUP_PRUNE_ENABLED=1` enables purge; incomplete/unrelated preserved). Its offline
+  contract `bash deployment/qa/upload-cutover-backup-contract.sh` runs in the PR gate
+  production-tooling step.
   Installing the tooling on the host and taking the first point is dispatched only through the
   protected, workflow-dispatch-only `.github/workflows/install-production-host-tooling.yml` from
   `main`, with the exact current `main` SHA, the literal `INSTALL_HOST_TOOLING` confirm token and
-  the `production` environment. It creates `~/bin` (0700), copies the two reviewed scripts as
-  `~/bin/dzn-backup-point.sh` and `~/bin/dzn-restore-point.sh` (0700), appends the daily 03:07
-  host-cron full line and the hourly `--database-only` cron line only when each marker is absent, then
-  takes one full point with `DZN_BACKUP_REMOTE` empty (`OFFSITE=skipped`). Its source contract,
-  `bash deployment/qa/install-host-tooling-contract.sh`, runs in the same PR gate step and is
-  offline. A dispatch can copy two reviewed scripts, append the two idempotent cron lines and take
-  a point; it cannot restore, delete, deploy, migrate, purge or read a credential. The installed cron
-  then runs on the host, and the encrypted rclone remote stays an owner action. **Restore remains operator-only
-  and never runs from CI.** The procedure is `docs/BACKUP-ROLLBACK-RUNBOOK.md`.
+  the `production` environment. It creates `~/bin` (0700), copies the four reviewed scripts as
+  `~/bin/dzn-backup-point.sh`, `~/bin/dzn-restore-point.sh`, `~/bin/dzn-backup-health.sh` and
+  `~/bin/dzn-upload-cutover-backup.sh` (0700), appends the daily 03:07 host-cron full line, the
+  hourly `--database-only` cron line and the hourly minute-47 health cron line only when each marker
+  is absent, then takes one full point with `DZN_BACKUP_REMOTE` empty (`OFFSITE=skipped`). Its
+  source contract, `bash deployment/qa/install-host-tooling-contract.sh`, runs in the same PR gate
+  step and is offline. A dispatch can copy four reviewed scripts, append the three idempotent cron
+  lines and take a point; it cannot restore, delete, deploy, migrate, purge or read a credential. The
+  installed cron then runs on the host, and the encrypted rclone remote stays an owner action.
+  **Restore remains operator-only and never runs from CI.** The procedure is
+  `docs/BACKUP-ROLLBACK-RUNBOOK.md`.
 - **Meta WhatsApp template creation:** `.github/workflows/create-meta-whatsapp-templates.yml`
   creates the reviewed templates from `deployment/notifications/meta-whatsapp-templates.json` in
   the owner's Meta WhatsApp Business Account, so the platform can later map them via

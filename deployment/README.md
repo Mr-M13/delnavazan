@@ -420,14 +420,22 @@ The standalone script is dry-run by default and requires `--confirm` to delete.
 The runbook (`docs/BACKUP-ROLLBACK-RUNBOOK.md`) records the same retention and
 the operator runbook; live host installed-copy/cron/retention evidence remains
 an operator read-only check. The separate `backup-point.sh` tooling uses its
-own `DZN_BACKUP_KEEP=2` for `~/backups/delnavazan-rollback-points` and is not
-part of this preflight-directory policy. On the production account the
-standalone prune is intended as a daily 03:17 cron job once the installed copy
-is updated:
+own `DZN_BACKUP_KEEP=2` local fallback for `~/backups/delnavazan-rollback-points`
+and is not part of this preflight-directory policy. The legacy standalone prune
+cron (`prune-production-backups.sh --confirm`, historically documented at 03:17)
+is **not confirmed on the production host** (no matching crontab marker in the
+2026-12-31 read-only audit; an older script copy and historical prune log exist).
+Do not install or enable standalone pruning until complete remote backups and
+retention safety have been demonstrated. The deploy script's embedded keep=1
+preflight prune remains active.
 
-```cron
-17 3 * * * /bin/bash /home/delnavaz/backups/delnavazan-production-cutover/prune-production-backups.sh --confirm >> /home/delnavaz/backups/delnavazan-production-cutover/prune.log 2>&1
-```
-
-Database-dump retention beyond the newest preflight and the encrypted remote is
-a separate, later policy decision.
+Rollback-point and database-point retention is implemented by
+`deployment/qa/backup-point.sh` as described below; it is separate from the
+deploy-preflight directory policy above. The rollback-point schedule uses
+`deployment/qa/backup-point.sh` with `--database-only` for hourly database points
+and the default full-site mode for the daily full point. Remote tier retention
+is `DZN_BACKUP_PRUNE_ENABLED=0` (report-only) until complete remote backups and
+retention safety are demonstrated; full points use daily 7 / weekly 4 / monthly
+3 reuse and database points use hourly 24 / daily 7 reuse, with at least two
+verified complete points retained. Remote payload hashes are checked before the
+manifest is uploaded last as the completion marker.

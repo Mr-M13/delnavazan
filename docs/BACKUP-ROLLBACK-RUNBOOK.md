@@ -109,8 +109,10 @@ restore lock and the shared production mutation lock when a failed swap/config r
 uncertain until an operator verifies recovery. In addition, any failed restore after database import
 has started writes a durable sibling restore recovery hold
 (`$(dirname "$DZN_ROOT")/.dzn-restore-recovery-required`, i.e.
-`$HOME/domains/delnavazan.com/.dzn-restore-recovery-required`). Deploy and automatic rollback check
-that hold under the shared mutation lock and refuse before backup, prune or maintenance changes;
+`$HOME/domains/delnavazan.com/.dzn-restore-recovery-required` for canonical production; non-canonical
+drills use a target-specific `.dzn-restore-recovery-required-<root-basename>` sibling so a sibling
+drill can never create or clear the production hold). Deploy and automatic rollback check
+that production hold under the shared mutation lock and refuse before backup, prune or maintenance changes;
 neither ordinary deploy nor rollback removes it. A successful restore clears the hold after its
 verification, otherwise the operator must verify the database/site, leave maintenance active as
 required, and explicitly remove the hold only after confirming recovery. Before removing any stale `.deployment.lock`,

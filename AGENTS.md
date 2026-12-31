@@ -115,9 +115,10 @@ how OpenCode must use them.
   `$(dirname "$DZN_ROOT")/.dzn-production-mutation.lock` across mutation and maintenance so they
   cannot overlap or clear each other's maintenance state; keep the deployment lock and restore lock
   controls in place. A failed restore after database import has started writes a durable sibling
-  recovery hold `.dzn-restore-recovery-required`; deploy and automatic rollback check it under the
-  shared lock and refuse until an operator verifies recovery and removes it (only a successful
-  restore clears it).
+  recovery hold `.dzn-restore-recovery-required` for canonical production (non-canonical drills
+  use a target-specific `-<root-basename>` suffix so they never alter the production hold); deploy
+  and automatic rollback check the production hold under the shared lock and refuse until an
+  operator verifies recovery and removes it (only a successful matching restore clears it).
 - Do not access or disclose deployment secrets, and do not run direct production deploy scripts or
   production writes outside audited GitHub workflows.
 - Corrective production commands are dispatched the same way: from `main`, in the protected

@@ -376,6 +376,40 @@ if find "$alt_home/site" -maxdepth 1 -name '.dzn-restore-*' -print -quit 2>/dev/
 [[ ! -e "$alt_root/.maintenance" ]] || fail 'database-only isolated drill left maintenance marker'
 pass 'database-only isolated drill leaves live wp-config and application files byte-unchanged with no staging dir'
 
+# An isolated sibling drill sharing the production parent must use its own
+# target-specific recovery hold and must never create or clear the production hold.
+sibling_root="$home/domains/delnavazan.com/public_html-drill"
+sibling_override="$tmp/sibling-isolated-wp-config.php"
+prod_hold="$(dirname "$root")/.dzn-restore-recovery-required"
+sibling_hold="$(dirname "$sibling_root")/.dzn-restore-recovery-required-public_html-drill"
+rm -rf "$sibling_root"
+mkdir -p "$sibling_root/wp-content/plugins/delnavazan-platform" "$sibling_root/wp-content/themes/delnavazan-theme/assets/css"
+cp "$alt_override" "$sibling_root/wp-config.php"
+cp "$alt_override" "$sibling_override"
+chmod 600 "$sibling_root/wp-config.php" "$sibling_override"
+printf '%s\n' '<?php' > "$sibling_root/wp-load.php"
+printf '%s\n' '<?php' "define('DZN_PLATFORM_SCHEMA_VERSION', '66');" "define('DZN_PLATFORM_BUILD_ID', 'main-b509dbf155e5');" > "$sibling_root/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
+printf '/* theme */\n' > "$sibling_root/wp-content/themes/delnavazan-theme/assets/css/theme.css"
+printf 'sibling-drill-before\n' > "$sibling_root/live-marker.txt"
+rm -f "$sibling_hold"
+printf 'production-hold-sentinel\n' > "$prod_hold"
+out="$(DZN_TEST_WP_ROOT="$sibling_root" run_restore --database-only --allow-alt-root --config-override "$sibling_override" --point 20261231T052300Z --confirm RESTORE 2>&1)" || fail "successful sibling drill failed: $out"
+grep -Fq 'RESTORE=ok mode=database-only' <<< "$out" || fail 'successful sibling drill missing restore marker'
+[[ "$(cat "$prod_hold")" == 'production-hold-sentinel' ]] || fail 'successful sibling drill modified or cleared the production restore recovery hold'
+[[ ! -e "$sibling_hold" ]] || fail 'successful sibling drill left its own recovery hold behind'
+[[ ! -e "$root/.maintenance" && ! -e "$root/.dzn-restore-recovery-required" || "$(cat "$prod_hold")" == 'production-hold-sentinel' ]] || fail 'successful sibling drill altered production maintenance/hold state'
+rm -f "$sibling_hold"; : > "$state/log"
+rc=0
+out="$(DZN_TEST_WP_ROOT="$sibling_root" DZN_STUB_FAIL_IMPORT=1 run_restore --database-only --allow-alt-root --config-override "$sibling_override" --point 20261231T052300Z --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'failed-import sibling drill unexpectedly succeeded'
+[[ "$(cat "$prod_hold")" == 'production-hold-sentinel' ]] || fail 'failed sibling drill modified the production restore recovery hold'
+[[ -f "$sibling_hold" ]] || fail 'failed sibling drill did not write its own target-specific recovery hold'
+grep -Fq 'point=20261231T052300Z' "$sibling_hold" || fail 'failed sibling drill recovery hold missing point identity'
+[[ -f "$sibling_root/.maintenance" ]] || fail 'failed sibling drill did not keep its own maintenance active'
+[[ ! -e "$root/.maintenance" ]] || fail 'failed sibling drill activated maintenance on production root'
+rm -f "$prod_hold" "$sibling_hold"
+pass 'sibling drills use target-specific recovery holds and never alter the production hold'
+
 # Config target mismatch is still refused before any mutation.
 printf 'drill-live-before\n' > "$alt_root/live-marker.txt"
 sed "s/define('DB_NAME', 'wptest')/define('DB_NAME', 'otherdb')/" "$alt_override" > "$alt_home/mismatch-wp-config.php"

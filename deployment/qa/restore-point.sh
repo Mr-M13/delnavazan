@@ -1155,7 +1155,11 @@ main(){
   DZN_LIVE_TREE_MOVED=0
   DZN_TREE_SWAPPED=0
   DZN_DATABASE_RESTORE_STARTED=0
-  restore_recovery_marker="$(dirname "$DZN_ROOT")/.dzn-restore-recovery-required"
+  if [[ "$DZN_ROOT" == "$prod_root" ]]; then
+    restore_recovery_marker="$(dirname "$DZN_ROOT")/.dzn-restore-recovery-required"
+  else
+    restore_recovery_marker="$(dirname "$DZN_ROOT")/.dzn-restore-recovery-required-$(printf '%s' "$(basename "$DZN_ROOT")" | tr -c 'A-Za-z0-9._-' '_')"
+  fi
   stage_path="$(dirname "$DZN_ROOT")/.dzn-restore-$DZN_STAMP"
   prev_path="$DZN_ROOT.dzn-pre-restore-$DZN_STAMP"
   [[ ! -e "$stage_path" ]] || fail "refusing: restore staging path already exists: $stage_path"

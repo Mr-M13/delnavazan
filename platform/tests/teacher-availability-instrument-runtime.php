@@ -131,7 +131,7 @@ $availability->replaceOwnWeeklySchedule($instrumentC, array(
     array('weekday' => 4, 'start' => '10:00', 'end' => '11:00'),
     array('weekday' => 4, 'start' => '14:00', 'end' => '15:30'),
 ));
-$cRows = $wpdb->get_results($wpdb->prepare("SELECT weekday,local_start_time,local_end_time FROM {$p}teacher_availability_rules WHERE teacher_id=%d AND instrument_id=%d AND status='active' ORDER BY weekday,local_start_time", $teacher, $instrumentC), ARRAY_A);
+$cRows = $wpdb->get_results($wpdb->prepare("SELECT weekday,local_start_time,local_end_time,state FROM {$p}teacher_availability_rules WHERE teacher_id=%d AND instrument_id=%d AND status='active' ORDER BY weekday,local_start_time", $teacher, $instrumentC), ARRAY_A);
 $assert(is_array($cRows) && count($cRows) === 3, 'Adjacent and separate same-day periods must remain three active rows.');
 $assert($cRows[0]['weekday'] === '4' && $cRows[0]['local_start_time'] === '09:00:00' && $cRows[0]['local_end_time'] === '10:00:00', 'First adjacent period must persist unchanged.');
 $assert($cRows[1]['weekday'] === '4' && $cRows[1]['local_start_time'] === '10:00:00' && $cRows[1]['local_end_time'] === '11:00:00', 'Second adjacent period must persist independently, not merged.');
@@ -148,7 +148,7 @@ $availability->replaceOwnWeeklySchedule($instrumentC, array(
     array('weekday' => 4, 'start' => '14:00', 'end' => '15:30'),
     array('weekday' => 4, 'start' => '16:00', 'end' => '17:00'),
 ));
-$cRowsAfter = $wpdb->get_results($wpdb->prepare("SELECT weekday,local_start_time,local_end_time FROM {$p}teacher_availability_rules WHERE teacher_id=%d AND instrument_id=%d AND status='active' ORDER BY weekday,local_start_time", $teacher, $instrumentC), ARRAY_A);
+$cRowsAfter = $wpdb->get_results($wpdb->prepare("SELECT weekday,local_start_time,local_end_time,state FROM {$p}teacher_availability_rules WHERE teacher_id=%d AND instrument_id=%d AND status='active' ORDER BY weekday,local_start_time", $teacher, $instrumentC), ARRAY_A);
 $assert(is_array($cRowsAfter) && count($cRowsAfter) === 4, 'Adding a fourth period must persist four active rows.');
 $assert(array_slice($cRowsAfter, 0, 3) === $cRows, 'Adding a period must not alter previously saved periods.');
 $assert($availability->coverage($teacher, $thursday . ' 16:30:00', $thursday . ' 17:00:00', $instrumentC) === 'preferred', 'Newly added same-day period must become effective.');

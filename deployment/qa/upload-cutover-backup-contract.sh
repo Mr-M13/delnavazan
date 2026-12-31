@@ -393,6 +393,110 @@ grep -Fq 'keep-membership check failed; refusing unsafe prune' <<< "$out" || fai
 if grep -Fxq 'purge' "$cutover_membership_log"; then fail 'cutover keep-membership failure still invoked purge'; fi
 [[ -d "$cutover_membership_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$cutover_membership_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'cutover keep-membership failure deleted an existing point'
 
+# Post-verification retention command failures must be mode-routed: report mode
+# emits degraded status and exits zero without purge; enforcement refuses with zero purge.
+REAL_SORT="$(command -v sort)"
+[[ -n "$REAL_SORT" ]] || fail 'sort is required for cutover contract'
+make_cutover_backup_dir(){
+  local n="$1"
+  mkdir -p "$backup_root/$n"
+  cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$n/"
+}
+
+fake_sort_dir="$tmp/cutover-fake-sort"
+mkdir -p "$fake_sort_dir"
+cat > "$fake_sort_dir/sort" <<'SORTSTUB'
+#!/usr/bin/env bash
+if [[ " $* " == *" -r "* ]]; then exit 2; fi
+exec "$REAL_SORT" "$@"
+SORTSTUB
+chmod 755 "$fake_sort_dir/sort"
+sort_fail_root="$tmp/cutover-sort-fail"
+seed_two_cutover_points "$sort_fail_root"
+sort_report_log="$tmp/cutover-sort-report.log"; : > "$sort_report_log"
+sort_report_name="20261231T060050Z-1234-${sha_payload}"
+make_cutover_backup_dir "$sort_report_name"
+out="$(PATH="$fake_sort_dir:$PATH" REAL_SORT="$REAL_SORT" RCLONE_STUB_ROOT="$sort_fail_root" RCLONE_STUB_LOG="$sort_report_log" run_upload "$backup_root/$sort_report_name" 'rclone-crypt:test-remote/cutover' 0 2>&1)" || fail "sort-failure report mode failed to degrade cleanly: $out"
+grep -Fq 'status=degraded mode=report' <<< "$out" || fail "sort-failure report mode missing degraded marker: $out"
+grep -Fq "CUTOVER_OFFSITE=ok point=$sort_report_name" <<< "$out" || fail "sort-failure report mode did not report verified offsite ok: $out"
+if grep -Fxq 'purge' "$sort_report_log"; then fail 'sort-failure report mode invoked purge'; fi
+[[ -s "$sort_fail_root/test-remote/cutover/$sort_report_name/manifest.json" ]] || fail 'sort-failure report mode removed the verified new point'
+[[ -d "$sort_fail_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$sort_fail_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'sort-failure report mode removed existing points'
+sort_enforce_log="$tmp/cutover-sort-enforce.log"; : > "$sort_enforce_log"
+sort_enforce_name="20261231T060051Z-1234-${sha_payload}"
+make_cutover_backup_dir "$sort_enforce_name"
+rc=0
+out="$(PATH="$fake_sort_dir:$PATH" REAL_SORT="$REAL_SORT" RCLONE_STUB_ROOT="$sort_fail_root" RCLONE_STUB_LOG="$sort_enforce_log" run_upload "$backup_root/$sort_enforce_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'sort-failure enforcement unexpectedly succeeded'
+grep -Fq 'inventory sort failed' <<< "$out" || fail "sort-failure enforcement reason missing: $out"
+if grep -Fxq 'purge' "$sort_enforce_log"; then fail 'sort-failure enforcement invoked purge'; fi
+[[ -d "$sort_fail_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$sort_fail_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'sort-failure enforcement removed existing points'
+
+fake_awk_dir="$tmp/cutover-fake-awk-count"
+mkdir -p "$fake_awk_dir"
+cat > "$fake_awk_dir/awk" <<'AWKCOUNTSTUB'
+#!/usr/bin/env bash
+if [[ "$*" == *'END{print n+0}'* ]]; then exit 2; fi
+exec "$REAL_AWK" "$@"
+AWKCOUNTSTUB
+chmod 755 "$fake_awk_dir/awk"
+count_fail_root="$tmp/cutover-count-fail"
+seed_two_cutover_points "$count_fail_root"
+count_report_log="$tmp/cutover-count-report.log"; : > "$count_report_log"
+count_report_name="20261231T060052Z-1234-${sha_payload}"
+make_cutover_backup_dir "$count_report_name"
+out="$(PATH="$fake_awk_dir:$PATH" REAL_AWK="$REAL_AWK" RCLONE_STUB_ROOT="$count_fail_root" RCLONE_STUB_LOG="$count_report_log" run_upload "$backup_root/$count_report_name" 'rclone-crypt:test-remote/cutover' 0 2>&1)" || fail "count-failure report mode failed to degrade cleanly: $out"
+grep -Fq 'status=degraded mode=report' <<< "$out" || fail "count-failure report mode missing degraded marker: $out"
+if grep -Fxq 'purge' "$count_report_log"; then fail 'count-failure report mode invoked purge'; fi
+count_enforce_log="$tmp/cutover-count-enforce.log"; : > "$count_enforce_log"
+count_enforce_name="20261231T060053Z-1234-${sha_payload}"
+make_cutover_backup_dir "$count_enforce_name"
+rc=0
+out="$(PATH="$fake_awk_dir:$PATH" REAL_AWK="$REAL_AWK" RCLONE_STUB_ROOT="$count_fail_root" RCLONE_STUB_LOG="$count_enforce_log" run_upload "$backup_root/$count_enforce_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'count-failure enforcement unexpectedly succeeded'
+grep -Fq 'count failed' <<< "$out" || fail "count-failure enforcement reason missing: $out"
+if grep -Fxq 'purge' "$count_enforce_log"; then fail 'count-failure enforcement invoked purge'; fi
+
+fake_grep_dir="$tmp/cutover-fake-grep-presence"
+mkdir -p "$fake_grep_dir"
+cat > "$fake_grep_dir/grep" <<'GREPPRESENCESTUB'
+#!/usr/bin/env bash
+if [[ " $* " == *" -Fxq "* ]]; then
+  last="${@: -1}"
+  state="${DZN_STUB_GREP_STATE:?}.$(printf '%s' "$last" | tr -c 'A-Za-z0-9._-' '_')"
+  count=0
+  [[ -f "$state" ]] && count="$(cat "$state")"
+  count=$((count + 1))
+  printf '%s\n' "$count" > "$state"
+  if [[ "$last" == 'manifest.json' && "$count" -ge "${DZN_STUB_MANIFEST_ERROR_FROM:-999}" ]]; then exit 2; fi
+  if [[ "$last" == 'before.json' && "$count" -ge "${DZN_STUB_BEFORE_MISS_FROM:-999}" ]]; then exit 1; fi
+fi
+exec "$REAL_GREP" "$@"
+GREPPRESENCESTUB
+chmod 755 "$fake_grep_dir/grep"
+grep_fail_root="$tmp/cutover-grep-presence-fail"
+seed_two_cutover_points "$grep_fail_root"
+grep_state_dir="$tmp/cutover-grep-state"; mkdir -p "$grep_state_dir"
+grep_report_state="$grep_state_dir/report"; rm -f "$grep_report_state".*
+grep_report_log="$tmp/cutover-grep-report.log"; : > "$grep_report_log"
+grep_report_name="20261231T060054Z-1234-${sha_payload}"
+make_cutover_backup_dir "$grep_report_name"
+out="$(PATH="$fake_grep_dir:$PATH" REAL_GREP="$REAL_GREP" DZN_STUB_GREP_STATE="$grep_report_state" DZN_STUB_MANIFEST_ERROR_FROM=2 RCLONE_STUB_ROOT="$grep_fail_root" RCLONE_STUB_LOG="$grep_report_log" run_upload "$backup_root/$grep_report_name" 'rclone-crypt:test-remote/cutover' 0 2>&1)" || fail "grep-error report mode failed to degrade cleanly: $out"
+grep -Fq 'status=degraded mode=report' <<< "$out" || fail "grep-error report mode missing degraded marker: $out"
+grep -Fq 'file-presence check failed' <<< "$out" || fail "grep-error report mode missing file-presence reason: $out"
+if grep -Fxq 'purge' "$grep_report_log"; then fail 'grep-error report mode invoked purge'; fi
+grep_enforce_state="$grep_state_dir/enforce"; rm -f "$grep_enforce_state".*
+grep_enforce_log="$tmp/cutover-grep-enforce.log"; : > "$grep_enforce_log"
+grep_enforce_name="20261231T060055Z-1234-${sha_payload}"
+make_cutover_backup_dir "$grep_enforce_name"
+rc=0
+out="$(PATH="$fake_grep_dir:$PATH" REAL_GREP="$REAL_GREP" DZN_STUB_GREP_STATE="$grep_enforce_state" DZN_STUB_MANIFEST_ERROR_FROM=2 DZN_STUB_BEFORE_MISS_FROM=3 RCLONE_STUB_ROOT="$grep_fail_root" RCLONE_STUB_LOG="$grep_enforce_log" run_upload "$backup_root/$grep_enforce_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'grep manifest-presence error enforcement unexpectedly succeeded'
+grep -Fq 'manifest-presence check failed' <<< "$out" || fail "grep manifest-presence error enforcement reason missing: $out"
+if grep -Fxq 'purge' "$grep_enforce_log"; then fail 'grep manifest-presence error enforcement invoked purge'; fi
+[[ -d "$grep_fail_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$grep_fail_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'grep presence-error refusal removed existing points'
+pass 'post-verification sort/count/file-presence failures degrade report mode without purge and refuse enforcement'
+
 # A valid inventory larger than typical pipe buffering must succeed in report mode
 # without SIGPIPE and keep exactly the newest two distinct points.
 large_root="$tmp/cutover-large-report"

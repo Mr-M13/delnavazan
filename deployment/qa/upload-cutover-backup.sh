@@ -269,11 +269,19 @@ while IFS= read -r entry; do
   fi
   ok=1
   for file in "${required[@]}" manifest.json; do
-    if ! grep -Fxq -- "$file" <<< "$flist"; then ok=0; break; fi
+    grep_rc=0
+    grep -Fxq -- "$file" <<< "$flist" || grep_rc=$?
+    if (( grep_rc == 0 )); then continue; fi
+    if (( grep_rc == 1 )); then ok=0; break; fi
+    retention_fail "remote cutover retention file-presence check failed for point: $entry"
   done
   if (( ok == 0 )); then
-    if grep -Fxq -- 'manifest.json' <<< "$flist"; then
+    grep_rc=0
+    grep -Fxq -- 'manifest.json' <<< "$flist" || grep_rc=$?
+    if (( grep_rc == 0 )); then
       retention_fail "remote cutover retention found a manifest-bearing point with missing required files: $entry"
+    elif (( grep_rc != 1 )); then
+      retention_fail "remote cutover retention manifest-presence check failed for point: $entry"
     fi
     continue
   fi
@@ -282,9 +290,13 @@ while IFS= read -r entry; do
   fi
   complete="${complete}${entry}"$'\n'
 done <<< "$dirs"
-complete="$(printf '%s' "$complete" | LC_ALL=C sort -r)"
-complete_count="$(awk 'NF{n++} END{print n+0}' <<< "$complete")"
-[[ "$complete_count" =~ ^[0-9]+$ ]] || complete_count=0
+if ! complete="$(printf '%s' "$complete" | LC_ALL=C sort -r)"; then
+  retention_fail 'cutover retention inventory sort failed; refusing unsafe prune'
+fi
+if ! complete_count="$(awk 'NF{n++} END{print n+0}' <<< "$complete")"; then
+  retention_fail 'cutover retention complete-point count failed; refusing unsafe prune'
+fi
+[[ "$complete_count" =~ ^[0-9]+$ ]] || retention_fail 'cutover retention complete-point count invalid; refusing unsafe prune'
 if [[ -n "$complete" ]]; then
   # Read the entire sorted inventory in memory without a short-circuiting pipe:
   # a large valid report-mode inventory must never fail on upstream SIGPIPE.
@@ -294,8 +306,10 @@ if [[ -n "$complete" ]]; then
 else
   keep=''
 fi
-keep_count="$(awk 'NF{n++} END{print n+0}' <<< "$keep")"
-[[ "$keep_count" =~ ^[0-9]+$ ]] || keep_count=0
+if ! keep_count="$(awk 'NF{n++} END{print n+0}' <<< "$keep")"; then
+  retention_fail 'cutover retention keep-point count failed; refusing unsafe prune'
+fi
+[[ "$keep_count" =~ ^[0-9]+$ ]] || retention_fail 'cutover retention keep-point count invalid; refusing unsafe prune'
 if (( complete_count == 0 || keep_count == 0 )); then
   retention_fail 'cutover retention plan unavailable; refusing unsafe prune'
 fi
@@ -305,7 +319,9 @@ fi
 if ! keep_unique="$(printf '%s\n' "$keep" | LC_ALL=C sort -u)"; then
   retention_fail 'cutover retention plan unavailable; refusing unsafe prune'
 fi
-keep_unique_count="$(awk 'NF{n++} END{print n+0}' <<< "$keep_unique")"
+if ! keep_unique_count="$(awk 'NF{n++} END{print n+0}' <<< "$keep_unique")"; then
+  retention_fail 'cutover retention unique keep count failed; refusing unsafe prune'
+fi
 if (( keep_unique_count != keep_count )); then
   retention_fail 'cutover retention plan contains duplicates; refusing unsafe prune'
 fi

@@ -225,10 +225,10 @@ jobs:
           [[ -n "$PRODUCTION_SSH_USER" ]] || { echo 'Production SSH user is not configured.' >&2; exit 1; }
           [[ "$PRODUCTION_SSH_USER" =~ ^[A-Za-z0-9._-]+$ ]] || { echo 'Production SSH username contains unsupported characters.' >&2; exit 1; }
           target="${PRODUCTION_SSH_USER}@cp119.hosting-cloud.net"
-          # Append-only: the existing crontab is read, and the one line is
-          # appended only when its marker is absent. An existing line is never
-          # rewritten or removed, so a re-run cannot duplicate it or clobber an
-          # unrelated host job. DZN_BACKUP_REMOTE is deliberately not set here.
+          # Append-only: the existing crontab is read, and each cron line is
+          # appended only when its marker is absent. Existing lines are never
+          # rewritten or removed, so a re-run cannot duplicate them or clobber
+          # an unrelated host job. DZN_BACKUP_REMOTE is deliberately not set here.
           ssh -T "$target" bash -s <<'REMOTE'
           set -Eeuo pipefail
           readonly CRON_MARKER='dzn-backup-point.sh" >> "$HOME/backups/delnavazan-rollback-points/cron.log"'

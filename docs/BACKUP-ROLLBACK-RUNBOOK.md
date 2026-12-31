@@ -185,9 +185,9 @@ It then installs, over SSH with only the three protected production secrets, and
    existing line, and the run then proves exactly one such line exists;
 4. one rollback point with the tool it just installed.
 
-Host cron, one line, daily at 03:07 UTC (the existing `prune-production-backups` host cron runs at
-03:17 and only touches `$HOME/backups/delnavazan-production-cutover`). The workflow installs exactly
-this line:
+Host cron: one daily full line (the workflow calls it 03:07 UTC; actual UTC point timestamps follow
+the host cron timezone and must be verified from the logs) and one hourly database-only line below.
+The workflow installs the full line exactly as:
 
 ```cron
 7 3 * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" >> "$HOME/backups/delnavazan-rollback-points/cron.log" 2>&1
@@ -388,9 +388,11 @@ ssh "$PRODUCTION_SSH_USER@cp119.hosting-cloud.net" 'bash -s -- --confirm' < depl
 `--confirm` deletes only complete preflight directories (non-empty `database.sql` plus a deploy
 manifest); incomplete directories are never removed. The deploy script embeds the same keep=1
 whole-directory preflight prune under `.deployment.lock` before and after deployment (without the
-standalone script's Softaculous pass). The nightly host cron (`03:17 UTC`,
-`prune-production-backups.sh --confirm`) performs the same preflight pass once the installed copy is
-updated.
+standalone script's Softaculous pass). The legacy standalone prune cron
+(`prune-production-backups.sh --confirm`) is **not confirmed on the host** (the 2026-12-31 read-only
+audit found no matching crontab marker, an outdated script copy and a historical prune log); do not
+install or enable standalone pruning until complete remote backups and retention safety have been
+demonstrated.
 
 The durable copy is the encrypted rclone remote in §4. A local point that exists only under
 `~/backups` is not an off-site backup.

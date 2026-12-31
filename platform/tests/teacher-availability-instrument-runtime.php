@@ -153,6 +153,29 @@ $assert($bAfter === $bBefore, 'Saving one instrument must not modify another ins
 $friday = (new DateTimeImmutable('next friday', new DateTimeZone('UTC')))->format('Y-m-d');
 $assert($availability->coverage($teacher, $friday . ' 09:30:00', $friday . ' 10:00:00', $instrumentC) === null, 'Periods must remain scoped to their weekday.');
 
+// An untouched requestable period must remain the same active fact/state across
+// a later planner save; a newly added period gets preferred.
+wp_set_current_user($admin);
+$availability->setRecurringRule(array('teacher_id' => $teacher, 'instrument_id' => $instrumentC, 'weekday' => 5, 'local_start_time' => '08:00:00', 'local_end_time' => '09:00:00', 'state' => 'requestable', 'timezone' => 'UTC', 'status' => 'active', 'reason_code' => 'runtime_requestable'));
+$requestableBefore = $wpdb->get_row($wpdb->prepare("SELECT id,state,status,version,local_start_time,local_end_time FROM {$p}teacher_availability_rules WHERE teacher_id=%d AND instrument_id=%d AND weekday=5 AND status='active'", $teacher, $instrumentC), ARRAY_A);
+$assert(is_array($requestableBefore) && $requestableBefore['state'] === 'requestable', 'Requestable fixture period must persist as requestable.');
+wp_set_current_user((int) $teacherUser);
+$availability->replaceOwnWeeklySchedule($instrumentC, array(
+    array('weekday' => 4, 'start' => '09:00', 'end' => '10:00'),
+    array('weekday' => 4, 'start' => '10:00', 'end' => '11:00'),
+    array('weekday' => 4, 'start' => '14:00', 'end' => '15:30'),
+    array('weekday' => 4, 'start' => '16:00', 'end' => '17:00'),
+    array('weekday' => 5, 'start' => '08:00', 'end' => '09:00', 'state' => 'requestable'),
+    array('weekday' => 5, 'start' => '10:00', 'end' => '11:00'),
+));
+$requestableAfter = $wpdb->get_row($wpdb->prepare("SELECT id,state,status,version,local_start_time,local_end_time FROM {$p}teacher_availability_rules WHERE teacher_id=%d AND instrument_id=%d AND weekday=5 AND status='active' AND local_start_time='08:00:00' AND local_end_time='09:00:00'", $teacher, $instrumentC), ARRAY_A);
+$assert(is_array($requestableAfter) && $requestableAfter === $requestableBefore, 'An unchanged requestable period must remain the same active row, state and version after a planner save.');
+$friday = (new DateTimeImmutable('next friday', new DateTimeZone('UTC')))->format('Y-m-d');
+$assert($availability->coverage($teacher, $friday . ' 08:30:00', $friday . ' 08:45:00', $instrumentC) === 'requestable', 'The unchanged requestable period must remain effective as requestable.');
+$assert($availability->coverage($teacher, $friday . ' 10:30:00', $friday . ' 10:45:00', $instrumentC) === 'preferred', 'A newly added period must be persisted as preferred.');
+$newFridayState = $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}teacher_availability_rules WHERE teacher_id=%d AND instrument_id=%d AND weekday=5 AND status='active' AND local_start_time='10:00:00' AND local_end_time='11:00:00'", $teacher, $instrumentC));
+$assert($newFridayState === 'preferred', 'A newly added period must carry the preferred state.');
+
 $legacy = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}teacher_availability_rules WHERE teacher_id=%d AND instrument_id IS NULL AND status='active'", $teacher));
 $assert($legacy === 1, 'Planner saves must never retire or rewrite the legacy unscoped rule.');
 

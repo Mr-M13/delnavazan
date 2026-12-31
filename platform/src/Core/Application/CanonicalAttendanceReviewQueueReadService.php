@@ -32,6 +32,8 @@ final class CanonicalAttendanceReviewQueueReadService {
     /** Repository collaborator is injectable for read-only unit/contract proof. */
     private object $repository;
     private string $timezone;
+    private string $lastReadStatus='ok';
+    private int $lastUnavailableCount=0;
 
     public function __construct(?object $repository=null,?string $timezone=null){
         $this->repository=$repository??new CanonicalAttendanceRepository();
@@ -40,6 +42,9 @@ final class CanonicalAttendanceReviewQueueReadService {
     }
 
     public function timezone():string{return $this->timezone;}
+    /** Honest status of the most recent queue read: ok, degraded (some rows unreadable) or read_failed. */
+    public function lastReadStatus():string{return $this->lastReadStatus;}
+    public function lastUnavailableCount():int{return $this->lastUnavailableCount;}
 
     /** @param array<string,mixed> $filters */
     public function normalizeFilters(array $filters):array{
@@ -64,10 +69,12 @@ final class CanonicalAttendanceReviewQueueReadService {
      */
     public function queue(array $filters=array(),int $limit=100,string $returnUrl=''):array{
         $filters=$this->normalizeFilters($filters);
-        $rows=$this->repository->reviewQueueDetailed($limit,$filters);
+        $this->lastReadStatus='ok';
+        $this->lastUnavailableCount=0;
+        try{$rows=$this->repository->reviewQueueDetailed($limit,$filters);}catch(\Throwable $error){$this->lastReadStatus='read_failed';throw $error;}
         $items=array();
         foreach($rows as $row){
-            try{$item=$this->presentRow($row,$returnUrl);}catch(\Throwable $error){$item=$this->unavailableItem($row);}
+            try{$item=$this->presentRow($row,$returnUrl);}catch(\Throwable $error){$item=$this->unavailableItem($row);$this->lastUnavailableCount++;$this->lastReadStatus='degraded';}
             if($filters['reason']!==''&&!in_array($filters['reason'],$item['categories'],true))continue;
             $items[]=$item;
         }
@@ -269,6 +276,19 @@ final class CanonicalAttendanceReviewQueueReadService {
         }
         if($termId>0&&((int)self::val($row,'joined_term_id')!==$termId||(int)self::val($row,'term_enrolment_id')!==$enrolmentId))$issues[]='lesson_term_enrolment_conflict';
         if($enrolmentId>0&&((int)self::val($row,'joined_enrolment_id')!==$enrolmentId||(int)self::val($row,'enrolment_student_id')!==$studentId))$issues[]='lesson_term_enrolment_conflict';
+        $lessonTeacherId=(int)self::val($row,'lesson_teacher_id');$lessonEnrolmentId=(int)self::val($row,'lesson_enrolment_id');$lessonAssignmentId=(int)self::val($row,'lesson_teacher_assignment_id');
+        $assignmentRequired=$model==='canonical_term_lesson_v1'||$type==='replacement'||$termId>0||$enrolmentId>0||$lessonAssignmentId>0;
+        if($assignmentRequired){
+            $joinedAssignmentId=(int)self::val($row,'current_assignment_id');
+            if($lessonAssignmentId<1||$joinedAssignmentId!==$lessonAssignmentId
+                ||(int)self::val($row,'teacher_assignment_id')!==$lessonAssignmentId
+                ||(int)self::val($row,'current_assignment_teacher_id')!==$lessonTeacherId
+                ||(int)self::val($row,'current_assignment_enrolment_id')!==$lessonEnrolmentId)$issues[]='lesson_assignment_unverified';
+        }
+        if($lessonEnrolmentId>0||$enrolmentId>0){
+            $lessonCourseId=(int)self::val($row,'lesson_course_id');$enrolmentCourseId=(int)self::val($row,'enrolment_course_id');
+            if($lessonCourseId<1||$enrolmentCourseId<1||$lessonCourseId!==$enrolmentCourseId)$issues[]='lesson_course_enrolment_conflict';
+        }
         if((string)self::val($row,'lesson_archived_at')!==''||(int)self::val($row,'lesson_archived_at')>0)$issues[]='lesson_archived';
         return true;
     }

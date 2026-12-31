@@ -56,12 +56,13 @@ $assert($overnight[0]['start'] === 0 && $overnight[0]['end'] === 60, 'The 00:00�
 $assert($overnight[1]['start'] === 720 && $overnight[1]['end'] === 1440, 'The 12:00–24:00 range must normalize to 720–1440 minutes.');
 
 $editorRows = TeacherAvailabilityPlanner::editorRanges(array(
-    array('weekday' => 6, 'local_start_time' => '10:00:00', 'local_end_time' => '11:00:00'),
-    array('weekday' => 6, 'local_start_time' => '09:00:00', 'local_end_time' => '10:00:00'),
-    array('weekday' => 1, 'local_start_time' => '08:15:00', 'local_end_time' => '09:15:00'),
+    array('weekday' => 6, 'local_start_time' => '10:00:00', 'local_end_time' => '11:00:00', 'state' => 'preferred'),
+    array('weekday' => 6, 'local_start_time' => '09:00:00', 'local_end_time' => '10:00:00', 'state' => 'preferred'),
+    array('weekday' => 1, 'local_start_time' => '08:15:00', 'local_end_time' => '09:15:00', 'state' => 'requestable'),
 ));
 $assert(count($editorRows[6]) === 2 && $editorRows[6][0]['start'] === '09:00' && $editorRows[6][1]['start'] === '10:00', 'The editor must preserve adjacent saved periods as separate ordered rows.');
 $assert($editorRows[1][0]['start'] === '08:15' && $editorRows[1][0]['end'] === '09:15', 'Editor rows must keep other weekdays independent.');
+$assert($editorRows[1][0]['state'] === 'requestable' && $editorRows[6][0]['state'] === 'preferred', 'Editor rows must project the authoritative saved availability state (requestable preserved, preferred unchanged).');
 
 $merged = TeacherAvailabilityPlanner::mergeIntervals(array(
 	array('start' => 480, 'end' => 600),

@@ -531,8 +531,9 @@ case "$cmd" in
     if (( dirs == 1 )) && [[ "${RCLONE_STUB_FAIL_DIRS_LIST:-0}" == '1' ]]; then exit 5; fi
     target="$(map_path "$path")"
     [[ -d "$target" ]] || exit 3
+    if (( dirs == 0 )) && [[ -n "${RCLONE_STUB_FAIL_POINT_LIST:-}" && "$(basename "$target")" == "$RCLONE_STUB_FAIL_POINT_LIST" ]]; then exit 5; fi
     if (( dirs == 1 )); then
-      find "$target" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort
+      find "$target" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort | awk -v dup="${RCLONE_STUB_DUPLICATE_DIRS:-0}" '{print; if (dup=="1") print}'
     else
       find "$target" -mindepth 1 -maxdepth 1 -type f -exec basename {} \; | sort
     fi
@@ -2014,11 +2015,13 @@ run_backup_extra(){
 # unsafe-plan tests. Extra arguments are env assignments consumed by env(1).
 run_push_offsite(){
   local remote_root="$1" remote="$2" kind="$3" prune="$4" point="$5" name="$6"; shift 6
+  local staged_point="$tmp/push-point-$$-$RANDOM"
+  copy_remote_point_with_stamp "$point" "$staged_point" "$name"
   env PATH="$stub:$PATH" DZN_BACKUP_REMOTE="$remote" DZN_BACKUP_PRUNE_ENABLED="$prune" \
     DZN_RCLONE_BIN="$stub/rclone" RCLONE_STUB_ROOT="$remote_root" \
-    RCLONE_STUB_CORRUPT_FILE='' RCLONE_STUB_FAIL_LSF_EXIT='' RCLONE_STUB_FAIL_DIRS_LIST='' RCLONE_STUB_LOG='' \
+    RCLONE_STUB_CORRUPT_FILE='' RCLONE_STUB_FAIL_LSF_EXIT='' RCLONE_STUB_FAIL_DIRS_LIST='' RCLONE_STUB_FAIL_POINT_LIST='' RCLONE_STUB_DUPLICATE_DIRS='' RCLONE_STUB_LOG='' \
     "$@" \
-    bash -c 'set -Eeuo pipefail; source "$1"; push_offsite "$2" "$3" "$4"' _ "$backup_sh" "$point" "$name" "$kind"
+    bash -c 'set -Eeuo pipefail; source "$1"; push_offsite "$2" "$3" "$4"' _ "$backup_sh" "$staged_point" "$name" "$kind"
 }
 
 complete_point_names(){
@@ -2037,6 +2040,20 @@ complete_point_names(){
       fi
     fi
   done | LC_ALL=C sort
+}
+
+copy_remote_point_with_stamp(){
+  local src="$1" dst="$2" stamp="$3"
+  cp -R "$src" "$dst"
+  php -r '
+    $p = (string) ($argv[1] ?? "");
+    $stamp = (string) ($argv[2] ?? "");
+    $m = json_decode((string) file_get_contents($p), true);
+    if (!is_array($m)) { exit(2); }
+    if (array_key_exists("point", $m)) { $m["point"] = $stamp; }
+    if (array_key_exists("backup_name", $m)) { $m["backup_name"] = $stamp; }
+    file_put_contents($p, json_encode($m, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+  ' "$dst/manifest.json" "$stamp"
 }
 
 # Database-only local fallback keeps format 2 DB points and no file archive.
@@ -2200,7 +2217,7 @@ grep -Fq 'retention plan unavailable; refusing unsafe prune' <<<"$unsafe_plan_ou
 if grep -Fxq 'purge' "$unsafe_plan_log"; then fail 'zero-complete retention plan invoked purge'; fi
 unsafe_keep_root="$tmp/rclone-unsafe-keep"
 mkdir -p "$unsafe_keep_root/test-remote"
-cp -R "$remote_point" "$unsafe_keep_root/test-remote/20260101T030000Z"
+copy_remote_point_with_stamp "$remote_point" "$unsafe_keep_root/test-remote/20260101T030000Z" 20260101T030000Z
 unsafe_keep_log="$tmp/unsafe-keep-rclone.log"
 : > "$unsafe_keep_log"
 fake_php_dir="$tmp/fake-php-retention-fail"
@@ -2232,9 +2249,9 @@ full_seed_names="$(printf '%s\n' \
 full_seed_root="$tmp/rclone-full-retention-seed"
 full_seed_base="$full_seed_root/test-remote"
 mkdir -p "$full_seed_base"
-for stamp in $full_seed_names; do cp -R "$remote_point" "$full_seed_base/$stamp"; done
+for stamp in $full_seed_names; do copy_remote_point_with_stamp "$remote_point" "$full_seed_base/$stamp" "$stamp"; done
 mkdir -p "$full_seed_base/20260110T030000Z" "$full_seed_base/not-a-point"
-cp "$remote_point/manifest.json" "$full_seed_base/20260110T030000Z/manifest.json"
+: > "$full_seed_base/20260110T030000Z/database.sql.gz"
 printf 'keep\n' > "$full_seed_base/not-a-point/keep.marker"
 full_report_root="$tmp/rclone-full-retention-report"
 full_enforce_root="$tmp/rclone-full-retention-enforce"
@@ -2282,9 +2299,9 @@ db_seed_names="$(
 db_seed_root="$tmp/rclone-db-retention-seed"
 db_seed_base="$db_seed_root/test-remote/db"
 mkdir -p "$db_seed_base"
-for stamp in $db_seed_names; do cp -R "$db_point_source" "$db_seed_base/$stamp"; done
+for stamp in $db_seed_names; do copy_remote_point_with_stamp "$db_point_source" "$db_seed_base/$stamp" "$stamp"; done
 mkdir -p "$db_seed_base/20260111T010000Z" "$db_seed_base/not-a-point"
-cp "$db_point_source/manifest.json" "$db_seed_base/20260111T010000Z/manifest.json"
+: > "$db_seed_base/20260111T010000Z/database.sql.gz"
 printf 'keep\n' > "$db_seed_base/not-a-point/keep.marker"
 db_report_root="$tmp/rclone-db-retention-report"
 db_enforce_root="$tmp/rclone-db-retention-enforce"
@@ -2324,5 +2341,181 @@ done
 [[ -d "$db_enforce_root/test-remote/db/20260111T010000Z" && -d "$db_enforce_root/test-remote/db/not-a-point" ]] || fail 'database enforced retention removed incomplete or unrelated remote content'
 pass 'database remote retention reports planned names, enforces exact hourly24/daily7 reuse and preserves incomplete/unrelated content'
 
+
+# Verified retention inventory: corrupt retained payload blocks enforced pruning;
+# a corrupt manifest/sidecar blocks planning; and a per-point listing failure
+# refuses enforcement without purging any existing point.
+verified_seed_root="$tmp/rclone-verified-seed"
+verified_seed_base="$verified_seed_root/test-remote"
+mkdir -p "$verified_seed_base"
+for stamp in 20260101T030000Z 20260102T030000Z; do
+  copy_remote_point_with_stamp "$remote_point" "$verified_seed_base/$stamp" "$stamp"
+done
+corrupt_payload_root="$tmp/rclone-corrupt-retained"
+cp -R "$verified_seed_root" "$corrupt_payload_root"
+printf 'payload-bitrot\n' >> "$corrupt_payload_root/test-remote/20260101T030000Z/database.sql.gz"
+corrupt_payload_log="$tmp/corrupt-retained-rclone.log"
+: > "$corrupt_payload_log"
+if corrupt_payload_out="$(run_push_offsite "$corrupt_payload_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260103T030000Z RCLONE_STUB_LOG="$corrupt_payload_log" 2>&1)"; then
+  fail 'push_offsite accepted a corrupt retained point during enforced retention'
+fi
+grep -Fq 'payload checksum mismatch' <<<"$corrupt_payload_out" || fail "corrupt retained payload reason missing: $corrupt_payload_out"
+grep -Fq 'refusing unsafe prune' <<<"$corrupt_payload_out" || fail "corrupt retained payload did not refuse prune: $corrupt_payload_out"
+if grep -Fxq 'purge' "$corrupt_payload_log"; then fail 'corrupt retained payload still invoked purge'; fi
+[[ -d "$corrupt_payload_root/test-remote/20260101T030000Z" && -d "$corrupt_payload_root/test-remote/20260102T030000Z" ]] || fail 'corrupt retained point refusal deleted an existing point'
+corrupt_manifest_root="$tmp/rclone-corrupt-manifest-retained"
+cp -R "$verified_seed_root" "$corrupt_manifest_root"
+printf 'tampered-sidecar\n' > "$corrupt_manifest_root/test-remote/20260101T030000Z/database.sql.gz.sha256"
+corrupt_manifest_log="$tmp/corrupt-manifest-rclone.log"
+: > "$corrupt_manifest_log"
+if corrupt_manifest_out="$(run_push_offsite "$corrupt_manifest_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260103T030000Z RCLONE_STUB_LOG="$corrupt_manifest_log" 2>&1)"; then
+  fail 'push_offsite accepted a corrupt retained sidecar during enforced retention'
+fi
+grep -Fq 'invalid manifest or sidecar' <<<"$corrupt_manifest_out" || fail "corrupt retained sidecar reason missing: $corrupt_manifest_out"
+if grep -Fxq 'purge' "$corrupt_manifest_log"; then fail 'corrupt retained sidecar still invoked purge'; fi
+[[ -d "$corrupt_manifest_root/test-remote/20260101T030000Z" && -d "$corrupt_manifest_root/test-remote/20260102T030000Z" ]] || fail 'corrupt sidecar refusal deleted an existing point'
+partial_list_root="$tmp/rclone-partial-list-retained"
+cp -R "$verified_seed_root" "$partial_list_root"
+partial_list_log="$tmp/partial-list-rclone.log"
+: > "$partial_list_log"
+if partial_list_out="$(run_push_offsite "$partial_list_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260103T030000Z RCLONE_STUB_FAIL_POINT_LIST=20260101T030000Z RCLONE_STUB_LOG="$partial_list_log" 2>&1)"; then
+  fail 'push_offsite accepted a partial remote retention listing'
+fi
+grep -Fq 'cannot list point: 20260101T030000Z' <<<"$partial_list_out" || fail "partial listing reason missing: $partial_list_out"
+grep -Fq 'refusing unsafe prune' <<<"$partial_list_out" || fail "partial listing did not refuse prune: $partial_list_out"
+if grep -Fxq 'purge' "$partial_list_log"; then fail 'partial listing still invoked purge'; fi
+[[ -d "$partial_list_root/test-remote/20260101T030000Z" && -d "$partial_list_root/test-remote/20260102T030000Z" ]] || fail 'partial listing refusal deleted an existing point'
+pass 'verified retention refuses corrupt retained points and partial listings without unsafe purge'
+
+# Damaged manifest-bearing points, legacy format-1 manifests and duplicate listings.
+damaged_root="$tmp/rclone-damaged-seed"
+damaged_base="$damaged_root/test-remote"
+mkdir -p "$damaged_base/20260101T030000Z"
+cp "$remote_point/manifest.json" "$damaged_base/20260101T030000Z/manifest.json"
+damaged_log="$tmp/damaged-rclone.log"; : > "$damaged_log"
+if damaged_out="$(run_push_offsite "$damaged_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260102T030000Z RCLONE_STUB_LOG="$damaged_log" 2>&1)"; then
+  fail 'push_offsite accepted a manifest-bearing point with missing payload/sidecar files'
+fi
+grep -Fq 'manifest-bearing point with missing required files' <<<"$damaged_out" || fail "damaged manifest-bearing point reason missing: $damaged_out"
+if grep -Fxq 'purge' "$damaged_log"; then fail 'damaged manifest-bearing point still invoked purge'; fi
+[[ -d "$damaged_base/20260101T030000Z" ]] || fail 'damaged manifest-bearing point refusal deleted the existing directory'
+
+legacy_root="$tmp/rclone-legacy-format1"
+legacy_base="$legacy_root/test-remote"
+mkdir -p "$legacy_base/20260101T030000Z"
+cp -R "$remote_point/." "$legacy_base/20260101T030000Z/"
+php -r '
+  $p=$argv[1]; $m=json_decode((string)file_get_contents($p),true);
+  unset($m["point_kind"],$m["started_utc"],$m["completed_utc"],$m["duration_ms"],$m["retention_policy"]);
+  file_put_contents($p,json_encode($m,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES)."\n");
+' "$legacy_base/20260101T030000Z/manifest.json"
+php -r '
+  $p=$argv[1]; $stamp=$argv[2]; $m=json_decode((string)file_get_contents($p),true);
+  $m["point"]=$stamp; file_put_contents($p,json_encode($m,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES)."\n");
+' "$legacy_base/20260101T030000Z/manifest.json" 20260101T030000Z
+if ! legacy_out="$(run_push_offsite "$legacy_root" 'rclone-crypt:test-remote' full 0 "$remote_point" 20260102T030000Z 2>&1)"; then
+  fail "legacy format-1 manifest without point_kind broke default report retention: $legacy_out"
+fi
+grep -Fq 'RETENTION kind=full complete=2 kept=2 planned_prune=0 pruned=0 mode=report' <<<"$legacy_out" || fail "legacy format-1 point was not accepted as a verified recovery point: $legacy_out"
+
+dup_root="$tmp/rclone-duplicate-dir-retained"
+dup_base="$dup_root/test-remote"
+mkdir -p "$dup_base"
+copy_remote_point_with_stamp "$remote_point" "$dup_base/20260101T020000Z" 20260101T020000Z
+copy_remote_point_with_stamp "$remote_point" "$dup_base/20260101T010000Z" 20260101T010000Z
+dup_log="$tmp/duplicate-dirs-rclone.log"; : > "$dup_log"
+if dup_out="$(run_push_offsite "$dup_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260101T030000Z RCLONE_STUB_DUPLICATE_DIRS=1 RCLONE_STUB_LOG="$dup_log" 2>&1)"; then
+  fail 'push_offsite accepted an ambiguous duplicate remote directory listing'
+fi
+grep -Fq 'ambiguous duplicate point directory names' <<<"$dup_out" || fail "duplicate directory listing refusal reason missing: $dup_out"
+grep -Fq 'refusing unsafe prune' <<<"$dup_out" || fail "duplicate directory listing did not refuse prune: $dup_out"
+if grep -Fxq 'purge' "$dup_log"; then fail 'duplicate directory listing still invoked purge'; fi
+[[ -d "$dup_base/20260101T030000Z" && -d "$dup_base/20260101T020000Z" && -d "$dup_base/20260101T010000Z" ]] || fail 'duplicate directory listing refusal deleted an existing point'
+pass 'verified retention rejects damaged manifest-bearing points, accepts legacy format-1 manifests and rejects ambiguous duplicate listings'
+
+# Failed duplicate detection and partial keep plans must refuse destructive retention.
+fake_uniq_dir="$tmp/fake-uniq-fail"
+mkdir -p "$fake_uniq_dir"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 1' > "$fake_uniq_dir/uniq"
+chmod 755 "$fake_uniq_dir/uniq"
+uniq_fail_root="$tmp/rclone-uniq-fail"
+uniq_fail_base="$uniq_fail_root/test-remote"
+mkdir -p "$uniq_fail_base"
+copy_remote_point_with_stamp "$remote_point" "$uniq_fail_base/20260101T030000Z" 20260101T030000Z
+copy_remote_point_with_stamp "$remote_point" "$uniq_fail_base/20260101T040000Z" 20260101T040000Z
+uniq_fail_log="$tmp/uniq-fail-rclone.log"; : > "$uniq_fail_log"
+if uniq_fail_out="$(run_push_offsite "$uniq_fail_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260101T050000Z "PATH=$fake_uniq_dir:$stub:$PATH" RCLONE_STUB_LOG="$uniq_fail_log" 2>&1)"; then
+  fail 'push_offsite accepted a failed duplicate-name detection'
+fi
+grep -Fq 'duplicate-name check failed' <<<"$uniq_fail_out" || fail "duplicate-name check failure reason missing: $uniq_fail_out"
+grep -Fq 'refusing unsafe prune' <<<"$uniq_fail_out" || fail "duplicate-name check failure did not refuse prune: $uniq_fail_out"
+if grep -Fxq 'purge' "$uniq_fail_log"; then fail 'failed duplicate-name detection still invoked purge'; fi
+[[ -d "$uniq_fail_base/20260101T030000Z" && -d "$uniq_fail_base/20260101T040000Z" ]] || fail 'failed duplicate-name detection deleted existing points'
+
+for keep_mode in one_exit1 one_exit0; do
+  fake_php_partial="$tmp/fake-php-partial-$keep_mode"
+  mkdir -p "$fake_php_partial"
+  real_php_bin="$(command -v php)"
+  {
+    printf '%s\n' '#!/usr/bin/env bash'
+    printf '%s\n' 'for arg in "$@"; do'
+    printf '%s\n' '  case "$arg" in *preg_split*)'
+    printf '%s\n' '    printf "20260102T050000Z\n"'
+    if [[ "$keep_mode" == 'one_exit1' ]]; then
+      printf '%s\n' '    exit 1 ;;'
+    else
+      printf '%s\n' '    exit 0 ;;'
+    fi
+    printf '%s\n' '  esac'
+    printf '%s\n' 'done'
+    printf 'exec %q "$@"\n' "$real_php_bin"
+  } > "$fake_php_partial/php"
+  chmod 755 "$fake_php_partial/php"
+  partial_root="$tmp/rclone-partial-keep-$keep_mode"
+  partial_base="$partial_root/test-remote"
+  mkdir -p "$partial_base"
+  copy_remote_point_with_stamp "$remote_point" "$partial_base/20260101T030000Z" 20260101T030000Z
+  copy_remote_point_with_stamp "$remote_point" "$partial_base/20260101T040000Z" 20260101T040000Z
+  partial_log="$tmp/partial-keep-$keep_mode.log"; : > "$partial_log"
+  if partial_out="$(run_push_offsite "$partial_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260101T050000Z "PATH=$fake_php_partial:$stub:$PATH" RCLONE_STUB_LOG="$partial_log" 2>&1)"; then
+    fail "push_offsite accepted a partial keep plan ($keep_mode)"
+  fi
+  grep -Eq 'retention plan (unavailable|below two-point minimum); refusing unsafe prune' <<<"$partial_out" || fail "partial keep plan refusal missing ($keep_mode): $partial_out"
+  if grep -Fxq 'purge' "$partial_log"; then fail "partial keep plan still invoked purge ($keep_mode)"; fi
+  [[ -d "$partial_base/20260101T030000Z" && -d "$partial_base/20260101T040000Z" ]] || fail "partial keep plan refusal deleted existing points ($keep_mode)"
+done
+pass 'verified retention refuses failed duplicate detection and partial keep plans without purge'
+
+# A keep-membership check error after keep validation must refuse before any purge.
+REAL_GREP="$(command -v grep)"
+[[ -n "$REAL_GREP" ]] || fail 'grep is required for retention contract'
+fake_grep_dir="$tmp/fake-grep-fail"
+mkdir -p "$fake_grep_dir"
+cat > "$fake_grep_dir/grep" <<'GREPSTUB'
+#!/usr/bin/env bash
+if [[ -n "${DZN_STUB_FAIL_GREP_PATTERN:-}" && "$*" == *"$DZN_STUB_FAIL_GREP_PATTERN"* ]]; then
+  count=0
+  if [[ -n "${DZN_STUB_GREP_COUNT_FILE:-}" && -f "$DZN_STUB_GREP_COUNT_FILE" ]]; then count="$("$REAL_GREP" -c . "$DZN_STUB_GREP_COUNT_FILE" 2>/dev/null || true)"; fi
+  count=$((count + 1))
+  if [[ -n "${DZN_STUB_GREP_COUNT_FILE:-}" ]]; then printf 'x\n' >> "$DZN_STUB_GREP_COUNT_FILE"; fi
+  if (( count >= 2 )); then exit 2; fi
+fi
+exec "$REAL_GREP" "$@"
+GREPSTUB
+chmod 755 "$fake_grep_dir/grep"
+membership_root="$tmp/rclone-membership-fail"
+membership_base="$membership_root/test-remote"
+mkdir -p "$membership_base"
+copy_remote_point_with_stamp "$remote_point" "$membership_base/20260101T030000Z" 20260101T030000Z
+copy_remote_point_with_stamp "$remote_point" "$membership_base/20260101T040000Z" 20260101T040000Z
+membership_log="$tmp/membership-fail.log"; : > "$membership_log"
+membership_count="$tmp/membership-grep.count"; : > "$membership_count"
+if membership_out="$(run_push_offsite "$membership_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260101T050000Z "PATH=$fake_grep_dir:$stub:$PATH" "REAL_GREP=$REAL_GREP" DZN_STUB_FAIL_GREP_PATTERN=20260101T040000Z "DZN_STUB_GREP_COUNT_FILE=$membership_count" RCLONE_STUB_LOG="$membership_log" 2>&1)"; then
+  fail 'push_offsite accepted a failed keep-membership check'
+fi
+grep -Fq 'keep-membership check failed; refusing unsafe prune' <<<"$membership_out" || fail "keep-membership failure reason missing: $membership_out"
+if grep -Fxq 'purge' "$membership_log"; then fail 'keep-membership failure still invoked purge'; fi
+[[ -d "$membership_base/20260101T030000Z" && -d "$membership_base/20260101T040000Z" && -d "$membership_base/20260101T050000Z" ]] || fail 'keep-membership failure deleted an existing point before candidate validation completed'
+pass 'verified retention refuses failed keep-membership checks before any purge'
 
 printf 'PASS production backup and rollback source contract\n'

@@ -17,8 +17,12 @@ mkdir -p "$state_dir"
 cron_guard="--exec=WP_CLI::add_wp_hook('pre_get_scheduled_event', static function (\$pre) { return \$pre !== null ? \$pre : (object) array('hook' => 'dzn_diagnostic_suppressed', 'timestamp' => PHP_INT_MAX, 'schedule' => false, 'args' => array()); }, 10, 1); WP_CLI::add_wp_hook('pre_get_ready_cron_jobs', static function (\$pre) { return \$pre !== null ? \$pre : array(); }, 10, 1); WP_CLI::add_wp_hook('muplugins_loaded', static function () { foreach (array('wp_cron', 'wp_schedule_update_checks', 'wp_schedule_delete_old_privacy_export_files', 'wp_schedule_personal_data_cleanup_requests') as \$callback) { remove_action('init', \$callback); } remove_action('shutdown', '_wp_cron'); });"
 
 helper_run() {
-  local mode="$1" output="$2"
-  dzn_wp_env DZN_RELEASE_DIAGNOSTIC_RUNTIME="$mode" -- --skip-plugins --skip-themes "$cron_guard" eval-file "$helper" > "$output"
+  local mode="$1" output="$2" review_table="${3:-}"
+  if [[ -n "$review_table" ]]; then
+    dzn_wp_env DZN_RELEASE_DIAGNOSTIC_RUNTIME="$mode" DZN_RELEASE_DIAGNOSTIC_REVIEW_TABLE="$review_table" -- --skip-plugins --skip-themes "$cron_guard" eval-file "$helper" > "$output"
+  else
+    dzn_wp_env DZN_RELEASE_DIAGNOSTIC_RUNTIME="$mode" -- --skip-plugins --skip-themes "$cron_guard" eval-file "$helper" > "$output"
+  fi
 }
 
 warmup() {
@@ -161,6 +165,16 @@ helper_run snapshot "$state_dir/availability.before.json"
 run_diagnostic availability_rule_fixture
 helper_run snapshot "$state_dir/availability.after.json"
 assert_snapshot_equal "$state_dir/availability.before.json" "$state_dir/availability.after.json" availability_rule_fixture
+
+# Independently fail each dependent attendance review read while the case rows and
+# other tables remain readable: the diagnostic must report degraded, still expose
+# only sanitized unavailable rows and leave the database byte-identical.
+for review_table in canonical_attendance_evidence canonical_attendance_decisions canonical_attendance_case_anomalies; do
+  review_label="review_dependency_${review_table#canonical_attendance_}"
+  helper_run hide_review_table "$state_dir/$review_label.hide.json" "$review_table"
+  run_scenario "$review_label"
+  helper_run restore_review_table "$state_dir/$review_label.restore.json" "$review_table"
+done
 
 helper_run break_reads "$state_dir/break-reads.json"
 run_scenario failed_reads
@@ -455,6 +469,20 @@ check(case_b.get('class_type') == 'regular' and case_b.get('category') == 'teach
 review_section_raw = json.dumps(review_diag)
 for forbidden_text in ('Synthetic Review Student Secret', 'Synthetic Review Teacher Secret', 'DZN-STU-RD999999', 'DZN-TCH-RD999999', 'DZN-ENR-RD999999', 'DZN-TRM-RDTERM', 'RD-LESSON-1', '2031-01-02', '2031-01-03', '2030-12-30', '2030-12-31', 'student_advance_absence', 'teacher_delivery_issue'):
     check(forbidden_text not in review_section_raw, 'attendance_review_presentation: private value leaked: ' + forbidden_text)
+
+for dependency in ('evidence', 'decisions', 'case_anomalies'):
+    degraded = load('review_dependency_' + dependency)
+    degraded_review = degraded.get('attendance_review_presentation') or {}
+    check(degraded_review.get('read_only') is True and degraded_review.get('service_loaded') is True, 'review_dependency_' + dependency + ': service must run read-only')
+    check(degraded_review.get('read_status') == 'degraded', 'review_dependency_' + dependency + ': read_status must be degraded, not ok/read_failed')
+    check(degraded_review.get('queue_count') == 2, 'review_dependency_' + dependency + ': case rows must remain readable while dependent reads degrade')
+    check(degraded_review.get('identity_reliable_count') == 0 and degraded_review.get('identity_unreliable_count') == 2, 'review_dependency_' + dependency + ': degraded rows must not claim reliable identity')
+    check(degraded_review.get('identity_issue_counts') == {'review_row_unreadable': 2}, 'review_dependency_' + dependency + ': degraded rows must carry the unavailable issue')
+    degraded_cases = degraded_review.get('cases') or []
+    check(len(degraded_cases) == 2 and all(item.get('identity_status') == 'unavailable' and item.get('technical_details_present') is False for item in degraded_cases), 'review_dependency_' + dependency + ': degraded cases must fail closed as unavailable')
+    degraded_raw = json.dumps(degraded_review)
+    for forbidden_text in ('Synthetic Review Student Secret', 'Synthetic Review Teacher Secret', 'DZN-STU-RD999999', 'DZN-TCH-RD999999', 'DZN-ENR-RD999999', 'DZN-TRM-RDTERM', 'RD-LESSON-1', '2031-01-02', '2031-01-03', '2030-12-30', '2030-12-31', 'student_advance_absence', 'teacher_delivery_issue'):
+        check(forbidden_text not in degraded_raw, 'review_dependency_' + dependency + ': private value leaked: ' + forbidden_text)
 
 failed = load('failed_reads')
 isolated_checks(failed, 'failed_reads', expected_schema=None)

@@ -52,8 +52,9 @@ case "$cmd" in
     if (( dirs == 1 )) && [[ "${RCLONE_STUB_EMPTY_DIRS_LIST:-0}" == '1' ]]; then exit 0; fi
     target="$(map_path "$path")"
     [[ -d "$target" ]] || exit 3
+    if (( dirs == 0 )) && [[ -n "${RCLONE_STUB_FAIL_POINT_LIST:-}" && "$(basename "$target")" == "$RCLONE_STUB_FAIL_POINT_LIST" ]]; then exit 5; fi
     if (( dirs == 1 )); then
-      find "$target" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort
+      find "$target" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort | awk -v dup="${RCLONE_STUB_DUPLICATE_DIRS:-0}" '{print; if (dup=="1") print}'
     else
       find "$target" -mindepth 1 -maxdepth 1 -type f -exec basename {} \; | sort
     fi ;;
@@ -78,6 +79,8 @@ run_upload(){
     RCLONE_STUB_LOG="${RCLONE_STUB_LOG:-}" \
     RCLONE_STUB_FAIL_LSF_EXIT="${RCLONE_STUB_FAIL_LSF_EXIT:-}" \
     RCLONE_STUB_FAIL_DIRS_LIST="${RCLONE_STUB_FAIL_DIRS_LIST:-}" \
+    RCLONE_STUB_FAIL_POINT_LIST="${RCLONE_STUB_FAIL_POINT_LIST:-}" \
+    RCLONE_STUB_DUPLICATE_DIRS="${RCLONE_STUB_DUPLICATE_DIRS:-}" \
     RCLONE_STUB_EMPTY_DIRS_LIST="${RCLONE_STUB_EMPTY_DIRS_LIST:-}" bash "$script" "$dir"
 }
 
@@ -161,6 +164,7 @@ mkdir -p "$ret_remote/test-remote/cutover"
 for stamp in 20260101T030000Z 20260102T030000Z 20260103T030000Z; do
   name="$stamp-1234-${sha_payload}"
   cp -R "$remote/test-remote/cutover/$backup_name" "$ret_remote/test-remote/cutover/$name"
+  php -r '$p=$argv[1]; $n=$argv[2]; $m=json_decode((string)file_get_contents($p),true); $m["backup_name"]=$n; file_put_contents($p,json_encode($m,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES)."\n");' "$ret_remote/test-remote/cutover/$name/manifest.json" "$name"
 done
 incomplete_name="20260104T030000Z-1234-${sha_payload}"
 mkdir -p "$ret_remote/test-remote/cutover/$incomplete_name"
@@ -194,5 +198,202 @@ for pruned_stamp in 20260103T030000Z 20260102T030000Z 20260101T030000Z; do
 done
 [[ -d "$ret_remote/test-remote/cutover/$incomplete_name" ]] || fail 'cutover enforce retention deleted incomplete remote directory'
 pass 'cutover retention defaults report-only; enforcement keeps newest two complete and preserves incomplete'
+
+# Corrupt retained cutover points and partial listings refuse unsafe purge.
+new_cutover_source(){
+  local src_name="$1" dst="$2"
+  cp -R "$remote/test-remote/cutover/$backup_name" "$dst"
+  php -r '$p=$argv[1]; $n=$argv[2]; $m=json_decode((string)file_get_contents($p),true); $m["backup_name"]=$n; file_put_contents($p,json_encode($m,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES)."\n");' "$dst/manifest.json" "$src_name"
+}
+seed_two_cutover_points(){
+  local root="$1"
+  mkdir -p "$root/test-remote/cutover"
+  for stamp in 20260101T030000Z 20260102T030000Z; do
+    name="$stamp-1234-${sha_payload}"
+    new_cutover_source "$name" "$root/test-remote/cutover/$name"
+  done
+}
+verified_bad_payload="$tmp/cutover-corrupt-payload"
+seed_two_cutover_points "$verified_bad_payload"
+printf 'bitrot\n' >> "$verified_bad_payload/test-remote/cutover/20260101T030000Z-1234-${sha_payload}/database.sql"
+bad_payload_log="$tmp/cutover-corrupt-payload.log"
+: > "$bad_payload_log"
+bad_payload_name="20261231T060030Z-1234-${sha_payload}"
+mkdir -p "$backup_root/$bad_payload_name"
+cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$bad_payload_name/"
+rc=0
+out="$(RCLONE_STUB_ROOT="$verified_bad_payload" RCLONE_STUB_LOG="$bad_payload_log" run_upload "$backup_root/$bad_payload_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cutover enforcer accepted a corrupt retained payload'
+grep -Fq 'payload checksum mismatch' <<< "$out" || fail "cutover corrupt retained payload reason missing: $out"
+grep -Fq 'refusing unsafe prune' <<< "$out" || fail "cutover corrupt retained payload did not refuse prune: $out"
+if grep -Fxq 'purge' "$bad_payload_log"; then fail 'cutover corrupt retained payload still invoked purge'; fi
+[[ -d "$verified_bad_payload/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$verified_bad_payload/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'cutover corrupt retained payload refusal deleted an existing point'
+verified_bad_manifest="$tmp/cutover-corrupt-manifest"
+seed_two_cutover_points "$verified_bad_manifest"
+printf 'not-json\n' > "$verified_bad_manifest/test-remote/cutover/20260101T030000Z-1234-${sha_payload}/manifest.json"
+bad_manifest_log="$tmp/cutover-corrupt-manifest.log"
+: > "$bad_manifest_log"
+bad_manifest_name="20261231T060031Z-1234-${sha_payload}"
+mkdir -p "$backup_root/$bad_manifest_name"
+cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$bad_manifest_name/"
+rc=0
+out="$(RCLONE_STUB_ROOT="$verified_bad_manifest" RCLONE_STUB_LOG="$bad_manifest_log" run_upload "$backup_root/$bad_manifest_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cutover enforcer accepted a corrupt retained manifest'
+grep -Fq 'invalid manifest' <<< "$out" || fail "cutover corrupt retained manifest reason missing: $out"
+if grep -Fxq 'purge' "$bad_manifest_log"; then fail 'cutover corrupt retained manifest still invoked purge'; fi
+[[ -d "$verified_bad_manifest/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$verified_bad_manifest/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'cutover corrupt manifest refusal deleted an existing point'
+verified_partial="$tmp/cutover-partial-list"
+seed_two_cutover_points "$verified_partial"
+partial_log="$tmp/cutover-partial-list.log"
+: > "$partial_log"
+partial_name="20261231T060032Z-1234-${sha_payload}"
+mkdir -p "$backup_root/$partial_name"
+cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$partial_name/"
+rc=0
+out="$(RCLONE_STUB_ROOT="$verified_partial" RCLONE_STUB_LOG="$partial_log" RCLONE_STUB_FAIL_POINT_LIST="20260101T030000Z-1234-${sha_payload}" run_upload "$backup_root/$partial_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cutover enforcer accepted a partial retention listing'
+grep -Fq 'cannot list remote cutover point for retention' <<< "$out" || fail "cutover partial listing reason missing: $out"
+if grep -Fxq 'purge' "$partial_log"; then fail 'cutover partial listing still invoked purge'; fi
+[[ -d "$verified_partial/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$verified_partial/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'cutover partial listing refusal deleted an existing point'
+pass 'cutover retention refuses corrupt retained points and partial listings without unsafe purge'
+
+# Manifest-bearing damaged cutover point and duplicate directory listing fail closed/keep distinct points.
+cutover_damaged_root="$tmp/cutover-damaged"
+seed_two_cutover_points "$cutover_damaged_root"
+rm -f "$cutover_damaged_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}/before.json"
+cutover_damaged_log="$tmp/cutover-damaged.log"; : > "$cutover_damaged_log"
+cutover_damaged_name="20261231T060033Z-1234-${sha_payload}"
+mkdir -p "$backup_root/$cutover_damaged_name"
+cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$cutover_damaged_name/"
+rc=0
+out="$(RCLONE_STUB_ROOT="$cutover_damaged_root" RCLONE_STUB_LOG="$cutover_damaged_log" run_upload "$backup_root/$cutover_damaged_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cutover enforcer accepted a manifest-bearing point with missing payload'
+grep -Fq 'manifest-bearing point with missing required files' <<< "$out" || fail "cutover damaged manifest-bearing point reason missing: $out"
+if grep -Fxq 'purge' "$cutover_damaged_log"; then fail 'cutover damaged manifest-bearing point still invoked purge'; fi
+[[ -d "$cutover_damaged_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$cutover_damaged_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'cutover damaged point refusal deleted an existing point'
+
+cutover_dup_root="$tmp/cutover-duplicate-dirs"
+seed_two_cutover_points "$cutover_dup_root"
+cutover_dup_log="$tmp/cutover-duplicate-dirs.log"; : > "$cutover_dup_log"
+cutover_dup_name="20261231T060034Z-1234-${sha_payload}"
+mkdir -p "$backup_root/$cutover_dup_name"
+cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$cutover_dup_name/"
+rc=0
+out="$(RCLONE_STUB_ROOT="$cutover_dup_root" RCLONE_STUB_LOG="$cutover_dup_log" RCLONE_STUB_DUPLICATE_DIRS=1 run_upload "$backup_root/$cutover_dup_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cutover enforcer accepted ambiguous duplicate remote point names'
+grep -Fq 'ambiguous duplicate point names' <<< "$out" || fail "cutover duplicate listing refusal reason missing: $out"
+if grep -Fxq 'purge' "$cutover_dup_log"; then fail 'cutover duplicate listing still invoked purge'; fi
+[[ -d "$cutover_dup_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$cutover_dup_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'cutover duplicate listing refusal deleted an existing point'
+pass 'cutover retention refuses damaged manifest-bearing points and ambiguous duplicate listings'
+
+# Failed duplicate detection and partial keep output refuse destructive retention.
+cutover_fake_uniq="$tmp/cutover-fake-uniq"
+mkdir -p "$cutover_fake_uniq"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 1' > "$cutover_fake_uniq/uniq"
+chmod 755 "$cutover_fake_uniq/uniq"
+cutover_uniq_root="$tmp/cutover-uniq-fail"
+seed_two_cutover_points "$cutover_uniq_root"
+cutover_uniq_log="$tmp/cutover-uniq-fail.log"; : > "$cutover_uniq_log"
+cutover_uniq_name="20261231T060035Z-1234-${sha_payload}"
+mkdir -p "$backup_root/$cutover_uniq_name"
+cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$cutover_uniq_name/"
+rc=0
+out="$(PATH="$cutover_fake_uniq:$PATH" RCLONE_STUB_ROOT="$cutover_uniq_root" RCLONE_STUB_LOG="$cutover_uniq_log" run_upload "$backup_root/$cutover_uniq_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cutover enforcer accepted a failed duplicate-name detection'
+grep -Fq 'duplicate-name check failed' <<< "$out" || fail "cutover duplicate-name check failure reason missing: $out"
+grep -Fq 'refusing unsafe prune' <<< "$out" || fail "cutover duplicate-name check failure did not refuse prune: $out"
+if grep -Fxq 'purge' "$cutover_uniq_log"; then fail 'cutover failed duplicate-name detection still invoked purge'; fi
+[[ -d "$cutover_uniq_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$cutover_uniq_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'cutover failed duplicate-name detection deleted an existing point'
+
+REAL_AWK="$(command -v awk)"
+[[ -n "$REAL_AWK" ]] || fail 'awk is required for cutover contract'
+for keep_mode in one_exit1 one_exit0; do
+  fake_keep_dir="$tmp/cutover-fake-keep-$keep_mode"
+  mkdir -p "$fake_keep_dir"
+  cat > "$fake_keep_dir/awk" <<'AWKSTUB'
+#!/usr/bin/env bash
+if [[ "$*" == *'-v keep='* ]]; then
+  printf '%s\n' "${FAKE_KEEP_LINE:?}"
+  if [[ "${FAKE_KEEP_MODE:-}" == 'one_exit1' ]]; then exit 1; fi
+  exit 0
+fi
+exec "$REAL_AWK" "$@"
+AWKSTUB
+  chmod 755 "$fake_keep_dir/awk"
+  cutover_partial_root="$tmp/cutover-partial-$keep_mode"
+  seed_two_cutover_points "$cutover_partial_root"
+  cutover_partial_log="$tmp/cutover-partial-$keep_mode.log"; : > "$cutover_partial_log"
+  cutover_partial_name="20261231T060036Z-1234-${sha_payload}"
+  mkdir -p "$backup_root/$cutover_partial_name"
+  cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$cutover_partial_name/"
+  rc=0
+  out="$(PATH="$fake_keep_dir:$PATH" REAL_AWK="$REAL_AWK" FAKE_KEEP_MODE="$keep_mode" FAKE_KEEP_LINE="20260102T030000Z-1234-${sha_payload}" RCLONE_STUB_ROOT="$cutover_partial_root" RCLONE_STUB_LOG="$cutover_partial_log" run_upload "$backup_root/$cutover_partial_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+  [[ "$rc" != 0 ]] || fail "cutover enforcer accepted a partial keep plan ($keep_mode)"
+  grep -Eq 'cutover retention plan (unavailable|below two-point minimum); refusing unsafe prune' <<< "$out" || fail "cutover partial keep refusal missing ($keep_mode): $out"
+  if grep -Fxq 'purge' "$cutover_partial_log"; then fail "cutover partial keep plan still invoked purge ($keep_mode)"; fi
+  [[ -d "$cutover_partial_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$cutover_partial_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail "cutover partial keep refusal deleted an existing point ($keep_mode)"
+done
+pass 'cutover retention refuses failed duplicate detection and partial keep plans without purge'
+
+# Failed keep-membership check after keep validation refuses before any purge.
+REAL_GREP="$(command -v grep)"
+[[ -n "$REAL_GREP" ]] || fail 'grep is required for cutover contract'
+cutover_fake_grep="$tmp/cutover-fake-grep"
+mkdir -p "$cutover_fake_grep"
+cat > "$cutover_fake_grep/grep" <<'GREPSTUB'
+#!/usr/bin/env bash
+if [[ -n "${DZN_STUB_FAIL_GREP_PATTERN:-}" && "$*" == *"$DZN_STUB_FAIL_GREP_PATTERN"* ]]; then
+  count=0
+  if [[ -n "${DZN_STUB_GREP_COUNT_FILE:-}" && -f "$DZN_STUB_GREP_COUNT_FILE" ]]; then count="$("$REAL_GREP" -c . "$DZN_STUB_GREP_COUNT_FILE" 2>/dev/null || true)"; fi
+  count=$((count + 1))
+  if [[ -n "${DZN_STUB_GREP_COUNT_FILE:-}" ]]; then printf 'x\n' >> "$DZN_STUB_GREP_COUNT_FILE"; fi
+  if (( count >= 2 )); then exit 2; fi
+fi
+exec "$REAL_GREP" "$@"
+GREPSTUB
+chmod 755 "$cutover_fake_grep/grep"
+cutover_membership_root="$tmp/cutover-membership-fail"
+seed_two_cutover_points "$cutover_membership_root"
+cutover_membership_log="$tmp/cutover-membership-fail.log"; : > "$cutover_membership_log"
+cutover_membership_count="$tmp/cutover-membership-grep.count"; : > "$cutover_membership_count"
+cutover_membership_name="20261231T060037Z-1234-${sha_payload}"
+mkdir -p "$backup_root/$cutover_membership_name"
+cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$cutover_membership_name/"
+rc=0
+out="$(PATH="$cutover_fake_grep:$PATH" REAL_GREP="$REAL_GREP" DZN_STUB_FAIL_GREP_PATTERN="20260102T030000Z-1234-${sha_payload}" DZN_STUB_GREP_COUNT_FILE="$cutover_membership_count" RCLONE_STUB_ROOT="$cutover_membership_root" RCLONE_STUB_LOG="$cutover_membership_log" run_upload "$backup_root/$cutover_membership_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cutover enforcer accepted a failed keep-membership check'
+grep -Fq 'keep-membership check failed; refusing unsafe prune' <<< "$out" || fail "cutover keep-membership failure reason missing: $out"
+if grep -Fxq 'purge' "$cutover_membership_log"; then fail 'cutover keep-membership failure still invoked purge'; fi
+[[ -d "$cutover_membership_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$cutover_membership_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'cutover keep-membership failure deleted an existing point'
+
+# A valid inventory larger than typical pipe buffering must succeed in report mode
+# without SIGPIPE and keep exactly the newest two distinct points.
+large_root="$tmp/cutover-large-report"
+large_remote="$large_root/test-remote/cutover"
+mkdir -p "$large_remote"
+large_template="$remote/test-remote/cutover/$backup_name"
+large_digits="$(printf '%0187d' 0)"
+for i in $(seq 0 259); do
+  large_id="$(printf '%03d' "$i")$large_digits"
+  large_stamp_name="20260101T000000Z-${large_id}-${sha_payload}"
+  large_dir="$large_remote/$large_stamp_name"
+  mkdir -p "$large_dir"
+  cp "$large_template/database.sql" "$large_template/application-files.tar.gz" "$large_template/before.json" "$large_template/deployment.json" "$large_dir/"
+  sed 's/"backup_name": "[^"]*"/"backup_name": "'"$large_stamp_name"'"/' "$large_template/manifest.json" > "$large_dir/manifest.json"
+done
+large_new_name="20261231T060038Z-1234-${sha_payload}"
+mkdir -p "$backup_root/$large_new_name"
+cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$large_new_name/"
+large_log="$tmp/cutover-large-report.log"; : > "$large_log"
+if ! out="$(RCLONE_STUB_ROOT="$large_root" RCLONE_STUB_LOG="$large_log" run_upload "$backup_root/$large_new_name" 'rclone-crypt:test-remote/cutover' 0 2>&1)"; then
+  fail "cutover large report inventory failed: $out"
+fi
+grep -Fq 'CUTOVER_RETENTION kind=cutover complete=261 kept=2 planned_prune=259 pruned=0 mode=report' <<< "$out" || fail "cutover large report retention counts wrong: $out"
+latest_large_seed="20260101T000000Z-$(printf '%03d' 259)$large_digits-${sha_payload}"
+if grep -Fq "CUTOVER_PLANNED_REMOTE_PRUNE $latest_large_seed" <<< "$out" || grep -Fq "CUTOVER_PLANNED_REMOTE_PRUNE $large_new_name" <<< "$out"; then fail 'cutover large report planned to prune a newest-two point'; fi
+if grep -Fxq 'purge' "$large_log"; then fail 'cutover large report mode invoked purge'; fi
+large_count="$(find "$large_remote" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+[[ "$large_count" == '261' ]] || fail "cutover large report mode removed remote directories (count=$large_count)"
+pass 'cutover retention succeeds on large report inventory and refuses failed keep-membership checks before purge'
 
 printf 'PASS cutover offsite upload contract\n'

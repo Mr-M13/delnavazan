@@ -162,34 +162,164 @@ if ! [[ "$remote_manifest_sha" =~ $SHA_RE ]] || [[ "$remote_manifest_sha" != "$m
 fi
 printf 'CUTOVER_VERIFIED=ok point=%s files=4 manifest_bytes=%s source_sha=%s\n' "$name" "$manifest_bytes" "${source_sha:-unknown}"
 
+# Verify one remote cutover point's manifest (and, when enforcing destructive
+# retention, the actual remote payload SHA-256 values). Returns non-zero on any
+# read, parse or integrity failure so retention refuses an incomplete inventory.
+cutover_remote_verify_point(){
+  local rclone_bin="$1" remote="$2" name="$3" verify_payload="${4:-0}"
+  local point="$remote/$name" tmp file expected remote_sha
+  local -a payloads=(database.sql application-files.tar.gz before.json deployment.json)
+  tmp="$(mktemp -d)" || return 1
+  if ! "$rclone_bin" cat "$point/manifest.json" "$rclone_no_ask" --contimeout 15s --timeout 60s > "$tmp/manifest.json" 2>/dev/null; then
+    printf 'WARN  remote cutover retention cannot read manifest: %s\n' "$name" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! php -r '
+    $name = (string) ($argv[1] ?? "");
+    $dir = (string) ($argv[2] ?? "");
+    $fail = static function ($code) { fwrite(STDERR, $code . "\n"); exit(2); };
+    $raw = @file_get_contents($dir . "/manifest.json");
+    $m = is_string($raw) ? json_decode($raw, true) : null;
+    if (!is_array($m)) $fail("manifest_json");
+    if (($m["tool"] ?? "") !== "deployment/qa/upload-cutover-backup.sh") $fail("manifest_tool");
+    if (($m["format"] ?? null) !== 1 || ($m["point_kind"] ?? "") !== "cutover") $fail("manifest_kind");
+    if (($m["backup_name"] ?? "") !== $name) $fail("manifest_name");
+    $files = $m["files"] ?? null;
+    if (!is_array($files)) $fail("manifest_files");
+    $required = array("database.sql", "application-files.tar.gz", "before.json", "deployment.json");
+    $expected = array();
+    foreach ($required as $file) {
+      $sec = $files[$file] ?? null;
+      if (!is_array($sec)) $fail("manifest_file_" . $file);
+      $sha = $sec["sha256"] ?? "";
+      $bytes = $sec["bytes"] ?? null;
+      if (!is_string($sha) || preg_match("/^[0-9a-f]{64}\\z/D", $sha) !== 1) $fail("manifest_sha_" . $file);
+      if (!is_int($bytes) && !(is_string($bytes) && preg_match("/^[0-9]+\\z/D", $bytes) === 1)) $fail("manifest_bytes_" . $file);
+      if ((int) $bytes <= 0) $fail("manifest_bytes_zero_" . $file);
+      $expected[] = $file . "\t" . $sha;
+    }
+    if (@file_put_contents($dir . "/expected.tsv", implode("\n", $expected) . "\n") === false) $fail("expected_write");
+    exit(0);
+  ' "$name" "$tmp" 2>/dev/null; then
+    printf 'WARN  remote cutover retention found an invalid manifest: %s\n' "$name" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if [[ "$verify_payload" == '1' ]]; then
+    while IFS=$'\t' read -r file expected; do
+      [[ -n "$file" && -n "$expected" ]] || continue
+      if ! remote_sha="$(set -o pipefail; "$rclone_bin" cat "$point/$file" "$rclone_no_ask" --contimeout 15s --timeout 300s 2>/dev/null | sha256_stdin)"; then
+        printf 'WARN  remote cutover retention cannot read payload: %s/%s\n' "$name" "$file" >&2
+        rm -rf "$tmp"
+        return 1
+      fi
+      if [[ "$remote_sha" != "$expected" ]]; then
+        printf 'WARN  remote cutover retention found a payload checksum mismatch: %s/%s\n' "$name" "$file" >&2
+        rm -rf "$tmp"
+        return 1
+      fi
+    done < "$tmp/expected.tsv"
+  fi
+  rm -rf "$tmp"
+  return 0
+}
+
 # Inventory complete remote cutover copies for report/enforce retention.
 if ! dirs="$("$rclone_bin" lsf --dirs-only --max-depth 1 "$remote" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
   fail 'cannot list remote cutover points for retention'
 fi
 complete=''
+verify_payload=0
+if [[ "$prune_enabled" == '1' ]]; then verify_payload=1; fi
+# A name-only listing cannot distinguish duplicate output for one object from
+# two same-name remote objects. Reject ambiguous duplicate names instead of
+# collapsing them, so verification and purge can never address different objects.
+if ! dirs="$(printf '%s\n' "$dirs" | sed 's:/$::')"; then
+  fail 'remote cutover retention could not normalize point directory names; refusing unsafe prune'
+fi
+if ! dupes="$(printf '%s\n' "$dirs" | LC_ALL=C sort | uniq -d)"; then
+  fail 'remote cutover retention duplicate-name check failed; refusing unsafe prune'
+fi
+if [[ -n "$dupes" ]]; then
+  fail 'remote cutover retention inventory has ambiguous duplicate point names; refusing unsafe prune'
+fi
 while IFS= read -r entry; do
   entry="${entry%/}"
   [[ "$entry" =~ $POINT_RE ]] || continue
-  flist="$("$rclone_bin" lsf --max-depth 1 "$remote/$entry" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null || true)"
+  if ! flist="$("$rclone_bin" lsf --max-depth 1 "$remote/$entry" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
+    fail "cannot list remote cutover point for retention: $entry"
+  fi
+  if ! file_dupes="$(printf '%s\n' "$flist" | LC_ALL=C sort | uniq -d)"; then
+    fail "remote cutover retention duplicate-file check failed for point: $entry; refusing unsafe prune"
+  fi
+  if [[ -n "$file_dupes" ]]; then
+    fail "remote cutover retention inventory has ambiguous duplicate files for point: $entry"
+  fi
   ok=1
   for file in "${required[@]}" manifest.json; do
-    if ! printf '%s\n' "$flist" | grep -Fxq -- "$file"; then ok=0; break; fi
+    if ! grep -Fxq -- "$file" <<< "$flist"; then ok=0; break; fi
   done
-  if (( ok == 1 )); then complete="${complete}${entry}"$'\n'; fi
+  if (( ok == 0 )); then
+    if grep -Fxq -- 'manifest.json' <<< "$flist"; then
+      fail "remote cutover retention found a manifest-bearing point with missing required files: $entry"
+    fi
+    continue
+  fi
+  if ! cutover_remote_verify_point "$rclone_bin" "$remote" "$entry" "$verify_payload"; then
+    fail 'remote cutover retention inventory is incomplete or corrupt; refusing unsafe prune'
+  fi
+  complete="${complete}${entry}"$'\n'
 done <<< "$dirs"
-complete="$(printf '%s' "$complete" | LC_ALL=C sort -r || true)"
-complete_count="$(printf '%s\n' "$complete" | grep -c . || true)"
+complete="$(printf '%s' "$complete" | LC_ALL=C sort -r)"
+complete_count="$(awk 'NF{n++} END{print n+0}' <<< "$complete")"
 [[ "$complete_count" =~ ^[0-9]+$ ]] || complete_count=0
-keep="$(printf '%s\n' "$complete" | grep . | head -n "$KEEP" || true)"
-keep_count="$(printf '%s\n' "$keep" | grep -c . || true)"
+if [[ -n "$complete" ]]; then
+  # Read the entire sorted inventory in memory without a short-circuiting pipe:
+  # a large valid report-mode inventory must never fail on upstream SIGPIPE.
+  if ! keep="$(awk -v keep="$KEEP" 'NF { if (++n <= keep) print }' <<< "$complete")"; then
+    fail 'cutover retention plan unavailable; refusing unsafe prune'
+  fi
+else
+  keep=''
+fi
+keep_count="$(awk 'NF{n++} END{print n+0}' <<< "$keep")"
 [[ "$keep_count" =~ ^[0-9]+$ ]] || keep_count=0
 if (( complete_count == 0 || keep_count == 0 )); then
   fail 'cutover retention plan unavailable; refusing unsafe prune'
 fi
+if (( complete_count >= 2 && keep_count < 2 )); then
+  fail 'cutover retention plan below two-point minimum; refusing unsafe prune'
+fi
+if ! keep_unique="$(printf '%s\n' "$keep" | LC_ALL=C sort -u)"; then
+  fail 'cutover retention plan unavailable; refusing unsafe prune'
+fi
+keep_unique_count="$(awk 'NF{n++} END{print n+0}' <<< "$keep_unique")"
+if (( keep_unique_count != keep_count )); then
+  fail 'cutover retention plan contains duplicates; refusing unsafe prune'
+fi
+while IFS= read -r entry; do
+  [[ -n "$entry" ]] || continue
+  if ! grep -Fxq -- "$entry" <<< "$complete"; then
+    fail 'cutover retention plan names an unverified point; refusing unsafe prune'
+  fi
+done <<< "$keep"
+# Build the full purge candidate set before the first deletion; only clean
+# no-match exit 1 means "not kept", any membership-check error refuses.
+purge_candidates=''
+while IFS= read -r entry; do
+  [[ -n "$entry" ]] || continue
+  grep_rc=0
+  grep -Fxq -- "$entry" <<< "$keep" || grep_rc=$?
+  if (( grep_rc == 0 )); then continue; fi
+  if (( grep_rc != 1 )); then
+    fail 'cutover retention keep-membership check failed; refusing unsafe prune'
+  fi
+  purge_candidates="${purge_candidates}${entry}"$'\n'
+done <<< "$complete"
 prune_count=0; pruned=0
 while IFS= read -r entry; do
   [[ -n "$entry" ]] || continue
-  if printf '%s\n' "$keep" | grep -Fxq -- "$entry"; then continue; fi
   prune_count=$((prune_count + 1))
   if [[ "$prune_enabled" == '1' ]]; then
     if [[ "$complete_count" -gt 2 ]]; then
@@ -203,7 +333,7 @@ while IFS= read -r entry; do
   else
     printf 'CUTOVER_PLANNED_REMOTE_PRUNE %s\n' "$entry"
   fi
-done <<< "$complete"
+done <<< "$purge_candidates"
 if [[ "$prune_enabled" == '1' ]]; then mode='enforce'; else mode='report'; fi
 printf 'CUTOVER_RETENTION kind=cutover complete=%s kept=%s planned_prune=%s pruned=%s mode=%s\n' "$complete_count" "$keep_count" "$prune_count" "$pruned" "$mode"
 printf 'CUTOVER_OFFSITE=ok point=%s\n' "$name"

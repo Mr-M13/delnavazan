@@ -79,9 +79,11 @@ changes constantly. Uploads and everything else are inside the archive.
    both checksums, gzip/tar integrity and the schema pairing, and changes nothing.
 4. **Read the recorded build identity and schema pairing.** A point belongs to the code that
    produced it. The tool checks the point's schema against the deployed code's schema constant (not
-   build freshness): if the point's schema is older or newer it refuses unless `--force`, and it
-   prints the `main-<12 SHA>` to redeploy. Deploy matching build code before restoring; use
-   `--force` only for the documented recovery exception.
+   build freshness). Database-only restore requires an exact schema match and `--force` cannot
+   override a schema mismatch: redeploy matching code first, or use the matching full rollback point
+   (or a separate guarded operator recovery). Full restore may accept a schema mismatch only through
+   the documented `--force` recovery exception because it replaces both code and database; it prints
+   the `main-<12 SHA>` to redeploy.
 5. **Production is closed while a restore runs.** The tool enables maintenance mode itself,
    preserves an existing maintenance window, and only deactivates it after the restore verifies.
    If any step fails it leaves or re-enables maintenance mode; do not disable it by hand.
@@ -90,17 +92,32 @@ changes constantly. Uploads and everything else are inside the archive.
 
 ### 2.1 Guarded automatic application rollback and deployment lock
 
-Every production deploy and guarded automatic rollback share a host lock at
+Every production deploy, guarded automatic rollback and operator restore share a host mutation lock
+at the sibling of the canonical production root
+(`$(dirname "$DZN_ROOT")/.dzn-production-mutation.lock`, i.e.
+`$HOME/domains/delnavazan.com/.dzn-production-mutation.lock`), held across the entire backup/mutation
+and maintenance window so one path cannot import, swap code or clear another path's maintenance
+state. Deploy and guarded automatic rollback additionally keep the deployment lock at
 `$PRODUCTION_BACKUP_DIR/.deployment.lock` (atomic `mkdir`, mode 0700) after the backup root is
-present. The lock directory contains an `owner` token file written by the acquiring process;
+present; restore additionally keeps its private target-root restore lock. Each lock directory
+contains an `owner` token file written by the acquiring process;
 cleanup removes the lock only when that token still matches, so a run whose ownership changed warns
 and preserves the current lock. If the lock exists, a deploy/rollback refuses to start; this is a
-second layer behind the workflow's non-cancelling concurrency group. A stale lock can remain only
-after an abrupt host/runner termination. An operator may recover it only after proving no deployment
-workflow is queued/running (`gh run list --workflow deploy-production.yml`) and no deploy or
-rollback process is alive on the host; then remove the owner file and lock directory with
-`rm -f "$PRODUCTION_BACKUP_DIR/.deployment.lock/owner" && rmdir "$PRODUCTION_BACKUP_DIR/.deployment.lock"`.
-Never remove it during an active deploy or rollback.
+second layer behind the workflow's non-cancelling concurrency group. Locks can remain after an
+abrupt host/runner termination **or deliberately**: restore preserves its private target-root
+restore lock and the shared production mutation lock when a failed swap/config recovery is
+uncertain until an operator verifies recovery. Before removing any stale `.deployment.lock`,
+`.dzn-restore-*.lock` or sibling `.dzn-production-mutation.lock`, prove no deployment workflow is
+queued/running (`gh run list --workflow deploy-production.yml`), no deploy, automatic-rollback or
+operator restore process is alive on the host, and no active restore/uncertain-maintenance recovery
+is pending (check maintenance mode and recovery messages). If a restore deliberately preserved
+locks, complete its operator recovery/verification first and do not clear `.maintenance` or remove
+the lock merely to restart. Only after those proofs remove the owned owner file and lock directory
+(e.g. `rm -f "$PRODUCTION_BACKUP_DIR/.deployment.lock/owner" && rmdir "$PRODUCTION_BACKUP_DIR/.deployment.lock"`,
+and the corresponding `owner`/directory for the restore/shared locks). Never remove a lock during
+an active deploy, rollback or restore. **Rollout:** an older installed `~/bin/dzn-restore-point.sh`
+does not know the shared mutation lock; dispatch the canonical host-tooling install from `main` to
+refresh the installed restore script before relying on shared-lock serialization for operator restore.
 
 On a confirmed post-deploy smoke failure, `.github/workflows/deploy-production.yml` runs
 `deployment/qa/production-rollback-decision.sh`. Only when the deployment committed, the primary
@@ -193,10 +210,14 @@ It then installs, over SSH with only the three protected production secrets, and
    `deployment/qa/upload-cutover-backup.sh` as `~/bin/dzn-upload-cutover-backup.sh`, all `0700`,
    each written to a sibling temporary file and moved into place so host cron never sees a partial
    script, then proven complete (byte count) and syntactically whole (`bash -n`);
-3. the daily full 03:07 host-cron line, the hourly database-only cron line and the hourly health
-   cron line below — **each appended only when its marker is absent from `crontab -l`**, so a
-   re-run never duplicates a line and never drops or rewrites an existing line, and the run proves
-   exactly one of each exists;
+3. an exclusive host-local install lock and one checked `crontab -l` read (failed/ambiguous reads
+   fail closed and are never treated as empty), then the daily full 03:07 host-cron line, the
+   hourly database-only cron line and the hourly health cron line below — **each appended only when
+   its marker is absent**, preserving unrelated lines; the crontab is re-read immediately before one
+   write and the read-back is compared with the full intended content so order, multiplicity and
+   existing jobs are preserved and exactly one of each marker exists. Do not run an external
+   crontab editor concurrently with the host-tooling install; an edit before the write fails closed
+   without overwriting;
 4. one rollback point with the tool it just installed.
 
 Host cron: the daily full line (the workflow schedules it at 03:07 host-cron time; the host's cron
@@ -264,10 +285,19 @@ existing `DZN_BACKUP_REMOTE` environment line; none enables pruning):
   `<DZN_BACKUP_REMOTE>/db/<stamp>` with `point_kind: database`, the database file/sidecar/SHA-256
   and duration metadata. The hourly schedule retains the newest 24 complete database points plus
   the newest point per UTC date for 7 days (reusing hourly points for daily database retention).
-- **Atomic completion:** payload files are uploaded and checked remotely before `manifest.json` is
-  uploaded last and verified. A full point is complete only when every expected file and both
-  sidecars exist; a database-only point requires its one database sidecar. Incomplete uploads are
-  never treated as complete and are never pruned automatically.
+- **Atomic completion and verified retention:** payload files are uploaded and checked remotely
+  before `manifest.json` is uploaded last and verified. Retention validates every candidate point's
+  manifest and sidecars (format/kind, point name, hashes and metadata); before destructive pruning
+  (`DZN_BACKUP_PRUNE_ENABLED=1`) it also re-proves every remote payload SHA-256. Legacy valid
+  format-1 full points without the newer `point_kind` field remain accepted. Uploads without a
+  completion manifest that are missing required files are unfinished and never pruned; a
+  manifest-bearing point missing any required payload or sidecar is treated as damaged and fails
+  the inventory closed. Any listing, read, manifest, sidecar, duplicate-detection, keep-plan or
+  payload failure refuses the retention plan and prevents unsafe purge. Duplicate point directory
+  names or duplicate filenames inside a point are rejected as ambiguous (never deduplicated).
+  A keep plan must be a unique subset of verified points and keep at least two distinct points
+  whenever two or more are available. Report-only mode (default) validates manifests/sidecars and
+  never deletes.
 - **Pruning safety:** `DZN_BACKUP_PRUNE_ENABLED` defaults to `0` (report-only retention plan).
   Setting it to exact `1` enables deletion of complete remote points outside the tier plan; the
   script refuses an empty/unavailable retention plan, never prunes incomplete timestamps, and
@@ -606,17 +636,21 @@ bash deployment/qa/restore-point.sh --database-only --point <UTC> --confirm REST
 ```
 
 `restore-point.sh --database-only` verifies the format 2 manifest/point kind, the single database
-sidecar/checksum, gzip integrity and a `CREATE TABLE` sanity probe; it checks that the live deployed
-build ID and schema both match the manifest (refusing a mismatch before any mutation unless explicit
-`--force`), requires production environment and a live theme static probe, then applies the same
-maintenance barrier, verified pre-restore safety export, WP-CLI/direct fallback import, cache flush
-and static/homepage smoke as a full restore. A forced build mismatch is accepted before mutation
-only for database-only recovery; after import the script proves the unchanged live tree still
-reports the accepted deployed build and prints `BUILD=live ... (forced database point build ...
-mismatch accepted; application files unchanged)`, never claiming files were restored. No file
-archive is extracted: live application files stay unchanged (`FILES=unchanged`,
-`RESTORE=ok mode=database-only`). If a full-site rollback is required, use a matching format 1 full
-point instead. Omitted `--point` selects the newest complete database point under `db-points/`;
+sidecar/checksum, gzip integrity and a `CREATE TABLE` sanity probe; it requires the live deployed
+schema to match the manifest exactly. Schema compatibility is non-overridable: even `--force`
+refuses an older, newer or unreadable deployed schema before any mutation, because database-only
+restore keeps the live code. A schema mismatch needs a matching full rollback-point restore (which
+replaces code and database together) or a separate guarded operator recovery. A matching-schema
+build label mismatch may be accepted with `--force` only for database-only recovery. The restore
+requires production environment and a live theme static probe, then applies the same maintenance
+barrier, verified pre-restore safety export, WP-CLI/direct fallback import, cache flush and
+static/homepage smoke as a full restore. After import the script proves the unchanged live tree
+still reports the deployed build and prints `BUILD=live ... (forced database point build ...
+mismatch accepted; application files unchanged)` only for an accepted build-label mismatch, never
+claiming files were restored. No file archive is extracted: live application files stay unchanged
+(`FILES=unchanged`, `RESTORE=ok mode=database-only`). If a full-site rollback is required, use a
+matching format 1 full point instead. Omitted `--point` selects the newest complete database point
+under `db-points/`;
 `--allow-alt-root`/`--config-override` isolated-drill rules in this section apply equally (the
 override and live config must target the same fresh isolated database, and `--database-only` never
 replaces the live `wp-config.php` or other application files).
@@ -661,7 +695,8 @@ import so a drill cannot reach a remote/production database. The override must p
 fresh salts and isolated `WP_HOME`/`WP_SITEURL` and the isolated site URL, and must never contain
 production secrets. Existing encrypted provider settings then fail closed under the fresh salts.
 A private ownership-checked restore lock keyed to the target root parent (independent of backup
-storage) serializes mutations. File staging, archive regular-member/plugin-identity checks and
+storage) serializes restores, and the shared production mutation lock serializes the full restore
+mutation/maintenance window against deployment and automatic rollback. File staging, archive regular-member/plugin-identity checks and
 staged maintenance-barrier activation/verification all complete before the pre-restore
 export/import. The authoritative barrier is the WordPress root `.maintenance` file (not
 `wp-content/.maintenance`) with `$upgrading = PHP_INT_MAX`, an operator-cleared barrier that
@@ -873,8 +908,9 @@ containment boundary, and the disk must never be reused for another purpose.
   that value. That is safe because migrations are idempotent and verified, but it is a deliberate
   step: expect the deploy to take longer and re-check the diagnostics afterwards.
 - Never restore only the database against newer code, and never point newer code at an old
-  database outside that migration path. The schema guard exists to make that mistake impossible
-  without an explicit `--force`.
+  database outside that migration path. The schema guard makes that mistake impossible for
+  database-only restore even with `--force`; full restore requires the matching archived code or
+  the documented explicit `--force` recovery exception.
 - A point does not revert provider-side state. Google Calendar/Meet events, LiveKit rooms and
   Stripe objects created after the point still exist; reconcile them separately, exactly as the
   go-live purge runbook does.

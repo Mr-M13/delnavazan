@@ -806,6 +806,7 @@ final class CanonicalAttendanceIntakeService {
         $enrolmentHint=$this->lessons->enrolment((int)$hint->enrolment_id);
         if(!$enrolmentHint)throw new \InvalidArgumentException('canonical_enrolment_required');
         $this->lessons->lockRoot($enrolmentHint);
+        $this->lessons->enrolment((int)$hint->enrolment_id,true);
         $lesson=$this->lessons->lesson($lessonId,true);
         $versions=$this->schedules->versionsForLesson($lessonId,true);
         $version=null;
@@ -891,6 +892,7 @@ final class CanonicalAttendanceIntakeService {
         $enrolmentHint=$this->lessons->enrolment((int)$lessonHint->enrolment_id);
         if(!$enrolmentHint)throw new \InvalidArgumentException('canonical_enrolment_required');
         $this->lessons->lockRoot($enrolmentHint);
+        $this->lessons->enrolment((int)$lessonHint->enrolment_id,true);
         $this->lessons->lesson((int)$hint->lesson_id,true);
         $versions=$this->schedules->versionsForLesson((int)$hint->lesson_id,true);
         if((int)($hint->teacher_assignment_id??0)>0)$this->lessons->assignmentById((int)$hint->teacher_assignment_id,true);

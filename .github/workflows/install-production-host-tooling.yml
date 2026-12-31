@@ -18,9 +18,10 @@ name: Install production host tooling
 #   2. copy the two reviewed scripts from the pinned checkout to
 #      ~/bin/dzn-backup-point.sh and ~/bin/dzn-restore-point.sh (0700), proving
 #      the installed bytes and the installed syntax match the checkout;
-#   3. append one 03:07 UTC cron line, and only when that marker is absent, so
-#      re-running never duplicates it and never drops an existing crontab line;
-#   4. take one rollback point with the tool it just installed.
+#   3. append the daily 03:07 full cron line and the hourly database-only cron
+#      line, each only when its marker is absent, so re-running never
+#      duplicates either line and never drops an existing crontab line;
+#   4. take one full rollback point with the tool it just installed.
 #
 # Restore is operator-only and never runs from CI. This workflow copies
 # deployment/qa/restore-point.sh to the host so the operator can use it by hand;
@@ -216,7 +217,7 @@ jobs:
             printf 'HOST_TOOL=%s bytes=%s syntax=ok\n' "$installed_name" "$local_bytes"
           done
 
-      - name: Install the nightly host cron idempotently
+      - name: Install the host cron entries idempotently
         shell: bash
         env:
           PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
@@ -225,14 +226,16 @@ jobs:
           [[ -n "$PRODUCTION_SSH_USER" ]] || { echo 'Production SSH user is not configured.' >&2; exit 1; }
           [[ "$PRODUCTION_SSH_USER" =~ ^[A-Za-z0-9._-]+$ ]] || { echo 'Production SSH username contains unsupported characters.' >&2; exit 1; }
           target="${PRODUCTION_SSH_USER}@cp119.hosting-cloud.net"
-          # Append-only: the existing crontab is read, and the one line is
-          # appended only when its marker is absent. An existing line is never
-          # rewritten or removed, so a re-run cannot duplicate it or clobber an
-          # unrelated host job. DZN_BACKUP_REMOTE is deliberately not set here.
+          # Append-only: the existing crontab is read, and each cron line is
+          # appended only when its marker is absent. Existing lines are never
+          # rewritten or removed, so a re-run cannot duplicate them or clobber
+          # an unrelated host job. DZN_BACKUP_REMOTE is deliberately not set here.
           ssh -T "$target" bash -s <<'REMOTE'
           set -Eeuo pipefail
-          readonly CRON_MARKER='dzn-backup-point.sh'
+          readonly CRON_MARKER='dzn-backup-point.sh" >> "$HOME/backups/delnavazan-rollback-points/cron.log"'
           readonly CRON_LINE='7 3 * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" >> "$HOME/backups/delnavazan-rollback-points/cron.log" 2>&1'
+          readonly CRON_DB_MARKER='dzn-backup-point.sh --database-only'
+          readonly CRON_DB_LINE='23 * * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" --database-only >> "$HOME/backups/delnavazan-rollback-points/database-cron.log" 2>&1'
           [[ -x "$HOME/bin/dzn-backup-point.sh" ]] || { printf 'FAIL  ~/bin/dzn-backup-point.sh is missing or not executable\n' >&2; exit 1; }
           current="$(crontab -l 2>/dev/null || true)"
           if printf '%s\n' "$current" | grep -Fq -- "$CRON_MARKER"; then
@@ -253,6 +256,25 @@ jobs:
             printf 'CRON_SCHEDULE=pre-existing-line-differs-left-untouched\n'
           fi
           printf 'CRON_LINES=%s\n' "$count"
+          current="$(crontab -l 2>/dev/null || true)"
+          if printf '%s\n' "$current" | grep -Fq -- "$CRON_DB_MARKER"; then
+            printf 'CRON_DB=existing-left-untouched\n'
+          else
+            if [[ -n "$current" ]]; then
+              printf '%s\n%s\n' "$current" "$CRON_DB_LINE" | crontab -
+            else
+              printf '%s\n' "$CRON_DB_LINE" | crontab -
+            fi
+            printf 'CRON_DB=installed\n'
+          fi
+          db_count="$(crontab -l 2>/dev/null | grep -Fc -- "$CRON_DB_MARKER" || true)"
+          [[ "$db_count" == '1' ]] || { printf 'FAIL  expected exactly one database-point cron line, found %s\n' "${db_count:-0}" >&2; exit 1; }
+          if crontab -l 2>/dev/null | grep -Fxq -- "$CRON_DB_LINE"; then
+            printf 'CRON_DB_SCHEDULE=expected-hourly-23\n'
+          else
+            printf 'CRON_DB_SCHEDULE=pre-existing-line-differs-left-untouched\n'
+          fi
+          printf 'CRON_DB_LINES=%s\n' "$db_count"
           REMOTE
 
       - name: Take the first rollback point

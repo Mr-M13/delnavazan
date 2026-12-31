@@ -2433,4 +2433,57 @@ if grep -Fxq 'purge' "$dup_log"; then fail 'duplicate directory listing still in
 [[ -d "$dup_base/20260101T030000Z" && -d "$dup_base/20260101T020000Z" && -d "$dup_base/20260101T010000Z" ]] || fail 'duplicate directory listing refusal deleted an existing point'
 pass 'verified retention rejects damaged manifest-bearing points, accepts legacy format-1 manifests and rejects ambiguous duplicate listings'
 
+# Failed duplicate detection and partial keep plans must refuse destructive retention.
+fake_uniq_dir="$tmp/fake-uniq-fail"
+mkdir -p "$fake_uniq_dir"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 1' > "$fake_uniq_dir/uniq"
+chmod 755 "$fake_uniq_dir/uniq"
+uniq_fail_root="$tmp/rclone-uniq-fail"
+uniq_fail_base="$uniq_fail_root/test-remote"
+mkdir -p "$uniq_fail_base"
+copy_remote_point_with_stamp "$remote_point" "$uniq_fail_base/20260101T030000Z" 20260101T030000Z
+copy_remote_point_with_stamp "$remote_point" "$uniq_fail_base/20260101T040000Z" 20260101T040000Z
+uniq_fail_log="$tmp/uniq-fail-rclone.log"; : > "$uniq_fail_log"
+if uniq_fail_out="$(run_push_offsite "$uniq_fail_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260101T050000Z "PATH=$fake_uniq_dir:$stub:$PATH" RCLONE_STUB_LOG="$uniq_fail_log" 2>&1)"; then
+  fail 'push_offsite accepted a failed duplicate-name detection'
+fi
+grep -Fq 'duplicate-name check failed' <<<"$uniq_fail_out" || fail "duplicate-name check failure reason missing: $uniq_fail_out"
+grep -Fq 'refusing unsafe prune' <<<"$uniq_fail_out" || fail "duplicate-name check failure did not refuse prune: $uniq_fail_out"
+if grep -Fxq 'purge' "$uniq_fail_log"; then fail 'failed duplicate-name detection still invoked purge'; fi
+[[ -d "$uniq_fail_base/20260101T030000Z" && -d "$uniq_fail_base/20260101T040000Z" ]] || fail 'failed duplicate-name detection deleted existing points'
+
+for keep_mode in one_exit1 one_exit0; do
+  fake_php_partial="$tmp/fake-php-partial-$keep_mode"
+  mkdir -p "$fake_php_partial"
+  real_php_bin="$(command -v php)"
+  {
+    printf '%s\n' '#!/usr/bin/env bash'
+    printf '%s\n' 'for arg in "$@"; do'
+    printf '%s\n' '  case "$arg" in *preg_split*)'
+    printf '%s\n' '    printf "20260102T050000Z\n"'
+    if [[ "$keep_mode" == 'one_exit1' ]]; then
+      printf '%s\n' '    exit 1 ;;'
+    else
+      printf '%s\n' '    exit 0 ;;'
+    fi
+    printf '%s\n' '  esac'
+    printf '%s\n' 'done'
+    printf 'exec %q "$@"\n' "$real_php_bin"
+  } > "$fake_php_partial/php"
+  chmod 755 "$fake_php_partial/php"
+  partial_root="$tmp/rclone-partial-keep-$keep_mode"
+  partial_base="$partial_root/test-remote"
+  mkdir -p "$partial_base"
+  copy_remote_point_with_stamp "$remote_point" "$partial_base/20260101T030000Z" 20260101T030000Z
+  copy_remote_point_with_stamp "$remote_point" "$partial_base/20260101T040000Z" 20260101T040000Z
+  partial_log="$tmp/partial-keep-$keep_mode.log"; : > "$partial_log"
+  if partial_out="$(run_push_offsite "$partial_root" 'rclone-crypt:test-remote' full 1 "$remote_point" 20260101T050000Z "PATH=$fake_php_partial:$stub:$PATH" RCLONE_STUB_LOG="$partial_log" 2>&1)"; then
+    fail "push_offsite accepted a partial keep plan ($keep_mode)"
+  fi
+  grep -Eq 'retention plan (unavailable|below two-point minimum); refusing unsafe prune' <<<"$partial_out" || fail "partial keep plan refusal missing ($keep_mode): $partial_out"
+  if grep -Fxq 'purge' "$partial_log"; then fail "partial keep plan still invoked purge ($keep_mode)"; fi
+  [[ -d "$partial_base/20260101T030000Z" && -d "$partial_base/20260101T040000Z" ]] || fail "partial keep plan refusal deleted existing points ($keep_mode)"
+done
+pass 'verified retention refuses failed duplicate detection and partial keep plans without purge'
+
 printf 'PASS production backup and rollback source contract\n'

@@ -15,6 +15,8 @@
 #     purges, deletes a point or reads a credential.
 set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+REAL_CAT="$(command -v cat)"
+[[ -n "$REAL_CAT" ]] || { echo 'FAIL cat is required' >&2; exit 1; }
 workflow="$ROOT/.github/workflows/install-production-host-tooling.yml"
 pr_gate="$ROOT/.github/workflows/pr-runtime-gate.yml"
 deploy_workflow="$ROOT/.github/workflows/deploy-production.yml"
@@ -158,6 +160,7 @@ need "$workflow" 'existing crontab changed during planning; no changes written'
 need "$workflow" 'LC_ALL=C crontab -l >"$out" 2>"$err"'
 need "$workflow" 'no crontab for %s'
 need "$workflow" 'cmp -s "$err" "$expected"'
+need "$workflow" 'could not read captured existing crontab safely; no changes written'
 need "$workflow" 'id -un'
 need "$workflow" 'grep -Fc -- "${markers[$i]}" <<< "$current"'
 need "$workflow" "labels=('CRON' 'CRON_DB' 'CRON_HEALTH')"
@@ -225,26 +228,33 @@ if [[ "${1:-}" == '-l' ]]; then
   fi
   if [[ "${CRON_STUB_CHANGE_ON_SECOND_READ:-0}" == '1' ]]; then
     count_file="${state}.reads"; reads=0
-    if [[ -f "$count_file" ]]; then reads="$(cat "$count_file")"; fi
+    if [[ -f "$count_file" ]]; then reads="$("$REAL_CAT" "$count_file")"; fi
     reads=$((reads + 1)); printf '%s\n' "$reads" > "$count_file"
     if (( reads >= 2 )); then
-      if [[ -f "$state" ]]; then cat "$state"; fi
+      if [[ -f "$state" ]]; then "$REAL_CAT" "$state"; fi
       printf '15 3 * * * /usr/bin/true concurrent-edit-job\n'
       exit 0
     fi
   fi
-  if [[ -f "$state" ]]; then cat "$state"; exit 0; fi
+  if [[ -f "$state" ]]; then "$REAL_CAT" "$state"; exit 0; fi
   printf 'no crontab for %s\n' "$(id -un)" >&2; exit 1
 fi
 if [[ "${1:-}" == '-' ]]; then
-  tmpf="$(mktemp)"; cat > "$tmpf"; printf 'write\n' >> "$log"; mv -f "$tmpf" "$state"; exit 0
+  tmpf="$(mktemp)"; "$REAL_CAT" > "$tmpf"; printf 'write\n' >> "$log"; mv -f "$tmpf" "$state"; exit 0
 fi
 exit 99
 STUB
 chmod 700 "$cron_bin/crontab"
+cat > "$cron_bin/cat" <<'STUB'
+#!/usr/bin/env bash
+if [[ "${CRON_STUB_FAIL_CAT_OUT:-0}" == '1' ]]; then exit 1; fi
+exec "$REAL_CAT" "$@"
+STUB
+chmod 700 "$cron_bin/cat"
 run_cron(){
-  env HOME="$cron_home" PATH="$cron_bin:$PATH" CRON_STUB_FILE="$cron_state" CRON_STUB_LOG="$cron_log" \
+  env HOME="$cron_home" PATH="$cron_bin:$PATH" REAL_CAT="$REAL_CAT" CRON_STUB_FILE="$cron_state" CRON_STUB_LOG="$cron_log" \
     CRON_STUB_FAIL_READ="${CRON_STUB_FAIL_READ:-0}" CRON_STUB_AMBIGUOUS_READ="${CRON_STUB_AMBIGUOUS_READ:-0}" \
+    CRON_STUB_FAIL_CAT_OUT="${CRON_STUB_FAIL_CAT_OUT:-0}" \
     CRON_STUB_READ_CASE="${CRON_STUB_READ_CASE:-}" CRON_STUB_CHANGE_ON_SECOND_READ="${CRON_STUB_CHANGE_ON_SECOND_READ:-0}" bash "$cron_remote"
 }
 full_line='7 3 * * * /bin/bash "$HOME/bin/dzn-backup-point.sh" >> "$HOME/backups/delnavazan-rollback-points/cron.log" 2>&1'
@@ -301,6 +311,15 @@ for read_case in newline-stdout unterminated-extra wrong-account; do
   [[ ! -s "$cron_log" ]] || fail "cron malformed-absence refusal invoked a write for $read_case"
   cmp -s "$cron_state" "$tmp/cron-state-before" || fail "cron malformed-absence refusal modified state for $read_case"
 done
+# 4c) a successful crontab -l whose captured stdout file cannot be read must fail closed with no write
+printf '15 2 * * * /usr/bin/true unrelated-job\n' > "$cron_state"
+cp "$cron_state" "$tmp/cron-state-before"; : > "$cron_log"
+rc=0
+out="$(CRON_STUB_FAIL_CAT_OUT=1 run_cron 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cron install accepted a failed captured-crontab read'
+grep -Fq 'could not read captured existing crontab safely; no changes written' <<< "$out" || fail "cron captured-read failure reason missing: $out"
+[[ ! -s "$cron_log" ]] || fail 'cron captured-read failure invoked a write'
+cmp -s "$cron_state" "$tmp/cron-state-before" || fail 'cron captured-read failure modified state'
 # 5) concurrent edit detected by pre-write recheck must refuse with no write
 rm -f "${cron_state}.reads"; : > "$cron_log"
 rc=0

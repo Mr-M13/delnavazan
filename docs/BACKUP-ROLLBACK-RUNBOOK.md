@@ -103,12 +103,21 @@ present; restore additionally keeps its private target-root restore lock. Each l
 contains an `owner` token file written by the acquiring process;
 cleanup removes the lock only when that token still matches, so a run whose ownership changed warns
 and preserves the current lock. If the lock exists, a deploy/rollback refuses to start; this is a
-second layer behind the workflow's non-cancelling concurrency group. A stale lock can remain only
-after an abrupt host/runner termination. An operator may recover it only after proving no deployment
-workflow is queued/running (`gh run list --workflow deploy-production.yml`) and no deploy or
-rollback process is alive on the host; then remove the owner file and lock directory with
-`rm -f "$PRODUCTION_BACKUP_DIR/.deployment.lock/owner" && rmdir "$PRODUCTION_BACKUP_DIR/.deployment.lock"`.
-Never remove it during an active deploy or rollback.
+second layer behind the workflow's non-cancelling concurrency group. Locks can remain after an
+abrupt host/runner termination **or deliberately**: restore preserves its private target-root
+restore lock and the shared production mutation lock when a failed swap/config recovery is
+uncertain until an operator verifies recovery. Before removing any stale `.deployment.lock`,
+`.dzn-restore-*.lock` or sibling `.dzn-production-mutation.lock`, prove no deployment workflow is
+queued/running (`gh run list --workflow deploy-production.yml`), no deploy, automatic-rollback or
+operator restore process is alive on the host, and no active restore/uncertain-maintenance recovery
+is pending (check maintenance mode and recovery messages). If a restore deliberately preserved
+locks, complete its operator recovery/verification first and do not clear `.maintenance` or remove
+the lock merely to restart. Only after those proofs remove the owned owner file and lock directory
+(e.g. `rm -f "$PRODUCTION_BACKUP_DIR/.deployment.lock/owner" && rmdir "$PRODUCTION_BACKUP_DIR/.deployment.lock"`,
+and the corresponding `owner`/directory for the restore/shared locks). Never remove a lock during
+an active deploy, rollback or restore. **Rollout:** an older installed `~/bin/dzn-restore-point.sh`
+does not know the shared mutation lock; dispatch the canonical host-tooling install from `main` to
+refresh the installed restore script before relying on shared-lock serialization for operator restore.
 
 On a confirmed post-deploy smoke failure, `.github/workflows/deploy-production.yml` runs
 `deployment/qa/production-rollback-decision.sh`. Only when the deployment committed, the primary
@@ -283,9 +292,12 @@ existing `DZN_BACKUP_REMOTE` environment line; none enables pruning):
   format-1 full points without the newer `point_kind` field remain accepted. Uploads without a
   completion manifest that are missing required files are unfinished and never pruned; a
   manifest-bearing point missing any required payload or sidecar is treated as damaged and fails
-  the inventory closed. Any listing, read, manifest, sidecar or payload failure refuses the
-  retention plan and prevents unsafe purge. Directory listings are deduplicated before counting.
-  Report-only mode (default) validates manifests/sidecars and never deletes.
+  the inventory closed. Any listing, read, manifest, sidecar, duplicate-detection, keep-plan or
+  payload failure refuses the retention plan and prevents unsafe purge. Duplicate point directory
+  names or duplicate filenames inside a point are rejected as ambiguous (never deduplicated).
+  A keep plan must be a unique subset of verified points and keep at least two distinct points
+  whenever two or more are available. Report-only mode (default) validates manifests/sidecars and
+  never deletes.
 - **Pruning safety:** `DZN_BACKUP_PRUNE_ENABLED` defaults to `0` (report-only retention plan).
   Setting it to exact `1` enables deletion of complete remote points outside the tier plan; the
   script refuses an empty/unavailable retention plan, never prunes incomplete timestamps, and

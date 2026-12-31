@@ -481,8 +481,16 @@ dzn_remote_complete_names(){
   # A name-only listing cannot distinguish duplicate output for one object from
   # two same-name remote objects. Reject ambiguous duplicate names instead of
   # collapsing them, so verification and purge can never address different objects.
-  dirs="$(printf '%s\n' "$dirs" | sed 's:/$::')"
-  if [[ -n "$(printf '%s\n' "$dirs" | LC_ALL=C sort | uniq -d)" ]]; then
+  if ! dirs="$(printf '%s\n' "$dirs" | sed 's:/$::')"; then
+    warn 'remote retention inventory could not normalize point directory names'
+    return 1
+  fi
+  local duplicates
+  if ! duplicates="$(printf '%s\n' "$dirs" | LC_ALL=C sort | uniq -d)"; then
+    warn 'remote retention inventory duplicate-name check failed'
+    return 1
+  fi
+  if [[ -n "$duplicates" ]]; then
     warn 'remote retention inventory found ambiguous duplicate point directory names'
     return 1
   fi
@@ -493,7 +501,12 @@ dzn_remote_complete_names(){
       warn "remote retention inventory cannot list point: $name"
       return 1
     fi
-    if [[ -n "$(printf '%s\n' "$listing" | LC_ALL=C sort | uniq -d)" ]]; then
+    local file_duplicates
+    if ! file_duplicates="$(printf '%s\n' "$listing" | LC_ALL=C sort | uniq -d)"; then
+      warn "remote retention inventory duplicate-file check failed: $name"
+      return 1
+    fi
+    if [[ -n "$file_duplicates" ]]; then
       warn "remote retention inventory found ambiguous duplicate files in point: $name"
       return 1
     fi
@@ -680,21 +693,44 @@ push_offsite(){
     return 1
   fi
   if [[ -n "$complete" ]]; then
-    keep="$(printf '%s' "$complete" | dzn_select_retention "$kind" || true)"
+    if ! keep="$(printf '%s' "$complete" | dzn_select_retention "$kind")"; then
+      printf 'OFFSITE=failed (retention plan unavailable; refusing unsafe prune)\n' >&2
+      return 1
+    fi
   else
     keep=''
   fi
-  complete_count="$(printf '%s\n' "$complete" | grep -c . || true)"
-  keep_count="$(printf '%s\n' "$keep" | grep -c . || true)"
+  complete_count="$(awk 'NF{n++} END{print n+0}' <<< "$complete")"
+  keep_count="$(awk 'NF{n++} END{print n+0}' <<< "$keep")"
   [[ "$complete_count" =~ ^[0-9]+$ ]] || complete_count=0
   [[ "$keep_count" =~ ^[0-9]+$ ]] || keep_count=0
   if (( complete_count == 0 || keep_count == 0 )); then
     printf 'OFFSITE=failed (retention plan unavailable; refusing unsafe prune)\n' >&2
     return 1
   fi
+  if (( complete_count >= 2 && keep_count < 2 )); then
+    printf 'OFFSITE=failed (retention plan below two-point minimum; refusing unsafe prune)\n' >&2
+    return 1
+  fi
+  if ! keep_unique="$(printf '%s\n' "$keep" | LC_ALL=C sort -u)"; then
+    printf 'OFFSITE=failed (retention plan unavailable; refusing unsafe prune)\n' >&2
+    return 1
+  fi
+  keep_unique_count="$(awk 'NF{n++} END{print n+0}' <<< "$keep_unique")"
+  if (( keep_unique_count != keep_count )); then
+    printf 'OFFSITE=failed (retention plan contains duplicates; refusing unsafe prune)\n' >&2
+    return 1
+  fi
   while IFS= read -r entry; do
     [[ -n "$entry" ]] || continue
-    if printf '%s\n' "$keep" | grep -Fxq -- "$entry"; then continue; fi
+    if ! grep -Fxq -- "$entry" <<< "$complete"; then
+      printf 'OFFSITE=failed (retention plan names an unverified point; refusing unsafe prune)\n' >&2
+      return 1
+    fi
+  done <<< "$keep"
+  while IFS= read -r entry; do
+    [[ -n "$entry" ]] || continue
+    if grep -Fxq -- "$entry" <<< "$keep"; then continue; fi
     prune_count=$((prune_count + 1))
     if [[ "$DZN_BACKUP_PRUNE_ENABLED" == '1' ]]; then
       if "$rclone_bin" purge "$remote_base/$entry" "$RCLONE_NO_ASK" --contimeout 15s --timeout 120s >/dev/null 2>&1; then

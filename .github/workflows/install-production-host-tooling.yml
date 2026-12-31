@@ -276,7 +276,13 @@ jobs:
                 rm -f -- "$err" "$out"
                 return 1
               fi
-              if [[ -s "$out" ]]; then cat "$out"; fi
+              if [[ -s "$out" ]]; then
+                if ! cat "$out"; then
+                  printf 'FAIL  could not read captured existing crontab safely; no changes written\n' >&2
+                  rm -f -- "$err" "$out"
+                  return 1
+                fi
+              fi
               rm -f -- "$err" "$out"
               return 0
             fi

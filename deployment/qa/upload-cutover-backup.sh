@@ -235,8 +235,13 @@ if [[ "$prune_enabled" == '1' ]]; then verify_payload=1; fi
 # A name-only listing cannot distinguish duplicate output for one object from
 # two same-name remote objects. Reject ambiguous duplicate names instead of
 # collapsing them, so verification and purge can never address different objects.
-dirs="$(printf '%s\n' "$dirs" | sed 's:/$::')"
-if [[ -n "$(printf '%s\n' "$dirs" | LC_ALL=C sort | uniq -d)" ]]; then
+if ! dirs="$(printf '%s\n' "$dirs" | sed 's:/$::')"; then
+  fail 'remote cutover retention could not normalize point directory names; refusing unsafe prune'
+fi
+if ! dupes="$(printf '%s\n' "$dirs" | LC_ALL=C sort | uniq -d)"; then
+  fail 'remote cutover retention duplicate-name check failed; refusing unsafe prune'
+fi
+if [[ -n "$dupes" ]]; then
   fail 'remote cutover retention inventory has ambiguous duplicate point names; refusing unsafe prune'
 fi
 while IFS= read -r entry; do
@@ -245,7 +250,10 @@ while IFS= read -r entry; do
   if ! flist="$("$rclone_bin" lsf --max-depth 1 "$remote/$entry" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
     fail "cannot list remote cutover point for retention: $entry"
   fi
-  if [[ -n "$(printf '%s\n' "$flist" | LC_ALL=C sort | uniq -d)" ]]; then
+  if ! file_dupes="$(printf '%s\n' "$flist" | LC_ALL=C sort | uniq -d)"; then
+    fail "remote cutover retention duplicate-file check failed for point: $entry; refusing unsafe prune"
+  fi
+  if [[ -n "$file_dupes" ]]; then
     fail "remote cutover retention inventory has ambiguous duplicate files for point: $entry"
   fi
   ok=1
@@ -264,18 +272,40 @@ while IFS= read -r entry; do
   complete="${complete}${entry}"$'\n'
 done <<< "$dirs"
 complete="$(printf '%s' "$complete" | LC_ALL=C sort -r)"
-complete_count="$(printf '%s\n' "$complete" | grep -c . || true)"
+complete_count="$(awk 'NF{n++} END{print n+0}' <<< "$complete")"
 [[ "$complete_count" =~ ^[0-9]+$ ]] || complete_count=0
-keep="$(printf '%s\n' "$complete" | grep . | head -n "$KEEP" || true)"
-keep_count="$(printf '%s\n' "$keep" | grep -c . || true)"
+if [[ -n "$complete" ]]; then
+  if ! keep="$(printf '%s\n' "$complete" | awk 'NF' | head -n "$KEEP")"; then
+    fail 'cutover retention plan unavailable; refusing unsafe prune'
+  fi
+else
+  keep=''
+fi
+keep_count="$(awk 'NF{n++} END{print n+0}' <<< "$keep")"
 [[ "$keep_count" =~ ^[0-9]+$ ]] || keep_count=0
 if (( complete_count == 0 || keep_count == 0 )); then
   fail 'cutover retention plan unavailable; refusing unsafe prune'
 fi
+if (( complete_count >= 2 && keep_count < 2 )); then
+  fail 'cutover retention plan below two-point minimum; refusing unsafe prune'
+fi
+if ! keep_unique="$(printf '%s\n' "$keep" | LC_ALL=C sort -u)"; then
+  fail 'cutover retention plan unavailable; refusing unsafe prune'
+fi
+keep_unique_count="$(awk 'NF{n++} END{print n+0}' <<< "$keep_unique")"
+if (( keep_unique_count != keep_count )); then
+  fail 'cutover retention plan contains duplicates; refusing unsafe prune'
+fi
+while IFS= read -r entry; do
+  [[ -n "$entry" ]] || continue
+  if ! grep -Fxq -- "$entry" <<< "$complete"; then
+    fail 'cutover retention plan names an unverified point; refusing unsafe prune'
+  fi
+done <<< "$keep"
 prune_count=0; pruned=0
 while IFS= read -r entry; do
   [[ -n "$entry" ]] || continue
-  if printf '%s\n' "$keep" | grep -Fxq -- "$entry"; then continue; fi
+  if grep -Fxq -- "$entry" <<< "$keep"; then continue; fi
   prune_count=$((prune_count + 1))
   if [[ "$prune_enabled" == '1' ]]; then
     if [[ "$complete_count" -gt 2 ]]; then

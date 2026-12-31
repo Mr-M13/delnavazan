@@ -286,4 +286,48 @@ if grep -Fxq 'purge' "$cutover_dup_log"; then fail 'cutover duplicate listing st
 [[ -d "$cutover_dup_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$cutover_dup_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'cutover duplicate listing refusal deleted an existing point'
 pass 'cutover retention refuses damaged manifest-bearing points and ambiguous duplicate listings'
 
+# Failed duplicate detection and partial keep output refuse destructive retention.
+cutover_fake_uniq="$tmp/cutover-fake-uniq"
+mkdir -p "$cutover_fake_uniq"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 1' > "$cutover_fake_uniq/uniq"
+chmod 755 "$cutover_fake_uniq/uniq"
+cutover_uniq_root="$tmp/cutover-uniq-fail"
+seed_two_cutover_points "$cutover_uniq_root"
+cutover_uniq_log="$tmp/cutover-uniq-fail.log"; : > "$cutover_uniq_log"
+cutover_uniq_name="20261231T060035Z-1234-${sha_payload}"
+mkdir -p "$backup_root/$cutover_uniq_name"
+cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$cutover_uniq_name/"
+rc=0
+out="$(PATH="$cutover_fake_uniq:$PATH" RCLONE_STUB_ROOT="$cutover_uniq_root" RCLONE_STUB_LOG="$cutover_uniq_log" run_upload "$backup_root/$cutover_uniq_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'cutover enforcer accepted a failed duplicate-name detection'
+grep -Fq 'duplicate-name check failed' <<< "$out" || fail "cutover duplicate-name check failure reason missing: $out"
+grep -Fq 'refusing unsafe prune' <<< "$out" || fail "cutover duplicate-name check failure did not refuse prune: $out"
+if grep -Fxq 'purge' "$cutover_uniq_log"; then fail 'cutover failed duplicate-name detection still invoked purge'; fi
+[[ -d "$cutover_uniq_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$cutover_uniq_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail 'cutover failed duplicate-name detection deleted an existing point'
+
+for head_mode in one_exit1 one_exit0; do
+  fake_head_dir="$tmp/cutover-fake-head-$head_mode"
+  mkdir -p "$fake_head_dir"
+  cat > "$fake_head_dir/head" <<HEADSTUB
+#!/usr/bin/env bash
+printf '%s\n' '20260102T030000Z-1234-${sha_payload}'
+if [[ '$head_mode' == 'one_exit1' ]]; then exit 1; fi
+exit 0
+HEADSTUB
+  chmod 755 "$fake_head_dir/head"
+  cutover_partial_root="$tmp/cutover-partial-$head_mode"
+  seed_two_cutover_points "$cutover_partial_root"
+  cutover_partial_log="$tmp/cutover-partial-$head_mode.log"; : > "$cutover_partial_log"
+  cutover_partial_name="20261231T060036Z-1234-${sha_payload}"
+  mkdir -p "$backup_root/$cutover_partial_name"
+  cp "$backup"/database.sql "$backup"/application-files.tar.gz "$backup"/before.json "$backup"/deployment.json "$backup_root/$cutover_partial_name/"
+  rc=0
+  out="$(PATH="$fake_head_dir:$PATH" RCLONE_STUB_ROOT="$cutover_partial_root" RCLONE_STUB_LOG="$cutover_partial_log" run_upload "$backup_root/$cutover_partial_name" 'rclone-crypt:test-remote/cutover' 1 2>&1)" || rc=$?
+  [[ "$rc" != 0 ]] || fail "cutover enforcer accepted a partial keep plan ($head_mode)"
+  grep -Eq 'cutover retention plan (unavailable|below two-point minimum); refusing unsafe prune' <<< "$out" || fail "cutover partial keep refusal missing ($head_mode): $out"
+  if grep -Fxq 'purge' "$cutover_partial_log"; then fail "cutover partial keep plan still invoked purge ($head_mode)"; fi
+  [[ -d "$cutover_partial_root/test-remote/cutover/20260101T030000Z-1234-${sha_payload}" && -d "$cutover_partial_root/test-remote/cutover/20260102T030000Z-1234-${sha_payload}" ]] || fail "cutover partial keep refusal deleted an existing point ($head_mode)"
+done
+pass 'cutover retention refuses failed duplicate detection and partial keep plans without purge'
+
 printf 'PASS cutover offsite upload contract\n'

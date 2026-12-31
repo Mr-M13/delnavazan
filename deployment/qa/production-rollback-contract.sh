@@ -37,6 +37,11 @@ deploy_mutation_mkdir_line="$(grep -nF 'if ! mkdir -m 700 "$mutation_lock"' "$de
 deploy_prune_line="$(grep -nF 'prune_deploy_backups ||' "$deploy" | head -1 | cut -d: -f1)"
 deploy_maint_line="$(grep -nF "maintenance-mode activate" "$deploy" | head -1 | cut -d: -f1)"
 [[ -n "$deploy_mutation_mkdir_line" && -n "$deploy_prune_line" && -n "$deploy_maint_line" && "$deploy_mutation_mkdir_line" -lt "$deploy_prune_line" && "$deploy_prune_line" -lt "$deploy_maint_line" ]] || fail 'deploy must acquire shared mutation lock before backup work and maintenance activation'
+need "$deploy" 'capture_live_baseline(){'
+need "$deploy" 'live production baseline could not be re-captured under the shared mutation lock'
+deploy_capture2_line="$(grep -nF 'capture_live_baseline || {' "$deploy" | head -1 | cut -d: -f1)"
+deploy_backup_before_line="$(grep -nF 'before="$(php -r' "$deploy" | head -1 | cut -d: -f1)"
+[[ -n "$deploy_capture2_line" && -n "$deploy_backup_before_line" && "$deploy_mutation_mkdir_line" -lt "$deploy_capture2_line" && "$deploy_capture2_line" -lt "$deploy_prune_line" && "$deploy_capture2_line" -lt "$deploy_backup_before_line" ]] || fail 'deploy must recapture live baseline under the shared mutation lock before backup/prune/before.json'
 rollback_mutation_mkdir_line="$(grep -nF 'if ! mkdir -m 700 "$mutation_lock"' "$rollback" | head -1 | cut -d: -f1)"
 rollback_stage_line="$(grep -nF 'tar -C "$stage/wp-content"' "$rollback" | head -1 | cut -d: -f1)"
 [[ -n "$rollback_mutation_mkdir_line" && -n "$rollback_stage_line" && "$rollback_mutation_mkdir_line" -lt "$rollback_stage_line" ]] || fail 'rollback must acquire shared mutation lock before staging/live work'
@@ -155,6 +160,52 @@ need "$rollback" 'rm -f "$lock_owner" 2>/dev/null || true'
 need "$ROOT/docs/BACKUP-ROLLBACK-RUNBOOK.md" '.deployment.lock/owner'
 runbook="$(cat "$ROOT/docs/BACKUP-ROLLBACK-RUNBOOK.md")"
 grep -Fq 'first acquires' <<<"$runbook" && grep -Fq 'revalidates the live build and database snapshot again immediately before maintenance' <<<"$runbook" || fail 'rollback runbook must describe lock-before-validation and pre-swap revalidation order'
+# Deploy baseline recapture: a completed restore between preflight capture and
+# the shared-lock recapture must produce fresh persisted build/schema baseline.
+baseline_dir="$(mktemp -d)"
+trap 'rm -rf "$baseline_dir"' EXIT
+baseline_fn="$(awk '/^capture_live_baseline\(\)\{/{f=1} f{print} f&&/^}$/{exit}' "$deploy")"
+[[ -n "$baseline_fn" ]] || fail 'capture_live_baseline function missing from production-deploy.sh'
+mkdir -p "$baseline_dir/bin" "$baseline_dir/root/wp-content/plugins/delnavazan-platform" "$baseline_dir/root/wp-content/themes/delnavazan-theme"
+cat > "$baseline_dir/bin/wp" <<'FAKEWP'
+#!/usr/bin/env bash
+args="$*"
+if [[ "$args" == *'core is-installed'* ]]; then exit 0; fi
+if [[ "$args" == *'get_option("home")'* ]]; then
+  printf '%s\n' '{"home":"https://delnavazan.com","siteurl":"https://delnavazan.com","blog_public":"1"}'
+  exit 0
+fi
+if [[ "$args" == *'dzn_platform_schema_version'* ]]; then
+  if [[ "${DZN_TEST_BASELINE_MODE:-pre}" == 'post' ]]; then
+    printf '%s\n' '{"schema":"67","migrations":["001_initial_core_schema","067_restored"],"plugin_active":true,"stylesheet":"delnavazan-theme"}'
+  else
+    printf '%s\n' '{"schema":"66","migrations":["001_initial_core_schema"],"plugin_active":true,"stylesheet":"delnavazan-theme"}'
+  fi
+  exit 0
+fi
+exit 1
+FAKEWP
+chmod 755 "$baseline_dir/bin/wp"
+(
+  set -Eeuo pipefail
+  root="$baseline_dir/root"
+  plugin="$root/wp-content/plugins/delnavazan-platform"
+  theme="$root/wp-content/themes/delnavazan-theme"
+  export PATH="$baseline_dir/bin:$PATH"
+  eval "$baseline_fn"
+  printf '%s\n' '<?php' "define( 'DZN_PLATFORM_VERSION', '4.1.0' );" "define( 'DZN_PLATFORM_BUILD_ID', 'main-111111111111' );" > "$plugin/delnavazan-platform.php"
+  DZN_TEST_BASELINE_MODE=pre capture_live_baseline
+  [[ "$before" == *'"schema":"66"'* && "$live_build" == 'main-111111111111' ]] || exit 31
+  # Simulate a completed operator restore between preflight and lock acquisition.
+  printf '%s\n' '<?php' "define( 'DZN_PLATFORM_VERSION', '4.2.0' );" "define( 'DZN_PLATFORM_BUILD_ID', 'main-aaaaaaaaaaaa' );" > "$plugin/delnavazan-platform.php"
+  DZN_TEST_BASELINE_MODE=post capture_live_baseline
+  [[ "$before" == *'"schema":"67"'* && "$before" == *'067_restored'* && "$live_build" == 'main-aaaaaaaaaaaa' && "$live_version" == '4.2.0' ]] || exit 32
+  printf '%s\n' "$before" > "$baseline_dir/before.json"
+) || fail 'deploy baseline recapture test failed'
+grep -Fq '"schema":"67"' "$baseline_dir/before.json" || fail 'persisted deploy before.json did not match re-captured restored database schema'
+grep -Fq '067_restored' "$baseline_dir/before.json" || fail 'persisted deploy before.json did not include re-captured migrations'
+rm -rf "$baseline_dir"; trap - EXIT
+
 # Offline behavioral check of the actual extracted release functions.
 lock_test_dir="$(mktemp -d)"
 trap 'rm -rf "$lock_test_dir"' EXIT

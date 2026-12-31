@@ -200,19 +200,27 @@ prune_deploy_backups(){
 }
 root_real="$(realpath -m "$root")"; backup_real="$(realpath -m "$backup_root")"
 [[ "$backup_real" != "$root_real" && "$backup_real" != "$root_real"/* ]] || { echo 'FAIL backup path resolves inside production public_html' >&2; exit 1; }
-wp --path="$root" --skip-plugins --skip-themes core is-installed >/dev/null
-site_state="$(wp --path="$root" --skip-plugins --skip-themes eval 'echo json_encode(["home" => get_option("home"), "siteurl" => get_option("siteurl"), "blog_public" => (string) get_option("blog_public")]);')"
-if ! php -r '$s=json_decode($argv[1],true); exit(($s["home"]??"")==="https://delnavazan.com"&&($s["siteurl"]??"")==="https://delnavazan.com"&&($s["blog_public"]??"")==="1"?0:1);' "$site_state"; then
-  echo "FAIL production URL/indexability preflight failed: $site_state" >&2
-  exit 1
-fi
-live_plugin="$(cat "$plugin/delnavazan-platform.php")"
-live_version="$(sed -n "s/.*DZN_PLATFORM_VERSION', '\([^']*\)'.*/\1/p" <<<"$live_plugin")"
-live_build="$(sed -n "s/.*DZN_PLATFORM_BUILD_ID', '\([^']*\)'.*/\1/p" <<<"$live_plugin")"
-[[ -n "$live_version" && -n "$live_build" ]] || { echo 'FAIL current Platform identity is unavailable' >&2; exit 1; }
-before="$(wp --path="$root" --skip-plugins --skip-themes eval 'echo json_encode(["schema" => (string) get_option("dzn_platform_schema_version", "not-installed"), "migrations" => array_values((array) get_option("dzn_platform_completed_migrations", [])), "plugin_active" => in_array("delnavazan-platform/delnavazan-platform.php", (array) get_option("active_plugins", []), true), "stylesheet" => get_option("stylesheet")]);')"
-[[ "$(php -r '$s=json_decode($argv[1],true); echo ($s["plugin_active"]??false)?"active":"inactive";' "$before")" == active ]] || { echo 'FAIL Platform plugin is not active' >&2; exit 1; }
-[[ "$(php -r '$s=json_decode($argv[1],true); echo $s["stylesheet"]??"";' "$before")" == delnavazan-theme ]] || { echo 'FAIL active theme is not delnavazan-theme' >&2; exit 1; }
+# Capture the authoritative live build, site identity and database baseline.
+# Called before staging for early refusal and AGAIN after the shared mutation
+# lock is held so a completed operator restore between preflight and lock
+# acquisition is never recorded as a stale pre-restore baseline.
+capture_live_baseline(){
+  wp --path="$root" --skip-plugins --skip-themes core is-installed >/dev/null || { echo 'FAIL production WordPress core is not installed' >&2; return 1; }
+  site_state="$(wp --path="$root" --skip-plugins --skip-themes eval 'echo json_encode(["home" => get_option("home"), "siteurl" => get_option("siteurl"), "blog_public" => (string) get_option("blog_public")]);')" || return 1
+  if ! php -r '$s=json_decode($argv[1],true); exit(($s["home"]??"")==="https://delnavazan.com"&&($s["siteurl"]??"")==="https://delnavazan.com"&&($s["blog_public"]??"")==="1"?0:1);' "$site_state"; then
+    echo "FAIL production URL/indexability preflight failed: $site_state" >&2
+    return 1
+  fi
+  live_plugin="$(cat "$plugin/delnavazan-platform.php")" || return 1
+  live_version="$(sed -n "s/.*DZN_PLATFORM_VERSION', '\([^']*\)'.*/\1/p" <<<"$live_plugin")"
+  live_build="$(sed -n "s/.*DZN_PLATFORM_BUILD_ID', '\([^']*\)'.*/\1/p" <<<"$live_plugin")"
+  [[ -n "$live_version" && -n "$live_build" ]] || { echo 'FAIL current Platform identity is unavailable' >&2; return 1; }
+  before="$(wp --path="$root" --skip-plugins --skip-themes eval 'echo json_encode(["schema" => (string) get_option("dzn_platform_schema_version", "not-installed"), "migrations" => array_values((array) get_option("dzn_platform_completed_migrations", [])), "plugin_active" => in_array("delnavazan-platform/delnavazan-platform.php", (array) get_option("active_plugins", []), true), "stylesheet" => get_option("stylesheet")]);')" || return 1
+  [[ "$(php -r '$s=json_decode($argv[1],true); echo ($s["plugin_active"]??false)?"active":"inactive";' "$before")" == active ]] || { echo 'FAIL Platform plugin is not active' >&2; return 1; }
+  [[ "$(php -r '$s=json_decode($argv[1],true); echo $s["stylesheet"]??"";' "$before")" == delnavazan-theme ]] || { echo 'FAIL active theme is not delnavazan-theme' >&2; return 1; }
+  return 0
+}
+capture_live_baseline || exit 1
 [[ -f "$upload" && "$(sha256sum "$upload" | awk '{print $1}')" == "$expected_archive_sha" ]] || { echo 'FAIL uploaded package checksum mismatch' >&2; exit 1; }
 staged="$HOME/.dzn-production-preflight-${sha}-$$"
 install -d -m 700 "$staged"
@@ -278,6 +286,9 @@ if ! printf '%s\n' "$mutation_lock_token" > "$mutation_lock_owner" 2>/dev/null |
   echo 'FAIL could not record shared mutation lock ownership' >&2
   exit 1
 fi
+# Bind the baseline to the shared lock: a restore/deploy cannot complete between
+# this recapture and the backup/export/swap while the lock is held.
+capture_live_baseline || { echo 'FAIL live production baseline could not be re-captured under the shared mutation lock' >&2; exit 1; }
 # Free the oldest preflight application archive before creating this run's
 # backup, so a nearly-full disk does not turn a routine deploy into a failure.
 prune_deploy_backups || echo 'WARN pre-deploy backup retention pass failed; continuing' >&2

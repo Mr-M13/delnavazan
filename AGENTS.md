@@ -727,6 +727,17 @@ is optional strict parity. Docker is required only for the runtime suites.
   `php platform/tests/people-directory-status-rules-unit.php`,
   `php platform/tests/people-directory-import-unit.php` and
   `php platform/tests/people-directory-read-service-contract.php`.
+  The Teacher availability editor is covered by `php platform/tests/teacher-availability-planner-contract.php`,
+  `php platform/tests/teacher-availability-planner-unit.php` (including `editorRanges` preservation of
+  independent/adjacent periods) and `node platform/tests/teacher-availability-editor-ui-unit.js` in the
+  `PHP source contracts` job: compact directly editable 24-hour HH:MM text fields (no clock dial or
+  browser time picker), empty new periods with stable row identifiers, independent start/end editing
+  and add/remove without mutating other periods, save-time validation preserving entered values,
+  serialization of multiple same-day periods, and the no-JS guard that prevents an uninitialised
+  planner form from wiping saved availability. The existing `teacher-availability-instrument-runtime`
+  job retains the disposable MariaDB/WordPress persistence and coverage proof, extended for adjacent
+  same-day periods, adding periods without changing earlier periods/other instruments and downstream
+  coverage.
   The direct (no-intro) Term renewal surface is covered by
   `php platform/tests/direct-term-renewal-contract.php` and
   `php platform/tests/direct-term-renewal-unit.php`: an Administrator sends a payment link for an

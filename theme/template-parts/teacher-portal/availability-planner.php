@@ -2,9 +2,10 @@
 /**
  * Instrument-aware Teacher availability planner.
  *
- * One interactive 24-hour dial per weekday, a compact weekly overview and the
- * canonical Golden Hour / coverage-gap overlays. The dial and the native
- * 15-minute time inputs edit the same persisted schedule.
+ * A compact weekly editor with directly editable 24-hour HH:MM fields. Each
+ * availability period is an independent row; there is no graphical clock dial
+ * and no automatic start/end synchronisation. The server still validates and
+ * persists the whole instrument week atomically.
  *
  * Expected args:
  * - model The Teacher portal view model.
@@ -76,15 +77,7 @@ $copy_all_url = admin_url( 'admin-post.php?action=dzn_teacher_availability_copy_
 		</div>
 		<span class="dzn-ap__tz"><bdi><?php echo esc_html( (string) ( $planner['timezone_label'] ?? $timezone ) ); ?></bdi></span>
 	</div>
-	<div class="dzn-ap__howto">
-		<p class="dzn-tp-help dzn-ap__howto-title">برای ثبت زمان تدریس، این چهار مرحله را دنبال کنید:</p>
-		<ol class="dzn-ap__steps">
-			<li>روز موردنظر را از ردیف روزهای هفته انتخاب کنید.</li>
-			<li>روی دکمهٔ «افزودن بازهٔ زمانی» کلیک کنید تا یک بازه ساخته شود.</li>
-			<li>ساعت شروع و پایان را از کادرهای «از» و «تا» تنظیم کنید؛ یا روی ساعت بکشید تا بازه رسم شود.</li>
-			<li>در پایان دکمهٔ «ذخیرهٔ برنامه» را بزنید.</li>
-		</ol>
-	</div>
+	<p class="dzn-tp-help dzn-ap__intro">برای هر روز، بازه‌های زمانی را مستقل وارد کنید. ساعت شروع و پایان را به شکل ۲۴ساعتهٔ <bdi>HH:MM</bdi> بنویسید؛ برای پایان روز <bdi>24:00</bdi> بگذارید.</p>
 
 	<div class="dzn-ap__overview" role="group" aria-label="خلاصهٔ برنامهٔ هفتگی">
 		<div><span>اختصاص‌یافته به دلنوازان</span><strong data-dzn-ap-metric="allocated"><?php echo esc_html( number_format_i18n( (int) ( $overview['allocated_minutes'] ?? 0 ) / 60, 1 ) ); ?></strong><small>ساعت در هفته</small></div>
@@ -114,34 +107,24 @@ $copy_all_url = admin_url( 'admin-post.php?action=dzn_teacher_availability_copy_
 	</div>
 
 	<div class="dzn-ap__workspace">
-		<div class="dzn-ap__dial-wrap">
-			<div class="dzn-ap__dial" data-dzn-ap-dial role="application" aria-label="ساعت انتخاب زمان تدریس. با کلیدهای جهت‌دار حرکت کنید و با Enter شروع یا پایان بازه را ثبت کنید." tabindex="0"></div>
-			<div class="dzn-ap__legend" aria-label="راهنمای ساعت">
-				<span class="is-selected"><i aria-hidden="true"></i>زمان شما</span>
-				<span class="is-unallocated"><i aria-hidden="true"></i>اختصاص‌نیافته</span>
-				<span class="is-booked"><i aria-hidden="true"></i>کلاس ثبت‌شده</span>
-				<span class="is-golden"><i aria-hidden="true"></i>ساعت طلایی</span>
-				<span class="is-gap"><i aria-hidden="true"></i>کم‌پوشش</span>
-			</div>
-			<p class="dzn-tp-help dzn-ap__golden-note" data-dzn-ap-golden-note></p>
-		</div>
 		<div class="dzn-ap__day-panel">
 			<div class="dzn-ap__day-head">
 				<div><p class="dzn-tp-kicker">ویرایش روز</p><h3 data-dzn-ap-day-title>شنبه</h3></div>
 				<span class="dzn-ap__unsaved" data-dzn-ap-unsaved hidden>ذخیره‌نشده</span>
 			</div>
-			<p class="dzn-tp-help dzn-ap__day-help">برای دقت بیشتر، از ورودی‌های ۱۵ دقیقه‌ای «از» و «تا» هم می‌توانید استفاده کنید.</p>
+			<p class="dzn-tp-help dzn-ap__golden-note" data-dzn-ap-golden-note></p>
 			<div class="dzn-ap__ranges" data-dzn-ap-ranges></div>
 			<div class="dzn-ap__actions">
 				<button type="button" class="dzn-button" data-dzn-ap-add>افزودن بازهٔ زمانی</button>
 				<button type="button" class="dzn-button dzn-button--secondary dzn-button--small" data-dzn-ap-clear-day>پاک کردن این روز</button>
 			</div>
 			<div class="dzn-ap__save-row">
-				<form method="post" action="<?php echo esc_url( $save_url ); ?>" data-dzn-ap-form>
+				<form method="post" action="<?php echo esc_url( $save_url ); ?>" data-dzn-ap-form novalidate>
 					<?php dzn_theme_nonce_field( 'dzn_teacher_availability_schedule' ); ?>
 					<input type="hidden" name="instrument_id" value="<?php echo (int) $selected; ?>" data-dzn-ap-instrument-field>
 					<input type="hidden" name="timezone" value="<?php echo esc_attr( $timezone ); ?>">
 					<input type="hidden" name="ranges" value="[]" data-dzn-ap-ranges-field>
+					<input type="hidden" name="planner_ready" value="0" data-dzn-ap-ready-field>
 					<button type="submit" class="dzn-button" data-dzn-ap-save>ذخیرهٔ برنامه</button>
 				</form>
 				<form method="post" action="<?php echo esc_url( $empty_url ); ?>" data-dzn-ap-empty-form>
@@ -150,7 +133,7 @@ $copy_all_url = admin_url( 'admin-post.php?action=dzn_teacher_availability_copy_
 					<button type="submit" class="dzn-button dzn-button--secondary" data-dzn-ap-empty>این ساز زمانی ندارد</button>
 				</form>
 				<?php if ( count( $instruments ) > 1 ) : ?>
-				<form method="post" action="<?php echo esc_url( $copy_all_url ); ?>" data-dzn-ap-copy-form onsubmit="return confirm('برنامهٔ ساز انتخاب‌شده روی همهٔ سازهای دیگر کپی می‌شود و برنامهٔ فعلی آن‌ها جایگزین خواهد شد. ادامه می‌دهید؟');">
+				<form method="post" action="<?php echo esc_url( $copy_all_url ); ?>" data-dzn-ap-copy-form>
 					<?php dzn_theme_nonce_field( 'dzn_teacher_availability_copy_all' ); ?>
 					<input type="hidden" name="instrument_id" value="<?php echo (int) $selected; ?>" data-dzn-ap-copy-instrument-field>
 					<button type="submit" class="dzn-button dzn-button--secondary">کپی این برنامه به همهٔ سازها</button>
@@ -160,10 +143,6 @@ $copy_all_url = admin_url( 'admin-post.php?action=dzn_teacher_availability_copy_
 			<p class="dzn-tp-action-status" role="status" aria-live="polite" data-dzn-ap-status></p>
 		</div>
 	</div>
-
-	<?php if ( empty( $planner['gap_available'] ) ) : ?>
-	<p class="dzn-tp-help dzn-ap__gap-note">دادهٔ تقاضای آکادمی در حال حاضر در دسترس نیست؛ فقط ساعت طلایی نمایش داده می‌شود.</p>
-	<?php endif; ?>
 
 	<script type="application/json" data-dzn-planner-data><?php echo wp_json_encode( $payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ); ?></script>
 </section>

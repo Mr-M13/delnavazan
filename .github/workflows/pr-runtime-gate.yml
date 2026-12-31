@@ -757,6 +757,10 @@ jobs:
         if: needs.risk-classification.outputs.rca == '3'
         run: node platform/tests/academy-dashboard-phase6-ui-unit.js
 
+      - name: Run Teacher availability editor UI unit
+        if: needs.risk-classification.outputs.rca == '3'
+        run: node platform/tests/teacher-availability-editor-ui-unit.js
+
       - name: Run Meta Pixel consent UI unit
         if: needs.risk-classification.outputs.rca == '3'
         run: node platform/tests/meta-pixel-consent-unit.js

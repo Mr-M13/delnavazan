@@ -2302,7 +2302,7 @@ function dzn_theme_platform_teacher_coverage_clock( $teacher_id, $timezone, $cal
 /**
  * Build the single instrument-aware planner payload for the Teacher portal.
  *
- * The planner is the only availability editor. It owns the interactive clock's
+ * The planner is the only availability editor. It owns the weekly schedule
  * ranges, the Golden Hour bands and the aggregate coverage-gap bands. All money
  * and booking authority remains in the canonical services.
  *
@@ -2336,20 +2336,20 @@ function dzn_theme_platform_teacher_availability_planner( $teacher_id, array $ca
 		elseif ( $explicit ) { $status = 'explicit'; $source = $explicit; }
 		else { $status = 'inherit'; $source = $inherited; }
 
-		$by_day = array();
+		$by_day = $planner_class::editorRanges( $source );
 		$schedule_minutes[ $instrument_id ] = array();
-		for ( $weekday = 1; $weekday <= 7; $weekday++ ) { $by_day[ $weekday ] = array(); $schedule_minutes[ $instrument_id ][ $weekday ] = array(); }
+		for ( $weekday = 1; $weekday <= 7; $weekday++ ) { $schedule_minutes[ $instrument_id ][ $weekday ] = array(); }
 		foreach ( $source as $rule ) {
 			$weekday = (int) ( $rule->weekday ?? 0 );
 			$start = $planner_class::minute( (string) ( $rule->local_start_time ?? '' ) );
 			$end = $planner_class::minute( (string) ( $rule->local_end_time ?? '' ) );
 			if ( $weekday < 1 || $weekday > 7 || null === $start || null === $end || $end <= $start ) { continue; }
-			$by_day[ $weekday ][] = array( 'start' => $planner_class::clock( $start ), 'end' => $planner_class::clock( $end ), 'start_minute' => $start, 'end_minute' => $end );
 			$schedule_minutes[ $instrument_id ][ $weekday ][] = array( 'start' => $start, 'end' => $end );
 		}
 		$total = 0;
 		for ( $weekday = 1; $weekday <= 7; $weekday++ ) {
-			$by_day[ $weekday ] = $planner_class::clockIntervals( $schedule_minutes[ $instrument_id ][ $weekday ] );
+			// The overview arithmetic merges adjacent/overlapping hours; the editable
+			// rows above keep every saved period distinct.
 			$schedule_minutes[ $instrument_id ][ $weekday ] = $planner_class::mergeIntervals( $schedule_minutes[ $instrument_id ][ $weekday ] );
 			foreach ( $schedule_minutes[ $instrument_id ][ $weekday ] as $interval ) { $total += (int) $interval['end'] - (int) $interval['start']; }
 		}

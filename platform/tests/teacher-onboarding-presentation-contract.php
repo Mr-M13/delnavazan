@@ -60,12 +60,12 @@ $check( 'the availability step renders only the planner', str_contains( $onboard
 $check( 'the shared account component can render a chosen section', str_contains( $account, '$dzn_show( ' ) && str_contains( $account, "\$args['sections']" ) );
 $check( 'the setup summary does not link to a Teacher Google step', ! str_contains( $onboarding, 'href="#tp-google"' ) && str_contains( $onboarding, 'به‌صورت متمرکز توسط دلنوازان' ) );
 
-/* 4. Current native time inputs keep the canonical field names and are adapted server-side. */
+/* 4. Compact HH:MM text fields keep canonical field names and are adapted server-side. */
 $planner_js = (string) file_get_contents( $theme . '/assets/js/availability-planner.js' );
-$check( 'the planner keeps a native start time control', str_contains( $planner_js, "fromInput.type = 'time'" ) );
-$check( 'the planner keeps a native end time control', str_contains( $planner_js, "toInput.type = 'time'" ) );
-$check( 'availability uses accessible native time controls', 2 <= substr_count( $planner_js, "type = 'time'" ) );
-$check( 'the controller expands native time values to canonical seconds', str_contains( $availability_controller, "preg_match('/^\\d{2}:\\d{2}$/'" ) && str_contains( $availability_controller, "?\$v.':00':\$v" ) );
+$check( 'the planner uses a directly editable HH:MM start field', str_contains( $planner_js, "makeTimeInput(entry.start" ) && str_contains( $planner_js, "input.type = 'text'" ) );
+$check( 'the planner uses a directly editable HH:MM end field', str_contains( $planner_js, "makeTimeInput(entry.end" ) );
+$check( 'availability does not use browser clock/time pickers', ! str_contains( $planner_js, "type = 'time'" ) );
+$check( 'the controller expands time values to canonical seconds', str_contains( $availability_controller, "preg_match('/^\\d{2}:\\d{2}$/'" ) && str_contains( $availability_controller, "?\$v.':00':\$v" ) );
 $check( 'incomplete teachers return to onboarding after availability edits', str_contains( $availability_controller, "\$view='onboarding'" ) );
 
 /* 5. Review, submission and Google remain honest and nonce-protected. */

@@ -273,12 +273,14 @@ forbid "$runbook" 'Remote retention is the same newest two points'
 forbid "$runbook" 'append one cron line'
 forbid "$runbook" 'documented database recovery procedure'
 forbid "$runbook" 'A point is complete only when every expected file and both sidecars exist'
-need "$runbook" 'Format-2 database-only point restore tooling is'
+forbid "$runbook" 'Format-2 database-only point restore tooling is'
+need "$runbook" 'restore-point.sh --database-only'
 need "$runbook" 'daily full 03:07 host-cron line'
 forbid "$backup_sh" 'pruned to the newest DZN_BACKUP_KEEP points'
 forbid "$backup_sh" 'documented database recovery procedure'
 need "$backup_sh" 'PLANNED_REMOTE_PRUNE'
 need "$backup_sh" 'cannot verify remote point absence'
+need "$backup_sh" '"restore_tool": "deployment/qa/restore-point.sh --database-only"'
 
 # --------------------------------------------------------- retention unit ---
 points="$tmp/retention"
@@ -2051,6 +2053,7 @@ grep -Fq '"format": 2' "$db_local_point/manifest.json" || fail 'database-only ma
 grep -Fq '"point_kind": "database"' "$db_local_point/manifest.json" || fail 'database-only manifest point kind missing'
 grep -Fq '"duration_ms":' "$db_local_point/manifest.json" || fail 'database-only manifest duration missing'
 grep -Fq '"local_fallback_keep": 2' "$db_local_point/manifest.json" || fail 'database-only manifest local fallback keep label missing'
+grep -Fq '"restore_tool": "deployment/qa/restore-point.sh --database-only"' "$db_local_point/manifest.json" || fail 'database-only manifest restore tool marker missing'
 if grep -Fq '"retention_keep"' "$db_local_point/manifest.json"; then fail 'database-only manifest still uses ambiguous retention_keep'; fi
 grep -Fq 'local_fallback_keep=2' "$db_local_home/backups/database-point.log" || fail 'database-only log local fallback keep label missing'
 pass 'database-only local point uses format 2, carries duration and has no file archive'

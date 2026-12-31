@@ -5,6 +5,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 restore="$ROOT/deployment/qa/restore-point.sh"
 fail(){ printf 'FAIL  %s\n' "$1" >&2; exit 1; }
 pass(){ printf 'PASS  %s\n' "$1"; }
+sha256_of(){
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}';
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}';
+  else return 1; fi
+}
 [[ -f "$restore" ]] || fail 'restore-point.sh missing'
 bash -n "$restore" || fail 'restore-point.sh syntax'
 for needle in '--database-only' 'read_database_manifest' 'format 2' 'mode=database-only' 'database-only restore'; do
@@ -36,7 +41,7 @@ write_point(){
     head -c 4096 /dev/urandom | base64
   } > "$tmp/db-src.sql"
   gzip -9 -c "$tmp/db-src.sql" > "$dir/database.sql.gz"
-  sha="$(shasum -a 256 "$dir/database.sql.gz" | awk '{print $1}')"
+  sha="$(sha256_of "$dir/database.sql.gz")"
   bytes="$(wc -c < "$dir/database.sql.gz" | tr -d ' ')"
   printf '%s  database.sql.gz\n' "$sha" > "$dir/database.sql.gz.sha256"
   cat > "$dir/manifest.json" <<JSON
@@ -78,7 +83,9 @@ case "$cmd" in
     { printf '-- pre-restore export\n'; for i in $(seq 1 80); do printf 'CREATE TABLE wp_pre_%s (id int);\n' "$i"; done; head -c 4096 /dev/urandom | base64; } > "$target"
     exit 0 ;;
   '--skip-plugins --skip-themes db import -')
-    bytes="$(wc -c | tr -d ' ')"; printf 'IMPORTED bytes=%s\n' "$bytes" >> "$log"; printf 'Success: Import completed.\n'; exit 0 ;;
+    bytes="$(wc -c | tr -d ' ')"; printf 'IMPORTED bytes=%s\n' "$bytes" >> "$log"
+    if [[ "${DZN_STUB_FAIL_IMPORT:-0}" == '1' ]]; then printf 'stub wp: configured import failure\n' >&2; exit 5; fi
+    printf 'Success: Import completed.\n'; exit 0 ;;
   --skip-plugins\ --skip-themes\ eval\ *)
     code="${cmd#*eval }"
     case "$code" in
@@ -101,6 +108,7 @@ run_restore(){
   env HOME="$home" DZN_BACKUP_ROOT="$backup" DZN_BACKUP_WP_ROOT="$root" \
     DZN_STUB_LOG="$state/log" DZN_STUB_BUILD="${DZN_STUB_BUILD:-main-b509dbf155e5}" \
     DZN_STUB_SCHEMA="${DZN_STUB_SCHEMA:-66}" DZN_RESTORE_SMOKE_URL="http://127.0.0.1:18080" \
+    DZN_STUB_FAIL_IMPORT="${DZN_STUB_FAIL_IMPORT:-0}" \
     WP_ENVIRONMENT_TYPE=production PATH="$bin:$PATH" bash "$restore" "$@"
 }
 
@@ -124,6 +132,8 @@ grep -qE 'db import' "$state/log" || fail 'database-only restore did not import 
 [[ "$(cat "$root/live-marker.txt")" == 'live-before' ]] || fail 'database-only restore changed live files'
 [[ ! -e "$root/.maintenance" ]] || fail 'database-only restore left maintenance marker after success'
 [[ -s "$backup/restore.log" ]] || fail 'database-only restore did not append restore.log'
+grep -Fq 'restore=ok mode=database-only' "$backup/restore.log" || fail 'restore.log missing mode=database-only success marker'
+if find "$(dirname "$root")" -maxdepth 1 -name '.dzn-restore-*' -print -quit 2>/dev/null | grep -q .; then fail 'database-only restore created file staging directory'; fi
 pass 'database-only restore imports database, preserves files and clears maintenance'
 
 # build mismatch refuses before mutation unless --force
@@ -157,5 +167,39 @@ rc=0
 out="$(run_restore --point 20261231T052300Z --confirm RESTORE 2>&1)" || rc=$?
 [[ "$rc" != 0 ]] || fail 'default full restore accepted a database-only point'
 pass 'default full-point selection does not consume database-only points'
+
+# latest database-only dry-run selects the newest complete db point
+setup_home
+write_point 20261231T052300Z
+write_point 20261231T052400Z
+out="$(run_restore --database-only --dry-run --confirm RESTORE 2>&1)" || fail "database-only latest dry-run failed: $out"
+grep -Fq 'VERIFY=ok mode=database-only point=20261231T052400Z' <<< "$out" || fail 'database-only latest selection did not choose newest complete db point'
+pass 'database-only latest selection chooses the newest complete database point'
+
+# wrong point kind is refused before mutation
+setup_home
+write_point 20261231T052300Z
+php -r '$p=$argv[1]; $m=json_decode(file_get_contents($p),true); $m["point_kind"]="full"; file_put_contents($p,json_encode($m));' "$backup/db-points/20261231T052300Z/manifest.json"
+: > "$state/log"
+rc=0
+out="$(run_restore --database-only --point 20261231T052300Z --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'database-only restore accepted a full point kind'
+grep -Fq 'manifest_kind_mismatch' <<< "$out" || fail "database-only point kind refusal missing reason: $out"
+! grep -qE 'maintenance-mode (activate|deactivate)|db import|db export' "$state/log" || fail 'database-only point kind refusal mutated state'
+pass 'database-only restore refuses a format 1/full point kind before mutation'
+
+# failed database import leaves maintenance active and live files untouched
+setup_home
+write_point 20261231T052300Z
+: > "$state/log"
+rc=0
+out="$(DZN_STUB_FAIL_IMPORT=1 run_restore --database-only --point 20261231T052300Z --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'database-only restore accepted a failed database import'
+grep -Fq 'database import failed' <<< "$out" || fail "database-only import failure reason missing: $out"
+[[ "$(cat "$root/live-marker.txt")" == 'live-before' ]] || fail 'failed database-only restore changed live files'
+[[ -f "$root/.maintenance" ]] || fail 'failed database-only restore did not leave maintenance active'
+grep -Fq 'PHP_INT_MAX' "$root/.maintenance" || fail 'failed database-only restore did not restore persistent maintenance barrier'
+if [[ -e "$backup/restore.log" ]] && grep -Fq 'restore=ok' "$backup/restore.log"; then fail 'failed database-only restore appended a success log'; fi
+pass 'failed database-only import keeps maintenance active and live files untouched'
 
 printf 'PASS restore database point contract\n'

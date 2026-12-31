@@ -1397,9 +1397,13 @@ is optional strict parity. Docker is required only for the runtime suites.
   least two complete verified points). Remote pruning is report-only by default
   (`DZN_BACKUP_PRUNE_ENABLED=0`) and only enabled after complete remote backups and retention
   safety are demonstrated.
-  `deployment/qa/restore-point.sh --confirm RESTORE` restores the newest or a named point under
-  maintenance mode, refuses a corrupt archive, a missing token or a schema that does not pair with
-  the deployed code, and prints the point's build identity to redeploy. Both its pre-restore safety
+  `deployment/qa/restore-point.sh --confirm RESTORE` restores the newest or a named format 1 full
+  point under maintenance mode, refuses a corrupt archive, a missing token or a schema that does not
+  pair with the deployed code, and prints the point's build identity to redeploy.
+  `restore-point.sh --database-only --confirm RESTORE` restores a verified format 2 database-only
+  point from `db-points/` when the live deployed build/schema pair matches the manifest (refuses a
+  mismatch unless explicit `--force`), using the same maintenance barrier, pre-restore safety export,
+  WP-CLI/direct import fallback and smoke checks while leaving application files unchanged. Both its pre-restore safety
   export and database import keep WP-CLI as primary and fall back to direct `mariadb-dump`/
   `mysqldump` and `mariadb`/`mysql` clients with the password only in `MYSQL_PWD` when the hardened
   production PHP CLI cannot run WP-CLI database commands. Isolated non-production drills require
@@ -1436,9 +1440,11 @@ is optional strict parity. Docker is required only for the runtime suites.
   `--no-defaults` and explicit `--protocol=TCP`/`SOCKET` with no implicit host/transport; and
   `backup-point.sh` verifies captured-archive plugin identity, plugin schema, theme asset and tar
   exit status. Non-canonical drills require an explicit http(s) loopback `DZN_RESTORE_SMOKE_URL`
-  (curl bypasses proxy/curlrc). Its source contract is
-  `bash deployment/qa/backup-rollback-contract.sh`, which runs in the PR gate's production
-  tooling step and is offline; the real-MariaDB proof runs via
+  (curl bypasses proxy/curlrc). Its source contracts are
+  `bash deployment/qa/backup-rollback-contract.sh` and
+  `bash deployment/qa/restore-database-point-contract.sh` (format 2 database-only manifest check,
+  dry-run, import, build mismatch, sidecar corruption and full/db separation), which run in the PR
+  gate's production tooling step and are offline; the real-MariaDB proof runs via
   `platform/runtime/bin/run-restore-point-fallback-runtime.sh` in the required
   `Post-intro runtime lifecycle` check.
   Installing the tooling on the host and taking the first point is dispatched only through the

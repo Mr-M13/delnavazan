@@ -8,9 +8,14 @@
 # or, with the script copied to the host:
 #   bash ~/bin/dzn-restore-point.sh --point 20261116T031700Z --confirm RESTORE
 #
+# Full points (format 1) restore the database and application files; with
+# --database-only, a format 2 database-only point restores only the database
+# after verifying the live build/schema pairing and leaves application files
+# unchanged.
+#
 # Order of work, and why:
-#   1. verify the manifest, both checksum sidecars, gzip/tar integrity and the
-#      schema pairing before anything is touched (a corrupt point never opens a
+#   1. verify the manifest, checksum sidecar(s), gzip/tar integrity and the
+#      schema/build pairing before anything is touched (a corrupt point never opens a
 #      maintenance window);
 #   2. detect an existing maintenance window and preserve it, otherwise enable
 #      one, so no Student/Teacher/provider write lands mid-restore;
@@ -1195,7 +1200,10 @@ main(){
     fail 'could not write the restore lock owner token; refusing before changing anything'
   fi
 
-  if [[ -n "$config_override" ]]; then
+  # Database-only restore leaves all application files untouched, including
+  # wp-config.php: the live config was already validated to target the same
+  # local database. Binding the override is only needed when files may be staged.
+  if [[ -n "$config_override" && "$database_only" == '0' ]]; then
     [[ ! -L "$DZN_ROOT/wp-config.php" ]] || fail 'refusing: live root wp-config.php is a symlink and may not be replaced'
     live_config_mode="$(stat -c '%a' "$DZN_ROOT/wp-config.php" 2>/dev/null || stat -f '%Lp' "$DZN_ROOT/wp-config.php" 2>/dev/null || true)"
     stable_override="$(mktemp "$DZN_BACKUP_ROOT/.restore-override-XXXXXXXX")" || fail 'could not create a private copy of the isolated config override'

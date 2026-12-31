@@ -114,7 +114,12 @@ how OpenCode must use them.
   automatic rollback and operator restore share the host mutation lock
   `$(dirname "$DZN_ROOT")/.dzn-production-mutation.lock` across mutation and maintenance so they
   cannot overlap or clear each other's maintenance state; keep the deployment lock and restore lock
-  controls in place.
+  controls in place. A failed restore after database import has started writes a durable sibling
+  recovery hold `.dzn-restore-recovery-required` for canonical production (non-canonical drills
+  use a target-specific fixed-length SHA-256 canonical-root digest suffix published atomically
+  without following marker symlinks, so they never alter the production hold); deploy
+  and automatic rollback check the production hold under the shared lock and refuse until an
+  operator verifies recovery and removes it (only a successful matching restore clears it).
 - Do not access or disclose deployment secrets, and do not run direct production deploy scripts or
   production writes outside audited GitHub workflows.
 - Corrective production commands are dispatched the same way: from `main`, in the protected
@@ -1509,7 +1514,17 @@ is optional strict parity. Docker is required only for the runtime suites.
   manifest-last, aborts deploy before mutation on failure, preserves local backups and applies
   report-only latest-2 complete cutover retention under existing `<DZN_BACKUP_REMOTE>/cutover`
   (exact `DZN_BACKUP_PRUNE_ENABLED=1` enables purge after verified manifest and payload checks;
-  incomplete/unrelated preserved). Its offline
+  incomplete/unrelated preserved). Current-point post-manifest listing/readback or retention
+  inventory defects fail in both modes without `CUTOVER_OFFSITE=ok` or purge, removing the current
+  run's unverified/invalidated completion manifest after publication (cleanup failure warns and
+  still fails; ambiguous duplicate current paths, unproven manifest uniqueness (including a failed
+  first post-publication listing), missing current manifests or failed current listings/uniqueness
+  checks are never deleted and require operator verification); current-point presence/uniqueness/
+  validity and flag are established before any historical scan. After a new point is verified, report-mode historical retention
+  inventory/plan faults are emitted as `status=degraded mode=report` `CUTOVER_OFFSITE=ok` without
+  purge (so deploy is not blocked by an older damaged point), while enforcement remains fail-closed
+  without purging. A timestamp plan excluding the current verified point refuses enforcement without
+  purge and degrades report mode while preserving that point without proposing its deletion. Its offline
   contract `bash deployment/qa/upload-cutover-backup-contract.sh` runs in the PR gate
   production-tooling step.
   The protected read-only release diagnostic reports metadata-only operational verification for

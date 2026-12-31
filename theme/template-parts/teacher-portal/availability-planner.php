@@ -26,20 +26,20 @@ foreach ( $instruments as $instrument_id => $instrument ) {
 	}
 	if ( $has_ranges ) { $selected = (int) $instrument_id; break; }
 }
-if ( empty( $instruments ) ) :
-	?>
-	<section class="dzn-tp-section dzn-ap" aria-labelledby="tp-availability">
-		<div class="dzn-tp-heading"><div><p class="dzn-tp-kicker">برنامهٔ هفتگی</p><h2 id="tp-availability">برنامهٔ تدریس من</h2></div></div>
-		<div class="dzn-tp-empty-state" role="status"><h3>ساز قابل تدریسی ثبت نشده است</h3><p>نخست در بخش «سازهای قابل تدریس» دست‌کم یک ساز را انتخاب کنید تا برنامهٔ هفتگی را تنظیم کنید.</p></div>
-	</section>
-	<?php
-	return;
-endif;
 if ( empty( $planner['available'] ) ) :
 	?>
 	<section class="dzn-tp-section dzn-ap" aria-labelledby="tp-availability">
 		<div class="dzn-tp-heading"><div><p class="dzn-tp-kicker">برنامهٔ هفتگی</p><h2 id="tp-availability">برنامهٔ تدریس من</h2></div></div>
 		<p class="dzn-tp-notice is-warning" role="status"><?php echo esc_html( (string) ( $planner['message'] ?? 'برنامه‌ریز زمان تدریس در دسترس نیست.' ) ); ?></p>
+	</section>
+	<?php
+	return;
+endif;
+if ( empty( $instruments ) ) :
+	?>
+	<section class="dzn-tp-section dzn-ap" aria-labelledby="tp-availability">
+		<div class="dzn-tp-heading"><div><p class="dzn-tp-kicker">برنامهٔ هفتگی</p><h2 id="tp-availability">برنامهٔ تدریس من</h2></div></div>
+		<div class="dzn-tp-empty-state" role="status"><h3>ساز قابل تدریسی ثبت نشده است</h3><p>نخست در بخش «سازهای قابل تدریس» دست‌کم یک ساز را انتخاب کنید تا برنامهٔ هفتگی را تنظیم کنید.</p></div>
 	</section>
 	<?php
 	return;

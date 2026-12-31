@@ -95,5 +95,11 @@ $assert(str_contains($admin, "self::selectField('instrument_id'"), 'The admin ru
 $assert(str_contains($admin, 'Use 24:00 for the end of the day.'), 'The admin rule form must document the end-of-day input.');
 $assert(str_contains($controller, 'availabilityError'), 'Self-service failures must surface an actionable sentence.');
 $assert(str_contains($service, 'teacher_self_service_profile'), 'A missing availability profile must be bootstrapped from the Teacher timezone.');
+$assert(str_contains($service, 'activeRulesForUpdate($teacher, null)') && str_contains($service, 'inheritedByKey') && str_contains($service, '$state = (string) $inheritedRule->state'), 'Materialising an unconfigured instrument must resolve inherited requestable state under the transaction lock.');
+$assert(!str_contains($bridge, '$configured = false; $rules = array();'), 'An availability read failure must not be projected as an empty editable schedule.');
+$assert(str_contains($bridge, 'برنامهٔ هفتگی در این لحظه خوانده نشد') && str_contains($bridge, "'available' => false"), 'An availability read failure must return the unavailable planner state.');
+$availablePos = strpos($planner, "if ( empty( \$planner['available'] ) )");
+$instrumentsPos = strpos($planner, "if ( empty( \$instruments ) )");
+$assert($availablePos !== false && $instrumentsPos !== false && $availablePos < $instrumentsPos, 'The unavailable planner state must be rendered before the no-instruments empty state, so a failed read never renders an editor.');
 
 echo "teacher-availability-planner-contract: OK\n";

@@ -1154,6 +1154,28 @@ main(){
   DZN_STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
   DZN_LIVE_TREE_MOVED=0
   DZN_TREE_SWAPPED=0
+  DZN_DATABASE_RESTORE_STARTED=0
+  if [[ "$DZN_ROOT" == "$prod_root" ]]; then
+    restore_recovery_marker="$(dirname "$DZN_ROOT")/.dzn-restore-recovery-required"
+  else
+    drill_digest="$(php -r 'echo hash("sha256", $argv[1]);' "$DZN_ROOT" 2>/dev/null || true)"
+    [[ "$drill_digest" =~ ^[0-9a-f]{64}$ ]] || fail 'could not derive target-specific drill restore recovery hold identity'
+    restore_recovery_marker="$(dirname "$DZN_ROOT")/.dzn-restore-recovery-required-${drill_digest}"
+  fi
+  publish_restore_recovery_hold(){
+    local tmp=''
+    if [[ -e "$restore_recovery_marker" && ! -L "$restore_recovery_marker" && -d "$restore_recovery_marker" ]]; then return 1; fi
+    tmp="$(mktemp "$(dirname "$restore_recovery_marker")/.dzn-restore-recovery-hold.XXXXXXXX")" || return 1
+    if ! chmod 600 "$tmp" 2>/dev/null; then rm -f -- "$tmp" 2>/dev/null; return 1; fi
+    if ! printf 'restore_failed_at=%s point=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${point_name:-unknown}" > "$tmp" 2>/dev/null; then
+      rm -f -- "$tmp" 2>/dev/null; return 1
+    fi
+    if ! php -r 'if (!@rename($argv[1], $argv[2])) exit(1);' "$tmp" "$restore_recovery_marker" >/dev/null 2>&1; then
+      rm -f -- "$tmp" 2>/dev/null; return 1
+    fi
+    [[ -f "$restore_recovery_marker" && ! -L "$restore_recovery_marker" && -s "$restore_recovery_marker" ]] || return 1
+    return 0
+  }
   stage_path="$(dirname "$DZN_ROOT")/.dzn-restore-$DZN_STAMP"
   prev_path="$DZN_ROOT.dzn-pre-restore-$DZN_STAMP"
   [[ ! -e "$stage_path" ]] || fail "refusing: restore staging path already exists: $stage_path"
@@ -1208,6 +1230,14 @@ main(){
         else
           keep_lock=1
           printf 'FAIL  maintenance mode could not be re-activated and verified after the failed restore; operator must verify production availability immediately\n' >&2
+        fi
+      fi
+      if (( DZN_DATABASE_RESTORE_STARTED == 1 )); then
+        if publish_restore_recovery_hold; then
+          printf 'FAIL  restore recovery hold written at %s; deployment and automatic rollback will refuse until an operator verifies production and removes the hold\n' "$restore_recovery_marker" >&2
+        else
+          keep_lock=1
+          printf 'FAIL  restore recovery hold could not be written at %s; shared mutation lock preserved until recovery is verified\n' "$restore_recovery_marker" >&2
         fi
       fi
     fi
@@ -1322,6 +1352,7 @@ main(){
 
   take_pre_restore_export
 
+  DZN_DATABASE_RESTORE_STARTED=1
   if ! restore_database "$point_dir/$DB_FILE"; then
     fail 'database import failed; application files were not replaced and maintenance mode remains active'
   fi
@@ -1421,6 +1452,9 @@ main(){
       "$DZN_ROOT.dzn-pre-restore-$DZN_STAMP"
     printf '%s restore=ok point=%s build=%s schema=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$point_name" "$m_build" "$m_schema" \
       >> "$DZN_BACKUP_ROOT/restore.log" 2>/dev/null || true
+  fi
+  if [[ -e "$restore_recovery_marker" || -L "$restore_recovery_marker" ]]; then
+    rm -f -- "$restore_recovery_marker" 2>/dev/null || warn "could not clear restore recovery hold at $restore_recovery_marker; deployment and rollback remain blocked until it is removed"
   fi
 }
 

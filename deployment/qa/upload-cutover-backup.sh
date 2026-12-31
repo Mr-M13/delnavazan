@@ -6,6 +6,9 @@
 # Retention is report-only by default (DZN_BACKUP_PRUNE_ENABLED=0) and keeps
 # the newest 2 complete off-site cutover copies when enabled. Incomplete remote
 # copies are never pruned. Existing local backups are never deleted here.
+# Report-mode retention inventory/plan faults are surfaced as status=degraded
+# after the new point is verified, without blocking deployment or purging;
+# enforcement remains fail-closed on any inventory/plan fault.
 set -Eeuo pipefail
 
 readonly POINT_RE='^[0-9]{8}T[0-9]{6}Z-[0-9]+-[0-9a-f]{40}$'
@@ -15,6 +18,22 @@ readonly KEEP=2
 readonly ROLLBACK_SUFFIX='word=false'
 
 fail(){ printf 'CUTOVER_OFFSITE=failed (%s)\n' "$1" >&2; exit 1; }
+retention_fail(){
+  local reason="$1"
+  if [[ "${prune_enabled:-0}" == '1' ]]; then fail "$reason"; fi
+  printf 'WARN  cutover retention report degraded: %s\n' "$reason" >&2
+  printf 'CUTOVER_RETENTION kind=cutover status=degraded mode=report complete=unknown kept=0 planned_prune=0 pruned=0\n'
+  printf 'CUTOVER_OFFSITE=ok point=%s\n' "${name:-unknown}"
+  exit 0
+}
+retention_point_fail(){
+  local entry="$1" reason="$2"
+  if [[ "$entry" == "$name" ]]; then
+    manifest_invalidated=1
+    fail "current cutover point verification failed: $reason"
+  fi
+  retention_fail "$reason"
+}
 
 [[ $# == 1 ]] || fail 'usage: upload-cutover-backup.sh <absolute-cutover-backup-directory>'
 backup="$1"
@@ -119,6 +138,26 @@ manifest_sha="$(sha256_of "$tmp/manifest.json")" || fail 'sha256 unavailable for
 manifest_bytes="$(file_bytes "$tmp/manifest.json")"
 
 target="$remote/$name"
+manifest_published=0
+manifest_verified=0
+manifest_invalidated=0
+manifest_cleanup_safe=0
+manifest_cleanup_attempted=0
+cleanup_cutover_tmp_and_manifest(){
+  local rc=$?
+  trap - EXIT
+  if (( rc != 0 && manifest_published == 1 && manifest_cleanup_attempted == 0 && (manifest_verified == 0 || manifest_invalidated == 1) )); then
+    manifest_cleanup_attempted=1
+    if (( manifest_cleanup_safe == 0 )); then
+      printf 'WARN  not removing completion manifest at %s because the remote manifest path is ambiguous; operator verification required\n' "$target/manifest.json" >&2
+    elif ! "$rclone_bin" deletefile "$target/manifest.json" "$rclone_no_ask" --contimeout 15s --timeout 60s >/dev/null 2>&1; then
+      printf 'WARN  could not remove unverified completion manifest at %s; remote point is incomplete and must not be trusted\n' "$target/manifest.json" >&2
+    fi
+  fi
+  rm -rf "$tmp"
+  exit "$rc"
+}
+trap cleanup_cutover_tmp_and_manifest EXIT
 ls_rc=0
 if listing="$("$rclone_bin" lsf --max-depth 1 "$target" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
   ls_rc=0
@@ -137,29 +176,68 @@ for file in "${required[@]}"; do
     fail "upload of $file failed"
   fi
 done
-listing="$("$rclone_bin" lsf --max-depth 1 "$target" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null || true)"
+if ! listing="$("$rclone_bin" lsf --max-depth 1 "$target" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
+  fail 'remote cutover payload listing failed'
+fi
+payload_listing_count=0
+while IFS= read -r line; do [[ -n "$line" ]] && payload_listing_count=$((payload_listing_count + 1)); done <<< "$listing"
+if [[ "$payload_listing_count" != "4" ]]; then
+  fail 'remote cutover payload listing is not the expected unique file set'
+fi
 for file in "${required[@]}"; do
-  if ! printf '%s\n' "$listing" | grep -Fxq -- "$file"; then fail "remote cutover payload incomplete: $file"; fi
+  grep_rc=0
+  grep -Fxq -- "$file" <<< "$listing" || grep_rc=$?
+  if (( grep_rc == 1 )); then fail "remote cutover payload incomplete: $file"; fi
+  if (( grep_rc != 0 )); then fail "remote cutover payload file-presence check failed: $file"; fi
 done
+manifest_presence_rc=0
+grep -Fxq -- 'manifest.json' <<< "$listing" || manifest_presence_rc=$?
+if (( manifest_presence_rc == 0 )); then
+  fail 'remote cutover point unexpectedly contains manifest.json before manifest upload'
+elif (( manifest_presence_rc != 1 )); then
+  fail 'remote cutover payload manifest-presence check failed'
+fi
 for file in "${required[@]}"; do
   local_sha="$(sha256_of "$backup/$file")" || fail "local sha256 unavailable for $file"
-  remote_sha="$("$rclone_bin" cat "$target/$file" "$rclone_no_ask" --contimeout 15s --timeout 300s 2>/dev/null | sha256_stdin || true)"
+  if ! remote_sha="$(set -o pipefail; "$rclone_bin" cat "$target/$file" "$rclone_no_ask" --contimeout 15s --timeout 300s 2>/dev/null | sha256_stdin)"; then
+    fail "remote checksum read failed for $file"
+  fi
   if ! [[ "$remote_sha" =~ $SHA_RE ]] || [[ "$remote_sha" != "$local_sha" ]]; then
     fail "remote checksum mismatch for $file"
   fi
 done
+manifest_published=1
 if ! "$rclone_bin" copyto "$tmp/manifest.json" "$target/manifest.json" "$rclone_no_ask" --contimeout 15s --timeout 60s >/dev/null 2>&1; then
   fail 'manifest upload failed'
 fi
-listing="$("$rclone_bin" lsf --max-depth 1 "$target" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null || true)"
+if ! listing="$("$rclone_bin" lsf --max-depth 1 "$target" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
+  fail 'remote cutover point listing failed'
+fi
+post_manifest_listing_count=0
+while IFS= read -r line; do [[ -n "$line" ]] && post_manifest_listing_count=$((post_manifest_listing_count + 1)); done <<< "$listing"
+if [[ "$post_manifest_listing_count" != "5" ]]; then
+  manifest_cleanup_safe=0
+  fail 'remote cutover point listing is ambiguous or unexpected; operator verification required'
+fi
 for file in "${required[@]}" manifest.json; do
-  if ! printf '%s\n' "$listing" | grep -Fxq -- "$file"; then fail "remote cutover point incomplete: $file"; fi
+  grep_rc=0
+  grep -Fxq -- "$file" <<< "$listing" || grep_rc=$?
+  if (( grep_rc == 0 )); then continue; fi
+  manifest_cleanup_safe=0
+  if (( grep_rc == 1 )); then fail "remote cutover point incomplete: $file"; fi
+  fail "remote cutover point file-presence check failed: $file"
 done
-remote_manifest_sha="$("$rclone_bin" cat "$target/manifest.json" "$rclone_no_ask" --contimeout 15s --timeout 60s 2>/dev/null | sha256_stdin || true)"
+# Publication proves uniqueness only after a successful exact 5-file listing
+# (4 payload files + exactly one manifest). Until this point cleanup must not
+# delete by name.
+manifest_cleanup_safe=1
+if ! remote_manifest_sha="$(set -o pipefail; "$rclone_bin" cat "$target/manifest.json" "$rclone_no_ask" --contimeout 15s --timeout 60s 2>/dev/null | sha256_stdin)"; then
+  fail 'remote manifest checksum read failed'
+fi
 if ! [[ "$remote_manifest_sha" =~ $SHA_RE ]] || [[ "$remote_manifest_sha" != "$manifest_sha" ]]; then
-  "$rclone_bin" deletefile "$target/manifest.json" "$rclone_no_ask" --contimeout 15s --timeout 60s >/dev/null 2>&1 || true
   fail 'remote checksum mismatch for manifest.json'
 fi
+manifest_verified=1
 printf 'CUTOVER_VERIFIED=ok point=%s files=4 manifest_bytes=%s source_sha=%s\n' "$name" "$manifest_bytes" "${source_sha:-unknown}"
 
 # Verify one remote cutover point's manifest (and, when enforcing destructive
@@ -227,7 +305,7 @@ cutover_remote_verify_point(){
 
 # Inventory complete remote cutover copies for report/enforce retention.
 if ! dirs="$("$rclone_bin" lsf --dirs-only --max-depth 1 "$remote" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
-  fail 'cannot list remote cutover points for retention'
+  retention_fail 'cannot list remote cutover points for retention'
 fi
 complete=''
 verify_payload=0
@@ -236,74 +314,162 @@ if [[ "$prune_enabled" == '1' ]]; then verify_payload=1; fi
 # two same-name remote objects. Reject ambiguous duplicate names instead of
 # collapsing them, so verification and purge can never address different objects.
 if ! dirs="$(printf '%s\n' "$dirs" | sed 's:/$::')"; then
-  fail 'remote cutover retention could not normalize point directory names; refusing unsafe prune'
+  retention_fail 'remote cutover retention could not normalize point directory names; refusing unsafe prune'
 fi
 if ! dupes="$(printf '%s\n' "$dirs" | LC_ALL=C sort | uniq -d)"; then
-  fail 'remote cutover retention duplicate-name check failed; refusing unsafe prune'
+  retention_fail 'remote cutover retention duplicate-name check failed; refusing unsafe prune'
 fi
+current_presence_rc=0
+grep -Fxq -- "$name" <<< "$dirs" || current_presence_rc=$?
+if (( current_presence_rc == 1 )); then
+  manifest_invalidated=1
+  manifest_cleanup_safe=0
+  fail 'current cutover point verification failed: point is missing from remote retention inventory; operator verification required'
+elif (( current_presence_rc != 0 )); then
+  manifest_cleanup_safe=0
+  fail 'remote cutover retention current-point presence check failed; operator verification required'
+fi
+historical_duplicate_names=0
 if [[ -n "$dupes" ]]; then
-  fail 'remote cutover retention inventory has ambiguous duplicate point names; refusing unsafe prune'
+  dup_rc=0
+  grep -Fxq -- "$name" <<< "$dupes" || dup_rc=$?
+  if (( dup_rc == 0 )); then
+    manifest_invalidated=1
+    manifest_cleanup_safe=0
+    fail 'current cutover point verification failed: remote cutover retention inventory has ambiguous duplicate point names; operator verification required'
+  elif (( dup_rc != 1 )); then
+    fail 'remote cutover retention duplicate-name check failed; refusing unsafe prune'
+  fi
+  historical_duplicate_names=1
+fi
+current_point_verified=0
+process_retention_entry(){
+  local entry="$1" is_current="$2" flist file_dupes grep_rc ok file
+  if ! flist="$("$rclone_bin" lsf --max-depth 1 "$remote/$entry" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
+    if (( is_current == 1 )); then
+      manifest_invalidated=1
+      manifest_cleanup_safe=0
+      fail "current cutover point verification failed: cannot list remote cutover point for retention: $entry; operator verification required"
+    fi
+    retention_fail "cannot list remote cutover point for retention: $entry"
+  fi
+  if ! file_dupes="$(printf '%s\n' "$flist" | LC_ALL=C sort | uniq -d)"; then
+    if (( is_current == 1 )); then
+      manifest_invalidated=1
+      manifest_cleanup_safe=0
+      fail "current cutover point verification failed: remote cutover retention duplicate-file check failed for point: $entry; operator verification required"
+    fi
+    retention_fail "remote cutover retention duplicate-file check failed for point: $entry; refusing unsafe prune"
+  fi
+  if [[ -n "$file_dupes" ]]; then
+    if (( is_current == 1 )); then
+      manifest_invalidated=1
+      manifest_cleanup_safe=0
+      fail "current cutover point verification failed: remote cutover retention inventory has ambiguous duplicate files for point: $entry; operator verification required"
+    fi
+    retention_fail "remote cutover retention inventory has ambiguous duplicate files for point: $entry"
+  fi
+  ok=1
+  for file in "${required[@]}" manifest.json; do
+    grep_rc=0
+    grep -Fxq -- "$file" <<< "$flist" || grep_rc=$?
+    if (( grep_rc == 0 )); then continue; fi
+    if (( grep_rc == 1 )); then ok=0; break; fi
+    if (( is_current == 1 )); then manifest_cleanup_safe=0; fi
+    retention_point_fail "$entry" "remote cutover retention file-presence check failed for point: $entry"
+  done
+  if (( ok == 0 )); then
+    if (( is_current == 1 )); then
+      manifest_invalidated=1
+      grep_rc=0
+      grep -Fxq -- 'manifest.json' <<< "$flist" || grep_rc=$?
+      if (( grep_rc != 0 )); then manifest_cleanup_safe=0; fi
+      fail "current cutover point verification failed: remote cutover retention current point is missing required files or manifest: $entry"
+    fi
+    grep_rc=0
+    grep -Fxq -- 'manifest.json' <<< "$flist" || grep_rc=$?
+    if (( grep_rc == 0 )); then
+      retention_point_fail "$entry" "remote cutover retention found a manifest-bearing point with missing required files: $entry"
+    elif (( grep_rc != 1 )); then
+      retention_point_fail "$entry" "remote cutover retention manifest-presence check failed for point: $entry"
+    fi
+    return 0
+  fi
+  if ! cutover_remote_verify_point "$rclone_bin" "$remote" "$entry" "$verify_payload"; then
+    retention_point_fail "$entry" 'remote cutover retention inventory is incomplete or corrupt; refusing unsafe prune'
+  fi
+  if [[ "$entry" == "$name" ]]; then current_point_verified=1; fi
+  complete="${complete}${entry}"$'\n'
+}
+# Validate and establish the current run's point before any historical fault can
+# return degraded report success.
+process_retention_entry "$name" 1
+if (( current_point_verified != 1 )); then
+  manifest_invalidated=1
+  manifest_cleanup_safe=0
+  fail 'current cutover point verification failed: point is missing from the verified retention inventory; operator verification required'
+fi
+if (( historical_duplicate_names == 1 )); then
+  retention_fail 'remote cutover retention inventory has ambiguous duplicate point names; refusing unsafe prune'
 fi
 while IFS= read -r entry; do
   entry="${entry%/}"
   [[ "$entry" =~ $POINT_RE ]] || continue
-  if ! flist="$("$rclone_bin" lsf --max-depth 1 "$remote/$entry" --contimeout 15s --timeout 60s "$rclone_no_ask" 2>/dev/null)"; then
-    fail "cannot list remote cutover point for retention: $entry"
-  fi
-  if ! file_dupes="$(printf '%s\n' "$flist" | LC_ALL=C sort | uniq -d)"; then
-    fail "remote cutover retention duplicate-file check failed for point: $entry; refusing unsafe prune"
-  fi
-  if [[ -n "$file_dupes" ]]; then
-    fail "remote cutover retention inventory has ambiguous duplicate files for point: $entry"
-  fi
-  ok=1
-  for file in "${required[@]}" manifest.json; do
-    if ! grep -Fxq -- "$file" <<< "$flist"; then ok=0; break; fi
-  done
-  if (( ok == 0 )); then
-    if grep -Fxq -- 'manifest.json' <<< "$flist"; then
-      fail "remote cutover retention found a manifest-bearing point with missing required files: $entry"
-    fi
-    continue
-  fi
-  if ! cutover_remote_verify_point "$rclone_bin" "$remote" "$entry" "$verify_payload"; then
-    fail 'remote cutover retention inventory is incomplete or corrupt; refusing unsafe prune'
-  fi
-  complete="${complete}${entry}"$'\n'
+  [[ "$entry" == "$name" ]] && continue
+  process_retention_entry "$entry" 0
 done <<< "$dirs"
-complete="$(printf '%s' "$complete" | LC_ALL=C sort -r)"
-complete_count="$(awk 'NF{n++} END{print n+0}' <<< "$complete")"
-[[ "$complete_count" =~ ^[0-9]+$ ]] || complete_count=0
+if (( current_point_verified != 1 )); then
+  manifest_invalidated=1
+  fail 'current cutover point verification failed: point is missing from the verified retention inventory'
+fi
+if ! complete="$(printf '%s' "$complete" | LC_ALL=C sort -r)"; then
+  retention_fail 'cutover retention inventory sort failed; refusing unsafe prune'
+fi
+if ! complete_count="$(awk 'NF{n++} END{print n+0}' <<< "$complete")"; then
+  retention_fail 'cutover retention complete-point count failed; refusing unsafe prune'
+fi
+[[ "$complete_count" =~ ^[0-9]+$ ]] || retention_fail 'cutover retention complete-point count invalid; refusing unsafe prune'
 if [[ -n "$complete" ]]; then
   # Read the entire sorted inventory in memory without a short-circuiting pipe:
   # a large valid report-mode inventory must never fail on upstream SIGPIPE.
   if ! keep="$(awk -v keep="$KEEP" 'NF { if (++n <= keep) print }' <<< "$complete")"; then
-    fail 'cutover retention plan unavailable; refusing unsafe prune'
+    retention_fail 'cutover retention plan unavailable; refusing unsafe prune'
   fi
 else
   keep=''
 fi
-keep_count="$(awk 'NF{n++} END{print n+0}' <<< "$keep")"
-[[ "$keep_count" =~ ^[0-9]+$ ]] || keep_count=0
+if ! keep_count="$(awk 'NF{n++} END{print n+0}' <<< "$keep")"; then
+  retention_fail 'cutover retention keep-point count failed; refusing unsafe prune'
+fi
+[[ "$keep_count" =~ ^[0-9]+$ ]] || retention_fail 'cutover retention keep-point count invalid; refusing unsafe prune'
 if (( complete_count == 0 || keep_count == 0 )); then
-  fail 'cutover retention plan unavailable; refusing unsafe prune'
+  retention_fail 'cutover retention plan unavailable; refusing unsafe prune'
 fi
 if (( complete_count >= 2 && keep_count < 2 )); then
-  fail 'cutover retention plan below two-point minimum; refusing unsafe prune'
+  retention_fail 'cutover retention plan below two-point minimum; refusing unsafe prune'
 fi
 if ! keep_unique="$(printf '%s\n' "$keep" | LC_ALL=C sort -u)"; then
-  fail 'cutover retention plan unavailable; refusing unsafe prune'
+  retention_fail 'cutover retention plan unavailable; refusing unsafe prune'
 fi
-keep_unique_count="$(awk 'NF{n++} END{print n+0}' <<< "$keep_unique")"
+if ! keep_unique_count="$(awk 'NF{n++} END{print n+0}' <<< "$keep_unique")"; then
+  retention_fail 'cutover retention unique keep count failed; refusing unsafe prune'
+fi
 if (( keep_unique_count != keep_count )); then
-  fail 'cutover retention plan contains duplicates; refusing unsafe prune'
+  retention_fail 'cutover retention plan contains duplicates; refusing unsafe prune'
 fi
 while IFS= read -r entry; do
   [[ -n "$entry" ]] || continue
   if ! grep -Fxq -- "$entry" <<< "$complete"; then
-    fail 'cutover retention plan names an unverified point; refusing unsafe prune'
+    retention_fail 'cutover retention plan names an unverified point; refusing unsafe prune'
   fi
 done <<< "$keep"
+current_keep_rc=0
+grep -Fxq -- "$name" <<< "$keep" || current_keep_rc=$?
+if (( current_keep_rc == 1 )); then
+  retention_fail 'cutover retention plan excludes the current verified point (ordering anomaly); refusing unsafe prune'
+elif (( current_keep_rc != 0 )); then
+  retention_fail 'cutover retention current-point membership check failed; refusing unsafe prune'
+fi
 # Build the full purge candidate set before the first deletion; only clean
 # no-match exit 1 means "not kept", any membership-check error refuses.
 purge_candidates=''
@@ -313,7 +479,7 @@ while IFS= read -r entry; do
   grep -Fxq -- "$entry" <<< "$keep" || grep_rc=$?
   if (( grep_rc == 0 )); then continue; fi
   if (( grep_rc != 1 )); then
-    fail 'cutover retention keep-membership check failed; refusing unsafe prune'
+    retention_fail 'cutover retention keep-membership check failed; refusing unsafe prune'
   fi
   purge_candidates="${purge_candidates}${entry}"$'\n'
 done <<< "$complete"

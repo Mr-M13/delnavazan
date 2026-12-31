@@ -2328,7 +2328,10 @@ function dzn_theme_platform_teacher_availability_planner( $teacher_id, array $ca
 			$configured = $repository->instrumentConfigured( (int) $teacher_id, $instrument_id );
 			$rules = $repository->activeRules( (int) $teacher_id, $instrument_id );
 		} catch ( Throwable $error ) {
-			$configured = false; $rules = array();
+			// An unreadable projection is unavailable, never an intentionally empty
+			// schedule. Returning no editor prevents a failed read from being saved as
+			// an empty week once storage recovers.
+			return array( 'available' => false, 'message' => 'برنامهٔ هفتگی در این لحظه خوانده نشد و هیچ تغییری ذخیره نشد. کمی بعد دوباره تلاش کنید؛ زمان‌های تدریس شما تغییری نکرده است.' );
 		}
 		$explicit = array_values( array_filter( (array) $rules, static fn( $rule ) => isset( $rule->instrument_id ) && null !== $rule->instrument_id && (int) $rule->instrument_id === $instrument_id ) );
 		$inherited = $configured ? array() : array_values( array_filter( (array) $rules, static fn( $rule ) => ! isset( $rule->instrument_id ) || null === $rule->instrument_id ) );

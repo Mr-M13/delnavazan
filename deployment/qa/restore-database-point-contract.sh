@@ -53,6 +53,7 @@ JSON
 }
 setup_home(){
   rm -rf "$root" "$backup"
+  rm -f "$(dirname "$root")/.dzn-restore-recovery-required"
   mkdir -p "$root/wp-content/plugins/delnavazan-platform" \
     "$root/wp-content/themes/delnavazan-theme/assets/css" "$backup/db-points" "$backup/points" "$state"
   printf '%s\n' '<?php' "define('DB_NAME', 'wptest');" "define('DB_USER', 'wp');" "define('DB_PASSWORD', 'pw');" "define('DB_HOST', 'localhost');" > "$root/wp-config.php"
@@ -143,7 +144,8 @@ grep -Fq 'application files unchanged' <<< "$out" || fail 'database-only dry-run
 [[ "$(cat "$root/live-marker.txt")" == 'live-before' ]] || fail 'database-only dry-run changed live files'
 pass 'database-only dry-run verifies the format 2 point without mutation'
 
-# real restore imports the database and leaves live application files untouched
+# real restore imports the database, leaves live application files untouched and clears a stale hold
+printf 'restore_failed_at=old point=old\n' > "$(dirname "$root")/.dzn-restore-recovery-required"
 out="$(run_restore --database-only --point 20261231T052300Z --confirm RESTORE 2>&1)" || fail "database-only restore failed: $out"
 grep -Fq 'RESTORE=ok mode=database-only point=20261231T052300Z' <<< "$out" || fail 'database-only restore marker missing'
 grep -Fq 'FILES=unchanged' <<< "$out" || fail 'database-only restore did not report unchanged files'
@@ -151,6 +153,7 @@ grep -qE 'maintenance-mode activate' "$state/log" || fail 'database-only restore
 grep -qE 'db import' "$state/log" || fail 'database-only restore did not import database'
 [[ "$(cat "$root/live-marker.txt")" == 'live-before' ]] || fail 'database-only restore changed live files'
 [[ ! -e "$root/.maintenance" ]] || fail 'database-only restore left maintenance marker after success'
+[[ ! -e "$(dirname "$root")/.dzn-restore-recovery-required" ]] || fail 'verified restore did not clear stale restore recovery hold'
 [[ -s "$backup/restore.log" ]] || fail 'database-only restore did not append restore.log'
 grep -Fq 'restore=ok mode=database-only' "$backup/restore.log" || fail 'restore.log missing mode=database-only success marker'
 if find "$(dirname "$root")" -maxdepth 1 -name '.dzn-restore-*' -print -quit 2>/dev/null | grep -q .; then fail 'database-only restore created file staging directory'; fi
@@ -240,6 +243,8 @@ grep -qE 'maintenance-mode activate' "$state/log" || fail 'post-import schema-ch
 grep -qE 'db import' "$state/log" || fail 'post-import schema-change test did not import database'
 ! grep -qE 'maintenance-mode deactivate' "$state/log" || fail 'post-import schema-change refusal deactivated maintenance'
 [[ -f "$root/.maintenance" ]] || fail 'post-import schema-change refusal did not leave maintenance active'
+[[ -f "$(dirname "$root")/.dzn-restore-recovery-required" ]] || fail 'post-import schema-change refusal did not write restore recovery hold'
+grep -Fq 'restore_failed_at=' "$(dirname "$root")/.dzn-restore-recovery-required" || fail 'restore recovery hold missing failure marker'
 [[ ! -e "$backup/restore.log" ]] || fail 'post-import schema-change refusal appended restore log'
 pass 'database-only restore refuses schema change during import before reopening and keeps maintenance active'
 
@@ -313,8 +318,11 @@ grep -Fq 'database import failed' <<< "$out" || fail "database-only import failu
 [[ "$(cat "$root/live-marker.txt")" == 'live-before' ]] || fail 'failed database-only restore changed live files'
 [[ -f "$root/.maintenance" ]] || fail 'failed database-only restore did not leave maintenance active'
 grep -Fq 'PHP_INT_MAX' "$root/.maintenance" || fail 'failed database-only restore did not restore persistent maintenance barrier'
+[[ -f "$(dirname "$root")/.dzn-restore-recovery-required" ]] || fail 'failed database-only restore did not write restore recovery hold'
+grep -Fq 'restore_failed_at=' "$(dirname "$root")/.dzn-restore-recovery-required" || fail 'failed restore recovery hold missing failure marker'
+grep -Fq 'point=20261231T052300Z' "$(dirname "$root")/.dzn-restore-recovery-required" || fail 'failed restore recovery hold missing point identity'
 if [[ -e "$backup/restore.log" ]] && grep -Fq 'restore=ok' "$backup/restore.log"; then fail 'failed database-only restore appended a success log'; fi
-pass 'failed database-only import keeps maintenance active and live files untouched'
+pass 'failed database-only import keeps maintenance active, writes recovery hold and leaves live files untouched'
 
 # --force accepts a live build mismatch for database-only restore, imports the
 # database, and proves the unchanged live tree still reports the deployed build.
@@ -367,6 +375,95 @@ grep -Fq 'FILES=unchanged' <<< "$out" || fail 'database-only isolated drill did 
 if find "$alt_home/site" -maxdepth 1 -name '.dzn-restore-*' -print -quit 2>/dev/null | grep -q .; then fail 'database-only isolated drill created staging directory'; fi
 [[ ! -e "$alt_root/.maintenance" ]] || fail 'database-only isolated drill left maintenance marker'
 pass 'database-only isolated drill leaves live wp-config and application files byte-unchanged with no staging dir'
+
+# Isolated sibling drills sharing the production parent must use unique
+# target-specific recovery holds (fixed-length digest of canonical root) and
+# atomic non-following publication, so they never create/clear/modify the
+# production hold or each other's hold.
+prod_hold="$(dirname "$root")/.dzn-restore-recovery-required"
+make_sibling_drill(){
+  local r="$1" ov="$2"
+  rm -rf "$r"
+  mkdir -p "$r/wp-content/plugins/delnavazan-platform" "$r/wp-content/themes/delnavazan-theme/assets/css"
+  cp "$alt_override" "$r/wp-config.php"
+  cp "$alt_override" "$ov"
+  chmod 600 "$r/wp-config.php" "$ov"
+  printf '%s\n' '<?php' > "$r/wp-load.php"
+  printf '%s\n' '<?php' "define('DZN_PLATFORM_SCHEMA_VERSION', '66');" "define('DZN_PLATFORM_BUILD_ID', 'main-b509dbf155e5');" > "$r/wp-content/plugins/delnavazan-platform/delnavazan-platform.php"
+  printf '/* theme */\n' > "$r/wp-content/themes/delnavazan-theme/assets/css/theme.css"
+  printf 'sibling-drill-before\n' > "$r/live-marker.txt"
+}
+drill_hold_for(){
+  local real digest
+  real="$(cd "$1" && pwd -P)"
+  digest="$(php -r 'echo hash("sha256", $argv[1]);' "$real")"
+  printf '%s/.dzn-restore-recovery-required-%s\n' "$(dirname "$real")" "$digest"
+}
+sibling_root="$home/domains/delnavazan.com/public_html-drill"
+sibling_override="$tmp/sibling-isolated-wp-config.php"
+make_sibling_drill "$sibling_root" "$sibling_override"
+sibling_hold="$(drill_hold_for "$sibling_root")"
+rm -f "$sibling_hold"
+printf 'production-hold-sentinel\n' > "$prod_hold"
+out="$(DZN_TEST_WP_ROOT="$sibling_root" run_restore --database-only --allow-alt-root --config-override "$sibling_override" --point 20261231T052300Z --confirm RESTORE 2>&1)" || fail "successful sibling drill failed: $out"
+grep -Fq 'RESTORE=ok mode=database-only' <<< "$out" || fail 'successful sibling drill missing restore marker'
+[[ "$(cat "$prod_hold")" == 'production-hold-sentinel' ]] || fail 'successful sibling drill modified or cleared the production restore recovery hold'
+[[ ! -e "$sibling_hold" && ! -L "$sibling_hold" ]] || fail 'successful sibling drill left its own recovery hold behind'
+[[ ! -e "$root/.maintenance" ]] || fail 'successful sibling drill altered production maintenance state'
+: > "$state/log"
+rc=0
+out="$(DZN_TEST_WP_ROOT="$sibling_root" DZN_STUB_FAIL_IMPORT=1 run_restore --database-only --allow-alt-root --config-override "$sibling_override" --point 20261231T052300Z --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'failed-import sibling drill unexpectedly succeeded'
+[[ "$(cat "$prod_hold")" == 'production-hold-sentinel' ]] || fail 'failed sibling drill modified the production restore recovery hold'
+[[ -f "$sibling_hold" && ! -L "$sibling_hold" ]] || fail 'failed sibling drill did not write its own regular target-specific recovery hold'
+grep -Fq 'point=20261231T052300Z' "$sibling_hold" || fail 'failed sibling drill recovery hold missing point identity'
+[[ -f "$sibling_root/.maintenance" ]] || fail 'failed sibling drill did not keep its own maintenance active'
+[[ ! -e "$root/.maintenance" ]] || fail 'failed sibling drill activated maintenance on production root'
+
+# Colliding sanitized basenames must not collide after digest keying: one
+# drill's successful restore cannot clear another drill's hold.
+collide_a="$home/domains/delnavazan.com/public_html-drill@one"
+collide_b="$home/domains/delnavazan.com/public_html-drill_one"
+collide_a_override="$tmp/collide-a-wp-config.php"
+collide_b_override="$tmp/collide-b-wp-config.php"
+make_sibling_drill "$collide_a" "$collide_a_override"
+make_sibling_drill "$collide_b" "$collide_b_override"
+collide_a_hold="$(drill_hold_for "$collide_a")"
+collide_b_hold="$(drill_hold_for "$collide_b")"
+[[ "$collide_a_hold" != "$collide_b_hold" ]] || fail 'distinct sibling drill roots share a recovery hold path'
+rm -f "$collide_a_hold" "$collide_b_hold"
+printf 'drill-b-hold-sentinel\n' > "$collide_b_hold"
+out="$(DZN_TEST_WP_ROOT="$collide_a" run_restore --database-only --allow-alt-root --config-override "$collide_a_override" --point 20261231T052300Z --confirm RESTORE 2>&1)" || fail "successful colliding-name drill A failed: $out"
+grep -Fq 'RESTORE=ok mode=database-only' <<< "$out" || fail 'successful colliding-name drill A missing restore marker'
+[[ "$(cat "$collide_b_hold")" == 'drill-b-hold-sentinel' ]] || fail 'drill A cleared or modified drill B recovery hold'
+[[ "$(cat "$prod_hold")" == 'production-hold-sentinel' ]] || fail 'drill A modified production restore recovery hold'
+[[ ! -e "$collide_a_hold" && ! -L "$collide_a_hold" ]] || fail 'drill A left its own recovery hold behind'
+: > "$state/log"
+rc=0
+out="$(DZN_TEST_WP_ROOT="$collide_a" DZN_STUB_FAIL_IMPORT=1 run_restore --database-only --allow-alt-root --config-override "$collide_a_override" --point 20261231T052300Z --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'failed colliding-name drill A unexpectedly succeeded'
+[[ "$(cat "$collide_b_hold")" == 'drill-b-hold-sentinel' ]] || fail 'failed drill A modified drill B recovery hold'
+[[ "$(cat "$prod_hold")" == 'production-hold-sentinel' ]] || fail 'failed drill A modified production restore recovery hold'
+grep -Fq 'restore_failed_at=' "$collide_a_hold" || fail 'failed colliding-name drill A missing own hold'
+
+# A linked drill marker must be atomically replaced (not followed) on failure,
+# and unlinked without touching its production target on success.
+rm -f "$collide_a_hold"
+ln -s "$prod_hold" "$collide_a_hold"
+: > "$state/log"
+rc=0
+out="$(DZN_TEST_WP_ROOT="$collide_a" DZN_STUB_FAIL_IMPORT=1 run_restore --database-only --allow-alt-root --config-override "$collide_a_override" --point 20261231T052300Z --confirm RESTORE 2>&1)" || rc=$?
+[[ "$rc" != 0 ]] || fail 'linked-marker failed drill unexpectedly succeeded'
+[[ "$(cat "$prod_hold")" == 'production-hold-sentinel' ]] || fail 'linked drill marker followed symlink into production hold on failure'
+[[ -f "$collide_a_hold" && ! -L "$collide_a_hold" ]] || fail 'linked drill marker was not atomically replaced with a regular hold'
+grep -Fq 'restore_failed_at=' "$collide_a_hold" || fail 'linked marker drill hold missing failure marker'
+rm -f "$collide_a_hold"
+ln -s "$prod_hold" "$collide_a_hold"
+out="$(DZN_TEST_WP_ROOT="$collide_a" run_restore --database-only --allow-alt-root --config-override "$collide_a_override" --point 20261231T052300Z --confirm RESTORE 2>&1)" || fail "linked-marker successful drill failed: $out"
+[[ "$(cat "$prod_hold")" == 'production-hold-sentinel' ]] || fail 'linked drill marker followed symlink into production hold on success clear'
+[[ ! -e "$collide_a_hold" && ! -L "$collide_a_hold" ]] || fail 'successful linked-marker drill left the symlink/hold behind'
+rm -f "$prod_hold" "$sibling_hold" "$collide_a_hold" "$collide_b_hold"
+pass 'sibling drills use unique digest-held target recovery holds, replace links atomically and never alter the production hold'
 
 # Config target mismatch is still refused before any mutation.
 printf 'drill-live-before\n' > "$alt_root/live-marker.txt"

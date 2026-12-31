@@ -106,7 +106,18 @@ and preserves the current lock. If the lock exists, a deploy/rollback refuses to
 second layer behind the workflow's non-cancelling concurrency group. Locks can remain after an
 abrupt host/runner termination **or deliberately**: restore preserves its private target-root
 restore lock and the shared production mutation lock when a failed swap/config recovery is
-uncertain until an operator verifies recovery. Before removing any stale `.deployment.lock`,
+uncertain until an operator verifies recovery. In addition, any failed restore after database import
+has started writes a durable sibling restore recovery hold
+(`$(dirname "$DZN_ROOT")/.dzn-restore-recovery-required`, i.e.
+`$HOME/domains/delnavazan.com/.dzn-restore-recovery-required` for canonical production; non-canonical
+drills use a target-specific fixed-length SHA-256 digest suffix of their canonical root path
+(`.dzn-restore-recovery-required-<sha256>`) and publish the hold by atomic replacement from a private
+same-directory file, never following an existing marker symlink, so a sibling drill can never create,
+clear or alter the production hold or another drill's hold). Deploy and automatic rollback check
+that production hold under the shared mutation lock and refuse before backup, prune or maintenance changes;
+neither ordinary deploy nor rollback removes it. A successful restore clears the hold after its
+verification, otherwise the operator must verify the database/site, leave maintenance active as
+required, and explicitly remove the hold only after confirming recovery. Before removing any stale `.deployment.lock`,
 `.dzn-restore-*.lock` or sibling `.dzn-production-mutation.lock`, prove no deployment workflow is
 queued/running (`gh run list --workflow deploy-production.yml`), no deploy, automatic-rollback or
 operator restore process is alive on the host, and no active restore/uncertain-maintenance recovery
@@ -455,7 +466,20 @@ the complete local preflight backup (`database.sql`, `application-files.tar.gz`,
 - never deletes local backups and applies remote cutover retention report-only by default
   (`DZN_BACKUP_PRUNE_ENABLED=0`, emitting `CUTOVER_PLANNED_REMOTE_PRUNE` names); exact `1` keeps the
   newest 2 complete cutover copies and purges only older complete timestamp directories, never
-  incomplete or unrelated remote content. `dzn-upload-cutover-backup.sh` is installed by the
+  incomplete or unrelated remote content. Any failed post-manifest listing/readback or
+  current-point inventory defect fails the upload in both modes, never emits `CUTOVER_OFFSITE=ok`
+  and never purges; failures after manifest publication remove the current run's unverified/
+  invalidated completion manifest, warning explicitly if cleanup fails while still failing the
+  upload; ambiguous duplicate current directory/manifest paths, unproven manifest uniqueness
+  (including a failed first post-publication listing), missing current manifests or failed
+  current-point listings/uniqueness checks are never deleted and require operator verification. Historical points are scanned only after current-point
+  presence, uniqueness and validity are established and its verification flag is set. A verified new point is not blocked by historical retention inventory/plan faults in
+  report mode: the uploader emits a `WARN`, reports `CUTOVER_RETENTION ... status=degraded mode=report`
+  and `CUTOVER_OFFSITE=ok` without purging so deploy may proceed; enforcement
+  (`DZN_BACKUP_PRUNE_ENABLED=1`) remains fail-closed on any inventory/plan fault and never purges on
+  failure. The timestamp keep plan must include the current verified point: if ordering would exclude
+  it, enforcement refuses without purging and reports the ordering anomaly, while report mode
+  degrades and preserves the point without proposing its deletion. `dzn-upload-cutover-backup.sh` is installed by the
   same protected host-tooling workflow; no new remote account, destination or OAuth scope is added.
 
 ### Host storage growth

@@ -77,6 +77,15 @@ if ! printf '%s\n' "$mutation_lock_token" > "$mutation_lock_owner" 2>/dev/null |
   echo 'FAIL could not record shared mutation lock ownership' >&2
   exit 1
 fi
+restore_recovery_marker="$(dirname "$root_real")/.dzn-restore-recovery-required"
+assert_no_restore_recovery_hold(){
+  local marker="$1" action="${2:-deployment}"
+  if [[ -e "$marker" || -L "$marker" ]]; then
+    echo "FAIL restore recovery hold is present at $marker; a failed restore may have left the database modified. Operator must verify production and remove the hold before $action." >&2
+    return 1
+  fi
+  return 0
+}
 stage="$HOME/.dzn-auto-rollback-${sha}-$$"
 plugin_failed="${plugin}.dzn-rollback-failed-$$"
 theme_failed="${theme}.dzn-rollback-failed-$$"
@@ -95,6 +104,7 @@ cleanup(){
   exit "$rc"
 }
 trap cleanup EXIT
+assert_no_restore_recovery_hold "$restore_recovery_marker" automatic rollback || exit 1
 
 previous_build="$(php -r '$j=json_decode(file_get_contents($argv[1]),true); echo (string)($j["build"]??"");' "$backup/before.json")"
 [[ "$previous_build" =~ ^main-[0-9a-f]{12}$ ]] || { echo 'FAIL previous build identity is unavailable in before.json' >&2; exit 1; }

@@ -1,7 +1,8 @@
 # 47 — Revised Backup and Disaster Recovery Strategy (Google Drive + Mac-First O-6)
 
 **Date:** 2026-12-31
-**Status:** **PROPOSAL / AUDIT — AWAITING ADMINISTRATOR APPROVAL.** No backup configuration was modified, no backup file was deleted, no production data was transferred, no paid resource was provisioned. O-6 and ORP-DEP-003 remain **OPEN/unwaived**; recovery readiness remains **UNVERIFIED**.
+**Status:** **HISTORICAL PROPOSAL — ACTUAL SANITIZED AUDIT RESULTS AND CONSOLIDATED IMPLEMENTATION PLAN ARE IN RECORD [`48`](48-CONSOLIDATED-BACKUP-DR-IMPLEMENTATION-PLAN-20261231.md) (AWAITING ADMINISTRATOR APPROVAL).** No backup configuration was modified, no backup file was deleted, no production data was transferred, no paid resource was provisioned. O-6 and ORP-DEP-003 remain **OPEN/unwaived**; recovery readiness remains **UNVERIFIED**.
+**2026-12-31 update:** The protected read-only diagnostic extension was merged (PR #1440, `1199887d471b891e6f41c6c2a5cca1a24894797b`) and the sanitized production audit was collected in run `52909779923` (artifact `18307820344`). Record [`48`](48-CONSOLIDATED-BACKUP-DR-IMPLEMENTATION-PLAN-20261231.md) supersedes the earlier “unverified” state in this proposal with actual audit findings and the single consolidated implementation plan. The sections below remain the historical proposal rationale.
 **Administrator direction:** use the existing paid Google Drive subscription for off-site backup storage; do not purchase additional backup storage services. Retain existing canonical pre-deployment backup and restoration mechanisms. Investigate existing Mac infrastructure for an isolated restoration rehearsal before proposing additional paid infrastructure. Maintain feature freeze, recording containment and all production containment controls.
 
 ## 1. Executive summary

@@ -12,6 +12,11 @@ on:
         type: string
         required: false
         default: ''
+      operator_user_id:
+        description: Optional numeric WordPress user id for read-only finance authority audit
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -89,6 +94,7 @@ jobs:
           PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
           COMMIT_SHA: ${{ inputs.commit_sha }}
           DZN_DIAGNOSTIC_STUDENT_REFERENCE: ${{ inputs.student_reference }}
+          DZN_DIAGNOSTIC_OPERATOR_USER_ID: ${{ inputs.operator_user_id }}
         run: |
           set -Eeuo pipefail
           [[ -n "$PRODUCTION_SSH_USER" ]] || { echo 'Production SSH user is not configured.' >&2; exit 1; }

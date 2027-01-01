@@ -511,6 +511,99 @@ if ($mode === 'setup') {
     dzn_release_diagnostic_runtime_assert($jobInserted !== false, 'student verification direct-term job fixture failed: ' . $wpdb->last_error);
     $jobId = (int) $wpdb->insert_id;
     echo json_encode(array('student_verification_fixture' => true, 'student_id' => $studentId, 'enrolment_id' => $enrolmentId, 'offer_id' => $offerId, 'exception_id' => $exceptionId, 'direct_term_job_id' => $jobId, 'legacy_lesson_id' => $legacyLessonId)), "\n";
+} elseif ($mode === 'finance_recovery_fixture') {
+    $now = gmdate('Y-m-d H:i:s');
+    $suffix = bin2hex(random_bytes(4));
+    $uid = static function (string $prefix) use ($suffix): string {
+        return substr($prefix . $suffix . bin2hex(random_bytes(8)), 0, 26);
+    };
+    $studentInserted = $wpdb->insert($p . 'students', array(
+        'uid' => $uid('RDS'), 'reference_code' => 'DZN-STU-000774', 'status' => 'active',
+        'display_name' => 'Runtime Secret Finance Student', 'email' => 'runtime-secret-student@example.invalid',
+        'timezone' => 'UTC', 'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+    ));
+    dzn_release_diagnostic_runtime_assert($studentInserted !== false, 'finance recovery student fixture failed: ' . $wpdb->last_error);
+    $studentId = (int) $wpdb->insert_id;
+    $teacherInserted = $wpdb->insert($p . 'teachers', array(
+        'uid' => $uid('RDT'), 'reference_code' => 'DZN-TCH-000774', 'status' => 'active',
+        'display_name' => 'Runtime Secret Finance Teacher', 'email' => 'runtime-secret-teacher@example.invalid',
+        'timezone' => 'UTC', 'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+    ));
+    dzn_release_diagnostic_runtime_assert($teacherInserted !== false, 'finance recovery teacher fixture failed: ' . $wpdb->last_error);
+    $teacherId = (int) $wpdb->insert_id;
+    $instrumentInserted = $wpdb->insert($p . 'instruments', array(
+        'uid' => $uid('RDI'), 'reference_code' => 'DZN-INS-000774', 'slug' => 'rd-finance-recovery-' . $suffix,
+        'name_fa' => 'Runtime Instrument', 'name_en' => 'Runtime Instrument', 'status' => 'active',
+        'created_at' => $now, 'updated_at' => $now,
+    ));
+    dzn_release_diagnostic_runtime_assert($instrumentInserted !== false, 'finance recovery instrument fixture failed: ' . $wpdb->last_error);
+    $instrumentId = (int) $wpdb->insert_id;
+    $courseInserted = $wpdb->insert($p . 'courses', array(
+        'uid' => $uid('RDC'), 'reference_code' => 'DZN-CRS-000774', 'instrument_id' => $instrumentId,
+        'name_fa' => 'Runtime Course', 'name_en' => 'Runtime Course', 'course_type' => 'standard', 'status' => 'active',
+        'default_duration_minutes' => 30, 'default_buffer_minutes' => 0,
+        'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+    ));
+    dzn_release_diagnostic_runtime_assert($courseInserted !== false, 'finance recovery course fixture failed: ' . $wpdb->last_error);
+    $courseId = (int) $wpdb->insert_id;
+    $lessonInserted = $wpdb->insert($p . 'lessons', array(
+        'uid' => $uid('RDL'), 'reference_code' => 'DZN-LSN-000774', 'student_id' => $studentId,
+        'teacher_id' => $teacherId, 'course_id' => $courseId, 'enrolment_id' => null, 'term_id' => null,
+        'lesson_type' => 'introductory', 'status' => 'completed', 'sequence_number' => 1,
+        'record_model' => 'legacy_phase1', 'activity_type' => 'production', 'completed_at' => '2026-11-25 17:55:00',
+        'created_at' => $now, 'updated_at' => $now, 'created_by' => 1, 'updated_by' => 1,
+    ));
+    dzn_release_diagnostic_runtime_assert($lessonInserted !== false, 'finance recovery lesson fixture failed: ' . $wpdb->last_error);
+    $lessonId = (int) $wpdb->insert_id;
+    $scheduleInserted = $wpdb->insert($p . 'lesson_schedule_versions', array(
+        'lesson_id' => $lessonId, 'version_number' => 1, 'starts_at_utc' => '2026-11-25 17:45:00',
+        'ends_at_utc' => '2026-11-25 18:15:00', 'schedule_timezone' => 'UTC', 'local_wall_date' => '2026-11-25',
+        'local_wall_time' => '17:45:00', 'created_at' => $now, 'superseded_at' => null,
+    ));
+    dzn_release_diagnostic_runtime_assert($scheduleInserted !== false, 'finance recovery schedule fixture failed: ' . $wpdb->last_error);
+    $scheduleId = (int) $wpdb->insert_id;
+    $lessonUpdated = $wpdb->update($p . 'lessons', array('current_schedule_version_id' => $scheduleId), array('id' => $lessonId));
+    dzn_release_diagnostic_runtime_assert($lessonUpdated !== false, 'finance recovery schedule link failed: ' . $wpdb->last_error);
+    $rateInserted = $wpdb->insert($p . 'finance_teacher_rates', array(
+        'uid' => $uid('RDR'), 'reference_code' => 'DZN-RATE-000774', 'teacher_id' => $teacherId, 'scope_kind' => 'teacher',
+        'course_scope_id' => 0, 'compensation_basis' => 'per_session', 'amount_minor' => 1234500, 'currency' => 'TOM',
+        'effective_from' => '2026-01-01 00:00:00', 'effective_until' => null, 'status' => 'active',
+        'rate_version' => 1, 'active_slot' => 1, 'rate_origin' => 'explicit', 'recorded_at' => $now,
+        'created_at' => $now, 'created_by' => 1, 'updated_at' => $now,
+    ));
+    dzn_release_diagnostic_runtime_assert($rateInserted !== false, 'finance recovery rate fixture failed: ' . $wpdb->last_error);
+    $rateId = (int) $wpdb->insert_id;
+    $fingerprint = hash('sha256', 'release-diagnostic-finance-recovery-' . $suffix);
+    $exceptionInserted = $wpdb->insert($p . 'finance_exceptions', array(
+        'uid' => $uid('RDE'), 'reference_code' => 'FINEX-RD-774', 'reason_code' => 'snapshot_missing_for_lesson',
+        'severity' => 'blocking', 'state' => 'open', 'fingerprint' => $fingerprint, 'open_fingerprint' => $fingerprint,
+        'summary' => 'Synthetic release diagnostic recovery exception', 'safe_detail' => null,
+        'teacher_id' => $teacherId, 'lesson_id' => $lessonId, 'statement_id' => null, 'snapshot_id' => null,
+        'detected_at' => $now, 'last_seen_at' => $now, 'occurrence_count' => 1, 'created_at' => $now,
+        'created_by' => 1, 'updated_at' => $now, 'updated_by' => 1,
+    ));
+    dzn_release_diagnostic_runtime_assert($exceptionInserted !== false, 'finance recovery exception fixture failed: ' . $wpdb->last_error);
+    $exceptionId = (int) $wpdb->insert_id;
+    $operatorLogin = 'runtime-secret-login-' . $suffix;
+    $operatorEmail = 'runtime-secret-operator-' . $suffix . '@example.invalid';
+    $operatorId = wp_insert_user(array(
+        'user_login' => $operatorLogin, 'user_email' => $operatorEmail,
+        'user_pass' => wp_generate_password(24, true), 'display_name' => 'Runtime Secret Operator Name', 'role' => 'subscriber',
+    ));
+    dzn_release_diagnostic_runtime_assert(!is_wp_error($operatorId) && (int) $operatorId > 0, 'finance recovery operator fixture failed');
+    $operatorId = (int) $operatorId;
+    $operator = get_userdata($operatorId);
+    dzn_release_diagnostic_runtime_assert(is_object($operator), 'finance recovery operator lookup failed');
+    foreach (array('dzn_manage_finance_statements', 'dzn_manage_teacher_statement_disbursements', 'dzn_view_finance_authority', 'dzn_manage_payment_execution', 'dzn_manage_teacher_rates') as $cap) {
+        $operator->add_cap($cap);
+    }
+    echo json_encode(array(
+        'finance_recovery_fixture' => true, 'student_id' => $studentId, 'student_reference' => 'DZN-STU-000774',
+        'teacher_id' => $teacherId, 'teacher_reference' => 'DZN-TCH-000774', 'course_reference' => 'DZN-CRS-000774',
+        'lesson_id' => $lessonId, 'lesson_reference' => 'DZN-LSN-000774', 'rate_id' => $rateId,
+        'rate_reference' => 'DZN-RATE-000774', 'exception_id' => $exceptionId, 'operator_user_id' => $operatorId,
+        'secret_markers' => array($operatorLogin, $operatorEmail, 'Runtime Secret Operator Name', 'Runtime Secret Finance Teacher', 'Runtime Secret Finance Student'),
+    )), "\n";
 } elseif ($mode === 'availability_fixture') {
     $now = gmdate('Y-m-d H:i:s');
     $teacherId = 424242;

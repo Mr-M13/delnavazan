@@ -57,6 +57,8 @@ function dzn_ts_link_teacher(int $teacherId, string $slug): int {
         'teacher_id' => $teacherId, 'wordpress_user_id' => (int) $userId, 'status' => 'active',
         'linked_at' => $at, 'linked_by' => 1,
     )) !== 1) throw new RuntimeException('principal link creation failed: ' . $wpdb->last_error);
+    // The teacher principal projection must agree with the active link for schema verification.
+    $wpdb->update($p . 'teachers', array('wordpress_user_id' => (int) $userId), array('id' => $teacherId));
     return (int) $userId;
 }
 

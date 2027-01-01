@@ -88,6 +88,11 @@ final class StaffAccessService {
             'caps' => array('dzn_manage_payment_execution'),
             'warning' => 'Allows payment execution through the existing payment authority. It does not grant Administrator access.',
         ),
+        'teacher_statement_disbursement' => array(
+            'label' => 'Record teacher statement payments',
+            'caps' => array('dzn_manage_teacher_statement_disbursements'),
+            'warning' => 'Allows recording and controlled reversal of external teacher statement payments only. It does not grant broad payment execution, refunds, transfers, provider secrets or Administrator access.',
+        ),
         'payment_ingestion' => array(
             'label' => 'Ingest payment evidence',
             'caps' => array('dzn_ingest_commercial_payment_evidence','dzn_ingest_payment_provider_events'),

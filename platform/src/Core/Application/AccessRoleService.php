@@ -65,6 +65,7 @@ final class AccessRoleService {
                     'students.directory.view', 'teachers.profiles.view',
                     'finance.payments.view', 'finance.pricing.view', 'finance.pricing.finance_policies',
                     'finance.statements.view', 'finance.statements.rates', 'finance.statements.statements',
+                    'finance.statements.disburse',
                     'finance.ledger.view', 'finance.ledger.manage', 'finance.ledger.reconcile',
                     'diagnostics.health.view',
                 ),

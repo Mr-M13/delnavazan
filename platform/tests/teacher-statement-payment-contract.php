@@ -24,7 +24,8 @@ $summary = $read('src/Core/Application/Finance/Read/TeacherFinanceSummaryReadSer
 $migration = $read('src/Core/Infrastructure/Migration/Migrator.php');
 $template = $read('../theme/template-parts/teacher-portal/finance.php');
 
-$assert(str_contains($disbursementAuthority, "STATEMENT_CAPABILITY = 'dzn_manage_finance_statements'") && str_contains($disbursementAuthority, "PAYMENT_EXECUTION_CAPABILITY = 'dzn_manage_payment_execution'"), 'Settlement must require statement management and payment execution, never statement management alone.');
+$assert(str_contains($disbursementAuthority, "STATEMENT_CAPABILITY = 'dzn_manage_finance_statements'") && str_contains($disbursementAuthority, "DISBURSEMENT_CAPABILITY = 'dzn_manage_teacher_statement_disbursements'"), 'Settlement must require statement management and the dedicated teacher statement disbursement capability.');
+$assert(!str_contains($disbursementAuthority, 'dzn_manage_payment_execution'), 'Teacher statement settlement must not require or reference broad payment execution.');
 $assert(str_contains($service, 'TeacherStatementDisbursementAuthority::requireDisbursement()'), 'Recording a settlement must prove the disbursement authority before any write.');
 $assert(str_contains($reversalService, 'TeacherStatementDisbursementAuthority::requireDisbursement()'), 'Reversing a settlement must prove the disbursement authority before any write.');
 $assert(str_contains($service, 'FinanceStatementIntegrity::assertTotals'), 'Settlement must prove the issued statement totals before paying it.');

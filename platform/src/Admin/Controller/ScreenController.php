@@ -103,8 +103,9 @@ final class ScreenController {
             : ($screen === 'exception'
             ? 'dzn_manage_exceptions'
             : (self::ENTITIES[$screen][1] ?? ''))));
-        // A Teacher action may need more than one authority. Recording a statement settlement is
-        // payment execution as well as statement management, so both must be held.
+        // A Teacher action may need more than one authority. Recording a Teacher statement
+        // settlement requires statement management plus the dedicated statement disbursement
+        // authority, not broad payment execution.
         $capabilities = is_array($capability) ? $capability : array($capability);
         if ($capabilities === array() || array_filter($capabilities, static fn(string $cap): bool => !current_user_can($cap)) !== array()) {
             wp_die('Access denied.', 'Delnavazan', ['response' => 403]);
@@ -129,7 +130,7 @@ final class ScreenController {
             'save_teacher_rate' => 'dzn_manage_teacher_rates',
             'set_teacher_booking_priority' => 'dzn_manage_teacher_rates',
             'draft_teacher_statement', 'issue_teacher_statement' => 'dzn_manage_finance_statements',
-            'record_teacher_statement_payment' => array('dzn_manage_finance_statements', 'dzn_manage_payment_execution'),
+            'record_teacher_statement_payment' => array('dzn_manage_finance_statements', 'dzn_manage_teacher_statement_disbursements'),
             'resolve_teacher_attendance' => 'dzn_manage_canonical_attendance_review',
             'confirm_teacher_reschedule', 'cancel_teacher_reschedule' => 'dzn_manage_lessons',
             'pause_teacher_student', 'resume_teacher_student' => 'dzn_manage_canonical_enrolment_lifecycle',

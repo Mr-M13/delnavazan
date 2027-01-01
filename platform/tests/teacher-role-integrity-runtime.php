@@ -61,6 +61,10 @@ function dzn_tri_fresh_user(int $userId) {
     }
     return get_userdata($userId);
 }
+function dzn_tri_set_current_user(int $userId): void {
+    if ($userId > 0 && function_exists('get_current_user_id') && get_current_user_id() === $userId) wp_set_current_user(0);
+    wp_set_current_user($userId);
+}
 function dzn_tri_roles(int $userId): array {
     $user = dzn_tri_fresh_user($userId);
     return $user ? array_values(array_unique(array_map('strval', (array) $user->roles))) : array();
@@ -997,11 +1001,11 @@ try {
     ), array('id' => (int) $introRow->id));
     $introUid = (string) $introRow->uid;
 
-    wp_set_current_user($userReal);
+    dzn_tri_set_current_user($userReal);
     $uReal = dzn_tri_fresh_user($userReal);
     $uReal->remove_role('dzn_teacher');
     if (function_exists('clean_user_cache')) clean_user_cache($userReal);
-    wp_set_current_user($userReal);
+    dzn_tri_set_current_user($userReal);
     dzn_tri_assert(TeacherRoleAuthority::canReadOwnSchedule($userReal, $teacherReal) === true, 'role drift must retain owner-scoped schedule access for the exact active canonical principal');
     dzn_tri_assert(TeacherRoleAuthority::canReadOwnSchedule($userReal, $teacherReal + 100000) === false, 'role drift must not grant schedule access for another Teacher');
     $portalRead = (new PortalAuthenticatedReadService())->teacher();
@@ -1040,7 +1044,7 @@ try {
     $uReal = dzn_tri_fresh_user($userReal);
     $uReal->add_role('dzn_teacher');
     if (function_exists('clean_user_cache')) clean_user_cache($userReal);
-    wp_set_current_user($userReal);
+    dzn_tri_set_current_user($userReal);
     $deny = static function (array $allcaps, array $caps, array $args, object $user) use ($userReal): array {
         if ((int) ($args[1] ?? 0) === $userReal && in_array('dzn_view_own_portal_schedule', $caps, true)) $allcaps['dzn_view_own_portal_schedule'] = false;
         return $allcaps;
@@ -1058,7 +1062,7 @@ try {
     $uReal = dzn_tri_fresh_user($userReal);
     $uReal->remove_role('dzn_teacher');
     if (function_exists('clean_user_cache')) clean_user_cache($userReal);
-    wp_set_current_user($userReal);
+    dzn_tri_set_current_user($userReal);
     dzn_tri_assert(TeacherRoleAuthority::canReadOwnSchedule($userReal, $teacherReal) === false, 'roleless explicit denial must be respected');
     $rolelessDenied = false;
     try { (new TeacherUpcomingBookingReadService())->forTeacher($teacherReal); }
@@ -1071,12 +1075,12 @@ try {
     $uReal = dzn_tri_fresh_user($userReal);
     $uReal->add_cap('dzn_view_own_portal_schedule', false);
     if (function_exists('clean_user_cache')) clean_user_cache($userReal);
-    wp_set_current_user($userReal);
+    dzn_tri_set_current_user($userReal);
     dzn_tri_assert(current_user_can('dzn_view_own_portal_schedule') === false && TeacherRoleAuthority::canReadOwnSchedule($userReal, $teacherReal) === false, 'stored per-user false capability denial must be respected');
     $uReal = dzn_tri_fresh_user($userReal);
     $uReal->remove_cap('dzn_view_own_portal_schedule');
     if (function_exists('clean_user_cache')) clean_user_cache($userReal);
-    wp_set_current_user($userReal);
+    dzn_tri_set_current_user($userReal);
     dzn_tri_assert(TeacherRoleAuthority::canReadOwnSchedule($userReal, $teacherReal) === true, 'fallback must resume after stored denial removal');
     $denyMap = static function (array $caps, string $cap, int $userId, array $args) use ($userReal): array {
         if ($userId === $userReal && $cap === 'dzn_view_own_portal_schedule') return array('do_not_allow');

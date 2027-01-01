@@ -210,10 +210,12 @@ final class TeacherRoleAuthority {
             if(!is_array($mapped)||count($mapped)!==1||(string)$mapped[0]!==self::SCHEDULE_CAPABILITY)return false;
         }
         // An explicit user_has_cap filter denial on a roleless account is visible in
-        // the actual filtered caps; never pass a synthetic granted capability.
+        // the actual filtered caps; pass the native hook arguments (capability and
+        // subject user ID) and never pass a synthetic granted capability. Invalid
+        // filter output fails closed.
         if(function_exists('apply_filters')){
-            $filtered=apply_filters('user_has_cap',$allcaps,array(self::SCHEDULE_CAPABILITY),array(self::SCHEDULE_CAPABILITY),$user);
-            if(is_array($filtered)&&array_key_exists(self::SCHEDULE_CAPABILITY,$filtered)&&empty($filtered[self::SCHEDULE_CAPABILITY]))return false;
+            $filtered=apply_filters('user_has_cap',$allcaps,array(self::SCHEDULE_CAPABILITY),array(self::SCHEDULE_CAPABILITY,$wordpressUserId),$user);
+            if(!is_array($filtered)||array_key_exists(self::SCHEDULE_CAPABILITY,$filtered))return false;
         }
         return self::hasActiveCanonicalAuthorityFor($wordpressUserId,$teacherId);
     }

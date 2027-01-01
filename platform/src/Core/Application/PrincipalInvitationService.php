@@ -158,22 +158,30 @@ final class PrincipalInvitationService {
         if(($pre->domain??'')!=='teacher')throw new \InvalidArgumentException('Claim attempt domain invalid');
         $teacherLockId=$this->repo->invitationTeacherIdRead((int)$pre->invitation_id);
         if($teacherLockId<1)throw new \InvalidArgumentException('Claim attempt invitation missing');
-        TeacherRoleAuthority::withLocks(array(array('t',$teacherLockId),array('u',$principalId)),function() use ($command,$wordpressUserId,$attemptId):void{
-            $now=current_time('mysql',true);$actor=get_current_user_id()?:null;$finalizedTeacherId=0;
+        $attemptPk=(int)$pre->id;$generationPk=(int)$pre->generation_id;$invitationPk=(int)$pre->invitation_id;
+        TeacherRoleAuthority::withLocks(array(array('t',$teacherLockId),array('u',$principalId)),function() use ($command,$wordpressUserId,$attemptId,$attemptPk,$generationPk,$invitationPk,$teacherLockId):void{
+            $now=current_time('mysql',true);$actor=get_current_user_id()?:null;
             $this->repo->begin();
             try{
-                $attempt=$attemptId!==null?$this->repo->attemptForIdForUpdate($attemptId):$this->repo->attemptForCommand($command);
+                // Fixed row-lock order shared with claim start/result recording:
+                // generation -> invitation -> teacher -> attempt.
+                $generation=$this->repo->generationForUpdate($generationPk);
+                if(!$generation)throw new \InvalidArgumentException('Invitation generation is no longer claimable');
+                $parent=$this->repo->invitationForIdForUpdate($invitationPk);
+                if(!$parent||(int)$parent->id!==$invitationPk)throw new \InvalidArgumentException('Invitation has been superseded');
+                if((int)$parent->teacher_id!==$teacherLockId)throw new \RuntimeException('Teacher role lock subject changed');
+                $teacher=$this->repo->teacherForUpdate($teacherLockId);
+                $attempt=$this->repo->attemptForIdForUpdate($attemptPk);
                 if(!$attempt)throw new \InvalidArgumentException('Claim attempt not found');
+                if($attemptId===null&&!hash_equals((string)$attempt->command_key,$command))throw new \InvalidArgumentException('Claim attempt not found');
                 if(($attempt->domain??'')!=='teacher')throw new \InvalidArgumentException('Claim attempt domain invalid');
                 $principalId=(int)$attempt->wordpress_user_id;
                 if($principalId<1||$wordpressUserId<1||$principalId!==$wordpressUserId)throw new \InvalidArgumentException('Claim principal conflicts with durable attempt');
+                if((int)$attempt->generation_id!==$generationPk||(int)$attempt->invitation_id!==$invitationPk)throw new \InvalidArgumentException('Claim attempt context changed');
                 if($attempt->state==='finalized'){$this->repo->commit();return;}
                 if(!in_array($attempt->state,['authenticated_principal_pending','principal_ready','finalization_pending'],true))throw new \InvalidArgumentException('Claim is not finalisable');
-                $generation=$this->repo->generationForUpdate((int)$attempt->generation_id);
-                if(!$generation||$generation->status!=='active'||$this->expired((string)$generation->expires_at,$now))throw new \InvalidArgumentException('Invitation generation is no longer claimable');
-                $parent=$this->repo->invitationForIdForUpdate((int)$attempt->invitation_id);
-                if(!$parent||$parent->status!=='active'||(int)$parent->current_generation_number!==(int)$generation->generation_number)throw new \InvalidArgumentException('Invitation has been superseded');
-                $teacher=$this->repo->teacherForUpdate((int)$parent->teacher_id);
+                if($generation->status!=='active'||$this->expired((string)$generation->expires_at,$now)||(int)$generation->invitation_id!==$invitationPk)throw new \InvalidArgumentException('Invitation generation is no longer claimable');
+                if($parent->status!=='active'||(int)$parent->current_generation_number!==(int)$generation->generation_number)throw new \InvalidArgumentException('Invitation has been superseded');
                 if(!$teacher||$teacher->status!=='active'||$teacher->archived_at!==null)throw new \InvalidArgumentException('Teacher is no longer eligible');
                 $this->establishTeacherLink((int)$teacher->id,$principalId,$now,$actor);
                 $onboarding=$this->repo->onboardingForTeacher((int)$teacher->id);$from=$onboarding?(string)$onboarding->state:null;
@@ -183,7 +191,6 @@ final class PrincipalInvitationService {
                 $this->repo->update('teacher_invitation_generations',['status'=>'claimed','claimed_at'=>$now],['id'=>$generation->id,'status'=>'active']);
                 $this->repo->update('account_claim_attempts',['state'=>'finalized','finalized_at'=>$now,'updated_at'=>$now],['id'=>$attempt->id,'wordpress_user_id'=>$principalId]);
                 $this->repo->audit('teacher',(int)$teacher->id,'teacher_principal.claim_finalized',$actor,$this->key('audit:'.$command));
-                $finalizedTeacherId=(int)$teacher->id;
                 $this->repo->commit();
             }catch(\Throwable $e){$this->repo->rollback();throw$e;}
             TeacherRoleAuthority::reconcileLocked($principalId,'claim_finalized',$actor,'claim:'.$command);
@@ -310,6 +317,13 @@ final class PrincipalInvitationService {
             $generationOwner=$this->repo->attemptForGeneration((int)$generation->id);
             if($generationOwner){
                 if($user===null)throw new \InvalidArgumentException('Invitation claim already requires account authentication');
+                if((int)$generationOwner->invitation_id!==(int)$generation->invitation_id||$generationOwner->domain!=='teacher')throw new \InvalidArgumentException('Claim command key conflicts with durable context');
+                $ownerId=(int)$generationOwner->wordpress_user_id;
+                if($ownerId===$user&&in_array($generationOwner->state,['authenticated_principal_pending','principal_ready','finalization_pending'],true)){
+                    $this->repo->commit();
+                    return array('attempt_id'=>(int)$generationOwner->id,'provisioning_marker'=>$generationOwner->provisioning_marker,'recipient'=>null,'outcome'=>'authenticated_resume');
+                }
+                if($ownerId>0&&$ownerId!==$user)throw new \InvalidArgumentException('Claim command key conflicts with durable context');
                 if($this->repo->adoptAttemptForAuthenticatedPrincipal((int)$generationOwner->id,$command,$user,$now)!==1)throw new \InvalidArgumentException('Invitation claim is already in progress');
                 $this->repo->commit();return['attempt_id'=>(int)$generationOwner->id,'provisioning_marker'=>null,'recipient'=>null,'outcome'=>'authenticated_resume'];
             }

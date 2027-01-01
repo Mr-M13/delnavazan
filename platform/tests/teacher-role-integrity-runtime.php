@@ -130,6 +130,55 @@ function dzn_tri_attempt_state(int $attemptId): string {
  *
  * @return array{result:mixed,error:?\Throwable,elapsed:float}
  */
+function dzn_tri_start_claim_child(string $action, string $secret, string $command, int $userId, int $attemptId, string $barrier, string $ready): array {
+    $env = getenv();
+    if (!is_array($env)) $env = array();
+    $env = array_merge($env, array(
+        'DZN_TEACHER_ROLE_CLAIM_RACE' => 'authority',
+        'DZN_WP_ROOT' => ABSPATH,
+        'DZN_RACE_ACTOR' => (string) $userId,
+        'DZN_RACE_ACTION' => $action,
+        'DZN_RACE_SECRET' => $secret,
+        'DZN_RACE_COMMAND' => $command,
+        'DZN_RACE_USER' => (string) $userId,
+        'DZN_RACE_ATTEMPT' => (string) $attemptId,
+        'DZN_RACE_READY' => $ready,
+        'DZN_RACE_START' => $barrier,
+    ));
+    $proc = proc_open(array(PHP_BINARY, __DIR__ . '/teacher-role-race-helper.php'), array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes, null, $env);
+    if (!is_resource($proc)) throw new RuntimeException('Teacher role claim race child could not start');
+    return array('proc' => $proc, 'pipes' => $pipes);
+}
+function dzn_tri_race_pair(string $secret, string $command, int $userId, int $attemptId): array {
+    $base = rtrim(sys_get_temp_dir(), '/') . '/dzn-tri-claim-race-' . bin2hex(random_bytes(6));
+    $barrier = $base . '.go';
+    $readyBegin = $base . '.begin.ready';
+    $readyFinal = $base . '.final.ready';
+    $begin = dzn_tri_start_claim_child('begin_existing', $secret, $command, $userId, $attemptId, $barrier, $readyBegin);
+    $final = dzn_tri_start_claim_child('finalize', $secret, $command, $userId, $attemptId, $barrier, $readyFinal);
+    $deadline = microtime(true) + 15.0;
+    while ((!is_file($readyBegin) || !is_file($readyFinal)) && microtime(true) < $deadline) usleep(20000);
+    $ready = is_file($readyBegin) && is_file($readyFinal);
+    if ($ready) file_put_contents($barrier, 'go');
+    $finish = static function (array $child): array {
+        $stdout = (string) stream_get_contents($child['pipes'][1]);
+        $stderr = (string) stream_get_contents($child['pipes'][2]);
+        fclose($child['pipes'][1]);
+        fclose($child['pipes'][2]);
+        $exit = proc_close($child['proc']);
+        $decoded = json_decode(trim($stdout), true);
+        return array('exit' => $exit, 'stdout' => $stdout, 'stderr' => $stderr, 'result' => is_array($decoded) ? $decoded : null);
+    };
+    $beginResult = $finish($begin);
+    $finalResult = $finish($final);
+    @unlink($barrier);
+    @unlink($readyBegin);
+    @unlink($readyFinal);
+    dzn_tri_assert($ready, 'both claim race children must reach the barrier before release');
+    dzn_tri_assert($beginResult['exit'] === 0 && is_array($beginResult['result']) && !empty($beginResult['result']['ok']), 'concurrent claim start must complete without deadlock: ' . $beginResult['stdout'] . ' ' . $beginResult['stderr']);
+    dzn_tri_assert($finalResult['exit'] === 0 && is_array($finalResult['result']) && !empty($finalResult['result']['ok']), 'concurrent claim finalization must complete without deadlock: ' . $finalResult['stdout'] . ' ' . $finalResult['stderr']);
+    return array('begin' => $beginResult['result'], 'finalize' => $finalResult['result']);
+}
 function dzn_tri_with_held_lock(int $userId, callable $parentCall, int $delayMicroseconds = 1200000): array {
     $base = rtrim(sys_get_temp_dir(), '/') . '/dzn-tri-lock-' . bin2hex(random_bytes(6));
     $locked = $base . '.locked';
@@ -435,6 +484,85 @@ try {
     dzn_tri_assert(dzn_tri_active_link($teacherP) !== null && (int) dzn_tri_active_link($teacherP)->wordpress_user_id === $userP && in_array('dzn_teacher', dzn_tri_roles($userP), true), 'legacy recovery must bind the authenticated recipient');
     dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->users} WHERE user_email=%s", $emailP)) === 1, 'legacy recovery must not create a duplicate user');
 
+    // 5c. Pre-rollout bound attempts resume for the exact stored principal and reject mismatches.
+    wp_set_current_user($adminId);
+    [$teacherQ, $emailQ, $secretQ] = dzn_tri_issue($service, 'legacy-bound-q');
+    $legacyCommandQ = 'legacy-bound-q-' . $suffix;
+    $claimQ = $service->beginProvisioning($secretQ, $legacyCommandQ);
+    $userQ = dzn_tri_user_for_email($emailQ, 'subscriber');
+    $GLOBALS['dzn_tri_created_users'][] = $userQ;
+    $service->recordProvisioningResult($legacyCommandQ, $userQ, true);
+    dzn_tri_assert(dzn_tri_attempt_state((int) $claimQ['attempt_id']) === 'principal_ready', 'legacy bound fixture must be principal_ready');
+    wp_set_current_user($userQ);
+    $commandQ = PrincipalInvitationService::claimCommandForSecret($secretQ);
+    $resumeQ = $service->beginExistingClaim($secretQ, $userQ, $commandQ);
+    dzn_tri_assert($resumeQ === (int) $claimQ['attempt_id'], 'legacy principal_ready attempt must resume for its exact authenticated recipient');
+    $service->finalizeClaim($commandQ, $userQ, $resumeQ);
+    dzn_tri_assert(dzn_tri_active_link($teacherQ) !== null && (int) dzn_tri_active_link($teacherQ)->wordpress_user_id === $userQ && in_array('dzn_teacher', dzn_tri_roles($userQ), true), 'legacy principal_ready resume must finalize the same owner link and role');
+    $generationQ = (int) $wpdb->get_var($wpdb->prepare("SELECT generation_id FROM {$p}account_claim_attempts WHERE id=%d", (int) $claimQ['attempt_id']));
+    dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}account_claim_attempts WHERE generation_id=%d", $generationQ)) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->users} WHERE user_email=%s", $emailQ)) === 1, 'legacy principal_ready resume must keep one attempt and one account');
+
+    wp_set_current_user($adminId);
+    [$teacherR, $emailR, $secretR] = dzn_tri_issue($service, 'legacy-bound-r');
+    $userR = dzn_tri_user_for_email($emailR, 'subscriber');
+    $GLOBALS['dzn_tri_created_users'][] = $userR;
+    wp_set_current_user($userR);
+    $legacyCommandR = 'legacy-bound-r-' . $suffix;
+    $attemptR = $service->beginExistingClaim($secretR, $userR, $legacyCommandR);
+    dzn_tri_assert(dzn_tri_attempt_state($attemptR) === 'authenticated_principal_pending', 'legacy authenticated pending fixture must be pending');
+    $commandR = PrincipalInvitationService::claimCommandForSecret($secretR);
+    $resumeR = $service->beginExistingClaim($secretR, $userR, $commandR);
+    dzn_tri_assert($resumeR === $attemptR, 'legacy authenticated_principal_pending attempt must resume for its exact authenticated recipient');
+    $service->finalizeClaim($commandR, $userR, $resumeR);
+    dzn_tri_assert(dzn_tri_active_link($teacherR) !== null && (int) dzn_tri_active_link($teacherR)->wordpress_user_id === $userR && in_array('dzn_teacher', dzn_tri_roles($userR), true), 'legacy authenticated pending resume must finalize the same owner link and role');
+    $generationR = (int) $wpdb->get_var($wpdb->prepare("SELECT generation_id FROM {$p}account_claim_attempts WHERE id=%d", $attemptR));
+    dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}account_claim_attempts WHERE generation_id=%d", $generationR)) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->users} WHERE user_email=%s", $emailR)) === 1, 'legacy authenticated pending resume must keep one attempt and one account');
+
+    wp_set_current_user($adminId);
+    [$teacherS, $emailS, $secretS] = dzn_tri_issue($service, 'legacy-bound-s');
+    $legacyCommandS = 'legacy-bound-s-' . $suffix;
+    $claimS = $service->beginProvisioning($secretS, $legacyCommandS);
+    $userS = dzn_tri_user_for_email($emailS, 'subscriber');
+    $GLOBALS['dzn_tri_created_users'][] = $userS;
+    $service->recordProvisioningResult($legacyCommandS, $userS, true);
+    $otherUserS = dzn_tri_user_for_email('tri-other-' . $suffix . '@teacher-role-runtime.invalid', 'subscriber');
+    $GLOBALS['dzn_tri_created_users'][] = $otherUserS;
+    $wpdb->update($p . 'account_claim_attempts', array('wordpress_user_id' => $otherUserS), array('id' => (int) $claimS['attempt_id']));
+    wp_set_current_user($userS);
+    $commandS = PrincipalInvitationService::claimCommandForSecret($secretS);
+    $mismatchS = false;
+    try { $service->beginExistingClaim($secretS, $userS, $commandS); } catch (Throwable $error) { $mismatchS = true; }
+    dzn_tri_assert($mismatchS && dzn_tri_active_link($teacherS) === null && !in_array('dzn_teacher', dzn_tri_roles($userS), true) && !in_array('dzn_teacher', dzn_tri_roles($otherUserS), true), 'legacy bound attempt must reject a mismatched authenticated user');
+
+    // 5d. Barrier-controlled two-connection race between claim start and finalization.
+    wp_set_current_user($adminId);
+    [$teacherT, $emailT, $secretT] = dzn_tri_issue($service, 'claim-race-t');
+    $userT = dzn_tri_user_for_email($emailT, 'subscriber');
+    $GLOBALS['dzn_tri_created_users'][] = $userT;
+    wp_set_current_user($userT);
+    $commandT = PrincipalInvitationService::claimCommandForSecret($secretT);
+    $attemptT = $service->beginExistingClaim($secretT, $userT, $commandT);
+    $raceT = dzn_tri_race_pair($secretT, $commandT, $userT, $attemptT);
+    dzn_tri_assert(($raceT['begin']['attempt_id'] ?? 0) === $attemptT, 'concurrent existing-account claim start must return the one durable attempt');
+    dzn_tri_assert(dzn_tri_attempt_state($attemptT) === 'finalized' && dzn_tri_active_link($teacherT) !== null && (int) dzn_tri_active_link($teacherT)->wordpress_user_id === $userT && in_array('dzn_teacher', dzn_tri_roles($userT), true), 'concurrent existing-account start/finalization must leave one finalized attempt, link and role');
+    $generationT = (int) $wpdb->get_var($wpdb->prepare("SELECT generation_id FROM {$p}account_claim_attempts WHERE id=%d", $attemptT));
+    dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}account_claim_attempts WHERE generation_id=%d", $generationT)) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->users} WHERE user_email=%s", $emailT)) === 1, 'concurrent existing-account race must keep one attempt and one account');
+    dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type='teacher_principal.claim_finalized' AND aggregate_id=%d", $teacherT)) === 1, 'concurrent existing-account race must finalize exactly once');
+    dzn_tri_assert(dzn_tri_audit_count('teacher_role.granted', $teacherT) >= 1, 'concurrent existing-account race must grant the Teacher role with audit evidence');
+
+    wp_set_current_user($adminId);
+    [$teacherU, $emailU, $secretU] = dzn_tri_issue($service, 'claim-race-u');
+    $commandU = PrincipalInvitationService::claimCommandForSecret($secretU);
+    $claimU = $service->beginProvisioning($secretU, $commandU);
+    $userU = dzn_tri_user_for_email($emailU, 'subscriber');
+    $GLOBALS['dzn_tri_created_users'][] = $userU;
+    $service->recordProvisioningResult($commandU, $userU, true);
+    $raceU = dzn_tri_race_pair($secretU, $commandU, $userU, (int) $claimU['attempt_id']);
+    dzn_tri_assert(dzn_tri_attempt_state((int) $claimU['attempt_id']) === 'finalized' && dzn_tri_active_link($teacherU) !== null && (int) dzn_tri_active_link($teacherU)->wordpress_user_id === $userU && in_array('dzn_teacher', dzn_tri_roles($userU), true), 'concurrent provisioned start/finalization must leave one finalized attempt, link and role');
+    $generationU = (int) $wpdb->get_var($wpdb->prepare("SELECT generation_id FROM {$p}account_claim_attempts WHERE id=%d", (int) $claimU['attempt_id']));
+    dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}account_claim_attempts WHERE generation_id=%d", $generationU)) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->users} WHERE user_email=%s", $emailU)) === 1, 'concurrent provisioned race must keep one attempt and one account');
+    dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type='teacher_principal.claim_finalized' AND aggregate_id=%d", $teacherU)) === 1 && dzn_tri_audit_count('teacher_role.granted', $teacherU) >= 1, 'concurrent provisioned race must finalize and audit exactly once');
+
     // 6. Authenticated Classes model with real owned canonical and introductory rows
     //    survives role drift only for the exact active principal; explicit denial is
     //    respected with and without the role; Join stays strict; writes stay gated.
@@ -502,7 +630,7 @@ try {
     if (function_exists('clean_user_cache')) clean_user_cache($userReal);
     wp_set_current_user($userReal);
     $deny = static function (array $allcaps, array $caps, array $args, object $user) use ($userReal): array {
-        if ((int) ($user->ID ?? 0) === $userReal && in_array('dzn_view_own_portal_schedule', $caps, true)) $allcaps['dzn_view_own_portal_schedule'] = false;
+        if ((int) ($args[1] ?? 0) === $userReal && in_array('dzn_view_own_portal_schedule', $caps, true)) $allcaps['dzn_view_own_portal_schedule'] = false;
         return $allcaps;
     };
     add_filter('user_has_cap', $deny, 999, 4);

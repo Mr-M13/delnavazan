@@ -198,9 +198,13 @@ foreach (array('platform/src/Integrations/TeacherClassJoinService.php', 'platfor
     $assert(str_contains($joinSource, 'PortalAccessPolicy::assertObject(') && !str_contains($joinSource, 'ownerScheduleRead') && !str_contains($joinSource, 'canReadOwnSchedule'), 'Join actions must retain the strict capability policy without the schedule-read fallback: ' . $joinFile);
 }
 $authoritySource = $read($root . '/src/Core/Application/TeacherRoleAuthority.php');
-$assert(str_contains($authoritySource, 'map_meta_cap') && str_contains($authoritySource, 'array_key_exists(self::SCHEDULE_CAPABILITY,$allcaps)') && str_contains($authoritySource, "apply_filters('user_has_cap'") && !str_contains($authoritySource, '$allcaps[self::SCHEDULE_CAPABILITY]=true'), 'Owner-scoped fallback must honor stored denials, map_meta_cap and actual filter results without synthesizing a grant.');
 $controllerSource = $read($root . '/src/Portals/TeacherInvitationController.php');
 $serviceSource = $read($root . '/src/Core/Application/PrincipalInvitationService.php');
+$assert(str_contains($authoritySource, 'map_meta_cap') && str_contains($authoritySource, 'array_key_exists(self::SCHEDULE_CAPABILITY,$allcaps)') && str_contains($authoritySource, "apply_filters('user_has_cap'") && str_contains($authoritySource, 'array(self::SCHEDULE_CAPABILITY,$wordpressUserId)') && str_contains($authoritySource, '!is_array($filtered)') && !str_contains($authoritySource, '$allcaps[self::SCHEDULE_CAPABILITY]=true'), 'Owner-scoped fallback must honor stored denials, map_meta_cap and native user_has_cap arguments, fail closed on invalid filter output and never synthesize a grant.');
+$assert(str_contains($serviceSource, "if(\$ownerId===\$user&&in_array(\$generationOwner->state,['authenticated_principal_pending','principal_ready','finalization_pending'],true))"), 'Legacy bound attempts must resume for the exact authenticated owner.');
+$assert(str_contains($read($root . '/src/Core/Infrastructure/Repository/PrincipalInvitationRepository.php'), 'teacher_invitation_generations WHERE secret_digest=%s FOR UPDATE') && str_contains($read($root . '/src/Core/Infrastructure/Repository/PrincipalInvitationRepository.php'), 'teacher_invitations WHERE id=%d FOR UPDATE'), 'Claim start must lock generation then invitation explicitly.');
+$assert(str_contains($serviceSource, 'generation -> invitation -> teacher -> attempt'), 'Claim finalization must document and use the shared row-lock order.');
+$assert(str_contains($serviceSource, 'generationForUpdate($generationPk)') && str_contains($serviceSource, 'invitationForIdForUpdate($invitationPk)') && str_contains($serviceSource, 'attemptForIdForUpdate($attemptPk)'), 'Claim finalization must lock generation, invitation, teacher then attempt in one order.');
 $assert(str_contains($serviceSource, 'claimCommandForSecret') && str_contains($controllerSource, 'claimCommandForSecret') && !str_contains($controllerSource, 'teacher-claim-'), 'Invitation browser retries must reuse the stable command for the same secret.');
 foreach (array('already_pending', 'existing_account_required', 'recovery_required', 'authenticated_resume', 'new_provisioning', 'Established WordPress principal does not match invitation recipient') as $needle) {
     $assert(str_contains($serviceSource, $needle), 'Claim-start/result binding control is missing: ' . $needle);
@@ -212,7 +216,7 @@ $assert(str_contains($onboardingSource, '$operationId') && str_contains($onboard
 $scheduler = $read($project . '/platform/tests/post-intro-enrolment-automation-runtime.php');
 $runtimeTest = $read($root . '/tests/teacher-role-integrity-runtime.php');
 $assert(str_contains($scheduler, "require __DIR__ . '/teacher-role-integrity-runtime.php'") && str_contains($runtimeTest, 'teacher_id') && str_contains($runtimeTest, 'booking_classes'), 'The role runtime proof must be wired to the required runtime check with canonical and introductory class rows.');
-foreach (array('already_pending', 'new_provisioning', 'recovery_required', 'booking_request_intro_outcomes', 'do_not_allow', 'stored per-user false', 'dzn_pia_booking_fixture') as $needle) {
+foreach (array('already_pending', 'new_provisioning', 'recovery_required', 'booking_request_intro_outcomes', 'do_not_allow', 'stored per-user false', 'dzn_pia_booking_fixture', 'legacy principal_ready attempt must resume', 'legacy authenticated_principal_pending attempt must resume', 'mismatched authenticated user', 'dzn_tri_race_pair', 'args[1]') as $needle) {
     $assert(str_contains($runtimeTest, $needle), 'Runtime fixture is missing required proof coverage: ' . $needle);
 }
 require __DIR__ . '/teacher-role-integrity-unit.php';

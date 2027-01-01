@@ -14,7 +14,18 @@ final class PrincipalInvitationRepository {
     public function invitationForTeacher(int $teacherId):?object{global $wpdb;return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->prefix}teacher_invitations WHERE teacher_id=%d FOR UPDATE",$teacherId));}
     public function invitationForIdForUpdate(int $id):?object{global $wpdb;return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->prefix}teacher_invitations WHERE id=%d FOR UPDATE",$id));}
     public function generationForUpdate(int $id):?object{global $wpdb;return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->prefix}teacher_invitation_generations WHERE id=%d FOR UPDATE",$id));}
-    public function generationForSecretForUpdate(string $secretDigest):?object{global $wpdb;return $wpdb->get_row($wpdb->prepare("SELECT g.*,i.id AS parent_invitation_id,i.status AS parent_status,i.current_generation_number,i.recipient_digest AS parent_recipient_digest FROM {$this->prefix}teacher_invitation_generations g INNER JOIN {$this->prefix}teacher_invitations i ON i.id=g.invitation_id WHERE g.secret_digest=%s FOR UPDATE",$secretDigest));}
+    public function generationForSecretForUpdate(string $secretDigest):?object{
+        global $wpdb;
+        $generation=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->prefix}teacher_invitation_generations WHERE secret_digest=%s FOR UPDATE",$secretDigest));
+        if(!$generation)return null;
+        $parent=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->prefix}teacher_invitations WHERE id=%d FOR UPDATE",(int)$generation->invitation_id));
+        if(!$parent)return null;
+        $generation->parent_invitation_id=(int)$parent->id;
+        $generation->parent_status=(string)$parent->status;
+        $generation->current_generation_number=(int)$parent->current_generation_number;
+        $generation->parent_recipient_digest=$parent->recipient_digest;
+        return $generation;
+    }
     public function pendingDeliveryRows(int $limit=10):array{global $wpdb;$limit=max(1,min($limit,50));return $wpdb->get_results($wpdb->prepare("SELECT generation_id FROM {$this->prefix}platform_outbox WHERE event_type='teacher_invitation.delivery_requested' AND status='pending' AND available_at<=%s ORDER BY id ASC LIMIT %d",current_time('mysql',true),$limit))?:array();}
     public function finishPreparedDelivery(int $generationId,string $status,?string $reason=null):void{global $wpdb;if(!in_array($status,array('delivered','failed'),true))throw new \InvalidArgumentException('Invalid invitation delivery outcome');$now=current_time('mysql',true);$this->begin();try{$generation=$this->generationForUpdate($generationId);$outbox=$this->deliveryOutboxForGenerationForUpdate($generationId);if(!$generation||!$outbox||$outbox->status!=='prepared')throw new \RuntimeException('Invitation delivery is not prepared');$n=$wpdb->update($this->prefix.'platform_outbox',array('status'=>$status,'failure_reason_code'=>$reason,'processed_at'=>$now,'leased_at'=>null),array('id'=>(int)$outbox->id,'status'=>'prepared'));if($n!==1)throw new \RuntimeException('Invitation delivery outcome conflict');$this->audit('teacher_invitation',(int)$generation->invitation_id,'teacher_invitation.delivery_'.$status,null,hash('sha256','delivery-outcome:'.$generationId.':'.$status.':'.$now),$reason);$this->commit();}catch(\Throwable $e){$this->rollback();throw $e;}}
     /** A transport exception after secret preparation is terminal for this generation.

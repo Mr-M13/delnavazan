@@ -282,13 +282,17 @@ namespace {
     PrincipalInvitationRepository::$authority = true;
     $fail('role drift allows only the exact active canonical Teacher schedule read', TeacherRoleAuthority::canReadOwnSchedule(7, 5) === true && TeacherRoleAuthority::canReadOwnSchedule(7, 6) === false && ExceptionService::$records === array() && $GLOBALS['role_authority_users'][7]->adds === 0);
     $rolelessDeny = static function (array $allcaps, array $caps, array $args, object $user): array {
-        if ((int) $user->ID === 7 && in_array('dzn_view_own_portal_schedule', $caps, true)) $allcaps['dzn_view_own_portal_schedule'] = false;
+        if ((int) ($args[1] ?? 0) === 7 && in_array('dzn_view_own_portal_schedule', $caps, true)) $allcaps['dzn_view_own_portal_schedule'] = false;
         return $allcaps;
     };
     add_filter('user_has_cap', $rolelessDeny, 10, 4);
-    $fail('roleless explicit capability denial is respected', TeacherRoleAuthority::canReadOwnSchedule(7, 5) === false && ExceptionService::$records === array() && $GLOBALS['role_authority_users'][7]->adds === 0);
+    $fail('roleless explicit capability denial keyed on native hook user argument is respected', TeacherRoleAuthority::canReadOwnSchedule(7, 5) === false && ExceptionService::$records === array() && $GLOBALS['role_authority_users'][7]->adds === 0);
     remove_filter('user_has_cap', $rolelessDeny, 10);
     $fail('schedule fallback resumes when the denial filter is removed', TeacherRoleAuthority::canReadOwnSchedule(7, 5) === true);
+    $invalidFilter = static fn() => 'not-an-array';
+    add_filter('user_has_cap', $invalidFilter, 10, 4);
+    $fail('invalid user_has_cap filter output fails closed', TeacherRoleAuthority::canReadOwnSchedule(7, 5) === false);
+    remove_filter('user_has_cap', $invalidFilter, 10);
     $GLOBALS['role_authority_users'][7]->allcaps = array('dzn_view_own_portal_schedule' => false);
     $GLOBALS['role_authority_users'][7]->caps = array('dzn_view_own_portal_schedule' => false);
     $fail('stored per-user false capability denial is respected', TeacherRoleAuthority::canReadOwnSchedule(7, 5) === false);

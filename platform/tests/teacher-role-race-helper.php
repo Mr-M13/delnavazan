@@ -1,27 +1,64 @@
 <?php
 /**
- * Child-process helper for the disposable Teacher role principal-lock proof.
+ * Child-process helper for the disposable Teacher role authority proofs.
  *
  * Never a standalone test and never runs in production. The parent runtime starts it with
- * DZN_TEACHER_ROLE_LOCK_HOLD=authority and DZN_WP_ROOT pointing at the disposable WordPress
- * install. It opens its own WordPress/database connection, acquires the same MySQL advisory
- * lock used by TeacherRoleAuthority for the requested WordPress user, signals the parent, and
- * holds the lock until the parent's releaser writes the release file.
+ * DZN_WP_ROOT pointing at the disposable WordPress install. It either holds the exact MySQL
+ * advisory lock used by TeacherRoleAuthority until a release file appears, or performs one
+ * claim-start/finalization operation after a barrier so two connections can race on the same
+ * generation/attempt rows.
  */
-if (getenv('DZN_TEACHER_ROLE_LOCK_HOLD') !== 'authority') {
-    fwrite(STDERR, "Teacher role lock helper refused.\n");
+$lockHold = getenv('DZN_TEACHER_ROLE_LOCK_HOLD') === 'authority';
+$claimRace = getenv('DZN_TEACHER_ROLE_CLAIM_RACE') === 'authority';
+if (!$lockHold && !$claimRace) {
+    fwrite(STDERR, "Teacher role race helper refused.\n");
     exit(1);
 }
 $root = (string) getenv('DZN_WP_ROOT');
 if ($root === '' || !is_file(rtrim($root, '/') . '/wp-load.php')) {
-    fwrite(STDERR, "Teacher role lock helper requires DZN_WP_ROOT.\n");
+    fwrite(STDERR, "Teacher role race helper requires DZN_WP_ROOT.\n");
     exit(1);
 }
 require rtrim($root, '/') . '/wp-load.php';
 if (!in_array(wp_get_environment_type(), array('local', 'development'), true)) {
-    fwrite(STDERR, "Teacher role lock helper is disposable-runtime only.\n");
+    fwrite(STDERR, "Teacher role race helper is disposable-runtime only.\n");
     exit(1);
 }
+
+if ($claimRace) {
+    $actor = max(1, (int) getenv('DZN_RACE_ACTOR'));
+    $action = (string) getenv('DZN_RACE_ACTION');
+    $secret = (string) getenv('DZN_RACE_SECRET');
+    $command = (string) getenv('DZN_RACE_COMMAND');
+    $userId = (int) getenv('DZN_RACE_USER');
+    $attemptId = (int) getenv('DZN_RACE_ATTEMPT');
+    $ready = (string) getenv('DZN_RACE_READY');
+    $barrier = (string) getenv('DZN_RACE_START');
+    if (!in_array($action, array('begin_existing', 'finalize'), true) || $secret === '' || $command === '' || $userId < 1) {
+        fwrite(STDERR, "Teacher role claim race helper received incomplete context.\n");
+        exit(1);
+    }
+    wp_set_current_user($actor);
+    if ($ready !== '') file_put_contents($ready, 'ready');
+    if ($barrier !== '') {
+        $deadline = microtime(true) + 20.0;
+        while (!is_file($barrier) && microtime(true) < $deadline) usleep(20000);
+    }
+    try {
+        $service = new \Delnavazan\Platform\Core\Application\PrincipalInvitationService();
+        if ($action === 'begin_existing') {
+            $id = $service->beginExistingClaim($secret, $userId, $command);
+            echo json_encode(array('ok' => true, 'attempt_id' => $id));
+        } else {
+            $service->finalizeClaim($command, $userId, $attemptId > 0 ? $attemptId : null);
+            echo json_encode(array('ok' => true));
+        }
+    } catch (\Throwable $error) {
+        echo json_encode(array('ok' => false, 'error' => $error->getMessage()));
+    }
+    exit(0);
+}
+
 $userId = (int) getenv('DZN_RACE_USER');
 $locked = (string) getenv('DZN_RACE_LOCKED');
 $release = (string) getenv('DZN_RACE_RELEASE');

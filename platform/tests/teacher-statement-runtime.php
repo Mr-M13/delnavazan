@@ -633,7 +633,7 @@ dzn_u_fix_complete($correctionOccurrences['g1'], 'ts-g-1');
 $snapshots->capture($lessonG1, dzn_u_fix_key('ts-cap-g1'));
 $payability->evaluate($lessonG1, dzn_u_fix_key('ts-eval-g1'));
 $previewG1 = $attendance->previewStatus($lessonG1, $versionG1, array('attendance_status' => 'teacher_non_delivery'));
-dzn_u_fix_assert(!empty($previewG1['ready']) && !empty($previewG1['entitlement']['creates_academy_obligation']) && ($previewG1['remuneration']['disposition'] ?? '') === 'non_payable' && ($previewG1['remuneration']['basis_code'] ?? '') === 'teacher_non_delivery', 'The teacher non-delivery preview must report the obligation and non-payable basis');
+dzn_u_fix_assert(!empty($previewG1['ready']) && !empty($previewG1['entitlement']['creates_academy_obligation']) && ($previewG1['remuneration']['disposition'] ?? '') === 'non_payable' && ($previewG1['remuneration']['basis_code'] ?? '') === 'academy_obligation', 'The teacher non-delivery preview must report the obligation and non-payable basis');
 $nonDeliveryG1 = $attendance->applyStatus($lessonG1, $versionG1, array(
     'attendance_status' => 'teacher_non_delivery',
     'correction_reason' => 'Synthetic teacher non-delivery correction', 'evidence_reference' => 'ts-g1-non-delivery',
@@ -644,7 +644,7 @@ $outcomesG1 = $outcomeRows($lessonG1);
 dzn_u_fix_assert(count($outcomesG1) === 2 && (string) $outcomesG1[1]->outcome_code === 'teacher_non_delivery' && (int) $outcomesG1[1]->reconciles_completion_event_id > 0, 'Teacher non-delivery must reconcile the completed occurrence append-only');
 dzn_u_fix_assert($obligationCount($lessonG1) === 1 && (string) $obligationService->forLesson($lessonG1)[0]->source_kind === 'teacher_non_delivery', 'Teacher non-delivery must create exactly one obligation');
 $effectiveG1 = $payability->effective($lessonG1);
-dzn_u_fix_assert((string) $effectiveG1['disposition'] === 'non_payable' && (string) $effectiveG1['basis_code'] === 'teacher_non_delivery', 'Teacher non-delivery must propagate non-payable payability through the committed settlement path');
+dzn_u_fix_assert((string) $effectiveG1['disposition'] === 'non_payable' && (string) $effectiveG1['basis_code'] === 'academy_obligation', 'Teacher non-delivery must propagate the non-payable academy obligation through the committed settlement path');
 $repeatG1 = $attendance->applyStatus($lessonG1, $versionG1, array(
     'attendance_status' => 'teacher_non_delivery',
     'correction_reason' => 'Synthetic repeated teacher non-delivery correction', 'evidence_reference' => 'ts-g1-non-delivery-repeat',
@@ -672,6 +672,28 @@ $effectiveG2 = $payability->effective($lessonG2);
 dzn_u_fix_assert((string) $effectiveG2['disposition'] === 'non_payable' && (string) $effectiveG2['basis_code'] === 'occurrence_not_attempted', 'Student cancellation must propagate the occurrence_not_attempted basis');
 $outcomesG2 = $outcomeRows($lessonG2);
 dzn_u_fix_assert(count($outcomesG2) === 2 && (string) $outcomesG2[1]->outcome_code === 'cancelled' && (string) $outcomesG2[1]->cause_code === 'student' && (string) $outcomesG2[1]->remedy_class === 'none', 'Student cancellation must keep the remedy-free cancelled profile');
+$previewG2Delivered = $attendance->previewStatus($lessonG2, $versionG2, array('attendance_status' => 'delivered'));
+dzn_u_fix_assert(!empty($previewG2Delivered['ready']) && !empty($previewG2Delivered['proposed']['changes_outcome']) && ($previewG2Delivered['remuneration']['disposition'] ?? '') === 'payable' && ($previewG2Delivered['remuneration']['basis_code'] ?? '') === 'delivered_occurrence', 'Preview must report delivered-after-Student-cancellation as ready and payable under delivered_occurrence');
+$deliveredG2 = $attendance->applyStatus($lessonG2, $versionG2, array(
+    'attendance_status' => 'delivered',
+    'correction_reason' => 'Synthetic correction from Student cancellation back to delivered',
+    'evidence_reference' => 'ts-g2-delivered-after-cancel', 'evidence_channel' => 'staff_record',
+), dzn_u_fix_key('ts-g2-delivered-after-cancel'));
+dzn_u_fix_assert(($deliveredG2['attendance_status'] ?? '') === 'delivered' && $obligationCount($lessonG2) === 0, 'Delivered after Student cancellation must converge without creating an academy obligation');
+$outcomesG2After = $outcomeRows($lessonG2);
+dzn_u_fix_assert(count($outcomesG2After) === 3 && (string) $outcomesG2After[2]->outcome_code === 'delivered' && $outcomesG2After[2]->reconciles_completion_event_id === null && (string) $outcomesG2After[2]->cause_code === '', 'Delivered after Student cancellation must append a remedy-free delivered outcome and clear the contradiction lineage');
+$effectiveG2After = $payability->effective($lessonG2);
+dzn_u_fix_assert((string) $effectiveG2After['disposition'] === 'payable' && (string) $effectiveG2After['basis_code'] === 'delivered_occurrence', 'Delivered after Student cancellation must re-derive payable delivered_occurrence');
+$repeatG2After = $attendance->applyStatus($lessonG2, $versionG2, array(
+    'attendance_status' => 'delivered',
+    'correction_reason' => 'Synthetic repeated correction from Student cancellation back to delivered',
+    'evidence_reference' => 'ts-g2-delivered-after-cancel-repeat', 'evidence_channel' => 'staff_record',
+), dzn_u_fix_key('ts-g2-delivered-after-cancel-repeat'));
+dzn_u_fix_assert(!empty($repeatG2After['idempotent']) && count($outcomeRows($lessonG2)) === 3 && $obligationCount($lessonG2) === 0, 'Repeated delivered-after-cancellation correction must converge without new outcomes or obligations');
+$previewCause = $attendance->previewStatus($lessonG2, $versionG2, array('attendance_status' => 'delivered', 'cause_code' => 'mutual'));
+dzn_u_fix_assert(empty($previewCause['ready']) && in_array('attendance_cause_code_invalid', $previewCause['blockers'], true), 'Preview must reject a non-empty cause for a non-cancelled status');
+$previewTerminal = $attendance->previewStatus($lessonG2, $versionG2, array('attendance_status' => 'reassess'));
+dzn_u_fix_assert(empty($previewTerminal['ready']) && in_array('attendance_case_not_confirmable', $previewTerminal['blockers'], true), 'Preview must mirror terminal-case refusal for reassess after settlement');
 
 /* ---------------------------------------------------------------- emit HTTP handshake for the shell wrapper */
 function dzn_ts_cookie_nonce(int $userId, string $action): array {

@@ -17,9 +17,10 @@ use Delnavazan\Platform\Portals\PortalReadQuery;
  *   teacher_non_delivery the academy failed to deliver, academy-funded remedy owed
  *   interruption         occurrence delivered but interrupted, review material, no remedy
  *   review_required      occurrence outcome is ambiguous and must not be guessed
+ *   cancelled            occurrence was cancelled; controlled cause decides entitlement restoration
  *
- * Only `teacher_non_delivery` and `review_required` block Lesson completion, because O-D1 makes
- * `completed` mean delivered.
+ * `teacher_non_delivery`, `review_required` and `cancelled` block Lesson completion, because O-D1
+ * makes `completed` mean delivered.
  *
  * Provider observations are evidence, never authority. The evidence channel vocabulary is the
  * existing controlled set, so a later provider (for example meeting-join evidence) can be
@@ -55,7 +56,7 @@ final class CanonicalLessonDeliveryValidator {
         };
     }
 
-    public static function blocksCompletion(string $code):bool{return in_array($code,self::BLOCKING,true)||$code==='cancelled';}
+    public static function blocksCompletion(string $code):bool{return in_array($code,self::BLOCKING,true);}
     public static function codes():array{return self::CODES;}
 
     /** Hydrate and validate the complete delivery/attendance aggregate of one canonical Lesson. */

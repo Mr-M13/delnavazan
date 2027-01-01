@@ -180,7 +180,7 @@ final class AdminAttendanceConfirmationService {
                 'message' => 'Attendance status confirmed: delivered. The canonical settlement, Lesson completion and Finance position were already recorded; no duplicate outcome, completion or snapshot was created.',
             );
         }
-        if ($effective !== null && in_array($effectiveCode, array('student_no_show', 'interruption'), true)) {
+        if ($effective !== null && in_array($effectiveCode, array('student_no_show', 'interruption', 'cancelled'), true)) {
             // Establish the staff claim (and therefore the locked ended/applicable/cutover-policy
             // occurrence guard) BEFORE correcting the prior non-blocking outcome. A refused
             // occurrence can never leave a corrected delivery outcome without its attendance case.
@@ -651,23 +651,34 @@ final class AdminAttendanceConfirmationService {
         $effective = (new CanonicalLessonDeliveryGuard())->effective($lessonId);
         $effectiveCode = $effective ? (string) $effective->outcome_code : '';
         $effectiveCause = $effective && $effective->cause_code !== null ? (string) $effective->cause_code : '';
-        $effectiveProfile = $effective ? CanonicalLessonDeliveryValidator::profile($effectiveCode, $effective->cause_code === null ? null : (string) $effective->cause_code) : null;
         $blockers = array();
         $obligations = (new \Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAcademyObligationRepository());
         $obligationRows = $obligations->forLesson($lessonId);
         $existingObligation = $obligationRows !== array() ? $obligationRows[0] : null;
         $proposedProfile = null;
+        $case = (new CanonicalAttendanceRepository())->caseFor($lessonId, $scheduleVersionId, false);
+        if ($status !== 'cancelled' && $cause !== '') $blockers[] = 'attendance_cause_code_invalid';
         if ($status === 'cancelled') {
             if ($cause === '' || !in_array($cause, self::CANCEL_CAUSES, true)) $blockers[] = 'attendance_cause_code_invalid';
             else $proposedProfile = CanonicalLessonDeliveryValidator::profile('cancelled', $cause);
             if ($this->isAcademyObligationOutcome($effective) && !($effectiveCode === 'cancelled' && $effectiveCause === $cause)) $blockers[] = 'academy_obligation_cannot_be_removed';
             if (!in_array($state, array('authorised', 'completed'), true)) $blockers[] = 'canonical_lesson_cancelled';
         } elseif ($status === 'record_no_change' || $status === 'reassess') {
-            $case = (new CanonicalAttendanceRepository())->caseFor($lessonId, $scheduleVersionId, false);
             if (!$case) $blockers[] = 'canonical_attendance_case_required';
+            else {
+                $caseState = (string) $case->state;
+                if (in_array($caseState, array('settled', 'adjudicated', 'closed_no_change'), true)
+                    && !($status === 'record_no_change' && $caseState === 'closed_no_change')) {
+                    $blockers[] = 'attendance_case_not_confirmable';
+                }
+            }
         } else {
             $proposedProfile = CanonicalLessonDeliveryValidator::profile($status);
             if ($status !== $effectiveCode && $this->isAcademyObligationOutcome($effective)) $blockers[] = 'academy_obligation_cannot_be_removed';
+            if (in_array($status, array('teacher_non_delivery', 'review_required'), true) && $status !== $effectiveCode && $case
+                && in_array((string) $case->state, array('settled', 'adjudicated', 'closed_no_change'), true)) {
+                $blockers[] = 'attendance_case_not_confirmable';
+            }
         }
         $obligationRequired = $proposedProfile !== null && (string) $proposedProfile['remedy_class'] === 'academy_obligation';
         $createsObligation = $obligationRequired && $existingObligation === null;

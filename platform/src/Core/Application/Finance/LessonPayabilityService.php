@@ -12,8 +12,8 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\{FinancePayabilityReposit
  * evaluation chain is append-only with exactly one applicable row per Lesson; a `pending` disposition
  * blocks statement issuance and can never be silently treated as payable or non-payable. A canonical
  * delivery change re-derives through the same chain (§9.2), the audited operator control resolves a
- * `pending` review (§9.3), and a Lesson an issued, paid or reversed statement records only changes
- * through that statement's supersession or payment reversal (§10.6, §12.2).
+ * `pending` review (§9.3), and a Lesson an issued or paid statement records only changes through
+ * that statement's supersession or payment reversal (§10.6, §12.2).
  */
 final class LessonPayabilityService {
     private const CAPABILITY='dzn_manage_lesson_payability';
@@ -173,6 +173,7 @@ final class LessonPayabilityService {
      * replacement draft is built from the corrected payability instead of a stale line.
      */
     public function rederiveAfterDeliveryChangeWithinTransaction(int $lessonId,int $deliveryOutcomeId,int $exemptStatementId=0):?array{
+        if(!current_user_can('dzn_manage_finance_statements')&&!current_user_can(self::CAPABILITY)&&!current_user_can('dzn_manage_canonical_lesson_delivery'))throw new \RuntimeException('Unauthorized');
         if($deliveryOutcomeId<1)return null;
         if(!$this->facts->lesson($lessonId))return null;
         if(!$this->snapshots->byLessonChecked($lessonId))return null;
@@ -204,7 +205,7 @@ final class LessonPayabilityService {
         $payload=FinanceSupport::payload(array('lesson_id'=>$lessonId,'operation'=>'evaluate'));
         $command=array('command_domain'=>FinanceRule::DOMAIN,'operation'=>'evaluate','command_key_digest'=>$digest,'command_payload_digest'=>$payload,'teacher_id'=>$teacherId,'lesson_id'=>$lessonId,'evaluation_id'=>null,'override_id'=>null,'result_state'=>FinanceRule::commandSuccessState('evaluate'),'result_evaluation_id'=>null,'result_override_id'=>null,'reason_code'=>null,'created_at'=>$now,'created_by'=>$actor);
         $lock=static fn()=>FinanceSupport::lockPolicyRootThenTeacher($teacherId,$actor);
-        return FinanceSupport::runCommand($lock,'finance_payability_commands',$command,function()use($lessonId,$actor,$now,$payload,$digest,$reasonCode,$proof,$initializeOnly,&$command){
+        return FinanceSupport::runCommand($lock,'finance_payability_commands',$command,function()use($lessonId,$teacherId,$actor,$now,$payload,$digest,$reasonCode,$proof,$initializeOnly,&$command){
             return $this->appendDerivedAttempt($lessonId,$digest,$payload,$teacherId,$actor,$now,$reasonCode,$proof,$initializeOnly,$command,0);
         });
     }
@@ -285,8 +286,8 @@ final class LessonPayabilityService {
 
     /**
      * A Lesson an issued or paid statement already records may only change through that
-     * statement's own lifecycle: an issued statement needs its supersession (§10.6), and a paid (or
-     * reversed) one needs its payment reversed first — exactly as a snapshot correction is refused
+     * statement's own lifecycle: an issued statement needs its supersession (§10.6), and a paid one needs its
+     * payment reversed first — exactly as a snapshot correction is refused
      * (§12.2). The check runs under the held Teacher root and reads the statement rows without
      * mutating them. A `pending` Lesson is never inside an issued statement, so resolving it is
      * never blocked by this guard.
@@ -326,7 +327,7 @@ final class LessonPayabilityService {
             FinanceSupport::requireReason($reasonCode);
             if(!FinanceRule::operatorReason($reasonCode))throw new FinanceRefusalException('finance_vocabulary_member_not_allowed','An override reason is chosen from the declared operator set');
             $context=$this->facts->context($lessonId,true);
-            $this->assertStatementGuard($lessonId,(int)$context['teacher_id'],$exemptStatementId);
+            $this->assertStatementGuard($lessonId,(int)$context['teacher_id']);
             $current=$this->evaluations->applicable($lessonId,true);
             if(!$current)throw new FinanceRefusalException('payability_override_target_invalid','An override names the exact prior evaluation it replaces',array('teacher_id'=>(int)$context['teacher_id'],'lesson_id'=>$lessonId));
             $snapshot=$this->snapshots->byId((int)$current->snapshot_id);

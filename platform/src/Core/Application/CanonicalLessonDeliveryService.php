@@ -65,9 +65,10 @@ final class CanonicalLessonDeliveryService {
      * O-D8: explicit authorised append-only reconciliation of a historical completion.
      *
      * The immutable `completed` lifecycle event is never deleted, rewritten or mutated. This command
-     * records the corrected effective canonical delivery truth (Teacher/academy non-delivery),
-     * establishes the corresponding academy obligation, and preserves complete provenance. It never
-     * reopens the Lesson, never reschedules, never creates a remedial Lesson and never moves money.
+     * records the corrected effective canonical delivery truth (Teacher/academy non-delivery or an
+     * explicitly caused cancellation), establishes the corresponding academy obligation when the
+     * outcome profile requires one, and preserves complete provenance. It never reopens the Lesson,
+     * never reschedules, never creates a remedial Lesson and never moves money.
      */
     public function reconcile(int $lessonId,array $input,string $rawKey,?callable $beforeMutation=null):array{
         $code=(string)($input['outcome_code']??'teacher_non_delivery');

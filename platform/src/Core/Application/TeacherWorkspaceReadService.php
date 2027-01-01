@@ -489,8 +489,8 @@ final class TeacherWorkspaceReadService {
         )) ?: array();
         $result['reschedules'] = $wpdb->get_results($wpdb->prepare(
             "SELECT r.id,r.uid proposal_uid,r.lesson_id,r.state,
-                    CASE WHEN r.state='pending' AND ".LessonRescheduleService::expiredSqlCondition('r')." THEN 'expired' ELSE r.state END state_label,
-                    CASE WHEN r.state='pending' AND ".LessonRescheduleService::expiredSqlCondition('r')." THEN 'proposal_expired' ELSE r.failure_code END failure_code,
+                    CASE WHEN r.state='pending' AND NOT EXISTS (SELECT 1 FROM {$p}canonical_lesson_schedule_versions pv WHERE pv.id=r.schedule_version_id AND pv.lesson_id=r.lesson_id AND pv.applicable_slot=1 AND pv.superseded_at IS NULL) THEN 'failed' WHEN r.state='pending' AND ".LessonRescheduleService::expiredSqlCondition('r')." THEN 'expired' ELSE r.state END state_label,
+                    CASE WHEN r.state='pending' AND NOT EXISTS (SELECT 1 FROM {$p}canonical_lesson_schedule_versions pv WHERE pv.id=r.schedule_version_id AND pv.lesson_id=r.lesson_id AND pv.applicable_slot=1 AND pv.superseded_at IS NULL) THEN 'stale_schedule_version' WHEN r.state='pending' AND ".LessonRescheduleService::expiredSqlCondition('r')." THEN 'proposal_expired' ELSE r.failure_code END failure_code,
                     r.expires_at,r.created_at,r.proposed_starts_at_utc,r.proposed_ends_at_utc,r.schedule_timezone,
                     COALESCE(NULLIF(s.display_name,''),'Student') student_name,
                     COALESCE(NULLIF(c.name_en,''),c.name_fa,'Class') course_name
@@ -521,7 +521,7 @@ final class TeacherWorkspaceReadService {
         )) ?: array();
         foreach ($pending as $row) $tasks[] = array('task' => 'Booking request awaiting a Teacher decision', 'created_at' => (string) $row->created_at, 'priority' => 'high', 'status' => 'Pending', 'action' => 'Open booking request', 'url' => admin_url('admin.php?page=dzn-booking-requests&id=' . (int) ($row->booking_request_id ?? $row->id)));
         $reschedules = $wpdb->get_results($wpdb->prepare(
-            "SELECT id,created_at,state,lesson_id,CASE WHEN state='pending' AND ".LessonRescheduleService::expiredSqlCondition()." THEN 'expired' ELSE state END state_label FROM {$p}lesson_reschedule_proposals WHERE teacher_id=%d AND state IN ('pending','rejected','failed') ORDER BY created_at DESC LIMIT 10",
+            "SELECT id,created_at,state,lesson_id,CASE WHEN state='pending' AND NOT EXISTS (SELECT 1 FROM {$p}canonical_lesson_schedule_versions pv WHERE pv.id=lesson_reschedule_proposals.schedule_version_id AND pv.lesson_id=lesson_reschedule_proposals.lesson_id AND pv.applicable_slot=1 AND pv.superseded_at IS NULL) THEN 'failed' WHEN state='pending' AND ".LessonRescheduleService::expiredSqlCondition()." THEN 'expired' ELSE state END state_label FROM {$p}lesson_reschedule_proposals WHERE teacher_id=%d AND state IN ('pending','rejected','failed') ORDER BY created_at DESC LIMIT 10",
             $teacherId
         )) ?: array();
         foreach ($reschedules as $row) {
@@ -928,7 +928,7 @@ final class TeacherWorkspaceReadService {
             $teachers[(int) $row->teacher_id]['outstanding_requests'] = (int) $row->c;
             $teachers[(int) $row->teacher_id]['oldest_request'] = (string) $row->oldest;
         }
-        $pendingReschedules = $wpdb->get_results("SELECT teacher_id,COUNT(*) c FROM {$p}lesson_reschedule_proposals WHERE teacher_id IN ({$marks}) AND state='pending' AND ".LessonRescheduleService::pendingSqlCondition()." GROUP BY teacher_id") ?: array();
+        $pendingReschedules = $wpdb->get_results("SELECT teacher_id,COUNT(*) c FROM {$p}lesson_reschedule_proposals WHERE teacher_id IN ({$marks}) AND state='pending' AND ".LessonRescheduleService::pendingSqlCondition()." AND EXISTS (SELECT 1 FROM {$p}canonical_lesson_schedule_versions pv WHERE pv.id=lesson_reschedule_proposals.schedule_version_id AND pv.lesson_id=lesson_reschedule_proposals.lesson_id AND pv.applicable_slot=1 AND pv.superseded_at IS NULL) GROUP BY teacher_id") ?: array();
         foreach ($pendingReschedules as $row) $teachers[(int) $row->teacher_id]['pending_reschedules'] = (int) $row->c;
         $replacementRows = $wpdb->get_results("SELECT teacher_id,COUNT(*) c FROM {$p}lessons WHERE teacher_id IN ({$marks}) AND lesson_type='replacement' AND lifecycle_state='authorised' AND archived_at IS NULL GROUP BY teacher_id") ?: array();
         foreach ($replacementRows as $row) $teachers[(int) $row->teacher_id]['replacement_lessons'] = (int) $row->c;

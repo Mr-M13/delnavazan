@@ -227,8 +227,9 @@ final class LessonRescheduleService {
             ));
             $row=$this->store->proposal($id);
             $this->event($row,'proposed',null,self::STATE_PENDING,$kind==='replacement'?'teacher_replacement_proposed':'teacher_reschedule_proposed',$digest,$teacherUserId,null,$now);
+            $response=$this->row($row,$kind)+array('idempotent'=>false,'kind'=>$kind,'outside_availability_confirmed'=>$outsideAvailabilityConfirmed);
             $this->store->commit();
-            return $this->row($row)+array('idempotent'=>false,'kind'=>$kind,'outside_availability_confirmed'=>$outsideAvailabilityConfirmed);
+            return $response;
         }catch(\Throwable $e){
             $this->store->rollback();
             if($this->store->duplicate($e)==='command_key_digest'&&($winner=$this->store->proposalByCommandDigest($digest)))return $this->row($winner)+array('idempotent'=>true);
@@ -333,9 +334,6 @@ final class LessonRescheduleService {
         if($existing=$this->store->proposalByDecisionDigest($decisionDigest)){
             return $this->decisionReplay($existing,$studentId,$proposalUid,$decision);
         }
-        $now=$this->now();
-        $nowTimestamp=strtotime($now.' UTC');
-        if($nowTimestamp===false)$nowTimestamp=(int)($this->clock)();
         $this->store->begin();
         try{
             // Proposal row is the outermost application lock. All canonical work below happens
@@ -346,27 +344,43 @@ final class LessonRescheduleService {
             $state=(string)$proposal->state;
             if(in_array($state,array(self::STATE_ACCEPTED,self::STATE_REJECTED,self::STATE_FAILED,self::STATE_CANCELLED,self::STATE_COMMITTING),true)){
                 if((string)($proposal->decision_key_digest??'')===$decisionDigest){
+                    $replay=$this->decisionReplay($proposal,$studentId,$proposalUid,$decision);
                     $this->store->commit();
-                    return $this->decisionReplay($proposal,$studentId,$proposalUid,$decision);
+                    return $replay;
                 }
                 throw new \InvalidArgumentException('reschedule_proposal_already_decided');
             }
             if(self::STATE_PENDING!==$state)throw new \InvalidArgumentException('reschedule_proposal_already_decided');
+            // The effective deadline is evaluated only after the proposal row lock is held.
+            $now=$this->now();
+            $nowTimestamp=strtotime($now.' UTC');
+            if($nowTimestamp===false)$nowTimestamp=(int)($this->clock)();
             if(self::proposalExpired((string)$proposal->proposed_starts_at_utc,$proposal->expires_at===null?null:(string)$proposal->expires_at,$nowTimestamp))throw new \InvalidArgumentException('reschedule_proposal_expired');
 
             if('reject'===$decision){
+                $kind=$this->store->proposalKind((int)$proposal->id);
                 $this->store->updateProposal((int)$proposal->id,(int)$proposal->version,array('state'=>self::STATE_REJECTED,'pending_slot'=>null,'decision_key_digest'=>$decisionDigest,'decided_at'=>$now,'decided_by'=>$authenticatedUserId,'updated_at'=>$now,'updated_by'=>$authenticatedUserId));
                 $this->event($proposal,'rejected',self::STATE_PENDING,self::STATE_REJECTED,'student_reschedule_rejected',$decisionDigest,$authenticatedUserId,null,$now);
                 $this->notify((int)$proposal->id,'rejected','teacher',(string)$proposal->uid);
+                $snapshot=clone $proposal;
+                $snapshot->state=self::STATE_REJECTED;
+                $snapshot->failure_code=null;
+                $snapshot->decided_at=$now;
+                $response=$this->row($snapshot,$kind)+array('idempotent'=>false);
                 $this->store->commit();
                 $this->escalateAfterRejection($proposal);
-                return $this->row($this->store->proposal((int)$proposal->id))+array('idempotent'=>false);
+                return $response;
             }
 
             // Student scheduling root precedes the identity root and the Teacher root. Acquire it
             // before the final Student-conflict query so two accepted changes cannot pass the
             // same conflict window concurrently.
             $this->store->ensureAndLockStudentRoot($studentId,$now,$authenticatedUserId);
+            // A wait on the Student root lock can consume the remaining response window.
+            $now=$this->now();
+            $nowTimestamp=strtotime($now.' UTC');
+            if($nowTimestamp===false)$nowTimestamp=(int)($this->clock)();
+            if(self::proposalExpired((string)$proposal->proposed_starts_at_utc,$proposal->expires_at===null?null:(string)$proposal->expires_at,$nowTimestamp))throw new \InvalidArgumentException('reschedule_proposal_expired');
             $context=$this->store->lessonContext((int)$proposal->lesson_id);
             if(!$context||(int)$context->schedule_version_id!==(int)$proposal->schedule_version_id)throw new \InvalidArgumentException('stale_schedule_version');
             if($this->store->studentConflict($studentId,(string)$proposal->proposed_starts_at_utc,(string)$proposal->proposed_occupied_ends_at_utc,(int)$proposal->lesson_id))throw new \InvalidArgumentException('student_slot_conflict');
@@ -375,6 +389,11 @@ final class LessonRescheduleService {
             if(($this->teacherConflict)((int)$proposal->teacher_id,(string)$proposal->proposed_starts_at_utc,(string)$proposal->proposed_occupied_ends_at_utc,(int)$proposal->lesson_id,(int)($context->booking_request_id??0)))throw new \InvalidArgumentException('teacher_slot_conflict');
 
             $kind=$this->store->proposalKind((int)$proposal->id);
+            // Recheck immediately before any canonical lock acquisition/commit work.
+            $now=$this->now();
+            $nowTimestamp=strtotime($now.' UTC');
+            if($nowTimestamp===false)$nowTimestamp=(int)($this->clock)();
+            if(self::proposalExpired((string)$proposal->proposed_starts_at_utc,$proposal->expires_at===null?null:(string)$proposal->expires_at,$nowTimestamp))throw new \InvalidArgumentException('reschedule_proposal_expired');
             $proposalVersion=(int)$proposal->version;
             if($kind==='replacement'){
                 $this->assertReplacementEligible($context);
@@ -446,8 +465,14 @@ final class LessonRescheduleService {
                 'next_attempt_at'=>$now,'lease_token_digest'=>null,'lease_expires_at'=>null,'last_error_code'=>null,'completed_at'=>null,
                 'created_at'=>$now,'updated_at'=>$now,
             ));
+            $snapshot=clone $proposal;
+            $snapshot->state=self::STATE_ACCEPTED;
+            $snapshot->failure_code=null;
+            $snapshot->result_schedule_version_id=$versionId;
+            $snapshot->decided_at=$now;
+            $response=$this->row($snapshot,$kind)+array('idempotent'=>false,'kind'=>$kind);
             $this->store->commit();
-            return $this->row($this->store->proposal((int)$proposal->id))+array('idempotent'=>false,'kind'=>$kind);
+            return $response;
         }catch(\Throwable $e){
             $this->store->rollback();
             if($this->store->duplicate($e)==='decision_key_digest'&&($winner=$this->store->proposalByDecisionDigest($decisionDigest))){
@@ -458,7 +483,7 @@ final class LessonRescheduleService {
             // request the Student will see forever. The Teacher is prompted to send a fresh time.
             $permanent=array(
                 'teacher_unavailable','lesson_not_schedulable','delivery_outcome_exists','enrolment_not_schedulable','term_not_current',
-                'schedule_start_not_future','reschedule_start_not_future','reschedule_proposal_expired','schedule_unchanged','stale_teacher_assignment',
+                'schedule_start_not_future','reschedule_start_not_future','reschedule_proposal_expired','schedule_unchanged','stale_teacher_assignment','stale_schedule_version',
                 'teacher_not_available','canonical_lesson_required','canonical_enrolment_required',
                 'replacement_already_issued','replacement_already_confirmed','replacement_not_owed_delivered','replacement_academy_owed',
                 'attendance_outcome_disputed','replacement_attendance_unresolved','attendance_outcome_final','replacement_entitlement_exhausted',
@@ -524,10 +549,15 @@ final class LessonRescheduleService {
             $proposal=$this->store->proposalByUid($proposalUid,true);
             if(!$proposal)throw new \InvalidArgumentException('reschedule_proposal_not_found');
             if((string)$proposal->state!==self::STATE_PENDING)throw new \InvalidArgumentException('reschedule_proposal_already_decided');
+            $kind=$this->store->proposalKind((int)$proposal->id);
             $this->store->updateProposal((int)$proposal->id,(int)$proposal->version,array('state'=>self::STATE_CANCELLED,'pending_slot'=>null,'decision_key_digest'=>$digest,'decided_at'=>$now,'decided_by'=>$actor,'updated_at'=>$now,'updated_by'=>$actor));
             $this->event($proposal,'cancelled',self::STATE_PENDING,self::STATE_CANCELLED,'administrator_reschedule_cancelled',$digest,$actor,null,$now);
+            $snapshot=clone $proposal;
+            $snapshot->state=self::STATE_CANCELLED;
+            $snapshot->decided_at=$now;
+            $response=$this->row($snapshot,$kind)+array('idempotent'=>false);
             $this->store->commit();
-            return $this->row($this->store->proposal((int)$proposal->id))+array('idempotent'=>false);
+            return $response;
         }catch(\Throwable $e){
             $this->store->rollback();
             throw $e;
@@ -620,15 +650,16 @@ final class LessonRescheduleService {
         return $this->row($proposal)+array('idempotent'=>true);
     }
 
-    private function row(?object $row):array{
+    private function row(?object $row,?string $kind=null):array{
         if(!$row)throw new \RuntimeException('reschedule_proposal_not_found');
         return array(
             'proposal_uid'=>(string)$row->uid,'lesson_id'=>(int)$row->lesson_id,'student_id'=>(int)$row->student_id,'teacher_id'=>(int)$row->teacher_id,
-            'state'=>(string)$row->state,'kind'=>$this->store->proposalKind((int)$row->id),'failure_code'=>$row->failure_code===null?null:(string)$row->failure_code,
+            'state'=>(string)$row->state,'kind'=>$kind??$this->store->proposalKind((int)$row->id),'failure_code'=>$row->failure_code===null?null:(string)$row->failure_code,
             'starts_at_utc'=>(string)$row->proposed_starts_at_utc,'ends_at_utc'=>(string)$row->proposed_ends_at_utc,
             'schedule_timezone'=>(string)$row->schedule_timezone,'local_wall_date'=>(string)$row->local_wall_date,'local_wall_time'=>(string)$row->local_wall_time,
-            'current_schedule_version_id'=>(int)$row->schedule_version_id,'result_schedule_version_id'=>$row->result_schedule_version_id===null?null:(int)$row->result_schedule_version_id,
-            'created_at'=>(string)$row->created_at,'decided_at'=>$row->decided_at===null?null:(string)$row->decided_at,
+            'current_schedule_version_id'=>(int)$row->schedule_version_id,'result_schedule_version_id'=>($row->result_schedule_version_id??null)===null?null:(int)$row->result_schedule_version_id,
+            'expires_at'=>($row->expires_at??null)===null?null:(string)$row->expires_at,
+            'created_at'=>(string)$row->created_at,'decided_at'=>($row->decided_at??null)===null?null:(string)$row->decided_at,
         );
     }
 

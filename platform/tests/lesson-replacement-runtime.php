@@ -42,6 +42,27 @@ function dzn_rr_principal(int $entityId,string $kind):int{
     return (int)$userId;
 }
 
+function dzn_rr_start_lock_helper(array $extra): array {
+    $env = getenv();
+    if (!is_array($env)) $env = array();
+    $env = array_merge($env, array(
+        'DZN_LESSON_REPLACEMENT_LOCK' => 'authority',
+        'DZN_WP_ROOT' => ABSPATH,
+    ), $extra);
+    $proc = proc_open(array(PHP_BINARY, __DIR__ . '/lesson-replacement-lock-helper.php'), array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes, null, $env);
+    if (!is_resource($proc)) throw new RuntimeException('replacement lock helper could not start');
+    return array('proc' => $proc, 'pipes' => $pipes);
+}
+function dzn_rr_finish_helper(array $child): array {
+    $stdout = (string) stream_get_contents($child['pipes'][1]);
+    $stderr = (string) stream_get_contents($child['pipes'][2]);
+    fclose($child['pipes'][1]);
+    fclose($child['pipes'][2]);
+    $exit = proc_close($child['proc']);
+    $decoded = json_decode(trim($stdout), true);
+    return array('exit' => $exit, 'stdout' => $stdout, 'stderr' => $stderr, 'result' => is_array($decoded) ? $decoded : null);
+}
+
 // Use a presumed-completed canonical occurrence produced by the attendance runtime. Its
 // disposable delivery/attendance projections are cleared so it represents silence + a later
 // Student missed-class report, not a delivered class.
@@ -380,5 +401,101 @@ try{$service->decideForStudent((int)$futureLesson->student_id,(string)$boundaryP
 dzn_rr_assert($boundaryError instanceof Throwable&&$boundaryError->getMessage()==='reschedule_proposal_expired','the decision guard must refuse a past-start proposal while expires_at is future');
 $boundaryState=$wpdb->get_row($wpdb->prepare("SELECT state,failure_code FROM {$p}lesson_reschedule_proposals WHERE uid=%s LIMIT 1",(string)$boundaryProposal['proposal_uid']));
 dzn_rr_assert($boundaryState instanceof stdClass&&(string)$boundaryState->state==='failed'&&(string)$boundaryState->failure_code==='reschedule_proposal_expired','the refused boundary proposal must close as failed with its effective-expiry reason');
+
+// A proposal whose exact schedule version has been superseded must not remain actionable: the
+// Student read excludes it, the confirmed stale mismatch closes it failed with its reason, and
+// the Teacher attention reveals that reason.
+wp_set_current_user($futureTeacherUserId);
+$staleVersionKey='reschedule-runtime-stale-version-'.wp_generate_uuid4();
+$staleVersionProposal=$service->propose((string)$futureLesson->lesson_uid,(string)$futureLesson->version_uid,array(
+    'timezone'=>'UTC','calendar'=>'gregorian','local_date'=>$futureSlot['date'],'local_time'=>$futureSlot['time'],
+),$staleVersionKey);
+dzn_rr_assert((string)$staleVersionProposal['state']==='pending','the stale-version fixture proposal must start pending');
+$wpdb->update($p.'lesson_reschedule_proposals',array('schedule_version_id'=>(int)$futureLesson->version_id+1000000),array('uid'=>(string)$staleVersionProposal['proposal_uid']));
+wp_set_current_user($futureStudentUserId);
+$hiddenStaleStudentRead=(new PortalAuthenticatedReadService())->student();
+dzn_rr_assert(empty(array_filter($hiddenStaleStudentRead['reschedule_proposals'],static fn($row)=>(string)($row['proposal_uid']??'')===(string)$staleVersionProposal['proposal_uid'])),'a superseded-version proposal must leave the Student actionable list');
+wp_set_current_user($futureTeacherUserId);
+$hiddenStalePending=(new \Delnavazan\Platform\Core\Application\TeacherRescheduleAttentionReadService())->ownPending();
+dzn_rr_assert(empty(array_filter($hiddenStalePending,static fn($row)=>(string)($row['proposal_uid']??'')===(string)$staleVersionProposal['proposal_uid'])),'a superseded-version proposal must leave the Teacher actionable pending list');
+$staleVersionError=null;
+wp_set_current_user($futureStudentUserId);
+try{$service->decideForStudent((int)$futureLesson->student_id,(string)$staleVersionProposal['proposal_uid'],'accept','reschedule-runtime-stale-version-decision-'.wp_generate_uuid4());}catch(Throwable $error){$staleVersionError=$error;}
+dzn_rr_assert($staleVersionError instanceof Throwable&&$staleVersionError->getMessage()==='stale_schedule_version','acceptance of a superseded schedule version must refuse with stale_schedule_version');
+$staleVersionState=$wpdb->get_row($wpdb->prepare("SELECT state,failure_code FROM {$p}lesson_reschedule_proposals WHERE uid=%s LIMIT 1",(string)$staleVersionProposal['proposal_uid']));
+dzn_rr_assert($staleVersionState instanceof stdClass&&(string)$staleVersionState->state==='failed'&&(string)$staleVersionState->failure_code==='stale_schedule_version','the confirmed stale-version proposal must close failed with stale_schedule_version');
+wp_set_current_user($futureTeacherUserId);
+$staleVersionAttention=(new \Delnavazan\Platform\Core\Application\TeacherRescheduleAttentionReadService())->own();
+$staleAttentionRow=null;
+foreach($staleVersionAttention as $row){if((string)($row['proposal_uid']??'')===(string)$staleVersionProposal['proposal_uid'])$staleAttentionRow=$row;}
+dzn_rr_assert(is_array($staleAttentionRow)&&(string)$staleAttentionRow['proposal_state']==='failed'&&(string)$staleAttentionRow['failure_code']==='stale_schedule_version','the Teacher attention must record stale_schedule_version for the closed proposal');
+
+// Teacher proposal replay: live, failed, cancelled/superseded and effectively expired rows must
+// produce different persisted states and next-step notices.
+$proposalOutcomeMethod=new ReflectionMethod(\Delnavazan\Platform\Portals\LessonRescheduleController::class,'proposalOutcome');
+$proposalOutcomeMethod->setAccessible(true);
+$proposalInput=array('timezone'=>'UTC','calendar'=>'gregorian','local_date'=>$futureSlot['date'],'local_time'=>$futureSlot['time']);
+wp_set_current_user($futureTeacherUserId);
+$liveReplayKey='reschedule-runtime-live-replay-'.wp_generate_uuid4();
+$liveReplayProposal=$service->propose((string)$futureLesson->lesson_uid,(string)$futureLesson->version_uid,$proposalInput,$liveReplayKey);
+$liveReplay=$service->propose((string)$futureLesson->lesson_uid,(string)$futureLesson->version_uid,$proposalInput,$liveReplayKey);
+$liveNotice=$proposalOutcomeMethod->invoke(null,$liveReplay);
+dzn_rr_assert($liveReplay['idempotent']===true&&(string)$liveReplay['state']==='pending'&&(string)($liveReplay['expires_at']??'')!==''&&$liveNotice[1]===false&&str_contains((string)$liveNotice[0],'پرتال هنرجو نمایش داده می‌شود'),'a live Teacher replay must report the persisted pending proposal as visible');
+$wpdb->update($p.'lesson_reschedule_proposals',array('expires_at'=>gmdate('Y-m-d H:i:s',time()-60)),array('uid'=>(string)$liveReplayProposal['proposal_uid']));
+$expiredReplay=$service->propose((string)$futureLesson->lesson_uid,(string)$futureLesson->version_uid,$proposalInput,$liveReplayKey);
+$expiredNotice=$proposalOutcomeMethod->invoke(null,$expiredReplay);
+dzn_rr_assert($expiredReplay['idempotent']===true&&(string)$expiredReplay['state']==='pending'&&$expiredNotice[1]===true&&str_contains((string)$expiredNotice[0],'مهلت پاسخ')&&str_contains((string)$expiredNotice[0],'نمایش داده نمی‌شود'),'an effectively expired Teacher replay must not claim Student visibility');
+$failedReplay=$service->propose((string)$futureLesson->lesson_uid,(string)$futureLesson->version_uid,$proposalInput,$staleVersionKey);
+$failedNotice=$proposalOutcomeMethod->invoke(null,$failedReplay);
+dzn_rr_assert($failedReplay['idempotent']===true&&(string)$failedReplay['state']==='failed'&&(string)$failedReplay['failure_code']==='stale_schedule_version'&&$failedNotice[1]===true&&str_contains((string)$failedNotice[0],'دیگر در انتظار پاسخ هنرجو نیست'),'a failed Teacher replay must report the closed state and reason');
+$cancelledReplayKey='reschedule-runtime-cancelled-replay-'.wp_generate_uuid4();
+$cancelledProposal=$service->propose((string)$futureLesson->lesson_uid,(string)$futureLesson->version_uid,$proposalInput,$cancelledReplayKey);
+$replacementProposal=$service->propose((string)$futureLesson->lesson_uid,(string)$futureLesson->version_uid,$proposalInput,'reschedule-runtime-replaced-'.wp_generate_uuid4());
+$cancelledReplay=$service->propose((string)$futureLesson->lesson_uid,(string)$futureLesson->version_uid,$proposalInput,$cancelledReplayKey);
+$cancelledNotice=$proposalOutcomeMethod->invoke(null,$cancelledReplay);
+dzn_rr_assert((string)$cancelledProposal['state']==='pending'&&(string)$replacementProposal['state']==='pending'&&$cancelledReplay['idempotent']===true&&(string)$cancelledReplay['state']==='cancelled'&&$cancelledNotice[1]===true&&str_contains((string)$cancelledNotice[0],'دیگر در انتظار پاسخ هنرجو نیست'),'a cancelled/superseded Teacher replay must report the closed state, not Student visibility');
+
+// A Student decision that waits on the proposal row lock across the effective deadline must be
+// refused before it can record a rejection or queue Teacher notices.
+wp_set_current_user($futureTeacherUserId);
+$lockProposal=$service->propose((string)$futureLesson->lesson_uid,(string)$futureLesson->version_uid,$proposalInput,'reschedule-runtime-lock-proposal-'.wp_generate_uuid4());
+$wpdb->update($p.'lesson_reschedule_proposals',array('expires_at'=>gmdate('Y-m-d H:i:s',time()+3)),array('uid'=>(string)$lockProposal['proposal_uid']));
+$lockBase=rtrim(sys_get_temp_dir(),'/').'/dzn-rr-lock-'.bin2hex(random_bytes(6));
+$lockMarker=$lockBase.'.locked';$lockRelease=$lockBase.'.release';
+$lockHelper=dzn_rr_start_lock_helper(array('DZN_RACE_PROPOSAL_UID'=>(string)$lockProposal['proposal_uid'],'DZN_RACE_LOCKED'=>$lockMarker,'DZN_RACE_RELEASE'=>$lockRelease));
+$deadline=microtime(true)+10.0;while(!is_file($lockMarker)&&microtime(true)<$deadline)usleep(20000);
+dzn_rr_assert(is_file($lockMarker),'the proposal lock helper must acquire the row lock');
+$releaser=proc_open(array(PHP_BINARY,'-r','usleep(4000000); file_put_contents($argv[1], "go");',$lockRelease),array(1=>array('pipe','w'),2=>array('pipe','w')),$releasePipes,null,getenv()?:array());
+dzn_rr_assert(is_resource($releaser),'the proposal lock releaser must start');
+wp_set_current_user($futureStudentUserId);
+$lockDecisionError=null;
+try{$service->decideForStudent((int)$futureLesson->student_id,(string)$lockProposal['proposal_uid'],'reject','reschedule-runtime-lock-decision-'.wp_generate_uuid4());}catch(Throwable $error){$lockDecisionError=$error;}
+$lockHelperResult=dzn_rr_finish_helper($lockHelper);
+$releaseOut=(string)stream_get_contents($releasePipes[1]);$releaseErr=(string)stream_get_contents($releasePipes[2]);fclose($releasePipes[1]);fclose($releasePipes[2]);$releaseExit=proc_close($releaser);
+@unlink($lockMarker);@unlink($lockRelease);
+dzn_rr_assert($lockHelperResult['exit']===0&&!empty($lockHelperResult['result']['ok'])&&$releaseExit===0,'the proposal lock helper/releaser must finish cleanly: '.$releaseOut.$releaseErr);
+dzn_rr_assert($lockDecisionError instanceof Throwable&&$lockDecisionError->getMessage()==='reschedule_proposal_expired','a decision waiting on the proposal lock past expiry must be refused');
+$lockedState=$wpdb->get_row($wpdb->prepare("SELECT id,state,failure_code FROM {$p}lesson_reschedule_proposals WHERE uid=%s LIMIT 1",(string)$lockProposal['proposal_uid']));
+dzn_rr_assert($lockedState instanceof stdClass&&(string)$lockedState->state==='failed'&&(string)$lockedState->failure_code==='reschedule_proposal_expired','a decision waiting past expiry must close the proposal failed');
+dzn_rr_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lesson_reschedule_notifications WHERE proposal_id=%d",(int)$lockedState->id))===0,'a decision refused for expiry after lock wait must not enqueue Teacher notices');
+
+// Projection-read failure after a committed decision must not report a false outcome or duplicate
+// the canonical revision/calendar job. The filter blocks only a non-lock proposal-by-id read that
+// the committed response path must no longer require.
+wp_set_current_user($futureTeacherUserId);
+$projectionRequestKey='reschedule-runtime-projection-'.wp_generate_uuid4();
+$projectionProposal=$service->propose((string)$futureLesson->lesson_uid,(string)$futureLesson->version_uid,$proposalInput,$projectionRequestKey);
+$projectionFailureFilter=static function($query) use ($p): string {
+    $sql=(string)$query;
+    if(str_contains($sql,'FROM '.$p.'lesson_reschedule_proposals WHERE id=')&&!str_contains($sql,'FOR UPDATE'))return 'SELECT id FROM '.$p.'__missing_projection_probe LIMIT 1';
+    return $sql;
+};
+add_filter('query',$projectionFailureFilter,10,1);
+$projectionError=null;$projectionResult=null;
+wp_set_current_user($futureStudentUserId);
+try{$projectionResult=$service->decideForStudent((int)$futureLesson->student_id,(string)$projectionProposal['proposal_uid'],'accept','reschedule-runtime-projection-decision-'.wp_generate_uuid4());}catch(Throwable $error){$projectionError=$error;}finally{remove_filter('query',$projectionFailureFilter,10);}
+dzn_rr_assert($projectionError===null&&is_array($projectionResult)&&(string)$projectionResult['state']==='accepted'&&(string)($projectionResult['kind']??'')==='reschedule','a post-commit projection read failure must not fail the committed acceptance');
+$projectionRow=$wpdb->get_row($wpdb->prepare("SELECT id,state,result_schedule_version_id FROM {$p}lesson_reschedule_proposals WHERE uid=%s LIMIT 1",(string)$projectionProposal['proposal_uid']));
+dzn_rr_assert($projectionRow instanceof stdClass&&(string)$projectionRow->state==='accepted'&&(int)$projectionRow->result_schedule_version_id>0&&(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lesson_reschedule_calendar_jobs WHERE proposal_id=%d",(int)$projectionRow->id))===1,'the committed acceptance must preserve exactly one result and calendar job');
 
 echo "Lesson replacement runtime: PASS\n";

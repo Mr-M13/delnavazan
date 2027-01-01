@@ -1047,6 +1047,7 @@ final class StudentWorkspaceReadService {
              LEFT JOIN {$this->p}teachers t ON t.id=rp.teacher_id
              WHERE rp.student_id=%d AND rp.state IN ('pending','committing')
                AND (rp.state='committing' OR ".LessonRescheduleService::pendingSqlCondition('rp').")
+               AND EXISTS (SELECT 1 FROM {$this->p}canonical_lesson_schedule_versions pv WHERE pv.id=rp.schedule_version_id AND pv.lesson_id=rp.lesson_id AND pv.applicable_slot=1 AND pv.superseded_at IS NULL)
              ORDER BY rp.created_at DESC,rp.id DESC LIMIT 25",
             $studentId
         )) ?: array();
@@ -1068,6 +1069,7 @@ final class StudentWorkspaceReadService {
         global $wpdb;
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT rp.id,rp.uid,rp.lesson_id,rp.state,rp.proposed_starts_at_utc,rp.schedule_timezone,rp.expires_at,rp.created_at,rp.failure_code,rp.decided_at,
+                    (SELECT COUNT(*) FROM {$this->p}canonical_lesson_schedule_versions pv WHERE pv.id=rp.schedule_version_id AND pv.lesson_id=rp.lesson_id AND pv.applicable_slot=1 AND pv.superseded_at IS NULL) version_applicable,
                     COALESCE(NULLIF(c.name_en,''),c.name_fa) course_name,
                     COALESCE(NULLIF(t.display_name,''),NULLIF(t.english_name,''),t.persian_name) teacher_name
              FROM {$this->p}lesson_reschedule_proposals rp
@@ -1080,10 +1082,11 @@ final class StudentWorkspaceReadService {
         )) ?: array();
         $now = time();
         foreach ($rows as $row) {
-            $expired = (string) $row->state === 'pending'
+            $staleVersion = (string) $row->state === 'pending' && (int) ($row->version_applicable ?? 0) === 0;
+            $expired = (string) $row->state === 'pending' && !$staleVersion
                 && LessonRescheduleService::proposalExpired((string) $row->proposed_starts_at_utc, $row->expires_at === null ? null : (string) $row->expires_at, $now);
-            $row->state_label = $expired ? 'expired' : (string) $row->state;
-            $row->failure_code = $expired ? 'proposal_expired' : (($row->failure_code === null || $row->failure_code === '') ? '' : (string) $row->failure_code);
+            $row->state_label = $staleVersion ? 'failed' : ($expired ? 'expired' : (string) $row->state);
+            $row->failure_code = $staleVersion ? 'stale_schedule_version' : ($expired ? 'proposal_expired' : (($row->failure_code === null || $row->failure_code === '') ? '' : (string) $row->failure_code));
             $row->label = (string) ($row->course_name ?: 'Class') . ' · proposed ' . $this->zonedDateTime((string) $row->proposed_starts_at_utc, (string) $row->schedule_timezone) . ($row->schedule_timezone ? ' ' . (string) $row->schedule_timezone : '');
         }
         return $rows;

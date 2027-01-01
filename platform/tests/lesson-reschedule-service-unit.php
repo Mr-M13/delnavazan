@@ -30,27 +30,42 @@ namespace {
         public array $studentConflicts = array();
         public bool $atomic = false;
         public bool $failAcceptedNotification = false;
+        public bool $failProjectionAfterCommit = false;
+        public bool $committed = false;
+        public $onProposalLock = null;
+        public $onEnsureStudentRoot = null;
         public int $canonicalRevision = 0;
         public string $lastTransaction = '';
         private array $snapshot = array();
         private int $sequence = 0;
         public function begin():void {
+            $this->committed = false;
             if ($this->atomic) { $this->snapshot = array($this->proposals, $this->events, $this->notifications, $this->calendarJobs); }
         }
-        public function commit():void { $this->lastTransaction = 'commit'; }
+        public function commit():void { $this->lastTransaction = 'commit'; $this->committed = true; }
         public function rollback():void {
             if ($this->atomic) { $this->proposals = $this->snapshot[0]; $this->events = $this->snapshot[1]; $this->notifications = $this->snapshot[2]; $this->calendarJobs = $this->snapshot[3]; }
             $this->canonicalRevision = 0;
+            $this->committed = false;
             $this->lastTransaction = 'rollback';
         }
-        public function proposalByUid(string $uid, bool $lock = false):?object { foreach ($this->proposals as $row) { if ($row->uid === $uid) return $row; } return null; }
+        public function proposalByUid(string $uid, bool $lock = false):?object {
+            if ($lock && is_callable($this->onProposalLock)) { $hook = $this->onProposalLock; $hook(); }
+            foreach ($this->proposals as $row) { if ($row->uid === $uid) return $row; } return null;
+        }
         public function proposalByCommandDigest(string $digest):?object { foreach ($this->proposals as $row) { if ($row->command_key_digest === $digest) return $row; } return null; }
         public function proposalByDecisionDigest(string $digest):?object { foreach ($this->proposals as $row) { if (($row->decision_key_digest ?? null) === $digest) return $row; } return null; }
-        public function proposal(int $id, bool $lock = false):?object { foreach ($this->proposals as $row) { if ((int) $row->id === $id) return $row; } return null; }
+        public function proposal(int $id, bool $lock = false):?object {
+            if (!$lock && $this->failProjectionAfterCommit && $this->committed) throw new RuntimeException('projection_read_failed');
+            foreach ($this->proposals as $row) { if ((int) $row->id === $id) return $row; } return null;
+        }
         public function pendingForStudent(int $studentId):array { return array_values(array_filter($this->proposals, static fn($row) => (int) $row->student_id === $studentId && $row->state === 'pending')); }
         public function pendingForLesson(int $lessonId, bool $lock = false):?object { foreach ($this->proposals as $row) { if ((int) $row->lesson_id === $lessonId && $row->state === 'pending') return $row; } return null; }
         public function proposalRejectionCount(int $lessonId):int { return count(array_filter($this->proposals, static fn($row) => (int) $row->lesson_id === $lessonId && $row->state === 'rejected')); }
-        public function proposalKind(int $proposalId):string { return $this->proposalKinds[(int) $proposalId] ?? 'reschedule'; }
+        public function proposalKind(int $proposalId):string {
+            if ($this->failProjectionAfterCommit && $this->committed) throw new RuntimeException('projection_read_failed');
+            return $this->proposalKinds[(int) $proposalId] ?? 'reschedule';
+        }
         public function replacementFacts(int $lessonId,int $termId):array { return $this->replacementFactsData; }
         public function lessonContext(int $lessonId):?object { foreach ($this->proposals as $row) { if ((int) $row->lesson_id === $lessonId) return $this->context; } return $this->context; }
         public function lessonContextByUid(string $lessonUid):?object { return $lessonUid === $this->context->lesson_uid ? $this->context : null; }
@@ -72,7 +87,9 @@ namespace {
         public function pendingCalendarJobs(int $limit = 10):array { return $this->calendarJobs; }
         public function calendarJob(int $id, bool $lock = false):?object { foreach ($this->calendarJobs as $job) { if ((int) $job->id === $id) return $job; } return null; }
         public function updateCalendarJob(int $id, array $data):int { foreach ($this->calendarJobs as $i => $job) { if ((int) $job->id === $id) { $this->calendarJobs[$i] = (object) array_merge((array) $job, $data); return 1; } } return 0; }
-        public function ensureAndLockStudentRoot(int $studentId, string $now, int $actor):void {}
+        public function ensureAndLockStudentRoot(int $studentId, string $now, int $actor):void {
+            if (is_callable($this->onEnsureStudentRoot)) { $hook = $this->onEnsureStudentRoot; $hook(); }
+        }
         public function studentConflict(int $studentId, string $startsAtUtc, string $endsAtUtc, int $excludeLessonId):array { return $this->studentConflicts; }
         public function duplicate(Throwable $e):?string { return null; }
     }
@@ -196,7 +213,7 @@ namespace {
     $service3->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-0020');
     $store3->context = $stale;
     $threw = false; try { $service3->decideForStudent(9, (string) $store3->proposals[0]->uid, 'accept', 'decision-key-0020'); } catch (Throwable $e) { $threw = $e->getMessage() === 'stale_schedule_version'; }
-    $fail('acceptance revalidates the current schedule version without changing the proposal', $threw && $store3->proposals[0]->state === 'pending');
+    $fail('a confirmed superseded schedule version closes the proposal as failed with its reason', $threw && $store3->proposals[0]->state === 'failed' && (string) $store3->proposals[0]->failure_code === 'stale_schedule_version' && $store3->calendarJobs === array());
 
     $store4 = new FakeRescheduleStore(); $store4->context = $context();
     $service4 = new LessonRescheduleService($store4, static fn() => array(), static fn(array $p): array => array('schedule_version_id' => 102), static fn() => time(), static fn() => true);
@@ -267,6 +284,40 @@ namespace {
 
     $fail('accepted reschedule moves its protected commercial interval', str_contains((string) file_get_contents(dirname(__DIR__, 2) . '/platform/src/Core/Application/CommercialCapacityAuthority.php'), 'reviseForReschedule') && str_contains((string) file_get_contents(dirname(__DIR__, 2) . '/platform/src/Core/Application/CanonicalLessonScheduleService.php'), 'reviseForReschedule'));
 
+    // A decision that waits on the proposal row lock across the effective deadline must be
+    // refused before it can accept or reject and enqueue Teacher notices.
+    foreach (array('accept', 'reject') as $lockedDecision) {
+        $lockStore = new FakeRescheduleStore(); $lockStore->context = $context(); $lockClock = time();
+        $lockService = new LessonRescheduleService($lockStore, static fn() => array(), $commit, static function () use (&$lockClock): int { return $lockClock; }, static fn() => true);
+        $lockProposal = $lockService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-lock-' . $lockedDecision);
+        $lockStore->proposals[0]->expires_at = gmdate('Y-m-d H:i:s', $lockClock + 60);
+        $lockStore->onProposalLock = static function () use (&$lockClock): void { $lockClock += 120; };
+        $threw = false; try { $lockService->decideForStudent(9, (string) $lockProposal['proposal_uid'], $lockedDecision, 'decision-key-lock-' . $lockedDecision); } catch (Throwable $e) { $threw = $e->getMessage() === 'reschedule_proposal_expired'; }
+        $fail('decision waiting on the proposal lock across expiry must be refused before ' . $lockedDecision, $threw && (string) $lockStore->proposals[0]->state === 'failed' && (string) $lockStore->proposals[0]->failure_code === 'reschedule_proposal_expired' && $lockStore->notifications === array() && $lockStore->calendarJobs === array());
+    }
+    $rootStore = new FakeRescheduleStore(); $rootStore->context = $context(); $rootClock = time(); $rootCommits = array();
+    $rootService = new LessonRescheduleService($rootStore, static fn() => array(), static function (array $p) use (&$rootCommits): array { $rootCommits[] = $p; return array('schedule_version_id' => 120); }, static function () use (&$rootClock): int { return $rootClock; }, static fn() => true);
+    $rootProposal = $rootService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-root-lock-accept');
+    $rootStore->proposals[0]->expires_at = gmdate('Y-m-d H:i:s', $rootClock + 60);
+    $rootStore->onEnsureStudentRoot = static function () use (&$rootClock): void { $rootClock += 120; };
+    $threw = false; try { $rootService->decideForStudent(9, (string) $rootProposal['proposal_uid'], 'accept', 'decision-key-root-lock-accept'); } catch (Throwable $e) { $threw = $e->getMessage() === 'reschedule_proposal_expired'; }
+    $fail('acceptance rechecks expiry after the Student root lock wait before any commit', $threw && (string) $rootStore->proposals[0]->state === 'failed' && (string) $rootStore->proposals[0]->failure_code === 'reschedule_proposal_expired' && $rootCommits === array() && $rootStore->calendarJobs === array());
+
+    // A projection-read failure after the decision commits must not turn a committed outcome
+    // into an error or duplicate its side effects.
+    foreach (array('accept', 'reject') as $projectionDecision) {
+        $projectionStore = new FakeRescheduleStore(); $projectionStore->context = $context(); $projectionCommits = array();
+        $projectionService = new LessonRescheduleService($projectionStore, static fn() => array(), static function (array $p) use (&$projectionCommits): array { $projectionCommits[] = $p; return array('schedule_version_id' => 121); }, static fn() => time(), static fn() => true);
+        $projectionProposal = $projectionService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-projection-' . $projectionDecision);
+        $projectionStore->failProjectionAfterCommit = true;
+        try { $projectionOutcome = $projectionService->decideForStudent(9, (string) $projectionProposal['proposal_uid'], $projectionDecision, 'decision-key-projection-' . $projectionDecision); $projectionError = null; }
+        catch (Throwable $error) { $projectionOutcome = null; $projectionError = $error; }
+        $expectedState = $projectionDecision === 'accept' ? 'accepted' : 'rejected';
+        $fail('post-commit projection failure must not fail a committed ' . $projectionDecision . ' decision', $projectionError === null && is_array($projectionOutcome) && $projectionOutcome['state'] === $expectedState && ($projectionOutcome['kind'] ?? '') === 'reschedule' && (string) $projectionStore->proposals[0]->state === $expectedState);
+        if ($projectionDecision === 'accept') $fail('projection failure after committed acceptance must not duplicate canonical or calendar side effects', count($projectionCommits) === 1 && count($projectionStore->calendarJobs) === 1);
+        else $fail('projection failure after committed rejection must not duplicate Teacher notices', count($projectionStore->notifications) === 2);
+    }
+
     require_once dirname(__DIR__, 2) . '/platform/src/Portals/LessonRescheduleController.php';
     $studentCode = new ReflectionMethod(\Delnavazan\Platform\Portals\LessonRescheduleController::class, 'student_code');
     $studentCode->setAccessible(true);
@@ -275,6 +326,14 @@ namespace {
     $decisionOutcome = new ReflectionMethod(\Delnavazan\Platform\Portals\LessonRescheduleController::class, 'studentDecisionOutcome');
     $decisionOutcome->setAccessible(true);
     $fail('persisted rejection drives outcome regardless of submitted verb', $decisionOutcome->invoke(null, array('state' => 'rejected', 'kind' => 'replacement')) === array('replacement_rejected', false) && $decisionOutcome->invoke(null, array('state' => 'accepted', 'kind' => 'reschedule')) === array('reschedule_accepted', false) && $decisionOutcome->invoke(null, array('state' => 'rejected', 'kind' => 'reschedule')) === array('reschedule_rejected', false) && $decisionOutcome->invoke(null, array('state' => 'accepted', 'kind' => 'replacement')) === array('replacement_accepted', false) && $decisionOutcome->invoke(null, array('state' => 'failed', 'kind' => 'reschedule')) === array('reschedule_failed', true));
+    $proposalOutcome = new ReflectionMethod(\Delnavazan\Platform\Portals\LessonRescheduleController::class, 'proposalOutcome');
+    $proposalOutcome->setAccessible(true);
+    $liveReplay = $proposalOutcome->invoke(null, array('state' => 'pending', 'kind' => 'replacement', 'starts_at_utc' => gmdate('Y-m-d H:i:s', time() + 3600), 'expires_at' => gmdate('Y-m-d H:i:s', time() + 7200)));
+    $expiredReplay = $proposalOutcome->invoke(null, array('state' => 'pending', 'kind' => 'reschedule', 'starts_at_utc' => gmdate('Y-m-d H:i:s', time() - 60), 'expires_at' => gmdate('Y-m-d H:i:s', time() + 7200)));
+    $failedReplay = $proposalOutcome->invoke(null, array('state' => 'failed', 'kind' => 'reschedule', 'starts_at_utc' => gmdate('Y-m-d H:i:s', time() + 3600), 'expires_at' => gmdate('Y-m-d H:i:s', time() + 7200)));
+    $supersededReplay = $proposalOutcome->invoke(null, array('state' => 'superseded', 'kind' => 'reschedule', 'starts_at_utc' => gmdate('Y-m-d H:i:s', time() + 3600), 'expires_at' => gmdate('Y-m-d H:i:s', time() + 7200)));
+    $acceptedReplay = $proposalOutcome->invoke(null, array('state' => 'accepted', 'kind' => 'replacement', 'starts_at_utc' => gmdate('Y-m-d H:i:s', time() + 3600), 'expires_at' => gmdate('Y-m-d H:i:s', time() + 7200)));
+    $fail('teacher proposal replay notices distinguish live, expired, failed, superseded and accepted states', $liveReplay[1] === false && str_contains($liveReplay[0], 'درخواست جلسهٔ جبرانی ثبت شد') && str_contains($liveReplay[0], 'پرتال هنرجو نمایش داده می‌شود') && $expiredReplay[1] === true && str_contains($expiredReplay[0], 'مهلت پاسخ') && str_contains($expiredReplay[0], 'نمایش داده نمی‌شود') && $failedReplay[1] === true && str_contains($failedReplay[0], 'دیگر در انتظار پاسخ هنرجو نیست') && $supersededReplay[1] === true && str_contains($supersededReplay[0], 'دیگر در انتظار پاسخ هنرجو نیست') && $acceptedReplay[1] === true && str_contains($acceptedReplay[0], 'پیش‌تر پذیرفته شده') && !str_contains($acceptedReplay[0], 'نمایش داده می‌شود'));
 
     echo "Lesson reschedule service unit passed\n";
 }

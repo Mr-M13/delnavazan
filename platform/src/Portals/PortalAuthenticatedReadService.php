@@ -198,7 +198,7 @@ final class PortalAuthenticatedReadService {
                     COALESCE(NULLIF(t.display_name,''),NULLIF(t.english_name,''),t.persian_name) teacher_name
              FROM {$p}lesson_reschedule_proposals r
              INNER JOIN {$p}lessons l ON l.id=r.lesson_id AND l.archived_at IS NULL
-             INNER JOIN {$p}canonical_lesson_schedule_versions v ON v.id=r.schedule_version_id AND v.lesson_id=l.id
+             INNER JOIN {$p}canonical_lesson_schedule_versions v ON v.id=r.schedule_version_id AND v.lesson_id=l.id AND v.applicable_slot=1 AND v.superseded_at IS NULL
              LEFT JOIN {$p}courses c ON c.id=l.course_id
              LEFT JOIN {$p}instruments i ON i.id=c.instrument_id
              LEFT JOIN {$p}teachers t ON t.id=r.teacher_id AND t.archived_at IS NULL

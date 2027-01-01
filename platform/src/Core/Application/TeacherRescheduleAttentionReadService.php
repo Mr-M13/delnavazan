@@ -30,6 +30,7 @@ final class TeacherRescheduleAttentionReadService {
                     COALESCE(NULLIF(s.display_name,''),NULLIF(s.reference_code,''),'هنرجو') student_name,
                     COALESCE(NULLIF(i.name_fa,''),NULLIF(c.name_fa,''),NULLIF(c.name_en,''),'') course_name,
                     (SELECT e.reason_code FROM {$p}lesson_reschedule_events e WHERE e.proposal_id=r.id AND e.event_type='proposed' ORDER BY e.id ASC LIMIT 1) proposal_reason,
+                    (SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions pv WHERE pv.id=r.schedule_version_id AND pv.lesson_id=r.lesson_id AND pv.applicable_slot=1 AND pv.superseded_at IS NULL) proposal_version_applicable,
                     (SELECT d.outcome_code FROM {$p}canonical_lesson_delivery_outcomes d WHERE d.lesson_id=l.id AND d.applicable_slot=1 LIMIT 1) delivery_outcome
              FROM {$p}lesson_reschedule_proposals r
              INNER JOIN {$p}lessons l ON l.id=r.lesson_id AND l.archived_at IS NULL
@@ -37,7 +38,7 @@ final class TeacherRescheduleAttentionReadService {
              INNER JOIN {$p}students s ON s.id=r.student_id
              LEFT JOIN {$p}courses c ON c.id=l.course_id
              LEFT JOIN {$p}instruments i ON i.id=c.instrument_id
-             WHERE r.teacher_id=%d AND (r.state IN ('rejected','failed') OR (r.state='pending' AND ".LessonRescheduleService::expiredSqlCondition('r')."))
+             WHERE r.teacher_id=%d AND (r.state IN ('rejected','failed') OR (r.state='pending' AND (".LessonRescheduleService::expiredSqlCondition('r')." OR NOT EXISTS (SELECT 1 FROM {$p}canonical_lesson_schedule_versions pv WHERE pv.id=r.schedule_version_id AND pv.lesson_id=r.lesson_id AND pv.applicable_slot=1 AND pv.superseded_at IS NULL))))
                AND NOT EXISTS (SELECT 1 FROM {$p}lesson_reschedule_proposals newer WHERE newer.lesson_id=r.lesson_id AND newer.id>r.id)
              ORDER BY COALESCE(r.decided_at,r.expires_at) DESC,r.id DESC LIMIT 20",
             $teacherId
@@ -51,7 +52,8 @@ final class TeacherRescheduleAttentionReadService {
             $ended=strtotime((string)$row->current_end_utc.' UTC')<=$now;
             $kind=(string)($row->proposal_reason??'')==='teacher_replacement_proposed'?'replacement':($lifecycle==='completed'||$ended?'replacement':'reschedule');
             $state=(string)$row->proposal_state;
-            $expired=$state==='pending'&&LessonRescheduleService::proposalExpired((string)$row->proposed_starts_at_utc,$row->expires_at===null?null:(string)$row->expires_at,$now);
+            $staleVersion=$state==='pending'&&(int)($row->proposal_version_applicable??0)===0;
+            $expired=$state==='pending'&&!$staleVersion&&LessonRescheduleService::proposalExpired((string)$row->proposed_starts_at_utc,$row->expires_at===null?null:(string)$row->expires_at,$now);
             $result[]=array(
                 'proposal_id'=>(int)$row->proposal_id,
                 'proposal_uid'=>(string)$row->proposal_uid,
@@ -64,8 +66,8 @@ final class TeacherRescheduleAttentionReadService {
                 'schedule_timezone'=>(string)$row->schedule_timezone,
                 'decided_at'=>(string)($row->decided_at??''),
                 'expires_at'=>(string)($row->expires_at??''),
-                'proposal_state'=>($expired?'expired':$state),
-                'failure_code'=>$expired?'proposal_expired':($row->failure_code===null?null:(string)$row->failure_code),
+                'proposal_state'=>($staleVersion?'failed':($expired?'expired':$state)),
+                'failure_code'=>$staleVersion?'stale_schedule_version':($expired?'proposal_expired':($row->failure_code===null?null:(string)$row->failure_code)),
                 'request_kind'=>$kind,
                 'rejection_count'=>(int)$row->rejection_count,
                 'lifecycle_state'=>$lifecycle,
@@ -102,6 +104,7 @@ final class TeacherRescheduleAttentionReadService {
              LEFT JOIN {$p}courses c ON c.id=l.course_id
              LEFT JOIN {$p}instruments i ON i.id=c.instrument_id
              WHERE r.teacher_id=%d AND r.state='pending' AND ".LessonRescheduleService::pendingSqlCondition('r')."
+               AND EXISTS (SELECT 1 FROM {$p}canonical_lesson_schedule_versions pv WHERE pv.id=r.schedule_version_id AND pv.lesson_id=r.lesson_id AND pv.applicable_slot=1 AND pv.superseded_at IS NULL)
              ORDER BY r.proposed_starts_at_utc,r.id LIMIT 20",
             $teacherId
         ));

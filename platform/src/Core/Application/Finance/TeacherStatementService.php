@@ -25,7 +25,8 @@ final class TeacherStatementService {
         private ?FinanceFacts $facts=null,
         private ?FinancePolicyService $policies=null,
         private ?GoldenHourPayService $goldenHour=null,
-        private ?FinanceReconciliationRepository $reconciliation=null
+        private ?FinanceReconciliationRepository $reconciliation=null,
+        private ?LessonPayabilityService $payability=null
     ){
         $this->statements??=new FinanceStatementRepository();
         $this->snapshots??=new FinanceSnapshotRepository();
@@ -34,6 +35,7 @@ final class TeacherStatementService {
         $this->policies??=new FinancePolicyService();
         $this->goldenHour??=new GoldenHourPayService();
         $this->reconciliation??=new FinanceReconciliationRepository();
+        $this->payability??=new LessonPayabilityService($this->evaluations,$this->snapshots,$this->facts,$this->policies,$this->statements);
     }
 
     /**
@@ -194,6 +196,21 @@ final class TeacherStatementService {
             if(!$predecessor)throw new FinanceRefusalException('finance_parent_not_live','The statement does not exist');
             $scope=array('teacher_id'=>(int)$predecessor->teacher_id,'statement_id'=>$statementId);
             if((string)$predecessor->state!=='issued')throw new FinanceRefusalException('statement_state_transition_conflict','Only an issued statement can be superseded (current state: '.(string)$predecessor->state.')',$scope);
+            // A committed attendance/delivery correction may have left an effective payability
+            // evaluation naming the previous outcome because the issued statement guard blocked
+            // its re-derivation. Superseding is the controlled lifecycle step that releases that
+            // guard, so re-derive those exact Lessons inside this transaction (exempting only the
+            // statement being superseded) before the replacement draft is built from fresh facts.
+            foreach($this->statements->lines($statementId,true) as $line){
+                $lineLessonId=(int)$line->lesson_id;
+                $effectiveEvaluation=FinancePayabilityIntegrity::effective($lineLessonId,$this->evaluations,$this->snapshots);
+                if(!$effectiveEvaluation)continue;
+                $lineContext=$this->facts->context($lineLessonId);
+                $lineOutcome=$lineContext['outcome']??null;
+                if(!$lineOutcome)continue;
+                if((int)($effectiveEvaluation->delivery_outcome_id??0)===(int)$lineOutcome->id)continue;
+                $this->payability->rederiveAfterDeliveryChangeWithinTransaction($lineLessonId,(int)$lineOutcome->id,$statementId);
+            }
             $built=$this->buildDraft((int)$predecessor->teacher_id,(string)$predecessor->period_start_utc,(string)$predecessor->period_end_utc,$statementId,$actor,$now,$digest,$this->supersessionBinding($predecessor,$now));
             if($this->statements->supersede($statementId,(int)$built['statement_id'],$actor,$now)!==1)throw new FinanceRefusalException('statement_state_transition_conflict','The supersession lost its compare-and-swap against the current state',$scope);
             $this->statements->insertEvent(array('statement_id'=>$statementId,'event_sequence'=>$this->statements->nextEventSequence($statementId),'event_type'=>'superseded','from_state'=>'issued','to_state'=>'superseded','superseded_by_statement_id'=>(int)$built['statement_id'],'reason_code'=>$reason,'evidence_channel'=>'authenticated_platform','evidence_reference_digest'=>FinanceIdempotency::evidence('finance-supersede-'.$digest),'evidence_at'=>$now,'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor));

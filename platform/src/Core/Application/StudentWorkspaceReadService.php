@@ -411,7 +411,7 @@ final class StudentWorkspaceReadService {
             $studentId
         ));
         $noShow = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$this->p}canonical_lesson_delivery_outcomes d INNER JOIN {$this->p}lessons l ON l.id=d.lesson_id WHERE l.student_id=%d AND d.applicable_slot=1 AND d.outcome_code='student_no_show'", $studentId));
-        $teacherNonDelivery = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$this->p}canonical_lesson_delivery_outcomes d INNER JOIN {$this->p}lessons l ON l.id=d.lesson_id WHERE l.student_id=%d AND d.applicable_slot=1 AND d.outcome_code='teacher_non_delivery'", $studentId));
+        $teacherNonDelivery = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$this->p}canonical_lesson_delivery_outcomes d INNER JOIN {$this->p}lessons l ON l.id=d.lesson_id WHERE l.student_id=%d AND d.applicable_slot=1 AND (d.outcome_code='teacher_non_delivery' OR (d.outcome_code='cancelled' AND d.remedy_class='academy_obligation'))", $studentId));
 
         $renewal = $enrolment ? $wpdb->get_row($wpdb->prepare(
             "SELECT rc.id,rc.state,rc.currency,rc.amount_minor,rc.boundary_derived_at,rc.automatic_charge_at,rc.guarantee_deadline_at,rc.next_term_id,rc.sequence

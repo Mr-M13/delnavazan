@@ -1596,20 +1596,30 @@ TXT;
             echo '<h2 id="dzn-academy-class-attendance-title">Change the class attendance</h2>';
             echo '<p class="dzn-academy-dialog__target" data-dzn-academy-target>Record the attendance through the attendance-review authority.</p>';
             echo '<p class="dzn-academy-dialog__hint"><strong>Current canonical status:</strong> <span data-dzn-academy-current-attendance>Not recorded</span></p>';
+            echo '<p class="dzn-academy-dialog__hint" data-dzn-academy-attendance-preview aria-live="polite">Choose a status and cause to preview entitlement, remuneration and statement consequences before confirming.</p>';
             echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
             echo '<input type="hidden" name="operation" value="class_attendance">';
             echo '<input type="hidden" name="class_id" value="">';
             echo '<input type="hidden" name="schedule_version_id" value="">';
             echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<input type="hidden" name="_wpnonce_preview" value="' . esc_attr(wp_create_nonce('dzn_academy_attendance_preview')) . '">';
             echo '<label class="dzn-academy-field"><span>Attendance status</span><select name="attendance_status" required>'
                 . '<option value="delivered">Confirm attended / delivered — settle, complete Lesson and Finance</option>'
                 . '<option value="student_no_show">Student no-show — consume occurrence, complete Lesson and apply Finance policy</option>'
                 . '<option value="interruption">Interrupted — delivered occurrence, complete Lesson and apply compensation policy</option>'
                 . '<option value="teacher_non_delivery">Teacher or academy non-delivery — record canonical obligation / reconciliation</option>'
+                . '<option value="cancelled">Cancelled — explicit cancellation cause; restores entitlement for mutual/teacher/academy-technical causes</option>'
                 . '<option value="review_required">Review required — block completion and payability pending review</option>'
                 . '<option value="record_no_change">No attendance change — close an open attendance case without canonical change</option>'
                 . '<option value="reassess">Reassess current evidence through the attendance authority</option>'
                 . '</select><small class="dzn-academy-field__hint">Each choice uses the existing canonical attendance/delivery authority and idempotency checks; duplicate settlement, remuneration, snapshot or entitlement consumption is refused. No change and reassess require an existing attendance case.</small></label>';
+            echo '<label class="dzn-academy-field"><span>Cancellation cause</span><select name="cause_code">'
+                . '<option value="">Not a cancellation</option>'
+                . '<option value="mutual">Mutual agreement — restore entitlement</option>'
+                . '<option value="teacher">Teacher unavailable — restore entitlement</option>'
+                . '<option value="academy_technical">Academy technical failure — restore entitlement</option>'
+                . '<option value="student">Student requested — consumes occurrence, no academy obligation</option>'
+                . '</select><small class="dzn-academy-field__hint">Required when the status is Cancelled. The cause controls whether an academy obligation restores the Student entitlement; none consumes the two-per-Term replacement allowance.</small></label>';
             echo '<label class="dzn-academy-field"><span>Correction reason</span><textarea name="correction_reason" rows="2" required minlength="3" maxlength="500" placeholder="Why is this attendance state being confirmed or corrected?"></textarea><small class="dzn-academy-field__hint">Required (3 to 500 characters). Recorded in the append-only administrator audit evidence.</small></label>';
             echo '<label class="dzn-academy-field"><span>Evidence reference</span><input type="text" name="evidence_reference" required autocomplete="off"><small class="dzn-academy-field__hint">Required. The staff evidence reference is represented by a digest in the administrator audit event.</small></label>';
             echo '<p class="dzn-academy-dialog__hint">This uses the existing attendance-review authority: the case keeps its evidence, decisions are append-only, and the canonical Lesson/Finance authorities apply the resulting completion and payability consequences.</p>';

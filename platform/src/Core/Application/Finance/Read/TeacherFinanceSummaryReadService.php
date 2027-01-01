@@ -212,7 +212,7 @@ final class TeacherFinanceSummaryReadService {
             $isDelivered=$hasOutcome&&$delivery==='delivered';
             // An explicit non-delivery or unresolved review is never turned into teaching merely
             // because the lifecycle row reached `completed`; the delivery outcome reconciles it.
-            $explicitlyNotDelivered=$hasOutcome&&(in_array($delivery,array('not_delivered','unknown'),true)||in_array($outcomeCode,array('teacher_non_delivery','review_required'),true));
+            $explicitlyNotDelivered=$hasOutcome&&(in_array($delivery,array('not_delivered','unknown'),true)||in_array($outcomeCode,array('teacher_non_delivery','review_required','cancelled'),true));
             if(($state==='completed'||$isDelivered)&&!$explicitlyNotDelivered){
                 $completed[$lessonId]=true;
                 $completedMinutes+=$outcomeMinutes;

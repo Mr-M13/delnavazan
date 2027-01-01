@@ -2117,6 +2117,7 @@ final class EnrolmentWorkspaceReadService {
                 'student_no_show' => array('no_show', 'Student no-show', 'Canonical delivery outcome: student no-show; the occurrence is consumed and no replacement remedy is created.'),
                 'interruption' => array('interruption', 'Interrupted', 'Canonical delivery outcome: interrupted; Finance follows the interruption compensation policy.'),
                 'teacher_non_delivery' => array('non_delivery', 'Teacher / academy non-delivery', 'Canonical delivery outcome: teacher/academy non-delivery; the academy owes the occurrence and replacement allowance is not consumed as a Student remedy.'),
+                'cancelled' => array('cancelled', 'Cancelled', 'Canonical delivery outcome: cancelled; the controlled cause decides whether an academy obligation restores the Student entitlement and Finance derives non-payability.'),
                 'review_required' => array('review', 'Review required', 'Canonical delivery outcome: review required; Lesson completion and payability are blocked pending review.'),
             );
             if (isset($labels[$outcomeCode])) {

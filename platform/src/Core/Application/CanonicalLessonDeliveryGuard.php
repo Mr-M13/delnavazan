@@ -37,7 +37,7 @@ final class CanonicalLessonDeliveryGuard {
         $effective=$this->effective($lessonId);
         if(!$effective)return null;
         return match((string)$effective->outcome_code){
-            'teacher_non_delivery'=>'lesson_not_delivered',
+            'teacher_non_delivery','cancelled'=>'lesson_not_delivered',
             'review_required'=>'lesson_delivery_review_required',
             default=>null,
         };

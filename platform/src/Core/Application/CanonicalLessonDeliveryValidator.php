@@ -17,9 +17,10 @@ use Delnavazan\Platform\Portals\PortalReadQuery;
  *   teacher_non_delivery the academy failed to deliver, academy-funded remedy owed
  *   interruption         occurrence delivered but interrupted, review material, no remedy
  *   review_required      occurrence outcome is ambiguous and must not be guessed
+ *   cancelled            occurrence was cancelled; controlled cause decides entitlement restoration
  *
- * Only `teacher_non_delivery` and `review_required` block Lesson completion, because O-D1 makes
- * `completed` mean delivered.
+ * `teacher_non_delivery`, `review_required` and `cancelled` block Lesson completion, because O-D1
+ * makes `completed` mean delivered.
  *
  * Provider observations are evidence, never authority. The evidence channel vocabulary is the
  * existing controlled set, so a later provider (for example meeting-join evidence) can be
@@ -28,12 +29,23 @@ use Delnavazan\Platform\Portals\PortalReadQuery;
 final class CanonicalLessonDeliveryValidator {
     private const MODEL='canonical_term_lesson_v1';
     private const CHANNELS=array('staff_record','authenticated_platform','document_reference');
-    private const CODES=array('delivered','student_no_show','teacher_non_delivery','interruption','review_required');
-    private const BLOCKING=array('teacher_non_delivery','review_required');
+    private const CODES=array('delivered','student_no_show','teacher_non_delivery','interruption','review_required','cancelled');
+    public const CAUSE_CODES=array('student','teacher','mutual','academy_technical');
+    public static function causes():array{return self::CAUSE_CODES;}
+    private const BLOCKING=array('teacher_non_delivery','review_required','cancelled');
     private const COMPETING_CANCELLATION='canonical_lesson_cancelled_replacement_eligible';
 
     /** Derived, non-caller-choosable profile of one controlled outcome code. */
-    public static function profile(string $code):?array{
+    public static function profile(string $code,?string $cause=null):?array{
+        if($cause==='')$cause=null;
+        if($code==='cancelled'){
+            if(!in_array((string)$cause,self::CAUSE_CODES,true))return null;
+            return array(
+                'delivery_state'=>'not_delivered','attendance_state'=>'cancelled',
+                'remedy_class'=>$cause==='student'?'none':'academy_obligation','occurrence_attempted'=>0,
+            );
+        }
+        if($cause!==null)return null;
         return match($code){
             'delivered'=>array('delivery_state'=>'delivered','attendance_state'=>'attended','remedy_class'=>'none','occurrence_attempted'=>1),
             'student_no_show'=>array('delivery_state'=>'delivered','attendance_state'=>'student_absent','remedy_class'=>'none','occurrence_attempted'=>1),
@@ -85,7 +97,8 @@ final class CanonicalLessonDeliveryValidator {
             if((int)($outcome->outcome_sequence??0)!==$index+1||(int)($outcome->lesson_id??0)!==$lessonId)return false;
             if((int)($outcome->enrolment_id??0)!==(int)($lesson->enrolment_id??0)||(int)($outcome->term_id??0)!==(int)($lesson->term_id??0))return false;
             if((int)($outcome->teacher_assignment_id??0)!==(int)($lesson->teacher_assignment_id??0)||(int)($outcome->teacher_id??0)!==(int)($lesson->teacher_id??0))return false;
-            $profile=self::profile((string)($outcome->outcome_code??''));
+            $cause=($outcome->cause_code??null)===null?null:(string)$outcome->cause_code;
+            $profile=self::profile((string)($outcome->outcome_code??''),$cause);
             if(!$profile)return false;
             if((string)($outcome->delivery_state??'')!==$profile['delivery_state'])return false;
             if((string)($outcome->attendance_state??'')!==$profile['attendance_state'])return false;
@@ -130,7 +143,7 @@ final class CanonicalLessonDeliveryValidator {
         }
         if($reconciled!==null){
             if((string)($lesson->lifecycle_state??'')!=='completed')return false;
-            if(!in_array($effective,array('teacher_non_delivery','review_required'),true))return false;
+            if(!in_array($effective,array('teacher_non_delivery','review_required','cancelled'),true))return false;
             if((int)($terminal->id??0)!==$reconciled)return false;
         }
         // O-D5: one real-world event has exactly one authoritative meaning. A post-occurrence
@@ -156,6 +169,9 @@ final class CanonicalLessonDeliveryValidator {
             if((string)$recorded->reason_code!==(string)$command->reason_code)return false;
             if((string)$recorded->evidence_channel!==(string)$command->evidence_channel)return false;
             if(!hash_equals((string)$recorded->evidence_reference_digest,(string)$command->evidence_reference_digest))return false;
+            $recordedCause=($recorded->cause_code??null)===null?null:(string)$recorded->cause_code;
+            $commandCause=($command->cause_code??null)===null?null:(string)$command->cause_code;
+            if($recordedCause!==$commandCause)return false;
             if((string)$recorded->evidence_at!==(string)$command->evidence_at)return false;
             if((string)$recorded->recorded_at!==(string)$command->created_at)return false;
             if(($command->supersedes_outcome_id??null)!==null){
@@ -175,7 +191,7 @@ final class CanonicalLessonDeliveryValidator {
         $effective=null;
         foreach($outcomes as$outcome)if((int)($outcome->applicable_slot??0)===1)$effective=$outcome;
         if(!$effective)return false;
-        $profile=self::profile((string)$effective->outcome_code);
+        $profile=self::profile((string)$effective->outcome_code,($effective->cause_code??null)===null?null:(string)$effective->cause_code);
         return (bool)($profile&&$profile['remedy_class']==='academy_obligation');
     }
 

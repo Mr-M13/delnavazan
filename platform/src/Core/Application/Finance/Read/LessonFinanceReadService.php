@@ -65,7 +65,7 @@ final class LessonFinanceReadService {
             $effective=FinancePayabilityIntegrity::effective((int)$lessonId,$this->evaluations,$this->snapshots);
             if(!$effective){$debt[]=array('lesson_id'=>(int)$lessonId,'reason_code'=>'payability_pending');continue;}
             if((string)$effective->disposition==='pending')$debt[]=array('lesson_id'=>(int)$lessonId,'reason_code'=>'payability_pending');
-            if((string)$effective->disposition==='payable'&&$context['outcome']&&(string)$context['outcome']->outcome_code==='teacher_non_delivery')$debt[]=array('lesson_id'=>(int)$lessonId,'reason_code'=>'payability_conflicts_with_delivery_fact');
+            if((string)$effective->disposition==='payable'&&$context['outcome']&&(string)($context['outcome']->remedy_class??'')==='academy_obligation')$debt[]=array('lesson_id'=>(int)$lessonId,'reason_code'=>'payability_conflicts_with_delivery_fact');
         }
         return array('teacher_id'=>$teacherId,'period_start_utc'=>$periodStartUtc,'period_end_utc'=>$periodEndUtc,'debt'=>$debt);
     }

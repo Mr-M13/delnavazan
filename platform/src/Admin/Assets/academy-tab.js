@@ -197,6 +197,52 @@
         if (area) area.value = waitingMessage(dialog, opener);
     };
 
+    const refreshAttendancePreview = (dialog, opener) => {
+        const form = dialog.querySelector('form');
+        const box = dialog.querySelector('[data-dzn-academy-attendance-preview]');
+        const statusSelect = dialog.querySelector('select[name="attendance_status"]');
+        const causeSelect = dialog.querySelector('select[name="cause_code"]');
+        const nonce = dialog.querySelector('input[name="_wpnonce_preview"]');
+        if (!form || !box || !statusSelect || !nonce) return;
+        const status = String(statusSelect.value || '');
+        if (causeSelect) {
+            const isCancelled = status === 'cancelled';
+            causeSelect.disabled = !isCancelled;
+            if (!isCancelled) causeSelect.value = '';
+        }
+        const classId = opener.getAttribute('data-class-id') || '';
+        const versionId = opener.getAttribute('data-schedule-version-id') || '';
+        if (!classId || !versionId) return;
+        const body = new URLSearchParams();
+        body.set('action', 'dzn_academy_attendance_preview');
+        body.set('_wpnonce_preview', String(nonce.value || ''));
+        body.set('class_id', classId);
+        body.set('schedule_version_id', versionId);
+        body.set('attendance_status', status);
+        body.set('cause_code', causeSelect ? String(causeSelect.value || '') : '');
+        box.textContent = 'Checking the canonical consequences…';
+        fetch(form.getAttribute('action') || '', { method: 'POST', credentials: 'same-origin', body })
+            .then((response) => response.json())
+            .then((payload) => {
+                if (payload && payload.success && payload.data) {
+                    const data = payload.data;
+                    const parts = [];
+                    if (data.message) parts.push(String(data.message));
+                    if (data.blockers && data.blockers.length) parts.push('Blocked by: ' + data.blockers.join(', '));
+                    box.textContent = parts.join(' ');
+                    box.classList.toggle('dzn-academy-field__error', !data.ready);
+                    return;
+                }
+                const message = payload && payload.data && payload.data.message ? String(payload.data.message) : 'The consequence preview could not be loaded.';
+                box.textContent = message;
+                box.classList.add('dzn-academy-field__error');
+            })
+            .catch(() => {
+                box.textContent = 'The consequence preview could not be loaded. Review the current recorded state before applying a status.';
+                box.classList.add('dzn-academy-field__error');
+            });
+    };
+
     const fillDialog = (dialog, opener) => {
         const operation = opener.getAttribute('data-dzn-academy-open') || '';
         setHidden(dialog, 'request_id', opener.getAttribute('data-request-id') || '');
@@ -246,12 +292,16 @@
             const current = dialog.querySelector('[data-dzn-academy-current-attendance]');
             if (current) current.textContent = status;
             const select = dialog.querySelector('select[name="attendance_status"]');
+            const cause = dialog.querySelector('select[name="cause_code"]');
             if (select) {
                 const preset = opener.getAttribute('data-default-attendance-status');
                 const options = select.options;
                 const fallback = options && options.length ? String(options[0].value || '') : '';
                 select.value = preset || fallback || 'delivered';
+                select.onchange = () => refreshAttendancePreview(dialog, opener);
             }
+            if (cause) cause.onchange = () => refreshAttendancePreview(dialog, opener);
+            refreshAttendancePreview(dialog, opener);
         }
         if (operation === 'match') {
             const select = dialog.querySelector('[data-dzn-academy-requested-time]');

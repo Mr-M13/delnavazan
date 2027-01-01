@@ -207,7 +207,7 @@ $assert( str_contains( $css, '[data-unit-status="tuned"]' ) && str_contains( $cs
 
 $assert( ! is_file( $root . '/package.json' ) && ! is_file( $root . '/composer.json' ), 'no package manager/build pipeline introduced' );
 // Schema 66 adds migration 103 (notification rule engine) on top of migration 101 (Academy Configuration Centre) and must not advance further without the matching migration contract.
-$assert( preg_match( "/DZN_PLATFORM_SCHEMA_VERSION', '66'/", $read( 'platform/delnavazan-platform.php' ) ) === 1 && ! preg_match( '/DZN_PLATFORM_SCHEMA_VERSION.*6[7-9]/', $read( 'platform/delnavazan-platform.php' ) ), 'current additive schema 66 must match the configuration centre migration' );
+$assert( preg_match( "/DZN_PLATFORM_SCHEMA_VERSION', '67'/", $read( 'platform/delnavazan-platform.php' ) ) === 1 && ! preg_match( '/DZN_PLATFORM_SCHEMA_VERSION.*(?:6[8-9]|[7-9][0-9])/', $read( 'platform/delnavazan-platform.php' ) ), 'current additive schema 67 must include the attendance correction migration' );
 
 echo $failures
 	? "tuner-pilot-contract failures:\n - " . implode( "\n - ", array_unique( $failures ) ) . "\n"

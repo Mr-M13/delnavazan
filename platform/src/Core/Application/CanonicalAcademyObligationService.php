@@ -145,7 +145,7 @@ final class CanonicalAcademyObligationService {
     private function assertReplayMatches(object $obligation,string $kind,?int $sourceOutcomeId,?int $sourceEventId,array $evidence):void{
         $storedOutcome=$obligation->source_outcome_id===null?null:(int)$obligation->source_outcome_id;
         $storedEvent=$obligation->source_event_id===null?null:(int)$obligation->source_event_id;
-        if($kind==='teacher_non_delivery'){
+        if(in_array($kind,array('teacher_non_delivery','cancelled_outcome'),true)){
             if($storedOutcome!==$sourceOutcomeId||$storedEvent!==$sourceEventId)throw new \InvalidArgumentException('obligation_replay_conflict');
         }elseif($storedEvent!==$sourceEventId){
             throw new \InvalidArgumentException('obligation_replay_conflict');
@@ -157,10 +157,15 @@ final class CanonicalAcademyObligationService {
     }
 
     private function assertSource(object $lesson,string $kind,?int $sourceOutcomeId,?int $sourceEventId):void{
-        if($kind==='teacher_non_delivery'){
+        if(in_array($kind,array('teacher_non_delivery','cancelled_outcome'),true)){
             $outcomes=$this->delivery->outcomesForLesson((int)$lesson->id,true);
             $effective=CanonicalLessonDeliveryValidator::effective($outcomes);
-            if(!$effective||(string)$effective->outcome_code!=='teacher_non_delivery')throw new \InvalidArgumentException('academy_obligation_source_missing');
+            $expectedCode=$kind==='cancelled_outcome'?'cancelled':'teacher_non_delivery';
+            if(!$effective||(string)$effective->outcome_code!==$expectedCode)throw new \InvalidArgumentException('academy_obligation_source_missing');
+            if($kind==='cancelled_outcome'){
+                $profile=CanonicalLessonDeliveryValidator::profile('cancelled',$effective->cause_code===null?null:(string)$effective->cause_code);
+                if(!$profile||(string)$profile['remedy_class']!=='academy_obligation')throw new \InvalidArgumentException('academy_obligation_source_missing');
+            }
             if($sourceOutcomeId===null||(int)$effective->id!==$sourceOutcomeId)throw new \InvalidArgumentException('academy_obligation_source_missing');
             return;
         }

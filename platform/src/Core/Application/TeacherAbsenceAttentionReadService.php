@@ -76,7 +76,7 @@ final class TeacherAbsenceAttentionReadService {
             // administrator, not as a Teacher reschedule action.
             $canRequest=in_array($lifecycle,array('authorised','completed'),true)
                 && in_array($reason,array('student_advance_absence','student_reports_missed_class'),true)
-                && !in_array($outcome,array('delivered','teacher_non_delivery','review_required'),true)
+                && !in_array($outcome,array('delivered','teacher_non_delivery','review_required','cancelled'),true)
                 && (string)$row->schedule_version_uid!=='';
             $result[]=array(
                 'case_id'=>(int)$row->case_id,

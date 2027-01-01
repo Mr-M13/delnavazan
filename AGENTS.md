@@ -1592,8 +1592,9 @@ is optional strict parity. Docker is required only for the runtime suites.
   and is offline; it also proves all 58 articles parse to a complete payload and that every
   workflow `run:` block parses with `bash -n`.
 - **Production mutation safety guard:** calendar job recovery, calendar projection dispatch, legal
-  draft provisioning, projection-worker provisioning and replacement-actor provisioning workflows
-  pass `PURGE_ATTESTATION_TOKEN` as `DZN_MUTATION_ATTESTATION` and source
+  draft provisioning, projection-worker provisioning, replacement-actor provisioning and
+  reschedule/replacement/calendar service-actor provisioning workflows pass
+  `PURGE_ATTESTATION_TOKEN` as `DZN_MUTATION_ATTESTATION` and source
   `deployment/qa/production-mutation-guard.sh` on the host to verify the deployed build identity,
   validate the protected attestation digest and take a verified full database rollback point
   before mutation. `deactivate-production-maintenance.yml` is the documented emergency exception
@@ -1601,7 +1602,14 @@ is optional strict parity. Docker is required only for the runtime suites.
   concurrency still apply). Control matrix and residual rationale are in
   `docs/engineering/orp/20-PRODUCTION-WORKFLOW-SAFETY-CONTROLS.md`; offline verification is
   `bash deployment/qa/production-workflow-safety-contract.sh` in the PR gate's production-tooling
-  step. No production dispatch or secret read is authorised for sessions.
+  step. `provision-production-reschedule-actors.yml` is operator-only for ORP-SEC-013 /
+  ORP-REM-055: it creates or reuses three dedicated least-privilege subscriber service users
+  (schedule-only, lesson+schedule, provider-integration-only) and rebinds the three actor options
+  without modifying existing accounts; its source contract
+  `bash deployment/qa/provision-production-reschedule-actors-contract.sh` and offline behavioral
+  unit `php deployment/qa/provision-production-reschedule-actors-unit.php` run in the PR gate's
+  production-tooling step. Sessions never dispatch it and never handle the attestation secret. No
+  production dispatch or secret read is authorised for sessions.
 - **Service tests:** `tools/ci/check.sh services` (runs `services/tests/run-all.sh` on PHP 8.3
   with `pdo_sqlite`, `sqlite3`, `curl`, `mbstring`). The Pi archive provisioning/forced-command
   fixture `services/tests/pi-archive-provisioning.php` runs in that suite: it exercises the

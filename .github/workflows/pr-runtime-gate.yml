@@ -821,6 +821,9 @@ jobs:
           bash -n deployment/qa/production-google-oauth-diagnostic.sh
           bash deployment/qa/production-google-oauth-diagnostic-contract.sh
           bash deployment/qa/provision-production-replacement-actor-contract.sh
+          bash -n deployment/qa/provision-production-reschedule-actors.sh
+          bash deployment/qa/provision-production-reschedule-actors-contract.sh
+          php deployment/qa/provision-production-reschedule-actors-unit.php
           bash deployment/qa/production-calendar-job-recovery-contract.sh
           bash deployment/qa/provision-production-projection-worker-contract.sh
           bash deployment/qa/production-calendar-projection-dispatch-contract.sh

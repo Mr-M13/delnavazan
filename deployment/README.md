@@ -100,6 +100,16 @@ Accepted missed-lesson replacements use the existing canonical authority:
   `dzn_dispatch_provider_integrations`; no canonical schedule, management, revoke, ingest, connect
   or administrator capability.
 
+Actor provisioning is operator-only: the protected workflow-dispatch-only
+`provision-production-reschedule-actors.yml` (source contract
+`deployment/qa/provision-production-reschedule-actors-contract.sh`) creates or reuses dedicated
+least-privilege subscriber service users and rebinds the three actor options without modifying
+existing accounts. It requires the exact current `main` SHA, `PROVISION_RESCHEDULE_ACTORS`
+confirmation, protected production-environment attestation, verified deployed build and full
+database backup; sessions never dispatch it or handle its secrets. After a canonical deploy of
+current `main`, the operator dispatches it from `main` and verifies the results with the protected
+read-only production diagnostic.
+
 Student acceptance creates the replacement Lesson and its first schedule version in one
 transaction, then queues one idempotent notification set and one `lesson_reschedule_calendar_jobs`
 row. The job targets the replacement Lesson; a later reschedule of that replacement uses the same

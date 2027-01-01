@@ -14,6 +14,29 @@ final class AcademyClassOperationsController {
     public static function register(): void {
         add_action('admin_post_dzn_academy_mark_attended', array(__CLASS__, 'markAttended'));
         add_action('admin_post_dzn_academy_reschedule_class', array(__CLASS__, 'rescheduleClass'));
+        add_action('admin_post_dzn_academy_attendance_preview', array(__CLASS__, 'previewAttendance'));
+    }
+
+    /** Read-only consequence preview for the Academy attendance dialog (no write authority). */
+    public static function previewAttendance(): void {
+        if (!current_user_can(AdminAttendanceConfirmationService::CAPABILITY)) wp_send_json_error(array('message' => 'Unauthorized'), 403);
+        check_admin_referer('dzn_academy_attendance_preview', '_wpnonce_preview');
+        $post = wp_unslash($_POST);
+        try {
+            $preview = (new \Delnavazan\Platform\Core\Application\AdminAttendanceConfirmationService())->previewStatus(
+                absint($post['class_id'] ?? 0),
+                absint($post['schedule_version_id'] ?? 0),
+                array(
+                    'attendance_status' => sanitize_key((string) ($post['attendance_status'] ?? '')),
+                    'cause_code' => sanitize_key((string) ($post['cause_code'] ?? '')),
+                )
+            );
+            wp_send_json_success($preview);
+        } catch (\Throwable $error) {
+            $code = trim($error->getMessage());
+            $safe = preg_match('/^[a-z0-9_]{3,64}$/D', $code) === 1 ? $code : 'attendance_preview_failed';
+            wp_send_json_error(array('message' => \Delnavazan\Platform\Admin\OperatorRefusalCopy::sentence($safe) ?? 'The consequence preview could not be loaded. Review the class record before applying a status.'), 400);
+        }
     }
 
     public static function markAttended(): never {

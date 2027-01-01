@@ -91,7 +91,7 @@ foreach ( array(
     "AMOUNT_EXACTNESS='exact_integer'",
     "FINANCE_TIMEZONE_SOURCE='recorded_policy'",
     "POLICY_ADMISSIBILITY_RULE='later_than_recorded_consumption'",
-    "PAYABILITY_DERIVATION_VERSION='finance_payability_v2'",
+    "PAYABILITY_DERIVATION_VERSION='finance_payability_v3'",
     "UNSET_POLICY_KEY='FINANCE_STATEMENT_TIMEZONE'",
 ) as $needle ) dzn_u_contract( str_contains( preg_replace( '/\s+/', '', $rule ), $needle ), 'missing locked vocabulary: ' . $needle );
 foreach ( array( 'INTRO_PAYABILITY_POLICY', 'STUDENT_NO_SHOW_COMPENSATION_POLICY', 'INTERRUPTION_COMPENSATION_POLICY', 'FINANCE_STATEMENT_TIMEZONE' ) as $key ) dzn_u_contract( str_contains( $rule, "'" . $key . "'" ), 'missing declared policy key: ' . $key );
@@ -146,8 +146,9 @@ foreach ( array(
     "array('row'=>8,'fact'=>'outcome_delivered','disposition'=>'payable','basis_code'=>'delivered_occurrence'",
     "array('row'=>9,'fact'=>'outcome_student_no_show','disposition'=>'policy','basis_code'=>'student_no_show'",
     "array('row'=>10,'fact'=>'outcome_interruption','disposition'=>'policy','basis_code'=>'interruption'",
-    "array('row'=>11,'fact'=>'cancelled_before_occurrence','disposition'=>'non_payable','basis_code'=>'occurrence_not_attempted'",
-    "array('row'=>12,'fact'=>'administrator_override','disposition'=>'override','basis_code'=>'administrator_override'",
+    "array('row'=>11,'fact'=>'outcome_cancelled','disposition'=>'non_payable','basis_code'=>'occurrence_not_attempted'",
+    "array('row'=>12,'fact'=>'cancelled_before_occurrence','disposition'=>'non_payable','basis_code'=>'occurrence_not_attempted'",
+    "array('row'=>13,'fact'=>'administrator_override','disposition'=>'override','basis_code'=>'administrator_override'",
 ) as $row ) dzn_u_contract( str_contains( preg_replace( '/\s+/', '', $derivation[1] ), $row ), 'missing derivation row: ' . $row );
 if ( ! str_contains( preg_replace( '/\s+/', '', $payabilityService ), 'publicstaticfunctionderive(array$context,array$policies,array$rows=FinanceRule::PAYABILITY_DERIVATION)' ) ) throw new RuntimeException( 'The derivation must be evaluated from FinanceRule::PAYABILITY_DERIVATION' );
 foreach ( array( 'payability_conflicts_with_delivery_fact', 'payability_supersession_conflict', 'payability_override_target_invalid', 'finance_policy_unset' ) as $code ) if ( ! str_contains( $payabilityService, $code ) && ! str_contains( $payabilityIntegrity, $code ) ) throw new RuntimeException( 'Missing declared payability refusal: ' . $code );

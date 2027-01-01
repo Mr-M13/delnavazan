@@ -98,23 +98,34 @@ final class AcademyClassCommandService {
      * reason and evidence reference are mandatory and audited; the idempotency key covers the full
      * action so a retry replays instead of creating a duplicate case, settlement or obligation.
      */
-    public function applyAttendanceStatus(int $lessonId, int $scheduleVersionId, string $status, string $reference, string $reason): array {
+    public function applyAttendanceStatus(int $lessonId, int $scheduleVersionId, string $status, string $reference, string $reason, string $cause = ''): array {
         if (!current_user_can(self::ATTENDANCE_CAP)) throw new \RuntimeException('Unauthorized');
         if ($lessonId < 1 || $scheduleVersionId < 1) throw new \InvalidArgumentException('canonical_occurrence_required');
         $status = sanitize_key($status);
         if (!in_array($status, AdminAttendanceConfirmationService::STATUSES, true)) throw new \InvalidArgumentException('attendance_status_invalid');
+        $cause = sanitize_key($cause);
         $reference = trim($reference);
         if ($reference === '') throw new \InvalidArgumentException('attendance_evidence_reference_required');
         $reason = trim($reason);
         if ($reason === '') throw new \InvalidArgumentException('attendance_correction_reason_required');
         $key = 'academy-class-attendance-status:' . $lessonId . ':' . $scheduleVersionId . ':' . (int) get_current_user_id()
-            . ':' . hash('sha256', $status . '|' . $reference . '|' . $reason);
+            . ':' . hash('sha256', $status . '|' . $cause . '|' . $reference . '|' . $reason);
         return (new AdminAttendanceConfirmationService())->applyStatus($lessonId, $scheduleVersionId, array(
             'attendance_status' => $status,
+            'cause_code' => $cause,
             'evidence_reference' => $reference,
             'correction_reason' => $reason,
             'evidence_channel' => 'staff_record',
         ), $key);
+    }
+
+    /** Read-only consequence preview using the same canonical derivation as applyAttendanceStatus(). */
+    public function previewAttendanceStatus(int $lessonId, int $scheduleVersionId, string $status, string $cause = ''): array {
+        if (!current_user_can(self::ATTENDANCE_CAP)) throw new \RuntimeException('Unauthorized');
+        return (new AdminAttendanceConfirmationService())->previewStatus($lessonId, $scheduleVersionId, array(
+            'attendance_status' => sanitize_key($status),
+            'cause_code' => sanitize_key($cause),
+        ));
     }
 
     /**
@@ -133,7 +144,7 @@ final class AcademyClassCommandService {
         if (!current_user_can(self::CANCEL_CAP) || !current_user_can(self::RESCHEDULE_CAP)) throw new \RuntimeException('Unauthorized');
         if ($lessonId < 1) throw new \InvalidArgumentException('Choose a class first.');
         if ($scheduleVersionId < 1) throw new \InvalidArgumentException('stale_schedule_version');
-        $reason = in_array($reason, self::CANCEL_REASONS, true) ? $reason : 'academy_unavailable';
+        if (!in_array($reason, self::CANCEL_REASONS, true)) throw new \InvalidArgumentException('cancellation_reason_invalid');
         $note = trim($note);
         $reference = $note !== '' ? $note : 'academy-class-cancel:' . $lessonId;
         $key = 'academy-class-cancel:' . $lessonId . ':' . $scheduleVersionId . ':' . $reason . ':' . hash('sha256', $reference) . ':' . (int) get_current_user_id();

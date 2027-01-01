@@ -12,7 +12,7 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalAcademyObligati
  */
 final class CanonicalAcademyObligationValidator {
     private const MODEL='canonical_term_lesson_v1';
-    private const KINDS=array('teacher_non_delivery','academy_cancellation');
+    private const KINDS=array('teacher_non_delivery','academy_cancellation','cancelled_outcome');
     private const ACADEMY_CANCELLATION_REASON='canonical_lesson_cancelled_academy_unavailable';
     private const CHANNELS=array('staff_record','authenticated_platform','document_reference');
     public static function academyCancellationReason():string{return self::ACADEMY_CANCELLATION_REASON;}
@@ -50,6 +50,10 @@ final class CanonicalAcademyObligationValidator {
         foreach($lifecycle as$event)if((string)($event->to_state??'')==='cancelled'&&(string)($event->reason_code??'')===self::ACADEMY_CANCELLATION_REASON)$academyCancellation=true;
         $expected=array();
         if($effective&&(string)$effective->outcome_code==='teacher_non_delivery')$expected['teacher_non_delivery']=(int)$effective->id;
+        if($effective&&(string)$effective->outcome_code==='cancelled'){
+            $profile=CanonicalLessonDeliveryValidator::profile('cancelled',($effective->cause_code??null)===null?null:(string)$effective->cause_code);
+            if($profile&&(string)$profile['remedy_class']==='academy_obligation')$expected['cancelled_outcome']=(int)$effective->id;
+        }
         if($academyCancellation)$expected['academy_cancellation']=null;
         if(!$expected)return $obligations===array();
         if(count($obligations)!==count($expected))return false;
@@ -76,8 +80,8 @@ final class CanonicalAcademyObligationValidator {
                 if(!$version)return false;
                 if((string)($obligation->occurrence_starts_at_utc??'')!==(string)$version->occurrence_starts_at_utc)return false;
                 if((string)($obligation->occurrence_ends_at_utc??'')!==(string)$version->occurrence_ends_at_utc)return false;
-            }elseif($kind==='teacher_non_delivery')return false;
-            if($kind==='teacher_non_delivery'){
+            }elseif(in_array($kind,array('teacher_non_delivery','cancelled_outcome'),true))return false;
+            if(in_array($kind,array('teacher_non_delivery','cancelled_outcome'),true)){
                 if($sourceOutcome===null)return false;
                 if((int)($obligation->schedule_version_id??0)!==(int)($effective->schedule_version_id??0))return false;
                 // O-D8 lineage: the obligation is subordinate to the canonical reconciliation truth.

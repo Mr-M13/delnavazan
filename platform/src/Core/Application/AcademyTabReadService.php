@@ -1845,6 +1845,7 @@ final class AcademyTabReadService {
                 'student_no_show' => 'Student no-show',
                 'interruption' => 'Interrupted',
                 'teacher_non_delivery' => 'Teacher/academy non-delivery',
+                'cancelled' => 'Cancelled',
                 'review_required' => 'Review required',
                 default => ucfirst(str_replace('_', ' ', $outcome)) . ($attendance !== '' ? ' (' . str_replace('_', ' ', $attendance) . ')' : ''),
             };

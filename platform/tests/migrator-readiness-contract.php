@@ -8,7 +8,7 @@ $assert(substr_count($migrator,$advance)===1,'the schema option must advance exa
 $advanceAt=strpos($migrator,$advance);
 $after103=strpos($migrator,"\$done[]='103_notification_rule_engine'");
 $assert($advanceAt!==false&&$after103!==false&&$after103<$advanceAt,'the schema option must advance only after migration 103 is recorded');
-foreach(array('verify_notification_rule_engine','verify_booking_allocation_schema','verify_confirmed_intro_cancellation_schema','verify_recording_decision_authority_schema','verify_direct_term_renewal_authority_schema','verify_direct_enrolment_authority_schema','verify_direct_term_activation_schema','verify_meet_conference_occurrence_binding','verify_post_intro_slot_conflict','verify_teacher_principal_role_backfill','verify_booking_waiting_list_schema')as$verifier){
+foreach(array('verify_canonical_attendance_correction_authority_schema','verify_notification_rule_engine','verify_booking_allocation_schema','verify_confirmed_intro_cancellation_schema','verify_recording_decision_authority_schema','verify_direct_term_renewal_authority_schema','verify_direct_enrolment_authority_schema','verify_direct_term_activation_schema','verify_meet_conference_occurrence_binding','verify_post_intro_slot_conflict','verify_teacher_principal_role_backfill','verify_booking_waiting_list_schema')as$verifier){
     $call='self::'.$verifier.'();';
     $at=strpos($migrator,$call,$after103);
     $assert($at!==false&&$at<$advanceAt,'final verification must run before the schema option advances: '.$verifier);

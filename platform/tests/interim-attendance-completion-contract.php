@@ -68,7 +68,7 @@ $assert(str_contains($delivery, 'function dispute('), 'A completed occurrence mu
 $assert(str_contains($delivery, "'dispute_completion'"), 'The dispute operation must be a distinct append-only command');
 $assert(str_contains($delivery, "'disputed'"), 'A dispute must record its own command result state');
 $assert(str_contains($delivery, 'function reconcile('), 'Non-delivery correction must reuse O-D8 reconciliation');
-$assert(str_contains($validator, "in_array(\$effective,array('teacher_non_delivery','review_required'),true)"), 'A disputed completion must validate against its immutable completion event');
+$assert(str_contains($validator, "in_array(\$effective,array('teacher_non_delivery','review_required','cancelled'),true)"), 'A disputed completion must validate against its immutable completion event');
 $assert(str_contains($delivery, 'reconcile_completion_non_delivery') && str_contains($delivery, 'dispute_completion') && str_contains($intake, 'resolveAdjudicatedOutcomeForIntent'), 'Administrative adjudication of a completed occurrence must correct append-only');
 
 // Reports are principal-scoped Phase-P evidence and repeated submissions converge.
@@ -114,7 +114,7 @@ $assert(str_contains($payability, 'public function rederiveAfterDeliveryChange('
 $assert(str_contains($read('src/Core/Application/Finance/FinanceReconciliationService.php'), 'assertRecovered'), 'Resolving a propagation exception must prove payability convergence');
 $assert(str_contains($payability, 'public function evaluateByOperator(') && str_contains($payability, 'public function override('), 'The operator control must reuse the existing evaluate/override commands');
 $assert(str_contains($payability, 'FinanceSupport::operatorReason($input)') && str_contains($payability, 'FinanceSupport::evidence($input)'), 'An operator re-derivation must validate its reason and evidence through FinanceSupport');
-$assert(str_contains($payability, 'statementsForLesson($lessonId)') && str_contains($payability, 'statement_supersession_required') && str_contains($payability, 'statement_reversal_required') && str_contains($payability, 'assertStatementGuard'), 'A payability append must keep the issued/paid/reversed statement guard');
+$assert(str_contains($payability, 'statementsForLesson($lessonId)') && str_contains($payability, 'statement_supersession_required') && str_contains($payability, 'statement_reversal_required') && str_contains($payability, 'assertStatementGuard'), 'A payability append must keep the issued/paid statement guard');
 $assert(!str_contains($payability, '->update(') && !str_contains($payability, 'DELETE FROM'), 'Payability must never edit or delete a recorded evaluation');
 $assert(str_contains($payability, 'in_array($field,$integerFields,true)') && str_contains($payability, 'FinancePayabilityIntegrity::digest($values)'), 'A replay must rebuild the derivation digest in the recorded types before proving it');
 $assert(str_contains($payabilityController, "const MANAGE_CAPABILITY='dzn_manage_lesson_payability'") && str_contains($payabilityController, 'check_admin_referer(') && str_contains($payabilityController, 'admin_post_dzn_finance_payability'), 'The payability action must be capability- and nonce-gated');
@@ -141,5 +141,39 @@ $assert(str_contains($escalation, 'attendance.escalation.') && str_contains($esc
 $assert(!str_contains($escalation, 'CanonicalLessonDeliveryService') && !str_contains($escalation, 'record_outcome'), 'Escalation must never record delivery');
 $plugin = $read('delnavazan-platform.php');
 $assert(str_contains($plugin, 'AttendanceEscalationWorker::register()'), 'The escalation worker must be registered');
+
+// Integrated ORP-CLS-008 attendance correction vocabulary, preview, obligation and statement guard.
+$adminAttendance = $read('src/Core/Application/AdminAttendanceConfirmationService.php');
+$deliveryValidator = $read('src/Core/Application/CanonicalLessonDeliveryValidator.php');
+$obligationValidator = $read('src/Core/Application/CanonicalAcademyObligationValidator.php');
+$obligationService = $read('src/Core/Application/CanonicalAcademyObligationService.php');
+$migration = $read('src/Core/Infrastructure/Migration/Migrator.php');
+$financeRule = $read('src/Core/Application/Finance/FinanceRule.php');
+$statementRepository = $read('src/Core/Infrastructure/Repository/FinanceStatementRepository.php');
+$academyCommands = $read('src/Core/Application/AcademyClassCommandService.php');
+$operationsController = $read('src/Admin/Controller/AcademyClassOperationsController.php');
+$academyTab = $read('src/Admin/View/AcademyTabView.php');
+$enrolmentView = $read('src/Admin/View/EnrolmentWorkspaceView.php');
+$academyJs = $read('src/Admin/Assets/academy-tab.js');
+$assert(str_contains($plugin, "DZN_PLATFORM_SCHEMA_VERSION', '67'") && str_contains($migration, '104_canonical_attendance_correction_authority') && str_contains($migration, 'cause_code varchar(32) NULL'), 'Schema 67 migration must add the controlled cause column additively');
+$assert(str_contains($migration, 'verify_canonical_attendance_correction_authority_schema') && str_contains($migration, "'104_canonical_attendance_correction_authority'"), 'Migration 104 must be recorded and verified');
+$assert(str_contains($deliveryValidator, "CODES=array('delivered','student_no_show','teacher_non_delivery','interruption','review_required','cancelled')") && str_contains($deliveryValidator, "CAUSE_CODES=array('student','teacher','mutual','academy_technical')") && str_contains($deliveryValidator, "profile(string \$code,?string \$cause=null)"), 'Delivery validator must own the explicit cancelled outcome and cause vocabulary');
+$assert(str_contains($deliveryValidator, "if(\$code==='cancelled')") && str_contains($deliveryValidator, "remedy_class'=>\$cause==='student'?'none':'academy_obligation'") && str_contains($deliveryValidator, '$code===\'cancelled\''), 'Cancellation must derive the remedy class from the controlled cause');
+$assert(str_contains($delivery, "'cause_code'=>\$cause") && str_contains($delivery, "recursive") === false, 'Delivery authority must carry the cause in replay-stable intent and evidence');
+$assert(str_contains($delivery, 'cause_code') && str_contains($delivery, "'cancelled_outcome':'teacher_non_delivery'") && str_contains($delivery, "in_array(\$code,array('teacher_non_delivery','cancelled'),true)"), 'Cancelled reconciliation and obligation source kind must remain canonical');
+$assert(str_contains($adminAttendance, "'cancelled'") && str_contains($adminAttendance, 'public function previewStatus(') && str_contains($adminAttendance, 'attendance_cause_code_invalid') && str_contains($adminAttendance, 'applyCancelledStatus'), 'Attendance authority must own cancelled correction and consequence preview');
+$assert(str_contains($adminAttendance, 'uses the same') || str_contains($adminAttendance, 'same capability, occurrence validation'), 'Preview must reuse the execution authority and derivation');
+$assert(str_contains($obligationValidator, "'cancelled_outcome'") && str_contains($obligationValidator, "profile('cancelled'") && str_contains($obligationService, "'cancelled_outcome'"), 'Academy obligation authority must validate the cancelled outcome source');
+$assert(str_contains($financeRule, "'outcome_cancelled'") && str_contains($financeRule, "PAYABILITY_DERIVATION_VERSION='finance_payability_v3'"), 'Payability derivation must explicitly classify cancelled outcomes');
+$assert(str_contains($statementRepository, "statement.state IN ('issued','paid')"), 'Reversed and superseded statements are historical evidence and must not block corrections');
+$assert(str_contains($statementService, 'rederiveAfterDeliveryChangeWithinTransaction') && str_contains($payability, 'public function rederiveAfterDeliveryChangeWithinTransaction('), 'Issued-statement supersession must re-derive corrected payability before building the replacement draft');
+$assert(str_contains($payability, "refusedEvaluationCount(\$lessonId)") && str_contains($payability, "':retry:'"), 'Payability re-derivation retry must advance its key after a recorded refusal');
+$assert(str_contains($academyCommands, 'public function previewAttendanceStatus(') && str_contains($academyCommands, "cancellation_reason_invalid"), 'Academy command boundary must expose preview and reject unknown cancellation reasons');
+$assert(str_contains($operationsController, 'admin_post_dzn_academy_attendance_preview') && str_contains($operationsController, 'check_admin_referer('), 'Attendance preview endpoint must be nonce-protected and read-only');
+$assert(str_contains($academyTab, 'value="cancelled"') && str_contains($academyTab, 'name="cause_code"') && str_contains($enrolmentView, 'value="cancelled"') && str_contains($enrolmentView, 'name="cause_code"'), 'Both class interfaces must expose the cancelled status and cause selector');
+$assert(str_contains($academyJs, 'refreshAttendancePreview') && str_contains($academyJs, 'dzn_academy_attendance_preview'), 'Academy dialog must show the canonical consequence preview before confirm');
+$assert(str_contains($enrolmentView, 'previewStatus') && str_contains($enrolmentView, 'Consequence preview'), 'Enrolment class interface must show the consequence preview before confirm');
+$assert(str_contains($enrolmentView, 'cause_code') && str_contains($read('src/Admin/Controller/EnrolmentWorkspaceController.php'), "sanitize_key((string) (\$post['cause_code']"), 'Workspace controller must pass the controlled cause to the canonical authority');
+$assert(str_contains($read('src/Admin/Controller/AcademyTabController.php'), "sanitize_key((string) (\$_POST['cause_code']") && str_contains($read('src/Admin/Controller/AcademyTabController.php'), "'attendance_cause_code_invalid'"), 'Academy controller must pass the cause and explain cause refusals');
 
 echo "Interim attendance and completion source contract: PASS\n";

@@ -74,8 +74,9 @@ final class CanonicalLessonAuthorityService {
         $hint=$this->repository->lesson($lessonId);
         if(!$hint||$hint->record_model!=='canonical_term_lesson_v1')throw new \InvalidArgumentException('canonical_lesson_required');
         if(null!==$teacherId&&(int)$hint->teacher_id!==$teacherId)throw new \InvalidArgumentException('portal_object_not_owned');
+        $cancelReason=(string)($evidence['reason_code']??'');
         $reason=$operation==='cancel'
-            ?(($evidence['reason_code']??'')==='attested_non_delivery'?'canonical_lesson_cancelled_replacement_eligible':(($evidence['reason_code']??'')==='academy_unavailable'?'canonical_lesson_cancelled_academy_unavailable':'canonical_lesson_cancelled'))
+            ?($cancelReason==='attested_non_delivery'?'canonical_lesson_cancelled_replacement_eligible':(in_array($cancelReason,array('academy_unavailable','teacher_cancelled'),true)?'canonical_lesson_cancelled_academy_unavailable':'canonical_lesson_cancelled'))
             :($reasonOverride??'canonical_lesson_completed');
         $proof=$this->evidence($reason,$evidence);
         $facts=array('lesson_id'=>$lessonId,'expected_state'=>$expected,'target_state'=>$operation==='complete'?'completed':'cancelled')+$proof;

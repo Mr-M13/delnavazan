@@ -70,7 +70,9 @@ final class CanonicalLessonDeliveryService {
      * reopens the Lesson, never reschedules, never creates a remedial Lesson and never moves money.
      */
     public function reconcile(int $lessonId,array $input,string $rawKey,?callable $beforeMutation=null):array{
-        return $this->apply('reconcile_completion_non_delivery',$lessonId,0,$this->intent(array_merge($input,array('outcome_code'=>'teacher_non_delivery')))+array('expected_lesson_state'=>'completed'),$rawKey,null,$beforeMutation);
+        $code=(string)($input['outcome_code']??'teacher_non_delivery');
+        if(!in_array($code,array('teacher_non_delivery','cancelled'),true))throw new \InvalidArgumentException('Controlled delivery outcome code required');
+        return $this->apply('reconcile_completion_non_delivery',$lessonId,0,$this->intent(array_merge($input,array('outcome_code'=>$code)))+array('expected_lesson_state'=>'completed'),$rawKey,null,$beforeMutation);
     }
 
     /**
@@ -360,6 +362,10 @@ final class CanonicalLessonDeliveryService {
             $validateIntent($effective,$lesson);
             $state=(string)$lesson->lifecycle_state;
             if(!in_array($state,array('authorised','completed'),true))throw new \InvalidArgumentException('lesson_not_delivery_recordable');
+            if($effective!==null&&(string)$effective->outcome_code!==$outcomeCode){
+                $effectiveProfile=CanonicalLessonDeliveryValidator::profile((string)$effective->outcome_code,$effective->cause_code===null?null:(string)$effective->cause_code);
+                if($effectiveProfile&&(string)$effectiveProfile['remedy_class']==='academy_obligation')throw new \InvalidArgumentException('academy_obligation_cannot_be_removed');
+            }
             $now=gmdate('Y-m-d H:i:s');
             $created=false;$predecessorId=null;$publishedOutcomeId=0;$operation='';
             if($effective!==null&&(string)$effective->outcome_code===$outcomeCode){
@@ -413,10 +419,11 @@ final class CanonicalLessonDeliveryService {
                 if($effective!==null){
                     if(!in_array($state,self::CORRECTABLE_STATES,true))throw new \InvalidArgumentException('lesson_not_delivery_recordable');
                     $reconciled=$effective->reconciles_completion_event_id===null?null:(int)$effective->reconciles_completion_event_id;
-                    $effectiveProfile=CanonicalLessonDeliveryValidator::profile((string)$effective->outcome_code);
+                    $effectiveProfile=CanonicalLessonDeliveryValidator::profile((string)$effective->outcome_code,$effective->cause_code===null?null:(string)$effective->cause_code);
                     if(!$effectiveProfile)throw new \InvalidArgumentException('canonical_delivery_integrity_conflict');
                     if($reconciled!==null&&(string)$effective->outcome_code==='teacher_non_delivery'&&$profile['remedy_class']!=='academy_obligation')throw new \InvalidArgumentException('completion_reconciliation_cannot_be_undone');
-                    if((string)$effectiveProfile['remedy_class']==='academy_obligation'&&$profile['remedy_class']!=='academy_obligation')throw new \InvalidArgumentException('academy_obligation_cannot_be_removed');
+                    if($reconciled!==null&&(string)$effective->outcome_code==='cancelled'&&$profile['remedy_class']!=='academy_obligation')throw new \InvalidArgumentException('completion_reconciliation_cannot_be_undone');
+                    if((string)$effectiveProfile['remedy_class']==='academy_obligation')throw new \InvalidArgumentException('academy_obligation_cannot_be_removed');
                     if($reconciled!==null&&!CanonicalLessonDeliveryValidator::blocksCompletion((string)$intent['outcome_code']))$reconciled=null;
                     $version=$this->applicableVersionFor($effective,$versions);
                     $this->assertOccurrenceEnded($version,$now);
@@ -487,7 +494,7 @@ final class CanonicalLessonDeliveryService {
             if($beforeMutation!==null)$beforeMutation(CanonicalLessonDeliveryValidator::effective($outcomes),$lesson);
             $now=gmdate('Y-m-d H:i:s');
             $state=(string)$lesson->lifecycle_state;
-            $profile=CanonicalLessonDeliveryValidator::profile((string)$intent['outcome_code']);
+            $profile=CanonicalLessonDeliveryValidator::profile((string)$intent['outcome_code'],$intent['cause_code']??null);
             if(!$profile)throw new \InvalidArgumentException('Controlled delivery outcome code required');
 
             if($operation==='record_outcome'){
@@ -512,13 +519,15 @@ final class CanonicalLessonDeliveryService {
                 if($state!=='completed')throw new \InvalidArgumentException('lesson_not_completed_for_reconciliation');
                 if($state!==(string)$intent['expected_lesson_state'])throw new \InvalidArgumentException('stale_lesson_state');
                 if((string)$profile['delivery_state']!=='not_delivered')throw new \InvalidArgumentException('Controlled delivery outcome code required');
+                if(!in_array((string)$intent['outcome_code'],array('teacher_non_delivery','cancelled'),true))throw new \InvalidArgumentException('Controlled delivery outcome code required');
                 // Canonical completion is established by Lesson authority, never re-derived here.
                 if(!CanonicalLessonAuthorityValidator::valid($lesson,$lifecycle,$this->lessons))throw new \InvalidArgumentException('canonical_lesson_integrity_conflict');
                 $terminalCompletion=$lifecycle[count($lifecycle)-1];
                 if((string)($terminalCompletion->to_state??'')!=='completed')throw new \InvalidArgumentException('completion_event_missing');
                 $completionEventId=(int)$terminalCompletion->id;
                 $effective=CanonicalLessonDeliveryValidator::effective($outcomes);
-                if($effective&&(string)$effective->outcome_code==='teacher_non_delivery')throw new \InvalidArgumentException('already_reconciled_non_delivery');
+                $effectiveProfile=$effective?CanonicalLessonDeliveryValidator::profile((string)$effective->outcome_code,$effective->cause_code===null?null:(string)$effective->cause_code):null;
+                if($effective&&$effectiveProfile&&(string)$effectiveProfile['remedy_class']==='academy_obligation')throw new \InvalidArgumentException('already_reconciled_non_delivery');
                 $version=$this->applicableVersionFor($effective,$versions);
                 $this->assertOccurrenceEnded($version,$now);
                 if($effective){
@@ -528,7 +537,7 @@ final class CanonicalLessonDeliveryService {
                 $outcomeId=$this->insertOutcome($lesson,$profile,$version,$facts,$completionEventId,$now,$actor);
                 if($effective)$this->repository->setSuccessor((int)$effective->id,$outcomeId);
                 do_action('dzn_phase_2a2o_after_outcome_insert',$operation,$lessonId);
-                $this->oweAcademyOccurrence($lessonId,$outcomeId,$completionEventId,$facts);
+                if($profile['remedy_class']==='academy_obligation')$this->oweAcademyOccurrence($lessonId,$outcomeId,$completionEventId,$facts);
                 $this->insertCommand($digest,$payload,$operation,$facts,$effective?(int)$effective->id:null,'reconciled',$outcomeId,$now,$actor);
                 do_action('dzn_phase_2a2o_after_command_insert',$operation,$lessonId);
                 return array('lesson_id'=>(int)$lesson->id,'outcome_id'=>$outcomeId,'superseded_outcome_id'=>$effective?(int)$effective->id:null,'reconciled'=>true,'created'=>true,'operation'=>$operation);
@@ -542,7 +551,8 @@ final class CanonicalLessonDeliveryService {
                 if((string)($terminalCompletion->to_state??'')!=='completed')throw new \InvalidArgumentException('completion_event_missing');
                 $completionEventId=(int)$terminalCompletion->id;
                 $effective=CanonicalLessonDeliveryValidator::effective($outcomes);
-                if($effective&&(string)$effective->outcome_code==='teacher_non_delivery')throw new \InvalidArgumentException('academy_obligation_cannot_be_removed');
+                $effectiveProfile=$effective?CanonicalLessonDeliveryValidator::profile((string)$effective->outcome_code,$effective->cause_code===null?null:(string)$effective->cause_code):null;
+                if($effective&&$effectiveProfile&&(string)$effectiveProfile['remedy_class']==='academy_obligation')throw new \InvalidArgumentException('academy_obligation_cannot_be_removed');
                 if($effective&&(string)$effective->outcome_code==='review_required')throw new \InvalidArgumentException('already_disputed');
                 $version=$this->applicableVersionFor($effective,$versions);
                 $this->assertOccurrenceEnded($version,$now);
@@ -566,7 +576,7 @@ final class CanonicalLessonDeliveryService {
             // Preserve the original O-D8 refusal for an academy non-delivery. Only a disputed
             // completion (review_required) may be resolved into verified delivery below.
             if($reconciled!==null&&(string)$effective->outcome_code==='teacher_non_delivery'&&$profile['remedy_class']!=='academy_obligation')throw new \InvalidArgumentException('completion_reconciliation_cannot_be_undone');
-            if((string)CanonicalLessonDeliveryValidator::profile((string)$effective->outcome_code)['remedy_class']==='academy_obligation'&&$profile['remedy_class']!=='academy_obligation')throw new \InvalidArgumentException('academy_obligation_cannot_be_removed');
+            if((string)CanonicalLessonDeliveryValidator::profile((string)$effective->outcome_code,$effective->cause_code===null?null:(string)$effective->cause_code)['remedy_class']==='academy_obligation'&&$profile['remedy_class']!=='academy_obligation')throw new \InvalidArgumentException('academy_obligation_cannot_be_removed');
             // A later verified delivery resolves a disputed completion; the historical review
             // outcome stays append-only, while the new fact no longer contradicts completion.
             // A reconciled academy non-delivery remains protected by the existing
@@ -627,7 +637,14 @@ final class CanonicalLessonDeliveryService {
     /** Caller intent; every value here is replay-stable and provider-neutral. */
     private function intent(array $input):array{
         $code=(string)($input['outcome_code']??'');
-        if(!CanonicalLessonDeliveryValidator::profile($code))throw new \InvalidArgumentException('Controlled delivery outcome code required');
+        $cause=$input['cause_code']??null;
+        $cause=$cause===null||$cause===''?null:trim((string)$cause);
+        if($code==='cancelled'){
+            if($cause===null||!in_array($cause,CanonicalLessonDeliveryValidator::causes(),true))throw new \InvalidArgumentException('delivery_cause_code_invalid');
+        }elseif($cause!==null){
+            throw new \InvalidArgumentException('delivery_cause_code_invalid');
+        }
+        if(!CanonicalLessonDeliveryValidator::profile($code,$cause))throw new \InvalidArgumentException('Controlled delivery outcome code required');
         $reason=Normalizer::text($input['reason_code']??null,64,true);
         if(!preg_match('/^[a-z0-9_]+$/D',(string)$reason))throw new \InvalidArgumentException('Controlled reason code required');
         $channel=(string)($input['evidence_channel']??'');
@@ -636,6 +653,7 @@ final class CanonicalLessonDeliveryService {
         if(!CanonicalLessonDeliveryValidator::utc($at)||$at>gmdate('Y-m-d H:i:s'))throw new \InvalidArgumentException('Valid past-or-present UTC evidence time required');
         return array(
             'outcome_code'=>$code,
+            'cause_code'=>$cause,
             'reason_code'=>$reason,
             'evidence_channel'=>$channel,
             'evidence_reference_digest'=>CanonicalLessonDeliveryIdempotency::evidence((string)($input['evidence_reference']??'')),
@@ -655,6 +673,7 @@ final class CanonicalLessonDeliveryService {
             'expected_lesson_state'=>$intent['expected_lesson_state'],
             'expected_outcome_id'=>$operation==='correct_outcome'?$expectedOutcomeId:null,
             'outcome_code'=>(string)$intent['outcome_code'],
+            'cause_code'=>$intent['cause_code']===null?null:(string)$intent['cause_code'],
             'reason_code'=>(string)$intent['reason_code'],
             'evidence_channel'=>(string)$intent['evidence_channel'],
             'evidence_reference_digest'=>(string)$intent['evidence_reference_digest'],
@@ -705,7 +724,8 @@ final class CanonicalLessonDeliveryService {
 
     /** Establish the academy-owed occurrence for an effective non-delivery fact (O-D4/O-D8). */
     private function oweAcademyOccurrence(int $lessonId,int $outcomeId,?int $sourceEventId,array $facts):void{
-        (new CanonicalAcademyObligationService())->owe($lessonId,'teacher_non_delivery',$outcomeId,$sourceEventId,array(
+        $kind=(string)($facts['outcome_code']??'')==='cancelled'?'cancelled_outcome':'teacher_non_delivery';
+        (new CanonicalAcademyObligationService())->owe($lessonId,$kind,$outcomeId,$sourceEventId,array(
             'reason_code'=>(string)$facts['reason_code'],
             'evidence_channel'=>(string)$facts['evidence_channel'],
             'evidence_reference_digest'=>(string)$facts['evidence_reference_digest'],
@@ -720,7 +740,8 @@ final class CanonicalLessonDeliveryService {
             'outcome_sequence'=>$this->repository->maxOutcomeSequence((int)$lesson->id)+1,'applicable_slot'=>1,
             'enrolment_id'=>(int)$lesson->enrolment_id,'term_id'=>(int)$lesson->term_id,
             'teacher_assignment_id'=>(int)$lesson->teacher_assignment_id,'teacher_id'=>(int)$lesson->teacher_id,
-            'outcome_code'=>(string)$facts['outcome_code'],'delivery_state'=>$profile['delivery_state'],
+            'outcome_code'=>(string)$facts['outcome_code'],'cause_code'=>$facts['cause_code']===null?null:(string)$facts['cause_code'],
+            'delivery_state'=>$profile['delivery_state'],
             'attendance_state'=>$profile['attendance_state'],'remedy_class'=>$profile['remedy_class'],
             'occurrence_attempted'=>(int)$profile['occurrence_attempted'],
             'schedule_version_id'=>(int)$version->id,
@@ -745,9 +766,10 @@ final class CanonicalLessonDeliveryService {
             'schedule_version_id'=>(int)$outcome->schedule_version_id,
             'reconciles_completion_event_id'=>$outcome->reconciles_completion_event_id===null?null:(int)$outcome->reconciles_completion_event_id,
             'outcome_code'=>(string)$facts['outcome_code'],
-            'delivery_state'=>(string)CanonicalLessonDeliveryValidator::profile((string)$facts['outcome_code'])['delivery_state'],
-            'attendance_state'=>(string)CanonicalLessonDeliveryValidator::profile((string)$facts['outcome_code'])['attendance_state'],
-            'remedy_class'=>(string)CanonicalLessonDeliveryValidator::profile((string)$facts['outcome_code'])['remedy_class'],
+            'cause_code'=>$facts['cause_code']===null?null:(string)$facts['cause_code'],
+            'delivery_state'=>(string)CanonicalLessonDeliveryValidator::profile((string)$facts['outcome_code'],$facts['cause_code']??null)['delivery_state'],
+            'attendance_state'=>(string)CanonicalLessonDeliveryValidator::profile((string)$facts['outcome_code'],$facts['cause_code']??null)['attendance_state'],
+            'remedy_class'=>(string)CanonicalLessonDeliveryValidator::profile((string)$facts['outcome_code'],$facts['cause_code']??null)['remedy_class'],
             'reason_code'=>(string)$facts['reason_code'],'evidence_channel'=>(string)$facts['evidence_channel'],
             'evidence_reference_digest'=>(string)$facts['evidence_reference_digest'],'evidence_at'=>(string)$facts['evidence_at'],
             'supersedes_outcome_id'=>$supersedes,'result_outcome_id'=>$outcomeId,'result_state'=>$state,
@@ -762,10 +784,10 @@ final class CanonicalLessonDeliveryService {
         if((int)$c->enrolment_id!==(int)$facts['enrolment_id']||(int)$c->term_id!==(int)$facts['term_id']||(int)$c->teacher_id!==(int)$facts['teacher_id'])throw new \RuntimeException('Contaminated canonical delivery command');
         if(self::nullableString($c->expected_lesson_state??null)!==self::nullableString($facts['expected_lesson_state']))throw new \RuntimeException('Contaminated canonical delivery command');
         if(self::nullableInt($c->expected_outcome_id??null)!==self::nullableInt($facts['expected_outcome_id']))throw new \RuntimeException('Contaminated canonical delivery command');
-        foreach(array('outcome_code','reason_code','evidence_channel','evidence_reference_digest','evidence_at')as$field){
+        foreach(array('outcome_code','cause_code','reason_code','evidence_channel','evidence_reference_digest','evidence_at')as$field){
             if(self::nullableString($c->{$field}??null)!==self::nullableString($facts[$field]??null))throw new \RuntimeException('Contaminated canonical delivery command');
         }
-        $profile=CanonicalLessonDeliveryValidator::profile((string)$c->outcome_code);
+        $profile=CanonicalLessonDeliveryValidator::profile((string)$c->outcome_code,$facts['cause_code']??null);
         if(!$profile)throw new \RuntimeException('Contaminated canonical delivery command');
         if((string)$c->delivery_state!==$profile['delivery_state']||(string)$c->attendance_state!==$profile['attendance_state']||(string)$c->remedy_class!==$profile['remedy_class'])throw new \RuntimeException('Contaminated canonical delivery command');
         $outcomeId=$c->result_outcome_id===null?null:(int)$c->result_outcome_id;
@@ -776,7 +798,7 @@ final class CanonicalLessonDeliveryService {
         if((string)$c->result_state!==$expectedState)throw new \RuntimeException('Contaminated canonical delivery result');
         if((int)($c->schedule_version_id??0)!==(int)$outcome->schedule_version_id)throw new \RuntimeException('Contaminated canonical delivery result');
         if(self::nullableInt($c->reconciles_completion_event_id??null)!==self::nullableInt($outcome->reconciles_completion_event_id??null))throw new \RuntimeException('Contaminated canonical delivery result');
-        if((string)$outcome->outcome_code!==(string)$c->outcome_code||(string)$outcome->reason_code!==(string)$c->reason_code)throw new \RuntimeException('Contaminated canonical delivery result');
+        if((string)$outcome->outcome_code!==(string)$c->outcome_code||self::nullableString($outcome->cause_code??null)!==self::nullableString($c->cause_code??null)||(string)$outcome->reason_code!==(string)$c->reason_code)throw new \RuntimeException('Contaminated canonical delivery result');
         if((string)$outcome->evidence_channel!==(string)$c->evidence_channel||!hash_equals((string)$outcome->evidence_reference_digest,(string)$c->evidence_reference_digest))throw new \RuntimeException('Contaminated canonical delivery result');
         if((string)$outcome->recorded_at!==(string)$c->created_at)throw new \RuntimeException('Contaminated canonical delivery result');
         if($op==='correct_outcome'){

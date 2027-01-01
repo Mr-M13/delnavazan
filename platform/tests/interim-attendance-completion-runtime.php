@@ -6,7 +6,7 @@
  *   DZN_INTERIM_ATTENDANCE_RUNTIME=authority wp eval-file .../interim-attendance-completion-runtime.php
  */
 if(getenv('DZN_INTERIM_ATTENDANCE_RUNTIME')!=='authority'||!defined('WP_CLI')||!WP_CLI||!in_array(wp_get_environment_type(),array('local','development'),true)){fwrite(STDERR,"Interim attendance runtime refused.\n");exit(1);}
-use Delnavazan\Platform\Core\Application\{CanonicalAcademyObligationService,CanonicalAttendanceIntakeService,CanonicalEnrolmentLifecycleService,CanonicalLessonAuthorityService,CanonicalLessonCompletionPolicy,CanonicalLessonDeliveryReadService,CanonicalLessonDeliveryService,CanonicalLessonScheduleService,CanonicalTermAuthorityService,Finance\LessonPayabilityService,TeacherAcceptingStateService,TeacherAssignmentService,TeacherAvailabilityService,TeacherService,TeachingEligibilityService};
+use Delnavazan\Platform\Core\Application\{AdminAttendanceConfirmationService,CanonicalAcademyObligationService,CanonicalAttendanceIntakeService,CanonicalEnrolmentLifecycleService,CanonicalLessonAuthorityService,CanonicalLessonCompletionPolicy,CanonicalLessonDeliveryReadService,CanonicalLessonDeliveryService,CanonicalLessonDeliveryValidator,CanonicalLessonScheduleService,CanonicalTermAuthorityService,Finance\LessonPayabilityService,TeacherAcceptingStateService,TeacherAssignmentService,TeacherAvailabilityService,TeacherService,TeachingEligibilityService};
 use Delnavazan\Platform\Integrations\LessonCompletionAutomationWorker;
 
 global $wpdb;$p=$wpdb->prefix.'dzn_';
@@ -213,5 +213,42 @@ foreach(array($dstBefore,$dstAfter)as$dstOccurrence){
     (new CanonicalLessonCompletionPolicy())->assertPresumable((int)$dstOccurrence['lesson_id'],$dstLesson,$dstHistory,$dstDate.' 18:00:00');
     dzn_ic_rejected(fn()=>LessonCompletionAutomationWorker::runLesson((int)$dstOccurrence['lesson_id']),'occurrence_not_ended','a future DST-boundary occurrence');
 }
+
+// 10. ORP-CLS-008 explicit cancellation correction: preview equals execution, entitlement is
+// restored once and repeated/concurrent-intent corrections never duplicate obligation or outcome.
+$cancelLesson = (int) $outcomeOccurrence['lesson_id'];
+$cancelVersion = (int) $outcomeOccurrence['version_id'];
+$cancelStatus = new AdminAttendanceConfirmationService();
+$preview = $cancelStatus->previewStatus($cancelLesson, $cancelVersion, array('attendance_status' => 'cancelled', 'cause_code' => 'mutual'));
+dzn_ic_assert(!empty($preview['ready']) && !empty($preview['entitlement']['creates_academy_obligation']) && empty($preview['entitlement']['consumes_replacement_allowance']), 'The cancellation preview must report the restored entitlement without consuming the replacement allowance');
+dzn_ic_assert(($preview['remuneration']['disposition'] ?? '') === 'non_payable' && ($preview['remuneration']['basis_code'] ?? '') === 'academy_obligation', 'The cancellation preview must derive non-payable academy obligation remuneration');
+$previewStudent = CanonicalLessonDeliveryValidator::profile('cancelled', 'student');
+dzn_ic_assert($previewStudent !== null && (string) $previewStudent['remedy_class'] === 'none' && (string) $previewStudent['attendance_state'] === 'cancelled', 'Student-requested cancellation must stay remedy-free');
+$studentDerivation = LessonPayabilityService::derive(array('outcome' => (object) array('outcome_code' => 'cancelled', 'cause_code' => 'student'), 'obligation' => null, 'finalised' => true, 'kind' => 'standard', 'state' => 'authorised', 'completion_presumed' => false), array());
+dzn_ic_assert(($studentDerivation['disposition'] ?? '') === 'non_payable' && ($studentDerivation['basis_code'] ?? '') === 'occurrence_not_attempted', 'A Student-requested cancellation without an academy obligation must derive non-payable occurrence_not_attempted');
+dzn_ic_rejected(fn() => $cancelStatus->applyStatus($cancelLesson, $cancelVersion, array('attendance_status' => 'cancelled', 'correction_reason' => 'Missing cause fixture', 'evidence_reference' => 'interim-cancel-missing-cause', 'evidence_channel' => 'staff_record'), dzn_ic_key('cancel-missing-cause')), 'attendance_cause_code_invalid', 'cancelled without a controlled cause');
+dzn_ic_rejected(fn() => $cancelStatus->applyStatus($cancelLesson, $cancelVersion, array('attendance_status' => 'delivered', 'cause_code' => 'mutual', 'correction_reason' => 'Cause on non-cancel fixture', 'evidence_reference' => 'interim-cause-non-cancel', 'evidence_channel' => 'staff_record'), dzn_ic_key('cause-non-cancel')), 'attendance_cause_code_invalid', 'a cause supplied for a non-cancellation status');
+$cancelKey = dzn_ic_key('cancel-mutual');
+$cancelInput = array('attendance_status' => 'cancelled', 'cause_code' => 'mutual', 'correction_reason' => 'Synthetic mutual cancellation correction', 'evidence_reference' => 'interim-cancel-mutual', 'evidence_channel' => 'staff_record');
+$cancelled = $cancelStatus->applyStatus($cancelLesson, $cancelVersion, $cancelInput, $cancelKey);
+dzn_ic_assert(($cancelled['attendance_status'] ?? '') === 'cancelled' && ($cancelled['attendance_cause'] ?? '') === 'mutual' && empty($cancelled['idempotent']), 'Mutual cancellation correction must record the explicit cancelled outcome and cause');
+$cancelOutcomes = $wpdb->get_results($wpdb->prepare("SELECT * FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d ORDER BY outcome_sequence,id", $cancelLesson)) ?: array();
+dzn_ic_assert(count($cancelOutcomes) === 2, 'Delivered-to-cancelled must append exactly one superseding outcome');
+dzn_ic_assert((string) $cancelOutcomes[0]->outcome_code === 'delivered' && $cancelOutcomes[0]->applicable_slot === null && (int) $cancelOutcomes[0]->superseded_by_outcome_id === (int) $cancelOutcomes[1]->id, 'The prior delivered outcome must stay immutable with supersession lineage');
+$latestCancel = $cancelOutcomes[1];
+dzn_ic_assert((string) $latestCancel->outcome_code === 'cancelled' && (string) $latestCancel->cause_code === 'mutual' && (string) $latestCancel->delivery_state === 'not_delivered' && (string) $latestCancel->attendance_state === 'cancelled' && (string) $latestCancel->remedy_class === 'academy_obligation' && (int) $latestCancel->occurrence_attempted === 0, 'The cancelled outcome must carry the derived cause profile');
+$cancelObligations = (new CanonicalAcademyObligationService())->forLesson($cancelLesson);
+dzn_ic_assert(count($cancelObligations) === 1 && (string) $cancelObligations[0]->source_kind === 'cancelled_outcome' && (string) $cancelObligations[0]->state === 'owed' && (int) $cancelObligations[0]->source_outcome_id === (int) $latestCancel->id, 'Mutual cancellation must restore exactly one academy-owed occurrence bound to the cancelled outcome');
+dzn_ic_assert($lessonState($cancelLesson) === 'authorised', 'Correction must never rewrite the Lesson lifecycle');
+$cancelReplay = $cancelStatus->applyStatus($cancelLesson, $cancelVersion, $cancelInput, $cancelKey);
+dzn_ic_assert(!empty($cancelReplay['idempotent']), 'Exact cancellation replay must converge idempotently');
+$cancelRepeat = $cancelStatus->applyStatus($cancelLesson, $cancelVersion, $cancelInput, dzn_ic_key('cancel-mutual-repeat'));
+dzn_ic_assert(!empty($cancelRepeat['idempotent']), 'Repeated cancellation with a fresh key must converge on the recorded outcome');
+dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d", $cancelLesson)) === 2, 'Repeated cancellation must not append another outcome');
+dzn_ic_assert(count((new CanonicalAcademyObligationService())->forLesson($cancelLesson)) === 1, 'Repeated cancellation must not duplicate the academy obligation');
+$blockedPreview = $cancelStatus->previewStatus($cancelLesson, $cancelVersion, array('attendance_status' => 'cancelled', 'cause_code' => 'teacher'));
+dzn_ic_assert(empty($blockedPreview['ready']) && in_array('academy_obligation_cannot_be_removed', $blockedPreview['blockers'], true), 'Changing a cancelled outcome with an academy obligation must preview as blocked');
+dzn_ic_rejected(fn() => $cancelStatus->applyStatus($cancelLesson, $cancelVersion, array('attendance_status' => 'cancelled', 'cause_code' => 'teacher', 'correction_reason' => 'Conflicting cause fixture', 'evidence_reference' => 'interim-cancel-conflict', 'evidence_channel' => 'staff_record'), dzn_ic_key('cancel-conflict')), 'academy_obligation_cannot_be_removed', 'changing an academy-obligation cancellation cause');
+dzn_ic_assert(count((new CanonicalAcademyObligationService())->forLesson($cancelLesson)) === 1, 'A refused conflict must not duplicate the academy obligation');
 
 echo "Interim attendance and completion runtime passed\n";

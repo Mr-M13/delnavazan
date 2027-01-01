@@ -104,8 +104,9 @@ final class FinanceStatementRepository extends FinanceRepository {
     }
     /** Statements in an authoritative state that already state this Lesson, for correction guards. */
     public function statementsForLesson(int $lessonId):array{
-        return $this->manyChecked("SELECT DISTINCT statement.* FROM {$this->p}finance_statements statement INNER JOIN {$this->p}finance_statement_lines line ON line.statement_id=statement.id WHERE line.lesson_id=%d AND statement.state IN ('issued','paid','reversed') ORDER BY statement.id",$lessonId);
+        return $this->manyChecked("SELECT DISTINCT statement.* FROM {$this->p}finance_statements statement INNER JOIN {$this->p}finance_statement_lines line ON line.statement_id=statement.id WHERE line.lesson_id=%d AND statement.state IN ('issued','paid') ORDER BY statement.id",$lessonId);
     }
+    /** Superseded and reversed statements are historical evidence, not live payability blockers. */
     public function supersede(int $statementId,int $successorId,int $actor,string $now):int{
         global $wpdb;$table=$this->declared('finance_statements');
         $changed=$wpdb->query($wpdb->prepare("UPDATE {$table} SET state='superseded',superseded_at=%s,superseded_by_statement_id=%d,updated_at=%s,updated_by=%d WHERE id=%d AND state='issued'",$now,$successorId,$now,$actor,$statementId));

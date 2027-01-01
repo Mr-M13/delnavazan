@@ -89,6 +89,8 @@ final class AcademyTabController {
         'attendance_evidence_channel_invalid' => 'That attendance evidence channel is not allowed.',
         'attendance_command_key_required' => 'The attendance form expired. Reload the Enrolments tab and try again.',
         'attendance_status_invalid' => 'Choose one of the available canonical attendance statuses.',
+        'attendance_cause_code_invalid' => 'Choose a cancellation cause when the status is Cancelled, and clear it for every other status.',
+        'cancellation_reason_invalid' => 'Choose one of the listed cancellation reasons.',
         'attendance_correction_reason_required' => 'Record a short correction reason (3 to 500 characters) for this attendance action.',
         'attendance_status_audit_failed' => 'The attendance change was recorded, but its audit note could not be saved. Retry the same status action to save the evidence; canonical idempotency prevents duplicate settlement or remuneration.',
         'attendance_settlement_not_pending' => 'This attendance case is not waiting for settlement, so it cannot be settled again.',
@@ -439,7 +441,8 @@ final class AcademyTabController {
                         absint($_POST['schedule_version_id'] ?? 0),
                         $status,
                         $reference,
-                        sanitize_textarea_field((string) wp_unslash($_POST['correction_reason'] ?? ''))
+                        sanitize_textarea_field((string) wp_unslash($_POST['correction_reason'] ?? '')),
+                        sanitize_key((string) ($_POST['cause_code'] ?? ''))
                     );
                 } else {
                     $result = $classes->rescheduleClass(

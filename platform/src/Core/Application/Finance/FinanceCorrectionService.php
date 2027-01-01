@@ -97,7 +97,7 @@ final class FinanceCorrectionService {
             // supersession, so a difference can never exist between an issued statement and its authority.
             foreach($this->statements->statementsFor((int)$snapshot->teacher_id) as $statement){
                 $state=(string)$statement->state;
-                if(!in_array($state,array('issued','paid','reversed'),true))continue;
+                if(!in_array($state,array('issued','paid'),true))continue;
                 foreach($this->statements->lines((int)$statement->id) as $line)if((int)$line->lesson_id===$lessonId){
                     if($state==='issued')throw new FinanceRefusalException('statement_supersession_required','A correction that would change an issued statement must be paired with its supersession',array('teacher_id'=>(int)$snapshot->teacher_id,'statement_id'=>(int)$statement->id,'lesson_id'=>$lessonId));
                     throw new FinanceRefusalException('statement_reversal_required','A correction that would change a paid statement must first reverse its payment',array('teacher_id'=>(int)$snapshot->teacher_id,'statement_id'=>(int)$statement->id,'lesson_id'=>$lessonId));

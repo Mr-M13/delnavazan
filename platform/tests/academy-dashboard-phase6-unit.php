@@ -200,7 +200,7 @@ $coordinator = AccessRoleService::defaultRoles()['academy_coordinator']['permiss
 $coordinatorCaps = PermissionRegistry::capabilitiesFor($coordinator);
 $expect(in_array(AcademyClassDetailReadService::ATTENDANCE_CAP, $coordinatorCaps, true), 'Academy coordinator role must hold the attendance evidence read capability');
 $expect(in_array(AdminAttendanceConfirmationService::CAPABILITY, $coordinatorCaps, true), 'Academy coordinator role must hold the attendance review capability');
-$expect(AdminAttendanceConfirmationService::STATUSES === array('delivered','student_no_show','interruption','teacher_non_delivery','review_required','record_no_change','reassess'), 'The attendance selector statuses must stay the controlled canonical set');
+$expect(AdminAttendanceConfirmationService::STATUSES === array('delivered','student_no_show','interruption','teacher_non_delivery','cancelled','review_required','record_no_change','reassess'), 'The attendance selector statuses must stay the controlled canonical set');
 $attendanceView = PermissionRegistry::capabilitiesFor(array('classes.attendance.view'));
 $expect(in_array('dzn_view_canonical_attendance_review', $attendanceView, true) && in_array('dzn_manage_canonical_attendance_review', $attendanceView, true), 'Read-and-decide attendance must project both the read and review capabilities');
 

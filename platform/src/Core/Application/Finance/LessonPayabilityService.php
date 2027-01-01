@@ -89,6 +89,9 @@ final class LessonPayabilityService {
                     elseif($value==='non_payable')$disposition='non_payable';
                     else return array('disposition'=>null,'basis_code'=>null,'policy_key'=>$policyKey,'policy_version'=>null,'unset_policy_key'=>$policyKey);
                     return array('disposition'=>$disposition,'basis_code'=>$row['basis_code'],'policy_key'=>$policyKey,'policy_version'=>$version===null?null:(int)$version,'unset_policy_key'=>null);
+                case 'outcome_cancelled':
+                    if($code!=='cancelled')continue 2;
+                    break;
                 case 'cancelled_before_occurrence':
                     if((string)$context['state']!=='cancelled'||$outcome!==null)continue 2;
                     break;
@@ -161,7 +164,35 @@ final class LessonPayabilityService {
         $context=$this->facts->context($lessonId);
         $outcome=$context['outcome'];
         if(!$outcome||(int)$outcome->id!==$deliveryOutcomeId)return null;
-        return $this->appendDerived($lessonId,'lesson-payability-rederive:'.$lessonId.':'.$deliveryOutcomeId,'operator_decision',null);
+        return $this->appendDerived($lessonId,$this->rederiveKey($lessonId,$deliveryOutcomeId),'operator_decision',null);
+    }
+
+    /**
+     * Re-derive inside a caller-owned statement transaction while exempting the issued statement
+     * that the same transaction is superseding. Used by TeacherStatementService::supersede so the
+     * replacement draft is built from the corrected payability instead of a stale line.
+     */
+    public function rederiveAfterDeliveryChangeWithinTransaction(int $lessonId,int $deliveryOutcomeId,int $exemptStatementId=0):?array{
+        if($deliveryOutcomeId<1)return null;
+        if(!$this->facts->lesson($lessonId))return null;
+        if(!$this->snapshots->byLessonChecked($lessonId))return null;
+        $context=$this->facts->context($lessonId);
+        $outcome=$context['outcome'];
+        if(!$outcome||(int)$outcome->id!==$deliveryOutcomeId)return null;
+        $actor=FinanceSupport::actor();$now=FinanceSupport::now();
+        $digest=FinanceSupport::key($this->rederiveKey($lessonId,$deliveryOutcomeId));
+        $hint=$this->facts->lesson($lessonId);
+        if(!$hint)throw new FinanceRefusalException('finance_parent_not_live','The canonical Lesson does not exist');
+        $teacherId=(int)$hint->teacher_id;
+        $payload=FinanceSupport::payload(array('lesson_id'=>$lessonId,'operation'=>'evaluate'));
+        $command=array('command_domain'=>FinanceRule::DOMAIN,'operation'=>'evaluate','command_key_digest'=>$digest,'command_payload_digest'=>$payload,'teacher_id'=>$teacherId,'lesson_id'=>$lessonId,'evaluation_id'=>null,'override_id'=>null,'result_state'=>FinanceRule::commandSuccessState('evaluate'),'result_evaluation_id'=>null,'result_override_id'=>null,'reason_code'=>null,'created_at'=>$now,'created_by'=>$actor);
+        return $this->appendDerivedAttempt($lessonId,$digest,$payload,$teacherId,$actor,$now,'operator_decision',null,false,$command,$exemptStatementId);
+    }
+
+    /** Deterministic re-derivation key that advances after a recorded refusal, matching capture retry. */
+    private function rederiveKey(int $lessonId,int $deliveryOutcomeId):string{
+        $refused=$this->evaluations->refusedEvaluationCount($lessonId);
+        return 'lesson-payability-rederive:'.$lessonId.':'.$deliveryOutcomeId.($refused>0?':retry:'.$refused:'');
     }
 
     /** §9.2 in one place: the append-only derivation, with an optional operator proof. */
@@ -174,6 +205,15 @@ final class LessonPayabilityService {
         $command=array('command_domain'=>FinanceRule::DOMAIN,'operation'=>'evaluate','command_key_digest'=>$digest,'command_payload_digest'=>$payload,'teacher_id'=>$teacherId,'lesson_id'=>$lessonId,'evaluation_id'=>null,'override_id'=>null,'result_state'=>FinanceRule::commandSuccessState('evaluate'),'result_evaluation_id'=>null,'result_override_id'=>null,'reason_code'=>null,'created_at'=>$now,'created_by'=>$actor);
         $lock=static fn()=>FinanceSupport::lockPolicyRootThenTeacher($teacherId,$actor);
         return FinanceSupport::runCommand($lock,'finance_payability_commands',$command,function()use($lessonId,$actor,$now,$payload,$digest,$reasonCode,$proof,$initializeOnly,&$command){
+            return $this->appendDerivedAttempt($lessonId,$digest,$payload,$teacherId,$actor,$now,$reasonCode,$proof,$initializeOnly,$command,0);
+        });
+    }
+
+    /**
+     * The locked append-only derivation body. Callers either hold the policy -> Teacher root via
+     * runCommand() or are a controlled statement command that already serialises the same root.
+     */
+    private function appendDerivedAttempt(int $lessonId,string $digest,string $payload,int $teacherId,string $actor,string $now,string $reasonCode,?array $proof,bool $initializeOnly,array &$command,int $exemptStatementId=0):array{
             if($existing=$this->evaluations->commandChecked($digest))return $this->replay($existing,$payload,'evaluate');
             $context=$this->facts->context($lessonId,true);
             if($initializeOnly){
@@ -213,7 +253,7 @@ final class LessonPayabilityService {
             // statement supersession may restate it, and a paid statement needs its payment reversed
             // first. A pending Lesson is never inside an issued statement, so resolving it is never
             // blocked.
-            $this->assertStatementGuard($lessonId,(int)$context['teacher_id']);
+            $this->assertStatementGuard($lessonId,(int)$context['teacher_id'],$exemptStatementId);
             $proof??=FinanceSupport::evidence(array('evidence_channel'=>'authenticated_platform','evidence_reference'=>'finance-evaluate-'.$digest,'evidence_at'=>$now));
             $sequence=$initializeOnly?1:$this->evaluations->nextEvaluationSequence($lessonId);
             // §15.4: the appended evaluation carries an empty slot until its predecessor has released the
@@ -241,31 +281,31 @@ final class LessonPayabilityService {
             $command['evaluation_id']=$evaluationId;$command['result_evaluation_id']=$evaluationId;
             $commandId=$this->evaluations->insertCommand($command);
             return array('evaluation_id'=>$evaluationId,'lesson_id'=>$lessonId,'disposition'=>$derived['disposition'],'basis_code'=>$derived['basis_code'],'appended'=>true,'command_id'=>$commandId);
-        });
     }
 
     /**
-     * A Lesson an issued, paid or reversed statement already records may only change through that
+     * A Lesson an issued or paid statement already records may only change through that
      * statement's own lifecycle: an issued statement needs its supersession (§10.6), and a paid (or
      * reversed) one needs its payment reversed first — exactly as a snapshot correction is refused
      * (§12.2). The check runs under the held Teacher root and reads the statement rows without
      * mutating them. A `pending` Lesson is never inside an issued statement, so resolving it is
      * never blocked by this guard.
      */
-    private function assertStatementGuard(int $lessonId,int $teacherId):void{
+    private function assertStatementGuard(int $lessonId,int $teacherId,int $exemptStatementId=0):void{
         foreach($this->statements->statementsForLesson($lessonId) as $statement){
+            if((int)$statement->id===$exemptStatementId)continue;
             $scope=array('teacher_id'=>$teacherId,'statement_id'=>(int)$statement->id,'lesson_id'=>$lessonId);
             $state=(string)$statement->state;
             if($state==='issued')throw new FinanceRefusalException('statement_supersession_required','A payability change to a Lesson an issued statement records must be paired with its supersession',$scope);
-            if($state==='paid'||$state==='reversed')throw new FinanceRefusalException('statement_reversal_required','A payability change to a Lesson a paid statement records must first reverse its payment',$scope);
+            if($state==='paid')throw new FinanceRefusalException('statement_reversal_required','A payability change to a Lesson a paid statement records must first reverse its payment',$scope);
         }
     }
-    /** Read-only statement-guard state for recovery checks: null when no issued/paid/reversed statement blocks the Lesson. */
+    /** Read-only statement-guard state for recovery checks: null when no issued or paid statement blocks the Lesson. */
     public function statementGuardState(int $lessonId):?string{
         foreach($this->statements->statementsForLesson($lessonId) as $statement){
             $state=(string)$statement->state;
             if($state==='issued')return 'issued';
-            if($state==='paid'||$state==='reversed')return 'paid_or_reversed';
+            if($state==='paid')return 'paid_or_reversed';
         }
         return null;
     }
@@ -286,7 +326,7 @@ final class LessonPayabilityService {
             FinanceSupport::requireReason($reasonCode);
             if(!FinanceRule::operatorReason($reasonCode))throw new FinanceRefusalException('finance_vocabulary_member_not_allowed','An override reason is chosen from the declared operator set');
             $context=$this->facts->context($lessonId,true);
-            $this->assertStatementGuard($lessonId,(int)$context['teacher_id']);
+            $this->assertStatementGuard($lessonId,(int)$context['teacher_id'],$exemptStatementId);
             $current=$this->evaluations->applicable($lessonId,true);
             if(!$current)throw new FinanceRefusalException('payability_override_target_invalid','An override names the exact prior evaluation it replaces',array('teacher_id'=>(int)$context['teacher_id'],'lesson_id'=>$lessonId));
             $snapshot=$this->snapshots->byId((int)$current->snapshot_id);

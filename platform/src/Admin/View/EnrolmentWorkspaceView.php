@@ -1234,11 +1234,25 @@ final class EnrolmentWorkspaceView {
                 . '<option value="student_no_show">Student no-show — consume occurrence, complete Lesson and apply Finance policy</option>'
                 . '<option value="interruption">Interrupted — delivered occurrence, complete Lesson and apply compensation policy</option>'
                 . '<option value="teacher_non_delivery">Teacher or academy non-delivery — record canonical obligation / reconciliation</option>'
+                . '<option value="cancelled">Cancelled — explicit cancellation cause; restores entitlement for mutual/teacher/academy-technical causes</option>'
                 . '<option value="review_required">Review required — block completion and payability pending review</option>'
                 . ($case ? '<option value="record_no_change">No attendance change — close the open attendance case without canonical change</option><option value="reassess">Reassess current evidence through the attendance authority</option>' : '')
                 . '</select></label></p>';
+            echo '<p><label>Cancellation cause<select name="cause_code"><option value="">Not a cancellation</option><option value="mutual">Mutual agreement — restore entitlement</option><option value="teacher">Teacher unavailable — restore entitlement</option><option value="academy_technical">Academy technical failure — restore entitlement</option><option value="student">Student requested — consumes occurrence, no academy obligation</option></select></label></p>';
             echo '<p><label>Correction reason<textarea name="correction_reason" rows="2" required minlength="3" maxlength="500" placeholder="Why is this attendance state being confirmed or corrected?"></textarea></label></p>';
             self::input('evidence_reference', 'Evidence reference', 'text', '', true, 'Required. The raw reference is not stored; the administrator audit records a digest and the correction reason.');
+            echo '<details class="dzn-action-panel"><summary><strong>Consequence preview</strong> <small>Read-only — computed by the same canonical authority and Finance derivation before you confirm.</small></summary><div class="dzn-action-panel__body">';
+            $previewService = new \Delnavazan\Platform\Core\Application\AdminAttendanceConfirmationService();
+            $previewCases = array(array('delivered',''),array('student_no_show',''),array('interruption',''),array('teacher_non_delivery',''),array('review_required',''),array('record_no_change',''),array('reassess',''),array('cancelled','mutual'),array('cancelled','teacher'),array('cancelled','academy_technical'),array('cancelled','student'));
+            foreach ($previewCases as [$previewStatus, $previewCause]) {
+                try {
+                    $preview = $previewService->previewStatus((int) $class['id'], $scheduleVersionId, array('attendance_status' => $previewStatus, 'cause_code' => $previewCause));
+                    echo '<p><strong>' . esc_html($previewStatus . ($previewCause !== '' ? ' (' . $previewCause . ')' : '')) . ':</strong> ' . esc_html((string) $preview['message']) . '</p>';
+                } catch (\Throwable $error) {
+                    echo '<p><strong>' . esc_html($previewStatus . ($previewCause !== '' ? ' (' . $previewCause . ')' : '')) . ':</strong> ' . esc_html('Unavailable: ' . $error->getMessage()) . '</p>';
+                }
+            }
+            echo '</div></details>';
             echo '<button class="button button-primary" onclick="return confirm(\'Apply this canonical attendance status through the existing authorities?\')">Apply canonical attendance status</button></form>';
             echo '<p class="description">Duplicate settlement, remuneration, snapshot or entitlement consumption is refused by canonical idempotency. Teacher/academy non-delivery creates an academy obligation; review required blocks completion and payability; no-show consumes the occurrence without a Student remedy.</p></div></details>';
         } elseif (!$canonical) {

@@ -849,6 +849,8 @@ final class EnrolmentWorkspaceController {
             'allocation_busy','teacher_busy' => 'Another booking change is being committed for this Teacher. Nothing was changed; retry in a moment.',
             'Unauthorized' => 'You no longer have permission for this action.',
             'attendance_status_invalid' => 'Choose one of the available canonical attendance statuses.',
+            'attendance_cause_code_invalid' => 'Choose a cancellation cause when the status is Cancelled, and clear it for every other status.',
+            'delivery_cause_code_invalid' => 'A cancelled occurrence requires one of the controlled cancellation causes.',
             'attendance_correction_reason_required' => 'Record a short correction reason (3 to 500 characters) for this attendance action.',
             'attendance_status_audit_failed' => 'The attendance change was recorded, but its audit note could not be saved. Retry the same status action to save the evidence; canonical idempotency prevents duplicate settlement or remuneration.',
             'attendance_evidence_reference_required' => 'Record the evidence reference for this attendance action.',
@@ -1005,7 +1007,8 @@ final class EnrolmentWorkspaceController {
             $scheduleVersionId,
             $status,
             sanitize_text_field((string) ($post['evidence_reference'] ?? '')),
-            sanitize_textarea_field((string) ($post['correction_reason'] ?? ''))
+            sanitize_textarea_field((string) ($post['correction_reason'] ?? '')),
+            sanitize_key((string) ($post['cause_code'] ?? ''))
         );
         return (string) ($result['message'] ?? 'Canonical attendance status applied.');
     }

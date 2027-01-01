@@ -472,7 +472,7 @@ final class FinanceReconciliationService {
             if(!$evaluation)$findings[]=$scope+array('finding_code'=>'payability_pending','severity'=>'blocking','snapshot_id'=>(int)$snapshot->id);
             else{
                 if((string)$evaluation->disposition==='pending')$findings[]=$scope+array('finding_code'=>'payability_pending','severity'=>'blocking','snapshot_id'=>(int)$snapshot->id,'evaluation_id'=>(int)$evaluation->id);
-                if((string)$evaluation->disposition==='payable'&&$context['outcome']&&(string)$context['outcome']->outcome_code==='teacher_non_delivery')$findings[]=$scope+array('finding_code'=>'payability_conflicts_with_delivery_fact','severity'=>'blocking','evaluation_id'=>(int)$evaluation->id);
+                if((string)$evaluation->disposition==='payable'&&$context['outcome']&&(string)($context['outcome']->remedy_class??'')==='academy_obligation')$findings[]=$scope+array('finding_code'=>'payability_conflicts_with_delivery_fact','severity'=>'blocking','evaluation_id'=>(int)$evaluation->id);
                 if($evaluation->override_id!==null)$findings[]=$scope+array('finding_code'=>'override_applied','severity'=>'informational','evaluation_id'=>(int)$evaluation->id);
             }
             foreach($statements as $statement){

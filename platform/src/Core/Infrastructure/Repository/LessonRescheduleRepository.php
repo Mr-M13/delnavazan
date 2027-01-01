@@ -157,7 +157,7 @@ final class LessonRescheduleRepository implements LessonRescheduleStore {
             $state=(string)$row->case_state;
             $outcome=(string)($row->delivery_outcome??'');
             $basis=(string)($row->latest_basis??'');
-            if(in_array($outcome,array('delivered','teacher_non_delivery','review_required'),true))continue;
+            if(in_array($outcome,array('delivered','teacher_non_delivery','review_required','cancelled'),true))continue;
             if(in_array($state,array('settled','adjudicated'),true))continue;
             if($state==='closed_no_change'&&in_array($basis,array('administrative_no_change','administrative_settle_delivered','administrative_teacher_non_delivery','administrative_review_required'),true))continue;
             // An accepted absence-driven schedule revision closes the original occurrence as

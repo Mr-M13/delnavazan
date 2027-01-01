@@ -16,14 +16,13 @@ if (getenv('DZN_TEACHER_STATEMENT_RUNTIME_TEST') !== 'authority' || !defined('WP
 }
 require __DIR__ . '/phase-2a2u-fixture.php';
 
-use Delnavazan\Platform\Core\Application\CanonicalLessonAuthorityService;
-use Delnavazan\Platform\Core\Application\CanonicalLessonDeliveryService;
+use Delnavazan\Platform\Core\Application\{AdminAttendanceConfirmationService, CanonicalAttendanceIntakeService, CanonicalLessonAuthorityService, CanonicalLessonDeliveryService};
 use Delnavazan\Platform\Core\Application\Finance\{DeliveryFinancePropagationService, FinancePolicyService, FinanceReconciliationService, GoldenHourPolicyService, GoldenHourRule, LessonFinanceSnapshotService, LessonPayabilityService, TeacherStatementService};
 use Delnavazan\Platform\Core\Application\Finance\Pricing\PricingMoney;
 use Delnavazan\Platform\Core\Application\Finance\Read\TeacherStatementReadService;
 use Delnavazan\Platform\Core\Application\Finance\Integrity\FinanceStatementIntegrity;
 use Delnavazan\Platform\Core\Application\Diagnostics\WorkerHealthService;
-use Delnavazan\Platform\Core\Application\Finance\Statements\{TeacherStatementEmailService,TeacherStatementPaymentService};
+use Delnavazan\Platform\Core\Application\Finance\Statements\{TeacherStatementEmailService,TeacherStatementPaymentService,TeacherStatementReversalService};
 
 global $wpdb;
 $p = $wpdb->prefix . 'dzn_';
@@ -480,6 +479,199 @@ wp_set_current_user($userA);
 dzn_u_fix_assert($read->statementLines($statementId, true) === $paidLines, 'a refused payability change must not alter the paid statement lines');
 wp_set_current_user(1);
 dzn_u_fix_refused(fn() => $statements->issue($statementId, dzn_u_fix_key('ts-issue-paid')), 'statement_state_transition_conflict', 'issuing a paid statement again');
+
+/* ---------------------------------------------------------------- ORP-CLS-008 attendance-to-finance corrections */
+wp_set_current_user(1);
+(new CanonicalAttendanceIntakeService())->recordCutoverPolicy(gmdate('Y-m-d H:i:s', time() + 1), dzn_u_fix_key('ts-attendance-cutover'));
+$chainE = dzn_u_fix_chain($fixture);
+$chainF = dzn_u_fix_chain($fixture);
+$chainG = dzn_u_fix_chain($fixture);
+$teacherE = (int) $chainE['teacher_id'];
+$teacherF = (int) $chainF['teacher_id'];
+$teacherG = (int) $chainG['teacher_id'];
+foreach (array($teacherE, $teacherF, $teacherG) as $correctionTeacher) {
+    $wpdb->update($p . 'teachers', array('timezone' => 'UTC'), array('id' => $correctionTeacher));
+}
+$userE = dzn_ts_link_teacher($teacherE, 'ts-teacher-e-' . $suffix);
+$userF = dzn_ts_link_teacher($teacherF, 'ts-teacher-f-' . $suffix);
+$userG = dzn_ts_link_teacher($teacherG, 'ts-teacher-g-' . $suffix);
+dzn_u_fix_assert($userE > 0 && $userF > 0 && $userG > 0, 'the correction scenario Teacher principals must exist');
+foreach (array(array($teacherE, 'ts-rate-e'), array($teacherF, 'ts-rate-f'), array($teacherG, 'ts-rate-g')) as $rateSpec) {
+    dzn_u_fix_rate((int) $rateSpec[0], array(
+        'scope_kind' => 'teacher', 'course_scope_id' => 0, 'amount_minor' => 12000, 'currency' => 'AUD',
+        'effective_from' => gmdate('Y-m-d H:i:s', time() - 3600), 'compensation_basis' => 'per_session',
+    ), (string) $rateSpec[1]);
+}
+$correctionOccurrences = array(
+    'e' => dzn_u_fix_occurrence($chainE, $fixture, 'ts-e-1', 2, 1),
+    'f' => dzn_u_fix_occurrence($chainF, $fixture, 'ts-f-1', 2, 1),
+    'g1' => dzn_u_fix_occurrence($chainG, $fixture, 'ts-g-1', 2, 1),
+    'g2' => dzn_u_fix_occurrence($chainG, $fixture, 'ts-g-2', 2, 1),
+);
+dzn_u_fix_settle(array_values($correctionOccurrences));
+$attendance = new AdminAttendanceConfirmationService();
+$obligationService = new \Delnavazan\Platform\Core\Application\CanonicalAcademyObligationService();
+$obligationCount = static function (int $lessonId) use ($wpdb, $p): int {
+    return (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_academy_obligations WHERE source_lesson_id=%d", $lessonId));
+};
+$openException = static function (int $lessonId, string $reason) use ($wpdb, $p): int {
+    return (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}finance_exceptions WHERE reason_code=%s AND lesson_id=%d AND state='open' ORDER BY id DESC LIMIT 1", $reason, $lessonId));
+};
+$outcomeRows = static function (int $lessonId) use ($wpdb, $p): array {
+    return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d ORDER BY outcome_sequence,id", $lessonId)) ?: array();
+};
+
+// E: delivered -> cancelled (mutual) on a completed Lesson inside an ISSUED statement.
+$lessonE = (int) $correctionOccurrences['e']['lesson_id'];
+$versionE = (int) $correctionOccurrences['e']['schedule_version_id'];
+dzn_u_fix_outcome($correctionOccurrences['e'], 'delivered', 'ts-e-1', 'authorised');
+dzn_u_fix_complete($correctionOccurrences['e'], 'ts-e-1');
+$snapshots->capture($lessonE, dzn_u_fix_key('ts-cap-e'));
+$payability->evaluate($lessonE, dzn_u_fix_key('ts-eval-e'));
+$periodStartE = gmdate('Y-m-d H:i:s', strtotime((string) $correctionOccurrences['e']['starts_at_utc'] . ' UTC') - 3600);
+$periodEndE = gmdate('Y-m-d H:i:s', strtotime((string) $correctionOccurrences['e']['ends_at_utc'] . ' UTC') + 60);
+$draftE = $statements->draft($teacherE, $periodStartE, $periodEndE, dzn_u_fix_key('ts-e-draft'));
+$statementE = (int) $draftE['statement_id'];
+dzn_u_fix_assert($statementE > 0, 'the issued-statement correction scenario must draft');
+$statements->issue($statementE, dzn_u_fix_key('ts-e-issue'));
+$previewE = $attendance->previewStatus($lessonE, $versionE, array('attendance_status' => 'cancelled', 'cause_code' => 'mutual'));
+dzn_u_fix_assert(!empty($previewE['ready']) && !empty($previewE['entitlement']['creates_academy_obligation']) && empty($previewE['entitlement']['consumes_replacement_allowance']), 'The issued-statement cancellation preview must report the restored academy entitlement');
+dzn_u_fix_assert(($previewE['remuneration']['disposition'] ?? '') === 'non_payable' && ($previewE['remuneration']['basis_code'] ?? '') === 'academy_obligation' && !empty($previewE['remuneration']['requires_rederivation']), 'The issued-statement cancellation preview must report the derived non-payable remuneration and re-derivation');
+dzn_u_fix_assert(($previewE['statement']['blocker'] ?? '') === 'statement_supersession_required' && !empty($previewE['statement']['requires_supersession']), 'The issued-statement preview must disclose the controlled supersession step');
+$cancelledE = $attendance->applyStatus($lessonE, $versionE, array(
+    'attendance_status' => 'cancelled', 'cause_code' => 'mutual',
+    'correction_reason' => 'Synthetic mutual cancellation inside an issued statement',
+    'evidence_reference' => 'ts-e-cancel-mutual', 'evidence_channel' => 'staff_record',
+), dzn_u_fix_key('ts-e-cancel-mutual'));
+dzn_u_fix_assert(($cancelledE['attendance_status'] ?? '') === 'cancelled' && ($cancelledE['attendance_cause'] ?? '') === 'mutual' && empty($cancelledE['idempotent']), 'The issued-statement cancellation must record the explicit outcome and cause');
+$outcomesE = $outcomeRows($lessonE);
+dzn_u_fix_assert(count($outcomesE) === 2 && (string) $outcomesE[1]->outcome_code === 'cancelled' && (string) $outcomesE[1]->cause_code === 'mutual' && (int) $outcomesE[1]->reconciles_completion_event_id > 0, 'Delivered-to-cancelled must preserve completion lineage and append the cancelled outcome');
+dzn_u_fix_assert((string) $outcomesE[0]->outcome_code === 'delivered' && $outcomesE[0]->applicable_slot === null && (int) $outcomesE[0]->superseded_by_outcome_id === (int) $outcomesE[1]->id, 'The prior delivered outcome must remain immutable');
+dzn_u_fix_assert($obligationCount($lessonE) === 1 && count($obligationService->forLesson($lessonE)) === 1 && (string) $obligationService->forLesson($lessonE)[0]->source_kind === 'cancelled_outcome', 'Mutual cancellation must restore exactly one academy obligation');
+dzn_u_fix_assert((string) $wpdb->get_var($wpdb->prepare("SELECT lifecycle_state FROM {$p}lessons WHERE id=%d", $lessonE)) === 'completed', 'Completion history must be preserved without reopening the Lesson');
+$exceptionE = $openException($lessonE, 'statement_supersession_required');
+dzn_u_fix_assert($exceptionE > 0 && $propagationService->statementBlockerRepaired($lessonE, 'statement_supersession_required') === false, 'An issued statement must block propagation with durable exception evidence');
+$effectiveEBefore = $payability->effective($lessonE);
+dzn_u_fix_assert((string) $effectiveEBefore['disposition'] === 'payable' && (string) $effectiveEBefore['basis_code'] === 'delivered_occurrence', 'The issued statement must block the payability append until superseded');
+$blockedResolveE = null;
+try { $reconciliationService->resolveException($exceptionE, array('resolution_note' => 'Attempted before supersession.'), dzn_u_fix_key('ts-e-blocked-resolve')); } catch (\Throwable $error) { $blockedResolveE = $error; }
+dzn_u_fix_assert($blockedResolveE !== null && $blockedResolveE->getMessage() === 'statement_supersession_required', 'The issued-statement blocker must refuse resolution before supersession');
+$supersededE = $statements->supersede($statementE, array(
+    'reason_code' => 'operator_evidence_correction', 'evidence_channel' => 'staff_record',
+    'evidence_reference' => 'ts-e-supersede', 'evidence_at' => gmdate('Y-m-d H:i:s'),
+), dzn_u_fix_key('ts-e-supersede'));
+$statementE2 = (int) $supersededE['statement_id'];
+dzn_u_fix_assert($statementE2 > 0 && $statements->assertTotals($statementE2)['payable_amount_minor'] === 0, 'Supersession must build the replacement draft from the corrected payability with zero payable amount');
+$lineE = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_statement_lines WHERE statement_id=%d AND lesson_id=%d", $statementE2, $lessonE));
+dzn_u_fix_assert($lineE !== null && (string) $lineE->disposition === 'non_payable' && (string) $lineE->basis_code === 'academy_obligation' && (int) $lineE->line_amount_minor === 0, 'The replacement draft line must be non-payable academy obligation');
+dzn_u_fix_assert((string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}finance_statements WHERE id=%d", $statementE)) === 'superseded', 'The issued predecessor must become superseded');
+$effectiveEAfter = $payability->effective($lessonE);
+dzn_u_fix_assert((string) $effectiveEAfter['disposition'] === 'non_payable' && (string) $effectiveEAfter['basis_code'] === 'academy_obligation', 'Supersession must re-derive the corrected payability atomically before drafting');
+dzn_u_fix_assert($propagationService->statementBlockerRepaired($lessonE, 'statement_supersession_required') === true, 'The issued-statement blocker must report repaired after supersession and re-derivation');
+$resolvedE = $reconciliationService->resolveException($exceptionE, array('resolution_note' => 'Issued statement superseded with corrected payability.'), dzn_u_fix_key('ts-e-resolve'));
+dzn_u_fix_assert((string) ($resolvedE['state'] ?? '') === 'resolved', 'The issued-statement blocker must resolve after verified repair');
+$issuedE2 = $statements->issue($statementE2, dzn_u_fix_key('ts-e-issue-2'));
+dzn_u_fix_assert((string) ($issuedE2['state'] ?? '') === 'issued', 'The corrected replacement statement must issue');
+
+// F: delivered -> cancelled (teacher) on a completed Lesson inside a PAID statement.
+$lessonF = (int) $correctionOccurrences['f']['lesson_id'];
+$versionF = (int) $correctionOccurrences['f']['schedule_version_id'];
+dzn_u_fix_outcome($correctionOccurrences['f'], 'delivered', 'ts-f-1', 'authorised');
+dzn_u_fix_complete($correctionOccurrences['f'], 'ts-f-1');
+$snapshots->capture($lessonF, dzn_u_fix_key('ts-cap-f'));
+$payability->evaluate($lessonF, dzn_u_fix_key('ts-eval-f'));
+$periodStartF = gmdate('Y-m-d H:i:s', strtotime((string) $correctionOccurrences['f']['starts_at_utc'] . ' UTC') - 3600);
+$periodEndF = gmdate('Y-m-d H:i:s', strtotime((string) $correctionOccurrences['f']['ends_at_utc'] . ' UTC') + 60);
+$draftF = $statements->draft($teacherF, $periodStartF, $periodEndF, dzn_u_fix_key('ts-f-draft'));
+$statementF = (int) $draftF['statement_id'];
+dzn_u_fix_assert($statementF > 0, 'the paid-statement correction scenario must draft');
+$statements->issue($statementF, dzn_u_fix_key('ts-f-issue'));
+$paidF = $payments->record($statementF, array(
+    'paid_at' => gmdate('Y-m-d H:i:s'), 'method_code' => 'manual_bank_transfer',
+    'evidence_channel' => 'staff_record', 'evidence_reference' => 'ts-f-payment-' . $suffix,
+), dzn_u_fix_key('ts-f-payment'));
+dzn_u_fix_assert((string) ($paidF['state'] ?? '') === 'paid', 'the paid-statement correction fixture must settle');
+$paidLinesF = $wpdb->get_results($wpdb->prepare("SELECT * FROM {$p}finance_statement_lines WHERE statement_id=%d ORDER BY id", $statementF), ARRAY_A);
+$previewF = $attendance->previewStatus($lessonF, $versionF, array('attendance_status' => 'cancelled', 'cause_code' => 'teacher'));
+dzn_u_fix_assert(!empty($previewF['ready']) && ($previewF['statement']['blocker'] ?? '') === 'statement_reversal_required' && !empty($previewF['statement']['requires_payment_reversal']), 'The paid-statement preview must disclose the payment reversal step');
+$cancelledF = $attendance->applyStatus($lessonF, $versionF, array(
+    'attendance_status' => 'cancelled', 'cause_code' => 'teacher',
+    'correction_reason' => 'Synthetic teacher cancellation inside a paid statement',
+    'evidence_reference' => 'ts-f-cancel-teacher', 'evidence_channel' => 'staff_record',
+), dzn_u_fix_key('ts-f-cancel-teacher'));
+dzn_u_fix_assert(($cancelledF['attendance_cause'] ?? '') === 'teacher' && $obligationCount($lessonF) === 1, 'Teacher cancellation inside a paid statement must record the obligation');
+$exceptionF = $openException($lessonF, 'statement_reversal_required');
+dzn_u_fix_assert($exceptionF > 0 && $propagationService->statementBlockerRepaired($lessonF, 'statement_reversal_required') === false, 'A paid statement must block propagation with durable exception evidence');
+dzn_u_fix_assert($paidLinesF === $wpdb->get_results($wpdb->prepare("SELECT * FROM {$p}finance_statement_lines WHERE statement_id=%d ORDER BY id", $statementF), ARRAY_A), 'The correction must not alter the paid statement lines');
+$reversalF = (new TeacherStatementReversalService())->reverse($statementF, array(
+    'reason_code' => 'operator_evidence_correction', 'evidence_channel' => 'staff_record',
+    'evidence_reference' => 'ts-f-reversal', 'evidence_at' => gmdate('Y-m-d H:i:s'), 'reversed_at' => gmdate('Y-m-d H:i:s'),
+), dzn_u_fix_key('ts-f-reversal'));
+dzn_u_fix_assert((string) ($reversalF['state'] ?? '') === 'reversed', 'The paid statement payment must reverse preserving the original payment event');
+dzn_u_fix_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_statement_events WHERE statement_id=%d AND event_type='payment_recorded'", $statementF)) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_statement_events WHERE statement_id=%d AND event_type='payment_reversed'", $statementF)) === 1, 'Payment reversal must append one event without deleting payment evidence');
+dzn_u_fix_assert($propagationService->statementBlockerRepaired($lessonF, 'statement_reversal_required') === false, 'Reversal alone must leave the propagation blocker unrepaired until payability converges');
+$retryF = $propagationService->retry($lessonF);
+dzn_u_fix_assert((string) ($retryF['state'] ?? '') === 'propagated', 'Propagation retry after payment reversal must converge');
+$effectiveF = $payability->effective($lessonF);
+dzn_u_fix_assert((string) $effectiveF['disposition'] === 'non_payable' && (string) $effectiveF['basis_code'] === 'academy_obligation', 'The corrected paid-statement Lesson must become non-payable academy obligation');
+dzn_u_fix_assert($propagationService->statementBlockerRepaired($lessonF, 'statement_reversal_required') === true, 'The paid-statement blocker must report repaired after reversal and re-derivation');
+$resolvedF = $reconciliationService->resolveException($exceptionF, array('resolution_note' => 'Payment reversed and payability converged.'), dzn_u_fix_key('ts-f-resolve'));
+dzn_u_fix_assert((string) ($resolvedF['state'] ?? '') === 'resolved', 'The paid-statement blocker must resolve after verified repair');
+$draftF2 = $statements->draft($teacherF, $periodStartF, $periodEndF, dzn_u_fix_key('ts-f-draft-2'));
+$statementF2 = (int) $draftF2['statement_id'];
+dzn_u_fix_assert($statementF2 > 0 && $statements->assertTotals($statementF2)['payable_amount_minor'] === 0, 'A corrected statement draft after reversal must carry the non-payable line');
+dzn_u_fix_assert((string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}finance_statements WHERE id=%d", $statementF)) === 'reversed', 'The original paid statement must remain reversed history');
+$issuedF2 = $statements->issue($statementF2, dzn_u_fix_key('ts-f-issue-2'));
+dzn_u_fix_assert((string) ($issuedF2['state'] ?? '') === 'issued', 'The corrected replacement statement after reversal must issue');
+
+// G1: delivered -> teacher_non_delivery through the unified attendance authority. Preview and
+// execution agree, completion history is reconciled append-only and remuneration propagates.
+$lessonG1 = (int) $correctionOccurrences['g1']['lesson_id'];
+$versionG1 = (int) $correctionOccurrences['g1']['schedule_version_id'];
+dzn_u_fix_outcome($correctionOccurrences['g1'], 'delivered', 'ts-g-1', 'authorised');
+dzn_u_fix_complete($correctionOccurrences['g1'], 'ts-g-1');
+$snapshots->capture($lessonG1, dzn_u_fix_key('ts-cap-g1'));
+$payability->evaluate($lessonG1, dzn_u_fix_key('ts-eval-g1'));
+$previewG1 = $attendance->previewStatus($lessonG1, $versionG1, array('attendance_status' => 'teacher_non_delivery'));
+dzn_u_fix_assert(!empty($previewG1['ready']) && !empty($previewG1['entitlement']['creates_academy_obligation']) && ($previewG1['remuneration']['disposition'] ?? '') === 'non_payable' && ($previewG1['remuneration']['basis_code'] ?? '') === 'teacher_non_delivery', 'The teacher non-delivery preview must report the obligation and non-payable basis');
+$nonDeliveryG1 = $attendance->applyStatus($lessonG1, $versionG1, array(
+    'attendance_status' => 'teacher_non_delivery',
+    'correction_reason' => 'Synthetic teacher non-delivery correction', 'evidence_reference' => 'ts-g1-non-delivery',
+    'evidence_channel' => 'staff_record',
+), dzn_u_fix_key('ts-g1-non-delivery'));
+dzn_u_fix_assert(($nonDeliveryG1['attendance_status'] ?? '') === 'teacher_non_delivery', 'The unified authority must record teacher non-delivery');
+$outcomesG1 = $outcomeRows($lessonG1);
+dzn_u_fix_assert(count($outcomesG1) === 2 && (string) $outcomesG1[1]->outcome_code === 'teacher_non_delivery' && (int) $outcomesG1[1]->reconciles_completion_event_id > 0, 'Teacher non-delivery must reconcile the completed occurrence append-only');
+dzn_u_fix_assert($obligationCount($lessonG1) === 1 && (string) $obligationService->forLesson($lessonG1)[0]->source_kind === 'teacher_non_delivery', 'Teacher non-delivery must create exactly one obligation');
+$effectiveG1 = $payability->effective($lessonG1);
+dzn_u_fix_assert((string) $effectiveG1['disposition'] === 'non_payable' && (string) $effectiveG1['basis_code'] === 'teacher_non_delivery', 'Teacher non-delivery must propagate non-payable payability through the committed settlement path');
+$repeatG1 = $attendance->applyStatus($lessonG1, $versionG1, array(
+    'attendance_status' => 'teacher_non_delivery',
+    'correction_reason' => 'Synthetic repeated teacher non-delivery correction', 'evidence_reference' => 'ts-g1-non-delivery-repeat',
+    'evidence_channel' => 'staff_record',
+), dzn_u_fix_key('ts-g1-non-delivery-repeat'));
+dzn_u_fix_assert(!empty($repeatG1['idempotent']) && $obligationCount($lessonG1) === 1 && count($outcomeRows($lessonG1)) === 2, 'A repeated teacher non-delivery correction must converge without duplicate outcome or obligation');
+
+// G2: delivered -> cancelled (Student) has no academy obligation and non-payable occurrence basis.
+$lessonG2 = (int) $correctionOccurrences['g2']['lesson_id'];
+$versionG2 = (int) $correctionOccurrences['g2']['schedule_version_id'];
+dzn_u_fix_outcome($correctionOccurrences['g2'], 'delivered', 'ts-g-2', 'authorised');
+dzn_u_fix_complete($correctionOccurrences['g2'], 'ts-g-2');
+$snapshots->capture($lessonG2, dzn_u_fix_key('ts-cap-g2'));
+$payability->evaluate($lessonG2, dzn_u_fix_key('ts-eval-g2'));
+$previewG2 = $attendance->previewStatus($lessonG2, $versionG2, array('attendance_status' => 'cancelled', 'cause_code' => 'student'));
+dzn_u_fix_assert(!empty($previewG2['ready']) && empty($previewG2['entitlement']['creates_academy_obligation']) && empty($previewG2['entitlement']['restores_entitlement']), 'Student cancellation preview must report no restored academy entitlement');
+dzn_u_fix_assert(($previewG2['remuneration']['disposition'] ?? '') === 'non_payable' && ($previewG2['remuneration']['basis_code'] ?? '') === 'occurrence_not_attempted', 'Student cancellation preview must derive non-payable occurrence_not_attempted');
+$cancelledG2 = $attendance->applyStatus($lessonG2, $versionG2, array(
+    'attendance_status' => 'cancelled', 'cause_code' => 'student',
+    'correction_reason' => 'Synthetic student cancellation correction', 'evidence_reference' => 'ts-g2-cancel-student',
+    'evidence_channel' => 'staff_record',
+), dzn_u_fix_key('ts-g2-cancel-student'));
+dzn_u_fix_assert(($cancelledG2['attendance_cause'] ?? '') === 'student' && $obligationCount($lessonG2) === 0, 'Student cancellation must create no academy obligation');
+$effectiveG2 = $payability->effective($lessonG2);
+dzn_u_fix_assert((string) $effectiveG2['disposition'] === 'non_payable' && (string) $effectiveG2['basis_code'] === 'occurrence_not_attempted', 'Student cancellation must propagate the occurrence_not_attempted basis');
+$outcomesG2 = $outcomeRows($lessonG2);
+dzn_u_fix_assert(count($outcomesG2) === 2 && (string) $outcomesG2[1]->outcome_code === 'cancelled' && (string) $outcomesG2[1]->cause_code === 'student' && (string) $outcomesG2[1]->remedy_class === 'none', 'Student cancellation must keep the remedy-free cancelled profile');
 
 /* ---------------------------------------------------------------- emit HTTP handshake for the shell wrapper */
 function dzn_ts_cookie_nonce(int $userId, string $action): array {

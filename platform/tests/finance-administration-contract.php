@@ -297,7 +297,17 @@ $contains($reconciliation, array(
     'No WP-CLI step is required for routine reconciliation',
     'batchEvidenceRunsByTeacher',
     'evidence_batch_run_id',
-), 'The reconciliation surface must distinguish snapshot retry from closing an exception, show actionable plain-language grouped exception context, and avoid routine WP-CLI dependence');
+    'Completed batch run that recorded this gap',
+    'Choose a suggested run or enter the authoritative completed batch-run ID',
+    'No qualifying completed batch run was found; complete a batch for the affected period that records this gap, or leave open and escalate',
+    'Statement issuance is blocked until this exception is resolved; the draft may still be withdrawn',
+    'Teacher statement generation and issuance are blocked for this teacher/period',
+    'Recently resolved Finance exceptions could not be read right now',
+    'Resolved — closed without a recorded note',
+    'SELECT id,result_json FROM {$p}finance_statement_batch_runs',
+), 'The reconciliation surface must distinguish snapshot retry from closing an exception, show actionable plain-language grouped exception context, surface read failures honestly and avoid routine WP-CLI dependence');
+$assert(!str_contains($reconciliation, 'Originating completed batch run'), 'The batch-run selector must not overpromise that every suggested run is the strict originating run');
+$assert(!str_contains($reconciliation, 'run a clean month preview/batch first'), 'The no-evidence hint must not direct operators to a clean batch that cannot record a snapshot gap');
 $assert(!str_contains($reconciliation, 'wp dzn-finance lessonless-evidence'), 'Routine reconciliation must not instruct administrators to use WP-CLI for lesson-less evidence');
 $statementDraftSource = $read('src/Core/Application/Finance/TeacherStatementService.php');
 $contains($statementDraftSource, array(

@@ -253,11 +253,11 @@ final class FinanceReconciliationController {
         $wpdb->last_error='';
         $open=(array)$wpdb->get_results("SELECT e.id,e.reference_code,e.reason_code,e.severity,e.summary,e.safe_detail,e.teacher_id,e.lesson_id,e.statement_id,e.last_seen_at,e.occurrence_count,e.created_at,
                 t.display_name teacher_name,t.reference_code teacher_reference,
-                l.student_id,l.course_id,l.record_model lesson_record_model,l.lesson_type,l.status legacy_lesson_status,
+                l.record_model lesson_record_model,l.lesson_type,
                 s.display_name student_name,s.reference_code student_reference,
                 c.name_en course_name_en,c.name_fa course_name_fa,
                 i.name_en instrument_name_en,i.name_fa instrument_name_fa,
-                st.period_label statement_period_label,st.period_start_utc statement_period_start_utc,st.period_end_utc statement_period_end_utc,st.period_timezone statement_period_timezone,st.currency statement_currency,st.state statement_state,
+                st.period_label statement_period_label,st.period_timezone statement_period_timezone,st.state statement_state,
                 COALESCE(outcome.occurrence_starts_at_utc,canonical_schedule.starts_at_utc,legacy_schedule.starts_at_utc) occurrence_start_utc
              FROM {$p}finance_exceptions e
              LEFT JOIN {$p}teachers t ON t.id=e.teacher_id
@@ -323,12 +323,13 @@ final class FinanceReconciliationController {
                             .'<input type="hidden" name="command_key" value="'.esc_attr('finance-exception-'.$row->id.'-'.wp_generate_uuid4()).'">'
                             .wp_nonce_field(self::RESOLVE_ACTION,'_wpnonce',true,false);
                         if($isSnapshot&&!$hasLesson){
+                            $listId='dzn-finance-batch-evidence-'.$row->id;
                             if($batchOptions!==array()){
-                                echo '<label>Originating completed batch run<select name="evidence_batch_run_id" required><option value="">Choose completed batch run…</option>';
+                                echo '<label>Completed batch run that recorded this gap<input type="number" name="evidence_batch_run_id" min="1" required list="'.esc_attr($listId).'"><datalist id="'.esc_attr($listId).'">';
                                 foreach($batchOptions as $option)echo '<option value="'.esc_attr((string)$option['id']).'">Run #'.esc_html((string)$option['id']).' · '.esc_html((string)$option['period_label']).'</option>';
-                                echo '</select></label> ';
+                                echo '</datalist></label> <small>Choose a suggested run or enter the authoritative completed batch-run ID.</small> ';
                             }else{
-                                echo '<label>Completed statement batch run ID<input type="number" name="evidence_batch_run_id" min="1" required></label> <small>No matching completed batch run was found; run a clean month preview/batch first.</small> ';
+                                echo '<label>Completed statement batch run ID<input type="number" name="evidence_batch_run_id" min="1" required></label> <small>No qualifying completed batch run was found; complete a batch for the affected period that records this gap, or leave open and escalate.</small> ';
                             }
                         }
                         echo '<label>Resolution note<input type="text" name="resolution_note" maxlength="190" required></label> '
@@ -362,12 +363,15 @@ final class FinanceReconciliationController {
         if($canResolve){
             $wpdb->last_error='';
             $resolved=(array)$wpdb->get_results("SELECT e.id,e.reference_code,e.reason_code,e.resolved_at,e.resolution_note,t.display_name teacher_name FROM {$p}finance_exceptions e LEFT JOIN {$p}teachers t ON t.id=e.teacher_id WHERE e.state='resolved' ORDER BY e.resolved_at DESC,e.id DESC LIMIT 10");
-            if($wpdb->last_error==='' && $resolved!==array()){
+            if($wpdb->last_error!==''){
+                echo '<div class="notice notice-error inline"><p>Recently resolved Finance exceptions could not be read right now; this is unavailable state, not an empty list.</p></div>';
+            }elseif($resolved!==array()){
                 echo '<details class="dzn-finance-settings-section" id="resolved-finance-exceptions"><summary><strong>Recently resolved exceptions</strong> · '.count($resolved).'</summary>';
                 echo '<table class="widefat"><thead><tr><th>Reference</th><th>Teacher</th><th>Reason</th><th>Resolved at (UTC)</th><th>Resolution result</th></tr></thead><tbody>';
                 foreach($resolved as $row){
                     $note=trim((string)($row->resolution_note??''));
-                    echo '<tr><td>'.esc_html(trim((string)($row->reference_code??''))?:'#'.(int)$row->id).'</td><td>'.esc_html(trim((string)($row->teacher_name??''))?:'Teacher not recorded').'</td><td>'.esc_html(self::issueReasonText($row)).'</td><td>'.esc_html((string)($row->resolved_at??'')).'</td><td>Resolved — closed with recorded note evidence'.($note!==''?' ('.esc_html((string)strlen($note)).' characters)':'').'; no amount was changed automatically.</td></tr>';
+                    $noteResult=$note!==''?'Resolved — closed with recorded note evidence ('.esc_html((string)strlen($note)).' characters)':'Resolved — closed without a recorded note';
+                    echo '<tr><td>'.esc_html(trim((string)($row->reference_code??''))?:'#'.(int)$row->id).'</td><td>'.esc_html(trim((string)($row->teacher_name??''))?:'Teacher not recorded').'</td><td>'.esc_html(self::issueReasonText($row)).'</td><td>'.esc_html((string)($row->resolved_at??'')).'</td><td>'.$noteResult.'; no amount was changed automatically.</td></tr>';
                 }
                 echo '</tbody></table></details>';
             }
@@ -453,7 +457,7 @@ final class FinanceReconciliationController {
     private static function batchEvidenceRunsByTeacher(): array{
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         $wpdb->last_error='';
-        $rows=$wpdb->get_results("SELECT * FROM {$p}finance_statement_batch_runs WHERE state='completed' ORDER BY id DESC LIMIT 100");
+        $rows=$wpdb->get_results("SELECT id,result_json FROM {$p}finance_statement_batch_runs WHERE state='completed' ORDER BY id DESC LIMIT 100");
         if($wpdb->last_error!==''||!is_array($rows))return array('ok'=>false,'by_teacher'=>array());
         $by=array();
         foreach($rows as $run){
@@ -477,13 +481,18 @@ final class FinanceReconciliationController {
     private static function exceptionPeriodLabel(object $row,array $batchEvidence):string{
         $statementLabel=trim((string)($row->statement_period_label??''));
         if($statementLabel!=='')return $statementLabel;
+        $teacherId=(int)($row->teacher_id??0);
+        $runs=$teacherId>0&&isset($batchEvidence['by_teacher'][$teacherId])?(array)$batchEvidence['by_teacher'][$teacherId]:array();
         $occurrence=trim((string)($row->occurrence_start_utc??''));
         if($occurrence!==''){
+            foreach($runs as $run){
+                $period=isset($run['period'])&&is_array($run['period'])?$run['period']:null;
+                if($period!==null&&count($period)>=2&&$occurrence>=(string)$period[0]&&$occurrence<(string)$period[1])return (string)$run['period_label'];
+            }
             $ts=strtotime($occurrence.' UTC');
             if($ts!==false)return gmdate('F Y',$ts).' (class occurrence month, UTC)';
         }
-        $teacherId=(int)($row->teacher_id??0);
-        if($teacherId>0&&!empty($batchEvidence['by_teacher'][$teacherId][0]['period_label']))return (string)$batchEvidence['by_teacher'][$teacherId][0]['period_label'];
+        if($runs!==array())return (string)$runs[0]['period_label'];
         return 'Financial period not recorded on exception';
     }
 
@@ -502,10 +511,10 @@ final class FinanceReconciliationController {
 
     private static function blockedImpactText(object $row):string{
         if((string)($row->reason_code??'')==='snapshot_missing_for_lesson'){
-            if((int)($row->statement_id??0)>0)return 'The affected statement lifecycle is blocked until this exception is resolved.';
-            return 'Teacher statement generation and payment are blocked for this teacher/period.';
+            if((int)($row->statement_id??0)>0)return 'Statement issuance is blocked until this exception is resolved; the draft may still be withdrawn.';
+            return 'Teacher statement generation and issuance are blocked for this teacher/period; no payment can be recorded until a valid statement is issued and this exception is resolved.';
         }
-        return 'May block teacher statement issuance or payment for this teacher/period until resolved.';
+        return 'May block teacher statement issuance for this teacher/period until resolved; payment cannot be recorded without a valid issued statement.';
     }
 
     private static function recommendedActionText(object $row):string{
@@ -514,7 +523,7 @@ final class FinanceReconciliationController {
         $hasStatement=(int)($row->statement_id??0)>0;
         if($isSnapshot&&$hasLesson&&!$hasStatement)return 'Use Retry snapshot capture. If it reports a blocker, resolve that Finance blocker and retry; never use Resolve without repair to hide missing evidence.';
         if($isSnapshot&&$hasStatement)return 'Review the statement and use the controlled statement/lifecycle action (withdraw, re-draft or resolve through the evidence rule). Retry capture cannot clear a statement-scoped row.';
-        if($isSnapshot)return 'Select the completed batch run that originated this gap (with a fresh clean period preview), then resolve with a note; otherwise leave open and repair the underlying snapshot debt.';
+        if($isSnapshot)return 'Choose the completed batch run that recorded this gap (or enter its authoritative ID) with a fresh clean period preview, then resolve with a note; otherwise leave open and repair the underlying snapshot debt.';
         return 'Review the recorded evidence and use Resolve without repair only when a documented business decision closes the issue.';
     }
 

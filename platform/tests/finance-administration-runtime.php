@@ -681,6 +681,22 @@ $orpFinTeacher = (new TeacherService())->create(array('display_name' => 'Finance
 $orpFinLesson = $makeOrpFinLesson($orpFinTeacher, 'base');
 $orpFinScoped = FinanceSupport::exception('snapshot_missing_for_lesson', 'Synthetic ORP-FIN-008 pending snapshot', array('teacher_id' => $orpFinTeacher, 'lesson_id' => $orpFinLesson), 1, $now, 'ORP-FIN-008 synthetic retryable context');
 $orpFinMissing = FinanceSupport::exception('snapshot_missing_for_lesson', 'Synthetic ORP-FIN-008 teacher context', array('teacher_id' => $orpFinTeacher), 1, $now, 'ORP-FIN-008 synthetic missing lesson context');
+$evidenceRunResult = array(
+    'period_label' => 'Persian month 1405-09 (synthetic)',
+    'period_start' => '2026-11-21 20:30:00',
+    'period_end' => '2026-12-21 20:30:00',
+    'teachers' => array(array('teacher_id' => $orpFinTeacher, 'state' => 'failed', 'reason' => 'snapshot_missing_for_lesson', 'missing_count' => 1)),
+);
+$evidenceRunInserted = $wpdb->insert($p . 'finance_statement_batch_runs', array(
+    'uid' => Identifier::uid(), 'run_key' => 'runtime-orp-fin-015-' . $suffix, 'period_month' => '1405-09',
+    'mode' => 'draft_only', 'state' => 'completed', 'attempt_count' => 1, 'last_error_code' => null,
+    'result_json' => wp_json_encode($evidenceRunResult), 'started_at' => $now, 'completed_at' => $now,
+    'lease_expires_at' => null, 'run_version' => 1, 'created_at' => $now, 'updated_at' => $now,
+    'created_by' => 1, 'updated_by' => 1,
+));
+dzn_fin_runtime_assert($evidenceRunInserted === 1, 'The synthetic completed batch-run evidence fixture must insert');
+$evidenceRunId = (int) $wpdb->insert_id;
+dzn_fin_runtime_assert($evidenceRunId > 0, 'The synthetic batch-run evidence fixture must bind its ID');
 $orpFinScopedRow = $wpdb->get_row($wpdb->prepare("SELECT reference_code,lesson_id FROM {$p}finance_exceptions WHERE id=%d", $orpFinScoped));
 $orpFinMissingRow = $wpdb->get_row($wpdb->prepare("SELECT reference_code,lesson_id FROM {$p}finance_exceptions WHERE id=%d", $orpFinMissing));
 dzn_fin_runtime_assert($orpFinScopedRow !== null && (int) $orpFinScopedRow->lesson_id === $orpFinLesson && (string) $orpFinScopedRow->reference_code !== '', 'A lesson-scoped snapshot exception must retain its Lesson and public reference');
@@ -698,6 +714,10 @@ dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Finance ORP FIN008 Teacher ' .
 dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Open exceptions are grouped by Teacher and affected financial period') && str_contains($orpFinHtml, 'class="dzn-finance-reconciliation-group"'), 'The reconciliation screen must group exceptions by teacher and financial period while preserving rows');
 dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Missing finance snapshot') && str_contains($orpFinHtml, 'Recommended action') && str_contains($orpFinHtml, 'Safe automatic repair') && str_contains($orpFinHtml, 'Resolution result') && str_contains($orpFinHtml, 'Technical details'), 'The reconciliation screen must explain the business problem, consequences, repair availability, resolution result and expandable technical details');
 dzn_fin_runtime_assert(!str_contains($orpFinHtml, 'wp dzn-finance lessonless-evidence'), 'Routine reconciliation must not require WP-CLI evidence inspection');
+dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Teacher statement generation and issuance are blocked for this teacher/period'), 'The impact wording must distinguish the statement issuance gate from unsupported payment claims');
+dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Completed batch run that recorded this gap') && str_contains($orpFinHtml, 'list="dzn-finance-batch-evidence-'), 'Lesson-less resolution must label the suggested run accurately and allow an authoritative ID entry');
+dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Run #' . $evidenceRunId . ' · Persian month 1405-09 (synthetic)'), 'The completed batch-run option must identify the recorded period');
+dzn_fin_runtime_assert(str_contains($orpFinHtml, 'No qualifying completed batch run was found; complete a batch for the affected period that records this gap, or leave open and escalate'), 'The no-options path must explain the authoritative evidence rule without suggesting a clean batch');
 $recoveryKey = FinanceSupport::key('orp-fin-008-recovery-' . $suffix);
 $recoveredId = (new LessonFinanceCaptureRecoveryService())->recover($orpFinLesson, $orpFinTeacher, 'runtime_test', $recoveryKey, 1);
 dzn_fin_runtime_assert($recoveredId === $orpFinScoped, 'Canonical capture recovery must resolve the exact lesson-scoped statement-draft exception');
@@ -793,11 +813,34 @@ try {
 }
 dzn_fin_runtime_assert($staleReplayCaught !== null && $staleReplayCaught->getMessage() === 'finance refusal replay scope unavailable', 'A stale refused replay with no open lesson-scoped debt or canonical missing Lesson must fail closed without recording new exception evidence');
 dzn_fin_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE reason_code='snapshot_missing_for_lesson' AND teacher_id=%d AND state='open'", $staleTeacher)) === 0, 'A stale refused replay must not reopen a resolved debt or create a teacher-only row');
+$hostileTeacherName = 'Finance <script>alert(1)</script> ' . $suffix;
+$hostileTeacher = (new TeacherService())->create(array('display_name' => 'Finance Hostile Name ' . $suffix, 'email' => 'finance-hostile-' . $suffix . '@example.com', 'country_code' => 'IR', 'timezone' => 'Asia/Tehran'));
+$hostileUpdated = $wpdb->update($p . 'teachers', array('display_name' => $hostileTeacherName), array('id' => $hostileTeacher));
+dzn_fin_runtime_assert($hostileUpdated === 1, 'The hostile display-name fixture must update');
+$hostileException = FinanceSupport::exception('snapshot_missing_for_lesson', 'Synthetic hostile display name', array('teacher_id' => $hostileTeacher), 1, $now, 'hostile display name fixture');
+dzn_fin_runtime_assert($hostileException > 0, 'The hostile display-name exception fixture must insert');
 $_GET = array('page' => 'dzn-finance-reconciliation');
 ob_start();
 FinanceReconciliationController::render();
 $orpFinHtml = (string) ob_get_clean();
 dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Statement-scoped exception; Retry cannot clear it'), 'A statement-scoped snapshot exception must not promise that Retry clears it');
+dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Statement issuance is blocked until this exception is resolved; the draft may still be withdrawn'), 'The statement-scoped impact wording must state the actual issuance gate and draft withdrawal option');
+dzn_fin_runtime_assert(str_contains($orpFinHtml, 'id="resolved-finance-exceptions"') && str_contains($orpFinHtml, 'Resolved — closed with recorded note evidence'), 'The reconciliation screen must show recently resolved exceptions with recorded note evidence');
+dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Finance &lt;script&gt;alert(1)&lt;/script&gt; ' . $suffix) && !str_contains($orpFinHtml, $hostileTeacherName), 'Teacher display names must be HTML-escaped in the reconciliation screen');
+$batchTable = $p . 'finance_statement_batch_runs';
+$offlineBatchTable = $batchTable . '_offline_test';
+$renamed = $wpdb->query("RENAME TABLE {$batchTable} TO {$offlineBatchTable}");
+dzn_fin_runtime_assert($renamed !== false, 'The runtime fixture must be able to simulate an unreadable batch-evidence table');
+$unavailableHtml = '';
+try {
+    ob_start();
+    FinanceReconciliationController::render();
+    $unavailableHtml = (string) ob_get_clean();
+} finally {
+    $restored = $wpdb->query("RENAME TABLE {$offlineBatchTable} TO {$batchTable}");
+}
+dzn_fin_runtime_assert($restored !== false, 'The runtime fixture must restore the batch-evidence table');
+dzn_fin_runtime_assert(str_contains($unavailableHtml, 'The completed batch-run evidence list could not be read; lesson-less resolution still requires the correct batch run ID and live revalidation.'), 'A batch-evidence read failure must show an unavailable warning rather than an empty list');
 $_GET = array();
 
 echo 'Finance administration runtime: PASS' . PHP_EOL;

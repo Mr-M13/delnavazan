@@ -16,7 +16,7 @@ $GLOBALS['wp_cache_flushes'] = 0;
 $GLOBALS['wp_current_user'] = 0;
 if (!defined('ARRAY_A')) define('ARRAY_A', 'ARRAY_A');
 if (!defined('OBJECT')) define('OBJECT', 'OBJECT');
-$GLOBALS['wp_unit_fail'] = array('create_login' => null, 'cap_calls' => null, 'marker' => false, 'option' => null, 'commit' => false, 'lock' => false, 'lock_owner' => false, 'engine' => 'InnoDB', 'commit_connection_change' => false);
+$GLOBALS['wp_unit_fail'] = array('create_login' => null, 'cap_calls' => null, 'marker' => false, 'option' => null, 'commit' => false, 'lock' => false, 'lock_owner' => false, 'engine' => 'InnoDB', 'commit_connection_change' => false, 'ext_cache' => false);
 $GLOBALS['wp_cap_call_count'] = 0;
 
 class WP_Error {
@@ -145,7 +145,7 @@ function dzn_unit_reset(): void {
     $GLOBALS['wp_role_caps'] = array('read' => true, 'level_0' => true);
     $GLOBALS['wp_cache_flushes'] = 0;
     $GLOBALS['wp_current_user'] = 0;
-    $GLOBALS['wp_unit_fail'] = array('create_login' => null, 'cap_calls' => null, 'marker' => false, 'option' => null, 'commit' => false, 'lock' => false, 'lock_owner' => false, 'engine' => 'InnoDB', 'commit_connection_change' => false);
+    $GLOBALS['wp_unit_fail'] = array('create_login' => null, 'cap_calls' => null, 'marker' => false, 'option' => null, 'commit' => false, 'lock' => false, 'lock_owner' => false, 'engine' => 'InnoDB', 'commit_connection_change' => false, 'ext_cache' => false);
     $GLOBALS['wp_cap_call_count'] = 0;
     $GLOBALS['wpdb'] = new DznUnitWpdb();
     $GLOBALS['next_user_id'] = 2;
@@ -201,6 +201,7 @@ function update_user_meta(int $id, string $key, $value): bool {
     $GLOBALS['wp_usermeta'][$id][$key] = $value;
     return true;
 }
+function wp_using_ext_object_cache(): bool { return !empty($GLOBALS['wp_unit_fail']['ext_cache']); }
 function get_option(string $key, $default = false) {
     return $GLOBALS['wp_options'][$key] ?? $default;
 }
@@ -316,6 +317,7 @@ $scenarios = array(
     'lock' => array('set' => array('lock' => true), 'reason' => 'provisioning_lock_unavailable'),
     'lock_owner' => array('set' => array('lock_owner' => true), 'reason' => 'provisioning_lock_unavailable'),
     'storage' => array('set' => array('engine' => 'MyISAM'), 'reason' => 'transactional_storage_unavailable'),
+    'persistent_cache' => array('set' => array('ext_cache' => true), 'reason' => 'persistent_object_cache_unsupported'),
 );
 foreach ($options as $key => $option) {
     $scenarios['option_' . $key] = array('set' => array('option' => $option), 'reason' => 'actor_option_bind_failed');

@@ -1619,8 +1619,10 @@ is optional strict parity. Docker is required only for the runtime suites.
   creates or reuses three dedicated least-privilege subscriber service users (schedule-only,
   lesson+schedule, provider-integration-only) and rebinds the three actor options transactionally
   under an advisory lock on a non-reconnecting, verified-InnoDB connection without modifying
-  existing accounts, verifies the three real actor guards and publishes only closed-schema
-  outcome/backup/refusal evidence gated on valid outcome plus exactly one backup proof; its source
+  existing accounts, refuses persistent external object-cache configurations before writes,
+  transports the attestation token as opaque stdin data rather than SSH arguments, verifies the
+  three real actor guards and publishes only closed-schema outcome/backup/refusal evidence gated on
+  valid outcome plus exactly one backup proof; its source
   contract `bash deployment/qa/provision-production-reschedule-actors-contract.sh`, evidence
   validator/unit checks and offline behavioral unit
   `php deployment/qa/provision-production-reschedule-actors-unit.php` run in the PR gate's

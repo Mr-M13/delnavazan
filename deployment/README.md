@@ -105,24 +105,33 @@ Actor provisioning is operator-only: the protected workflow-dispatch-only
 `deployment/qa/provision-production-reschedule-actors-contract.sh`) creates or reuses dedicated
 least-privilege subscriber service users and rebinds the three actor options without modifying
 existing accounts. It requires the exact current `main` SHA, `PROVISION_RESCHEDULE_ACTORS`
-confirmation, protected production-environment attestation, verified deployed build/schema without
+confirmation, protected production-environment attestation (transported as opaque base64 data on
+pinned SSH stdin rather than process/SSH command arguments), verified deployed build/schema without
 plugin bootstrap and full database backup; sessions never dispatch it or handle its secrets. After
 a canonical deploy of current `main`, the operator dispatches it from `main` and verifies the
 results with the protected read-only production diagnostic. The workflow writes only sanitized
 outcome/backup evidence to `reschedule-actors-provision-evidence.txt` in the workspace and uploads
 it as a run artifact on success and refusal.
 
-Provisioning runs in one database transaction under a database advisory lock and flushes
-WordPress object caches after commit or rollback. A refusal/failure rolls back new users,
-capabilities, markers and option bindings; retry reuses only fully valid dedicated service users
-whose ownership marker and exact role/capability set match. If a reserved deterministic login
-exists without its marker or with unexpected role/capabilities, the payload refuses
-`dedicated_actor_user_unusable` and writes nothing: never adopt or edit that account in place.
-Stop and preserve the pre-mutation backup under `$HOME/backups/reschedule-actors-provision`; after
-confirming an orphan reserved account is unused, resolve it through a separately reviewed operator
-action (WordPress user administration or controlled restore), never direct SQL, then retry. The
-legacy replacement-actor provisioning workflow/script/payload/contract has been retired and
-removed; do not reintroduce or use it.
+Provisioning refuses persistent/external object-cache configurations before any write
+(`persistent_object_cache_unsupported`), disables wpdb auto-reconnect for the operation, verifies
+connection/lock ownership, requires InnoDB users/usermeta/options tables, and runs in one database
+transaction under a database advisory lock with explicit cache flush after commit or rollback.
+Confirmed same-connection failures roll back new users, capabilities, markers and option
+bindings; retry reuses only fully valid dedicated service users whose ownership marker and exact
+role/capability set match. If a reserved deterministic login exists without its marker or with
+unexpected role/capabilities, the payload refuses `dedicated_actor_user_unusable` and writes
+nothing: never adopt or edit that account in place.
+
+If the result is `commit_outcome_uncertain` or `rollback_outcome_uncertain` (or process/connection
+loss interrupts the run), do not assume rollback and do not retry blindly. First preserve the
+pre-mutation backup under `$HOME/backups/reschedule-actors-provision`, then perform read-only
+reconciliation with the protected production diagnostic and operator inspection: confirm the
+three actor options and their deterministic service users/markers, verify no provisional or
+unmarked accounts remain, and confirm admin/existing accounts are unchanged. Resolve any uncertain
+or partial state through a separately reviewed operator action (WordPress user administration or
+controlled restore), never direct SQL, then rerun. The legacy replacement-actor provisioning
+workflow/script/payload/contract has been retired and removed; do not reintroduce or use it.
 
 Student acceptance creates the replacement Lesson and its first schedule version in one
 transaction, then queues one idempotent notification set and one `lesson_reschedule_calendar_jobs`

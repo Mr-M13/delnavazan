@@ -23,7 +23,7 @@ $boolKeys = array(
 );
 $successKeys = array_merge(array('status'), $boolKeys);
 $allowedReasons = array(
-    'wordpress_environment_unavailable', 'database_unavailable', 'actor_guard_unavailable',
+    'wordpress_environment_unavailable', 'persistent_object_cache_unsupported', 'database_unavailable', 'actor_guard_unavailable',
     'subscriber_role_missing', 'subscriber_role_missing_read', 'subscriber_role_capability_drift',
     'database_connection_unavailable', 'database_reconnect_guard_unavailable',
     'transactional_storage_unavailable', 'database_connection_changed',

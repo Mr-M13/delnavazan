@@ -20,9 +20,10 @@ function dzn_provision_reschedule_actors_run(): array {
         return preg_match('/^[a-z0-9_]{1,64}$/D', $message) === 1 ? $message : 'unexpected_provisioning_failure';
     };
 
-    if (!function_exists('wp_roles') || !function_exists('wp_insert_user') || !function_exists('update_option') || !function_exists('get_user_meta')) {
+    if (!function_exists('wp_roles') || !function_exists('wp_insert_user') || !function_exists('update_option') || !function_exists('get_user_meta') || !function_exists('wp_using_ext_object_cache')) {
         return $refused('wordpress_environment_unavailable');
     }
+    if (wp_using_ext_object_cache()) return $refused('persistent_object_cache_unsupported');
     if (!is_object($wpdb) || !method_exists($wpdb, 'query') || !method_exists($wpdb, 'get_var') || !method_exists($wpdb, 'get_results') || !method_exists($wpdb, 'prepare')) {
         return $refused('database_unavailable');
     }

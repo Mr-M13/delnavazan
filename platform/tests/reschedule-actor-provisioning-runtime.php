@@ -94,27 +94,61 @@ $assertAdminUnchanged = static function (array $before) use ($adminState): void 
 };
 
 if ($mode === 'connection_loss_attempt') {
+    $injection = (string) (getenv('DZN_RESCHEDULE_ACTOR_CONNECTION_LOSS_INJECTION') ?: 'kill');
+    if (!in_array($injection, array('kill', 'skip', 'fail'), true)) exit(2);
+    $markerPath = '/var/www/html/.dzn-reschedule-connection-loss-marker.json';
+    @unlink($markerPath);
     $reset();
     $provId = (int) $GLOBALS['wpdb']->get_var('SELECT CONNECTION_ID()');
     dzn_rap_assert($provId > 0, 'provisioning session id must be readable');
+    $usersInserted = 0;
+    $markersWritten = 0;
+    $handled = false;
     $killed = false;
-    $filter = static function ($query) use (&$killed, $provId) {
-        if (!$killed && preg_match('/^\s*(INSERT|UPDATE)\b/i', (string) $query) && str_contains((string) $query, 'dzn_reschedule_system_user_id')) {
-            $killed = true;
-            try {
-                $adminConn = dzn_rap_db_connection();
-                $adminConn->query('KILL ' . $provId);
-                $adminConn->close();
-            } catch (Throwable $error) {
-                fwrite(STDERR, "connection-kill fixture failed\n");
+    $filter = static function ($query) use (&$usersInserted, &$markersWritten, &$handled, &$killed, $provId, $injection, $markerPath) {
+        $query = (string) $query;
+        if (preg_match('/^\s*INSERT\s+INTO\s+`?[^`\s]*users`?\s/i', $query)) $usersInserted++;
+        if (preg_match('/^\s*(INSERT\s+INTO|UPDATE)\s+`?[^`\s]*usermeta`?/i', $query) && str_contains($query, 'dzn_service_actor')) $markersWritten++;
+        if (!$handled && preg_match('/^\s*(INSERT\s+INTO|UPDATE)\s+`?[^`\s]*options`?/i', $query) && str_contains($query, 'dzn_reschedule_system_user_id')) {
+            $handled = true;
+            $marker = array(
+                'stage' => 'injection_failed', 'kill_success' => false, 'target_query_matched' => true,
+                'users_inserted' => $usersInserted, 'markers_written' => $markersWritten,
+                'returned_after_injection' => false,
+            );
+            if ($injection === 'skip') {
+                $marker['stage'] = 'skipped';
+            } elseif ($injection === 'kill') {
+                if ($usersInserted >= 3 && $markersWritten >= 3) {
+                    try {
+                        $adminConn = dzn_rap_db_connection();
+                        $killResult = $adminConn->query('KILL ' . $provId);
+                        $adminConn->close();
+                        if ($killResult === true) {
+                            $killed = true;
+                            $marker['stage'] = 'killed';
+                            $marker['kill_success'] = true;
+                        }
+                    } catch (Throwable $error) {
+                        $marker['stage'] = 'injection_failed';
+                    }
+                } else {
+                    $marker['stage'] = 'wrong_boundary';
+                }
             }
+            @file_put_contents($markerPath, json_encode($marker, JSON_UNESCAPED_SLASHES));
+            return $query;
         }
         return $query;
     };
     add_filter('query', $filter, 1, 1);
     $result = dzn_provision_reschedule_actors_run();
     remove_filter('query', $filter, 1);
-    fwrite(STDERR, 'connection loss did not terminate provisioning: ' . json_encode($result) . "\n");
+    $marker = json_decode((string) @file_get_contents($markerPath), true);
+    if (!is_array($marker)) $marker = array('stage' => 'never_reached', 'kill_success' => false, 'target_query_matched' => false, 'users_inserted' => $usersInserted, 'markers_written' => $markersWritten);
+    $marker['returned_after_injection'] = true;
+    $marker['result_status'] = is_array($result) ? (string) ($result['status'] ?? 'unknown') : 'none';
+    @file_put_contents($markerPath, json_encode($marker, JSON_UNESCAPED_SLASHES));
     exit(2);
 }
 if ($mode === 'connection_loss_verify') {
@@ -171,6 +205,7 @@ $exerciseGuards = static function () {
 $freshAdmin = $adminState();
 dzn_rap_assert((string) get_option('dzn_platform_schema_version') === (string) DZN_PLATFORM_SCHEMA_VERSION, 'fresh install must be at the current schema');
 dzn_rap_assert(get_role('subscriber')->has_cap('read') && get_role('subscriber')->has_cap('level_0'), 'subscriber role must have the fixed baseline capabilities');
+dzn_rap_assert(!wp_using_ext_object_cache(), 'disposable runtime must exercise the refused-persistent-cache precondition as false');
 
 // Reproduce production state: all three actor options point at the overprivileged administrator.
 $reset();

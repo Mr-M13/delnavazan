@@ -48,7 +48,8 @@ for needle in \
   'already_provisioned' 'verification_failed' 'refused' 'guard_rules_valid' 'actors_distinct' \
   'CONNECTION_ID' 'IS_USED_LOCK' 'reconnect_retries' 'information_schema.TABLES' 'InnoDB' \
   'transactional_storage_unavailable' 'database_connection_changed' 'commit_outcome_uncertain' \
-  'rollback_outcome_uncertain' 'actor_guard_unavailable' 'actor_guard_verification_failed'; do
+  'rollback_outcome_uncertain' 'actor_guard_unavailable' 'actor_guard_verification_failed' \
+  'wp_using_ext_object_cache' 'persistent_object_cache_unsupported'; do
   grep -Fq "$needle" "$payload" || fail "reschedule actor provisioning payload missing $needle"
 done
 for needle in 'RESCHEDULE_ACTORS_PROVISION=' 'PROVISION_EXIT_STATUS=' 'invalid_payload_output' 'json_decode' 'EVIDENCE_ERROR'; do
@@ -62,7 +63,7 @@ if grep -Eq 'echo .*user_login|echo .*user_email|json_encode\(.*user_login|json_
 fi
 if grep -Fq 'hashFiles' "$workflow"; then fail 'reschedule actor provisioning evidence upload must not use hashFiles on runner.temp'; fi
 for needle in 'reschedule-actors-provision-evidence.txt' 'if: always()' 'if-no-files-found: error' \
-  'provision-production-reschedule-actors-evidence.sh' 'provision-production-reschedule-actors-evidence.php' 'reschedule actor provisioning runtime' ; do
+  'provision-production-reschedule-actors-evidence.sh' 'provision-production-reschedule-actors-evidence.php' 'php -l deployment/qa/provision-production-reschedule-actors-evidence.php' 'reschedule actor provisioning runtime' ; do
   if [[ "$needle" == 'reschedule actor provisioning runtime' ]]; then
     grep -Fq "$needle" "$root/.github/workflows/pr-runtime-gate.yml" || fail 'PR runtime gate must run the reschedule actor provisioning runtime'
   else
@@ -99,4 +100,36 @@ guard_out="$(printf '%s\n' 'FAIL  malicious do-not-upload' | bash "$evidence" 1)
 printf '%s\n' "$guard_out" | grep -Fq 'GUARD_REFUSAL=other_failure' || fail 'guard refusal was not mapped to fixed code'
 if printf '%s\n' "$guard_out" | grep -Fq 'do-not-upload'; then fail 'guard refusal leaked raw text'; fi
 if printf '%s\n' 'unexpected secret do-not-upload' | bash "$evidence" 1 >/dev/null 2>&1; then fail 'missing failure evidence must fail validation'; fi
+# Synthetic attestation transport test: token stays out of SSH argv/logs/artifacts and is sent on stdin.
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/ssh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$DZN_TEST_SSH_ARGS"
+cat > "$DZN_TEST_SSH_STDIN"
+exit 0
+STUB
+chmod 700 "$tmp/bin/ssh"
+synthetic='SYNTHETIC-ATTESTATION-TOKEN-DO-NOT-USE'
+sha='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+DZN_TEST_SSH_ARGS="$tmp/args" DZN_TEST_SSH_STDIN="$tmp/stdin" PATH="$tmp/bin:$PATH" \
+  PRODUCTION_SSH_USER=tester DZN_MUTATION_ATTESTATION="$synthetic" \
+  bash "$script" "$sha" PROVISION_RESCHEDULE_ACTORS >"$tmp/out" 2>"$tmp/err" || fail 'synthetic wrapper transport failed'
+if grep -Fq "$synthetic" "$tmp/args" "$tmp/out" "$tmp/err"; then fail 'attestation token leaked into SSH argv/logs'; fi
+synthetic_b64="$(printf '%s' "$synthetic" | base64 | tr -d '\n')"
+[[ "$(head -n 1 "$tmp/stdin")" == "$synthetic_b64" ]] || fail 'attestation token not transported on SSH stdin'
+if grep -Fq "$synthetic_b64" "$tmp/args" "$tmp/out" "$tmp/err"; then fail 'encoded attestation leaked into SSH argv/logs'; fi
+grep -Fq 'source /dev/stdin' "$tmp/args" || fail 'SSH stdin bootstrap missing'
+# Runtime proof runner must contain strict positive/negative connection-loss marker checks.
+runtime="$root/platform/runtime/bin/run-reschedule-actor-provisioning-runtime.sh"
+runtime_php="$root/platform/tests/reschedule-actor-provisioning-runtime.php"
+for needle in 'marker_valid' 'marker_negative_evidence' 'DZN_RESCHEDULE_ACTOR_CONNECTION_LOSS_INJECTION' 'connection_loss_verify' 'authority'; do
+  if [[ "$needle" == 'DZN_RESCHEDULE_ACTOR_CONNECTION_LOSS_INJECTION' || "$needle" == 'connection_loss_verify' || "$needle" == 'authority' ]]; then
+    grep -Fq "$needle" "$runtime" || fail "runtime runner missing $needle"
+  else
+    grep -Fq "$needle" "$runtime" || fail "runtime runner missing $needle"
+  fi
+done
+grep -Fq 'DZN_RESCHEDULE_ACTOR_CONNECTION_LOSS_INJECTION' "$runtime_php" || fail 'runtime fixture missing injection mode'
 echo 'reschedule actor provisioning contract: PASS'

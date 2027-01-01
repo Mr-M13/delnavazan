@@ -38,8 +38,15 @@ final class CanonicalLessonScheduleService {
         $this->studentOccupancy??=new StudentOccupancyAuthority();
     }
     public function schedule(int $lessonId,int $expectedAssignmentId,array $input,string $key):array{return $this->apply('schedule_initial',$lessonId,$expectedAssignmentId,$input,$key);}
-    /** Initial schedule inside a caller-owned transaction (used when issuing a replacement Lesson). */
-    public function scheduleWithinTransaction(int $lessonId,int $expectedAssignmentId,array $input,string $key):array{return $this->apply('schedule_initial',$lessonId,$expectedAssignmentId,$input,$key,false);}
+    /**
+     * Initial schedule inside a caller-owned transaction (used when issuing a replacement Lesson).
+     *
+     * The optional `$afterLocks` guard runs inside the caller-owned transaction after every
+     * canonical lock (including the Teacher scheduling root and commercial capacity locks) has
+     * been acquired and before the first authority mutation, so a caller deadline can still roll
+     * the whole transaction back.
+     */
+    public function scheduleWithinTransaction(int $lessonId,int $expectedAssignmentId,array $input,string $key,?callable $afterLocks=null):array{return $this->apply('schedule_initial',$lessonId,$expectedAssignmentId,$input,$key,false,$afterLocks);}
     public function revise(int $lessonId,int $expectedAssignmentId,array $input,string $key):array{return $this->apply('schedule_revise',$lessonId,$expectedAssignmentId,$input,$key);}
     public function release(int $lessonId,array $input,string $key):array{return $this->apply('schedule_release',$lessonId,0,$input,$key);}
 
@@ -51,7 +58,7 @@ final class CanonicalLessonScheduleService {
      * policy, occupancy, capacity, idempotency and version-creation implementation as revise();
      * it never starts, commits or rolls back a transaction of its own.
      */
-    public function reviseWithinTransaction(int $lessonId,int $expectedAssignmentId,array $input,string $key):array{return $this->apply('schedule_revise',$lessonId,$expectedAssignmentId,$input,$key,false);}
+    public function reviseWithinTransaction(int $lessonId,int $expectedAssignmentId,array $input,string $key,?callable $afterLocks=null):array{return $this->apply('schedule_revise',$lessonId,$expectedAssignmentId,$input,$key,false,$afterLocks);}
 
     /**
      * Release one applicable schedule version inside a caller-owned transaction.
@@ -63,12 +70,12 @@ final class CanonicalLessonScheduleService {
      */
     public function releaseWithinTransaction(int $lessonId,array $input,string $key):array{return $this->apply('schedule_release',$lessonId,0,$input,$key,false);}
 
-    private function apply(string $operation,int $lessonId,int $expectedAssignmentId,array $input,string $rawKey,bool $ownTransaction=true):array{
+    private function apply(string $operation,int $lessonId,int $expectedAssignmentId,array $input,string $rawKey,bool $ownTransaction=true,?callable $afterLocks=null):array{
         $this->capability();
         $actor=$this->actor();
         if($lessonId<1)throw new \InvalidArgumentException('Canonical Lesson identity required');
         $intent=$this->intent($operation,$input);
-        return $this->execute($operation,$lessonId,$intent,$rawKey,$ownTransaction,function(string $digest,?array &$facts,?string &$payload)use($operation,$lessonId,$expectedAssignmentId,$intent,$actor):array{
+        return $this->execute($operation,$lessonId,$intent,$rawKey,$ownTransaction,function(string $digest,?array &$facts,?string &$payload)use($operation,$lessonId,$expectedAssignmentId,$intent,$actor,$afterLocks):array{
             if($operation==='schedule_revise'||$operation==='schedule_release')$this->holdDirectTermCheckoutGuard($lessonId,$actor);
             [$lesson,$enrolment,$term,$versions]=$this->lockAggregate($lessonId,$operation);
             $facts=$this->facts($operation,$lesson,$expectedAssignmentId,$intent);
@@ -106,6 +113,10 @@ final class CanonicalLessonScheduleService {
             }
             $this->assertCapacity((int)$lesson->teacher_id,$resolved['starts_at_utc'],$resolved['occupied_ends_at_utc'],$lessonId,$lesson,$schedule,$moveIntervalId);
             $basis=$this->availabilityBasis($intent,(int)$lesson->teacher_id,$resolved['starts_at_utc'],$resolved['ends_at_utc'],(int)$lesson->course_id);
+            // Caller-owned deadline guard: every lock (including the Teacher scheduling root and
+            // commercial capacity claim/interval locks in assertCapacity) is now held, and no
+            // authority row has been mutated yet. A refusal rolls the caller transaction back.
+            if($afterLocks!==null)$afterLocks();
 
             if($applicable)$this->repository->supersede((int)$applicable->id,$now,null);
             do_action('dzn_phase_2a2n_after_version_supersede',$operation,$lessonId);

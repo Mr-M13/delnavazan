@@ -123,7 +123,7 @@ final class TeacherFinanceSummaryReadService {
 
         $pendingReschedules=0;$rescheduleRequestsMonth=0;
         if(self::tableExists($p.'lesson_reschedule_proposals')){
-            $pendingReschedules=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lesson_reschedule_proposals WHERE teacher_id=%d AND state='pending' AND ".\Delnavazan\Platform\Core\Application\LessonRescheduleService::pendingSqlCondition(),$teacherId));
+            $pendingReschedules=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lesson_reschedule_proposals rp WHERE rp.teacher_id=%d AND ".\Delnavazan\Platform\Core\Application\LessonRescheduleService::actionablePendingSqlCondition('rp',$p.'canonical_lesson_schedule_versions'),$teacherId));
             if($wpdb->last_error!=='')throw new \RuntimeException('teacher_finance_summary_unavailable');
             $rescheduleRequestsMonth=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lesson_reschedule_proposals WHERE teacher_id=%d AND created_at>=%s AND created_at<%s",$teacherId,$monthStart,$monthEnd));
             if($wpdb->last_error!=='')throw new \RuntimeException('teacher_finance_summary_unavailable');

@@ -65,7 +65,7 @@ final class LessonRescheduleController {
         $kind=(string)($result['kind']??'')==='replacement'?'replacement':'reschedule';
         $state=(string)($result['state']??'');
         $expiresAt=array_key_exists('expires_at',$result)&&$result['expires_at']!==null?(string)$result['expires_at']:null;
-        $actionable=$state==='pending'&&!LessonRescheduleService::proposalExpired((string)($result['starts_at_utc']??''),$expiresAt,time());
+        $actionable=$state==='pending'&&($result['failure_code']??null)===null&&!LessonRescheduleService::proposalExpired((string)($result['starts_at_utc']??''),$expiresAt,time());
         if($actionable)return array($kind==='replacement'?'درخواست جلسهٔ جبرانی ثبت شد و در بخش «درخواست تغییر زمان کلاس» در پرتال هنرجو نمایش داده می‌شود.':'درخواست تغییر زمان ثبت شد و در بخش «درخواست تغییر زمان کلاس» در پرتال هنرجو نمایش داده می‌شود.',false);
         if($state==='accepted')return array('این درخواست پیش‌تر پذیرفته شده و زمان کلاس تغییر کرده است؛ نیازی به ارسال دوباره نیست.',true);
         if($state==='pending')return array('مهلت پاسخ هنرجو به این پیشنهاد به پایان رسیده است و دیگر در پرتال او نمایش داده نمی‌شود؛ برای این کلاس زمان تازه‌ای پیشنهاد دهید.',true);

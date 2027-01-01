@@ -34,6 +34,7 @@ namespace {
         public bool $committed = false;
         public $onProposalLock = null;
         public $onEnsureStudentRoot = null;
+        public ?object $lessonIdentityOverride = null;
         public int $canonicalRevision = 0;
         public string $lastTransaction = '';
         private array $snapshot = array();
@@ -68,10 +69,14 @@ namespace {
         }
         public function replacementFacts(int $lessonId,int $termId):array { return $this->replacementFactsData; }
         public function lessonContext(int $lessonId):?object { foreach ($this->proposals as $row) { if ((int) $row->lesson_id === $lessonId) return $this->context; } return $this->context; }
-        public function lessonContextByUid(string $lessonUid):?object { return $lessonUid === $this->context->lesson_uid ? $this->context : null; }
+        public function lessonContextByUid(string $lessonUid):?object { return $this->context !== null && $lessonUid === $this->context->lesson_uid ? $this->context : null; }
+        public function lessonIdentity(int $lessonId):?object {
+            if ($this->lessonIdentityOverride !== null) return $this->lessonIdentityOverride;
+            return $this->context !== null ? (object) array('id' => (int) ($this->context->lesson_id ?? 0), 'uid' => (string) ($this->context->lesson_uid ?? ''), 'teacher_id' => (int) ($this->context->teacher_id ?? 0)) : null;
+        }
         public function versionIdByUid(string $uid):int { return 7; }
         public function bookingClassByUid(string $uid):?object { return null; }
-        public object $context;
+        public ?object $context = null;
         public function insertProposal(array $data):int { $data['id'] = ++$this->sequence; $this->proposals[] = (object) $data; return $data['id']; }
         public function updateProposal(int $id, int $expectedVersion, array $data):int { foreach ($this->proposals as $i => $row) { if ((int) $row->id === $id && (int) $row->version === $expectedVersion) { $data['version'] = $expectedVersion + 1; $this->proposals[$i] = (object) array_merge((array) $row, $data); return 1; } } throw new RuntimeException('Stale reschedule proposal'); }
         public function insertEvent(array $data):int { $this->events[] = (object) $data; return count($this->events); }
@@ -163,6 +168,10 @@ namespace {
         $fail('proposed-start boundary expires a pending proposal while expires_at is still in the future for ' . $boundaryDecision, $threw && (string) $boundaryStore->proposals[0]->state === 'failed' && (string) $boundaryStore->proposals[0]->failure_code === 'reschedule_proposal_expired' && $boundaryStore->calendarJobs === array());
     }
     $fail('central effective expiry rule recognizes both stored expiry and proposed start', LessonRescheduleService::proposalExpired(gmdate('Y-m-d H:i:s', time() - 1), gmdate('Y-m-d H:i:s', time() + 3600), time()) === true && LessonRescheduleService::proposalExpired(gmdate('Y-m-d H:i:s', time() + 3600), gmdate('Y-m-d H:i:s', time() - 1), time()) === true && LessonRescheduleService::proposalExpired(gmdate('Y-m-d H:i:s', time() + 3600), gmdate('Y-m-d H:i:s', time() + 3600), time()) === false && str_contains(LessonRescheduleService::pendingSqlCondition('r'), 'r.proposed_starts_at_utc>UTC_TIMESTAMP()') && str_contains(LessonRescheduleService::pendingSqlCondition('r'), 'r.expires_at>UTC_TIMESTAMP()'));
+    $actionableSql = LessonRescheduleService::actionablePendingSqlCondition('r', 'wp_dzn_canonical_lesson_schedule_versions');
+    $activeSql = LessonRescheduleService::activeResolutionSqlCondition('r', 'wp_dzn_canonical_lesson_schedule_versions');
+    $fail('shared actionable-pending predicate includes exact schedule-version applicability and effective expiry', str_contains($actionableSql, "r.state='pending'") && str_contains($actionableSql, 'pv.id=r.schedule_version_id') && str_contains($actionableSql, 'pv.applicable_slot=1') && str_contains($actionableSql, 'pv.superseded_at IS NULL') && str_contains($actionableSql, 'r.proposed_starts_at_utc>UTC_TIMESTAMP()') && str_contains($actionableSql, 'r.expires_at>UTC_TIMESTAMP()'));
+    $fail('shared active-resolution predicate requires exact schedule-version applicability for accepted and pending rows', str_contains($activeSql, "r.state IN ('committing','accepted')") && str_contains($activeSql, 'pv.id=r.schedule_version_id') && str_contains($activeSql, "r.state='pending'"));
 
     $store->studentConflicts = array(array('lesson_id' => 12));
     $conflictService = new LessonRescheduleService($store, static fn() => array(), $commit, static fn() => time(), static fn() => true);
@@ -214,6 +223,32 @@ namespace {
     $store3->context = $stale;
     $threw = false; try { $service3->decideForStudent(9, (string) $store3->proposals[0]->uid, 'accept', 'decision-key-0020'); } catch (Throwable $e) { $threw = $e->getMessage() === 'stale_schedule_version'; }
     $fail('a confirmed superseded schedule version closes the proposal as failed with its reason', $threw && $store3->proposals[0]->state === 'failed' && (string) $store3->proposals[0]->failure_code === 'stale_schedule_version' && $store3->calendarJobs === array());
+
+    // Rejection must also validate the exact schedule version before writing or enqueueing notices.
+    $staleRejectStore = new FakeRescheduleStore(); $staleRejectStore->context = $context();
+    $staleRejectService = new LessonRescheduleService($staleRejectStore, static fn() => array(), static fn(array $p): array => array('schedule_version_id' => 101), static fn() => time(), static fn() => true);
+    $staleRejectService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-stale-reject-0001');
+    $staleRejectContext = $context(); $staleRejectContext->schedule_version_id = 72;
+    $staleRejectStore->context = $staleRejectContext;
+    $threw = false; try { $staleRejectService->decideForStudent(9, (string) $staleRejectStore->proposals[0]->uid, 'reject', 'decision-key-stale-reject-0001'); } catch (Throwable $e) { $threw = $e->getMessage() === 'stale_schedule_version'; }
+    $fail('rejecting a superseded pending proposal closes it failed before any write or Teacher notice', $threw && (string) $staleRejectStore->proposals[0]->state === 'failed' && (string) $staleRejectStore->proposals[0]->failure_code === 'stale_schedule_version' && $staleRejectStore->notifications === array() && $staleRejectStore->calendarJobs === array());
+
+    // Teacher replay must report a superseded or released schedule as terminal, never as visible.
+    $replayStore = new FakeRescheduleStore(); $replayStore->context = $context();
+    $replayService = new LessonRescheduleService($replayStore, static fn() => array(), static fn(array $p): array => array('schedule_version_id' => 101), static fn() => time(), static fn() => true);
+    $replayKey = 'request-key-stale-replay-0001';
+    $replayService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, $replayKey);
+    $replayStore->context->schedule_version_id = 72; $replayStore->context->schedule_version_uid = 'SCH-72';
+    $staleReplay = $replayService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-72', $input, $replayKey);
+    $fail('Teacher replay of a superseded pending proposal returns the terminal failed state', ($staleReplay['idempotent'] ?? false) === true && ($staleReplay['state'] ?? '') === 'failed' && ($staleReplay['failure_code'] ?? '') === 'stale_schedule_version' && count($replayStore->proposals) === 1 && (string) $replayStore->proposals[0]->state === 'pending' && $replayStore->notifications === array() && $replayStore->calendarJobs === array());
+    $releasedStore = new FakeRescheduleStore(); $releasedStore->context = $context();
+    $releasedStore->lessonIdentityOverride = (object) array('id' => 41, 'uid' => 'LESSON-41', 'teacher_id' => 5);
+    $releasedService = new LessonRescheduleService($releasedStore, static fn() => array(), static fn(array $p): array => array('schedule_version_id' => 101), static fn() => time(), static fn() => true);
+    $releasedKey = 'request-key-released-replay-0001';
+    $releasedService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, $releasedKey);
+    $releasedStore->context = null;
+    $releasedReplay = $releasedService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, $releasedKey);
+    $fail('Teacher replay with no current schedule returns the terminal failed state without losing ownership validation', ($releasedReplay['idempotent'] ?? false) === true && ($releasedReplay['state'] ?? '') === 'failed' && ($releasedReplay['failure_code'] ?? '') === 'stale_schedule_version' && $releasedStore->notifications === array());
 
     $store4 = new FakeRescheduleStore(); $store4->context = $context();
     $service4 = new LessonRescheduleService($store4, static fn() => array(), static fn(array $p): array => array('schedule_version_id' => 102), static fn() => time(), static fn() => true);
@@ -302,6 +337,35 @@ namespace {
     $rootStore->onEnsureStudentRoot = static function () use (&$rootClock): void { $rootClock += 120; };
     $threw = false; try { $rootService->decideForStudent(9, (string) $rootProposal['proposal_uid'], 'accept', 'decision-key-root-lock-accept'); } catch (Throwable $e) { $threw = $e->getMessage() === 'reschedule_proposal_expired'; }
     $fail('acceptance rechecks expiry after the Student root lock wait before any commit', $threw && (string) $rootStore->proposals[0]->state === 'failed' && (string) $rootStore->proposals[0]->failure_code === 'reschedule_proposal_expired' && $rootCommits === array() && $rootStore->calendarJobs === array());
+
+    // The canonical scheduler invokes the caller guard after every downstream lock and before
+    // its first mutation; a wait across expiry rolls the whole transaction back.
+    $downstreamStore = new FakeRescheduleStore(); $downstreamStore->context = $context(); $downstreamClock = time(); $downstreamCalls = 0;
+    $downstreamCommit = static function (array $payload) use (&$downstreamClock, &$downstreamCalls, $downstreamStore): array {
+        if (!is_callable($payload['after_locks'] ?? null)) throw new RuntimeException('after_locks_missing');
+        $downstreamCalls++;
+        $downstreamStore->canonicalRevision = 1;
+        $downstreamClock += 120;
+        $payload['after_locks']();
+        return array('schedule_version_id' => 123);
+    };
+    $downstreamService = new LessonRescheduleService($downstreamStore, static fn() => array(), $downstreamCommit, static function () use (&$downstreamClock): int { return $downstreamClock; }, static fn() => true);
+    $downstreamProposal = $downstreamService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-downstream-expiry-0001');
+    $downstreamStore->proposals[0]->expires_at = gmdate('Y-m-d H:i:s', $downstreamClock + 60);
+    $threw = false; try { $downstreamService->decideForStudent(9, (string) $downstreamProposal['proposal_uid'], 'accept', 'decision-key-downstream-expiry-0001'); } catch (Throwable $e) { $threw = $e->getMessage() === 'reschedule_proposal_expired'; }
+    $fail('canonical after-lock expiry guard refuses and rolls back a decision that waited past the deadline', $threw && $downstreamCalls === 1 && $downstreamStore->canonicalRevision === 0 && (string) $downstreamStore->proposals[0]->state === 'failed' && (string) $downstreamStore->proposals[0]->failure_code === 'reschedule_proposal_expired' && $downstreamStore->calendarJobs === array() && $downstreamStore->notifications === array());
+    $postStore = new FakeRescheduleStore(); $postStore->context = $context(); $postClock = time(); $postCalls = 0;
+    $postCommit = static function (array $payload) use (&$postClock, &$postCalls, $postStore): array {
+        $postCalls++;
+        $postStore->canonicalRevision = 1;
+        $postClock += 120;
+        return array('schedule_version_id' => 124);
+    };
+    $postService = new LessonRescheduleService($postStore, static fn() => array(), $postCommit, static function () use (&$postClock): int { return $postClock; }, static fn() => true);
+    $postProposal = $postService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-post-canonical-expiry-0001');
+    $postStore->proposals[0]->expires_at = gmdate('Y-m-d H:i:s', $postClock + 60);
+    $threw = false; try { $postService->decideForStudent(9, (string) $postProposal['proposal_uid'], 'accept', 'decision-key-post-canonical-expiry-0001'); } catch (Throwable $e) { $threw = $e->getMessage() === 'reschedule_proposal_expired'; }
+    $fail('post-canonical expiry boundary rolls back before accepted state or calendar job persistence', $threw && $postCalls === 1 && $postStore->canonicalRevision === 0 && (string) $postStore->proposals[0]->state === 'failed' && $postStore->calendarJobs === array() && $postStore->notifications === array());
 
     // A projection-read failure after the decision commits must not turn a committed outcome
     // into an error or duplicate its side effects.

@@ -60,6 +60,7 @@ namespace {
         public function replacementFacts(int $lessonId,int $termId):array { return $this->facts; }
         public function lessonContext(int $lessonId):?object { return $this->context; }
         public function lessonContextByUid(string $lessonUid):?object { return $lessonUid === $this->context->lesson_uid ? $this->context : null; }
+        public function lessonIdentity(int $lessonId):?object { return isset($this->context) ? (object) array('id' => (int) ($this->context->lesson_id ?? 0), 'uid' => (string) ($this->context->lesson_uid ?? ''), 'teacher_id' => (int) ($this->context->teacher_id ?? 0)) : null; }
         public function versionIdByUid(string $uid):int { return 71; }
         public function bookingClassByUid(string $uid):?object { return null; }
         public function insertProposal(array $data):int { $data['id'] = ++$this->sequence; $this->proposals[] = (object) $data; return $data['id']; }
@@ -196,6 +197,23 @@ namespace {
     $retryProposal = $retryService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-replacement-0040');
     $threw = false; try { $retryService->decideForStudent(9, (string) $retryProposal['proposal_uid'], 'accept', 'decision-key-replacement-0040'); } catch (Throwable $e) { $threw = $e->getMessage() === 'replacement_system_actor_unconfigured'; }
     $fail('a retryable actor failure leaves the proposal pending', $threw && $retryStore->proposals[0]->state === 'pending');
+
+    // The replacement schedule shares the canonical after-lock guard: a wait across expiry rolls
+    // back the replacement issuance, proposal transition and calendar hand-off together.
+    $guardStore = new ReplacementFakeStore(); $guardStore->context = $context('completed');
+    $guardClock = time(); $guardCalls = 0;
+    $guardReplacementCommit = static function (array $payload) use (&$guardClock, &$guardCalls): array {
+        if (!is_callable($payload['after_locks'] ?? null)) throw new RuntimeException('after_locks_missing');
+        $guardCalls++;
+        $guardClock += 120;
+        $payload['after_locks']();
+        return array('lesson_id' => 990, 'schedule_version_id' => 991);
+    };
+    $guardService = new LessonRescheduleService($guardStore, static fn() => array(), $rescheduleCommit, static function () use (&$guardClock): int { return $guardClock; }, static fn() => true, $guardReplacementCommit, $exception);
+    $guardProposal = $guardService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-replacement-guard-0001');
+    $guardStore->proposals[0]->expires_at = gmdate('Y-m-d H:i:s', $guardClock + 60);
+    $threw = false; try { $guardService->decideForStudent(9, (string) $guardProposal['proposal_uid'], 'accept', 'decision-key-replacement-guard-0001'); } catch (Throwable $e) { $threw = $e->getMessage() === 'reschedule_proposal_expired'; }
+    $fail('replacement acceptance after a canonical lock wait across expiry rolls back and closes failed', $threw && $guardCalls === 1 && (string) $guardStore->proposals[0]->state === 'failed' && (string) $guardStore->proposals[0]->failure_code === 'reschedule_proposal_expired' && $guardStore->calendarJobs === array() && $guardStore->notifications === array());
 
     // Jalali input remains the Teacher's chosen presentation calendar.
     if (class_exists('IntlCalendar')) {

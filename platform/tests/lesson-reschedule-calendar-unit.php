@@ -28,6 +28,7 @@ namespace {
         public function replacementFacts(int $lessonId,int $termId):array { return $this->replacementFactsData; }
         public function lessonContext(int $lessonId):?object { return null; }
         public function lessonContextByUid(string $lessonUid):?object { return null; }
+        public function lessonIdentity(int $lessonId):?object { return null; }
         public function versionIdByUid(string $uid):int { return 0; }
         public function bookingClassByUid(string $uid):?object { return null; }
         public function insertProposal(array $data):int { return 0; }

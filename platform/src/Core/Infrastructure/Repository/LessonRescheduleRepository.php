@@ -24,9 +24,15 @@ final class LessonRescheduleRepository implements LessonRescheduleStore {
     public function proposalByCommandDigest(string $digest):?object{return $this->one("SELECT * FROM {$this->p}lesson_reschedule_proposals WHERE command_key_digest=%s LIMIT 1",$digest);}
     public function proposalByDecisionDigest(string $digest):?object{return $this->one("SELECT * FROM {$this->p}lesson_reschedule_proposals WHERE decision_key_digest=%s LIMIT 1",$digest);}
     public function proposal(int $id,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}lesson_reschedule_proposals WHERE id=%d LIMIT 1".($lock?' FOR UPDATE':''),$id);}
-    public function pendingForStudent(int $studentId):array{return $this->rows("SELECT * FROM {$this->p}lesson_reschedule_proposals WHERE student_id=%d AND state='pending' AND ".LessonRescheduleService::pendingSqlCondition()." AND EXISTS (SELECT 1 FROM {$this->p}canonical_lesson_schedule_versions pv WHERE pv.id=lesson_reschedule_proposals.schedule_version_id AND pv.lesson_id=lesson_reschedule_proposals.lesson_id AND pv.applicable_slot=1 AND pv.superseded_at IS NULL) ORDER BY created_at,id",$studentId);}
+    public function pendingForStudent(int $studentId):array{
+        $versions=$this->p.'canonical_lesson_schedule_versions';
+        return $this->rows("SELECT r.* FROM {$this->p}lesson_reschedule_proposals r WHERE r.student_id=%d AND ".LessonRescheduleService::actionablePendingSqlCondition('r',$versions)." ORDER BY r.created_at,r.id",$studentId);
+    }
     public function pendingForLesson(int $lessonId,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}lesson_reschedule_proposals WHERE lesson_id=%d AND state='pending' ORDER BY id DESC LIMIT 1".($lock?' FOR UPDATE':''),$lessonId);}
-    public function pendingForTeacher(int $teacherId):array{return $this->rows("SELECT * FROM {$this->p}lesson_reschedule_proposals WHERE teacher_id=%d AND state='pending' AND ".LessonRescheduleService::pendingSqlCondition()." AND EXISTS (SELECT 1 FROM {$this->p}canonical_lesson_schedule_versions pv WHERE pv.id=lesson_reschedule_proposals.schedule_version_id AND pv.lesson_id=lesson_reschedule_proposals.lesson_id AND pv.applicable_slot=1 AND pv.superseded_at IS NULL) ORDER BY created_at,id",$teacherId);}
+    public function pendingForTeacher(int $teacherId):array{
+        $versions=$this->p.'canonical_lesson_schedule_versions';
+        return $this->rows("SELECT r.* FROM {$this->p}lesson_reschedule_proposals r WHERE r.teacher_id=%d AND ".LessonRescheduleService::actionablePendingSqlCondition('r',$versions)." ORDER BY r.created_at,r.id",$teacherId);
+    }
     public function proposalRejectionCount(int $lessonId):int{return(int)$this->scalar("SELECT COUNT(*) FROM {$this->p}lesson_reschedule_proposals WHERE lesson_id=%d AND state='rejected'",$lessonId);}
 
     /**
@@ -206,6 +212,13 @@ final class LessonRescheduleRepository implements LessonRescheduleStore {
     public function lessonContextByUid(string $lessonUid):?object{
         $id=(int)$this->scalar("SELECT id FROM {$this->p}lessons WHERE uid=%s AND archived_at IS NULL LIMIT 1",$lessonUid);
         return $id>0?$this->lessonContext($id):null;
+    }
+    public function lessonIdentity(int $lessonId):?object{
+        return $this->one(
+            "SELECT l.id,l.uid,l.teacher_id,l.student_id,l.enrolment_id,l.term_id,l.teacher_assignment_id,l.lifecycle_state,l.record_model
+             FROM {$this->p}lessons l WHERE l.id=%d AND l.archived_at IS NULL LIMIT 1",
+            $lessonId
+        );
     }
     public function versionIdByUid(string $uid):int{return(int)$this->scalar("SELECT id FROM {$this->p}canonical_lesson_schedule_versions WHERE uid=%s LIMIT 1",$uid);}
 

@@ -1045,9 +1045,10 @@ final class StudentWorkspaceReadService {
              LEFT JOIN {$this->p}lessons l ON l.id=rp.lesson_id
              LEFT JOIN {$this->p}courses c ON c.id=l.course_id
              LEFT JOIN {$this->p}teachers t ON t.id=rp.teacher_id
-             WHERE rp.student_id=%d AND rp.state IN ('pending','committing')
-               AND (rp.state='committing' OR ".LessonRescheduleService::pendingSqlCondition('rp').")
-               AND EXISTS (SELECT 1 FROM {$this->p}canonical_lesson_schedule_versions pv WHERE pv.id=rp.schedule_version_id AND pv.lesson_id=rp.lesson_id AND pv.applicable_slot=1 AND pv.superseded_at IS NULL)
+             WHERE rp.student_id=%d AND (
+               (rp.state='committing' AND EXISTS (SELECT 1 FROM {$this->p}canonical_lesson_schedule_versions pv WHERE pv.id=rp.schedule_version_id AND pv.lesson_id=rp.lesson_id AND pv.applicable_slot=1 AND pv.superseded_at IS NULL))
+               OR ".LessonRescheduleService::actionablePendingSqlCondition('rp',$this->p.'canonical_lesson_schedule_versions')."
+             )
              ORDER BY rp.created_at DESC,rp.id DESC LIMIT 25",
             $studentId
         )) ?: array();

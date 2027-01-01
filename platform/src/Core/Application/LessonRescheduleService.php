@@ -51,6 +51,27 @@ final class LessonRescheduleService {
         return "(({$prefix}expires_at IS NOT NULL AND {$prefix}expires_at<=UTC_TIMESTAMP()) OR {$prefix}proposed_starts_at_utc<=UTC_TIMESTAMP())";
     }
 
+    /**
+     * Shared actionable-pending predicate: pending, still inside the effective response window,
+     * and bound to the exact currently applicable schedule version. All read consumers must use
+     * this one predicate so a superseded or expired row can never remain actionable.
+     */
+    public static function actionablePendingSqlCondition(string $alias,string $versionsTable):string{
+        $prefix=$alias!==''?$alias.'.':'';
+        return "((".$prefix."state='pending') AND ".self::pendingSqlCondition($alias)." AND EXISTS (SELECT 1 FROM {$versionsTable} pv WHERE pv.id={$prefix}schedule_version_id AND pv.lesson_id={$prefix}lesson_id AND pv.applicable_slot=1 AND pv.superseded_at IS NULL))";
+    }
+
+    /**
+     * Shared active-resolution predicate for attendance projections: a committing/accepted
+     * proposal or an actionable pending proposal only owns the occurrence while its exact
+     * schedule version is still applicable. A stale pending row never suppresses review.
+     */
+    public static function activeResolutionSqlCondition(string $alias,string $versionsTable):string{
+        $prefix=$alias!==''?$alias.'.':'';
+        $applicable="EXISTS (SELECT 1 FROM {$versionsTable} pv WHERE pv.id={$prefix}schedule_version_id AND pv.lesson_id={$prefix}lesson_id AND pv.applicable_slot=1 AND pv.superseded_at IS NULL)";
+        return "(({$prefix}state IN ('committing','accepted') AND {$applicable}) OR ".self::actionablePendingSqlCondition($alias,$versionsTable).")";
+    }
+
     /** @var callable(int,string,string,int):array */
     private $teacherConflict;
     /** @var callable(array):array */
@@ -82,7 +103,8 @@ final class LessonRescheduleService {
         };
         $this->commit=$commit??static function(array $payload):array{
             return LessonRescheduleSystemActor::run(static function()use($payload):array{
-                return (new CanonicalLessonScheduleService())->reviseWithinTransaction((int)$payload['lesson_id'],(int)$payload['expected_assignment_id'],$payload['input'],(string)$payload['key']);
+                $afterLocks=$payload['after_locks']??null;
+                return (new CanonicalLessonScheduleService())->reviseWithinTransaction((int)$payload['lesson_id'],(int)$payload['expected_assignment_id'],$payload['input'],(string)$payload['key'],is_callable($afterLocks)?$afterLocks:null);
             });
         };
         // Issuing a replacement Lesson and its first schedule version is one caller-owned
@@ -96,8 +118,9 @@ final class LessonRescheduleService {
                 );
                 $lessonId=(int)($created['lesson_id']??0);
                 if($lessonId<1)throw new \RuntimeException('replacement_lesson_result_invalid');
+                $afterLocks=$payload['after_locks']??null;
                 $scheduled=(new CanonicalLessonScheduleService())->scheduleWithinTransaction(
-                    $lessonId,(int)$payload['teacher_assignment_id'],$payload['schedule_input'],(string)$payload['key'].':schedule'
+                    $lessonId,(int)$payload['teacher_assignment_id'],$payload['schedule_input'],(string)$payload['key'].':schedule',is_callable($afterLocks)?$afterLocks:null
                 );
                 $versionId=(int)($scheduled['schedule_version_id']??0);
                 if($versionId<1)throw new \RuntimeException('replacement_schedule_result_invalid');
@@ -146,8 +169,22 @@ final class LessonRescheduleService {
         if(strlen($requestKey)<16)throw new \InvalidArgumentException('reschedule_request_key_required');
         $digest=hash('sha256',$requestKey);
         if($existing=$this->store->proposalByCommandDigest($digest)){
+            if((int)$existing->teacher_id!==$teacherId)throw new \InvalidArgumentException('portal_object_not_owned');
             $context=$this->store->lessonContext((int)$existing->lesson_id);
-            if((int)$existing->teacher_id!==$teacherId||!$context||(string)$context->lesson_uid!==$lessonUid)throw new \InvalidArgumentException('portal_object_not_owned');
+            if($context){
+                if((string)$context->lesson_uid!==$lessonUid)throw new \InvalidArgumentException('portal_object_not_owned');
+            }else{
+                $identity=$this->store->lessonIdentity((int)$existing->lesson_id);
+                if(!$identity||(string)$identity->uid!==$lessonUid||(int)($identity->teacher_id??0)!==$teacherId)throw new \InvalidArgumentException('portal_object_not_owned');
+            }
+            // Teacher replay must report a superseded-version row as terminal, never as a live
+            // pending request the Student can still see.
+            if((string)$existing->state===self::STATE_PENDING&&(!$context||(int)$context->schedule_version_id!==(int)$existing->schedule_version_id)){
+                $snapshot=clone $existing;
+                $snapshot->state=self::STATE_FAILED;
+                $snapshot->failure_code='stale_schedule_version';
+                return $this->row($snapshot)+array('idempotent'=>true);
+            }
             return $this->row($existing)+array('idempotent'=>true);
         }
 
@@ -356,6 +393,10 @@ final class LessonRescheduleService {
             $nowTimestamp=strtotime($now.' UTC');
             if($nowTimestamp===false)$nowTimestamp=(int)($this->clock)();
             if(self::proposalExpired((string)$proposal->proposed_starts_at_utc,$proposal->expires_at===null?null:(string)$proposal->expires_at,$nowTimestamp))throw new \InvalidArgumentException('reschedule_proposal_expired');
+            // Validate the exact schedule version before either decision verb can write: a
+            // superseded pending proposal must never enqueue Teacher notices through rejection.
+            $context=$this->store->lessonContext((int)$proposal->lesson_id);
+            if(!$context||(int)$context->schedule_version_id!==(int)$proposal->schedule_version_id)throw new \InvalidArgumentException('stale_schedule_version');
 
             if('reject'===$decision){
                 $kind=$this->store->proposalKind((int)$proposal->id);
@@ -389,11 +430,17 @@ final class LessonRescheduleService {
             if(($this->teacherConflict)((int)$proposal->teacher_id,(string)$proposal->proposed_starts_at_utc,(string)$proposal->proposed_occupied_ends_at_utc,(int)$proposal->lesson_id,(int)($context->booking_request_id??0)))throw new \InvalidArgumentException('teacher_slot_conflict');
 
             $kind=$this->store->proposalKind((int)$proposal->id);
-            // Recheck immediately before any canonical lock acquisition/commit work.
-            $now=$this->now();
-            $nowTimestamp=strtotime($now.' UTC');
-            if($nowTimestamp===false)$nowTimestamp=(int)($this->clock)();
-            if(self::proposalExpired((string)$proposal->proposed_starts_at_utc,$proposal->expires_at===null?null:(string)$proposal->expires_at,$nowTimestamp))throw new \InvalidArgumentException('reschedule_proposal_expired');
+            // Recheck immediately before any canonical lock acquisition/commit work. The same
+            // guard is passed into the canonical scheduler so it also runs after every downstream
+            // lock (including the Teacher scheduling root) and before the first mutation.
+            $proposalExpiry=function()use($proposal,&$now):void{
+                $fresh=$this->now();
+                $freshTimestamp=strtotime($fresh.' UTC');
+                if($freshTimestamp===false)$freshTimestamp=(int)($this->clock)();
+                if(self::proposalExpired((string)$proposal->proposed_starts_at_utc,$proposal->expires_at===null?null:(string)$proposal->expires_at,$freshTimestamp))throw new \InvalidArgumentException('reschedule_proposal_expired');
+                $now=$fresh;
+            };
+            $proposalExpiry();
             $proposalVersion=(int)$proposal->version;
             if($kind==='replacement'){
                 $this->assertReplacementEligible($context);
@@ -409,6 +456,7 @@ final class LessonRescheduleService {
                     'student_id'=>(int)$proposal->student_id,
                     'enrolment_id'=>(int)$proposal->enrolment_id,
                     'key'=>'replacement-proposal:'.$proposal->uid,
+                    'after_locks'=>$proposalExpiry,
                     'evidence'=>array(
                         'evidence_channel'=>'authenticated_platform',
                         'evidence_reference'=>'replacement-proposal:'.$proposal->uid,
@@ -435,6 +483,7 @@ final class LessonRescheduleService {
                     'lesson_id'=>(int)$proposal->lesson_id,
                     'expected_assignment_id'=>(int)$proposal->teacher_assignment_id,
                     'key'=>'reschedule-proposal:'.$proposal->uid,
+                    'after_locks'=>$proposalExpiry,
                     'input'=>array(
                         'expected_schedule_version_id'=>(int)$proposal->schedule_version_id,
                         'schedule_timezone'=>(string)$proposal->schedule_timezone,
@@ -452,6 +501,9 @@ final class LessonRescheduleService {
                 $calendarLessonId=(int)$proposal->lesson_id;
                 $eventReason='student_reschedule_accepted';
             }
+            // Final boundary check inside the caller-owned transaction: any wait above that crossed
+            // the effective deadline rolls back every canonical and outbox effect before commit.
+            $proposalExpiry();
 
             // These writes are deliberately in the same transaction as the canonical revision or
             // replacement issuance. A crash before commit can never leave changed authority without

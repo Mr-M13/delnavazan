@@ -34,7 +34,7 @@ final class TeacherRescheduleAttentionReadService {
                     (SELECT d.outcome_code FROM {$p}canonical_lesson_delivery_outcomes d WHERE d.lesson_id=l.id AND d.applicable_slot=1 LIMIT 1) delivery_outcome
              FROM {$p}lesson_reschedule_proposals r
              INNER JOIN {$p}lessons l ON l.id=r.lesson_id AND l.archived_at IS NULL
-             INNER JOIN {$p}canonical_lesson_schedule_versions v ON v.lesson_id=l.id AND v.applicable_slot=1
+             LEFT JOIN {$p}canonical_lesson_schedule_versions v ON v.lesson_id=l.id AND v.applicable_slot=1 AND v.superseded_at IS NULL
              INNER JOIN {$p}students s ON s.id=r.student_id
              LEFT JOIN {$p}courses c ON c.id=l.course_id
              LEFT JOIN {$p}instruments i ON i.id=c.instrument_id
@@ -49,7 +49,8 @@ final class TeacherRescheduleAttentionReadService {
         foreach((array)$rows as $row){
             $lifecycle=(string)$row->lifecycle_state;
             $outcome=(string)($row->delivery_outcome??'');
-            $ended=strtotime((string)$row->current_end_utc.' UTC')<=$now;
+            $currentEnd=(string)($row->current_end_utc??'');
+            $ended=$currentEnd!==''&&strtotime($currentEnd.' UTC')<=$now;
             $kind=(string)($row->proposal_reason??'')==='teacher_replacement_proposed'?'replacement':($lifecycle==='completed'||$ended?'replacement':'reschedule');
             $state=(string)$row->proposal_state;
             $staleVersion=$state==='pending'&&(int)($row->proposal_version_applicable??0)===0;
@@ -103,8 +104,7 @@ final class TeacherRescheduleAttentionReadService {
              INNER JOIN {$p}students s ON s.id=r.student_id
              LEFT JOIN {$p}courses c ON c.id=l.course_id
              LEFT JOIN {$p}instruments i ON i.id=c.instrument_id
-             WHERE r.teacher_id=%d AND r.state='pending' AND ".LessonRescheduleService::pendingSqlCondition('r')."
-               AND EXISTS (SELECT 1 FROM {$p}canonical_lesson_schedule_versions pv WHERE pv.id=r.schedule_version_id AND pv.lesson_id=r.lesson_id AND pv.applicable_slot=1 AND pv.superseded_at IS NULL)
+             WHERE r.teacher_id=%d AND ".LessonRescheduleService::actionablePendingSqlCondition('r',$p.'canonical_lesson_schedule_versions')."
              ORDER BY r.proposed_starts_at_utc,r.id LIMIT 20",
             $teacherId
         ));

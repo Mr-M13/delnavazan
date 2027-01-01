@@ -1115,7 +1115,13 @@ is optional strict parity. Docker is required only for the runtime suites.
   attendance-case delivery/completion/snapshot/payability linkage, direct-term activation job/actor/
   worker state, and (only when the protected diagnostic workflow's optional validated
   `student_reference` input `^DZN-STU-[0-9]{6}$` is supplied) that Student's payment/entitlement/
-  lesson facts without names, contacts, secrets, provider references or free-text notes; the same
+  lesson facts without names, contacts, secrets, provider references or free-text notes; it also
+  reports sanitized per-exception Lesson/student/teacher/course references, remuneration rate
+  resolution evidence, snapshot/capture evidence and related batch-run evidence, and when the
+  optional validated `operator_user_id` input `^[1-9][0-9]{0,11}$` is supplied (or finance-capable
+  accounts are discovered) emits only sanitized numeric account ids, role slugs, allowlisted
+  capability booleans, delegated-role/Staff Access projections and truncation/read status — never
+  login, email or display names; the same
   fixture against a prior-plugin copy lacking the dedicated isolated booking method fails closed
   without invoking the decrypting path, a versionless legacy cron option is reported unparsed and
   left byte-for-byte unchanged (the runner installs a process-local WP-CLI `--exec` guard

@@ -33,7 +33,7 @@ code="$(tail -n +2 "$payload" | base64 | tr -d '\n')"
 [[ -n "$code" ]] || { echo 'Release diagnostic payload is empty.' >&2; exit 1; }
 
 run_diagnostic() {
-  local label="$1" student_reference="${2:-}"
+  local label="$1" student_reference="${2:-}" operator_user_id="${3:-}"
   local out="$state_dir/$label.json"
   local err="$state_dir/$label.err"
   local chunk_size=48000
@@ -48,6 +48,9 @@ run_diagnostic() {
   diag_env+=("DZN_DIAGNOSTIC_CODE_COUNT=$code_count")
   if [[ -n "$student_reference" ]]; then
     diag_env+=("DZN_DIAGNOSTIC_STUDENT_REFERENCE=$student_reference")
+  fi
+  if [[ -n "$operator_user_id" ]]; then
+    diag_env+=("DZN_DIAGNOSTIC_OPERATOR_USER_ID=$operator_user_id")
   fi
   if ! dzn_wp_env "${diag_env[@]}" -- --skip-plugins --skip-themes "$cron_guard" eval 'eval(base64_decode(implode("", array_map(static fn($i) => getenv("DZN_DIAGNOSTIC_CODE_" . $i), range(1, (int) getenv("DZN_DIAGNOSTIC_CODE_COUNT"))))));' >"$out" 2>"$err"; then
     cat "$out" "$err" >&2
@@ -156,6 +159,16 @@ helper_run snapshot "$state_dir/student_verification.before.json"
 run_diagnostic student_verification DZN-STU-000035
 helper_run snapshot "$state_dir/student_verification.after.json"
 assert_snapshot_equal "$state_dir/student_verification.before.json" "$state_dir/student_verification.after.json" student_verification
+
+# Synthetic finance recovery exception + operator authority fixture: proves the enriched
+# exception context/rate evidence and sanitized finance-operator audit execute read-only on
+# real WordPress users and MariaDB rows, without exposing names, logins or email addresses.
+helper_run finance_recovery_fixture "$state_dir/finance-recovery-fixture.json"
+finance_operator_user_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["operator_user_id"])' "$state_dir/finance-recovery-fixture.json")"
+helper_run snapshot "$state_dir/finance_recovery.before.json"
+run_diagnostic finance_recovery "" "$finance_operator_user_id"
+helper_run snapshot "$state_dir/finance_recovery.after.json"
+assert_snapshot_equal "$state_dir/finance_recovery.before.json" "$state_dir/finance_recovery.after.json" finance_recovery
 
 # Synthetic teacher-availability rule shapes and synthetic canonical attendance cases: proves
 # sanitized aggregate-only diagnostic fields (no identifiers/values/names) and zero writes.
@@ -425,6 +438,41 @@ for key, value in (student_ver.get('read_status') or {}).items():
 check(len(student_ver.get('enrolments') or []) == 1, 'student_verification: synthetic Enrolment must be present')
 check(len(student_ver.get('commercial_offers') or []) == 1, 'student_verification: synthetic Offer must be present')
 check((student_ver.get('summary') or {}).get('enrolment_count') == 1 and (student_ver.get('summary') or {}).get('offer_count') == 1, 'student_verification: summary counts wrong')
+
+recovery_diag = load('finance_recovery')
+recovery_fixture = load('finance-recovery-fixture')
+recovery_operational = recovery_diag.get('operational_verification') or {}
+recovery_finance = recovery_operational.get('finance_exception_verification') or {}
+check((recovery_finance.get('read_status') or {}).get('open_exception_contexts') == 'ok', 'finance_recovery: open exception contexts read must be ok')
+recovery_contexts = recovery_finance.get('open_exception_contexts') or []
+recovery_context = next((item for item in recovery_contexts if int(item.get('exception_id') or 0) == int(recovery_fixture.get('exception_id') or 0)), None)
+check(recovery_context is not None, 'finance_recovery: lesson-scoped exception context missing')
+check(recovery_context.get('lesson_id') == int(recovery_fixture.get('lesson_id') or 0) and recovery_context.get('lesson_reference') == 'DZN-LSN-000774' and recovery_context.get('student_reference') == 'DZN-STU-000774' and recovery_context.get('teacher_reference') == 'DZN-TCH-000774' and recovery_context.get('course_reference') == 'DZN-CRS-000774', 'finance_recovery: lesson/student/teacher/course references wrong')
+remuneration = recovery_context.get('remuneration_evidence') or {}
+check(remuneration.get('read_status') == 'ok' and remuneration.get('covering_count') == 3 and remuneration.get('covering_truncated') is False and remuneration.get('rate_resolution_status') == 'resolved' and remuneration.get('rate_missing_for_occurrence') is False, 'finance_recovery: rate evidence resolution wrong')
+resolution = remuneration.get('canonical_resolution') or {}
+check(resolution.get('resolved') is True and resolution.get('winning_specificity') == 'teacher_course' and resolution.get('rate_id') == int(recovery_fixture.get('course_rate_id') or 0) and resolution.get('scope_kind') == 'teacher_course' and resolution.get('amount_minor') == 2000000 and resolution.get('currency') == 'TOM' and resolution.get('eligible_count') == 1 and resolution.get('withdrawn_count') == 1, 'finance_recovery: canonical rate precedence/resolution wrong')
+rate_rows = remuneration.get('covering_records') or []
+rate_by_id = {int(row.get('rate_id') or 0): row for row in rate_rows}
+check(len(rate_rows) == 3 and int(recovery_fixture.get('rate_id') or 0) in rate_by_id and int(recovery_fixture.get('withdrawn_rate_id') or 0) in rate_by_id and int(recovery_fixture.get('course_rate_id') or 0) in rate_by_id, 'finance_recovery: covering rate records missing')
+check(rate_by_id.get(int(recovery_fixture.get('rate_id') or 0), {}).get('amount_minor') == 1234500 and rate_by_id.get(int(recovery_fixture.get('withdrawn_rate_id') or 0), {}).get('status') == 'withdrawn' and rate_by_id.get(int(recovery_fixture.get('course_rate_id') or 0), {}).get('reference_code') == 'DZN-RATE-000775' and all(row.get('effective_for_occurrence') is True for row in rate_rows), 'finance_recovery: rate record fields wrong')
+snapshot_evidence = recovery_context.get('snapshot_evidence') or {}
+check(snapshot_evidence.get('snapshot_read_status') == 'ok' and snapshot_evidence.get('snapshot_present') is False and snapshot_evidence.get('capture_command_read_status') == 'ok', 'finance_recovery: snapshot evidence wrong')
+operator_authority = recovery_operational.get('finance_operator_authority') or {}
+check(operator_authority.get('read_only') is True and operator_authority.get('requested_user_id') == int(recovery_fixture.get('operator_user_id') or 0), 'finance_recovery: operator authority request wrong')
+check((operator_authority.get('read_status') or {}).get('users') == 'ok' and (operator_authority.get('read_status') or {}).get('user_lookup') == 'ok' and operator_authority.get('users_truncated') is False and operator_authority.get('candidate_limit') == 1000, 'finance_recovery: operator authority read/truncation status wrong')
+target_account = operator_authority.get('target_account') or {}
+target_caps = target_account.get('capabilities') or {}
+check(target_account.get('user_id') == int(recovery_fixture.get('operator_user_id') or 0) and target_account.get('statement_disbursement_ready') is True and target_account.get('broad_payment_execution') is True and target_account.get('has_manage_options') is False, 'finance_recovery: target account capabilities wrong')
+check(target_caps.get('dzn_manage_finance_statements') is True and target_caps.get('dzn_manage_teacher_statement_disbursements') is True and target_caps.get('dzn_manage_payment_execution') is True and target_caps.get('dzn_manage_teacher_rates') is True and 'subscriber' in (target_account.get('roles') or []), 'finance_recovery: target capability map wrong')
+staff_access = target_account.get('staff_access') or {}
+check(staff_access.get('read_status') == 'ok' and 'teacher_statement_disbursement' in (staff_access.get('enabled_sensitive') or []) and 'payment_execution' in (staff_access.get('enabled_sensitive') or []), 'finance_recovery: staff access projection wrong')
+delegated = target_account.get('delegated_assignment') or {}
+check(delegated.get('read_status') == 'ok' and 'finance.statements.disburse' in (delegated.get('effective_finance_permissions') or []), 'finance_recovery: delegated effective finance permissions wrong')
+recovery_raw = open(os.path.join(base, 'finance_recovery.json'), encoding='utf-8').read()
+recovery_secret_markers = list(recovery_fixture.get('secret_markers') or []) + ['runtime-secret-student@example.invalid', 'runtime-secret-teacher@example.invalid']
+for secret_marker in recovery_secret_markers:
+    check(secret_marker not in recovery_raw, 'finance_recovery: sensitive name/login/email leaked: ' + str(secret_marker))
 
 review_fixture = load('review-case-fixture')
 availability_diag = load('availability_rule_fixture')

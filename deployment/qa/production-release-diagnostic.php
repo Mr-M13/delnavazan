@@ -1549,6 +1549,23 @@ foreach ($financeOpenRows as $row) {
 $mapFinanceRateRecord = static function (array $row, ?string $occurrenceStart) use ($operationalSafeRef, $operationalSafeCode, $operationalSafeCurrency, $operationalSafeUtc, $operationalSafeInt): array {
     $effectiveFrom = $operationalSafeUtc($row['effective_from'] ?? null);
     $effectiveUntil = $operationalSafeUtc($row['effective_until'] ?? null);
+    $scopeKind = (string) ($row['scope_kind'] ?? '');
+    $courseScopeId = (int) ($row['course_scope_id'] ?? 0);
+    $status = (string) ($row['status'] ?? '');
+    $slot = ($row['active_slot'] ?? null) === null || ($row['active_slot'] ?? null) === '' ? null : (int) $row['active_slot'];
+    $integrityValid = (($scopeKind === 'teacher' && $courseScopeId === 0) || ($scopeKind === 'teacher_course' && $courseScopeId > 0))
+        && in_array($status, array('active', 'superseded', 'withdrawn'), true)
+        && ($slot === null || $slot === 1)
+        && !($slot === 1 && $status !== 'active')
+        && !($status === 'withdrawn' && $slot === 1)
+        && !($status === 'withdrawn' && ($row['effective_until'] ?? null) === null)
+        && (string) ($row['compensation_basis'] ?? '') === 'per_session'
+        && is_numeric($row['amount_minor'] ?? null) && (int) $row['amount_minor'] >= 0
+        && preg_match('/^[A-Z]{3}$/D', (string) ($row['currency'] ?? '')) === 1
+        && $effectiveFrom !== null
+        && (int) ($row['rate_version'] ?? 0) >= 1
+        && (int) ($row['teacher_id'] ?? 0) >= 1
+        && (($row['effective_until'] ?? null) === null || ($effectiveUntil !== null && $effectiveUntil > $effectiveFrom));
     $effectiveForOccurrence = null;
     if ($occurrenceStart !== null && $effectiveFrom !== null) {
         $effectiveForOccurrence = $effectiveFrom <= $occurrenceStart && ($effectiveUntil === null || $effectiveUntil > $occurrenceStart);
@@ -1566,13 +1583,14 @@ $mapFinanceRateRecord = static function (array $row, ?string $occurrenceStart) u
         'status' => $operationalSafeCode($row['status'] ?? null),
         'rate_version' => $operationalSafeInt($row['rate_version'] ?? null),
         'effective_for_occurrence' => $effectiveForOccurrence,
+        'integrity_valid' => $integrityValid,
     );
 };
 $financeRateEvidenceCache = array();
 $loadFinanceRateEvidence = static function (int $teacherId, int $courseId, ?string $occurrenceStart) use ($wpdb, $p, $readOperationalRows, $mapFinanceRateRecord, &$financeRateEvidenceCache): array {
     $cacheKey = $teacherId . '|' . $courseId . '|' . ($occurrenceStart ?? '');
     if (isset($financeRateEvidenceCache[$cacheKey])) return $financeRateEvidenceCache[$cacheKey];
-    $baseSelect = "SELECT id,reference_code,scope_kind,course_scope_id,compensation_basis,amount_minor,currency,effective_from,effective_until,status,rate_version FROM {$p}finance_teacher_rates";
+    $baseSelect = "SELECT id,reference_code,teacher_id,scope_kind,course_scope_id,compensation_basis,amount_minor,currency,effective_from,effective_until,status,rate_version,active_slot FROM {$p}finance_teacher_rates";
     $scopeWhere = "teacher_id=%d AND (scope_kind='teacher' OR (scope_kind='teacher_course' AND course_scope_id=%d))";
     if ($occurrenceStart === null) {
         list($rateRows, $rateRead) = $readOperationalRows(
@@ -1610,6 +1628,7 @@ $loadFinanceRateEvidence = static function (int $teacherId, int $courseId, ?stri
         $status = 'rate_evidence_truncated';
         $resolution['reason'] = $status;
     } elseif ($rateRead) {
+        $invalidRows = array_filter($records, static fn(array $row): bool => ($row['integrity_valid'] ?? false) !== true);
         $courseRows = array_values(array_filter($records, static fn(array $row): bool => ($row['scope_kind'] ?? '') === 'teacher_course'));
         $teacherRows = array_values(array_filter($records, static fn(array $row): bool => ($row['scope_kind'] ?? '') === 'teacher'));
         $winning = $courseRows !== array() ? $courseRows : $teacherRows;
@@ -1620,7 +1639,10 @@ $loadFinanceRateEvidence = static function (int $teacherId, int $courseId, ?stri
         $resolution['winning_specificity'] = $winningSpecificity;
         $resolution['withdrawn_count'] = $withdrawn;
         $resolution['eligible_count'] = count($eligible);
-        if ($winning === array()) {
+        if ($invalidRows !== array()) {
+            $status = 'rate_state_not_resolvable'; $resolution['reason'] = $status; $missing = null;
+            $resolution['winning_specificity'] = null; $resolution['withdrawn_count'] = null; $resolution['eligible_count'] = null;
+        } elseif ($winning === array()) {
             $status = 'rate_missing_for_lesson'; $resolution['reason'] = $status; $missing = true;
         } elseif ($unknown > 0) {
             $status = 'rate_state_not_resolvable'; $resolution['reason'] = $status; $missing = null;

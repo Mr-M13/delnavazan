@@ -576,7 +576,7 @@ if ($mode === 'setup') {
     $withdrawnRateInserted = $wpdb->insert($p . 'finance_teacher_rates', array(
         'uid' => $uid('RDR'), 'reference_code' => 'DZN-RATE-000776', 'teacher_id' => $teacherId, 'scope_kind' => 'teacher_course',
         'course_scope_id' => $courseId, 'compensation_basis' => 'per_session', 'amount_minor' => 1111100, 'currency' => 'TOM',
-        'effective_from' => '2026-01-01 00:00:00', 'effective_until' => null, 'status' => 'withdrawn',
+        'effective_from' => '2026-01-01 00:00:00', 'effective_until' => '2027-01-01 00:00:00', 'status' => 'withdrawn',
         'rate_version' => 2, 'active_slot' => null, 'rate_origin' => 'explicit', 'recorded_at' => $now,
         'created_at' => $now, 'created_by' => 1, 'updated_at' => $now,
     ));

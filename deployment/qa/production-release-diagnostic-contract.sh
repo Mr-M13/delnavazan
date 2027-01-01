@@ -493,6 +493,11 @@ PRODUCTION_SSH_USER=stuboperator DZN_DIAGNOSTIC_OPERATOR_USER_ID='7;evil' \
 [[ "$invalid_operator_rc" != '0' ]] || fail 'diagnostic accepted a malformed optional operator user id'
 [[ ! -s "$probe_dir/invalid-operator.out" ]] || fail 'malformed operator user id must fail before any diagnostic output'
 grep -Fq 'DZN_DIAGNOSTIC_OPERATOR_USER_ID' "$probe_dir/invalid-operator.err" || fail 'malformed operator user id failure must name the validated environment variable'
+zero_operator_rc=0
+PRODUCTION_SSH_USER=stuboperator DZN_DIAGNOSTIC_OPERATOR_USER_ID='0' \
+  bash "$script" "$diagnostic_test_sha" > "$probe_dir/zero-operator.out" 2> "$probe_dir/zero-operator.err" || zero_operator_rc=$?
+[[ "$zero_operator_rc" != '0' ]] || fail 'diagnostic accepted zero as an operator user id'
+[[ ! -s "$probe_dir/zero-operator.out" ]] || fail 'zero operator user id must fail before any diagnostic output'
 rm -rf "$probe_dir"
 trap - EXIT
 grep -Fq 'workflow_dispatch' "$workflow" || fail 'diagnostic workflow must be manual'

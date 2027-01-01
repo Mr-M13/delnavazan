@@ -105,10 +105,24 @@ Actor provisioning is operator-only: the protected workflow-dispatch-only
 `deployment/qa/provision-production-reschedule-actors-contract.sh`) creates or reuses dedicated
 least-privilege subscriber service users and rebinds the three actor options without modifying
 existing accounts. It requires the exact current `main` SHA, `PROVISION_RESCHEDULE_ACTORS`
-confirmation, protected production-environment attestation, verified deployed build and full
-database backup; sessions never dispatch it or handle its secrets. After a canonical deploy of
-current `main`, the operator dispatches it from `main` and verifies the results with the protected
-read-only production diagnostic.
+confirmation, protected production-environment attestation, verified deployed build/schema without
+plugin bootstrap and full database backup; sessions never dispatch it or handle its secrets. After
+a canonical deploy of current `main`, the operator dispatches it from `main` and verifies the
+results with the protected read-only production diagnostic. The workflow writes only sanitized
+outcome/backup evidence to `reschedule-actors-provision-evidence.txt` in the workspace and uploads
+it as a run artifact on success and refusal.
+
+Provisioning runs in one database transaction under a database advisory lock and flushes
+WordPress object caches after commit or rollback. A refusal/failure rolls back new users,
+capabilities, markers and option bindings; retry reuses only fully valid dedicated service users
+whose ownership marker and exact role/capability set match. If a reserved deterministic login
+exists without its marker or with unexpected role/capabilities, the payload refuses
+`dedicated_actor_user_unusable` and writes nothing: never adopt or edit that account in place.
+Stop and preserve the pre-mutation backup under `$HOME/backups/reschedule-actors-provision`; after
+confirming an orphan reserved account is unused, resolve it through a separately reviewed operator
+action (WordPress user administration or controlled restore), never direct SQL, then retry. The
+legacy replacement-actor provisioning workflow/script/payload/contract has been retired and
+removed; do not reintroduce or use it.
 
 Student acceptance creates the replacement Lesson and its first schedule version in one
 transaction, then queues one idempotent notification set and one `lesson_reschedule_calendar_jobs`

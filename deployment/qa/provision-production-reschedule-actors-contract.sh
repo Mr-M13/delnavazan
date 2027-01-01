@@ -5,17 +5,28 @@ root="$(cd "$(dirname "$BASH_SOURCE")/../.." && pwd)"
 script="$root/deployment/qa/provision-production-reschedule-actors.sh"
 payload="$root/deployment/qa/provision-production-reschedule-actors.php"
 workflow="$root/.github/workflows/provision-production-reschedule-actors.yml"
-fail(){ printf 'FAIL  %s\n' "$1" >&2; exit 1; }
 unit="$root/deployment/qa/provision-production-reschedule-actors-unit.php"
-for file in "$script" "$payload" "$workflow" "$unit"; do [[ -f "$file" ]] || fail "missing $file"; done
-php -l "$unit" >/dev/null || fail 'reschedule actor provisioning unit PHP syntax'
+evidence="$root/deployment/qa/provision-production-reschedule-actors-evidence.sh"
+guard_unit="$root/deployment/qa/production-mutation-guard-unit.sh"
+fail(){ printf 'FAIL  %s\n' "$1" >&2; exit 1; }
+for file in "$script" "$payload" "$workflow" "$unit" "$evidence" "$guard_unit"; do [[ -f "$file" ]] || fail "missing $file"; done
 bash -n "$script" || fail 'reschedule actor provisioning shell syntax'
+bash -n "$evidence" || fail 'reschedule actor evidence filter shell syntax'
+bash -n "$guard_unit" || fail 'production mutation guard unit shell syntax'
 php -l "$payload" >/dev/null || fail 'reschedule actor provisioning PHP syntax'
+php -l "$unit" >/dev/null || fail 'reschedule actor provisioning unit PHP syntax'
 grep -Fq 'PROVISION_RESCHEDULE_ACTORS' "$script" || fail 'reschedule actor provisioning requires explicit confirmation'
 grep -Fq 'SHA_RE' "$script" || fail 'reschedule actor provisioning requires an exact main SHA'
+grep -Fq 'set -Eeuo pipefail' "$script" || fail 'reschedule actor provisioning must fail closed'
 for needle in 'DZN_MUTATION_ATTESTATION' 'production-mutation-guard.sh' 'dzn_mutation_verify_build' 'dzn_mutation_verify_attestation' 'dzn_mutation_export_database'; do
   grep -Fq "$needle" "$script" || fail "reschedule actor provisioning script missing mutation guard boundary $needle"
 done
+att_line="$(grep -n '^dzn_mutation_verify_attestation "\$attestation"$' "$script" | head -1 | cut -d: -f1)"
+build_line="$(grep -n '^dzn_mutation_verify_build "\$root" "\$sha"$' "$script" | head -1 | cut -d: -f1)"
+export_line="$(grep -n '^dzn_mutation_export_database "\$root"' "$script" | head -1 | cut -d: -f1)"
+eval_line="$(grep -n 'wp --path="\$root" eval' "$script" | head -1 | cut -d: -f1)"
+[[ -n "$att_line" && -n "$build_line" && -n "$export_line" && -n "$eval_line" ]] || fail 'reschedule actor provisioning mutation sequence is incomplete'
+(( att_line < build_line && build_line < export_line && export_line < eval_line )) || fail 'reschedule actor provisioning must verify attestation, then build/schema, then export backup, then run payload'
 grep -Fq 'DZN_MUTATION_ATTESTATION: ${{ secrets.PURGE_ATTESTATION_TOKEN }}' "$workflow" || fail 'reschedule actor provisioning workflow must bind the protected mutation attestation secret'
 grep -Fq '+refs/heads/main:refs/remotes/origin/main' "$workflow" || fail 'reschedule actor provisioning workflow must fetch the exact current main ref'
 grep -Fq 'git rev-parse HEAD' "$workflow" || fail 'reschedule actor provisioning workflow must verify checked-out HEAD'
@@ -30,8 +41,15 @@ for needle in \
   'dzn-reschedule-actor@dzn.invalid' 'dzn-replacement-actor@dzn.invalid' 'dzn-calendar-actor@dzn.invalid' \
   'dzn_manage_canonical_lesson_schedules' 'dzn_manage_canonical_lessons' 'dzn_manage_provider_integrations' \
   'manage_options' 'wp_insert_user' 'update_option' 'update_user_meta' 'dzn_service_actor' \
-  'already_provisioned' 'verification_failed' 'refused' 'guard_rules_valid' 'actors_distinct'; do
-  grep -Fq "$needle" "$payload" || fail "reschedule actor provisioning payload missing $needle"
+  'fixedBaselineCaps' 'level_0' "cap === 'subscriber'" 'subscriber_role_capability_drift' \
+  'GET_LOCK' 'START TRANSACTION' 'COMMIT' 'ROLLBACK' 'wp_cache_flush' 'dedicated_actor_user_unusable' \
+  'already_provisioned' 'verification_failed' 'refused' 'guard_rules_valid' 'actors_distinct' \
+  'RESCHEDULE_ACTORS_PROVISION=' 'PROVISION_EXIT_STATUS='; do
+  if [[ "$needle" == 'RESCHEDULE_ACTORS_PROVISION=' || "$needle" == 'PROVISION_EXIT_STATUS=' ]]; then
+    grep -Fq "$needle" "$script" "$workflow" "$evidence" || fail "reschedule actor provisioning evidence missing $needle"
+  else
+    grep -Fq "$needle" "$payload" || fail "reschedule actor provisioning payload missing $needle"
+  fi
 done
 for forbidden in 'user delete' 'delete_user' 'wp_delete_user' 'wp_update_user' 'set_role' 'remove_cap' 'option delete' 'db query' 'maintenance-mode' 'plugin activate' 'plugin deactivate' 'wp_delete'; do
   if grep -Fq "$forbidden" "$script" "$payload"; then fail "reschedule actor provisioning must stay narrow: $forbidden"; fi
@@ -39,10 +57,34 @@ done
 if grep -Eq 'echo .*user_login|echo .*user_email|json_encode\(.*user_login|json_encode\(.*user_email' "$payload"; then
   fail 'reschedule actor provisioning must not print user logins or emails'
 fi
+if grep -Fq 'hashFiles' "$workflow"; then fail 'reschedule actor provisioning evidence upload must not use hashFiles on runner.temp'; fi
+for needle in 'reschedule-actors-provision-evidence.txt' 'if: always()' 'if-no-files-found: error' \
+  'provision-production-reschedule-actors-evidence.sh' 'PROVISION_EXIT_STATUS=' 'reschedule actor provisioning runtime' ; do
+  if [[ "$needle" == 'reschedule actor provisioning runtime' ]]; then
+    grep -Fq "$needle" "$root/.github/workflows/pr-runtime-gate.yml" || fail 'PR runtime gate must run the reschedule actor provisioning runtime'
+  else
+    grep -Fq "$needle" "$workflow" || fail "reschedule actor provisioning workflow missing $needle"
+  fi
+done
+grep -Fq 'provision-production-reschedule-actors-unit.php' "$workflow" || fail 'reschedule actor provisioning workflow must run the offline behavioral unit'
+grep -Fq 'production-mutation-guard-unit.sh' "$workflow" || fail 'reschedule actor provisioning workflow must run the guard unit'
 grep -Fq 'workflow_dispatch' "$workflow" || fail 'reschedule actor provisioning workflow must be manual'
 grep -Fq 'environment: production' "$workflow" || fail 'reschedule actor provisioning workflow must use the production environment'
 grep -Fq 'refs/heads/main' "$workflow" || fail 'reschedule actor provisioning workflow must require main'
 grep -Fq 'PROVISION_RESCHEDULE_ACTORS' "$workflow" || fail 'reschedule actor provisioning workflow must require confirmation'
 grep -Fq 'group: delnavazan-production-deploy' "$workflow" || fail 'reschedule actor provisioning workflow must serialize with production deployment'
-grep -Fq 'provision-production-reschedule-actors-unit.php' "$workflow" || fail 'reschedule actor provisioning workflow must run the offline behavioral unit'
+# The retired legacy replacement-actor workflow must not remain as a competing mutating path.
+for retired in \
+  "$root/.github/workflows/provision-production-replacement-actor.yml" \
+  "$root/deployment/qa/provision-production-replacement-actor.sh" \
+  "$root/deployment/qa/provision-production-replacement-actor.php" \
+  "$root/deployment/qa/provision-production-replacement-actor-contract.sh"; do
+  [[ ! -e "$retired" ]] || fail "legacy replacement-actor provisioning entry point still exists: $retired"
+done
+# Evidence filter unit check with synthetic success/refusal and secret-like lines.
+out="$(printf '%s\n' 'RESCHEDULE_ACTORS_PROVISION={"status":"provisioned"}' 'MUTATION_BACKUP ok file=pre-x.sql.gz sha256=abc bytes=70000' 'FAIL  protected mutation attestation token is invalid' 'SECRET_TOKEN=do-not-upload' 'ssh: handshake failed do-not-upload' | bash "$evidence")"
+printf '%s\n' "$out" | grep -Fq 'RESCHEDULE_ACTORS_PROVISION=' || fail 'evidence filter dropped outcome'
+printf '%s\n' "$out" | grep -Fq 'MUTATION_BACKUP ok ' || fail 'evidence filter dropped backup proof'
+printf '%s\n' "$out" | grep -Fq 'FAIL  protected mutation attestation token is invalid' || fail 'evidence filter dropped guard refusal'
+if printf '%s\n' "$out" | grep -Fq 'do-not-upload'; then fail 'evidence filter leaked non-allowlisted output'; fi
 echo 'reschedule actor provisioning contract: PASS'

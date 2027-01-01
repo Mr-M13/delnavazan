@@ -45,6 +45,7 @@ jobs:
           CONFIRM: ${{ inputs.confirm }}
         run: |
           set -Eeuo pipefail
+          : > "$GITHUB_WORKSPACE/reschedule-actors-provision-evidence.txt"
           [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Provide one full 40-character commit SHA.' >&2; exit 1; }
           [[ "$CONFIRM" == 'PROVISION_RESCHEDULE_ACTORS' ]] || { echo 'Type PROVISION_RESCHEDULE_ACTORS to confirm this production service-actor provisioning.' >&2; exit 1; }
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
@@ -52,7 +53,9 @@ jobs:
           [[ "$(git rev-parse origin/main)" == "$COMMIT_SHA" ]] || { echo 'Requested SHA must still be current origin/main.' >&2; exit 1; }
           bash -n deployment/qa/provision-production-reschedule-actors.sh
           bash deployment/qa/provision-production-reschedule-actors-contract.sh
+          bash -n deployment/qa/provision-production-reschedule-actors-evidence.sh
           php deployment/qa/provision-production-reschedule-actors-unit.php
+          bash deployment/qa/production-mutation-guard-unit.sh
 
       - name: Configure pinned production SSH access
         shell: bash
@@ -91,11 +94,23 @@ jobs:
         run: |
           set -Eeuo pipefail
           [[ -n "$PRODUCTION_SSH_USER" ]] || { echo 'Production SSH user is not configured.' >&2; exit 1; }
-          bash deployment/qa/provision-production-reschedule-actors.sh "$COMMIT_SHA" "$CONFIRM" | tee "$RUNNER_TEMP/reschedule-actors-provision.txt"
+          raw="$RUNNER_TEMP/reschedule-actors-provision-raw.txt"
+          evidence="$GITHUB_WORKSPACE/reschedule-actors-provision-evidence.txt"
+          set +e
+          bash deployment/qa/provision-production-reschedule-actors.sh "$COMMIT_SHA" "$CONFIRM" >"$raw" 2>&1
+          status=$?
+          set -e
+          {
+            printf 'PROVISION_EXIT_STATUS=%s\n' "$status"
+            bash deployment/qa/provision-production-reschedule-actors-evidence.sh < "$raw"
+          } > "$evidence"
+          cat "$evidence"
+          exit "$status"
 
       - name: Preserve provisioning evidence
-        if: always() && hashFiles('${{ runner.temp }}/reschedule-actors-provision.txt') != ''
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: reschedule-actors-provision-${{ inputs.commit_sha }}
-          path: ${{ runner.temp }}/reschedule-actors-provision.txt
+          path: reschedule-actors-provision-evidence.txt
+          if-no-files-found: error

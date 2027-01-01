@@ -35,8 +35,8 @@ root="$HOME/$root_rel"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 printf '%s' "$guard_b64" | base64 -d > "$tmp/guard.sh"
 source "$tmp/guard.sh"
-dzn_mutation_verify_build "$root" "$sha"
 dzn_mutation_verify_attestation "$attestation"
+dzn_mutation_verify_build "$root" "$sha"
 dzn_mutation_export_database "$root" "$HOME/backups/reschedule-actors-provision" 'reschedule-actors-provision'
 set +e
 state="$(wp --path="$root" eval "eval(base64_decode('$code'));")"

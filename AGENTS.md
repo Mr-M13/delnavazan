@@ -1145,6 +1145,16 @@ is optional strict parity. Docker is required only for the runtime suites.
   order and endpoint with `MYSQL_PWD`-only credentials, sidecar/gzip integrity and no password in
   argv/logs. The runtime fixture establishes the same persistent root maintenance marker before
   calling the restored import path.
+  The ORP-SEC-013 reschedule/replacement/calendar actor provisioning proof is covered by
+  `platform/runtime/bin/run-reschedule-actor-provisioning-runtime.sh` in the same required
+  `Post-intro runtime lifecycle` check (`DZN_RUNTIME_STATE_DIR=/tmp/dzn-reschedule-actor-provisioning-runtime`,
+  `DZN_COMPOSE_PROJECT=dzn-reschedule-actor-provisioning-runtime`, `DZN_WP_PORT=18110`): against a
+  fresh disposable WordPress/MariaDB stack it runs the provisioning payload with real users,
+  capabilities, options, transactions, advisory locks and the three real actor guard classes; it
+  proves fresh provisioning and subscriber-membership capability validation, idempotent read-only
+  replay with no write queries, rollback and retry convergence for creation/grant/marker/each
+  option/commit/lock failures, refusal of subscriber role drift and unmarked/extra-capability
+  reserved logins, and reuse of a marked least-privilege user.
   Running these suites inside the already-required
   `Post-intro runtime lifecycle` check makes it enforceable without changing the `Protect main`
   ruleset. No owner settings action is required, and no administrator bypass is used or needed.
@@ -1592,24 +1602,27 @@ is optional strict parity. Docker is required only for the runtime suites.
   and is offline; it also proves all 58 articles parse to a complete payload and that every
   workflow `run:` block parses with `bash -n`.
 - **Production mutation safety guard:** calendar job recovery, calendar projection dispatch, legal
-  draft provisioning, projection-worker provisioning, replacement-actor provisioning and
-  reschedule/replacement/calendar service-actor provisioning workflows pass
-  `PURGE_ATTESTATION_TOKEN` as `DZN_MUTATION_ATTESTATION` and source
-  `deployment/qa/production-mutation-guard.sh` on the host to verify the deployed build identity,
-  validate the protected attestation digest and take a verified full database rollback point
-  before mutation. `deactivate-production-maintenance.yml` is the documented emergency exception
+  draft provisioning, projection-worker provisioning and reschedule/replacement/calendar
+  service-actor provisioning workflows pass `PURGE_ATTESTATION_TOKEN` as
+  `DZN_MUTATION_ATTESTATION` and source `deployment/qa/production-mutation-guard.sh` on the host
+  to validate the protected attestation digest, verify the deployed build identity from the plugin
+  header without executing plugin code and fail closed on a deployed/database schema mismatch,
+  then take a verified full database rollback point before mutation.
+  `deactivate-production-maintenance.yml` is the documented emergency exception
   (availability-only flag change with no DB/content/code write; exact main/SHA/confirm and deploy
   concurrency still apply). Control matrix and residual rationale are in
   `docs/engineering/orp/20-PRODUCTION-WORKFLOW-SAFETY-CONTROLS.md`; offline verification is
-  `bash deployment/qa/production-workflow-safety-contract.sh` in the PR gate's production-tooling
-  step. `provision-production-reschedule-actors.yml` is operator-only for ORP-SEC-013 /
-  ORP-REM-055: it creates or reuses three dedicated least-privilege subscriber service users
-  (schedule-only, lesson+schedule, provider-integration-only) and rebinds the three actor options
-  without modifying existing accounts; its source contract
-  `bash deployment/qa/provision-production-reschedule-actors-contract.sh` and offline behavioral
-  unit `php deployment/qa/provision-production-reschedule-actors-unit.php` run in the PR gate's
-  production-tooling step. Sessions never dispatch it and never handle the attestation secret. No
-  production dispatch or secret read is authorised for sessions.
+  `bash deployment/qa/production-workflow-safety-contract.sh` and
+  `bash deployment/qa/production-mutation-guard-unit.sh` in the PR gate's production-tooling step.
+  `provision-production-reschedule-actors.yml` is operator-only for ORP-SEC-013 / ORP-REM-055: it
+  creates or reuses three dedicated least-privilege subscriber service users (schedule-only,
+  lesson+schedule, provider-integration-only) and rebinds the three actor options transactionally
+  under an advisory lock without modifying existing accounts; its source contract
+  `bash deployment/qa/provision-production-reschedule-actors-contract.sh`, evidence/unit checks
+  and offline behavioral unit `php deployment/qa/provision-production-reschedule-actors-unit.php`
+  run in the PR gate's production-tooling step, and the legacy replacement-actor provisioning
+  workflow/script/payload/contract are retired and removed. Sessions never dispatch it and never
+  handle the attestation secret. No production dispatch or secret read is authorised for sessions.
 - **Service tests:** `tools/ci/check.sh services` (runs `services/tests/run-all.sh` on PHP 8.3
   with `pdo_sqlite`, `sqlite3`, `curl`, `mbstring`). The Pi archive provisioning/forced-command
   fixture `services/tests/pi-archive-provisioning.php` runs in that suite: it exercises the

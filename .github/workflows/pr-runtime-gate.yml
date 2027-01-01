@@ -820,8 +820,8 @@ jobs:
           bash deployment/qa/production-deployment-contract.sh
           bash -n deployment/qa/production-google-oauth-diagnostic.sh
           bash deployment/qa/production-google-oauth-diagnostic-contract.sh
-          bash deployment/qa/provision-production-replacement-actor-contract.sh
           bash -n deployment/qa/provision-production-reschedule-actors.sh
+          bash -n deployment/qa/provision-production-reschedule-actors-evidence.sh
           bash deployment/qa/provision-production-reschedule-actors-contract.sh
           php deployment/qa/provision-production-reschedule-actors-unit.php
           bash deployment/qa/production-calendar-job-recovery-contract.sh
@@ -865,6 +865,8 @@ jobs:
           bash -n deployment/notifications/meta-whatsapp-template-create-contract.sh
           bash deployment/notifications/meta-whatsapp-template-create-contract.sh
           bash -n deployment/qa/production-mutation-guard.sh
+          bash -n deployment/qa/production-mutation-guard-unit.sh
+          bash deployment/qa/production-mutation-guard-unit.sh
           bash -n deployment/qa/production-workflow-safety-contract.sh
           bash deployment/qa/production-workflow-safety-contract.sh
           bash -n deployment/qa/publish-articles-contract.sh
@@ -1199,6 +1201,23 @@ jobs:
           DZN_RUNTIME_STATE_DIR: /tmp/dzn-restore-point-fallback-runtime
           DZN_COMPOSE_PROJECT: dzn-restore-point-fallback-runtime
           DZN_WP_PORT: 18108
+        run: platform/runtime/bin/destroy.sh YES || true
+      # ORP-SEC-013 / ORP-REM-055 least-privilege reschedule/replacement/calendar actor
+      # provisioning proof rides the same required runtime check. It runs against real
+      # WordPress/MariaDB with the three real actor guards, transaction rollback and retry.
+      - name: Run disposable reschedule actor provisioning runtime
+        if: needs.risk-classification.outputs.rca == '3'
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-reschedule-actor-provisioning-runtime
+          DZN_COMPOSE_PROJECT: dzn-reschedule-actor-provisioning-runtime
+          DZN_WP_PORT: 18110
+        run: platform/runtime/bin/run-reschedule-actor-provisioning-runtime.sh
+      - name: Dispose reschedule actor provisioning runtime
+        if: always() && needs.risk-classification.outputs.rca == '3'
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-reschedule-actor-provisioning-runtime
+          DZN_COMPOSE_PROJECT: dzn-reschedule-actor-provisioning-runtime
+          DZN_WP_PORT: 18110
         run: platform/runtime/bin/destroy.sh YES || true
       # ORP-NOT-005 / ORP-REM-048 protected SMS error 114 recovery concurrency proof rides the
       # same required runtime check. It provisions a fresh disposable MariaDB/WordPress stack and

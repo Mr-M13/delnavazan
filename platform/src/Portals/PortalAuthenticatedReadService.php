@@ -370,7 +370,8 @@ final class PortalAuthenticatedReadService {
                     (int) $id,
                     $principal,
                     null,
-                    $this->principals
+                    $this->principals,
+                    $kind === 'teacher'
                 );
             } catch (\InvalidArgumentException $error) {
                 // A single canonical lesson that fails its per-row ownership/integrity re-proof
@@ -565,7 +566,7 @@ final class PortalAuthenticatedReadService {
         $rows = array();
         foreach ((array) $ids as $enrolmentId) {
             try {
-                $rows[] = PortalAccessPolicy::assertObject('teacher_portal', 'assignment', (int) $enrolmentId, $principal, null, $this->principals);
+                $rows[] = PortalAccessPolicy::assertObject('teacher_portal', 'assignment', (int) $enrolmentId, $principal, null, $this->principals, true);
             } catch (\InvalidArgumentException $error) {
                 // A current assignment whose canonical projection is incomplete (for example an
                 // enrolment that is converted but not yet funded, so it has no applicable Term)

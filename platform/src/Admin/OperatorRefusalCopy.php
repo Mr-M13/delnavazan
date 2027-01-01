@@ -266,6 +266,13 @@ final class OperatorRefusalCopy {
         'test_delivery_not_found'                      => 'That test notification attempt no longer exists. Refresh the panel and send a new test.',
         'test_email_invalid'                           => 'Enter a valid test email address before sending or saving.',
         'test_phone_invalid'                           => 'Enter a valid E.164 test phone number, including the country code (for example +61481122452).',
+        'teacher_role_account_required'               => 'Choose a linked WordPress account before granting Teacher access.',
+        'teacher_role_account_unavailable'            => 'The linked WordPress account could not be read, so Teacher access was not granted. Refresh the record and retry.',
+        'teacher_role_grant_failed'                    => 'The Teacher role could not be saved. The account link is preserved and role reconciliation will retry; check the WordPress user record.',
+        'teacher_role_lock_subject_required'           => 'The Teacher role update needs a valid account reference before it can continue.',
+        'teacher_role_lock_unavailable'                => 'Another Teacher role or account update is still running. Wait a moment and retry.',
+        'teacher_role_missing'                         => 'The Delnavazan Teacher role is missing from WordPress. Restore the role definition before linking or claiming a Teacher account.',
+        'teacher_role_removal_failed'                  => 'The Teacher role could not be removed from the account. The revoked access remains blocked and cleanup will retry.',
     );
 
     /** The sentence for a refusal code, or null when this registry does not own it. */

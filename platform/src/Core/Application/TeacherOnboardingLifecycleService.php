@@ -33,26 +33,29 @@ final class TeacherOnboardingLifecycleService {
         $teacherId = Normalizer::id($teacherId);
         $reason = $this->reason($reason);
         $actor = get_current_user_id() ?: null;
-        $now = current_time('mysql', true);
-        $this->repo->begin();
-        try {
-            $teacher = $this->repo->teacherForUpdate($teacherId);
-            if (!$teacher) { $this->repo->commit(); return array('teacher_id' => $teacherId, 'removed' => true, 'reason' => $reason); }
-            if ((string) $teacher->status === 'archived' || $teacher->archived_at !== null) throw new \InvalidArgumentException('Archived Teacher records use restore, not invitation cleanup');
-            $link = $this->repo->activeTeacherLinkForTeacher($teacherId);
-            if ($link || (int) $teacher->wordpress_user_id > 0) throw new \InvalidArgumentException('teacher_account_exists');
-            $history = $this->protectedHistory($teacherId);
-            if ($history !== array()) throw new \InvalidArgumentException('teacher_history_exists');
-            $this->revokeInvitationWithinTransaction($teacherId, $now, $actor, $reason);
-            $this->deleteOnboardingFacts($teacherId, false);
-            $deleted = $this->deleteTeacherRow($teacherId);
-            $this->repo->audit('teacher', $teacherId, 'teacher_invitation.removed', $actor, hash('sha256', 'teacher-remove:' . $teacherId . ':' . $now . ':' . wp_generate_uuid4()), 'reason=' . $reason . ';deleted=' . $deleted);
-            $this->repo->commit();
-            return array('teacher_id' => $teacherId, 'removed' => $deleted, 'reason' => $reason);
-        } catch (\Throwable $error) {
-            $this->repo->rollback();
-            throw $error;
-        }
+        $operationId = function_exists('wp_generate_uuid4') ? wp_generate_uuid4() : bin2hex(random_bytes(16));
+        return TeacherRoleAuthority::withLock('t', $teacherId, function () use ($teacherId, $reason, $actor, $operationId): array {
+            $now = current_time('mysql', true);
+            $this->repo->begin();
+            try {
+                $teacher = $this->repo->teacherForUpdate($teacherId);
+                if (!$teacher) { $this->repo->commit(); return array('teacher_id' => $teacherId, 'removed' => true, 'reason' => $reason); }
+                if ((string) $teacher->status === 'archived' || $teacher->archived_at !== null) throw new \InvalidArgumentException('Archived Teacher records use restore, not invitation cleanup');
+                $link = $this->repo->activeTeacherLinkForTeacher($teacherId);
+                if ($link || (int) $teacher->wordpress_user_id > 0) throw new \InvalidArgumentException('teacher_account_exists');
+                $history = $this->protectedHistory($teacherId);
+                if ($history !== array()) throw new \InvalidArgumentException('teacher_history_exists');
+                $this->revokeInvitationWithinTransaction($teacherId, $now, $actor, $reason, $operationId);
+                $this->deleteOnboardingFacts($teacherId, false);
+                $deleted = $this->deleteTeacherRow($teacherId);
+                $this->repo->audit('teacher', $teacherId, 'teacher_invitation.removed', $actor, hash('sha256', 'teacher-remove:' . $teacherId . ':' . $operationId), 'reason=' . $reason . ';deleted=' . $deleted);
+                $this->repo->commit();
+                return array('teacher_id' => $teacherId, 'removed' => $deleted, 'reason' => $reason);
+            } catch (\Throwable $error) {
+                $this->repo->rollback();
+                throw $error;
+            }
+        });
     }
 
     /** @return array{teacher_id:int,deleted_user:bool,linked_user_id:int,reason:string} */
@@ -61,38 +64,49 @@ final class TeacherOnboardingLifecycleService {
         $teacherId = Normalizer::id($teacherId);
         $reason = $this->reason($reason);
         $actor = get_current_user_id() ?: null;
-        $now = current_time('mysql', true);
-        $userId = 0;
-        $this->repo->begin();
-        try {
-            $teacher = $this->repo->teacherForUpdate($teacherId);
-            if (!$teacher) throw new \InvalidArgumentException('Teacher not found');
-            if ((string) $teacher->status === 'archived' || $teacher->archived_at !== null) throw new \InvalidArgumentException('Archived Teacher records use restore, not onboarding reset');
-            $history = $this->protectedHistory($teacherId);
-            if ($history !== array()) throw new \InvalidArgumentException('teacher_history_exists');
-            $this->revokeInvitationWithinTransaction($teacherId, $now, $actor, $reason);
-            $link = $this->repo->activeTeacherLinkForTeacher($teacherId);
-            $userId = $link ? (int) $link->wordpress_user_id : (int) ($teacher->wordpress_user_id ?? 0);
-            if ($link) {
-                $this->repo->update('teacher_principal_links', array(
-                    'status' => 'revoked', 'revoked_at' => $now, 'revoked_by' => $actor, 'reason_code' => $reason,
-                ), array('id' => (int) $link->id, 'status' => 'active'));
-            }
-            $this->repo->update('teachers', array('wordpress_user_id' => null, 'updated_at' => $now, 'updated_by' => $actor), array('id' => $teacherId));
-            $this->markOnboardingReset($teacherId, $now, $actor);
-            $this->clearTemporaryUnavailability($teacherId, $now, $actor);
-            $this->repo->audit('teacher', $teacherId, 'teacher_onboarding.reset', $actor, hash('sha256', 'teacher-reset:' . $teacherId . ':' . $now . ':' . wp_generate_uuid4()), 'reason=' . $reason . ';linked_user=' . $userId);
-            $this->repo->commit();
-        } catch (\Throwable $error) {
-            $this->repo->rollback();
-            throw $error;
-        }
-        $deleted = false;
-        if ($userId > 0) {
-            $deleted = $this->removeTeacherSpecificAccess($userId);
-            $this->repo->audit('teacher', $teacherId, $deleted ? 'teacher_onboarding.exclusive_user_deleted' : 'teacher_onboarding.access_unlinked', $actor, hash('sha256', 'teacher-reset-user:' . $teacherId . ':' . $userId . ':' . $now), $deleted ? 'exclusive_onboarding_account' : 'account_preserved_other_roles_or_content');
-        }
-        return array('teacher_id' => $teacherId, 'deleted_user' => $deleted, 'linked_user_id' => $userId, 'reason' => $reason);
+        $operationId = function_exists('wp_generate_uuid4') ? wp_generate_uuid4() : bin2hex(random_bytes(16));
+        if ($teacherId < 1) throw new \InvalidArgumentException('Teacher not found');
+        return TeacherRoleAuthority::withLock('t', $teacherId, function () use ($teacherId, $reason, $actor, $operationId): array {
+            $preLink = $this->repo->latestTeacherLinkForTeacherRead($teacherId);
+            $lockUserId = (int) ($preLink->wordpress_user_id ?? 0);
+            if ($lockUserId < 1) $lockUserId = $this->repo->teacherWordpressUserIdRead($teacherId);
+            $run = function () use ($teacherId, $reason, $actor, $lockUserId, $operationId): array {
+                $now = current_time('mysql', true);
+                $userId = 0;
+                $this->repo->begin();
+                try {
+                    $teacher = $this->repo->teacherForUpdate($teacherId);
+                    if (!$teacher) throw new \InvalidArgumentException('Teacher not found');
+                    if ((string) $teacher->status === 'archived' || $teacher->archived_at !== null) throw new \InvalidArgumentException('Archived Teacher records use restore, not onboarding reset');
+                    $history = $this->protectedHistory($teacherId);
+                    if ($history !== array()) throw new \InvalidArgumentException('teacher_history_exists');
+                    $this->revokeInvitationWithinTransaction($teacherId, $now, $actor, $reason, $operationId);
+                    $link = $this->repo->activeTeacherLinkForTeacher($teacherId);
+                    $userId = $link ? (int) $link->wordpress_user_id : (int) ($teacher->wordpress_user_id ?? 0);
+                    if ($userId < 1 && $lockUserId > 0) $userId = $lockUserId;
+                    if ($userId > 0 && $userId !== $lockUserId) throw new \RuntimeException('Teacher cleanup lock subject changed');
+                    if ($link) {
+                        $this->repo->update('teacher_principal_links', array(
+                            'status' => 'revoked', 'revoked_at' => $now, 'revoked_by' => $actor, 'reason_code' => $reason,
+                        ), array('id' => (int) $link->id, 'status' => 'active'));
+                    }
+                    $this->repo->update('teachers', array('wordpress_user_id' => null, 'updated_at' => $now, 'updated_by' => $actor), array('id' => $teacherId));
+                    $this->markOnboardingReset($teacherId, $now, $actor);
+                    $this->clearTemporaryUnavailability($teacherId, $now, $actor);
+                    $this->repo->audit('teacher', $teacherId, 'teacher_onboarding.reset', $actor, hash('sha256', 'teacher-reset:' . $teacherId . ':' . $operationId), 'reason=' . $reason . ';linked_user=' . $userId);
+                    $this->repo->commit();
+                } catch (\Throwable $error) {
+                    $this->repo->rollback();
+                    throw $error;
+                }
+                if ($userId > 0) {
+                    $cleanup = TeacherRoleAuthority::reconcileLocked($userId, 'onboarding_reset', $actor, 'reset:'.$teacherId.':'.$operationId);
+                    $this->repo->audit('teacher', $teacherId, 'teacher_onboarding.access_unlinked', $actor, hash('sha256', 'teacher-reset-user:' . $teacherId . ':' . $userId . ':' . $operationId), 'account_preserved_role_only_cleanup;cleanup=' . $cleanup);
+                }
+                return array('teacher_id' => $teacherId, 'deleted_user' => false, 'linked_user_id' => $userId, 'reason' => $reason);
+            };
+            return $lockUserId > 0 ? TeacherRoleAuthority::withLock('u', $lockUserId, $run) : $run();
+        });
     }
 
     /** @return list<string> Dependency labels that require Archive instead of reset/removal. */
@@ -113,13 +127,14 @@ final class TeacherOnboardingLifecycleService {
         );
         $found = array();
         foreach ($checks as $label => $sql) {
-            $count = (int) $wpdb->get_var($wpdb->prepare($sql, $teacherId));
-            if ($count > 0) $found[] = $label;
+            $raw = $wpdb->get_var($wpdb->prepare($sql, $teacherId));
+            if ((string) ($wpdb->last_error ?? '') !== '') throw new \RuntimeException('Teacher dependency read failed: ' . $label);
+            if ((int) $raw > 0) $found[] = $label;
         }
         return $found;
     }
 
-    private function revokeInvitationWithinTransaction(int $teacherId, string $now, ?int $actor, string $reason): void {
+    private function revokeInvitationWithinTransaction(int $teacherId, string $now, ?int $actor, string $reason, string $operationId): void {
         $invitation = $this->repo->invitationForTeacher($teacherId);
         if (!$invitation) return;
         $this->repo->revokeUnclaimedGenerations((int) $invitation->id, $now);
@@ -131,7 +146,7 @@ final class TeacherOnboardingLifecycleService {
             $this->repo->anonymizeTerminalRecipientSnapshots((int) $invitation->id);
             $this->repo->anonymizeInvitationRecipientDigest((int) $invitation->id);
         }
-        $this->repo->audit('teacher_invitation', (int) $invitation->id, 'teacher_invitation.revoked_for_cleanup', $actor, hash('sha256', 'invitation-cleanup:' . $teacherId . ':' . $now), $reason);
+        $this->repo->audit('teacher_invitation', (int) $invitation->id, 'teacher_invitation.revoked_for_cleanup', $actor, hash('sha256', 'invitation-cleanup:' . $teacherId . ':' . $operationId), $reason);
     }
 
     /** Keep a hidden reset marker so the failed attempt leaves active views without losing audit history. */
@@ -187,32 +202,6 @@ final class TeacherOnboardingLifecycleService {
         $deleted = $wpdb->query($wpdb->prepare("DELETE FROM {$p}teachers WHERE id=%d AND archived_at IS NULL", $teacherId));
         if ($deleted === false) throw new \RuntimeException('Teacher removal failed.');
         return $deleted === 1;
-    }
-
-    /** Remove teacher access only when the account is demonstrably exclusive to onboarding. */
-    private function removeTeacherSpecificAccess(int $userId): bool {
-        $user = get_userdata($userId);
-        if (!$user) return false;
-        if ($this->isExclusiveOnboardingAccount($userId, $user)) {
-            require_once ABSPATH . 'wp-admin/includes/user.php';
-            return (bool) wp_delete_user($userId);
-        }
-        $user->remove_role('dzn_teacher');
-        return false;
-    }
-
-    private function isExclusiveOnboardingAccount(int $userId, object $user): bool {
-        // Any additional role — including WordPress's default subscriber role — is
-        // an unrelated relationship and forbids account deletion.
-        $roles = array_values(array_diff((array) $user->roles, array('dzn_teacher')));
-        if ($roles !== array()) return false;
-        global $wpdb;
-        $p = $wpdb->prefix . 'dzn_';
-        if ((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_author=%d AND post_status<>'auto-draft'", $userId)) > 0) return false;
-        if ((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}student_principal_links WHERE wordpress_user_id=%d AND status='active'", $userId)) > 0) return false;
-        if ((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}teacher_principal_links WHERE wordpress_user_id=%d AND status='active' AND teacher_id<>0", $userId)) > 0) return false;
-        if (user_can($userId, 'manage_options')) return false;
-        return true;
     }
 
     private function authorizeBoth(string $first, string $second): void {

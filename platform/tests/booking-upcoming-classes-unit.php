@@ -16,6 +16,14 @@ namespace Delnavazan\Platform\Core\Application {
         }
     }
 }
+namespace Delnavazan\Platform\Core\Application {
+    final class TeacherRoleAuthority {
+        public static bool $canonicalAllowed = false;
+        public static function canReadOwnSchedule(int $wordpressUserId, int $teacherId): bool {
+            return $wordpressUserId === 7 && $teacherId === 14 && self::$canonicalAllowed;
+        }
+    }
+}
 namespace Delnavazan\Platform\Portals {
     final class PortalPrincipalResolver {
         public function resolve(string $role): array { return array('kind' => $role, 'id' => 14); }
@@ -23,9 +31,11 @@ namespace Delnavazan\Platform\Portals {
 }
 namespace {
     $GLOBALS['dzn_upcoming_capability'] = true;
+    $GLOBALS['dzn_upcoming_user_id'] = 7;
     function current_user_can(string $capability): bool {
         return $capability === 'dzn_view_own_portal_schedule' && $GLOBALS['dzn_upcoming_capability'];
     }
+    function get_current_user_id(): int { return (int) $GLOBALS['dzn_upcoming_user_id']; }
 
     require_once dirname(__DIR__) . '/src/Portals/BookingUpcomingReadProjector.php';
     require_once dirname(__DIR__) . '/src/Portals/TeacherUpcomingBookingReadService.php';
@@ -89,11 +99,24 @@ namespace {
     }
 
     $GLOBALS['dzn_upcoming_capability'] = false;
+    $GLOBALS['dzn_upcoming_user_id'] = 99;
     try {
         $service->forTeacher(14);
-        throw new \RuntimeException('A Teacher without schedule access saw confirmed bookings.');
+        throw new \RuntimeException('A non-owning account without schedule access saw confirmed bookings.');
     } catch (\InvalidArgumentException $error) {
         $assert($error->getMessage() === 'portal_object_not_owned', 'Unexpected access refusal.');
+    }
+    // A drifted Teacher role keeps owner-scoped schedule access only when the
+    // canonical authority proof matches this exact principal.
+    $GLOBALS['dzn_upcoming_user_id'] = 7;
+    \Delnavazan\Platform\Core\Application\TeacherRoleAuthority::$canonicalAllowed = true;
+    $assert(count($service->forTeacher(14)) === 1, 'A canonical active Teacher must retain owner-scoped schedule access after role drift.');
+    \Delnavazan\Platform\Core\Application\TeacherRoleAuthority::$canonicalAllowed = false;
+    try {
+        $service->forTeacher(14);
+        throw new \RuntimeException('An inactive canonical principal saw confirmed bookings.');
+    } catch (\InvalidArgumentException $error) {
+        $assert($error->getMessage() === 'portal_object_not_owned', 'Unexpected inactive-principal refusal.');
     }
     echo "Booking upcoming classes unit passed\n";
 }

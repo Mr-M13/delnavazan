@@ -36,14 +36,16 @@ final class TeacherClassroomBriefingReadService {
         if(!preg_match('/^[0-9A-Z]{26}$/D',$lessonUid)||!preg_match('/^[0-9A-Z]{26}$/D',$scheduleUid))return null;
 
         try{
-            $principal=(new PortalPrincipalResolver())->resolve('teacher');
+            $principalResolver=new PortalPrincipalResolver();
+            $principal=$principalResolver->resolve('teacher');
+            $subjectUserId=(int)$principalResolver->wordpressUserId();
         }catch(\Throwable){return null;}
         $teacherId=(int)($principal['id']??0);
         if($teacherId<1)return null;
         // Match the join boundary: the owning Teacher principal and the portal-schedule
         // capability are sufficient. Availability rules are an onboarding concern and must not
         // hide the lesson briefing or its private note.
-        if(!current_user_can('dzn_view_own_portal_schedule'))return null;
+        if(!current_user_can('dzn_view_own_portal_schedule')&&!TeacherRoleAuthority::canReadOwnSchedule($subjectUserId,$teacherId))return null;
 
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         $lesson=$wpdb->get_row($wpdb->prepare(

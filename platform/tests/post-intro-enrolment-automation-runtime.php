@@ -3084,4 +3084,7 @@ $z3AfterRetry = $fin006Counts($z3EnrolmentId);
 dzn_pia_assert($z3AfterRetry === $z3After && count($fin006OpenExceptions((int) $z3['offer']->id)) === 2,
     'FIN-006 Z3: retries must not close the ambiguous Enrolment or duplicate exceptions');
 
+$GLOBALS['dzn_pia_booking_fixture'] = $booking ?? null;
+require __DIR__ . '/teacher-role-integrity-runtime.php';
+
 echo "Post-intro enrolment automation runtime passed\n";

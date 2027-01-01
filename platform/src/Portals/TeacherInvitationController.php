@@ -3,6 +3,7 @@ namespace Delnavazan\Platform\Portals;
 
 use Delnavazan\Platform\Core\Application\PrincipalInvitationService;
 use Delnavazan\Platform\Core\Application\TeacherInvitationAccountMismatch;
+use Delnavazan\Platform\Core\Application\TeacherRoleAuthority;
 
 /** One-time code claim boundary; invitation secrets are accepted only in POST bodies. */
 final class TeacherInvitationController {
@@ -15,12 +16,13 @@ final class TeacherInvitationController {
         check_admin_referer( 'dzn_teacher_invitation_claim' );
         $post = wp_unslash( $_POST ); $secret = trim( (string) ( $post['invitation_code'] ?? '' ) );
         if ( ! preg_match( '/^[a-f0-9]{64}$/', $secret ) ) self::redirect( 'کد دعوت معتبر نیست یا منقضی شده است.', true );
-        $service = new PrincipalInvitationService(); $command = 'teacher-claim-' . wp_generate_uuid4();
+        $service = new PrincipalInvitationService(); $command = PrincipalInvitationService::claimCommandForSecret( $secret );
         try {
             if ( is_user_logged_in() ) {
                 $userId = (int) get_current_user_id();
-                $service->beginExistingClaim( $secret, $userId, $command );
-                $service->finalizeClaim( $command, $userId );
+                $attemptId = $service->beginExistingClaim( $secret, $userId, $command );
+                $service->finalizeClaim( $command, $userId, $attemptId );
+                TeacherRoleAuthority::reconcileForUser( $userId, 'claim_complete', $userId, $command );
             } else {
                 $password = (string) ( $post['account_password'] ?? '' );
                 $confirmation = (string) ( $post['account_password_confirmation'] ?? '' );
@@ -28,7 +30,14 @@ final class TeacherInvitationController {
                 if ( $passwordLength < 8 ) self::redirectState( 'password_short' );
                 if ( ! hash_equals( $password, $confirmation ) ) self::redirectState( 'password_mismatch' );
                 if ( $service->requiresExistingAccountAuthentication( $secret ) ) self::redirectState( 'existing_account' );
-                $claim = $service->beginProvisioning( $secret, $command ); $recipient = (string) $claim['recipient'];
+                $claim = $service->beginProvisioning( $secret, $command );
+                $outcome = (string) ( $claim['outcome'] ?? '' );
+                if ( 'already_pending' === $outcome ) self::redirect( 'این دعوت در حال پردازش است. چند لحظه صبر کنید و دوباره تلاش کنید.', true );
+                if ( 'existing_account_required' === $outcome ) self::redirectState( 'existing_account' );
+                if ( 'recovery_required' === $outcome ) self::redirect( 'وضعیت ساخت حساب نیازمند بررسی است. با مدیر تماس بگیرید یا بعداً دوباره تلاش کنید.', true );
+                if ( 'new_provisioning' !== $outcome ) throw new \RuntimeException( 'Provisioning claim owner unavailable' );
+                $recipient = trim( (string) ( $claim['recipient'] ?? '' ) );
+                if ( '' === $recipient || ! is_email( $recipient ) ) throw new \RuntimeException( 'Invited recipient unavailable' );
                 if ( email_exists( $recipient ) ) { $service->recordExistingAccountRequired( $command ); self::redirectState( 'existing_account' ); }
                 $login = sanitize_user( $recipient, true );
                 if ( $login !== $recipient || strlen( $login ) > 60 || username_exists( $login ) ) {
@@ -52,9 +61,9 @@ final class TeacherInvitationController {
                 }
                 $userId = (int) $userId;
                 $service->recordProvisioningResult( $command, $userId, true );
-                $service->finalizeClaim( $command, $userId );
+                $service->finalizeClaim( $command, $userId, (int) $claim['attempt_id'] );
+                TeacherRoleAuthority::reconcileForUser( $userId, 'claim_complete', null, $command );
             }
-            $user = get_userdata( $userId ); if ( $user && get_role( 'dzn_teacher' ) ) $user->add_role( 'dzn_teacher' );
             if ( ! is_user_logged_in() ) { wp_set_current_user( $userId ); wp_set_auth_cookie( $userId, true, is_ssl() ); }
             unset( $secret, $password, $confirmation );
             wp_safe_redirect( add_query_arg( array( 'teacher-view' => 'onboarding', 'welcome' => 'created' ), home_url( '/teacher-portal/' ) ) ); exit;

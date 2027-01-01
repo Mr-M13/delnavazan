@@ -158,6 +158,11 @@ function dzn_tri_finish_child(array $child): array {
     $decoded = json_decode(trim($stdout), true);
     return array('exit' => $exit, 'stdout' => $stdout, 'stderr' => $stderr, 'result' => is_array($decoded) ? $decoded : null);
 }
+function dzn_tri_wait_file(string $path, float $seconds = 15.0): bool {
+    $deadline = microtime(true) + $seconds;
+    while (!is_file($path) && microtime(true) < $deadline) usleep(20000);
+    return is_file($path);
+}
 function dzn_tri_race_pair(string $secret, string $command, int $userId, int $attemptId): array {
     $base = rtrim(sys_get_temp_dir(), '/') . '/dzn-tri-claim-race-' . bin2hex(random_bytes(6));
     $barrier = $base . '.go';
@@ -192,6 +197,8 @@ function dzn_tri_race_against_paused(string $claimAction, string $pausedAction, 
     $readyPaused = $base . '.paused.ready';
     $barrier = $base . '.claim.go';
     $readyClaim = $base . '.claim.ready';
+    $waitMarker = $base . '.claim.waiting';
+    $acquiredMarker = $base . '.claim.acquired';
     $pauseOperation = $pausedAction === 'revoke' ? 'revoke' : 'issue';
     $paused = dzn_tri_start_claim_child($pausedAction, '', $pausedExtra['DZN_RACE_COMMAND'] ?? $command, 1, 0, '', $readyPaused, array_merge(array(
         'DZN_RACE_ACTOR' => '1',
@@ -210,17 +217,25 @@ function dzn_tri_race_against_paused(string $claimAction, string $pausedAction, 
     $claim = dzn_tri_start_claim_child($claimAction, $secret, $command, $userId, $attemptId, $barrier, $readyClaim, array(
         'DZN_RACE_ACTOR' => (string) $userId,
         'DZN_RACE_TEACHER' => (string) $teacherId,
+        'DZN_RACE_WAIT_LOCK' => 'dzn_teacher_role_t_' . $teacherId,
+        'DZN_RACE_WAIT_MARKER' => $waitMarker,
+        'DZN_RACE_ACQUIRED_MARKER' => $acquiredMarker,
     ));
     $deadline = microtime(true) + 15.0;
     while (!is_file($readyClaim) && microtime(true) < $deadline) usleep(20000);
     $claimReady = is_file($readyClaim);
     if ($claimReady) file_put_contents($barrier, 'go');
-    usleep(400000);
+    $waitObserved = dzn_tri_wait_file($waitMarker);
+    if ($waitObserved) usleep(250000);
+    $acquiredBeforeRelease = is_file($acquiredMarker);
+    $claimStatus = $waitObserved ? proc_get_status($claim['proc']) : array('running' => false);
     file_put_contents($release, 'go');
     $pausedResult = dzn_tri_finish_child($paused);
     $claimResult = dzn_tri_finish_child($claim);
-    @unlink($marker); @unlink($release); @unlink($readyPaused); @unlink($barrier); @unlink($readyClaim);
+    $acquiredAfterRelease = is_file($acquiredMarker);
+    @unlink($marker); @unlink($release); @unlink($readyPaused); @unlink($barrier); @unlink($readyClaim); @unlink($waitMarker); @unlink($acquiredMarker);
     dzn_tri_assert($pausedHeld && $claimReady, 'paused invitation mutation and competing claim must both reach their barriers');
+    dzn_tri_assert($waitObserved && !$acquiredBeforeRelease && !empty($claimStatus['running']) && $acquiredAfterRelease, 'competing claim must be observed waiting on the held per-Teacher lock before acquiring it after release');
     dzn_tri_assert($pausedResult['exit'] === 0 && is_array($pausedResult['result']) && !empty($pausedResult['result']['ok']), 'paused invitation mutation must complete after release: ' . $pausedResult['stdout'] . ' ' . $pausedResult['stderr']);
     dzn_tri_assert($claimResult['exit'] === 0 && is_array($claimResult['result']), 'competing claim must complete without deadlock: ' . $claimResult['stdout'] . ' ' . $claimResult['stderr']);
     return array('paused' => $pausedResult['result'], 'claim' => $claimResult['result']);
@@ -619,7 +634,7 @@ try {
     $commandV = PrincipalInvitationService::claimCommandForSecret($secretV);
     $attemptV = $service->beginExistingClaim($secretV, $userV, $commandV);
     $raceV = dzn_tri_race_against_paused('finalize', 'revoke', $teacherV, $secretV, $commandV, $userV, $attemptV);
-    dzn_tri_assert(empty($raceV['claim']['ok']), 'revocation winning before finalization must refuse the claim: ' . json_encode($raceV['claim']));
+    dzn_tri_assert(empty($raceV['claim']['ok']) && ($raceV['claim']['error'] ?? '') === 'Invitation generation is no longer claimable', 'revocation winning before finalization must refuse the claim with the domain refusal: ' . json_encode($raceV['claim']));
     dzn_tri_assert(dzn_tri_active_link($teacherV) === null && !in_array('dzn_teacher', dzn_tri_roles($userV), true) && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type='teacher_principal.claim_finalized' AND aggregate_id=%d", $teacherV)) === 0, 'revocation-winning finalization must leave no link, role or finalized audit');
 
     wp_set_current_user($adminId);
@@ -633,7 +648,7 @@ try {
         'DZN_RACE_COMMAND' => 'runtime-race-reissue-' . $suffix,
         'DZN_RACE_RECIPIENT' => 'tri-race-reissue-' . $suffix . '@teacher-role-runtime.invalid',
     ));
-    dzn_tri_assert(empty($raceW['claim']['ok']), 'reissue superseding the generation before finalization must refuse the claim: ' . json_encode($raceW['claim']));
+    dzn_tri_assert(empty($raceW['claim']['ok']) && ($raceW['claim']['error'] ?? '') === 'Invitation generation is no longer claimable', 'reissue superseding the generation before finalization must refuse the claim with the domain refusal: ' . json_encode($raceW['claim']));
     dzn_tri_assert(dzn_tri_active_link($teacherW) === null && !in_array('dzn_teacher', dzn_tri_roles($userW), true) && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type='teacher_principal.claim_finalized' AND aggregate_id=%d", $teacherW)) === 0, 'supersession-winning finalization must leave no link, role or finalized audit');
 
     wp_set_current_user($adminId);
@@ -642,7 +657,7 @@ try {
     $GLOBALS['dzn_tri_created_users'][] = $userX;
     $commandX = PrincipalInvitationService::claimCommandForSecret($secretX);
     $raceX = dzn_tri_race_against_paused('begin_existing', 'revoke', $teacherX, $secretX, $commandX, $userX, 0);
-    dzn_tri_assert(empty($raceX['claim']['ok']), 'revocation winning before claim start must refuse the claim: ' . json_encode($raceX['claim']));
+    dzn_tri_assert(empty($raceX['claim']['ok']) && ($raceX['claim']['error'] ?? '') === 'Invitation is invalid or unavailable', 'revocation winning before claim start must refuse the claim with the domain refusal: ' . json_encode($raceX['claim']));
     dzn_tri_assert(dzn_tri_active_link($teacherX) === null && !in_array('dzn_teacher', dzn_tri_roles($userX), true), 'revocation-winning claim start must leave no link or role');
 
     // 5f. A finalization that waits on the generation row past expiry must re-read the
@@ -684,6 +699,120 @@ try {
     dzn_tri_assert($expiryHolderResult['exit'] === 0 && !empty($expiryHolderResult['result']['ok']) && $releaserResultY['exit'] === 0, 'generation expiry holder must update and release cleanly');
     dzn_tri_assert($expiryError instanceof InvalidArgumentException && str_contains($expiryError->getMessage(), 'no longer claimable'), 'finalization waiting past expiry must be refused: ' . ($expiryError ? $expiryError->getMessage() : 'no error'));
     dzn_tri_assert(dzn_tri_active_link($teacherY) === null && !in_array('dzn_teacher', dzn_tri_roles($userY), true) && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type='teacher_principal.claim_finalized' AND aggregate_id=%d", $teacherY)) === 0 && dzn_tri_attempt_state($attemptY) === 'authenticated_principal_pending', 'expired finalization must leave no link, role, finalized audit or finalized attempt');
+
+    // 5g. Email issuance must bind to the actual locked Teacher when a Teacher appears between
+    //     the unlocked lookup and the transaction; concurrent claim finalization holds the same
+    //     per-Teacher boundary, so the retried reissue waits and then revalidates.
+    wp_set_current_user($adminId);
+    $emailRace = 'tri-email-race-' . $suffix . '@teacher-role-runtime.invalid';
+    $baseE = rtrim(sys_get_temp_dir(), '/') . '/dzn-tri-email-race-' . bin2hex(random_bytes(6));
+    $lookupPausedE = $baseE . '.lookup.paused';
+    $lookupReleaseE = $baseE . '.lookup.release';
+    $readyEmailE = $baseE . '.email.ready';
+    $waitEmailE = $baseE . '.email.waiting';
+    $acquiredEmailE = $baseE . '.email.acquired';
+    $emailChild = dzn_tri_start_claim_child('issue_email', '', 'runtime-email-race-child-' . $suffix, 1, 0, '', $readyEmailE, array(
+        'DZN_RACE_ACTOR' => '1',
+        'DZN_RACE_RECIPIENT' => $emailRace,
+        'DZN_RACE_PAUSE_EMAIL_MARKER' => $lookupPausedE,
+        'DZN_RACE_PAUSE_EMAIL_RELEASE' => $lookupReleaseE,
+        'DZN_RACE_WAIT_MARKER' => $waitEmailE,
+        'DZN_RACE_ACQUIRED_MARKER' => $acquiredEmailE,
+    ));
+    dzn_tri_assert(dzn_tri_wait_file($readyEmailE) && dzn_tri_wait_file($lookupPausedE), 'reissue child must pause after the initial unlocked email lookup');
+    $parentEmailIssue = $service->issueForEmail($emailRace, 900, 'runtime-email-race-parent-' . $suffix);
+    $teacherZ = (int) ($parentEmailIssue['teacher_id'] ?? 0);
+    $generationZ = (int) ($parentEmailIssue['generation_id'] ?? 0);
+    dzn_tri_assert($teacherZ > 0 && $generationZ > 0, 'parent must create the Teacher after the child email lookup');
+    $payloadZ = $service->prepareDelivery($generationZ);
+    $secretZ = (string) ($payloadZ['secret'] ?? '');
+    dzn_tri_assert(strlen($secretZ) === 64, 'email-race invitation secret preparation failed');
+    $userZ = dzn_tri_user_for_email($emailRace, 'subscriber');
+    $GLOBALS['dzn_tri_created_users'][] = $userZ;
+    wp_set_current_user($userZ);
+    $commandZ = PrincipalInvitationService::claimCommandForSecret($secretZ);
+    $attemptZ = $service->beginExistingClaim($secretZ, $userZ, $commandZ);
+    $baseF = rtrim(sys_get_temp_dir(), '/') . '/dzn-tri-email-finalize-' . bin2hex(random_bytes(6));
+    $finalPausedF = $baseF . '.paused';
+    $finalReleaseF = $baseF . '.release';
+    $readyFinalF = $baseF . '.final.ready';
+    $finalizeZ = dzn_tri_start_claim_child('finalize', $secretZ, $commandZ, $userZ, $attemptZ, '', $readyFinalF, array(
+        'DZN_RACE_ACTOR' => (string) $userZ,
+        'DZN_RACE_TEACHER' => (string) $teacherZ,
+        'DZN_RACE_PAUSE_OPERATION' => 'finalize_claim',
+        'DZN_RACE_PAUSE_MARKER' => $finalPausedF,
+        'DZN_RACE_PAUSE_RELEASE' => $finalReleaseF,
+    ));
+    dzn_tri_assert(dzn_tri_wait_file($readyFinalF) && dzn_tri_wait_file($finalPausedF), 'finalization child must hold the per-Teacher lock before the retried reissue');
+    file_put_contents($lookupReleaseE, 'go');
+    $emailWaitingObserved = dzn_tri_wait_file($waitEmailE);
+    if ($emailWaitingObserved) usleep(250000);
+    $emailAcquiredBeforeRelease = is_file($acquiredEmailE);
+    $emailStatus = $emailWaitingObserved ? proc_get_status($emailChild['proc']) : array('running' => false);
+    file_put_contents($finalReleaseF, 'go');
+    $finalizeZResult = dzn_tri_finish_child($finalizeZ);
+    $emailChildResult = dzn_tri_finish_child($emailChild);
+    $emailAcquiredAfterRelease = is_file($acquiredEmailE);
+    @unlink($lookupPausedE); @unlink($lookupReleaseE); @unlink($readyEmailE); @unlink($waitEmailE); @unlink($acquiredEmailE);
+    @unlink($finalPausedF); @unlink($finalReleaseF); @unlink($readyFinalF);
+    dzn_tri_assert($emailWaitingObserved && !$emailAcquiredBeforeRelease && !empty($emailStatus['running']) && $emailAcquiredAfterRelease, 'retried email issuance must wait on the Teacher lock held by finalization before acquiring it after release');
+    dzn_tri_assert($finalizeZResult['exit'] === 0 && is_array($finalizeZResult['result']) && !empty($finalizeZResult['result']['ok']), 'claim finalization must complete while the retried reissue waits: ' . $finalizeZResult['stdout'] . ' ' . $finalizeZResult['stderr']);
+    dzn_tri_assert($emailChildResult['exit'] === 0 && is_array($emailChildResult['result']) && empty($emailChildResult['result']['ok']) && ($emailChildResult['result']['error'] ?? '') === 'Teacher already has a linked account', 'retried email issuance must revalidate under the Teacher lock and refuse the now-linked Teacher: ' . $emailChildResult['stdout'] . ' ' . $emailChildResult['stderr']);
+    dzn_tri_assert(dzn_tri_active_link($teacherZ) !== null && (int) dzn_tri_active_link($teacherZ)->wordpress_user_id === $userZ && in_array('dzn_teacher', dzn_tri_roles($userZ), true) && dzn_tri_attempt_state($attemptZ) === 'finalized', 'email lookup race must leave one finalized claim, link and role');
+    dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}teachers WHERE email=%s AND archived_at IS NULL", $emailRace)) === 1, 'email lookup race must not create a duplicate Teacher');
+
+    // 5h. A synthetic transport acceptance with Teacher-lock contention during outcome
+    //     persistence must not resend or record a false transport failure.
+    wp_set_current_user($adminId);
+    $emailD = 'tri-delivery-race-' . $suffix . '@teacher-role-runtime.invalid';
+    $issuedD = $service->issueForEmail($emailD, 900, 'runtime-delivery-race-' . $suffix);
+    $teacherD = (int) ($issuedD['teacher_id'] ?? 0);
+    $generationD = (int) ($issuedD['generation_id'] ?? 0);
+    $invitationD = (int) ($issuedD['invitation_id'] ?? 0);
+    dzn_tri_assert($teacherD > 0 && $generationD > 0 && $invitationD > 0, 'delivery race fixture must issue a queued invitation');
+    $secondD = new wpdb(DB_USER, DB_PASSWORD, DB_NAME, DB_HOST);
+    $lockNameD = 'dzn_teacher_role_t_' . $teacherD;
+    $mailAttemptsD = 0;
+    $mailLockAcquiredD = false;
+    $transportConfiguredD = static fn($configured) => true;
+    $lockTimeoutD = static fn($timeout) => 1;
+    $preMailD = static function ($shortCircuit, $atts) use (&$mailAttemptsD, &$mailLockAcquiredD, $secondD, $lockNameD): bool {
+        $mailAttemptsD++;
+        $got = $secondD->get_var($secondD->prepare('SELECT GET_LOCK(%s,%d)', $lockNameD, 5));
+        if ((string) $got !== '1') throw new RuntimeException('delivery race could not acquire the Teacher lock for the transport window');
+        $mailLockAcquiredD = true;
+        return true;
+    };
+    add_filter('dzn_teacher_invitation_email_transport_configured', $transportConfiguredD, 10, 1);
+    add_filter('dzn_teacher_role_lock_timeout', $lockTimeoutD, 10, 1);
+    add_filter('pre_wp_mail', $preMailD, 10, 2);
+    $workerDeliver = new ReflectionMethod(\Delnavazan\Platform\Core\Application\TeacherInvitationDeliveryWorker::class, 'deliver');
+    $workerDeliver->setAccessible(true);
+    $deliveryOutcomeD = null;
+    $deliveryErrorD = null;
+    $deliveryElapsedD = 0.0;
+    $releaseD = '';
+    try {
+        $startedD = microtime(true);
+        $deliveryOutcomeD = $workerDeliver->invoke(null, $generationD, 'https://teacher-role-runtime.invalid/teacher-invitation/');
+        $deliveryElapsedD = microtime(true) - $startedD;
+    } catch (Throwable $error) {
+        $deliveryErrorD = $error;
+    } finally {
+        $releaseD = (string) $secondD->get_var($secondD->prepare('SELECT RELEASE_LOCK(%s)', $lockNameD));
+        remove_filter('pre_wp_mail', $preMailD, 10);
+        remove_filter('dzn_teacher_role_lock_timeout', $lockTimeoutD, 10);
+        remove_filter('dzn_teacher_invitation_email_transport_configured', $transportConfiguredD, 10);
+    }
+    dzn_tri_assert($deliveryErrorD === null && $deliveryOutcomeD === 'accepted_by_transport_outcome_unrecorded', 'delivery lock contention after acceptance must report the unresolved recording outcome: ' . ($deliveryErrorD ? $deliveryErrorD->getMessage() : (string) $deliveryOutcomeD));
+    dzn_tri_assert($mailAttemptsD === 1 && $mailLockAcquiredD && $releaseD === '1', 'delivery outcome persistence must not resend the accepted email and the contention lock must release cleanly');
+    dzn_tri_assert($deliveryElapsedD >= 1.5, 'delivery outcome persistence must have waited on the contested Teacher lock before reporting unresolved');
+    $outboxD = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}platform_outbox WHERE generation_id=%d AND event_type='teacher_invitation.delivery_requested' ORDER BY id DESC LIMIT 1", $generationD));
+    dzn_tri_assert($outboxD !== null && (string) $outboxD->status === 'prepared' && $outboxD->failure_reason_code === null, 'delivery lock contention must leave the outbox prepared, not falsely failed');
+    dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type='teacher_invitation.delivery_failed' AND aggregate_id=%d AND safe_detail=%s", $invitationD, 'mail_transport_exception')) === 0, 'delivery lock contention must never record a false mail transport failure');
+    (new \Delnavazan\Platform\Core\Infrastructure\Repository\PrincipalInvitationRepository())->finishPreparedDelivery($generationD, 'delivered', null);
+    $outboxD2 = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}platform_outbox WHERE generation_id=%d AND event_type='teacher_invitation.delivery_requested' ORDER BY id DESC LIMIT 1", $generationD));
+    dzn_tri_assert($outboxD2 !== null && (string) $outboxD2->status === 'delivered' && $mailAttemptsD === 1, 'known accepted outcome must be recordable after lock release without a resend');
 
     // 6. Authenticated Classes model with real owned canonical and introductory rows
     //    survives role drift only for the exact active principal; explicit denial is

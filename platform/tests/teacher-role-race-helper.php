@@ -63,7 +63,7 @@ if ($claimRace) {
     $recipient = (string) getenv('DZN_RACE_RECIPIENT');
     $ready = (string) getenv('DZN_RACE_READY');
     $barrier = (string) getenv('DZN_RACE_START');
-    if (!in_array($action, array('begin_existing', 'finalize', 'revoke', 'reissue'), true)) {
+    if (!in_array($action, array('begin_existing', 'finalize', 'revoke', 'reissue', 'issue_email'), true)) {
         fwrite(STDERR, "Teacher role claim race helper received unknown action.\n");
         exit(1);
     }
@@ -75,7 +75,7 @@ if ($claimRace) {
         fwrite(STDERR, "Teacher role claim race helper received incomplete invitation context.\n");
         exit(1);
     }
-    if ($action === 'reissue' && $recipient === '') {
+    if (in_array($action, array('reissue', 'issue_email'), true) && $recipient === '') {
         fwrite(STDERR, "Teacher role claim race helper received incomplete reissue context.\n");
         exit(1);
     }
@@ -90,6 +90,33 @@ if ($claimRace) {
             $deadline = microtime(true) + 20.0;
             while (!is_file($pauseRelease) && microtime(true) < $deadline) usleep(20000);
         }, 10, 2);
+    }
+    $pauseEmailMarker = (string) getenv('DZN_RACE_PAUSE_EMAIL_MARKER');
+    $pauseEmailRelease = (string) getenv('DZN_RACE_PAUSE_EMAIL_RELEASE');
+    if ($pauseEmailMarker !== '' && $pauseEmailRelease !== '') {
+        add_action('dzn_teacher_invitation_recipient_lookup_completed', static function ($recipient, $matchedTeacherId) use ($pauseEmailMarker, $pauseEmailRelease): void {
+            static $paused = false;
+            if ($paused) return;
+            $paused = true;
+            file_put_contents($pauseEmailMarker, 'paused');
+            $deadline = microtime(true) + 20.0;
+            while (!is_file($pauseEmailRelease) && microtime(true) < $deadline) usleep(20000);
+        }, 10, 2);
+    }
+    $waitLock = (string) getenv('DZN_RACE_WAIT_LOCK');
+    $waitMarker = (string) getenv('DZN_RACE_WAIT_MARKER');
+    if ($waitMarker !== '') {
+        add_action('dzn_teacher_role_lock_waiting', static function ($name) use ($waitLock, $waitMarker): void {
+            if ($waitLock !== '' && (string) $name !== $waitLock) return;
+            file_put_contents($waitMarker, 'waiting');
+        }, 10, 1);
+    }
+    $acquiredMarker = (string) getenv('DZN_RACE_ACQUIRED_MARKER');
+    if ($acquiredMarker !== '') {
+        add_action('dzn_teacher_role_lock_acquired', static function ($name) use ($waitLock, $acquiredMarker): void {
+            if ($waitLock !== '' && (string) $name !== $waitLock) return;
+            file_put_contents($acquiredMarker, 'acquired');
+        }, 10, 1);
     }
     if ($ready !== '') file_put_contents($ready, 'ready');
     if ($barrier !== '') {
@@ -106,6 +133,9 @@ if ($claimRace) {
             echo json_encode(array('ok' => true));
         } elseif ($action === 'revoke') {
             $service->revoke($teacherId, 'runtime_race_revoke');
+            echo json_encode(array('ok' => true));
+        } elseif ($action === 'issue_email') {
+            $service->issueForEmail($recipient, 900, $command !== '' ? $command : null);
             echo json_encode(array('ok' => true));
         } else {
             $service->issue($teacherId, $recipient, 900, $command);

@@ -40,8 +40,10 @@ final class TeacherRoleAuthority {
         $acquired=array();
         try{
             foreach($names as $name){
+                if(function_exists('do_action'))do_action('dzn_teacher_role_lock_waiting',$name);
                 self::acquireLock($name);
                 $acquired[]=$name;
+                if(function_exists('do_action'))do_action('dzn_teacher_role_lock_acquired',$name);
             }
             return $callback();
         }finally{
@@ -255,7 +257,9 @@ final class TeacherRoleAuthority {
     private static function acquireLock(string $name):void{
         global $wpdb;
         if(!is_object($wpdb)||!method_exists($wpdb,'get_var')||!method_exists($wpdb,'prepare'))throw new \RuntimeException('teacher_role_lock_unavailable');
-        $result=$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s,%d)',$name,10));
+        $timeout=(int)apply_filters('dzn_teacher_role_lock_timeout',10);
+        $timeout=max(0,min(30,$timeout));
+        $result=$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s,%d)',$name,$timeout));
         if($result===null||(string)$result!=='1'||(string)($wpdb->last_error??'')!=='')throw new \RuntimeException('teacher_role_lock_unavailable');
     }
 

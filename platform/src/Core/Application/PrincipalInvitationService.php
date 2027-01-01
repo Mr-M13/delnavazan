@@ -42,12 +42,29 @@ final class PrincipalInvitationService {
      */
     public function issueForEmail(string $recipient,int $ttl=604800,?string $command=null,?string $phone=null):array{
         $this->admin('dzn_issue_teacher_invitations');$recipient=$this->recipient($recipient);$phone=$this->normalizePhone($phone);$command=$this->key($command??'issue-email:'.$recipient);
-        $existingTeacher=$this->repo->activeTeacherIdForEmailRead($recipient);
-        $run=function() use ($recipient,$ttl,$command,$phone):array{
-            $now=current_time('mysql',true);
-            $this->repo->begin();try{if($this->repo->eventExists($command)){$this->repo->commit();return['idempotent'=>true];}$teacherId=$this->teacherForEmail($recipient);$created=false;if(!$teacherId){$teacherId=$this->createInvitedTeacher($recipient,$now,$phone);$created=true;}elseif($phone!==null){$this->repo->update('teachers',['phone'=>$phone,'updated_at'=>$now,'updated_by'=>get_current_user_id()],['id'=>$teacherId]);}$result=$this->queueWithinTransaction($teacherId,$recipient,$ttl,$command,$now);$this->repo->commit();return$result+array('teacher_id'=>$teacherId,'teacher_created'=>$created);}catch(\Throwable $e){$this->repo->rollback();throw$e;}
-        };
-        return $existingTeacher>0?$this->withInvitationTeacherLock($existingTeacher,'issue_for_email',$run):$run();
+        for($attempt=0;$attempt<4;$attempt++){
+            $existingTeacher=$this->repo->activeTeacherIdForEmailRead($recipient);
+            if(function_exists('do_action'))do_action('dzn_teacher_invitation_recipient_lookup_completed',$recipient,$existingTeacher);
+            try{
+                if($existingTeacher>0)return $this->withInvitationTeacherLock($existingTeacher,'issue_for_email',function() use ($recipient,$ttl,$command,$phone,$existingTeacher):array{
+                    return $this->issueForEmailTransaction($recipient,$ttl,$command,$phone,$existingTeacher);
+                });
+                return $this->issueForEmailTransaction($recipient,$ttl,$command,$phone,null);
+            }catch(TeacherInvitationIssuanceRetry $retry){continue;}
+        }
+        throw new \RuntimeException('Invitation issuance changed concurrently');
+    }
+
+    private function issueForEmailTransaction(string $recipient,int $ttl,string $command,?string $phone,?int $lockedTeacherId):array{
+        $now=current_time('mysql',true);
+        $this->repo->begin();
+        try{
+            if($this->repo->eventExists($command)){$this->repo->commit();return['idempotent'=>true];}
+            $teacherId=$this->teacherForEmail($recipient);
+            if($lockedTeacherId===null&&$teacherId>0)throw new TeacherInvitationIssuanceRetry('Teacher appeared after unlocked email lookup');
+            if($lockedTeacherId!==null&&$teacherId!==$lockedTeacherId)throw new TeacherInvitationIssuanceRetry('Teacher identity changed under lock');
+            $created=false;if(!$teacherId){$teacherId=$this->createInvitedTeacher($recipient,$now,$phone);$created=true;}elseif($phone!==null){$this->repo->update('teachers',['phone'=>$phone,'updated_at'=>$now,'updated_by'=>get_current_user_id()],['id'=>$teacherId]);}$result=$this->queueWithinTransaction($teacherId,$recipient,$ttl,$command,$now);$this->repo->commit();return$result+array('teacher_id'=>$teacherId,'teacher_created'=>$created);
+        }catch(\Throwable $e){$this->repo->rollback();throw$e;}
     }
 
     private function queueWithinTransaction(int $teacherId,string $recipient,int $ttl,string $command,string $now):array{
@@ -420,3 +437,4 @@ final class PrincipalInvitationService {
     private function expired(string $expiresAt,string $now):bool{return $expiresAt<=$now;}
     private function safeReason(string $reason):string{return substr(sanitize_key($reason),0,64);}
 }
+final class TeacherInvitationIssuanceRetry extends \RuntimeException {}

@@ -161,6 +161,7 @@ foreach (array('TeacherRoleAuthority::register()') as $needle) {
 foreach (array(
     'withLocks', 'reconcileLocked', 'reconcileForUser', 'canReadOwnSchedule', 'recordDriftForUser',
     'teacher_role_integrity_drift', "teacher_principal_links WHERE wordpress_user_id=%d AND status='active' AND revoked_at IS NULL",
+    'dzn_teacher_role_lock_waiting', 'dzn_teacher_role_lock_acquired', 'dzn_teacher_role_lock_timeout',
 ) as $needle) {
     $assert(str_contains($authority, $needle), 'TeacherRoleAuthority missing required control: ' . $needle);
 }
@@ -205,9 +206,12 @@ $assert(str_contains($serviceSource, "if(\$ownerId===\$user&&in_array(\$generati
 $assert(str_contains($read($root . '/src/Core/Infrastructure/Repository/PrincipalInvitationRepository.php'), 'teacher_invitation_generations WHERE secret_digest=%s FOR UPDATE') && str_contains($read($root . '/src/Core/Infrastructure/Repository/PrincipalInvitationRepository.php'), 'teacher_invitations WHERE id=%d FOR UPDATE'), 'Claim start must lock generation then invitation explicitly.');
 $assert(str_contains($serviceSource, 'generation -> invitation -> teacher -> attempt'), 'Claim finalization must document and use the shared row-lock order.');
 $assert(str_contains($serviceSource, 'generationForUpdate($generationPk)') && str_contains($serviceSource, 'invitationForIdForUpdate($invitationPk)') && str_contains($serviceSource, 'attemptForIdForUpdate($attemptPk)'), 'Claim finalization must lock generation, invitation, teacher then attempt in one order.');
-foreach (array('withInvitationTeacherLock', "'claim_start'", "'issue_for_email'", "'issue'", "'revoke'", "'prepare_delivery'", "'record_provisioning_result'", "'require_existing_account'", 'dzn_teacher_invitation_teacher_lock_held') as $needle) {
+foreach (array('withInvitationTeacherLock', "'claim_start'", "'issue_for_email'", "'issue'", "'revoke'", "'prepare_delivery'", "'record_provisioning_result'", "'require_existing_account'", 'dzn_teacher_invitation_teacher_lock_held', 'dzn_teacher_invitation_recipient_lookup_completed', 'TeacherInvitationIssuanceRetry', 'issueForEmailTransaction') as $needle) {
     $assert(str_contains($serviceSource, $needle), 'Invitation service must serialize existing-Teacher invitation mutations under the per-Teacher lock: ' . $needle);
 }
+$emailIssueRetryPos = strpos($serviceSource, 'activeTeacherIdForEmailRead($recipient)');
+$emailIssueLoopPos = strpos($serviceSource, 'TeacherInvitationIssuanceRetry');
+$assert($emailIssueRetryPos !== false && $emailIssueLoopPos !== false && $emailIssueRetryPos < $emailIssueLoopPos, 'Email issuance must re-resolve and bind the Teacher under the per-Teacher lock when the unlocked lookup race changes the target.');
 $repositorySource = $read($root . '/src/Core/Infrastructure/Repository/PrincipalInvitationRepository.php');
 foreach (array('teacherIdForGenerationRead', 'teacherIdForSecretRead', 'activeTeacherIdForEmailRead', 'withInvitationTeacherLock', 'delivery_finish', 'delivery_fail_pending') as $needle) {
     $assert(str_contains($repositorySource, $needle), 'Invitation repository delivery/read helpers must participate in per-Teacher lock discovery: ' . $needle);
@@ -228,9 +232,18 @@ $assert(str_contains($onboardingSource, '$operationId') && str_contains($onboard
 $scheduler = $read($project . '/platform/tests/post-intro-enrolment-automation-runtime.php');
 $runtimeTest = $read($root . '/tests/teacher-role-integrity-runtime.php');
 $assert(str_contains($scheduler, "require __DIR__ . '/teacher-role-integrity-runtime.php'") && str_contains($runtimeTest, 'teacher_id') && str_contains($runtimeTest, 'booking_classes'), 'The role runtime proof must be wired to the required runtime check with canonical and introductory class rows.');
-foreach (array('already_pending', 'new_provisioning', 'recovery_required', 'booking_request_intro_outcomes', 'do_not_allow', 'stored per-user false', 'dzn_pia_booking_fixture', 'legacy principal_ready attempt must resume', 'legacy authenticated_principal_pending attempt must resume', 'mismatched authenticated user', 'dzn_tri_race_pair', 'args[1]', 'dzn_tri_race_against_paused', 'race-revoke', 'race-reissue', 'DZN_TEACHER_ROLE_GENERATION_EXPIRY', 'waiting past expiry', 'revocation-winning finalization') as $needle) {
+foreach (array('already_pending', 'new_provisioning', 'recovery_required', 'booking_request_intro_outcomes', 'do_not_allow', 'stored per-user false', 'dzn_pia_booking_fixture', 'legacy principal_ready attempt must resume', 'legacy authenticated_principal_pending attempt must resume', 'mismatched authenticated user', 'dzn_tri_race_pair', 'args[1]', 'dzn_tri_race_against_paused', 'race-revoke', 'race-reissue', 'DZN_TEACHER_ROLE_GENERATION_EXPIRY', 'waiting past expiry', 'revocation-winning finalization', 'DZN_RACE_ACQUIRED_MARKER', 'issue_email', 'DZN_RACE_PAUSE_EMAIL_MARKER', 'runtime-email-race', 'Teacher already has a linked account', 'accepted_by_transport_outcome_unrecorded', 'delivery lock contention') as $needle) {
     $assert(str_contains($runtimeTest, $needle), 'Runtime fixture is missing required proof coverage: ' . $needle);
 }
+$helperSource = $read($root . '/tests/teacher-role-race-helper.php');
+foreach (array("'issue_email'", 'dzn_teacher_invitation_recipient_lookup_completed', 'DZN_RACE_PAUSE_EMAIL_MARKER', 'dzn_teacher_role_lock_waiting', 'dzn_teacher_role_lock_acquired', 'DZN_RACE_ACQUIRED_MARKER') as $needle) {
+    $assert(str_contains($helperSource, $needle), 'Race helper is missing required deterministic coordination: ' . $needle);
+}
+$workerSource = $read($root . '/src/Core/Application/TeacherInvitationDeliveryWorker.php');
+$sendPos = strpos($workerSource, 'DelnavazanEmailRenderer::send');
+$prepCatchPos = strpos($workerSource, "failPreparedDelivery(\$generationId,'mail_transport_exception')");
+$outcomePos = strpos($workerSource, 'recordKnownDeliveryOutcome');
+$assert($prepCatchPos !== false && $sendPos !== false && $outcomePos !== false && $prepCatchPos < $sendPos && $sendPos < $outcomePos && str_contains($workerSource, 'accepted_by_transport_outcome_unrecorded') && str_contains($workerSource, "'mail_transport_exception':'mail_transport_rejected'"), 'Invitation delivery must separate preparation failure from transport handoff, retry outcome persistence without resending, and report an unresolved recording outcome.');
 require __DIR__ . '/teacher-role-integrity-unit.php';
 
 echo "Teacher role integrity contract passed\n";

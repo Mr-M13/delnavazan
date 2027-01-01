@@ -1,0 +1,56 @@
+# 64 — DreamIT Host Connection Inventory and Observed Runner Evidence (2027-01-01)
+
+**Purpose:** owner-forwardable, sanitized connection inventory and observed runner-IP evidence for DreamIT Host's technical infrastructure investigation (`ORP-INFRA-007` / `ORP-REM-052`). No secrets, keys, customer data or raw SSH output are included. Findings remain OPEN.
+
+## 1. Observed actual runner IP comparison
+
+Public runner egress addresses are observed through the non-mutating `RUNNER_CONNECTIVITY_EVIDENCE` step merged in PR #1477 (all 24 production-SSH workflows). Each sample records the actual runner public IPv4/IPv6 at execution time, UTC timestamps, run/attempt id, target DNS, and one separate unauthenticated TCP/22 banner probe.
+
+| Outcome | Run / UTC | Runner public IPv4 | Target and result |
+|---|---|---|---|
+| **Failed** read-only diagnostic `53122137408` | `2027-01-01T09:55:10.987Z`–`09:56:01.252Z` | **`3.41.210.70`** | `cp119.hosting-cloud.net` → `103.119.110.199:22`; DNS 23 ms; TCP/22 probe timed out after 5002 ms (`connect_timeout`, `confirmed_pre_connect`); both diagnostic SSH attempts timed out (`exit 255`). Read-only; no mutation. |
+| **Successful** read-only diagnostic `53120792066` | `2027-01-01T09:42:53.236Z`–`09:42:53.734Z` | **`4.155.199.81`** | DNS 62 ms; TCP/22 probe received SSH-2 banner in 323 ms (`ok_ssh2_banner`, `ok`); diagnostic SSH succeeded. |
+| **Successful passive sample** read-only diagnostic `53130740014` (necessary Finance/Nima evidence run; not connectivity sampling) | `2027-01-01T11:16:37.552Z`–`11:16:38.096Z` | **`52.157.32.193`** | DNS 140 ms; TCP/22 probe received SSH-2 banner in 287 ms (`ok_ssh2_banner`, `ok`); diagnostic SSH succeeded. |
+
+IPv6 was unavailable on these GitHub-hosted runners (`discovery_request_failed`); proxy environment absent. GitHub-hosted runner pools are ephemeral/shared, so these are actual observed addresses at those execution times, not a claim that one address explains every historical failure.
+
+**Historical limitation:** GitHub Actions standard logs/API metadata/artifacts do not retain hosted-runner public egress IPs. Historical failed/successful runs before PR #1477 (including `53089721990`, `53089897543`, `53092013917`, `53099026800`, `53104654015`, `53106873819`, `53102925736`, `53118614187`) have no recoverable runner source IP. GitHub `/meta` `actions` CIDRs are published pool ranges, not actual runner IPs, and must not be substituted. Available historical facts remain exact UTC timestamps, run/job/attempt IDs, destination `103.119.110.199:22`, sanitized timeout errors, and empty-backup/no-mutation records.
+
+**Sampling posture:** while DreamIT Host investigates, no connectivity-only diagnostic sampling is being dispatched and no mutating provisioning workflow is used as a connectivity test. Future samples will be collected passively during necessary authorised workflows. The earlier PR #1477 authoritative reviewed/CI-tested exact head is `45421aa64811d17738b52672ac159b71efa6c8f3` (CI `53119309308` 27/27; merged `1d2b89973ecb885a238025a6418539714ba2408c`); this exact SHA is preserved in records `63` and `PROGRAMME-STATUS.md`.
+
+## 2. Connection inventory per production-SSH workflow
+
+No workflow uses `rsync`; no SSH connection reuse/`ControlMaster` multiplexing is configured; connections within a job are sequential with maximum one concurrent connection. All mutating workflows use a single remote attempt (no automatic retry). Each instrumented job now runs one additional sequential non-authenticated TCP/22 probe plus two bounded HTTPS public-IP lookups before its SSH operation (PR #1477).
+
+| Workflow | Existing SSH/SCP connections per run (excluding new probe) | Maximum concurrency | Retry policy |
+|---|---:|---:|---|
+| `deploy-production.yml` | 2 normal (1 `scp` + 1 `ssh`); failure path up to 4–5 sequential (maintenance/rollback/fail-closed SSH) | 1 | single remote attempt; no automatic retry |
+| `diagnose-production-release.yml` | 1 per attempt | 1 | max 2 SSH attempts only after confirmed pre-connect failure, 5s bounded retry |
+| `diagnose-intro-preflight.yml` | 1 | 1 | single attempt |
+| `diagnose-post-intro-enrolment.yml` | 1 | 1 | single attempt |
+| `diagnose-production-google-oauth.yml` | 1 | 1 | single attempt |
+| `diagnose-production-static-serving.yml` | 1 | 1 | single attempt |
+| `provision-production-reschedule-actors.yml` | 1 | 1 | single attempt; mutating |
+| `provision-production-legal-pages.yml` | 1 | 1 | single attempt; mutating |
+| `provision-production-projection-worker.yml` | 1 | 1 | single attempt; mutating |
+| `dispatch-production-calendar-projections.yml` | 1 | 1 | single attempt; mutating |
+| `recover-production-calendar-job.yml` | 1 | 1 | single attempt; mutating |
+| `deactivate-production-maintenance.yml` | 1 | 1 | single attempt; availability-only mutation |
+| `recover-sms-provider-error-114.yml` | 1 (mode-exclusive step) | 1 | single attempt; mutating modes |
+| `install-production-host-tooling.yml` | up to 11 sequential (dirs 1 + 4 scripts × upload/install + cron 1 + first backup point 1) | 1 | single attempt per command |
+| `publish-articles.yml` | up to 8 sequential (workdir + 2 files × upload/check + verify/backup + processor + pull result) | 1 | single attempt per command |
+| `delete-test-student.yml` | 1 report; 2 sequential for execute | 1 | single attempt per command |
+| `enr11-course-repair.yml` | 1 report; 2 sequential for execute | 1 | single attempt per command |
+| `purge-production-test-data.yml` | up to 2 report (marker + report); 3 sequential for execute | 1 | single attempt per command |
+| `reconcile-duplicate-students.yml` | 1 report; 2 sequential for execute | 1 | single attempt per command |
+| `record-intro-continuation-override.yml` | 1 report; 2 sequential for execute | 1 | single attempt per command |
+| `remove-introductory-enrolment.yml` | 1 report; 2 sequential for execute | 1 | single attempt per command |
+| `remove-stray-canonical-lessons.yml` | 1 report; 2 sequential for execute | 1 | single attempt per command |
+| `retire-imported-enrolment.yml` | 1 report; 2 sequential for execute | 1 | single attempt per command |
+| `reverse-intro-no-show.yml` | 1 report; 2 sequential for execute | 1 | single attempt per command |
+
+**Concurrency between workflows:** some deploy/corrective/provisioning workflows share the non-cancelling `delnavazan-production-deploy` concurrency group; several diagnostics/other workflows use separate groups and can overlap across workflows. No workflow job opens concurrent SSH connections.
+
+## 3. Forwardable owner message
+
+A concise copy-paste message with the three observed samples and the grouped connection counts is preserved at `.opencode/DREAMIT-HOST-FORWARD-MESSAGE-20270101.md` (owner artifact; not committed). This record is the durable sanitized evidence reference.

@@ -406,6 +406,7 @@ final class LessonRescheduleService {
             // version or writing either decision verb. Every canonical Lesson schedule revision
             // and release acquires this same outermost canonical root, so rejection can never
             // commit a notice against a version that a concurrent revision/release just replaced.
+            if(function_exists('do_action'))do_action('dzn_reschedule_before_student_root_lock',(int)$studentId,(int)$proposal->id,(string)$decision);
             $this->store->ensureAndLockStudentRoot($studentId,$now,$authenticatedUserId);
             // A wait on the Student root lock can consume the remaining response window.
             $now=$this->now();

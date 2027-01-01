@@ -25,11 +25,58 @@ if (!in_array(wp_get_environment_type(), array('local', 'development'), true)) {
 $kind = (string) (getenv('DZN_RACE_LOCK_KIND') ?: 'proposal');
 $locked = (string) getenv('DZN_RACE_LOCKED');
 $release = (string) getenv('DZN_RACE_RELEASE');
-if ($locked === '' || $release === '') {
+if ($locked === '' || ($kind !== 'student_rejection' && $release === '')) {
     fwrite(STDERR, "Lesson replacement lock helper received incomplete context.\n");
     exit(1);
 }
 global $wpdb;
+if ($kind === 'student_rejection') {
+    $studentId = (int) getenv('DZN_RACE_STUDENT_ID');
+    $studentUserId = (int) getenv('DZN_RACE_ACTOR_USER_ID');
+    $proposalUid = (string) getenv('DZN_RACE_PROPOSAL_UID');
+    $decisionKey = (string) getenv('DZN_RACE_DECISION_KEY');
+    if ($studentId < 1 || $studentUserId < 1 || $proposalUid === '' || $decisionKey === '') {
+        echo json_encode(array('ok' => false, 'started_ok' => false, 'kind' => 'student_rejection', 'reached_lock_boundary' => false, 'error' => 'student_rejection_context_missing'));
+        exit(1);
+    }
+    wp_set_current_user($studentUserId);
+    $reached = false;
+    $reachedAt = null;
+    $lockBoundaryHook = static function () use (&$reached, &$reachedAt, $locked): void {
+        if ($reached) return;
+        $reached = true;
+        $reachedAt = microtime(true);
+        $payload = json_encode(array('pid' => getmypid(), 'kind' => 'student_rejection', 'hook' => 'dzn_reschedule_before_student_root_lock', 'reached_lock_boundary' => true, 'reached_at' => $reachedAt));
+        $tmp = $locked . '.tmp';
+        if (@file_put_contents($tmp, $payload) !== false) @rename($tmp, $locked);
+    };
+    add_action('dzn_reschedule_before_student_root_lock', $lockBoundaryHook, 10, 3);
+    $startedAt = microtime(true);
+    $error = null;
+    $state = null;
+    $result = null;
+    try {
+        $result = (new \Delnavazan\Platform\Core\Application\LessonRescheduleService())->decideForStudent($studentId, $proposalUid, 'reject', $decisionKey);
+        $state = (string) ($result['state'] ?? '');
+    } catch (\Throwable $e) {
+        $error = $e->getMessage();
+    }
+    $endedAt = microtime(true);
+    remove_action('dzn_reschedule_before_student_root_lock', $lockBoundaryHook, 10);
+    echo json_encode(array(
+        'ok' => $reached,
+        'started_ok' => true,
+        'kind' => 'student_rejection',
+        'reached_lock_boundary' => $reached,
+        'reached_at' => $reachedAt,
+        'started_at' => $startedAt,
+        'ended_at' => $endedAt,
+        'error' => $error,
+        'state' => $state,
+        'db_error' => $wpdb->last_error,
+    ));
+    exit($reached ? 0 : 1);
+}
 if ($kind === 'student_root_release') {
     $actorId = (int) getenv('DZN_RACE_ACTOR_USER_ID');
     if ($actorId < 1) $actorId = (int) get_option('dzn_reschedule_system_user_id', 0);

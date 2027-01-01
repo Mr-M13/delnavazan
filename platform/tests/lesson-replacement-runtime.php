@@ -798,7 +798,7 @@ dzn_rr_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lesso
 // until the Student rejection is blocked on that lock, performs a real canonical release in the
 // same transaction and commits. Rejection must then revalidate the exact schedule version under
 // the lock and close stale with no rejection event and no Teacher notices.
-$releaseRejectLesson=$wpdb->get_row($wpdb->prepare(
+$releaseRejectLessonQuery=$wpdb->prepare(
     "SELECT l.id,l.uid lesson_uid,l.teacher_id,l.student_id,l.enrolment_id,l.term_id,l.teacher_assignment_id,
             v.id version_id,v.uid version_uid
      FROM {$p}lessons l
@@ -807,12 +807,15 @@ $releaseRejectLesson=$wpdb->get_row($wpdb->prepare(
      WHERE l.record_model='canonical_term_lesson_v1' AND l.lesson_type='standard' AND l.lifecycle_state='authorised' AND l.archived_at IS NULL
        AND l.id NOT IN (%d,%d,%d)
        AND v.starts_at_utc>DATE_ADD(UTC_TIMESTAMP(),INTERVAL 30 DAY)
-       AND NOT EXISTS (SELECT 1 FROM {$p}commercial_offers o WHERE o.term_id=l.term_id AND o.source_kind='direct_term' AND o.state IN ('issued','accepted'))
+       AND NOT EXISTS (SELECT 1 FROM {$p}commercial_offers o WHERE o.anchor_term_id=l.term_id AND o.source_kind='direct_term' AND o.state IN ('issued','accepted'))
        AND NOT EXISTS (SELECT 1 FROM {$p}lesson_reschedule_proposals r WHERE r.lesson_id=l.id AND r.state IN ('pending','committing','accepted'))
      ORDER BY l.id ASC LIMIT 1",
     (int)$originId,(int)$futureLessonId,(int)$newLessonId
-));
-dzn_rr_assert($releaseRejectLesson instanceof stdClass,'a scheduled future canonical Lesson is required for the two-connection rejection proof');
+);
+$releaseRejectLesson=$wpdb->get_row($releaseRejectLessonQuery);
+$releaseRejectQueryError=(string)$wpdb->last_error;
+dzn_rr_assert($releaseRejectQueryError==='','the release-first candidate query must execute cleanly: '.$releaseRejectQueryError);
+dzn_rr_assert($releaseRejectLesson instanceof stdClass,'a scheduled non-direct future canonical Lesson is required for the two-connection rejection proof');
 $releaseRejectSlot=null;
 $releaseRejectBase=strtotime((string)$newSlot['start'].' UTC');
 for($offset=0;$offset<8;$offset++){
@@ -828,7 +831,7 @@ $releaseRejectProposal=$service->proposeForTeacher((int)$releaseRejectLesson->te
 dzn_rr_assert((string)$releaseRejectProposal['state']==='pending','the release-first rejection proposal must start pending');
 $wpdb->query($wpdb->prepare("INSERT INTO {$p}student_schedule_roots(student_id,created_at,created_by) VALUES(%d,%s,%d) ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)",(int)$releaseRejectLesson->student_id,gmdate('Y-m-d H:i:s'),1));
 $releaseRejectBasePath=rtrim(sys_get_temp_dir(),'/').'/dzn-rr-release-reject-'.bin2hex(random_bytes(6));
-$releaseRejectMarker=$releaseRejectBasePath.'.locked';$releaseRejectRelease=$releaseRejectBasePath.'.release';
+$releaseRejectMarker=$releaseRejectBasePath.'.locked';$releaseRejectRelease=$releaseRejectBasePath.'.release';$releaseRejectReachedMarker=$releaseRejectBasePath.'.reached';
 $releaseRejectHelper=dzn_rr_start_lock_helper(array(
     'DZN_RACE_LOCK_KIND'=>'student_root_release',
     'DZN_RACE_STUDENT_ID'=>(string)(int)$releaseRejectLesson->student_id,
@@ -839,24 +842,39 @@ $releaseRejectHelper=dzn_rr_start_lock_helper(array(
 ));
 $releaseRejectMarkerData=dzn_rr_wait_lock_marker($releaseRejectMarker,10.0);
 dzn_rr_assert(($releaseRejectMarkerData['started_ok']??false)===true&&($releaseRejectMarkerData['lock_ok']??false)===true,'the Student-root release helper must acquire the canonical scheduling root before rejection');
-$releaseRejectReleaser=dzn_rr_start_releaser($releaseRejectRelease,microtime(true)+1.0);
 $releaseRejectProposalId=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}lesson_reschedule_proposals WHERE uid=%s LIMIT 1",(string)$releaseRejectProposal['proposal_uid']));
 $releaseRejectNotificationsBefore=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}lesson_reschedule_notifications");
 $releaseRejectCalendarBefore=(int)$wpdb->get_var("SELECT COUNT(*) FROM {$p}lesson_reschedule_calendar_jobs");
-wp_set_current_user($studentUserId);
-$releaseRejectDecisionStartedAt=microtime(true);
-$releaseRejectError=null;
-try{$service->decideForStudent((int)$releaseRejectLesson->student_id,(string)$releaseRejectProposal['proposal_uid'],'reject','reschedule-runtime-release-reject-decision-'.wp_generate_uuid4());}catch(Throwable $error){$releaseRejectError=$error;}
-$releaseRejectDecisionEndedAt=microtime(true);
+$releaseRejectStudentUserId=dzn_rr_principal((int)$releaseRejectLesson->student_id,'student');
+$releaseRejectDecisionKey='reschedule-runtime-release-reject-decision-'.wp_generate_uuid4();
+$releaseRejectRejectionHelper=dzn_rr_start_lock_helper(array(
+    'DZN_RACE_LOCK_KIND'=>'student_rejection',
+    'DZN_RACE_STUDENT_ID'=>(string)(int)$releaseRejectLesson->student_id,
+    'DZN_RACE_ACTOR_USER_ID'=>(string)(int)$releaseRejectStudentUserId,
+    'DZN_RACE_PROPOSAL_UID'=>(string)$releaseRejectProposal['proposal_uid'],
+    'DZN_RACE_DECISION_KEY'=>$releaseRejectDecisionKey,
+    'DZN_RACE_LOCKED'=>$releaseRejectReachedMarker,
+));
+$releaseRejectReachedData=dzn_rr_wait_lock_marker($releaseRejectReachedMarker,10.0);
+dzn_rr_assert(($releaseRejectReachedData['kind']??'')==='student_rejection'&&($releaseRejectReachedData['hook']??'')==='dzn_reschedule_before_student_root_lock'&&($releaseRejectReachedData['reached_lock_boundary']??false)===true,'the rejection process must reach the actual Student-root lock boundary before the holder is released');
+$releaseRejectReachedAt=(float)($releaseRejectReachedData['reached_at']??0);
+dzn_rr_assert($releaseRejectReachedAt>=(float)($releaseRejectMarkerData['locked_at']??PHP_FLOAT_MAX),'the Student-root holder must still be holding the root when rejection reaches the lock boundary');
+dzn_rr_assert($wpdb->query($wpdb->prepare("SELECT 1"))!==false,'the runtime database connection must remain available while rejection waits');
+dzn_rr_assert(@file_put_contents($releaseRejectRelease,'go')!==false,'releasing the Student-root holder after the rejection lock-boundary handshake must succeed');
 $releaseRejectHelperResult=dzn_rr_finish_helper($releaseRejectHelper);
-$releaseRejectReleaserResult=dzn_rr_finish_releaser($releaseRejectReleaser);
-@unlink($releaseRejectMarker);@unlink($releaseRejectRelease);
+$releaseRejectRejectionResult=dzn_rr_finish_helper($releaseRejectRejectionHelper);
+@unlink($releaseRejectMarker);@unlink($releaseRejectRelease);@unlink($releaseRejectReachedMarker);
 $releaseRejectHelperData=$releaseRejectHelperResult['result']??array();
+$releaseRejectRejectionData=$releaseRejectRejectionResult['result']??array();
 $releaseRejectCommitStartedAt=(float)($releaseRejectHelperData['commit_started_at']??0);
 $releaseRejectCommitCompletedAt=(float)($releaseRejectHelperData['commit_completed_at']??0);
-dzn_rr_assert($releaseRejectHelperResult['exit']===0&&($releaseRejectHelperData['ok']??false)===true&&($releaseRejectHelperData['started_ok']??false)===true&&($releaseRejectHelperData['lock_ok']??false)===true&&($releaseRejectHelperData['action_ok']??false)===true&&($releaseRejectHelperData['commit_ok']??false)===true&&($releaseRejectHelperData['timed_out']??true)===false&&$releaseRejectReleaserResult['exit']===0,'the release-first rejection helper/releaser must finish cleanly: '.$releaseRejectHelperResult['stdout'].$releaseRejectHelperResult['stderr'].$releaseRejectReleaserResult['stdout'].$releaseRejectReleaserResult['stderr']);
-dzn_rr_assert($releaseRejectCommitCompletedAt>$releaseRejectCommitStartedAt&&$releaseRejectDecisionStartedAt<$releaseRejectCommitStartedAt&&$releaseRejectDecisionEndedAt>$releaseRejectCommitStartedAt&&$releaseRejectDecisionEndedAt>=$releaseRejectCommitCompletedAt-0.05,'the Student rejection must block on the Student root until the concurrent canonical release commits');
-dzn_rr_assert($releaseRejectError instanceof Throwable&&$releaseRejectError->getMessage()==='stale_schedule_version','release-first rejection must refuse with stale_schedule_version after revalidating under the Student root');
+$releaseRejectDecisionStartedAt=(float)($releaseRejectRejectionData['started_at']??0);
+$releaseRejectDecisionEndedAt=(float)($releaseRejectRejectionData['ended_at']??0);
+dzn_rr_assert($releaseRejectHelperResult['exit']===0&&($releaseRejectHelperData['ok']??false)===true&&($releaseRejectHelperData['started_ok']??false)===true&&($releaseRejectHelperData['lock_ok']??false)===true&&($releaseRejectHelperData['action_ok']??false)===true&&($releaseRejectHelperData['commit_ok']??false)===true&&($releaseRejectHelperData['timed_out']??true)===false,'the release-first holder/helper must acquire the Student root, perform the canonical release and commit cleanly: '.$releaseRejectHelperResult['stdout'].$releaseRejectHelperResult['stderr']);
+dzn_rr_assert($releaseRejectRejectionResult['exit']===0&&($releaseRejectRejectionData['ok']??false)===true&&($releaseRejectRejectionData['reached_lock_boundary']??false)===true,'the release-first rejection helper must reach the actual Student-root lock boundary: '.$releaseRejectRejectionResult['stdout'].$releaseRejectRejectionResult['stderr']);
+dzn_rr_assert($releaseRejectDecisionStartedAt<$releaseRejectReachedAt&&$releaseRejectReachedAt<$releaseRejectCommitStartedAt&&$releaseRejectDecisionEndedAt>$releaseRejectCommitStartedAt&&$releaseRejectDecisionEndedAt>=$releaseRejectCommitCompletedAt-0.05,'the Student rejection must reach the lock boundary before release and finish only after the concurrent canonical release commits');
+dzn_rr_assert($releaseRejectCommitCompletedAt>$releaseRejectCommitStartedAt,'the release-first helper must record successful commit completion after commit start');
+dzn_rr_assert(($releaseRejectRejectionData['error']??'')==='stale_schedule_version','release-first rejection must refuse with stale_schedule_version after revalidating under the Student root');
 $releaseRejectRow=$wpdb->get_row($wpdb->prepare("SELECT state,failure_code FROM {$p}lesson_reschedule_proposals WHERE id=%d LIMIT 1",$releaseRejectProposalId));
 dzn_rr_assert($releaseRejectRow instanceof stdClass&&(string)$releaseRejectRow->state==='failed'&&(string)$releaseRejectRow->failure_code==='stale_schedule_version','release-first rejection must close the proposal failed with stale_schedule_version');
 dzn_rr_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lesson_reschedule_events WHERE proposal_id=%d AND event_type='rejected'",$releaseRejectProposalId))===0,'release-first rejection must record no rejected event');

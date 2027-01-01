@@ -812,6 +812,8 @@ try {
 }
 dzn_fin_runtime_assert($staleReplayCaught !== null && $staleReplayCaught->getMessage() === 'finance refusal replay scope unavailable', 'A stale refused replay with no open lesson-scoped debt or canonical missing Lesson must fail closed without recording new exception evidence');
 dzn_fin_runtime_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE reason_code='snapshot_missing_for_lesson' AND teacher_id=%d AND state='open'", $staleTeacher)) === 0, 'A stale refused replay must not reopen a resolved debt or create a teacher-only row');
+$blankNoteCleared = $wpdb->query($wpdb->prepare("UPDATE {$p}finance_exceptions SET resolution_note=NULL WHERE id=%d", $staleException));
+dzn_fin_runtime_assert($blankNoteCleared === 1, 'The blank-note resolved fixture must clear its note');
 $hostileTeacherName = 'Finance <script>alert(1)</script> ' . $suffix;
 $hostileTeacher = (new TeacherService())->create(array('display_name' => 'Finance Hostile Name ' . $suffix, 'email' => 'finance-hostile-' . $suffix . '@example.com', 'country_code' => 'IR', 'timezone' => 'Asia/Tehran'));
 $hostileUpdated = $wpdb->update($p . 'teachers', array('display_name' => $hostileTeacherName), array('id' => $hostileTeacher));
@@ -826,6 +828,7 @@ dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Statement-scoped exception; Re
 dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Statement issuance is blocked until this exception is resolved; the draft may still be withdrawn'), 'The statement-scoped impact wording must state the actual issuance gate and draft withdrawal option');
 dzn_fin_runtime_assert(str_contains($orpFinHtml, 'No qualifying completed batch run was found; complete a batch for the affected period that records this gap, or leave open and escalate'), 'The no-options path must explain the authoritative evidence rule without suggesting a clean batch');
 dzn_fin_runtime_assert(str_contains($orpFinHtml, 'id="resolved-finance-exceptions"') && str_contains($orpFinHtml, 'Resolved — closed with recorded note evidence'), 'The reconciliation screen must show recently resolved exceptions with recorded note evidence');
+dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Resolved — closed without a recorded note'), 'A resolved exception with no recorded note must not claim note evidence');
 dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Finance &lt;script&gt;alert(1)&lt;/script&gt; ' . $suffix) && !str_contains($orpFinHtml, $hostileTeacherName), 'Teacher display names must be HTML-escaped in the reconciliation screen');
 $batchTable = $p . 'finance_statement_batch_runs';
 $offlineBatchTable = $batchTable . '_offline_test';
@@ -841,6 +844,7 @@ try {
 }
 dzn_fin_runtime_assert($restored !== false, 'The runtime fixture must restore the batch-evidence table');
 dzn_fin_runtime_assert(str_contains($unavailableHtml, 'The completed batch-run evidence list could not be read; lesson-less resolution still requires the correct batch run ID and live revalidation.'), 'A batch-evidence read failure must show an unavailable warning rather than an empty list');
+dzn_fin_runtime_assert(str_contains($unavailableHtml, 'The batch-run evidence list could not be read; enter the authoritative completed batch-run ID or retry after the repair.'), 'A row must not claim no qualifying run was found when the evidence list could not be read');
 $_GET = array();
 
 echo 'Finance administration runtime: PASS' . PHP_EOL;

@@ -251,6 +251,7 @@ final class FinanceReconciliationController {
         $canResolve=current_user_can('dzn_manage_finance_statements');
         $batchEvidence=self::batchEvidenceRunsByTeacher();
         $wpdb->last_error='';
+        $previousSuppress=$wpdb->suppress_errors(true);
         $open=(array)$wpdb->get_results("SELECT e.id,e.reference_code,e.reason_code,e.severity,e.summary,e.safe_detail,e.teacher_id,e.lesson_id,e.statement_id,e.last_seen_at,e.occurrence_count,e.created_at,
                 t.display_name teacher_name,t.reference_code teacher_reference,
                 l.record_model lesson_record_model,l.lesson_type,
@@ -271,6 +272,7 @@ final class FinanceReconciliationController {
              LEFT JOIN {$p}lesson_schedule_versions legacy_schedule ON legacy_schedule.lesson_id=l.id AND legacy_schedule.id=l.current_schedule_version_id AND legacy_schedule.superseded_at IS NULL
              WHERE e.state='open' ORDER BY e.id DESC LIMIT 50");
         $openQueryFailed=$wpdb->last_error!=='';
+        $wpdb->suppress_errors($previousSuppress);
         if($openQueryFailed)$open=array();
         $missingSnapshotWithoutLesson=0;
         echo '<h2>Open exceptions</h2>';
@@ -325,11 +327,13 @@ final class FinanceReconciliationController {
                         if($isSnapshot&&!$hasLesson){
                             $listId='dzn-finance-batch-evidence-'.$row->id;
                             if($batchOptions!==array()){
-                                echo '<label>Completed batch run that recorded this gap<input type="number" name="evidence_batch_run_id" min="1" required list="'.esc_attr($listId).'"><datalist id="'.esc_attr($listId).'">';
+                                echo '<label>Completed batch run that recorded this gap<input type="text" inputmode="numeric" pattern="[0-9]+" name="evidence_batch_run_id" required list="'.esc_attr($listId).'"><datalist id="'.esc_attr($listId).'">';
                                 foreach($batchOptions as $option)echo '<option value="'.esc_attr((string)$option['id']).'">Run #'.esc_html((string)$option['id']).' · '.esc_html((string)$option['period_label']).'</option>';
                                 echo '</datalist></label> <small>Choose a suggested run or enter the authoritative completed batch-run ID.</small> ';
+                            }elseif(!$batchEvidence['ok']){
+                                echo '<label>Completed statement batch run ID<input type="text" inputmode="numeric" pattern="[0-9]+" name="evidence_batch_run_id" required></label> <small>The batch-run evidence list could not be read; enter the authoritative completed batch-run ID or retry after the repair.</small> ';
                             }else{
-                                echo '<label>Completed statement batch run ID<input type="number" name="evidence_batch_run_id" min="1" required></label> <small>No qualifying completed batch run was found; complete a batch for the affected period that records this gap, or leave open and escalate.</small> ';
+                                echo '<label>Completed statement batch run ID<input type="text" inputmode="numeric" pattern="[0-9]+" name="evidence_batch_run_id" required></label> <small>No qualifying completed batch run was found; complete a batch for the affected period that records this gap, or leave open and escalate.</small> ';
                             }
                         }
                         echo '<label>Resolution note<input type="text" name="resolution_note" maxlength="190" required></label> '
@@ -362,15 +366,19 @@ final class FinanceReconciliationController {
         }
         if($canResolve){
             $wpdb->last_error='';
+            $previousSuppress=$wpdb->suppress_errors(true);
             $resolved=(array)$wpdb->get_results("SELECT e.id,e.reference_code,e.reason_code,e.resolved_at,e.resolution_note,t.display_name teacher_name FROM {$p}finance_exceptions e LEFT JOIN {$p}teachers t ON t.id=e.teacher_id WHERE e.state='resolved' ORDER BY e.resolved_at DESC,e.id DESC LIMIT 10");
-            if($wpdb->last_error!==''){
+            $resolvedQueryFailed=$wpdb->last_error!=='';
+            $wpdb->suppress_errors($previousSuppress);
+            if($resolvedQueryFailed){
                 echo '<div class="notice notice-error inline"><p>Recently resolved Finance exceptions could not be read right now; this is unavailable state, not an empty list.</p></div>';
             }elseif($resolved!==array()){
                 echo '<details class="dzn-finance-settings-section" id="resolved-finance-exceptions"><summary><strong>Recently resolved exceptions</strong> · '.count($resolved).'</summary>';
                 echo '<table class="widefat"><thead><tr><th>Reference</th><th>Teacher</th><th>Reason</th><th>Resolved at (UTC)</th><th>Resolution result</th></tr></thead><tbody>';
                 foreach($resolved as $row){
                     $note=trim((string)($row->resolution_note??''));
-                    $noteResult=$note!==''?'Resolved — closed with recorded note evidence ('.esc_html((string)strlen($note)).' characters)':'Resolved — closed without a recorded note';
+                    $noteLength=function_exists('mb_strlen')?mb_strlen($note):strlen($note);
+                    $noteResult=$note!==''?'Resolved — closed with recorded note evidence ('.esc_html((string)$noteLength).' characters)':'Resolved — closed without a recorded note';
                     echo '<tr><td>'.esc_html(trim((string)($row->reference_code??''))?:'#'.(int)$row->id).'</td><td>'.esc_html(trim((string)($row->teacher_name??''))?:'Teacher not recorded').'</td><td>'.esc_html(self::issueReasonText($row)).'</td><td>'.esc_html((string)($row->resolved_at??'')).'</td><td>'.$noteResult.'; no amount was changed automatically.</td></tr>';
                 }
                 echo '</tbody></table></details>';
@@ -457,8 +465,11 @@ final class FinanceReconciliationController {
     private static function batchEvidenceRunsByTeacher(): array{
         global $wpdb;$p=$wpdb->prefix.'dzn_';
         $wpdb->last_error='';
+        $previousSuppress=$wpdb->suppress_errors(true);
         $rows=$wpdb->get_results("SELECT id,result_json FROM {$p}finance_statement_batch_runs WHERE state='completed' ORDER BY id DESC LIMIT 100");
-        if($wpdb->last_error!==''||!is_array($rows))return array('ok'=>false,'by_teacher'=>array());
+        $failed=$wpdb->last_error!=='';
+        $wpdb->suppress_errors($previousSuppress);
+        if($failed||!is_array($rows))return array('ok'=>false,'by_teacher'=>array());
         $by=array();
         foreach($rows as $run){
             $decoded=json_decode((string)($run->result_json??''),true);

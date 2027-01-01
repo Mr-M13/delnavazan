@@ -304,6 +304,8 @@ $contains($reconciliation, array(
     'Teacher statement generation and issuance are blocked for this teacher/period',
     'Recently resolved Finance exceptions could not be read right now',
     'Resolved — closed without a recorded note',
+    'mb_strlen($note)',
+    'The batch-run evidence list could not be read; enter the authoritative completed batch-run ID',
     'SELECT id,result_json FROM {$p}finance_statement_batch_runs',
 ), 'The reconciliation surface must distinguish snapshot retry from closing an exception, show actionable plain-language grouped exception context, surface read failures honestly and avoid routine WP-CLI dependence');
 $assert(!str_contains($reconciliation, 'Originating completed batch run'), 'The batch-run selector must not overpromise that every suggested run is the strict originating run');

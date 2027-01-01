@@ -110,7 +110,7 @@ final class LiveKitClassroomAuthorizer {
             'starts_at_utc' => (string)$projection['starts_at_utc'],
             'ends_at_utc' => (string)$projection['ends_at_utc'],
             'joinable' => true,
-            'is_replacement' => (string)($lessonRow->lesson_type ?? '') === 'replacement' || (string)($projection['lesson_kind'] ?? '') === 'replacement',
+            'is_replacement' => in_array((string)($lessonRow->lesson_type ?? ''), array('replacement', 'owed_replacement'), true) || (string)($projection['lesson_kind'] ?? '') === 'replacement',
             'meet_available' => $this->meet->lessonAvailable((int)$lessonRow->id, (int)$scheduleRow->id),
         );
         if ($this->insideWindow($facts['starts_at_utc'], $facts['ends_at_utc'], $this->now()) !== true) {

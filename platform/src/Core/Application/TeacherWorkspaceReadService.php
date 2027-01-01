@@ -472,7 +472,7 @@ final class TeacherWorkspaceReadService {
             $start = (string) ($lesson->starts_at_utc ?? '');
             $isFuture = $start !== '' && $start > $now;
             $isToday = (string) ($lesson->local_wall_date ?? '') === $today;
-            if ($lesson->lesson_type === 'replacement') $result['replacements'][] = $lesson;
+            if (in_array($lesson->lesson_type, ['replacement', 'owed_replacement'], true)) $result['replacements'][] = $lesson;
             if ($isFuture) $result['upcoming'][] = $lesson;
             elseif ((string) $lesson->lifecycle_state === 'completed' || (string) ($lesson->status ?? '') === 'completed') $result['recent'][] = $lesson;
             if ($isToday) $result['today'][] = $lesson;
@@ -930,7 +930,7 @@ final class TeacherWorkspaceReadService {
         }
         $pendingReschedules = $wpdb->get_results("SELECT r.teacher_id,COUNT(*) c FROM {$p}lesson_reschedule_proposals r WHERE r.teacher_id IN ({$marks}) AND ".LessonRescheduleService::actionablePendingSqlCondition('r',$p.'canonical_lesson_schedule_versions')." GROUP BY r.teacher_id") ?: array();
         foreach ($pendingReschedules as $row) $teachers[(int) $row->teacher_id]['pending_reschedules'] = (int) $row->c;
-        $replacementRows = $wpdb->get_results("SELECT teacher_id,COUNT(*) c FROM {$p}lessons WHERE teacher_id IN ({$marks}) AND lesson_type='replacement' AND lifecycle_state='authorised' AND archived_at IS NULL GROUP BY teacher_id") ?: array();
+        $replacementRows = $wpdb->get_results("SELECT teacher_id,COUNT(*) c FROM {$p}lessons WHERE teacher_id IN ({$marks}) AND lesson_type IN ('replacement','owed_replacement') AND lifecycle_state='authorised' AND archived_at IS NULL GROUP BY teacher_id") ?: array();
         foreach ($replacementRows as $row) $teachers[(int) $row->teacher_id]['replacement_lessons'] = (int) $row->c;
         $upcoming = $wpdb->get_results("SELECT l.teacher_id,COUNT(*) c,MIN(v.starts_at_utc) next_at FROM {$p}lessons l INNER JOIN {$p}canonical_lesson_schedule_versions v ON v.lesson_id=l.id AND v.applicable_slot=1 WHERE l.teacher_id IN ({$marks}) AND l.lifecycle_state='authorised' AND l.archived_at IS NULL AND l.activity_type<>'test' AND v.starts_at_utc>UTC_TIMESTAMP() GROUP BY l.teacher_id") ?: array();
         foreach ($upcoming as $row) {

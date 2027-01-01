@@ -128,7 +128,7 @@ final class CanonicalAttendanceRepository {
         }
         $type=(string)($filters['class_type']??'');
         if($type==='introductory')$where[]="l.lesson_type='introductory'";
-        elseif($type==='replacement')$where[]="l.lesson_type='replacement'";
+        elseif($type==='replacement')$where[]="(l.lesson_type='replacement' OR l.lesson_type='owed_replacement')";
         elseif($type==='regular')$where[]="(l.lesson_type='standard' AND l.record_model='canonical_term_lesson_v1')";
         $start=trim((string)($filters['date_start_utc']??''));$end=trim((string)($filters['date_end_utc']??''));
         if($start!==''&&$end!==''){$where[]="v.starts_at_utc>=%s AND v.starts_at_utc<%s";$params[]=$start;$params[]=$end;}

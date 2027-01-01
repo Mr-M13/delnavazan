@@ -1646,6 +1646,28 @@ TXT;
             echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary dzn-academy-button--neutral">Change time</button></div>';
             echo '</form></dialog>';
         }
+        if (!empty($actions['owed_replacement'])) {
+            echo '<dialog id="dzn-academy-class-owed-replacement" class="dzn-academy-dialog" aria-labelledby="dzn-academy-class-owed-replacement-title">';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-dialog__form">';
+            echo '<h2 id="dzn-academy-class-owed-replacement-title">Schedule an academy-owed replacement</h2>';
+            echo '<p class="dzn-academy-dialog__target" data-dzn-academy-target>Choose the exact date and start time for the owed replacement class. No date is preselected.</p>';
+            echo '<input type="hidden" name="action" value="' . esc_attr(AcademyTabController::ACTION) . '">';
+            echo '<input type="hidden" name="operation" value="class_owed_replacement">';
+            echo '<input type="hidden" name="class_id" value="">';
+            echo '<input type="hidden" name="obligation_id" value="">';
+            echo '<input type="hidden" name="idempotency_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
+            echo '<input type="hidden" name="evidence_at" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '">';
+            echo wp_nonce_field(AcademyTabController::ACTION, '_wpnonce', true, false);
+            echo '<label class="dzn-academy-field"><span>Local date <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="date" name="local_wall_date" required><small class="dzn-academy-field__hint">No date is selected automatically; choose the exact date.</small></label>';
+            echo '<label class="dzn-academy-field"><span>Local start time <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="time" name="local_wall_time" step="60" required><small class="dzn-academy-field__hint">The exact local start time; no time is selected automatically.</small></label>';
+            echo '<label class="dzn-academy-field"><span>Local timezone <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="text" name="schedule_timezone" list="dzn-academy-timezones" required autocomplete="off"><small class="dzn-academy-field__hint">Explicit IANA timezone for the chosen wall clock.</small></label>';
+            echo self::timezoneList($zones);
+            echo '<label class="dzn-academy-field"><span>Duration (minutes)</span><input type="number" name="duration_minutes" min="1" max="1440"><small class="dzn-academy-field__hint">Optional. Leave blank to use the Course default length.</small></label>';
+            echo '<label class="dzn-academy-field"><span>Scheduling evidence reference <span class="dzn-academy-required" aria-hidden="true">*</span></span><input type="text" name="evidence_reference" required autocomplete="off"><small class="dzn-academy-field__hint">Required. Only a digest of the reference is stored.</small></label>';
+            echo '<p class="dzn-academy-dialog__hint">The obligation remains immutable and one replacement is issued in a single transaction with its first schedule version. The Student replacement allowance is not consumed; the Teacher remuneration snapshot and payability follow the canonical Finance authorities when the replacement is delivered.</p>';
+            echo '<div class="dzn-academy-dialog__actions"><button type="button" class="button" data-dzn-academy-close>Close</button><button type="submit" class="button button-primary dzn-academy-button--positive">Schedule owed replacement</button></div>';
+            echo '</form></dialog>';
+        }
         if (!empty($actions['cancel'])) {
             echo '<dialog id="dzn-academy-class-cancel" class="dzn-academy-dialog" aria-labelledby="dzn-academy-class-cancel-title">';
             echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-academy-dialog__form">';
@@ -2147,6 +2169,13 @@ TXT;
                 . ' data-default-zone="' . esc_attr(AcademyClock::identifier()) . '"'
                 . ' data-class-label="' . esc_attr($label) . '"'
                 . ' aria-label="' . esc_attr('Change the date and time of ' . $label) . '">Change time</button>';
+        }
+        if (!empty($actions['owed_replacement']) && !empty($class['can_schedule_owed_replacement'])) {
+            $html .= '<button type="button" class="button button-small dzn-academy-button--neutral" aria-haspopup="dialog" data-dzn-academy-open="class-owed-replacement"'
+                . ' data-class-id="' . esc_attr((string) $id) . '"'
+                . ' data-obligation-id="' . esc_attr((string) (int) ($class['owed_obligation_id'] ?? 0)) . '"'
+                . ' data-class-label="' . esc_attr($label) . '"'
+                . ' aria-label="' . esc_attr('Schedule the academy-owed replacement for ' . $label) . '">Schedule owed replacement</button>';
         }
         if (!empty($actions['cancel']) && !empty($class['can_cancel'])) {
             $html .= '<button type="button" class="button button-small dzn-academy-button--danger" aria-haspopup="dialog" data-dzn-academy-open="class-cancel"'

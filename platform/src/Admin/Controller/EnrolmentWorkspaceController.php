@@ -708,6 +708,23 @@ final class EnrolmentWorkspaceController {
                         . ' Open the class and schedule it from the class record; the allocation is retained.';
                 }
                 return 'Standard class created and scheduled through the canonical lesson and schedule authorities.';
+            case 'create_owed_replacement':
+                $obligationId = absint($post['obligation_id'] ?? 0);
+                if ($obligationId < 1) throw new \InvalidArgumentException('academy_obligation_required');
+                $wallTime = sanitize_text_field((string) ($post['local_wall_time'] ?? ''));
+                $duration = trim((string) ($post['duration_minutes'] ?? ''));
+                $owedResult = (new \Delnavazan\Platform\Core\Application\CanonicalAcademyObligationReplacementService())->issue($obligationId, array(
+                    'schedule_timezone' => sanitize_text_field((string) ($post['schedule_timezone'] ?? '')),
+                    'local_wall_date' => sanitize_text_field((string) ($post['local_wall_date'] ?? '')),
+                    'local_wall_time' => $wallTime,
+                    'duration_minutes' => $duration === '' ? null : $duration,
+                    'evidence_reference' => sanitize_text_field((string) ($post['evidence_reference'] ?? '')),
+                    'evidence_at' => sanitize_text_field((string) ($post['evidence_at'] ?? '')),
+                    'evidence_channel' => 'staff_record',
+                ), $idempotency);
+                return !empty($owedResult['idempotent'])
+                    ? 'Academy-owed replacement class was already created and scheduled; no duplicate Lesson, schedule, entitlement or remuneration was created.'
+                    : 'Academy-owed replacement class created and scheduled. The source obligation is preserved, the Student replacement allowance was not consumed, and exactly one replacement exists.';
             case 'send_direct_payment_link':
                 self::requireCap('dzn_issue_commercial_offers');
                 $directTermId = absint($post['term_id'] ?? 0);

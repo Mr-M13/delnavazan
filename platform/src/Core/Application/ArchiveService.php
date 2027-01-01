@@ -140,7 +140,7 @@ final class ArchiveService {
                 if ($hasReplacementOriginal) throw new \InvalidArgumentException('Only replacement Lessons may reference an original Lesson');
                 return;
             }
-        } elseif (in_array($lesson->lesson_type, ['standard', 'replacement'], true)) {
+        } elseif (in_array($lesson->lesson_type, ['standard', 'replacement', 'owed_replacement'], true)) {
             if (!$hasEnrolment || !$hasTerm) throw new \InvalidArgumentException('Standard and replacement Lessons require Enrolment and Term');
         } else {
             throw new \InvalidArgumentException('Unsupported Lesson type');
@@ -154,7 +154,7 @@ final class ArchiveService {
             throw new \InvalidArgumentException('Lesson Term does not belong to Enrolment');
         }
 
-        if ($lesson->lesson_type !== 'replacement') {
+        if (!in_array($lesson->lesson_type, ['replacement', 'owed_replacement'], true)) {
             if ($hasReplacementOriginal) throw new \InvalidArgumentException('Only replacement Lessons may reference an original Lesson');
             return;
         }

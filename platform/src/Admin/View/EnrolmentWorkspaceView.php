@@ -1130,13 +1130,72 @@ final class EnrolmentWorkspaceView {
         if ($canonical) {
             if ($class['state'] === 'authorised' && current_user_can('dzn_manage_canonical_lesson_schedules')) self::rescheduleForm($class);
             if (current_user_can('dzn_manage_teacher_assignments') && $class['enrolment_id'] > 0 && $class['assignment_id'] > 0) self::teacherChangeForm($class);
-            if (current_user_can('dzn_manage_canonical_lessons') && $class['state'] === 'authorised') self::cancelForm($class);
+            if (current_user_can('dzn_manage_canonical_lessons') && $class['state'] === 'authorised' && (string) ($class['lesson_type'] ?? '') !== 'owed_replacement') self::cancelForm($class);
+            if ((string) ($class['lesson_type'] ?? '') === 'owed_replacement' && $class['state'] === 'authorised') echo '<p class="dzn-inline-note">This is an academy-owed replacement class. Reschedule it instead of cancelling it so the restored Student entitlement is preserved.</p>';
             if (current_user_can('dzn_manage_canonical_lessons') && $class['state'] === 'authorised') self::completeForm($class);
+            self::academyObligationsPanel($class);
         } else {
             if (current_user_can('dzn_manage_lessons')) self::legacyRescheduleForm($class);
             echo '<p class="dzn-inline-note">This is a historical/legacy class. Completion, cancellation and attendance remain on its protected <a href="' . esc_url(admin_url('admin.php?page=dzn-lesson&id=' . (int) $class['id'])) . '">class record</a>.</p>';
         }
         echo '<p class="description">Cancel/archive preserves audit and financial history. Teacher changes require recorded agreement and do not silently move future classes.</p></section>';
+    }
+
+    /** Academy-owed occurrence state and explicit owed-replacement scheduling. */
+    private static function academyObligationsPanel(array $class): void {
+        $state = $class['academy_obligations'] ?? array('available' => false, 'reason' => 'permission', 'rows' => array());
+        if (empty($state['available'])) {
+            if (($state['reason'] ?? '') !== 'permission') {
+                echo '<details class="dzn-action-panel dzn-action-panel--danger" id="dzn-academy-obligations"><summary><strong>Academy obligation</strong><br><small>The obligation record could not be validated.</small></summary><div class="dzn-action-panel__body"><p>The obligation status is unavailable or fails its integrity check. Review the class attendance and Term records before scheduling any remedy.</p></div></details>';
+            }
+            return;
+        }
+        $rows = (array) ($state['rows'] ?? array());
+        if (!$rows) return;
+        echo '<section class="dzn-enrolment__section" id="dzn-academy-obligations"><div class="dzn-enrolment__section-head"><div><p class="dzn-eyebrow">Entitlement</p><h2>Academy-owed occurrence</h2></div></div>';
+        foreach ($rows as $row) {
+            $obligationId = (int) ($row['obligation_id'] ?? 0);
+            $kind = (string) ($row['source_kind'] ?? '');
+            $kindLabel = $kind === 'teacher_non_delivery' ? 'Teacher / academy non-delivery' : ($kind === 'cancelled_outcome' ? 'Cancelled with academy obligation' : ($kind === 'academy_cancellation' ? 'Academy unavailable cancellation' : 'Academy obligation'));
+            $replacement = is_array($row['replacement'] ?? null) ? $row['replacement'] : null;
+            $blockers = array_values((array) ($row['blockers'] ?? array()));
+            echo '<details class="dzn-action-panel" id="dzn-academy-obligation-' . esc_attr((string) $obligationId) . '" open><summary><strong>' . esc_html($kindLabel) . '</strong><br><small>One immutable obligation per source occurrence; it restores the Student entitlement without consuming the two-per-Term replacement allowance.</small></summary><div class="dzn-action-panel__body">';
+            echo '<dl class="dzn-facts"><dt>Obligation</dt><dd>#' . esc_html((string) $obligationId) . ' · ' . esc_html((string) ($row['source_reference'] ?? 'Class')) . ' · ' . esc_html((string) ($row['source_state'] ?? '')) . '</dd>';
+            if ($replacement !== null) {
+                $url = admin_url('admin.php?page=' . EnrolmentWorkspaceController::PAGE . '&class_id=' . (int) ($replacement['lesson_id'] ?? 0));
+                $when = '';
+                if (is_array($replacement['schedule'] ?? null)) {
+                    $when = (string) ($replacement['schedule']['local_wall_date'] ?? '') . ' ' . substr((string) ($replacement['schedule']['local_wall_time'] ?? ''), 0, 5) . ' ' . (string) ($replacement['schedule']['schedule_timezone'] ?? '');
+                }
+                echo '<dt>Linked replacement</dt><dd><a href="' . esc_url($url) . '">' . esc_html((string) ($replacement['reference'] ?? ('Class #' . (int) ($replacement['lesson_id'] ?? 0)))) . '</a> · ' . esc_html((string) ($replacement['lifecycle_state'] ?? '')) . ' · ' . esc_html($when !== '' ? trim($when) : 'Not scheduled') . (!empty($replacement['is_owed_replacement']) ? ' · Academy-owed replacement' : ' · Existing replacement') . (!empty($replacement['archived']) ? ' · Archived' : '') . '</dd>';
+                echo '</dl><p class="dzn-inline-note">A replacement class already exists for this source occurrence; exactly one replacement may be issued. No second entitlement, allowance consumption or duplicate remuneration can be created here.</p>';
+            } else {
+                echo '</dl>';
+                if ($blockers) {
+                    echo '<ul class="dzn-warning-list">';
+                    foreach ($blockers as $blocker) {
+                        $sentence = \Delnavazan\Platform\Admin\OperatorRefusalCopy::sentence((string) $blocker);
+                        echo '<li>' . esc_html($sentence ?? ucfirst(str_replace('_', ' ', (string) $blocker)) . '.') . '</li>';
+                    }
+                    echo '</ul>';
+                }
+                if (!empty($row['can_issue'])) {
+                    echo '<p class="dzn-inline-note"><strong>Schedule the owed replacement.</strong> Choose the exact date and start time explicitly — no date is preselected. The canonical schedule authority checks Teacher availability, Student and Teacher occupancy, and capacity; the Lesson and first schedule version are created together, once.</p>';
+                    self::formStart('create_owed_replacement', array('obligation_id' => $obligationId, 'source_lesson_id' => (int) ($row['source_lesson_id'] ?? 0), 'class_id' => (int) ($class['id'] ?? 0)));
+                    echo '<input type="hidden" name="evidence_at" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '">';
+                    self::timezoneSelect('schedule_timezone', 'Local timezone', (string) ($row['availability_timezone'] ?? ''));
+                    self::input('local_wall_date', 'Local date', 'date', '', true, 'No date is preselected; choose the exact date.');
+                    self::input('local_wall_time', 'Local start time', 'time', '', true, '24-hour local start time.');
+                    self::input('duration_minutes', 'Duration (minutes)', 'number', '', false, 'Optional. Leave blank to use the Course default length.');
+                    self::input('evidence_reference', 'Scheduling evidence reference', 'text', '', true, 'Required. Records the agreement or scheduling evidence reference; only a digest is stored.');
+                    echo '<button class="button button-primary" onclick="return confirm(\'Create and schedule this academy-owed replacement class? The Student replacement allowance is not consumed.\')">Schedule owed replacement</button></form>';
+                } elseif (current_user_can('dzn_manage_canonical_lesson_delivery')) {
+                    echo '<p class="dzn-inline-note">Scheduling this owed replacement requires the canonical Lesson, schedule and delivery authorities on an account with a current Term and Teacher Assignment.</p>';
+                }
+            }
+            echo '</div></details>';
+        }
+        echo '</section>';
     }
 
     private static function rescheduleForm(array $class): void {

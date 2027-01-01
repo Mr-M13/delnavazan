@@ -214,7 +214,7 @@ final class LiveKitAdministratorClassroomService {
             'starts_at_utc' => (string) $active->starts_at_utc,
             'ends_at_utc' => (string) $active->ends_at_utc,
             'joinable' => true,
-            'is_replacement' => (string) ($lesson->lesson_type ?? '') === 'replacement',
+            'is_replacement' => in_array((string) ($lesson->lesson_type ?? ''), array('replacement', 'owed_replacement'), true),
             'meet_available' => $this->meet->lessonAvailable($lessonId, (int) $active->id),
         ), 'available');
     }

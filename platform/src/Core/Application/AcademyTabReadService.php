@@ -1657,7 +1657,9 @@ final class AcademyTabReadService {
                     latest.id latest_schedule_version_id,latest.starts_at_utc latest_starts_at_utc,latest.ends_at_utc latest_ends_at_utc,
                     latest.local_wall_date latest_local_wall_date,latest.local_wall_time latest_local_wall_time,latest.schedule_timezone latest_schedule_timezone,
                     o.outcome_code,o.attendance_state,
-                    ac.id attendance_case_id,ac.state attendance_case_state,ac.case_version attendance_case_version
+                    ac.id attendance_case_id,ac.state attendance_case_state,ac.case_version attendance_case_version,
+                    (SELECT ob.id FROM {$p}canonical_academy_obligations ob WHERE ob.source_lesson_id=l.id AND ob.state='owed' ORDER BY ob.id ASC LIMIT 1) academy_obligation_id,
+                    (SELECT rl.id FROM {$p}lessons rl WHERE rl.canonical_replacement_origin_lesson_id=l.id AND rl.record_model='canonical_term_lesson_v1' ORDER BY rl.id ASC LIMIT 1) replacement_lesson_id
                FROM {$p}lessons l
                LEFT JOIN {$p}terms t ON t.id=l.term_id
                LEFT JOIN {$p}canonical_lesson_schedule_versions sv
@@ -1798,9 +1800,16 @@ final class AcademyTabReadService {
                         ? self::attendanceStatusText($outcome, $attendance, (string) ($row->attendance_case_state ?? ''), self::classStatusLabel($statusKey))
                         : self::classStatusLabel($statusKey)),
                 'can_absent' => $actions['absent'] && $occurrenceEnded,
-                'can_cancel' => $actions['cancel'],
+                'can_cancel' => $actions['cancel'] && (string) ($row->lesson_type ?? '') !== 'owed_replacement',
                 'can_reschedule' => $actions['reschedule'],
                 'can_change_attendance' => $canAttendance && in_array($state, array('authorised', 'completed'), true) && $occurrenceEnded && $scheduleVersionId > 0,
+                'owed_obligation_id' => (int) ($row->academy_obligation_id ?? 0),
+                'replacement_lesson_id' => (int) ($row->replacement_lesson_id ?? 0),
+                'is_owed_replacement' => (string) ($row->lesson_type ?? '') === 'owed_replacement',
+                'can_schedule_owed_replacement' => $canonical
+                    && (int) ($row->academy_obligation_id ?? 0) > 0
+                    && (int) ($row->replacement_lesson_id ?? 0) < 1
+                    && AcademyClassCommandService::canScheduleOwedReplacement(),
             );
         }
         return array('classes' => $classes, 'integrity' => $integrity);

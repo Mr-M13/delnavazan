@@ -317,7 +317,7 @@ final class LessonRescheduleService {
         if(in_array((string)($facts['replacement_proposal_state']??''),array(self::STATE_ACCEPTED,self::STATE_COMMITTING),true))throw new \InvalidArgumentException('replacement_already_confirmed');
         $outcome=(string)($facts['delivery_outcome']??'');
         if($outcome==='delivered')throw new \InvalidArgumentException('replacement_not_owed_delivered');
-        if($outcome==='teacher_non_delivery')throw new \InvalidArgumentException('replacement_academy_owed');
+        if(($facts['academy_obligation_id']??null)!==null||$outcome==='teacher_non_delivery')throw new \InvalidArgumentException('replacement_academy_owed');
         if($outcome==='review_required')throw new \InvalidArgumentException('attendance_outcome_disputed');
         if($outcome!=='')throw new \InvalidArgumentException('delivery_outcome_exists');
         $reason=(string)($facts['attendance_reason']??'');

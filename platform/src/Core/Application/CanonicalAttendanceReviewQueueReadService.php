@@ -309,12 +309,12 @@ final class CanonicalAttendanceReviewQueueReadService {
     private function classIdentity(array $row,array &$issues,int $studentId,int $teacherId,int $termId,int $enrolmentId):array{
         $type=(string)self::val($row,'lesson_type');$model=(string)self::val($row,'lesson_record_model');$sequence=(int)self::val($row,'lesson_sequence');$total=(int)self::val($row,'term_lesson_allocation');
         if($type==='introductory')return array('type'=>'introductory','label'=>'Introductory lesson','session'=>null,'total'=>null,'session_label'=>'Not term-based','lesson_sequence'=>$sequence);
-        if($type==='replacement'){
+        if($type==='replacement'||$type==='owed_replacement'){
             $originId=(int)self::val($row,'origin_lesson_id');
             $originTeacher=(int)self::val($row,'origin_teacher_id');
             $originAssignment=(int)self::val($row,'origin_assignment_id');
             $originOk=$originId>=1&&$originId!==(int)self::val($row,'lesson_id')
-                &&(string)self::val($row,'origin_type')==='standard'&&(int)self::val($row,'origin_sequence')>=1
+                &&in_array((string)self::val($row,'origin_type'),array('standard','owed_replacement'),true)&&(int)self::val($row,'origin_sequence')>=1
                 &&(int)self::val($row,'origin_term_id')===$termId&&(int)self::val($row,'origin_enrolment_id')===$enrolmentId
                 &&(int)self::val($row,'origin_student_id')===$studentId
                 &&$originTeacher>=1&&$originAssignment>=1

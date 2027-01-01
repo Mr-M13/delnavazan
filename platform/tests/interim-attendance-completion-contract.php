@@ -179,4 +179,6 @@ $assert(!str_contains($adminAttendance, "in_array(\$status, array('teacher_non_d
 $assert(str_contains($enrolmentView, 'cause_code') && str_contains($read('src/Admin/Controller/EnrolmentWorkspaceController.php'), "sanitize_key((string) (\$post['cause_code']"), 'Workspace controller must pass the controlled cause to the canonical authority');
 $assert(str_contains($read('src/Admin/Controller/AcademyTabController.php'), "sanitize_key((string) (\$_POST['cause_code']") && str_contains($read('src/Admin/Controller/AcademyTabController.php'), "'attendance_cause_code_invalid'"), 'Academy controller must pass the cause and explain cause refusals');
 
+require __DIR__ . '/academy-obligation-replacement-contract.php';
+
 echo "Interim attendance and completion source contract: PASS\n";

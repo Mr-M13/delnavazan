@@ -349,8 +349,8 @@ final class EnrolmentWorkspaceReadService {
             foreach ($this->classes($classFilters, $history)['rows'] as $class) {
                 $attention = !$history && !empty($class['action_needed']);
                 $rows[] = array(
-                    'kind' => (string) $class['lesson_type'] === 'replacement' ? 'replacement' : 'standard',
-                    'type_label' => (string) $class['lesson_type'] === 'replacement' ? 'Replacement' : 'Standard',
+                    'kind' => in_array((string) $class['lesson_type'], array('replacement', 'owed_replacement'), true) ? 'replacement' : 'standard',
+                    'type_label' => in_array((string) $class['lesson_type'], array('replacement', 'owed_replacement'), true) ? 'Replacement' : 'Standard',
                     'id' => (int) $class['id'],
                     'reference' => (string) $class['reference'],
                     'student_id' => (int) $class['student_id'],
@@ -719,6 +719,7 @@ final class EnrolmentWorkspaceReadService {
         $class['assignment_history'] = $this->assignmentHistory((int) ($class['enrolment_id'] ?? 0));
         $class['import_evidence'] = $this->importEvidence((int) ($class['enrolment_id'] ?? 0));
         $class['teacher_note'] = $this->teacherNote((int) $class['id'], (int) $class['teacher_id']);
+        $class['academy_obligations'] = (new \Delnavazan\Platform\Core\Application\CanonicalAcademyObligationReplacementService())->forLesson($lessonId);
         return $class;
     }
 
@@ -2061,7 +2062,7 @@ final class EnrolmentWorkspaceReadService {
             'term_progress' => $this->termProgress($row),
             'remaining_classes' => $this->remainingClasses($row),
             'replacement_used' => $this->replacementUsed((int) ($row->term_id ?? 0)),
-            'is_replacement' => (string) $row->lesson_type === 'replacement',
+            'is_replacement' => in_array((string) $row->lesson_type, array('replacement', 'owed_replacement'), true),
         );
     }
 

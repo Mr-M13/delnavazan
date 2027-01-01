@@ -49,7 +49,7 @@ final class TermDiagnosticsAssessor {
 
         $allocation = (int) ($term['lesson_allocation'] ?? 12);
         $standard = array_values(array_filter($lessons, static fn(array $lesson): bool => (string) ($lesson['lesson_type'] ?? 'standard') === 'standard'));
-        $replacement = array_values(array_filter($lessons, static fn(array $lesson): bool => (string) ($lesson['lesson_type'] ?? '') === 'replacement'));
+        $replacement = array_values(array_filter($lessons, static fn(array $lesson): bool => in_array((string) ($lesson['lesson_type'] ?? ''), array('replacement', 'owed_replacement'), true)));
         $lessonIds = array_map(static fn(array $lesson): int => (int) ($lesson['id'] ?? 0), $standard);
         $lessonIds = array_values(array_filter($lessonIds, static fn(int $id): bool => $id > 0));
 

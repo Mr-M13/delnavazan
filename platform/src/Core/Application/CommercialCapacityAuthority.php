@@ -92,7 +92,7 @@ final class CommercialCapacityAuthority {
         $repository??=new CommercialCapacityRepository();
         // A replacement Lesson is funded by the Term replacement allowance, never by one of the
         // committed standard-session intervals. It must not bind, satisfy or reopen that interval.
-        if((string)($lesson->lesson_type??'')==='replacement')return array();
+        if((string)($lesson->lesson_type??'')==='replacement'||(string)($lesson->lesson_type??'')==='owed_replacement')return array();
         $termId=(int)($lesson->term_id??0);
         $sequence=(int)($lesson->canonical_sequence??0);
         if($termId<1||$sequence<1)return array();
@@ -120,7 +120,7 @@ final class CommercialCapacityAuthority {
         $sequence=(int)($lesson->canonical_sequence??0);
         if($termId<1||$sequence<1)return;
         $excludeIntervalId=0;
-        $isReplacement=(string)($lesson->lesson_type??'')==='replacement';
+        $isReplacement=(string)($lesson->lesson_type??'')==='replacement'||(string)($lesson->lesson_type??'')==='owed_replacement';
         $claims=$repository->claimsForTerm($termId,true);
         if($claims){
             $candidates=array();$claimsWholeTerm=false;
@@ -153,7 +153,7 @@ final class CommercialCapacityAuthority {
      */
     public static function satisfyForLesson(object $lesson,int $scheduleVersionId,array $schedule,int $actor,string $now,?CommercialCapacityRepository $repository=null):?int{
         $repository??=new CommercialCapacityRepository();
-        if((string)($lesson->lesson_type??'')==='replacement')return null;
+        if((string)($lesson->lesson_type??'')==='replacement'||(string)($lesson->lesson_type??'')==='owed_replacement')return null;
         $interval=self::authorisingInterval($lesson,$repository,true);
         if($interval===null)return null;
         if(!CommercialValidator::intervalMatchesSchedule($interval,$schedule))throw new \InvalidArgumentException('protected_interval_mismatch');
@@ -203,7 +203,7 @@ final class CommercialCapacityAuthority {
      */
     public static function reopenForLesson(object $lesson,int $expectedScheduleVersionId,int $actor,string $now,?CommercialCapacityRepository $repository=null):?int{
         $repository??=new CommercialCapacityRepository();
-        if((string)($lesson->lesson_type??'')==='replacement')return null;
+        if((string)($lesson->lesson_type??'')==='replacement'||(string)($lesson->lesson_type??'')==='owed_replacement')return null;
         $termId=(int)($lesson->term_id??0);
         $sequence=(int)($lesson->canonical_sequence??0);
         if($termId<1||$sequence<1)return null;

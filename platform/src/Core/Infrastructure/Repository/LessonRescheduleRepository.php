@@ -54,6 +54,7 @@ final class LessonRescheduleRepository implements LessonRescheduleStore {
             'replacement_lesson_id'=>null,'replacement_allowance'=>0,'replacement_used'=>0,
             'attendance_case_id'=>null,'attendance_state'=>null,'attendance_reason'=>null,
             'attendance_schedule_version_id'=>null,'delivery_outcome'=>null,'replacement_proposal_state'=>null,
+            'academy_obligation_id'=>null,
         );
         $allocation=$this->termReplacementAllocation($termId);
         $versionId=(int)$this->scalar("SELECT id FROM {$this->p}canonical_lesson_schedule_versions WHERE lesson_id=%d AND applicable_slot=1 LIMIT 1",$lessonId);
@@ -74,6 +75,8 @@ final class LessonRescheduleRepository implements LessonRescheduleStore {
             $lessonId
         );
         if($outcome)$facts['delivery_outcome']=(string)$outcome->outcome_code;
+        $obligation=$this->one("SELECT id FROM {$this->p}canonical_academy_obligations WHERE source_lesson_id=%d AND state='owed' LIMIT 1",$lessonId);
+        if($obligation)$facts['academy_obligation_id']=(int)$obligation->id;
         $case=$this->one(
             "SELECT c.id,c.state,c.schedule_version_id,e.reason_code
              FROM {$this->p}canonical_attendance_cases c

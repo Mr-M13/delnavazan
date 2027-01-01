@@ -18,7 +18,7 @@ interface LessonRescheduleStore {
     /**
      * Attendance and replacement-entitlement facts for one origin occurrence.
      *
-     * @return array{replacement_lesson_id:?int,replacement_allowance:int,replacement_used:int,attendance_case_id:?int,attendance_state:?string,attendance_reason:?string,attendance_schedule_version_id:?int,delivery_outcome:?string,replacement_proposal_state:?string}
+     * @return array{replacement_lesson_id:?int,replacement_allowance:int,replacement_used:int,attendance_case_id:?int,attendance_state:?string,attendance_reason:?string,attendance_schedule_version_id:?int,delivery_outcome:?string,replacement_proposal_state:?string,academy_obligation_id?:?int}
      */
     public function replacementFacts(int $lessonId,int $termId):array;
     public function lessonContext(int $lessonId):?object;

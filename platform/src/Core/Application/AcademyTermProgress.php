@@ -83,6 +83,8 @@ final class AcademyTermProgress {
                 if ($state !== 'cancelled') $replacement++;
                 continue;
             }
+            // An academy-owed replacement is outside the Student allowance and the 12 term slots.
+            if ($type === 'owed_replacement') continue;
             if ($type !== 'standard') continue;
             $sequence = (int) ($lesson['sequence'] ?? 0);
             if ($sequence < 1) {

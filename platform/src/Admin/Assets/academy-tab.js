@@ -251,6 +251,7 @@
         setHidden(dialog, 'class_id', opener.getAttribute('data-class-id') || '');
         setHidden(dialog, 'schedule_version_id', opener.getAttribute('data-schedule-version-id') || '');
         setHidden(dialog, 'assignment_id', opener.getAttribute('data-assignment-id') || '');
+        setHidden(dialog, 'obligation_id', opener.getAttribute('data-obligation-id') || '');
 
         const student = opener.getAttribute('data-student') || 'this introduction';
         const classLabel = opener.getAttribute('data-class-label') || 'this class';
@@ -280,6 +281,8 @@
                 target.textContent = `Release and cancel ${classLabel}.`;
             } else if (operation === 'class-attendance') {
                 target.textContent = `Apply a canonical attendance status for ${classLabel} through the attendance-review authority.`;
+            } else if (operation === 'class-owed-replacement') {
+                target.textContent = `Choose the exact date, start time and timezone for the academy-owed replacement of ${classLabel}. No date is preselected.`;
             } else {
                 target.textContent = operation === 'allocate'
                     ? `Reallocate the confirmed introduction for ${student} to another Teacher.`
@@ -352,6 +355,18 @@
         }
         if (['create', 'enrol', 'decline', 'class-cancel', 'class-attendance', 'create-class', 'create-direct-renewal', 'create-instrument'].includes(operation)) {
             refreshIdempotency(dialog);
+            return;
+        }
+
+        if (operation === 'class-owed-replacement') {
+            refreshIdempotency(dialog);
+            // Never preselect a date, time or timezone for an owed replacement.
+            const zoneField = dialog.querySelector('input[name="schedule_timezone"]');
+            const dateField = dialog.querySelector('input[name="local_wall_date"]');
+            const timeField = dialog.querySelector('input[name="local_wall_time"]');
+            if (zoneField) zoneField.value = '';
+            if (dateField) dateField.value = '';
+            if (timeField) timeField.value = '';
             return;
         }
 

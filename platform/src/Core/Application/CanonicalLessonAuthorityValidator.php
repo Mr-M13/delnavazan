@@ -22,7 +22,7 @@ final class CanonicalLessonAuthorityValidator {
     private const TERM_MODEL='canonical_enrolment_term_v1';
     private const ENROLMENT_MODEL='canonical_student_course_v1';
     private const STATES=array('authorised','completed','cancelled');
-    private const TYPES=array('standard','replacement');
+    private const TYPES=array('standard','replacement','owed_replacement');
     private const REPLACEMENT_ELIGIBLE_REASON='canonical_lesson_cancelled_replacement_eligible';
 
     /**
@@ -38,7 +38,7 @@ final class CanonicalLessonAuthorityValidator {
         $repository??=new CanonicalLessonAuthorityRepository();
         $origin=null;$originEvents=array();$originTerm=null;$originEnrolment=null;$originAssignment=null;
         $originId=(int)($lesson->canonical_replacement_origin_lesson_id??0);
-        if((string)($lesson->lesson_type??'')==='replacement'&&$originId>0){
+        if(in_array((string)($lesson->lesson_type??''),array('replacement','owed_replacement'),true)&&$originId>0){
             $origin=PortalReadQuery::guard(fn()=>$repository->lesson($originId,$lock));
             if($origin){
                 $originEvents=PortalReadQuery::guard(fn()=>$repository->events((int)($origin->id??0),$lock));
@@ -84,16 +84,25 @@ final class CanonicalLessonAuthorityValidator {
         if(!self::structure($lesson,$events))return false;
         if((string)($lesson->status??'')!=='canonical')return false;
         if(($lesson->archived_at??null)!==null||$lesson->replacement_for_lesson_id!==null)return false;
-        if((string)($lesson->lesson_type??'')==='standard'){
+        $type=(string)($lesson->lesson_type??'');
+        if($type==='standard'){
             if($lesson->canonical_replacement_origin_lesson_id!==null)return false;
             return self::provenance($lesson,$term,$enrolment,$assignment);
         }
         if((int)($lesson->canonical_replacement_origin_lesson_id??0)<1)return false;
         if(!self::provenance($lesson,$term,$enrolment,$assignment))return false;
         if(!$origin||!self::structure($origin,$originEvents))return false;
-        if((string)($origin->lesson_type??'')!=='standard')return false;
         if((int)($origin->id??0)===(int)($lesson->id??0))return false;
         if((int)($origin->term_id??0)!==(int)($lesson->term_id??0))return false;
+        if($type==='owed_replacement'){
+            // Explicit owed-replacement provenance is distinct from the Student allowance path.
+            if(!in_array((string)($origin->lesson_type??''),array('standard','owed_replacement'),true))return false;
+            if(!PortalReadQuery::guard(fn()=>CanonicalOwedReplacementValidator::valid($lesson,$events,$origin,$originEvents,$repository)))return false;
+            if(!self::provenance($origin,$originTerm,$originEnrolment,$originAssignment))return false;
+            return true;
+        }
+        if($type!=='replacement')return false;
+        if((string)($origin->lesson_type??'')!=='standard')return false;
         if(!PortalReadQuery::guard(fn()=>self::replacementEligible($origin,$originEvents,$repository)))return false;
         if(!self::provenance($origin,$originTerm,$originEnrolment,$originAssignment))return false;
         return true;

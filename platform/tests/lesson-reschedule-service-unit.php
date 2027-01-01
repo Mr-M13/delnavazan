@@ -28,6 +28,9 @@ namespace {
         public array $notifications = array();
         public array $calendarJobs = array();
         public array $studentConflicts = array();
+        public ?object $duplicateWinner = null;
+        public bool $duplicateOnInsert = false;
+        public array $lessonContexts = array();
         public bool $atomic = false;
         public bool $failAcceptedNotification = false;
         public bool $failProjectionAfterCommit = false;
@@ -54,7 +57,7 @@ namespace {
             if ($lock && is_callable($this->onProposalLock)) { $hook = $this->onProposalLock; $hook(); }
             foreach ($this->proposals as $row) { if ($row->uid === $uid) return $row; } return null;
         }
-        public function proposalByCommandDigest(string $digest):?object { foreach ($this->proposals as $row) { if ($row->command_key_digest === $digest) return $row; } return null; }
+        public function proposalByCommandDigest(string $digest):?object { if ($this->duplicateWinner !== null && !$this->duplicateOnInsert) return $this->duplicateWinner; foreach ($this->proposals as $row) { if ($row->command_key_digest === $digest) return $row; } return null; }
         public function proposalByDecisionDigest(string $digest):?object { foreach ($this->proposals as $row) { if (($row->decision_key_digest ?? null) === $digest) return $row; } return null; }
         public function proposal(int $id, bool $lock = false):?object {
             if (!$lock && $this->failProjectionAfterCommit && $this->committed) throw new RuntimeException('projection_read_failed');
@@ -68,7 +71,7 @@ namespace {
             return $this->proposalKinds[(int) $proposalId] ?? 'reschedule';
         }
         public function replacementFacts(int $lessonId,int $termId):array { return $this->replacementFactsData; }
-        public function lessonContext(int $lessonId):?object { foreach ($this->proposals as $row) { if ((int) $row->lesson_id === $lessonId) return $this->context; } return $this->context; }
+        public function lessonContext(int $lessonId):?object { if (array_key_exists($lessonId, $this->lessonContexts)) return $this->lessonContexts[$lessonId]; foreach ($this->proposals as $row) { if ((int) $row->lesson_id === $lessonId) return $this->context; } return $this->context; }
         public function lessonContextByUid(string $lessonUid):?object { return $this->context !== null && $lessonUid === $this->context->lesson_uid ? $this->context : null; }
         public function lessonIdentity(int $lessonId):?object {
             if ($this->lessonIdentityOverride !== null) return $this->lessonIdentityOverride;
@@ -77,7 +80,7 @@ namespace {
         public function versionIdByUid(string $uid):int { return 7; }
         public function bookingClassByUid(string $uid):?object { return null; }
         public ?object $context = null;
-        public function insertProposal(array $data):int { $data['id'] = ++$this->sequence; $this->proposals[] = (object) $data; return $data['id']; }
+        public function insertProposal(array $data):int { if ($this->duplicateOnInsert) { $this->duplicateOnInsert = false; throw new RuntimeException("Duplicate entry 'synthetic' for key 'command_key_digest'"); } $data['id'] = ++$this->sequence; $this->proposals[] = (object) $data; return $data['id']; }
         public function updateProposal(int $id, int $expectedVersion, array $data):int { foreach ($this->proposals as $i => $row) { if ((int) $row->id === $id && (int) $row->version === $expectedVersion) { $data['version'] = $expectedVersion + 1; $this->proposals[$i] = (object) array_merge((array) $row, $data); return 1; } } throw new RuntimeException('Stale reschedule proposal'); }
         public function insertEvent(array $data):int { $this->events[] = (object) $data; return count($this->events); }
         public function eventsFor(int $proposalId):array { return array_values(array_filter($this->events, static fn($row) => (int) $row->proposal_id === $proposalId)); }
@@ -96,7 +99,7 @@ namespace {
             if (is_callable($this->onEnsureStudentRoot)) { $hook = $this->onEnsureStudentRoot; $hook(); }
         }
         public function studentConflict(int $studentId, string $startsAtUtc, string $endsAtUtc, int $excludeLessonId):array { return $this->studentConflicts; }
-        public function duplicate(Throwable $e):?string { return null; }
+        public function duplicate(Throwable $e):?string { if (preg_match("/Duplicate entry .* for key ['`](?:[^'`.]+\.)?([^'`]+)['`]/i", $e->getMessage(), $m)) return strtolower($m[1]); return null; }
     }
 
     $fail = static function (string $name, bool $ok): void { if (!$ok) { throw new RuntimeException('Lesson reschedule service unit failed: ' . $name); } };
@@ -250,6 +253,38 @@ namespace {
     $releasedReplay = $releasedService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, $releasedKey);
     $fail('Teacher replay with no current schedule returns the terminal failed state without losing ownership validation', ($releasedReplay['idempotent'] ?? false) === true && ($releasedReplay['state'] ?? '') === 'failed' && ($releasedReplay['failure_code'] ?? '') === 'stale_schedule_version' && $releasedStore->notifications === array());
 
+    // Duplicate-key recovery must pass through the same validated Teacher replay path as the
+    // ordinary lookup: rejecting another Teacher's row, another Lesson's row, or returning a
+    // stale pending row as if it were live.
+    $winnerBase = static function (int $teacherId, int $lessonId, int $versionId) use ($input): object {
+        return (object) array(
+            'id' => 900, 'uid' => 'PROP-WIN-DUP', 'lesson_id' => $lessonId, 'schedule_version_id' => $versionId,
+            'teacher_id' => $teacherId, 'student_id' => 9, 'enrolment_id' => 3, 'term_id' => 2, 'teacher_assignment_id' => 8,
+            'proposed_starts_at_utc' => gmdate('Y-m-d H:i:s', time() + 2 * 86400), 'proposed_ends_at_utc' => gmdate('Y-m-d H:i:s', time() + 2 * 86400 + 1800),
+            'proposed_occupied_ends_at_utc' => gmdate('Y-m-d H:i:s', time() + 2 * 86400 + 2700), 'duration_minutes' => 30, 'buffer_minutes' => 15,
+            'schedule_timezone' => 'Asia/Tehran', 'local_wall_date' => (string) $input['local_date'], 'local_wall_time' => '18:30:00',
+            'state' => 'pending', 'failure_code' => null, 'result_schedule_version_id' => null, 'expires_at' => gmdate('Y-m-d H:i:s', time() + 7200),
+            'created_at' => gmdate('Y-m-d H:i:s'), 'decided_at' => null, 'command_key_digest' => 'synthetic-winner-digest',
+        );
+    };
+    $dupOwnerStore = new FakeRescheduleStore(); $dupOwnerStore->context = $context();
+    $dupOwnerStore->duplicateWinner = $winnerBase(6, 41, 71); $dupOwnerStore->duplicateOnInsert = true;
+    $dupOwnerService = new LessonRescheduleService($dupOwnerStore, static fn() => array(), $adminCommit, static fn() => time(), static fn() => true);
+    $threw = false; try { $dupOwnerService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-dup-owner-0001'); } catch (Throwable $e) { $threw = $e->getMessage() === 'portal_object_not_owned'; }
+    $fail('duplicate-key Teacher replay rejects another Teacher ownership', $threw && $dupOwnerStore->proposals === array() && $dupOwnerStore->notifications === array());
+    $dupLessonStore = new FakeRescheduleStore(); $dupLessonStore->context = $context();
+    $otherLesson = $context(); $otherLesson->lesson_id = 42; $otherLesson->lesson_uid = 'LESSON-42';
+    $dupLessonStore->lessonContexts[42] = $otherLesson;
+    $dupLessonStore->duplicateWinner = $winnerBase(5, 42, 71); $dupLessonStore->duplicateOnInsert = true;
+    $dupLessonService = new LessonRescheduleService($dupLessonStore, static fn() => array(), $adminCommit, static fn() => time(), static fn() => true);
+    $threw = false; try { $dupLessonService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-dup-lesson-0001'); } catch (Throwable $e) { $threw = $e->getMessage() === 'portal_object_not_owned'; }
+    $fail('duplicate-key Teacher replay rejects another Lesson identity', $threw && $dupLessonStore->proposals === array() && $dupLessonStore->notifications === array());
+    $dupStaleStore = new FakeRescheduleStore(); $dupStaleStore->context = $context(); $dupStaleContext = $context(); $dupStaleContext->schedule_version_id = 72; $dupStaleContext->schedule_version_uid = 'SCH-72'; $dupStaleStore->context = $dupStaleContext;
+    $dupStaleStore->duplicateWinner = $winnerBase(5, 41, 71); $dupStaleStore->duplicateOnInsert = true;
+    $dupStaleService = new LessonRescheduleService($dupStaleStore, static fn() => array(), $adminCommit, static fn() => time(), static fn() => true);
+    $dupStaleResult = $dupStaleService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-72', $input, 'request-key-dup-stale-0001');
+    $fail('duplicate-key Teacher replay normalizes a stale pending winner as terminal failed', ($dupStaleResult['idempotent'] ?? false) === true && ($dupStaleResult['state'] ?? '') === 'failed' && ($dupStaleResult['failure_code'] ?? '') === 'stale_schedule_version' && $dupStaleStore->proposals === array() && $dupStaleStore->notifications === array() && $dupStaleStore->calendarJobs === array());
+
     $store4 = new FakeRescheduleStore(); $store4->context = $context();
     $service4 = new LessonRescheduleService($store4, static fn() => array(), static fn(array $p): array => array('schedule_version_id' => 102), static fn() => time(), static fn() => true);
     $service4->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-0030');
@@ -337,6 +372,22 @@ namespace {
     $rootStore->onEnsureStudentRoot = static function () use (&$rootClock): void { $rootClock += 120; };
     $threw = false; try { $rootService->decideForStudent(9, (string) $rootProposal['proposal_uid'], 'accept', 'decision-key-root-lock-accept'); } catch (Throwable $e) { $threw = $e->getMessage() === 'reschedule_proposal_expired'; }
     $fail('acceptance rechecks expiry after the Student root lock wait before any commit', $threw && (string) $rootStore->proposals[0]->state === 'failed' && (string) $rootStore->proposals[0]->failure_code === 'reschedule_proposal_expired' && $rootCommits === array() && $rootStore->calendarJobs === array());
+    $rejectRootStore = new FakeRescheduleStore(); $rejectRootStore->context = $context(); $rejectRootClock = time();
+    $rejectRootService = new LessonRescheduleService($rejectRootStore, static fn() => array(), $commit, static function () use (&$rejectRootClock): int { return $rejectRootClock; }, static fn() => true);
+    $rejectRootProposal = $rejectRootService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-reject-root-0001');
+    $rejectRootStore->proposals[0]->expires_at = gmdate('Y-m-d H:i:s', $rejectRootClock + 60);
+    $rejectRootStore->onEnsureStudentRoot = static function () use (&$rejectRootClock): void { $rejectRootClock += 120; };
+    $threw = false; try { $rejectRootService->decideForStudent(9, (string) $rejectRootProposal['proposal_uid'], 'reject', 'decision-key-reject-root-0001'); } catch (Throwable $e) { $threw = $e->getMessage() === 'reschedule_proposal_expired'; }
+    $fail('rejection rechecks expiry after the Student root lock wait without queueing notices', $threw && (string) $rejectRootStore->proposals[0]->state === 'failed' && (string) $rejectRootStore->proposals[0]->failure_code === 'reschedule_proposal_expired' && $rejectRootStore->notifications === array());
+    $rejectRaceStore = new FakeRescheduleStore(); $rejectRaceStore->context = $context();
+    $rejectRaceService = new LessonRescheduleService($rejectRaceStore, static fn() => array(), $commit, static fn() => time(), static fn() => true);
+    $rejectRaceProposal = $rejectRaceService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-reject-race-0001');
+    $rejectRaceStore->proposals[0]->expires_at = gmdate('Y-m-d H:i:s', time() + 3600);
+    $rejectRaceStore->onEnsureStudentRoot = static function () use ($rejectRaceStore): void { $rejectRaceStore->context->schedule_version_id = 72; };
+    $threw = false; try { $rejectRaceService->decideForStudent(9, (string) $rejectRaceProposal['proposal_uid'], 'reject', 'decision-key-reject-race-0001'); } catch (Throwable $e) { $threw = $e->getMessage() === 'stale_schedule_version'; }
+    $rejectRaceEvents = $rejectRaceStore->eventsFor((int) $rejectRaceStore->proposals[0]->id);
+    $rejectEventCount = count(array_filter($rejectRaceEvents, static fn($event): bool => $event->event_type === 'rejected'));
+    $fail('rejection revalidates the exact schedule version under the Student root lock before writing', $threw && (string) $rejectRaceStore->proposals[0]->state === 'failed' && (string) $rejectRaceStore->proposals[0]->failure_code === 'stale_schedule_version' && $rejectRaceStore->notifications === array() && $rejectEventCount === 0);
 
     // The canonical scheduler invokes the caller guard after every downstream lock and before
     // its first mutation; a wait across expiry rolls the whole transaction back.

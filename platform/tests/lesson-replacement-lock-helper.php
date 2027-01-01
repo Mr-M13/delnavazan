@@ -2,10 +2,11 @@
 /**
  * Disposable lock helper for the lesson replacement/reschedule runtime proof.
  *
- * Holds one FOR UPDATE transaction (a reschedule proposal row or a Teacher scheduling root)
- * while reporting explicit transaction/lock/update/commit outcomes so the parent can prove that
- * a Student decision either waited on the row lock or waited on the canonical Teacher root
- * across the effective expiry deadline. Never used in production.
+ * Holds one FOR UPDATE transaction (a reschedule proposal row, a Teacher scheduling root or a
+ * Student scheduling root that performs a concurrent canonical release) while reporting explicit
+ * transaction/lock/update/action/commit outcomes so the parent can prove that a Student decision
+ * waited on the intended lock across the effective deadline or concurrent schedule change.
+ * Never used in production.
  */
 if (getenv('DZN_LESSON_REPLACEMENT_LOCK') !== 'authority') {
     fwrite(STDERR, "Lesson replacement lock helper refused.\n");
@@ -29,6 +30,11 @@ if ($locked === '' || $release === '') {
     exit(1);
 }
 global $wpdb;
+if ($kind === 'student_root_release') {
+    $actorId = (int) getenv('DZN_RACE_ACTOR_USER_ID');
+    if ($actorId < 1) $actorId = (int) get_option('dzn_reschedule_system_user_id', 0);
+    if ($actorId > 0) wp_set_current_user($actorId);
+}
 $startedAt = microtime(true);
 $started = $wpdb->query('START TRANSACTION');
 if ($started === false) {
@@ -37,6 +43,8 @@ if ($started === false) {
 }
 $startedOk = true;
 $updateOk = null;
+$actionOk = null;
+$actionError = null;
 $expiresAt = null;
 $lockOk = false;
 if ($kind === 'proposal') {
@@ -83,6 +91,35 @@ if ($kind === 'proposal') {
         exit(1);
     }
     $lockOk = true;
+} elseif ($kind === 'student_root_release') {
+    $studentId = (int) getenv('DZN_RACE_STUDENT_ID');
+    $lessonId = (int) getenv('DZN_RACE_LESSON_ID');
+    $versionId = (int) getenv('DZN_RACE_VERSION_ID');
+    if ($studentId < 1 || $lessonId < 1 || $versionId < 1 || (int) get_current_user_id() < 1) {
+        $wpdb->query('ROLLBACK');
+        echo json_encode(array('ok' => false, 'started_ok' => true, 'lock_ok' => false, 'commit_ok' => false, 'error' => 'student_release_context_missing'));
+        exit(1);
+    }
+    $table = $wpdb->prefix . 'dzn_student_schedule_roots';
+    $now = gmdate('Y-m-d H:i:s');
+    $actorId = (int) get_current_user_id();
+    $rootInsert = $wpdb->query($wpdb->prepare("INSERT INTO {$table}(student_id,created_at,created_by) VALUES(%d,%s,%d) ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)", $studentId, $now, $actorId));
+    if ($rootInsert === false) {
+        $dbError = $wpdb->last_error;
+        $wpdb->query('ROLLBACK');
+        echo json_encode(array('ok' => false, 'started_ok' => true, 'lock_ok' => false, 'commit_ok' => false, 'error' => 'student_root_insert_failed', 'db_error' => $dbError));
+        exit(1);
+    }
+    $rootId = (int) $wpdb->insert_id;
+    if ($rootId < 1) $rootId = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM {$table} WHERE student_id=%d LIMIT 1", $studentId));
+    $row = $rootId > 0 ? $wpdb->get_row($wpdb->prepare("SELECT * FROM {$table} WHERE id=%d FOR UPDATE", $rootId)) : null;
+    if (!$row) {
+        $dbError = $wpdb->last_error;
+        $wpdb->query('ROLLBACK');
+        echo json_encode(array('ok' => false, 'started_ok' => true, 'lock_ok' => false, 'commit_ok' => false, 'error' => 'student_root_lock_failed', 'db_error' => $dbError));
+        exit(1);
+    }
+    $lockOk = true;
 } else {
     $wpdb->query('ROLLBACK');
     echo json_encode(array('ok' => false, 'started_ok' => true, 'lock_ok' => false, 'commit_ok' => false, 'error' => 'lock_kind_invalid'));
@@ -103,15 +140,42 @@ if (@file_put_contents($markerTemp, $marker) === false || !@rename($markerTemp, 
 $deadline = microtime(true) + 25.0;
 while (!is_file($release) && microtime(true) < $deadline) usleep(10000);
 $timedOut = !is_file($release);
-$releasedAt = microtime(true);
+$releaseObservedAt = microtime(true);
+if ($kind === 'student_root_release' && !$timedOut) {
+    try {
+        $service = new \Delnavazan\Platform\Core\Application\CanonicalLessonScheduleService();
+        $result = $service->releaseWithinTransaction($lessonId, array(
+            'expected_schedule_version_id' => $versionId,
+            'reason_code' => 'reschedule_runtime_concurrent_release',
+            'evidence_channel' => 'staff_record',
+            'evidence_reference' => 'reschedule-runtime-concurrent-release:' . $lessonId,
+            'evidence_at' => gmdate('Y-m-d H:i:s'),
+        ), 'reschedule-runtime-concurrent-release-' . $lessonId);
+        $actionOk = !empty($result['released']);
+        if (!$actionOk) $actionError = 'release_not_confirmed';
+    } catch (\Throwable $e) {
+        $actionOk = false;
+        $actionError = get_class($e) . ': ' . $e->getMessage();
+    }
+    if ($actionOk !== true) {
+        $wpdb->query('ROLLBACK');
+        echo json_encode(array('ok' => false, 'started_ok' => true, 'lock_ok' => $lockOk, 'update_ok' => $updateOk, 'action_ok' => false, 'action_error' => $actionError, 'commit_ok' => false, 'timed_out' => $timedOut, 'locked_at' => $lockedAt));
+        exit(1);
+    }
+}
+$commitStartedAt = microtime(true);
 $committed = $wpdb->query('COMMIT');
+$commitCompletedAt = microtime(true);
 $commitOk = $committed !== false;
 $dbError = $wpdb->last_error;
 if (!$commitOk) $wpdb->query('ROLLBACK');
 echo json_encode(array(
-    'ok' => $commitOk && $startedOk && $lockOk && $updateOk !== false,
-    'started_ok' => $startedOk, 'lock_ok' => $lockOk, 'update_ok' => $updateOk, 'commit_ok' => $commitOk,
+    'ok' => $commitOk && $startedOk && $lockOk && $updateOk !== false && ($kind !== 'student_root_release' || $actionOk === true),
+    'started_ok' => $startedOk, 'lock_ok' => $lockOk, 'update_ok' => $updateOk, 'action_ok' => $actionOk,
+    'action_error' => $actionError, 'commit_ok' => $commitOk,
     'timed_out' => $timedOut, 'locked_at' => $lockedAt, 'started_at' => $startedAt,
-    'released_at' => $releasedAt, 'expires_at' => $expiresAt, 'db_error' => $dbError,
+    'release_observed_at' => $releaseObservedAt, 'commit_started_at' => $commitStartedAt,
+    'commit_completed_at' => $commitCompletedAt, 'released_at' => $commitCompletedAt,
+    'expires_at' => $expiresAt, 'db_error' => $dbError,
 ));
 exit($commitOk ? 0 : 1);

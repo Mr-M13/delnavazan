@@ -69,7 +69,7 @@ final class TeacherAbsenceAttentionReadService {
             // Only an eligible occurrence that owns one of the Term's replacement slots is an
             // actionable Teacher task. Excess reports, disputes and already-issued replacements
             // remain visible to the administrator instead.
-            $occurrenceKey=(int)$row->lesson_id.':'.(int)$row->schedule_version_id;
+            $occurrenceKey=(int)$row->lesson_id.':'.(int)$row->origin_schedule_version_id;
             if(!in_array($occurrenceKey,$allocations[$termId]['allocated_occurrence_keys'],true))continue;
             // A reported absence is actionable only while the occurrence still has a canonical
             // self-service path. Disputed/delivered/academy-owed outcomes remain visible to the
@@ -81,7 +81,7 @@ final class TeacherAbsenceAttentionReadService {
             $result[]=array(
                 'case_id'=>(int)$row->case_id,
                 'lesson_id'=>(int)$row->lesson_id,
-                'schedule_version_id'=>(int)$row->schedule_version_id,
+                'schedule_version_id'=>(int)$row->origin_schedule_version_id,
                 'origin_schedule_version_id'=>(int)$row->origin_schedule_version_id,
                 'lesson_uid'=>(string)$row->lesson_uid,
                 'lesson_reference'=>(string)$row->lesson_reference,

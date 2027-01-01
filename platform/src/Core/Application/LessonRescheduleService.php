@@ -169,23 +169,7 @@ final class LessonRescheduleService {
         if(strlen($requestKey)<16)throw new \InvalidArgumentException('reschedule_request_key_required');
         $digest=hash('sha256',$requestKey);
         if($existing=$this->store->proposalByCommandDigest($digest)){
-            if((int)$existing->teacher_id!==$teacherId)throw new \InvalidArgumentException('portal_object_not_owned');
-            $context=$this->store->lessonContext((int)$existing->lesson_id);
-            if($context){
-                if((string)$context->lesson_uid!==$lessonUid)throw new \InvalidArgumentException('portal_object_not_owned');
-            }else{
-                $identity=$this->store->lessonIdentity((int)$existing->lesson_id);
-                if(!$identity||(string)$identity->uid!==$lessonUid||(int)($identity->teacher_id??0)!==$teacherId)throw new \InvalidArgumentException('portal_object_not_owned');
-            }
-            // Teacher replay must report a superseded-version row as terminal, never as a live
-            // pending request the Student can still see.
-            if((string)$existing->state===self::STATE_PENDING&&(!$context||(int)$context->schedule_version_id!==(int)$existing->schedule_version_id)){
-                $snapshot=clone $existing;
-                $snapshot->state=self::STATE_FAILED;
-                $snapshot->failure_code='stale_schedule_version';
-                return $this->row($snapshot)+array('idempotent'=>true);
-            }
-            return $this->row($existing)+array('idempotent'=>true);
+            return $this->replayProposal($existing,$teacherId,$lessonUid);
         }
 
         if($this->store->bookingClassByUid($lessonUid))throw new \InvalidArgumentException('reschedule_booking_not_supported');
@@ -269,11 +253,36 @@ final class LessonRescheduleService {
             return $response;
         }catch(\Throwable $e){
             $this->store->rollback();
-            if($this->store->duplicate($e)==='command_key_digest'&&($winner=$this->store->proposalByCommandDigest($digest)))return $this->row($winner)+array('idempotent'=>true);
+            if($this->store->duplicate($e)==='command_key_digest'&&($winner=$this->store->proposalByCommandDigest($digest)))return $this->replayProposal($winner,$teacherId,$lessonUid);
             if($this->store->duplicate($e)==='lesson_pending')throw new \InvalidArgumentException('reschedule_proposal_already_pending');
             $this->recordRefusalException($e,(int)$hint->lesson_id);
             throw $e;
         }
+    }
+
+    /**
+     * Single validated Teacher replay path used by both ordinary idempotent lookup and duplicate-key
+     * recovery after a concurrent insert. Ownership, Lesson identity, exact schedule applicability
+     * and terminal stale-version normalization are identical on both paths.
+     */
+    private function replayProposal(object $existing,int $teacherId,string $lessonUid):array{
+        if((int)$existing->teacher_id!==$teacherId)throw new \InvalidArgumentException('portal_object_not_owned');
+        $context=$this->store->lessonContext((int)$existing->lesson_id);
+        if($context){
+            if((string)$context->lesson_uid!==$lessonUid)throw new \InvalidArgumentException('portal_object_not_owned');
+        }else{
+            $identity=$this->store->lessonIdentity((int)$existing->lesson_id);
+            if(!$identity||(string)$identity->uid!==$lessonUid||(int)($identity->teacher_id??0)!==$teacherId)throw new \InvalidArgumentException('portal_object_not_owned');
+        }
+        // Teacher replay must report a superseded-version row as terminal, never as a live
+        // pending request the Student can still see.
+        if((string)$existing->state===self::STATE_PENDING&&(!$context||(int)$context->schedule_version_id!==(int)$existing->schedule_version_id)){
+            $snapshot=clone $existing;
+            $snapshot->state=self::STATE_FAILED;
+            $snapshot->failure_code='stale_schedule_version';
+            return $this->row($snapshot)+array('idempotent'=>true);
+        }
+        return $this->row($existing)+array('idempotent'=>true);
     }
 
     /**
@@ -393,8 +402,16 @@ final class LessonRescheduleService {
             $nowTimestamp=strtotime($now.' UTC');
             if($nowTimestamp===false)$nowTimestamp=(int)($this->clock)();
             if(self::proposalExpired((string)$proposal->proposed_starts_at_utc,$proposal->expires_at===null?null:(string)$proposal->expires_at,$nowTimestamp))throw new \InvalidArgumentException('reschedule_proposal_expired');
-            // Validate the exact schedule version before either decision verb can write: a
-            // superseded pending proposal must never enqueue Teacher notices through rejection.
+            // Acquire the canonical Student scheduling root before validating the exact schedule
+            // version or writing either decision verb. Every canonical Lesson schedule revision
+            // and release acquires this same outermost canonical root, so rejection can never
+            // commit a notice against a version that a concurrent revision/release just replaced.
+            $this->store->ensureAndLockStudentRoot($studentId,$now,$authenticatedUserId);
+            // A wait on the Student root lock can consume the remaining response window.
+            $now=$this->now();
+            $nowTimestamp=strtotime($now.' UTC');
+            if($nowTimestamp===false)$nowTimestamp=(int)($this->clock)();
+            if(self::proposalExpired((string)$proposal->proposed_starts_at_utc,$proposal->expires_at===null?null:(string)$proposal->expires_at,$nowTimestamp))throw new \InvalidArgumentException('reschedule_proposal_expired');
             $context=$this->store->lessonContext((int)$proposal->lesson_id);
             if(!$context||(int)$context->schedule_version_id!==(int)$proposal->schedule_version_id)throw new \InvalidArgumentException('stale_schedule_version');
 
@@ -413,17 +430,6 @@ final class LessonRescheduleService {
                 return $response;
             }
 
-            // Student scheduling root precedes the identity root and the Teacher root. Acquire it
-            // before the final Student-conflict query so two accepted changes cannot pass the
-            // same conflict window concurrently.
-            $this->store->ensureAndLockStudentRoot($studentId,$now,$authenticatedUserId);
-            // A wait on the Student root lock can consume the remaining response window.
-            $now=$this->now();
-            $nowTimestamp=strtotime($now.' UTC');
-            if($nowTimestamp===false)$nowTimestamp=(int)($this->clock)();
-            if(self::proposalExpired((string)$proposal->proposed_starts_at_utc,$proposal->expires_at===null?null:(string)$proposal->expires_at,$nowTimestamp))throw new \InvalidArgumentException('reschedule_proposal_expired');
-            $context=$this->store->lessonContext((int)$proposal->lesson_id);
-            if(!$context||(int)$context->schedule_version_id!==(int)$proposal->schedule_version_id)throw new \InvalidArgumentException('stale_schedule_version');
             if($this->store->studentConflict($studentId,(string)$proposal->proposed_starts_at_utc,(string)$proposal->proposed_occupied_ends_at_utc,(int)$proposal->lesson_id))throw new \InvalidArgumentException('student_slot_conflict');
             // The canonical service rechecks Teacher occupancy, protected capacity, availability,
             // assignment applicability and the expected version under the Teacher root.

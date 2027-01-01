@@ -98,6 +98,7 @@ final class CanonicalLessonScheduleService {
             // Student occupancy is part of canonical scheduling authority, not only a
             // caller-side precheck. The Student root is already held by lockAggregate().
             $this->assertStudentCapacity($lesson,$resolved['starts_at_utc'],$resolved['occupied_ends_at_utc']);
+            do_action('dzn_phase_2a2n_before_teacher_root_lock',$operation,$lessonId,(int)$lesson->teacher_id);
             $this->repository->ensureAndLockTeacherRoot((int)$lesson->teacher_id,$now,$actor);
             do_action('dzn_phase_2a2n_teacher_root_held',$operation,$lessonId,(int)$lesson->teacher_id);
             // The exact commercial interval identity travels with the schedule: only the same
@@ -141,6 +142,7 @@ final class CanonicalLessonScheduleService {
         $applicable=$this->applicable($versions);
         if(!$applicable||(int)$applicable->id!==(int)$intent['expected_schedule_version_id'])throw new \InvalidArgumentException('stale_schedule_version');
         $now=gmdate('Y-m-d H:i:s');
+        do_action('dzn_phase_2a2n_before_teacher_root_lock','schedule_release',(int)$lesson->id,(int)$lesson->teacher_id);
         $this->repository->ensureAndLockTeacherRoot((int)$lesson->teacher_id,$now,$actor);
         do_action('dzn_phase_2a2n_teacher_root_held','schedule_release',(int)$lesson->id,(int)$lesson->teacher_id);
         $this->repository->supersede((int)$applicable->id,$now,null);

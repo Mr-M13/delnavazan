@@ -70,6 +70,7 @@ $assert(str_contains($repository, 'function proposalKind'), 'The store must deri
 $assert(str_contains($repository, 'function proposalRejectionCount'), 'The store must expose durable rejection count');
 
 $assert(str_contains($absenceRead, 'v.id=c.schedule_version_id AND v.lesson_id=l.id AND v.applicable_slot=1'), 'Absence attention must read the exact current applicable schedule version');
+$assert(str_contains($absenceRead, '$occurrenceKey=(int)$row->lesson_id.\':\'.(int)$row->origin_schedule_version_id') && !str_contains($absenceRead, '$row->schedule_version_id'), 'Absence attention must consistently use the projected occurrence schedule version');
 $assert(str_contains($absenceRead, 'NOT EXISTS'), 'Absence attention must not duplicate an already-acted case');
 $assert(str_contains($absenceRead, "'request_kind'"), 'Absence attention must tell the Teacher which lifecycle applies');
 $assert(str_contains($rejectedRead, "r.state IN ('rejected','failed')"), 'Rejected and failed proposals must both be recoverable');
@@ -199,5 +200,6 @@ $assert(str_contains($controller, 'proposalOutcome') && str_contains($controller
 $teacherPortal=$read('../theme/inc/teacher-portal.php');
 $assert(str_contains($teacherPortal, 'این درخواست پیش‌تر پذیرفته شده و زمان کلاس تغییر کرده است؛ نیازی به ارسال دوباره نیست.') && str_contains($teacherPortal, 'مهلت پاسخ هنرجو به این پیشنهاد به پایان رسیده است و دیگر در پرتال او نمایش داده نمی‌شود؛ برای این کلاس زمان تازه‌ای پیشنهاد دهید.') && str_contains($teacherPortal, 'این درخواست دیگر در انتظار پاسخ هنرجو نیست و در پرتال هنرجو نمایش داده نمی‌شود؛ برای این کلاس زمان تازه‌ای پیشنهاد دهید.'), 'Teacher proposal replay notices must be allowlisted by the Teacher portal');
 $assert(str_contains($service, "'stale_schedule_version'") && str_contains($studentWorkspace, 'version_applicable') && str_contains($teacherWorkspace, 'stale_schedule_version'), 'Superseded schedule versions must be terminal and excluded from actionable Student/Teacher projections');
+$assert(str_contains($service, 'function replayProposal') && substr_count($service, 'replayProposal($') >= 2 && str_contains($schedule, 'dzn_phase_2a2n_before_teacher_root_lock'), 'Teacher replay and canonical lock-acquisition proof boundaries must remain shared and explicit');
 
 echo "Missed-lesson replacement contract passed\n";

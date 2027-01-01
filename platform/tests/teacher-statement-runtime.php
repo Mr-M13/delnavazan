@@ -694,6 +694,20 @@ $previewCause = $attendance->previewStatus($lessonG2, $versionG2, array('attenda
 dzn_u_fix_assert(empty($previewCause['ready']) && in_array('attendance_cause_code_invalid', $previewCause['blockers'], true), 'Preview must reject a non-empty cause for a non-cancelled status');
 $previewTerminal = $attendance->previewStatus($lessonG2, $versionG2, array('attendance_status' => 'reassess'));
 dzn_u_fix_assert(empty($previewTerminal['ready']) && in_array('attendance_case_not_confirmable', $previewTerminal['blockers'], true), 'Preview must mirror terminal-case refusal for reassess after settlement');
+$previewSettledNonDelivery = $attendance->previewStatus($lessonG2, $versionG2, array('attendance_status' => 'teacher_non_delivery'));
+dzn_u_fix_assert(!empty($previewSettledNonDelivery['ready']) && !empty($previewSettledNonDelivery['entitlement']['creates_academy_obligation']) && ($previewSettledNonDelivery['remuneration']['disposition'] ?? '') === 'non_payable' && ($previewSettledNonDelivery['remuneration']['basis_code'] ?? '') === 'academy_obligation', 'Preview must report teacher_non_delivery ready over a settled attendance case');
+$previewSettledReview = $attendance->previewStatus($lessonG2, $versionG2, array('attendance_status' => 'review_required'));
+dzn_u_fix_assert(!empty($previewSettledReview['ready']), 'Preview must report review_required ready over a settled attendance case when no academy obligation exists');
+$settledNonDelivery = $attendance->applyStatus($lessonG2, $versionG2, array(
+    'attendance_status' => 'teacher_non_delivery',
+    'correction_reason' => 'Synthetic teacher non-delivery after settled attendance case',
+    'evidence_reference' => 'ts-g2-settled-non-delivery', 'evidence_channel' => 'staff_record',
+), dzn_u_fix_key('ts-g2-settled-non-delivery'));
+dzn_u_fix_assert(($settledNonDelivery['attendance_status'] ?? '') === 'teacher_non_delivery' && $obligationCount($lessonG2) === 1, 'Teacher non-delivery over a settled attendance case must converge and create one obligation');
+$outcomesG2Settled = $outcomeRows($lessonG2);
+dzn_u_fix_assert(count($outcomesG2Settled) === 4 && (string) $outcomesG2Settled[3]->outcome_code === 'teacher_non_delivery' && (int) $outcomesG2Settled[3]->reconciles_completion_event_id > 0, 'Teacher non-delivery over a settled case must append a reconciled outcome');
+$effectiveG2Settled = $payability->effective($lessonG2);
+dzn_u_fix_assert((string) $effectiveG2Settled['disposition'] === 'non_payable' && (string) $effectiveG2Settled['basis_code'] === 'academy_obligation', 'Teacher non-delivery over a settled case must derive non-payable academy_obligation');
 
 /* ---------------------------------------------------------------- emit HTTP handshake for the shell wrapper */
 function dzn_ts_cookie_nonce(int $userId, string $action): array {

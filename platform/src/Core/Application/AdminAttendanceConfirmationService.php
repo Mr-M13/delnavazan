@@ -675,10 +675,6 @@ final class AdminAttendanceConfirmationService {
         } else {
             $proposedProfile = CanonicalLessonDeliveryValidator::profile($status);
             if ($status !== $effectiveCode && $this->isAcademyObligationOutcome($effective)) $blockers[] = 'academy_obligation_cannot_be_removed';
-            if (in_array($status, array('teacher_non_delivery', 'review_required'), true) && $status !== $effectiveCode && $case
-                && in_array((string) $case->state, array('settled', 'adjudicated', 'closed_no_change'), true)) {
-                $blockers[] = 'attendance_case_not_confirmable';
-            }
         }
         $obligationRequired = $proposedProfile !== null && (string) $proposedProfile['remedy_class'] === 'academy_obligation';
         $createsObligation = $obligationRequired && $existingObligation === null;

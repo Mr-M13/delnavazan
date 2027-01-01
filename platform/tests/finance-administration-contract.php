@@ -314,21 +314,34 @@ $contains($reconciliation, array(
     'Attendance correction blocked by an issued statement',
     'Attendance correction blocked by a paid statement',
     'Attendance correction Finance propagation failed',
-    'Do not use Resolve without repair',
+    'Resolve is unavailable until convergence is proved',
+    'Resolve repaired exception',
 ), 'The reconciliation surface must distinguish snapshot retry from closing an exception, show actionable plain-language grouped exception context, surface read failures honestly and avoid routine WP-CLI dependence');
 $contains($reconciliation, array(
     "add_action('admin_post_'.self::RETRY_PROPAGATION_ACTION",
     'DeliveryFinancePropagationService',
     '->retry((int)$row->lesson_id)',
     'finance_propagation_retry_not_applicable',
-), 'Attendance propagation failures must have an authorised convergence-checked retry action');
+    "if((string)\$row->state==='resolved')",
+    'already resolved; no duplicate evaluation or resolution was created',
+    'statementBlockerRepaired',
+    'Resolve repaired exception',
+    'Resolve is unavailable until convergence is proved',
+), 'Attendance propagation failures must have an authorised convergence-checked retry action and repaired-only statement-blocker resolution');
 $contains($read('src/Core/Application/Finance/DeliveryFinancePropagationService.php'), array(
     'public const FAILURE_REASON',
     'FinanceSupport::exception(self::FAILURE_REASON',
+    'openExceptionForLesson($code,$lessonId)',
     'public function retry(int $lessonId):array',
     'assertRecovered',
+    'assertStatementBlockerRepaired',
     'effectiveDeliveryOutcomeId',
 ), 'Attendance correction propagation failures must be durably recorded and recoverable');
+$contains($read('src/Core/Application/Finance/FinanceReconciliationService.php'), array(
+    'assertRecovered',
+    'assertStatementBlockerRepaired',
+    'DeliveryFinancePropagationService::STATEMENT_BLOCKERS',
+), 'Resolution must refuse un-repaired propagation and statement-blocker exceptions');
 $assert(!str_contains($reconciliation, 'Originating completed batch run'), 'The batch-run selector must not overpromise that every suggested run is the strict originating run');
 $assert(!str_contains($reconciliation, 'run a clean month preview/batch first'), 'The no-evidence hint must not direct operators to a clean batch that cannot record a snapshot gap');
 $assert(!str_contains($reconciliation, 'wp dzn-finance lessonless-evidence'), 'Routine reconciliation must not instruct administrators to use WP-CLI for lesson-less evidence');
@@ -1047,6 +1060,15 @@ $assert(substr_count($reconciliationService, "'matched_count'=>max(0,") === 0, '
 // ratchet must pass without regenerating its baseline.
 $assert(in_array('reconciliation_finding_open', \Delnavazan\Platform\Core\Application\Finance\FinanceRule::EXCEPTION_REASON_CODES, true), 'The reconciliation gate refusal must be a declared exception reason');
 $assert(in_array('reconciliation_finding_open', \Delnavazan\Platform\Core\Application\Finance\FinanceRule::FINDING_CODES, true) === false, 'The gate refusal must not be a finding code');
+$reasonMirror = array();
+if (preg_match('/private static function finance_exception_reason\(string \$code\):bool\{(.*?)\n\t\}/s', $migration, $reasonBody)) {
+    preg_match_all("/'([a-z0-9_]+)'/", $reasonBody[1], $reasonMatches);
+    $reasonMirror = array_values(array_unique($reasonMatches[1]));
+}
+$ruleReasons = \Delnavazan\Platform\Core\Application\Finance\FinanceRule::EXCEPTION_REASON_CODES;
+sort($reasonMirror); sort($ruleReasons);
+$assert($reasonMirror === $ruleReasons, 'Migrator finance_exception_reason() must mirror FinanceRule::EXCEPTION_REASON_CODES exactly');
+$assert(in_array('delivery_correction_propagation_failed', \Delnavazan\Platform\Core\Application\Finance\FinanceRule::EXCEPTION_REASON_CODES, true), 'Delivery propagation failure must be a declared durable exception reason');
 $assert(\Delnavazan\Platform\Core\Application\Finance\FinanceSupport::blocking('reconciliation_finding_open') === true, 'The reconciliation gate refusal must raise a blocking exception');
 $assert(\Delnavazan\Platform\Admin\OperatorRefusalCopy::sentence('reconciliation_finding_open') !== null, 'The reconciliation gate refusal must carry an operator sentence');
 

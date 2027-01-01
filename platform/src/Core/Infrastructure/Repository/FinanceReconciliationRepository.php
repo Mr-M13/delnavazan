@@ -57,6 +57,10 @@ final class FinanceReconciliationRepository extends FinanceRepository {
     public function exceptionById(int $id,bool $lock=false):?object{
         return $this->one("SELECT * FROM {$this->p}finance_exceptions WHERE id=%d".($lock?' FOR UPDATE':''),$id);
     }
+    /** Decisive existence read of one open exception for a reason + Lesson, used before recording fallbacks. */
+    public function openExceptionForLesson(string $reasonCode,int $lessonId):?object{
+        return $this->oneChecked("SELECT * FROM {$this->p}finance_exceptions WHERE state='open' AND reason_code=%s AND lesson_id=%d ORDER BY id DESC LIMIT 1",$reasonCode,$lessonId);
+    }
     public function exceptions(?int $teacherId=null,bool $lock=false):array{
         if($teacherId===null)return $this->many("SELECT * FROM {$this->p}finance_exceptions ORDER BY id DESC LIMIT 200".($lock?' FOR UPDATE':''));
         return $this->many("SELECT * FROM {$this->p}finance_exceptions WHERE teacher_id=%d ORDER BY id DESC LIMIT 200".($lock?' FOR UPDATE':''),$teacherId);

@@ -243,7 +243,7 @@ final class FinanceRule {
     public const CORRECTION_DIGEST_FIELDS=array('snapshot_id','lesson_id','corrected_rate_id','corrected_rate_version','corrected_rate_amount_minor','corrected_currency','corrected_derived_amount_minor','intro_policy_key','intro_policy_version','prior_snapshot_digest');
 
     /**
-     * Durable exception and refusal reasons (contract §5.2.1, 48 members).
+     * Durable exception and refusal reasons (contract §5.2.1, 49 members).
      *
      * Written to `finance_exceptions.reason_code`, to every refused command result, and to a
      * chain/event `reason_code` that records a refusal.

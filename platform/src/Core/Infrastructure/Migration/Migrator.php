@@ -4634,7 +4634,9 @@ final class Migrator {
 			'command_replay_conflict','payability_pending','payability_conflicts_with_delivery_fact','payability_supersession_conflict',
 			'payability_override_target_invalid','statement_period_too_long','statement_period_not_elapsed','statement_period_overlap',
 			'statement_state_transition_conflict','statement_supersession_required','statement_reversal_required','statement_totals_mismatch','statement_derivation_mismatch',
-			'statement_timezone_representation_invalid','lesson_stated_twice','lesson_not_finalised_in_period','currency_mismatch_for_statement','upstream_aggregate_invalid',
+			'statement_owner_mismatch','statement_timezone_representation_invalid','statement_payment_instant_invalid','statement_payment_evidence_invalid',
+			'lesson_stated_twice','lesson_not_finalised_in_period','delivery_correction_propagation_failed','currency_mismatch_for_statement','upstream_aggregate_invalid',
+			'reconciliation_finding_open',
 		), true );
 	}
 	/** §5.2.1: the declared reconciliation finding-code view. */

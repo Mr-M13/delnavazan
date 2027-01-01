@@ -18,10 +18,12 @@ final class DeliveryFinancePropagationService {
 
     public function __construct(
         private ?LessonPayabilityService $payability=null,
-        private ?FinanceFacts $facts=null
+        private ?FinanceFacts $facts=null,
+        private ?\Delnavazan\Platform\Core\Infrastructure\Repository\FinanceReconciliationRepository $reconciliation=null
     ){
         $this->payability??=new LessonPayabilityService();
         $this->facts??=new FinanceFacts();
+        $this->reconciliation??=new \Delnavazan\Platform\Core\Infrastructure\Repository\FinanceReconciliationRepository();
     }
 
     /**
@@ -45,7 +47,16 @@ final class DeliveryFinancePropagationService {
     public function recordFailure(int $lessonId,int $outcomeId,\Throwable $error):?int{
         if($lessonId<1)return null;
         $code=trim((string)$error->getMessage());
-        if($error instanceof FinanceRefusalException&&FinanceRule::exceptionReason($code))return null;
+        if($error instanceof FinanceRefusalException&&FinanceRule::exceptionReason($code)){
+            // Command-boundary refusals persist their own exception row; prove that row exists
+            // before skipping so a pre-command refusal (for example finance_parent_not_live) can
+            // never disappear into a log line.
+            try{
+                if($this->reconciliation->openExceptionForLesson($code,$lessonId)!==null)return null;
+            }catch(\Throwable){
+                // Fall through to durable fallback recording; a failed lookup never proves persistence.
+            }
+        }
         $safe=preg_match('/^[a-z0-9_]{3,64}$/D',$code)===1?$code:'propagation_error';
         try{
             $lesson=$this->facts->lesson($lessonId);
@@ -74,6 +85,28 @@ final class DeliveryFinancePropagationService {
         $outcome=$context['outcome']??null;
         $outcomeId=$outcome?(int)$outcome->id:0;
         if($outcomeId<1||$this->payability->effectiveDeliveryOutcomeId($lessonId)!==$outcomeId)throw new FinanceRefusalException(self::FAILURE_REASON,'Finance payability has not converged on the current canonical delivery outcome. Retry propagation or repair the Finance blocker before resolving this exception.',array('lesson_id'=>$lessonId));
+    }
+
+    /**
+     * Prove a statement-blocker exception is repaired: its statement guard no longer refuses the
+     * Lesson and the effective payability names the current canonical delivery outcome.
+     */
+    public function assertStatementBlockerRepaired(int $lessonId,string $reasonCode):void{
+        if(!in_array($reasonCode,self::STATEMENT_BLOCKERS,true))throw new FinanceRefusalException('finance_vocabulary_member_not_allowed','A statement-blocker reason is required',array('lesson_id'=>$lessonId));
+        $guard=$this->payability->statementGuardState($lessonId);
+        if($guard!==null)throw new FinanceRefusalException($reasonCode,'The recorded statement blocker still prevents the corrected payability from being derived',array('lesson_id'=>$lessonId));
+        $this->assertRecovered($lessonId);
+    }
+
+    /** Read-only predicate used by the reconciliation surface to show Resolve only after repair. */
+    public function statementBlockerRepaired(int $lessonId,string $reasonCode):bool{
+        if($lessonId<1||!in_array($reasonCode,self::STATEMENT_BLOCKERS,true))return false;
+        try{
+            $this->assertStatementBlockerRepaired($lessonId,$reasonCode);
+            return true;
+        }catch(\Throwable){
+            return false;
+        }
     }
 
     /**

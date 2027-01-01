@@ -141,8 +141,11 @@ final class FinanceReconciliationService {
             if($existing=$this->reconciliation->command($digest))return $this->replay($existing,$payload,'resolve_exception',$lessonlessSnapshot?$evidenceBatchRunId:0);
             $exception=$this->reconciliation->exceptionById($exceptionId,true);
             if(!$exception||(string)$exception->state!=='open')throw new FinanceRefusalException('finance_parent_not_live','Only an open exception may be resolved',array('teacher_id'=>$exception?(int)$exception->teacher_id:null));
-            if((string)$exception->reason_code===\Delnavazan\Platform\Core\Application\Finance\DeliveryFinancePropagationService::FAILURE_REASON){
+            $propagationReason=(string)$exception->reason_code;
+            if($propagationReason===\Delnavazan\Platform\Core\Application\Finance\DeliveryFinancePropagationService::FAILURE_REASON){
                 (new \Delnavazan\Platform\Core\Application\Finance\DeliveryFinancePropagationService())->assertRecovered((int)($exception->lesson_id??0));
+            }elseif(in_array($propagationReason,\Delnavazan\Platform\Core\Application\Finance\DeliveryFinancePropagationService::STATEMENT_BLOCKERS,true)){
+                (new \Delnavazan\Platform\Core\Application\Finance\DeliveryFinancePropagationService())->assertStatementBlockerRepaired((int)($exception->lesson_id??0),$propagationReason);
             }
             $note=(string)($input['resolution_note']??'');
             if(trim($note)==='')throw new FinanceRefusalException('finance_vocabulary_member_not_allowed','A resolution records a short bounded note');

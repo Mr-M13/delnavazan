@@ -363,26 +363,40 @@ dzn_u_fix_assert($evaluationCount() === 4, 'an identical delivery replay must no
 // convergence, while an authorised retry re-derives from the current delivery outcome and resolves.
 $snapshotTable=$p.'finance_lesson_snapshots';
 $snapshotHold=$p.'finance_lesson_snapshots_propagation_hold';
+$propagationService=new DeliveryFinancePropagationService();
 $renamedSnapshots=$wpdb->query("RENAME TABLE `{$snapshotTable}` TO `{$snapshotHold}`");
 dzn_u_fix_assert($renamedSnapshots!==false,'propagation failure fixture must rename the snapshot table: '.$wpdb->last_error);
 try{
     $deliveryService->dispute($reDeriveLesson,array('outcome_code'=>'review_required','reason_code'=>'late_report_dispute_propagation')+dzn_u_fix_evidence('ts-c-propagation-failure'),dzn_u_fix_key('ts-c-propagation-failure'));
+    $currentOutcomeId=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d AND applicable_slot=1",$reDeriveLesson));
+    $duplicateFailureThrown=false;
+    try{$propagationService->propagate($reDeriveLesson,$currentOutcomeId,true);}catch(Throwable$error){$duplicateFailureThrown=true;}
+    dzn_u_fix_assert($duplicateFailureThrown,'a repeated propagation failure while snapshots are unavailable must still fail');
+    $failedRetryThrown=false;
+    try{$propagationService->retry($reDeriveLesson);}catch(Throwable$error){$failedRetryThrown=true;}
+    dzn_u_fix_assert($failedRetryThrown,'a retry while snapshots are unavailable must fail rather than report convergence');
 }finally{
     $restoredSnapshots=$wpdb->query("RENAME TABLE `{$snapshotHold}` TO `{$snapshotTable}`");
     dzn_u_fix_assert($restoredSnapshots!==false,'propagation failure fixture must restore the snapshot table: '.$wpdb->last_error);
 }
+$currentOutcomeId=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d AND applicable_slot=1",$reDeriveLesson));
 $propagationExceptionId=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}finance_exceptions WHERE reason_code=%s AND lesson_id=%d AND state='open' ORDER BY id DESC LIMIT 1",DeliveryFinancePropagationService::FAILURE_REASON,$reDeriveLesson));
 dzn_u_fix_assert($propagationExceptionId>0,'a committed delivery change whose Finance propagation failed must record a durable exception');
-$staleOutcomeId=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d AND applicable_slot=1",$reDeriveLesson));
-dzn_u_fix_assert($payability->effectiveDeliveryOutcomeId($reDeriveLesson)!==$staleOutcomeId,'the propagation failure fixture must leave the effective payability naming the previous outcome');
+dzn_u_fix_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE reason_code=%s AND lesson_id=%d AND state='open'",DeliveryFinancePropagationService::FAILURE_REASON,$reDeriveLesson))===1&&(int)$wpdb->get_var($wpdb->prepare("SELECT occurrence_count FROM {$p}finance_exceptions WHERE id=%d",$propagationExceptionId))>=2,'repeated propagation failures must converge on one open exception with an incremented occurrence count');
+dzn_u_fix_assert($payability->effectiveDeliveryOutcomeId($reDeriveLesson)!==$currentOutcomeId,'the propagation failure fixture must leave the effective payability naming the previous outcome');
+try{\Delnavazan\Platform\Core\Infrastructure\Migration\Migrator::maybe_upgrade();}catch(Throwable$error){dzn_u_fix_assert(false,'the schema verifier must accept a stored delivery_correction_propagation_failed exception: '.$error->getMessage());}
+dzn_u_fix_assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}finance_exceptions WHERE id=%d",$propagationExceptionId))==='open','a failed retry must leave the propagation exception open');
 $reconciliationService=new FinanceReconciliationService();
 $bypassResolve=null;
 try{$reconciliationService->resolveException($propagationExceptionId,array('resolution_note'=>'Attempted bypass before propagation convergence.'),dzn_u_fix_key('ts-propagation-bypass'));}catch(Throwable$error){$bypassResolve=$error;}
 dzn_u_fix_assert($bypassResolve instanceof \Delnavazan\Platform\Core\Application\Finance\FinanceRefusalException&&$bypassResolve->reasonCode()===DeliveryFinancePropagationService::FAILURE_REASON,'resolving a propagation failure before convergence must be refused');
 dzn_u_fix_assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}finance_exceptions WHERE id=%d",$propagationExceptionId))==='open','a refused premature resolution must leave the propagation exception open');
-$propagationService=new DeliveryFinancePropagationService();
+$evalBeforeRetry=$evaluationCount();
 $retriedPropagation=$propagationService->retry($reDeriveLesson);
-dzn_u_fix_assert((string)($retriedPropagation['state']??'')==='propagated'&&$payability->effectiveDeliveryOutcomeId($reDeriveLesson)===$staleOutcomeId,'authorised propagation retry must converge on the current delivery outcome');
+dzn_u_fix_assert((string)($retriedPropagation['state']??'')==='propagated'&&$payability->effectiveDeliveryOutcomeId($reDeriveLesson)===$currentOutcomeId,'authorised propagation retry must converge on the current delivery outcome');
+dzn_u_fix_assert($evaluationCount()===$evalBeforeRetry+1,'the first successful propagation retry must append exactly one evaluation');
+$retriedAgain=$propagationService->retry($reDeriveLesson);
+dzn_u_fix_assert((string)($retriedAgain['state']??'')==='propagated'&&$payability->effectiveDeliveryOutcomeId($reDeriveLesson)===$currentOutcomeId&&$evaluationCount()===$evalBeforeRetry+1,'a repeated propagation retry must converge idempotently without appending another evaluation');
 $afterRetry=$payability->effective($reDeriveLesson);
 dzn_u_fix_assert((string)$afterRetry['disposition']==='pending'&&(string)$afterRetry['basis_code']==='delivery_review_required','propagation retry must append the derived payability for the disputed outcome');
 $resolvedPropagation=$reconciliationService->resolveException($propagationExceptionId,array('resolution_note'=>'Propagation retry converged on the current delivery outcome.'),dzn_u_fix_key('ts-propagation-resolve'));
@@ -397,6 +411,12 @@ dzn_u_fix_refused(fn() => $payability->override((int) $payableA['lesson_id'], 'n
 ), dzn_u_fix_key('ts-override-paid')), 'statement_reversal_required', 'an override of a Lesson a paid statement records');
 $deliveryService->dispute((int) $payableA['lesson_id'], array('outcome_code' => 'review_required', 'reason_code' => 'late_report_dispute') + dzn_u_fix_evidence('ts-paid-dispute'), dzn_u_fix_key('ts-paid-dispute'));
 dzn_u_fix_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE reason_code=%s AND lesson_id=%d", 'statement_reversal_required', (int) $payableA['lesson_id'])) >= 1, 'a refused re-derivation of a paid statement Lesson must record durable evidence');
+dzn_u_fix_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE reason_code=%s AND lesson_id=%d", DeliveryFinancePropagationService::FAILURE_REASON, (int) $payableA['lesson_id'])) === 0, 'a statement-blocker refusal must not create a duplicate generic propagation exception');
+$statementBlockerExceptionId=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}finance_exceptions WHERE reason_code=%s AND lesson_id=%d AND state='open' ORDER BY id DESC LIMIT 1",'statement_reversal_required',(int)$payableA['lesson_id']));
+$blockerResolveRefused=null;
+try{$reconciliationService->resolveException($statementBlockerExceptionId,array('resolution_note'=>'Attempted resolve while paid statement blocker remains.'),dzn_u_fix_key('ts-paid-blocker-bypass'));}catch(Throwable$error){$blockerResolveRefused=$error;}
+dzn_u_fix_assert($blockerResolveRefused instanceof \Delnavazan\Platform\Core\Application\Finance\FinanceRefusalException&&$blockerResolveRefused->reasonCode()==='statement_reversal_required','resolving a statement-blocker exception before the statement guard is clear must be refused');
+dzn_u_fix_assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}finance_exceptions WHERE id=%d",$statementBlockerExceptionId))==='open','a refused statement-blocker resolution must leave the exception open');
 dzn_u_fix_assert((string) $wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}finance_statements WHERE id=%d", $statementId)) === 'paid', 'the paid statement state must not move');
 wp_set_current_user($userA);
 dzn_u_fix_assert($read->statementLines($statementId, true) === $paidLines, 'a refused payability change must not alter the paid statement lines');

@@ -260,6 +260,15 @@ final class LessonPayabilityService {
             if($state==='paid'||$state==='reversed')throw new FinanceRefusalException('statement_reversal_required','A payability change to a Lesson a paid statement records must first reverse its payment',$scope);
         }
     }
+    /** Read-only statement-guard state for recovery checks: null when no issued/paid/reversed statement blocks the Lesson. */
+    public function statementGuardState(int $lessonId):?string{
+        foreach($this->statements->statementsForLesson($lessonId) as $statement){
+            $state=(string)$statement->state;
+            if($state==='issued')return 'issued';
+            if($state==='paid'||$state==='reversed')return 'paid_or_reversed';
+        }
+        return null;
+    }
 
     /** §9.3 `override`: append a new evaluation carrying the audited override, leaving the derivation intact. */
     public function override(int $lessonId,string $disposition,string $reasonCode,array $input,string $rawKey):array{

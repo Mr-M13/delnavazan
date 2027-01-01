@@ -427,6 +427,14 @@ $guardFailure = $runEvidence("FAIL  malicious do-not-upload\n", 1);
 $fail('guard failure mapped to fixed code', $guardFailure['code'] === 0 && str_contains($guardFailure['text'], 'GUARD_REFUSAL=other_failure') && !str_contains($guardFailure['text'], 'do-not-upload'));
 $emptyFailure = $runEvidence("untrusted ssh text do-not-upload\n", 1);
 $fail('missing failure evidence invalid/sanitized', $emptyFailure['code'] !== 0 && str_contains($emptyFailure['text'], 'EVIDENCE_ERROR=missing_failure_evidence') && !str_contains($emptyFailure['text'], 'do-not-upload'));
+$preConnect = $runEvidence("ssh: connect to host cp119.hosting-cloud.net port 22: Connection timed out\n", 255);
+$fail('confirmed pre-connect transport classified without raw text', $preConnect['code'] === 0 && str_contains($preConnect['text'], 'PROVISION_EXIT_STATUS=255') && str_contains($preConnect['text'], 'TRANSPORT_FAILURE=confirmed_pre_connect') && !str_contains($preConnect['text'], 'EVIDENCE_ERROR=') && !str_contains($preConnect['text'], 'Connection timed out'));
+$ambiguousTransport = $runEvidence("kex_exchange_identification: read: Connection reset by peer\n", 255);
+$fail('ambiguous transport failure classified but invalid/sanitized', $ambiguousTransport['code'] !== 0 && str_contains($ambiguousTransport['text'], 'TRANSPORT_FAILURE=ambiguous_transport_failure') && str_contains($ambiguousTransport['text'], 'EVIDENCE_ERROR=missing_failure_evidence') && !str_contains($ambiguousTransport['text'], 'Connection reset'));
+$mixedTransport = $runEvidence("ssh: connect to host cp119.hosting-cloud.net port 22: Connection timed out\nremote-secret do-not-upload\n", 255);
+$fail('confirmed pre-connect plus unexpected output must stay ambiguous', $mixedTransport['code'] !== 0 && str_contains($mixedTransport['text'], 'TRANSPORT_FAILURE=ambiguous_transport_failure') && !str_contains($mixedTransport['text'], 'confirmed_pre_connect') && !str_contains($mixedTransport['text'], 'do-not-upload'));
+$remoteBackupThenTimeout = $runEvidence("{$backup}\nssh: connect to host cp119.hosting-cloud.net port 22: Connection timed out\n", 255);
+$fail('a backup proof prevents pre-connect classification', $remoteBackupThenTimeout['code'] !== 0 && !str_contains($remoteBackupThenTimeout['text'], 'TRANSPORT_FAILURE='));
 $successWithGuard = $runEvidence("RESCHEDULE_ACTORS_PROVISION={$successOutcome}\n{$backup}\nFAIL  protected mutation attestation token is invalid\n", 0);
 $fail('guard failure cannot pass success evidence', $successWithGuard['code'] !== 0 && str_contains($successWithGuard['text'], 'EVIDENCE_ERROR=unexpected_guard_failure'));
 

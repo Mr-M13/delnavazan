@@ -491,7 +491,7 @@ final class AdminAttendanceConfirmationService {
     private function canonicalOccurrence(int $lessonId, int $scheduleVersionId): object {
         global $wpdb;
         $schedule = $wpdb->get_row($wpdb->prepare(
-            "SELECT v.starts_at_utc,v.ends_at_utc,l.record_model,l.lifecycle_state
+            "SELECT v.starts_at_utc,v.ends_at_utc,l.record_model,l.lifecycle_state,l.lesson_type
                FROM {$wpdb->prefix}dzn_canonical_lesson_schedule_versions v
                INNER JOIN {$wpdb->prefix}dzn_lessons l ON l.id=v.lesson_id
               WHERE v.id=%d AND v.lesson_id=%d AND v.applicable_slot=1 AND v.superseded_at IS NULL AND l.archived_at IS NULL
@@ -662,6 +662,7 @@ final class AdminAttendanceConfirmationService {
             if ($cause === '' || !in_array($cause, self::CANCEL_CAUSES, true)) $blockers[] = 'attendance_cause_code_invalid';
             else $proposedProfile = CanonicalLessonDeliveryValidator::profile('cancelled', $cause);
             if ($this->isAcademyObligationOutcome($effective) && !($effectiveCode === 'cancelled' && $effectiveCause === $cause)) $blockers[] = 'academy_obligation_cannot_be_removed';
+            if ((string) ($occurrence->lesson_type ?? '') === 'owed_replacement' && $cause === 'student') $blockers[] = 'owed_replacement_cancellation_requires_reobligation';
             if (!in_array($state, array('authorised', 'completed'), true)) $blockers[] = 'canonical_lesson_cancelled';
         } elseif ($status === 'record_no_change' || $status === 'reassess') {
             if (!$case) $blockers[] = 'canonical_attendance_case_required';

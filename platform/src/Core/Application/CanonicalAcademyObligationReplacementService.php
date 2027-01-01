@@ -112,6 +112,7 @@ final class CanonicalAcademyObligationReplacementService {
             // Global lock order: Student scheduling root -> identity root -> Enrolment/Term/Lesson
             // -> schedule versions -> Assignment -> Teacher lock -> Teacher scheduling root.
             $this->schedules->ensureAndLockStudentRoot($studentId,gmdate('Y-m-d H:i:s'),$actor);
+            do_action('dzn_canonical_owed_replacement_after_student_root_lock',$obligationId,$studentId);
             $assignment=PortalReadQuery::guard(fn()=>$this->lessons->assignment($enrolmentId));
             if(!$assignment||(string)($assignment->state??'')!=='assigned')throw new \InvalidArgumentException('stale_teacher_assignment');
             $assignmentId=(int)$assignment->id;

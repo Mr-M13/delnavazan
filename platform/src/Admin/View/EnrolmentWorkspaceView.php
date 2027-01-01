@@ -1183,7 +1183,8 @@ final class EnrolmentWorkspaceView {
                     echo '<p class="dzn-inline-note"><strong>Schedule the owed replacement.</strong> Choose the exact date and start time explicitly — no date is preselected. The canonical schedule authority checks Teacher availability, Student and Teacher occupancy, and capacity; the Lesson and first schedule version are created together, once.</p>';
                     self::formStart('create_owed_replacement', array('obligation_id' => $obligationId, 'source_lesson_id' => (int) ($row['source_lesson_id'] ?? 0), 'class_id' => (int) ($class['id'] ?? 0)));
                     echo '<input type="hidden" name="evidence_at" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '">';
-                    self::timezoneSelect('schedule_timezone', 'Local timezone', (string) ($row['availability_timezone'] ?? ''));
+                    self::timezoneSelect('schedule_timezone', 'Local timezone', '');
+                    if ((string) ($row['availability_timezone'] ?? '') !== '') echo '<p class="description">Teacher availability timezone for guidance: ' . esc_html((string) $row['availability_timezone']) . '. Choose the timezone explicitly; nothing is preselected.</p>';
                     self::input('local_wall_date', 'Local date', 'date', '', true, 'No date is preselected; choose the exact date.');
                     self::input('local_wall_time', 'Local start time', 'time', '', true, '24-hour local start time.');
                     self::input('duration_minutes', 'Duration (minutes)', 'number', '', false, 'Optional. Leave blank to use the Course default length.');

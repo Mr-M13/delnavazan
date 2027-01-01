@@ -26,13 +26,12 @@ final class CanonicalLessonAuthorityService {
      */
     public function createReplacementWithinTransaction(int $termId,int $expectedAssignment,int $originId,array $evidence,string $key):array{return $this->create('replacement',$termId,$expectedAssignment,$originId,$evidence,$key,false);}
     /**
-     * Issue the explicit academy-owed replacement Lesson for one canonical academy obligation.
+     * Issue the explicit academy-owed replacement Lesson inside a caller-owned transaction.
      *
      * This is a distinct provenance path from Phase-M Student replacement: it uses the
-     * `owed_replacement` Lesson type and its own command operation, never the Student allowance.
+     * `owed_replacement` Lesson type and its own command operation, never the Student allowance,
+     * and the caller binds it atomically to its first schedule version.
      */
-    public function createOwedReplacement(int $termId,int $expectedAssignment,int $originId,int $obligationId,array $evidence,string $key):array{return $this->create('owed_replacement',$termId,$expectedAssignment,$originId,$evidence,$key,true,null,$obligationId);}
-    /** Issue the academy-owed replacement inside a caller-owned transaction, atomic with its schedule. */
     public function createOwedReplacementWithinTransaction(int $termId,int $expectedAssignment,int $originId,int $obligationId,array $evidence,string $key):array{return $this->create('owed_replacement',$termId,$expectedAssignment,$originId,$evidence,$key,false,null,$obligationId);}
     public function complete(int $lessonId,string $expectedState,array $evidence,string $key):array{return $this->transition('complete',$lessonId,$expectedState,$evidence,$key,'canonical_lesson_completed');}
     /**

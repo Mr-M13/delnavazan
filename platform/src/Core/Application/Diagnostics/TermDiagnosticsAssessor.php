@@ -49,9 +49,11 @@ final class TermDiagnosticsAssessor {
 
         $allocation = (int) ($term['lesson_allocation'] ?? 12);
         $standard = array_values(array_filter($lessons, static fn(array $lesson): bool => (string) ($lesson['lesson_type'] ?? 'standard') === 'standard'));
-        $replacement = array_values(array_filter($lessons, static fn(array $lesson): bool => in_array((string) ($lesson['lesson_type'] ?? ''), array('replacement', 'owed_replacement'), true)));
+        $replacement = array_values(array_filter($lessons, static fn(array $lesson): bool => (string) ($lesson['lesson_type'] ?? '') === 'replacement'));
+        $owedReplacement = array_values(array_filter($lessons, static fn(array $lesson): bool => (string) ($lesson['lesson_type'] ?? '') === 'owed_replacement'));
         $lessonIds = array_map(static fn(array $lesson): int => (int) ($lesson['id'] ?? 0), $standard);
         $lessonIds = array_values(array_filter($lessonIds, static fn(int $id): bool => $id > 0));
+        $standardIdSet = array_fill_keys($lessonIds, true);
 
         $versionsByLesson = array();
         $applicableByLesson = array();
@@ -67,8 +69,10 @@ final class TermDiagnosticsAssessor {
             }
         }
         $scheduledIds = array_keys($applicableByLesson);
-        $scheduledCount = count($scheduledIds);
-        $unscheduledIds = array_values(array_diff($lessonIds, $scheduledIds));
+        $scheduledStandardIds = array_values(array_filter($scheduledIds, static fn(int $id): bool => isset($standardIdSet[$id])));
+        $scheduledCount = count($scheduledStandardIds);
+        $owedScheduledCount = count(array_diff($scheduledIds, $scheduledStandardIds));
+        $unscheduledIds = array_values(array_diff($lessonIds, $scheduledStandardIds));
 
         $byState = array();
         $pointerSet = 0;
@@ -108,7 +112,8 @@ final class TermDiagnosticsAssessor {
         $intervalAssessment = $this->intervalAssessment($intervals, $claim);
         $attempts = $this->attempts($audit, $lessons, $applicableByLesson);
         $recurringClaim = $this->recurringClaim($audit);
-        $stateProvesRecovery = $this->stateProvesRecovery($allocation, $standard, $applicableByLesson, $intervalAssessment);
+        $standardApplicableByLesson = array_intersect_key($applicableByLesson, $standardIdSet);
+        $stateProvesRecovery = $this->stateProvesRecovery($allocation, $standard, $standardApplicableByLesson, $intervalAssessment);
         $cleanupVerified = $attempts['cleanup_verified'];
         $recoveryVerified = $attempts['recovery_claimed'] && $stateProvesRecovery;
         $attempts['recovery_state_proves'] = $stateProvesRecovery;
@@ -371,6 +376,7 @@ final class TermDiagnosticsAssessor {
                     'total' => count($lessons),
                     'standard' => count($standard),
                     'replacement' => count($replacement),
+                    'owed_replacement' => count($owedReplacement),
                     'by_state' => $byState,
                     'scheduled' => $scheduledCount,
                     'unscheduled' => count($unscheduledIds),
@@ -381,6 +387,7 @@ final class TermDiagnosticsAssessor {
                 'schedule' => array(
                     'source_available' => $versionsAvailable,
                     'applicable_versions' => $scheduledCount,
+                    'owed_replacement_applicable_versions' => $owedScheduledCount,
                     'historical_versions' => $historical,
                     'lessons_with_versions' => count($versionsByLesson),
                     'pointer_set' => $pointerSet,

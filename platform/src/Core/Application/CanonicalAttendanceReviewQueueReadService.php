@@ -313,8 +313,10 @@ final class CanonicalAttendanceReviewQueueReadService {
             $originId=(int)self::val($row,'origin_lesson_id');
             $originTeacher=(int)self::val($row,'origin_teacher_id');
             $originAssignment=(int)self::val($row,'origin_assignment_id');
+            $originType=(string)self::val($row,'origin_type');
+            $originAllowed=$type==='owed_replacement'?in_array($originType,array('standard','owed_replacement'),true):$originType==='standard';
             $originOk=$originId>=1&&$originId!==(int)self::val($row,'lesson_id')
-                &&in_array((string)self::val($row,'origin_type'),array('standard','owed_replacement'),true)&&(int)self::val($row,'origin_sequence')>=1
+                &&$originAllowed&&(int)self::val($row,'origin_sequence')>=1
                 &&(int)self::val($row,'origin_term_id')===$termId&&(int)self::val($row,'origin_enrolment_id')===$enrolmentId
                 &&(int)self::val($row,'origin_student_id')===$studentId
                 &&$originTeacher>=1&&$originAssignment>=1

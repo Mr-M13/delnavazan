@@ -275,9 +275,9 @@ dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}less
     'evidence_channel' => 'staff_record', 'evidence_reference' => 'interim-owed-replacement-rate',
     'evidence_at' => gmdate('Y-m-d H:i:s'),
 ), dzn_ic_key('owed-replacement-rate'));
-$owedStart = time() + 12;
+$owedStart = time() + 15;
 $owedMidnight = strtotime('tomorrow UTC');
-if ($owedStart + 70 >= $owedMidnight) $owedStart = $owedMidnight + 2;
+if ($owedStart + 70 >= $owedMidnight) $owedStart = $owedMidnight + 30;
 $owedDate = gmdate('Y-m-d', $owedStart);
 $owedTime = gmdate('H:i:s', $owedStart);
 $owedInput = array(
@@ -286,6 +286,26 @@ $owedInput = array(
     'evidence_at' => gmdate('Y-m-d H:i:s'), 'evidence_channel' => 'staff_record',
 );
 $owedKey = dzn_ic_key('owed-replacement');
+// Rollback proof: create a conflicting standard Lesson at the requested slot so the schedule
+// authority refuses AFTER the owed Lesson/event/command were inserted in the transaction.
+$blockerLessonId = (int) (new CanonicalLessonAuthorityService())->createStandard($owedTermId, $owedAssignmentId, dzn_ic_evidence('owed-slot-blocker'), dzn_ic_key('owed-slot-blocker'))['lesson_id'];
+$blockerScheduled = (new CanonicalLessonScheduleService())->schedule($blockerLessonId, $owedAssignmentId, array(
+    'schedule_timezone' => 'UTC', 'local_wall_date' => $owedDate, 'local_wall_time' => $owedTime,
+    'duration_minutes' => 1, 'reason_code' => 'synthetic_schedule',
+) + dzn_ic_evidence('owed-slot-blocker-schedule'), dzn_ic_key('owed-slot-blocker-schedule'));
+$blockerVersionId = (int) $blockerScheduled['schedule_version_id'];
+$owedRollbackEventBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_lifecycle_events ev INNER JOIN {$p}lessons l ON l.id=ev.lesson_id WHERE l.term_id=%d", $owedTermId));
+$owedRollbackCommandBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_commands c INNER JOIN {$p}lessons l ON l.id=c.result_lesson_id WHERE l.term_id=%d", $owedTermId));
+$owedRollbackVersionBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions v INNER JOIN {$p}lessons l ON l.id=v.lesson_id WHERE l.term_id=%d", $owedTermId));
+dzn_ic_rejected(fn() => $owedService->issue($owedObligationId, $owedInput, dzn_ic_key('owed-rollback-slot')), 'student_slot_conflict', 'an in-transaction schedule refusal after owed Lesson insertion');
+dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE canonical_replacement_origin_lesson_id=%d AND lesson_type='owed_replacement'", $cancelLesson)) === 0, 'A refused schedule must roll back the owed replacement Lesson');
+dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_lifecycle_events ev INNER JOIN {$p}lessons l ON l.id=ev.lesson_id WHERE l.term_id=%d", $owedTermId)) === $owedRollbackEventBefore && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_commands c INNER JOIN {$p}lessons l ON l.id=c.result_lesson_id WHERE l.term_id=%d", $owedTermId)) === $owedRollbackCommandBefore && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions v INNER JOIN {$p}lessons l ON l.id=v.lesson_id WHERE l.term_id=%d", $owedTermId)) === $owedRollbackVersionBefore, 'A refused schedule must leave no orphan lifecycle event, command or schedule version');
+$owedPreviewAfterRollback = $owedService->preview($owedObligationId);
+dzn_ic_assert(!empty($owedPreviewAfterRollback['can_issue']) && $owedPreviewAfterRollback['replacement'] === null, 'A rolled-back owed issue must leave the obligation issuable');
+// Release the conflicting standard Lesson through the Academy cancellation authority.
+$blockerCancelled = (new \Delnavazan\Platform\Core\Application\AcademyClassCommandService())->cancelClass($blockerLessonId, $blockerVersionId, 'student_cancelled', 'free owed rollback slot');
+$blockerRowAfter = $wpdb->get_row($wpdb->prepare("SELECT lifecycle_state FROM {$p}lessons WHERE id=%d", $blockerLessonId));
+dzn_ic_assert($blockerRowAfter && (string) $blockerRowAfter->lifecycle_state === 'cancelled', 'The rollback blocker slot must be released through the canonical cancel authority');
 $owedIssued = $owedService->issue($owedObligationId, $owedInput, $owedKey);
 dzn_ic_assert(!empty($owedIssued['created']) && empty($owedIssued['idempotent']) && (int) $owedIssued['lesson_id'] > 0 && (int) $owedIssued['schedule_version_id'] > 0, 'The academy-owed replacement must be created and scheduled atomically');
 $owedReplacementId = (int) $owedIssued['lesson_id'];
@@ -318,6 +338,123 @@ dzn_ic_assert((int) ($owedFacts['academy_obligation_id'] ?? 0) === $owedObligati
 dzn_ic_rejected(fn() => (new CanonicalLessonAuthorityService())->cancel($owedReplacementId, 'authorised', dzn_ic_evidence('owed-cancel-guard') + array('reason_code' => 'student_cancelled'), dzn_ic_key('owed-cancel-guard')), 'owed_replacement_reschedule_required', 'cancelling an academy-owed replacement instead of rescheduling it');
 $owedReplacementAfterGuard = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}lessons WHERE id=%d", $owedReplacementId));
 dzn_ic_assert($owedReplacementAfterGuard && (string) $owedReplacementAfterGuard->lifecycle_state === 'authorised', 'The refused cancellation must leave the owed replacement authorised');
+// The delivery/attendance cancellation path must enforce the same entitlement invariant.
+$owedStudentCancelPreview = $cancelStatus->previewStatus($owedReplacementId, (int) $owedVersion->id, array('attendance_status' => 'cancelled', 'cause_code' => 'student'));
+dzn_ic_assert(empty($owedStudentCancelPreview['ready']) && in_array('owed_replacement_cancellation_requires_reobligation', $owedStudentCancelPreview['blockers'], true), 'The attendance preview must refuse a Student cancellation of an owed replacement');
+dzn_ic_rejected(fn() => $cancelStatus->applyStatus($owedReplacementId, (int) $owedVersion->id, array(
+    'attendance_status' => 'cancelled', 'cause_code' => 'student',
+    'correction_reason' => 'Synthetic refused Student cancellation of owed replacement',
+    'evidence_reference' => 'interim-owed-student-cancel', 'evidence_channel' => 'staff_record',
+), dzn_ic_key('owed-student-cancel')), 'owed_replacement_cancellation_requires_reobligation', 'a Student cancellation outcome on an owed replacement');
+dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d", $owedReplacementId)) === 0 && $lessonState($owedReplacementId) === 'authorised', 'The refused attendance cancellation must leave no outcome or lifecycle change');
+
+// Two-connection concurrency + recursive owed origin proofs.
+$owedRaceRoot = rtrim(sys_get_temp_dir(), '/') . '/dzn-owed-race-' . bin2hex(random_bytes(6));
+@mkdir($owedRaceRoot, 0700, true);
+$owedRaceEnv = array_merge(getenv() ?: array(), array(
+    'DZN_OWED_REPLACEMENT_RACE' => 'authority', 'DZN_WP_ROOT' => ABSPATH, 'DZN_RACE_ACTOR_USER_ID' => '1',
+));
+$owedStartWorker = static function(array $extra) use($owedRaceEnv): array {
+    $env = array_merge($owedRaceEnv, $extra);
+    $proc = proc_open(array(PHP_BINARY, __DIR__ . '/academy-obligation-replacement-race-helper.php'), array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes, null, $env);
+    if (!is_resource($proc)) throw new RuntimeException('owed replacement race helper could not start');
+    return array('proc' => $proc, 'pipes' => $pipes);
+};
+$owedFinishWorker = static function(array $child): array {
+    $stdout = (string) stream_get_contents($child['pipes'][1]);
+    $stderr = (string) stream_get_contents($child['pipes'][2]);
+    fclose($child['pipes'][1]); fclose($child['pipes'][2]);
+    $exit = proc_close($child['proc']);
+    $decoded = json_decode(trim($stdout), true);
+    return array('exit' => $exit, 'stdout' => $stdout, 'stderr' => $stderr, 'result' => is_array($decoded) ? $decoded : null);
+};
+$owedWaitMarker = static function(string $path, float $timeout = 15.0): array {
+    $deadline = microtime(true) + $timeout;
+    while (!is_file($path) && microtime(true) < $deadline) usleep(10000);
+    if (!is_file($path)) throw new RuntimeException('owed replacement race marker missing: ' . basename($path));
+    $decoded = json_decode((string) file_get_contents($path), true);
+    return is_array($decoded) ? $decoded : array();
+};
+$owedMakeRaceSource = static function(string $label, int $epoch) use($owedTermId, $owedAssignmentId, $wpdb, $p): array {
+    $lessonId = (int) (new CanonicalLessonAuthorityService())->createStandard($owedTermId, $owedAssignmentId, dzn_ic_evidence('owed-race-source-' . $label), dzn_ic_key('owed-race-source-' . $label))['lesson_id'];
+    $scheduled = (new CanonicalLessonScheduleService())->schedule($lessonId, $owedAssignmentId, array(
+        'schedule_timezone' => 'UTC', 'local_wall_date' => gmdate('Y-m-d', $epoch), 'local_wall_time' => gmdate('H:i:s', $epoch),
+        'duration_minutes' => 1, 'reason_code' => 'synthetic_schedule',
+    ) + dzn_ic_evidence('owed-race-source-schedule-' . $label), dzn_ic_key('owed-race-source-schedule-' . $label));
+    (new \Delnavazan\Platform\Core\Application\AcademyClassCommandService())->cancelClass($lessonId, (int) $scheduled['schedule_version_id'], 'academy_unavailable', 'Synthetic race source ' . $label);
+    $obligation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_academy_obligations WHERE source_lesson_id=%d AND state='owed' LIMIT 1", $lessonId));
+    dzn_ic_assert($obligation && (string) $obligation->source_kind === 'academy_cancellation', 'The concurrent race source must own one academy obligation');
+    return array('lesson_id' => $lessonId, 'obligation_id' => (int) $obligation->id);
+};
+$owedWorkerEnv = static function(int $obligationId, string $key, int $slotEpoch, string $label, string $worker, string $gate, string $evidenceAt): array {
+    return array(
+        'DZN_OWED_OBLIGATION_ID' => (string) $obligationId,
+        'DZN_OWED_IDEMPOTENCY_KEY' => $key,
+        'DZN_OWED_SCHEDULE_TIMEZONE' => 'UTC',
+        'DZN_OWED_LOCAL_WALL_DATE' => gmdate('Y-m-d', $slotEpoch),
+        'DZN_OWED_LOCAL_WALL_TIME' => gmdate('H:i:s', $slotEpoch),
+        'DZN_OWED_DURATION_MINUTES' => '1',
+        'DZN_OWED_EVIDENCE_REFERENCE' => 'interim-owed-race-' . $label,
+        'DZN_OWED_EVIDENCE_AT' => $evidenceAt,
+        'DZN_OWED_REPLACEMENT_WORKER' => $worker,
+        'DZN_OWED_REPLACEMENT_GATE' => $gate,
+    );
+};
+// Same-key race: one canonical creation; both connections converge on the same Lesson/schedule.
+$raceSourceSame = $owedMakeRaceSource('same', strtotime('+2 days 03:00:00 UTC'));
+$raceSlotSame = strtotime('+2 days 05:00:00 UTC');
+$raceKeySame = dzn_ic_key('owed-race-same');
+$raceEvidenceSame = gmdate('Y-m-d H:i:s');
+$raceGateSame = $owedRaceRoot . '/same'; @mkdir($raceGateSame, 0700, true);
+$raceW1 = $owedStartWorker($owedWorkerEnv($raceSourceSame['obligation_id'], $raceKeySame, $raceSlotSame, 'same', 'w1', $raceGateSame, $raceEvidenceSame));
+$owedWaitMarker($raceGateSame . '/w1.locked');
+$raceW2 = $owedStartWorker($owedWorkerEnv($raceSourceSame['obligation_id'], $raceKeySame, $raceSlotSame, 'same', 'w2', $raceGateSame, $raceEvidenceSame));
+$owedWaitMarker($raceGateSame . '/w2.started');
+usleep(250000);
+$owedRaceReleasedAt = microtime(true);
+file_put_contents($raceGateSame . '/release', 'go');
+$raceSame1 = $owedFinishWorker($raceW1); $raceSame2 = $owedFinishWorker($raceW2);
+$raceSame1Data = $raceSame1['result'] ?? array(); $raceSame2Data = $raceSame2['result'] ?? array();
+dzn_ic_assert($raceSame1['exit'] === 0 && $raceSame2['exit'] === 0 && !empty($raceSame1Data['ok']) && !empty($raceSame2Data['ok']), 'Same-key concurrent owed issuance must converge without helper errors: ' . $raceSame1['stdout'] . $raceSame1['stderr'] . $raceSame2['stdout'] . $raceSame2['stderr']);
+dzn_ic_assert(!empty($raceSame1Data['result']['created']) && !empty($raceSame2Data['result']['idempotent']) && (int) $raceSame1Data['result']['lesson_id'] === (int) $raceSame2Data['result']['lesson_id'] && (int) $raceSame1Data['result']['schedule_version_id'] === (int) $raceSame2Data['result']['schedule_version_id'], 'Same-key concurrent issuance must produce one Lesson/schedule and one idempotent replay');
+dzn_ic_assert((float) $raceSame2Data['started_at'] < $owedRaceReleasedAt && (float) $raceSame2Data['ended_at'] > $owedRaceReleasedAt, 'The second same-key connection must have started before release and completed after the first committed');
+dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE canonical_replacement_origin_lesson_id=%d AND lesson_type='owed_replacement'", $raceSourceSame['lesson_id'])) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d", (int) $raceSame1Data['result']['lesson_id'])) === 1, 'Same-key race must commit exactly one owed Lesson and schedule');
+// Different-key race: exactly one connection wins; the loser is refused as already issued.
+$raceSourceDiff = $owedMakeRaceSource('diff', strtotime('+3 days 03:00:00 UTC'));
+$raceSlotDiff = strtotime('+3 days 05:00:00 UTC');
+$raceKeyA = dzn_ic_key('owed-race-diff-a'); $raceKeyB = dzn_ic_key('owed-race-diff-b');
+$raceEvidenceDiff = gmdate('Y-m-d H:i:s');
+$raceGateDiff = $owedRaceRoot . '/diff'; @mkdir($raceGateDiff, 0700, true);
+$raceDiffW1 = $owedStartWorker($owedWorkerEnv($raceSourceDiff['obligation_id'], $raceKeyA, $raceSlotDiff, 'diff-a', 'w1', $raceGateDiff, $raceEvidenceDiff));
+$owedWaitMarker($raceGateDiff . '/w1.locked');
+$raceDiffW2 = $owedStartWorker($owedWorkerEnv($raceSourceDiff['obligation_id'], $raceKeyB, $raceSlotDiff, 'diff-b', 'w2', $raceGateDiff, $raceEvidenceDiff));
+$owedWaitMarker($raceGateDiff . '/w2.started');
+usleep(250000);
+$owedRaceDiffReleasedAt = microtime(true);
+file_put_contents($raceGateDiff . '/release', 'go');
+$raceDiff1 = $owedFinishWorker($raceDiffW1); $raceDiff2 = $owedFinishWorker($raceDiffW2);
+$raceDiff1Data = $raceDiff1['result'] ?? array(); $raceDiff2Data = $raceDiff2['result'] ?? array();
+dzn_ic_assert($raceDiff1['exit'] === 0 && $raceDiff2['exit'] === 0 && !empty($raceDiff1Data['ok']) && !empty($raceDiff1Data['result']['created']), 'The first different-key writer must create the single owed replacement');
+dzn_ic_assert(empty($raceDiff2Data['ok']) && (string) ($raceDiff2Data['error']['message'] ?? '') === 'owed_replacement_already_issued' && (float) $raceDiff2Data['started_at'] < $owedRaceDiffReleasedAt && (float) $raceDiff2Data['ended_at'] > $owedRaceDiffReleasedAt, 'The losing different-key connection must be blocked and refused as already issued');
+$raceWinnerLessonId = (int) $raceDiff1Data['result']['lesson_id']; $raceWinnerVersionId = (int) $raceDiff1Data['result']['schedule_version_id'];
+dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE canonical_replacement_origin_lesson_id=%d AND lesson_type='owed_replacement'", $raceSourceDiff['lesson_id'])) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d", $raceWinnerLessonId)) === 1, 'Different-key race must commit exactly one owed Lesson and schedule');
+// Recursive owed origin: cancel the owed replacement with academy_unavailable, creating a new
+// obligation on the owed Lesson; its successor is issued from the owed Lesson origin.
+$recursiveCancel = (new \Delnavazan\Platform\Core\Application\AcademyClassCommandService())->cancelClass($raceWinnerLessonId, $raceWinnerVersionId, 'academy_unavailable', 'Synthetic recursive owed cancellation');
+$recursiveObRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_academy_obligations WHERE source_lesson_id=%d AND state='owed' LIMIT 1", $raceWinnerLessonId));
+dzn_ic_assert($recursiveObRow && (string) $recursiveObRow->source_kind === 'academy_cancellation', 'Cancelling an owed replacement as academy-unavailable must establish a recursive academy obligation');
+$recursiveSlot = strtotime('+4 days 05:00:00 UTC');
+$recursiveInput = array(
+    'schedule_timezone' => 'UTC', 'local_wall_date' => gmdate('Y-m-d', $recursiveSlot), 'local_wall_time' => gmdate('H:i:s', $recursiveSlot),
+    'duration_minutes' => 1, 'evidence_reference' => 'interim-owed-recursive-successor',
+    'evidence_at' => gmdate('Y-m-d H:i:s'), 'evidence_channel' => 'staff_record',
+);
+$recursiveIssued = $owedService->issue((int) $recursiveObRow->id, $recursiveInput, dzn_ic_key('owed-recursive-successor'));
+$recursiveLesson = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}lessons WHERE id=%d", (int) $recursiveIssued['lesson_id']));
+$recursiveEvents = $events((int) $recursiveIssued['lesson_id']);
+dzn_ic_assert($recursiveLesson && (string) $recursiveLesson->lesson_type === 'owed_replacement' && (int) $recursiveLesson->canonical_replacement_origin_lesson_id === $raceWinnerLessonId && (int) $recursiveLesson->canonical_sequence > 0, 'The recursive owed replacement must be linked to the cancelled owed origin');
+dzn_ic_assert(\Delnavazan\Platform\Core\Application\CanonicalLessonAuthorityValidator::valid($recursiveLesson, $recursiveEvents), 'The recursive owed replacement aggregate must pass the canonical Lesson validator');
+dzn_ic_assert(count((new CanonicalAcademyObligationService())->forLesson($raceWinnerLessonId)) === 1 && count((new CanonicalAcademyObligationService())->forLesson($raceSourceDiff['lesson_id'])) === 1, 'Recursive issuance must preserve both source obligations');
 while (time() < strtotime((string) $owedVersion->ends_at_utc . ' UTC') + 2) sleep(1);
 wp_set_current_user(1);
 $owedDelivered = $cancelStatus->applyStatus($owedReplacementId, (int) $owedVersion->id, array(

@@ -174,6 +174,7 @@ final class OperatorRefusalCopy {
         'owed_replacement_schedule_failed'            => 'The academy-owed replacement class could not be scheduled, so nothing was created. Retry with another time.',
         'owed_replacement_replay_conflict'            => 'The replacement request did not converge cleanly, so nothing was changed. Reload the class and try again.',
         'owed_replacement_reschedule_required'        => 'This academy-owed replacement keeps the Student entitlement; move its time or record it as academy-unavailable instead of cancelling it.',
+        'owed_replacement_cancellation_requires_reobligation' => 'A Student-requested cancellation would consume the sole academy-owed replacement without restoring it. Move the class or cancel it with a Teacher or academy cause that creates a new obligation.',
         'attendance_cause_code_invalid'               => 'Choose a cancellation cause when the attendance status is Cancelled, and leave the cause empty for every other status.',
         'delivery_cause_code_invalid'                  => 'A cancelled occurrence requires one of the controlled causes: mutual agreement, teacher unavailable, academy technical failure or Student requested.',
         'cancellation_reason_invalid'                  => 'Choose one of the listed cancellation reasons before cancelling the class.',

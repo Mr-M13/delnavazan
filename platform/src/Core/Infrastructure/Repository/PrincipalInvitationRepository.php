@@ -14,6 +14,9 @@ final class PrincipalInvitationRepository {
     public function invitationForTeacher(int $teacherId):?object{global $wpdb;return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->prefix}teacher_invitations WHERE teacher_id=%d FOR UPDATE",$teacherId));}
     public function invitationForIdForUpdate(int $id):?object{global $wpdb;return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->prefix}teacher_invitations WHERE id=%d FOR UPDATE",$id));}
     public function generationForUpdate(int $id):?object{global $wpdb;return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->prefix}teacher_invitation_generations WHERE id=%d FOR UPDATE",$id));}
+    public function teacherIdForGenerationRead(int $generationId):int{global $wpdb;$teacherId=(int)$wpdb->get_var($wpdb->prepare("SELECT i.teacher_id FROM {$this->prefix}teacher_invitation_generations g INNER JOIN {$this->prefix}teacher_invitations i ON i.id=g.invitation_id WHERE g.id=%d",$generationId));if((string)($wpdb->last_error??'')!=='')throw new \RuntimeException('Invitation generation lookup failed');return $teacherId;}
+    public function teacherIdForSecretRead(string $secretDigest):int{global $wpdb;$teacherId=(int)$wpdb->get_var($wpdb->prepare("SELECT i.teacher_id FROM {$this->prefix}teacher_invitation_generations g INNER JOIN {$this->prefix}teacher_invitations i ON i.id=g.invitation_id WHERE g.secret_digest=%s",$secretDigest));if((string)($wpdb->last_error??'')!=='')throw new \RuntimeException('Invitation generation lookup failed');return $teacherId;}
+    public function activeTeacherIdForEmailRead(string $email):int{global $wpdb;$teacherId=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$this->prefix}teachers WHERE email=%s AND archived_at IS NULL AND status='active' ORDER BY id LIMIT 1",$email));if((string)($wpdb->last_error??'')!=='')throw new \RuntimeException('Teacher lookup failed');return $teacherId;}
     public function generationForSecretForUpdate(string $secretDigest):?object{
         global $wpdb;
         $generation=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->prefix}teacher_invitation_generations WHERE secret_digest=%s FOR UPDATE",$secretDigest));
@@ -27,11 +30,32 @@ final class PrincipalInvitationRepository {
         return $generation;
     }
     public function pendingDeliveryRows(int $limit=10):array{global $wpdb;$limit=max(1,min($limit,50));return $wpdb->get_results($wpdb->prepare("SELECT generation_id FROM {$this->prefix}platform_outbox WHERE event_type='teacher_invitation.delivery_requested' AND status='pending' AND available_at<=%s ORDER BY id ASC LIMIT %d",current_time('mysql',true),$limit))?:array();}
-    public function finishPreparedDelivery(int $generationId,string $status,?string $reason=null):void{global $wpdb;if(!in_array($status,array('delivered','failed'),true))throw new \InvalidArgumentException('Invalid invitation delivery outcome');$now=current_time('mysql',true);$this->begin();try{$generation=$this->generationForUpdate($generationId);$outbox=$this->deliveryOutboxForGenerationForUpdate($generationId);if(!$generation||!$outbox||$outbox->status!=='prepared')throw new \RuntimeException('Invitation delivery is not prepared');$n=$wpdb->update($this->prefix.'platform_outbox',array('status'=>$status,'failure_reason_code'=>$reason,'processed_at'=>$now,'leased_at'=>null),array('id'=>(int)$outbox->id,'status'=>'prepared'));if($n!==1)throw new \RuntimeException('Invitation delivery outcome conflict');$this->audit('teacher_invitation',(int)$generation->invitation_id,'teacher_invitation.delivery_'.$status,null,hash('sha256','delivery-outcome:'.$generationId.':'.$status.':'.$now),$reason);$this->commit();}catch(\Throwable $e){$this->rollback();throw $e;}}
+    public function finishPreparedDelivery(int $generationId,string $status,?string $reason=null):void{
+        if(!in_array($status,array('delivered','failed'),true))throw new \InvalidArgumentException('Invalid invitation delivery outcome');
+        $teacherId=$this->teacherIdForGenerationRead($generationId);
+        $run=function() use ($generationId,$status,$reason):void{
+            global $wpdb;$now=current_time('mysql',true);$this->begin();
+            try{$generation=$this->generationForUpdate($generationId);$outbox=$this->deliveryOutboxForGenerationForUpdate($generationId);if(!$generation||!$outbox||$outbox->status!=='prepared')throw new \RuntimeException('Invitation delivery is not prepared');$n=$wpdb->update($this->prefix.'platform_outbox',array('status'=>$status,'failure_reason_code'=>$reason,'processed_at'=>$now,'leased_at'=>null),array('id'=>(int)$outbox->id,'status'=>'prepared'));if($n!==1)throw new \RuntimeException('Invitation delivery outcome conflict');$this->audit('teacher_invitation',(int)$generation->invitation_id,'teacher_invitation.delivery_'.$status,null,hash('sha256','delivery-outcome:'.$generationId.':'.$status.':'.$now),$reason);$this->commit();}catch(\Throwable $e){$this->rollback();throw $e;}
+        };
+        if($teacherId>0)$this->withInvitationTeacherLock($teacherId,'delivery_finish',$run);else$run();
+    }
     /** A transport exception after secret preparation is terminal for this generation.
      * The secret is intentionally never reused; a resend creates a replacement. */
     public function failPreparedDelivery(int $generationId,string $reason):void{$this->finishPreparedDelivery($generationId,'failed',sanitize_key($reason));}
-    public function failPendingDelivery(int $generationId,string $reason):void{global $wpdb;$now=current_time('mysql',true);$this->begin();try{$generation=$this->generationForUpdate($generationId);$outbox=$this->deliveryOutboxForGenerationForUpdate($generationId);if(!$generation||!$outbox||$outbox->status!=='pending')throw new \RuntimeException('Invitation delivery is not pending');$n=$wpdb->update($this->prefix.'platform_outbox',array('status'=>'failed','failure_reason_code'=>sanitize_key($reason),'processed_at'=>$now),array('id'=>(int)$outbox->id,'status'=>'pending'));if($n!==1)throw new \RuntimeException('Invitation delivery outcome conflict');$this->audit('teacher_invitation',(int)$generation->invitation_id,'teacher_invitation.delivery_failed',null,hash('sha256','delivery-outcome:'.$generationId.':failed:'.$now),sanitize_key($reason));$this->commit();}catch(\Throwable $e){$this->rollback();throw $e;}}
+    public function failPendingDelivery(int $generationId,string $reason):void{
+        $teacherId=$this->teacherIdForGenerationRead($generationId);
+        $run=function() use ($generationId,$reason):void{
+            global $wpdb;$now=current_time('mysql',true);$this->begin();
+            try{$generation=$this->generationForUpdate($generationId);$outbox=$this->deliveryOutboxForGenerationForUpdate($generationId);if(!$generation||!$outbox||$outbox->status!=='pending')throw new \RuntimeException('Invitation delivery is not pending');$n=$wpdb->update($this->prefix.'platform_outbox',array('status'=>'failed','failure_reason_code'=>sanitize_key($reason),'processed_at'=>$now),array('id'=>(int)$outbox->id,'status'=>'pending'));if($n!==1)throw new \RuntimeException('Invitation delivery outcome conflict');$this->audit('teacher_invitation',(int)$generation->invitation_id,'teacher_invitation.delivery_failed',null,hash('sha256','delivery-outcome:'.$generationId.':failed:'.$now),sanitize_key($reason));$this->commit();}catch(\Throwable $e){$this->rollback();throw $e;}
+        };
+        if($teacherId>0)$this->withInvitationTeacherLock($teacherId,'delivery_fail_pending',$run);else$run();
+    }
+    private function withInvitationTeacherLock(int $teacherId,string $operation,callable $callback):mixed{
+        return \Delnavazan\Platform\Core\Application\TeacherRoleAuthority::withLock('t',$teacherId,static function() use ($operation,$teacherId,$callback):mixed{
+            if(function_exists('do_action'))do_action('dzn_teacher_invitation_teacher_lock_held',$operation,$teacherId);
+            return $callback();
+        });
+    }
     /** Record the SMS-leg outcome as a separate audit event. It never touches the email outbox terminal state. */
     public function recordSmsDelivery(int $invitationId,int $generationId,string $outcome,?string $reason=null):void{
         if(!in_array($outcome,array('accepted','refused','skipped','failed'),true))throw new \InvalidArgumentException('Invalid invitation SMS outcome');

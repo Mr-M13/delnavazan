@@ -26,8 +26,11 @@ final class PrincipalInvitationService {
      * neither creates nor returns a reusable invitation secret.
      */
     public function issue(int $teacherId,string $recipient,int $ttl=604800,?string $command=null):array{
-        $this->admin('dzn_issue_teacher_invitations');$recipient=$this->recipient($recipient);$command=$this->key($command??'issue:'.$teacherId.':'.$recipient);$now=current_time('mysql',true);
-        $this->repo->begin();try{if($this->repo->eventExists($command)){$this->repo->commit();return['idempotent'=>true];}$result=$this->queueWithinTransaction($teacherId,$recipient,$ttl,$command,$now);$this->repo->commit();return$result;}catch(\Throwable $e){$this->repo->rollback();throw$e;}
+        $this->admin('dzn_issue_teacher_invitations');$recipient=$this->recipient($recipient);$command=$this->key($command??'issue:'.$teacherId.':'.$recipient);
+        return $this->withInvitationTeacherLock($teacherId,'issue',function() use ($teacherId,$recipient,$ttl,$command):array{
+            $now=current_time('mysql',true);
+            $this->repo->begin();try{if($this->repo->eventExists($command)){$this->repo->commit();return['idempotent'=>true];}$result=$this->queueWithinTransaction($teacherId,$recipient,$ttl,$command,$now);$this->repo->commit();return$result;}catch(\Throwable $e){$this->repo->rollback();throw$e;}
+        });
     }
 
     /**
@@ -38,8 +41,13 @@ final class PrincipalInvitationService {
      * Teacher row.
      */
     public function issueForEmail(string $recipient,int $ttl=604800,?string $command=null,?string $phone=null):array{
-        $this->admin('dzn_issue_teacher_invitations');$recipient=$this->recipient($recipient);$phone=$this->normalizePhone($phone);$command=$this->key($command??'issue-email:'.$recipient);$now=current_time('mysql',true);
-        $this->repo->begin();try{if($this->repo->eventExists($command)){$this->repo->commit();return['idempotent'=>true];}$teacherId=$this->teacherForEmail($recipient);$created=false;if(!$teacherId){$teacherId=$this->createInvitedTeacher($recipient,$now,$phone);$created=true;}elseif($phone!==null){$this->repo->update('teachers',['phone'=>$phone,'updated_at'=>$now,'updated_by'=>get_current_user_id()],['id'=>$teacherId]);}$result=$this->queueWithinTransaction($teacherId,$recipient,$ttl,$command,$now);$this->repo->commit();return$result+array('teacher_id'=>$teacherId,'teacher_created'=>$created);}catch(\Throwable $e){$this->repo->rollback();throw$e;}
+        $this->admin('dzn_issue_teacher_invitations');$recipient=$this->recipient($recipient);$phone=$this->normalizePhone($phone);$command=$this->key($command??'issue-email:'.$recipient);
+        $existingTeacher=$this->repo->activeTeacherIdForEmailRead($recipient);
+        $run=function() use ($recipient,$ttl,$command,$phone):array{
+            $now=current_time('mysql',true);
+            $this->repo->begin();try{if($this->repo->eventExists($command)){$this->repo->commit();return['idempotent'=>true];}$teacherId=$this->teacherForEmail($recipient);$created=false;if(!$teacherId){$teacherId=$this->createInvitedTeacher($recipient,$now,$phone);$created=true;}elseif($phone!==null){$this->repo->update('teachers',['phone'=>$phone,'updated_at'=>$now,'updated_by'=>get_current_user_id()],['id'=>$teacherId]);}$result=$this->queueWithinTransaction($teacherId,$recipient,$ttl,$command,$now);$this->repo->commit();return$result+array('teacher_id'=>$teacherId,'teacher_created'=>$created);}catch(\Throwable $e){$this->repo->rollback();throw$e;}
+        };
+        return $existingTeacher>0?$this->withInvitationTeacherLock($existingTeacher,'issue_for_email',$run):$run();
     }
 
     private function queueWithinTransaction(int $teacherId,string $recipient,int $ttl,string $command,string $now):array{
@@ -77,21 +85,29 @@ final class PrincipalInvitationService {
      * reuse.
      */
     public function prepareDelivery(int $generationId):array{
-        $now=current_time('mysql',true);$this->repo->begin();
-        try{
-            $generation=$this->repo->generationForUpdate($generationId);if(!$generation)throw new \InvalidArgumentException('Invitation generation not found');
-            $parent=$this->repo->invitationForIdForUpdate((int)$generation->invitation_id);$teacher=$parent?$this->repo->teacherForUpdate((int)$parent->teacher_id):null;$outbox=$this->repo->deliveryOutboxForGenerationForUpdate($generationId);$recipient=$generation->recipient_snapshot===null?null:$this->recipient((string)$generation->recipient_snapshot);
-            if(!$parent||!$teacher||$recipient===null||$teacher->archived_at!==null||$teacher->status!=='active'||$parent->status!=='active'||(int)$parent->current_generation_number!==(int)$generation->generation_number||$generation->status!=='queued_for_delivery'||$generation->secret_digest!==null||$this->expired((string)$generation->expires_at,$now)||!$outbox||$outbox->status!=='pending'||$generation->recipient_digest===null||!hash_equals($generation->recipient_digest,hash('sha256',$recipient))||!hash_equals($parent->recipient_digest,hash('sha256',$recipient)))throw new \InvalidArgumentException('Invitation generation is not deliverable');
-            $secret=bin2hex(random_bytes(32));$digest=hash_hmac('sha256',$secret,wp_salt('auth'));
-            if($this->repo->activateQueuedGeneration($generationId,$digest,$now)!==1)throw new \RuntimeException('Invitation generation changed during delivery preparation');
-            if($this->repo->markDeliveryPrepared((int)$outbox->id,$now)!==1)throw new \RuntimeException('Delivery intent changed during preparation');
-            $this->repo->commit();return['invitation_id'=>(int)$parent->id,'generation_id'=>$generationId,'teacher_id'=>(int)$parent->teacher_id,'recipient'=>$recipient,'secret'=>$secret,'delivery_key'=>$generation->delivery_key];
-        }catch(\Throwable $e){$this->repo->rollback();throw$e;}
+        $teacherId=$this->repo->teacherIdForGenerationRead($generationId);
+        if($teacherId<1)throw new \InvalidArgumentException('Invitation generation not found');
+        return $this->withInvitationTeacherLock($teacherId,'prepare_delivery',function() use ($generationId):array{
+            $this->repo->begin();
+            try{
+                $generation=$this->repo->generationForUpdate($generationId);if(!$generation)throw new \InvalidArgumentException('Invitation generation not found');
+                $parent=$this->repo->invitationForIdForUpdate((int)$generation->invitation_id);$teacher=$parent?$this->repo->teacherForUpdate((int)$parent->teacher_id):null;$outbox=$this->repo->deliveryOutboxForGenerationForUpdate($generationId);$recipient=$generation->recipient_snapshot===null?null:$this->recipient((string)$generation->recipient_snapshot);
+                $now=current_time('mysql',true);
+                if(!$parent||!$teacher||$recipient===null||$teacher->archived_at!==null||$teacher->status!=='active'||$parent->status!=='active'||(int)$parent->current_generation_number!==(int)$generation->generation_number||$generation->status!=='queued_for_delivery'||$generation->secret_digest!==null||$this->expired((string)$generation->expires_at,$now)||!$outbox||$outbox->status!=='pending'||$generation->recipient_digest===null||!hash_equals($generation->recipient_digest,hash('sha256',$recipient))||!hash_equals($parent->recipient_digest,hash('sha256',$recipient)))throw new \InvalidArgumentException('Invitation generation is not deliverable');
+                $secret=bin2hex(random_bytes(32));$digest=hash_hmac('sha256',$secret,wp_salt('auth'));
+                if($this->repo->activateQueuedGeneration($generationId,$digest,$now)!==1)throw new \RuntimeException('Invitation generation changed during delivery preparation');
+                if($this->repo->markDeliveryPrepared((int)$outbox->id,$now)!==1)throw new \RuntimeException('Delivery intent changed during preparation');
+                $this->repo->commit();return['invitation_id'=>(int)$parent->id,'generation_id'=>$generationId,'teacher_id'=>(int)$parent->teacher_id,'recipient'=>$recipient,'secret'=>$secret,'delivery_key'=>$generation->delivery_key];
+            }catch(\Throwable $e){$this->repo->rollback();throw$e;}
+        });
     }
 
     public function revoke(int $teacherId,string $reason,?string $command=null):void{
-        $this->admin('dzn_revoke_teacher_invitations');$command=$this->key($command??'revoke:'.$teacherId.':'.$reason);$now=current_time('mysql',true);
-        $this->repo->begin();try{$parent=$this->repo->invitationForTeacher($teacherId);if(!$parent){$this->repo->commit();return;}$this->repo->revokeUnclaimedGenerations((int)$parent->id,$now);$this->repo->cancelPendingDeliveryOutboxes((int)$parent->id,$now);$this->repo->update('teacher_invitations',['status'=>'revoked','version'=>(int)$parent->version+1,'updated_at'=>$now,'updated_by'=>get_current_user_id()],['id'=>$parent->id]);$this->repo->audit('teacher_invitation',(int)$parent->id,'teacher_invitation.revoked',get_current_user_id(),$command,$this->safeReason($reason));$this->repo->commit();}catch(\Throwable$e){$this->repo->rollback();throw$e;}
+        $this->admin('dzn_revoke_teacher_invitations');$command=$this->key($command??'revoke:'.$teacherId.':'.$reason);
+        $this->withInvitationTeacherLock($teacherId,'revoke',function() use ($teacherId,$reason,$command):void{
+            $now=current_time('mysql',true);
+            $this->repo->begin();try{$parent=$this->repo->invitationForTeacher($teacherId);if(!$parent){$this->repo->commit();return;}$this->repo->revokeUnclaimedGenerations((int)$parent->id,$now);$this->repo->cancelPendingDeliveryOutboxes((int)$parent->id,$now);$this->repo->update('teacher_invitations',['status'=>'revoked','version'=>(int)$parent->version+1,'updated_at'=>$now,'updated_by'=>get_current_user_id()],['id'=>$parent->id]);$this->repo->audit('teacher_invitation',(int)$parent->id,'teacher_invitation.revoked',get_current_user_id(),$command,$this->safeReason($reason));$this->repo->commit();}catch(\Throwable$e){$this->repo->rollback();throw$e;}
+        });
     }
 
     public function beginExistingClaim(string $secret,int $wordpressUserId,string $command):int{
@@ -105,42 +121,60 @@ final class PrincipalInvitationService {
 
     /** Check the recipient binding without creating the generation's durable claim owner. */
     public function requiresExistingAccountAuthentication(string $secret):bool{
-        $digest=hash_hmac('sha256',$secret,wp_salt('auth'));$now=current_time('mysql',true);$this->repo->begin();
-        try{$generation=$this->repo->generationForSecretForUpdate($digest);$recipient=$this->claimRecipient($generation,$now);$exists=(bool)email_exists($recipient);$this->repo->commit();return$exists;}catch(\Throwable$e){$this->repo->rollback();throw$e;}
+        $digest=hash_hmac('sha256',$secret,wp_salt('auth'));
+        $teacherId=$this->repo->teacherIdForSecretRead($digest);
+        if($teacherId<1)throw new \InvalidArgumentException('Invitation is invalid or unavailable');
+        return $this->withInvitationTeacherLock($teacherId,'require_existing_account',function() use ($digest):bool{
+            $this->repo->begin();
+            try{$generation=$this->repo->generationForSecretForUpdate($digest);$now=current_time('mysql',true);$recipient=$this->claimRecipient($generation,$now);$exists=(bool)email_exists($recipient);$this->repo->commit();return$exists;}catch(\Throwable$e){$this->repo->rollback();throw$e;}
+        });
     }
 
     /** Records one controlled external provisioning result; it is not a relink/recovery API. */
     public function recordProvisioningResult(string $command,?int $wordpressUserId,bool $certain):void{
-        $command=$this->key($command);$now=current_time('mysql',true);
+        $command=$this->key($command);
         $pre=$this->repo->attemptForCommandRead($command);
         if(!$pre||$pre->domain!=='teacher'||$pre->state!=='provisioning_pending'||$pre->wordpress_user_id!==null)throw new \InvalidArgumentException('Provisioning result is not applicable');
+        $teacherId=$this->repo->invitationTeacherIdRead((int)$pre->invitation_id);
+        if($teacherId<1)throw new \InvalidArgumentException('Provisioning result is not applicable');
         $generationId=(int)$pre->generation_id;
-        $this->repo->begin();
-        try{
-            $generation=$generationId>0?$this->repo->generationForUpdate($generationId):null;
-            $attempt=$this->repo->attemptForCommand($command);
-            if(!$attempt||$attempt->domain!=='teacher'||$attempt->state!=='provisioning_pending'||$attempt->wordpress_user_id!==null||(int)$attempt->generation_id!==$generationId||!$generation||(int)$generation->invitation_id!==(int)$attempt->invitation_id)throw new \InvalidArgumentException('Provisioning result is not applicable');
-            if($certain){
-                if($wordpressUserId===null||$wordpressUserId<1||!get_userdata($wordpressUserId))throw new \InvalidArgumentException('Established WordPress principal required');
-                if($generation->recipient_snapshot===null||$generation->recipient_digest===null)throw new \InvalidArgumentException('Invitation recipient unavailable');
-                $recipient=$this->recipient((string)$generation->recipient_snapshot);
-                if(!hash_equals((string)$generation->recipient_digest,hash('sha256',$recipient)))throw new \InvalidArgumentException('Invitation recipient unavailable');
-                $boundUser=get_userdata($wordpressUserId);
-                $boundEmail=$this->recipient((string)($boundUser->user_email??''));
-                if(!hash_equals($recipient,$boundEmail))throw new \InvalidArgumentException('Established WordPress principal does not match invitation recipient');
-                $state='principal_ready';$reason=null;
-            }else{
-                if($wordpressUserId!==null)throw new \InvalidArgumentException('Uncertain provisioning cannot establish a principal');
-                $state='recovery_required';$reason='uncertain_wordpress_result';
-            }
-            $changed=$this->repo->transitionProvisioningAttempt((int)$attempt->id,$state,$wordpressUserId,$reason,$now);if($changed!==1)throw new \RuntimeException('Provisioning result changed concurrently');
-            $this->repo->commit();
-        }catch(\Throwable$e){$this->repo->rollback();throw$e;}
+        $this->withInvitationTeacherLock($teacherId,'record_provisioning_result',function() use ($command,$wordpressUserId,$certain,$generationId):void{
+            $now=current_time('mysql',true);
+            $this->repo->begin();
+            try{
+                $generation=$generationId>0?$this->repo->generationForUpdate($generationId):null;
+                $attempt=$this->repo->attemptForCommand($command);
+                if(!$attempt||$attempt->domain!=='teacher'||$attempt->state!=='provisioning_pending'||$attempt->wordpress_user_id!==null||(int)$attempt->generation_id!==$generationId||!$generation||(int)$generation->invitation_id!==(int)$attempt->invitation_id)throw new \InvalidArgumentException('Provisioning result is not applicable');
+                if($certain){
+                    if($wordpressUserId===null||$wordpressUserId<1||!get_userdata($wordpressUserId))throw new \InvalidArgumentException('Established WordPress principal required');
+                    if($generation->recipient_snapshot===null||$generation->recipient_digest===null)throw new \InvalidArgumentException('Invitation recipient unavailable');
+                    $recipient=$this->recipient((string)$generation->recipient_snapshot);
+                    if(!hash_equals((string)$generation->recipient_digest,hash('sha256',$recipient)))throw new \InvalidArgumentException('Invitation recipient unavailable');
+                    $boundUser=get_userdata($wordpressUserId);
+                    $boundEmail=$this->recipient((string)($boundUser->user_email??''));
+                    if(!hash_equals($recipient,$boundEmail))throw new \InvalidArgumentException('Established WordPress principal does not match invitation recipient');
+                    $state='principal_ready';$reason=null;
+                }else{
+                    if($wordpressUserId!==null)throw new \InvalidArgumentException('Uncertain provisioning cannot establish a principal');
+                    $state='recovery_required';$reason='uncertain_wordpress_result';
+                }
+                $changed=$this->repo->transitionProvisioningAttempt((int)$attempt->id,$state,$wordpressUserId,$reason,$now);if($changed!==1)throw new \RuntimeException('Provisioning result changed concurrently');
+                $this->repo->commit();
+            }catch(\Throwable$e){$this->repo->rollback();throw$e;}
+        });
     }
 
     public function recordExistingAccountRequired(string $command):void{
-        $command=$this->key($command);$now=current_time('mysql',true);$this->repo->begin();
-        try{$attempt=$this->repo->attemptForCommand($command);if(!$attempt||$attempt->domain!=='teacher'||$attempt->state!=='provisioning_pending'||$attempt->wordpress_user_id!==null)throw new \InvalidArgumentException('Existing-account transition is not applicable');if($this->repo->transitionProvisioningAttempt((int)$attempt->id,'existing_account_required',null,'existing_account_authentication_required',$now)!==1)throw new \RuntimeException('Existing-account transition changed concurrently');$this->repo->commit();}catch(\Throwable$e){$this->repo->rollback();throw$e;}
+        $command=$this->key($command);
+        $pre=$this->repo->attemptForCommandRead($command);
+        if(!$pre||$pre->domain!=='teacher'||$pre->state!=='provisioning_pending'||$pre->wordpress_user_id!==null)throw new \InvalidArgumentException('Existing-account transition is not applicable');
+        $teacherId=$this->repo->invitationTeacherIdRead((int)$pre->invitation_id);
+        if($teacherId<1)throw new \InvalidArgumentException('Existing-account transition is not applicable');
+        $this->withInvitationTeacherLock($teacherId,'record_existing_account_required',function() use ($command):void{
+            $now=current_time('mysql',true);
+            $this->repo->begin();
+            try{$attempt=$this->repo->attemptForCommand($command);if(!$attempt||$attempt->domain!=='teacher'||$attempt->state!=='provisioning_pending'||$attempt->wordpress_user_id!==null)throw new \InvalidArgumentException('Existing-account transition is not applicable');if($this->repo->transitionProvisioningAttempt((int)$attempt->id,'existing_account_required',null,'existing_account_authentication_required',$now)!==1)throw new \RuntimeException('Existing-account transition changed concurrently');$this->repo->commit();}catch(\Throwable$e){$this->repo->rollback();throw$e;}
+        });
     }
 
     /**
@@ -160,7 +194,8 @@ final class PrincipalInvitationService {
         if($teacherLockId<1)throw new \InvalidArgumentException('Claim attempt invitation missing');
         $attemptPk=(int)$pre->id;$generationPk=(int)$pre->generation_id;$invitationPk=(int)$pre->invitation_id;
         TeacherRoleAuthority::withLocks(array(array('t',$teacherLockId),array('u',$principalId)),function() use ($command,$wordpressUserId,$attemptId,$attemptPk,$generationPk,$invitationPk,$teacherLockId):void{
-            $now=current_time('mysql',true);$actor=get_current_user_id()?:null;
+            if(function_exists('do_action'))do_action('dzn_teacher_invitation_teacher_lock_held','finalize_claim',$teacherLockId);
+            $actor=get_current_user_id()?:null;
             $this->repo->begin();
             try{
                 // Fixed row-lock order shared with claim start/result recording:
@@ -180,6 +215,7 @@ final class PrincipalInvitationService {
                 if((int)$attempt->generation_id!==$generationPk||(int)$attempt->invitation_id!==$invitationPk)throw new \InvalidArgumentException('Claim attempt context changed');
                 if($attempt->state==='finalized'){$this->repo->commit();return;}
                 if(!in_array($attempt->state,['authenticated_principal_pending','principal_ready','finalization_pending'],true))throw new \InvalidArgumentException('Claim is not finalisable');
+                $now=current_time('mysql',true);
                 if($generation->status!=='active'||$this->expired((string)$generation->expires_at,$now)||(int)$generation->invitation_id!==$invitationPk)throw new \InvalidArgumentException('Invitation generation is no longer claimable');
                 if($parent->status!=='active'||(int)$parent->current_generation_number!==(int)$generation->generation_number)throw new \InvalidArgumentException('Invitation has been superseded');
                 if(!$teacher||$teacher->status!=='active'||$teacher->archived_at!==null)throw new \InvalidArgumentException('Teacher is no longer eligible');
@@ -264,71 +300,80 @@ final class PrincipalInvitationService {
     }
 
     public function anonymizeTerminalInvitationRecipient(int $teacherId,string $reason):void{
-        $this->admin('dzn_relink_teacher_principal');$this->repo->begin();
-        try{$parent=$this->repo->invitationForTeacher($teacherId);if(!$parent){$this->repo->commit();return;}if($this->repo->hasNonterminalGeneration((int)$parent->id))throw new \InvalidArgumentException('Nonterminal invitation recipient cannot be anonymized');$this->repo->anonymizeTerminalRecipientSnapshots((int)$parent->id);$this->repo->anonymizeInvitationRecipientDigest((int)$parent->id);$this->repo->audit('teacher_invitation',(int)$parent->id,'teacher_invitation.recipient_anonymized',get_current_user_id(),$this->key('recipient-anonymized:'.$teacherId.':'.$reason),$this->safeReason($reason));$this->repo->commit();}catch(\Throwable$e){$this->repo->rollback();throw$e;}
+        $this->admin('dzn_relink_teacher_principal');
+        $this->withInvitationTeacherLock($teacherId,'anonymize_recipient',function() use ($teacherId,$reason):void{
+            $this->repo->begin();
+            try{$parent=$this->repo->invitationForTeacher($teacherId);if(!$parent){$this->repo->commit();return;}if($this->repo->hasNonterminalGeneration((int)$parent->id))throw new \InvalidArgumentException('Nonterminal invitation recipient cannot be anonymized');$this->repo->anonymizeTerminalRecipientSnapshots((int)$parent->id);$this->repo->anonymizeInvitationRecipientDigest((int)$parent->id);$this->repo->audit('teacher_invitation',(int)$parent->id,'teacher_invitation.recipient_anonymized',get_current_user_id(),$this->key('recipient-anonymized:'.$teacherId.':'.$reason),$this->safeReason($reason));$this->repo->commit();}catch(\Throwable$e){$this->repo->rollback();throw$e;}
+        });
     }
 
     private function beginClaim(string $secret,?int $user,string $command,string $state,?string $marker,?string $authenticatedRecipient=null):array{
-        $command=$this->key($command);$digest=hash_hmac('sha256',$secret,wp_salt('auth'));$now=current_time('mysql',true);$this->repo->begin();
-        try{
-            $generation=$this->repo->generationForSecretForUpdate($digest);
-            // Same authenticated principal may resume a finalized claim while the
-            // invitation and Teacher are still valid. This makes a post-commit role
-            // projection failure recoverable without mutating canonical state on replay.
-            if($generation&&$user!==null&&(string)$generation->status==='claimed'){
-                $claimedRecipient=$this->claimedRecipientForResume($generation,$now);
-                if($claimedRecipient!==null){
-                    if($authenticatedRecipient!==null&&!hash_equals($claimedRecipient,$authenticatedRecipient))throw new TeacherInvitationAccountMismatch('Invitation belongs to a different account');
-                    $existing=$this->repo->attemptForGeneration((int)$generation->id);
-                    if($existing&&$existing->domain==='teacher'&&$existing->state==='finalized'&&(int)$existing->wordpress_user_id===$user){
-                        $parent=$this->repo->invitationForIdForUpdate((int)$existing->invitation_id);
-                        if(!$parent||$parent->status!=='active'||(int)$parent->current_generation_number!==(int)$generation->generation_number)throw new \InvalidArgumentException('Invitation is invalid or unavailable');
-                        $teacher=$this->repo->teacherForUpdate((int)$parent->teacher_id);
-                        if(!$teacher||$teacher->status!=='active'||$teacher->archived_at!==null)throw new \InvalidArgumentException('Invitation is invalid or unavailable');
+        $command=$this->key($command);$digest=hash_hmac('sha256',$secret,wp_salt('auth'));
+        $teacherId=$this->repo->teacherIdForSecretRead($digest);
+        if($teacherId<1)throw new \InvalidArgumentException('Invitation is invalid or unavailable');
+        return $this->withInvitationTeacherLock($teacherId,'claim_start',function() use ($user,$command,$state,$marker,$authenticatedRecipient,$digest):array{
+            $this->repo->begin();
+            try{
+                $generation=$this->repo->generationForSecretForUpdate($digest);
+                $now=current_time('mysql',true);
+                // Same authenticated principal may resume a finalized claim while the
+                // invitation and Teacher are still valid. This makes a post-commit role
+                // projection failure recoverable without mutating canonical state on replay.
+                if($generation&&$user!==null&&(string)$generation->status==='claimed'){
+                    $claimedRecipient=$this->claimedRecipientForResume($generation,$now);
+                    if($claimedRecipient!==null){
+                        if($authenticatedRecipient!==null&&!hash_equals($claimedRecipient,$authenticatedRecipient))throw new TeacherInvitationAccountMismatch('Invitation belongs to a different account');
+                        $existing=$this->repo->attemptForGeneration((int)$generation->id);
+                        if($existing&&$existing->domain==='teacher'&&$existing->state==='finalized'&&(int)$existing->wordpress_user_id===$user){
+                            $parent=$this->repo->invitationForIdForUpdate((int)$existing->invitation_id);
+                            if(!$parent||$parent->status!=='active'||(int)$parent->current_generation_number!==(int)$generation->generation_number)throw new \InvalidArgumentException('Invitation is invalid or unavailable');
+                            $teacher=$this->repo->teacherForUpdate((int)$parent->teacher_id);
+                            if(!$teacher||$teacher->status!=='active'||$teacher->archived_at!==null)throw new \InvalidArgumentException('Invitation is invalid or unavailable');
+                            $this->repo->commit();
+                            return array('attempt_id'=>(int)$existing->id,'provisioning_marker'=>null,'recipient'=>null,'outcome'=>'authenticated_resume');
+                        }
+                    }
+                }
+                $recipient=$this->claimRecipient($generation,$now);
+                if($authenticatedRecipient!==null&&!hash_equals($recipient,$authenticatedRecipient))throw new TeacherInvitationAccountMismatch('Invitation belongs to a different account');
+                $existing=$this->repo->attemptForCommand($command);
+                if($existing){
+                    if((int)$existing->invitation_id!==(int)$generation->invitation_id||(int)$existing->generation_id!==(int)$generation->id||$existing->domain!=='teacher')throw new \InvalidArgumentException('Claim command key conflicts with durable context');
+                    $existingUser=(int)$existing->wordpress_user_id;
+                    if($user===null){
+                        if($existingUser>0)return $this->commitClaimOutcome($existing,'existing_account_required');
+                        if($existing->state==='provisioning_pending')return $this->commitClaimOutcome($existing,'already_pending');
+                        if($existing->state==='existing_account_required')return $this->commitClaimOutcome($existing,'existing_account_required');
+                        if($existing->state==='recovery_required')return $this->commitClaimOutcome($existing,'recovery_required');
+                        return $this->commitClaimOutcome($existing,'already_pending');
+                    }
+                    if($existingUser>0&&$existingUser!==$user)throw new \InvalidArgumentException('Claim command key conflicts with durable context');
+                    if($existingUser<1){
+                        if(!in_array($existing->state,['provisioning_pending','recovery_required','existing_account_required'],true))throw new \InvalidArgumentException('Claim command key conflicts with durable context');
+                        if($this->repo->adoptAttemptForAuthenticatedPrincipal((int)$existing->id,$command,$user,$now)!==1)throw new \InvalidArgumentException('Invitation claim is already in progress');
                         $this->repo->commit();
                         return array('attempt_id'=>(int)$existing->id,'provisioning_marker'=>null,'recipient'=>null,'outcome'=>'authenticated_resume');
                     }
-                }
-            }
-            $recipient=$this->claimRecipient($generation,$now);
-            if($authenticatedRecipient!==null&&!hash_equals($recipient,$authenticatedRecipient))throw new TeacherInvitationAccountMismatch('Invitation belongs to a different account');
-            $existing=$this->repo->attemptForCommand($command);
-            if($existing){
-                if((int)$existing->invitation_id!==(int)$generation->invitation_id||(int)$existing->generation_id!==(int)$generation->id||$existing->domain!=='teacher')throw new \InvalidArgumentException('Claim command key conflicts with durable context');
-                $existingUser=(int)$existing->wordpress_user_id;
-                if($user===null){
-                    if($existingUser>0)return $this->commitClaimOutcome($existing,'existing_account_required');
-                    if($existing->state==='provisioning_pending')return $this->commitClaimOutcome($existing,'already_pending');
-                    if($existing->state==='existing_account_required')return $this->commitClaimOutcome($existing,'existing_account_required');
-                    if($existing->state==='recovery_required')return $this->commitClaimOutcome($existing,'recovery_required');
-                    return $this->commitClaimOutcome($existing,'already_pending');
-                }
-                if($existingUser>0&&$existingUser!==$user)throw new \InvalidArgumentException('Claim command key conflicts with durable context');
-                if($existingUser<1){
-                    if(!in_array($existing->state,['provisioning_pending','recovery_required','existing_account_required'],true))throw new \InvalidArgumentException('Claim command key conflicts with durable context');
-                    if($this->repo->adoptAttemptForAuthenticatedPrincipal((int)$existing->id,$command,$user,$now)!==1)throw new \InvalidArgumentException('Invitation claim is already in progress');
+                    if(!in_array($existing->state,['authenticated_principal_pending','principal_ready','finalization_pending','finalized'],true))throw new \InvalidArgumentException('Claim command key conflicts with durable context');
                     $this->repo->commit();
-                    return array('attempt_id'=>(int)$existing->id,'provisioning_marker'=>null,'recipient'=>null,'outcome'=>'authenticated_resume');
+                    return array('attempt_id'=>(int)$existing->id,'provisioning_marker'=>$existing->provisioning_marker,'recipient'=>null,'outcome'=>'authenticated_resume');
                 }
-                if(!in_array($existing->state,['authenticated_principal_pending','principal_ready','finalization_pending','finalized'],true))throw new \InvalidArgumentException('Claim command key conflicts with durable context');
-                $this->repo->commit();
-                return array('attempt_id'=>(int)$existing->id,'provisioning_marker'=>$existing->provisioning_marker,'recipient'=>null,'outcome'=>'authenticated_resume');
-            }
-            $generationOwner=$this->repo->attemptForGeneration((int)$generation->id);
-            if($generationOwner){
-                if($user===null)throw new \InvalidArgumentException('Invitation claim already requires account authentication');
-                if((int)$generationOwner->invitation_id!==(int)$generation->invitation_id||$generationOwner->domain!=='teacher')throw new \InvalidArgumentException('Claim command key conflicts with durable context');
-                $ownerId=(int)$generationOwner->wordpress_user_id;
-                if($ownerId===$user&&in_array($generationOwner->state,['authenticated_principal_pending','principal_ready','finalization_pending'],true)){
-                    $this->repo->commit();
-                    return array('attempt_id'=>(int)$generationOwner->id,'provisioning_marker'=>$generationOwner->provisioning_marker,'recipient'=>null,'outcome'=>'authenticated_resume');
+                $generationOwner=$this->repo->attemptForGeneration((int)$generation->id);
+                if($generationOwner){
+                    if($user===null)throw new \InvalidArgumentException('Invitation claim already requires account authentication');
+                    if((int)$generationOwner->invitation_id!==(int)$generation->invitation_id||$generationOwner->domain!=='teacher')throw new \InvalidArgumentException('Claim command key conflicts with durable context');
+                    $ownerId=(int)$generationOwner->wordpress_user_id;
+                    if($ownerId===$user&&in_array($generationOwner->state,['authenticated_principal_pending','principal_ready','finalization_pending'],true)){
+                        $this->repo->commit();
+                        return array('attempt_id'=>(int)$generationOwner->id,'provisioning_marker'=>$generationOwner->provisioning_marker,'recipient'=>null,'outcome'=>'authenticated_resume');
+                    }
+                    if($ownerId>0&&$ownerId!==$user)throw new \InvalidArgumentException('Claim command key conflicts with durable context');
+                    if($this->repo->adoptAttemptForAuthenticatedPrincipal((int)$generationOwner->id,$command,$user,$now)!==1)throw new \InvalidArgumentException('Invitation claim is already in progress');
+                    $this->repo->commit();return['attempt_id'=>(int)$generationOwner->id,'provisioning_marker'=>null,'recipient'=>null,'outcome'=>'authenticated_resume'];
                 }
-                if($ownerId>0&&$ownerId!==$user)throw new \InvalidArgumentException('Claim command key conflicts with durable context');
-                if($this->repo->adoptAttemptForAuthenticatedPrincipal((int)$generationOwner->id,$command,$user,$now)!==1)throw new \InvalidArgumentException('Invitation claim is already in progress');
-                $this->repo->commit();return['attempt_id'=>(int)$generationOwner->id,'provisioning_marker'=>null,'recipient'=>null,'outcome'=>'authenticated_resume'];
-            }
-            $id=$this->repo->insert('account_claim_attempts',['invitation_id'=>$generation->invitation_id,'generation_id'=>$generation->id,'domain'=>'teacher','command_key'=>$command,'wordpress_user_id'=>$user,'state'=>$state,'provisioning_marker'=>$marker,'created_at'=>$now,'updated_at'=>$now]);$this->repo->commit();return['attempt_id'=>$id,'provisioning_marker'=>$marker,'recipient'=>$recipient,'outcome'=>$user===null?'new_provisioning':'new_authenticated'];
-        }catch(\Throwable$e){$this->repo->rollback();throw$e;}
+                $id=$this->repo->insert('account_claim_attempts',['invitation_id'=>$generation->invitation_id,'generation_id'=>$generation->id,'domain'=>'teacher','command_key'=>$command,'wordpress_user_id'=>$user,'state'=>$state,'provisioning_marker'=>$marker,'created_at'=>$now,'updated_at'=>$now]);$this->repo->commit();return['attempt_id'=>$id,'provisioning_marker'=>$marker,'recipient'=>$recipient,'outcome'=>$user===null?'new_provisioning':'new_authenticated'];
+            }catch(\Throwable$e){$this->repo->rollback();throw$e;}
+        });
     }
 
     private function commitClaimOutcome(object $existing,string $outcome):array{
@@ -362,6 +407,13 @@ final class PrincipalInvitationService {
     }
 
     private function teacherForInvitation(int $id):object{global$wpdb;$row=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$wpdb->prefix}dzn_teacher_invitations WHERE id=%d FOR UPDATE",$id));if(!$row)throw new \InvalidArgumentException('Invitation not found');return$row;}
+    private function withInvitationTeacherLock(int $teacherId,string $operation,callable $callback):mixed{
+        if($teacherId<1)throw new \InvalidArgumentException('Teacher is not onboarding eligible');
+        return TeacherRoleAuthority::withLock('t',$teacherId,static function() use ($operation,$teacherId,$callback):mixed{
+            if(function_exists('do_action'))do_action('dzn_teacher_invitation_teacher_lock_held',$operation,$teacherId);
+            return $callback();
+        });
+    }
     private function admin(string $cap):void{if(!current_user_can($cap))throw new \RuntimeException('Unauthorized');}
     private function recipient(string $value):string{$value=strtolower(trim($value));if(!is_email($value))throw new \InvalidArgumentException('Valid recipient email required');return$value;}
     private function key(string $value):string{return hash('sha256',$value);}

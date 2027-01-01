@@ -205,6 +205,18 @@ $assert(str_contains($serviceSource, "if(\$ownerId===\$user&&in_array(\$generati
 $assert(str_contains($read($root . '/src/Core/Infrastructure/Repository/PrincipalInvitationRepository.php'), 'teacher_invitation_generations WHERE secret_digest=%s FOR UPDATE') && str_contains($read($root . '/src/Core/Infrastructure/Repository/PrincipalInvitationRepository.php'), 'teacher_invitations WHERE id=%d FOR UPDATE'), 'Claim start must lock generation then invitation explicitly.');
 $assert(str_contains($serviceSource, 'generation -> invitation -> teacher -> attempt'), 'Claim finalization must document and use the shared row-lock order.');
 $assert(str_contains($serviceSource, 'generationForUpdate($generationPk)') && str_contains($serviceSource, 'invitationForIdForUpdate($invitationPk)') && str_contains($serviceSource, 'attemptForIdForUpdate($attemptPk)'), 'Claim finalization must lock generation, invitation, teacher then attempt in one order.');
+foreach (array('withInvitationTeacherLock', "'claim_start'", "'issue_for_email'", "'issue'", "'revoke'", "'prepare_delivery'", "'record_provisioning_result'", "'require_existing_account'", 'dzn_teacher_invitation_teacher_lock_held') as $needle) {
+    $assert(str_contains($serviceSource, $needle), 'Invitation service must serialize existing-Teacher invitation mutations under the per-Teacher lock: ' . $needle);
+}
+$repositorySource = $read($root . '/src/Core/Infrastructure/Repository/PrincipalInvitationRepository.php');
+foreach (array('teacherIdForGenerationRead', 'teacherIdForSecretRead', 'activeTeacherIdForEmailRead', 'withInvitationTeacherLock', 'delivery_finish', 'delivery_fail_pending') as $needle) {
+    $assert(str_contains($repositorySource, $needle), 'Invitation repository delivery/read helpers must participate in per-Teacher lock discovery: ' . $needle);
+}
+$lockPos = strpos($finalizeBlock, 'attemptForIdForUpdate($attemptPk)');
+$nowPos = strpos($finalizeBlock, '$now=current_time(');
+$expiredPos = strpos($finalizeBlock, 'expired((string)$generation->expires_at,$now)');
+$assert($lockPos !== false && $nowPos !== false && $expiredPos !== false && $lockPos < $nowPos && $nowPos < $expiredPos, 'Finalization must refresh the clock after acquiring all row locks and before the expiry decision.');
+$assert(str_contains($read($root . '/src/Core/Application/TeacherOnboardingLifecycleService.php'), "TeacherRoleAuthority::withLock('t', \$teacherId") && str_contains($read($root . '/src/Core/Application/TeacherLifecycleService.php'), "TeacherRoleAuthority::withLock('t',\$teacherId") && str_contains($serviceSource, "TeacherRoleAuthority::withLock('t',\$teacherId"), 'All invitation/teacher lifecycle mutations must use the per-Teacher lock before row locks.');
 $assert(str_contains($serviceSource, 'claimCommandForSecret') && str_contains($controllerSource, 'claimCommandForSecret') && !str_contains($controllerSource, 'teacher-claim-'), 'Invitation browser retries must reuse the stable command for the same secret.');
 foreach (array('already_pending', 'existing_account_required', 'recovery_required', 'authenticated_resume', 'new_provisioning', 'Established WordPress principal does not match invitation recipient') as $needle) {
     $assert(str_contains($serviceSource, $needle), 'Claim-start/result binding control is missing: ' . $needle);
@@ -216,7 +228,7 @@ $assert(str_contains($onboardingSource, '$operationId') && str_contains($onboard
 $scheduler = $read($project . '/platform/tests/post-intro-enrolment-automation-runtime.php');
 $runtimeTest = $read($root . '/tests/teacher-role-integrity-runtime.php');
 $assert(str_contains($scheduler, "require __DIR__ . '/teacher-role-integrity-runtime.php'") && str_contains($runtimeTest, 'teacher_id') && str_contains($runtimeTest, 'booking_classes'), 'The role runtime proof must be wired to the required runtime check with canonical and introductory class rows.');
-foreach (array('already_pending', 'new_provisioning', 'recovery_required', 'booking_request_intro_outcomes', 'do_not_allow', 'stored per-user false', 'dzn_pia_booking_fixture', 'legacy principal_ready attempt must resume', 'legacy authenticated_principal_pending attempt must resume', 'mismatched authenticated user', 'dzn_tri_race_pair', 'args[1]') as $needle) {
+foreach (array('already_pending', 'new_provisioning', 'recovery_required', 'booking_request_intro_outcomes', 'do_not_allow', 'stored per-user false', 'dzn_pia_booking_fixture', 'legacy principal_ready attempt must resume', 'legacy authenticated_principal_pending attempt must resume', 'mismatched authenticated user', 'dzn_tri_race_pair', 'args[1]', 'dzn_tri_race_against_paused', 'race-revoke', 'race-reissue', 'DZN_TEACHER_ROLE_GENERATION_EXPIRY', 'waiting past expiry', 'revocation-winning finalization') as $needle) {
     $assert(str_contains($runtimeTest, $needle), 'Runtime fixture is missing required proof coverage: ' . $needle);
 }
 require __DIR__ . '/teacher-role-integrity-unit.php';

@@ -33,26 +33,28 @@ final class TeacherOnboardingLifecycleService {
         $teacherId = Normalizer::id($teacherId);
         $reason = $this->reason($reason);
         $actor = get_current_user_id() ?: null;
-        $now = current_time('mysql', true);
-        $this->repo->begin();
-        try {
-            $teacher = $this->repo->teacherForUpdate($teacherId);
-            if (!$teacher) { $this->repo->commit(); return array('teacher_id' => $teacherId, 'removed' => true, 'reason' => $reason); }
-            if ((string) $teacher->status === 'archived' || $teacher->archived_at !== null) throw new \InvalidArgumentException('Archived Teacher records use restore, not invitation cleanup');
-            $link = $this->repo->activeTeacherLinkForTeacher($teacherId);
-            if ($link || (int) $teacher->wordpress_user_id > 0) throw new \InvalidArgumentException('teacher_account_exists');
-            $history = $this->protectedHistory($teacherId);
-            if ($history !== array()) throw new \InvalidArgumentException('teacher_history_exists');
-            $this->revokeInvitationWithinTransaction($teacherId, $now, $actor, $reason);
-            $this->deleteOnboardingFacts($teacherId, false);
-            $deleted = $this->deleteTeacherRow($teacherId);
-            $this->repo->audit('teacher', $teacherId, 'teacher_invitation.removed', $actor, hash('sha256', 'teacher-remove:' . $teacherId . ':' . $now . ':' . wp_generate_uuid4()), 'reason=' . $reason . ';deleted=' . $deleted);
-            $this->repo->commit();
-            return array('teacher_id' => $teacherId, 'removed' => $deleted, 'reason' => $reason);
-        } catch (\Throwable $error) {
-            $this->repo->rollback();
-            throw $error;
-        }
+        return TeacherRoleAuthority::withLock('t', $teacherId, function () use ($teacherId, $reason, $actor): array {
+            $now = current_time('mysql', true);
+            $this->repo->begin();
+            try {
+                $teacher = $this->repo->teacherForUpdate($teacherId);
+                if (!$teacher) { $this->repo->commit(); return array('teacher_id' => $teacherId, 'removed' => true, 'reason' => $reason); }
+                if ((string) $teacher->status === 'archived' || $teacher->archived_at !== null) throw new \InvalidArgumentException('Archived Teacher records use restore, not invitation cleanup');
+                $link = $this->repo->activeTeacherLinkForTeacher($teacherId);
+                if ($link || (int) $teacher->wordpress_user_id > 0) throw new \InvalidArgumentException('teacher_account_exists');
+                $history = $this->protectedHistory($teacherId);
+                if ($history !== array()) throw new \InvalidArgumentException('teacher_history_exists');
+                $this->revokeInvitationWithinTransaction($teacherId, $now, $actor, $reason);
+                $this->deleteOnboardingFacts($teacherId, false);
+                $deleted = $this->deleteTeacherRow($teacherId);
+                $this->repo->audit('teacher', $teacherId, 'teacher_invitation.removed', $actor, hash('sha256', 'teacher-remove:' . $teacherId . ':' . $now . ':' . wp_generate_uuid4()), 'reason=' . $reason . ';deleted=' . $deleted);
+                $this->repo->commit();
+                return array('teacher_id' => $teacherId, 'removed' => $deleted, 'reason' => $reason);
+            } catch (\Throwable $error) {
+                $this->repo->rollback();
+                throw $error;
+            }
+        });
     }
 
     /** @return array{teacher_id:int,deleted_user:bool,linked_user_id:int,reason:string} */

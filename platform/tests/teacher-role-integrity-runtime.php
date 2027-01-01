@@ -130,7 +130,7 @@ function dzn_tri_attempt_state(int $attemptId): string {
  *
  * @return array{result:mixed,error:?\Throwable,elapsed:float}
  */
-function dzn_tri_start_claim_child(string $action, string $secret, string $command, int $userId, int $attemptId, string $barrier, string $ready): array {
+function dzn_tri_start_claim_child(string $action, string $secret, string $command, int $userId, int $attemptId, string $barrier, string $ready, array $extra = array()): array {
     $env = getenv();
     if (!is_array($env)) $env = array();
     $env = array_merge($env, array(
@@ -144,10 +144,19 @@ function dzn_tri_start_claim_child(string $action, string $secret, string $comma
         'DZN_RACE_ATTEMPT' => (string) $attemptId,
         'DZN_RACE_READY' => $ready,
         'DZN_RACE_START' => $barrier,
-    ));
+    ), $extra);
     $proc = proc_open(array(PHP_BINARY, __DIR__ . '/teacher-role-race-helper.php'), array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes, null, $env);
     if (!is_resource($proc)) throw new RuntimeException('Teacher role claim race child could not start');
     return array('proc' => $proc, 'pipes' => $pipes);
+}
+function dzn_tri_finish_child(array $child): array {
+    $stdout = (string) stream_get_contents($child['pipes'][1]);
+    $stderr = (string) stream_get_contents($child['pipes'][2]);
+    fclose($child['pipes'][1]);
+    fclose($child['pipes'][2]);
+    $exit = proc_close($child['proc']);
+    $decoded = json_decode(trim($stdout), true);
+    return array('exit' => $exit, 'stdout' => $stdout, 'stderr' => $stderr, 'result' => is_array($decoded) ? $decoded : null);
 }
 function dzn_tri_race_pair(string $secret, string $command, int $userId, int $attemptId): array {
     $base = rtrim(sys_get_temp_dir(), '/') . '/dzn-tri-claim-race-' . bin2hex(random_bytes(6));
@@ -160,17 +169,8 @@ function dzn_tri_race_pair(string $secret, string $command, int $userId, int $at
     while ((!is_file($readyBegin) || !is_file($readyFinal)) && microtime(true) < $deadline) usleep(20000);
     $ready = is_file($readyBegin) && is_file($readyFinal);
     if ($ready) file_put_contents($barrier, 'go');
-    $finish = static function (array $child): array {
-        $stdout = (string) stream_get_contents($child['pipes'][1]);
-        $stderr = (string) stream_get_contents($child['pipes'][2]);
-        fclose($child['pipes'][1]);
-        fclose($child['pipes'][2]);
-        $exit = proc_close($child['proc']);
-        $decoded = json_decode(trim($stdout), true);
-        return array('exit' => $exit, 'stdout' => $stdout, 'stderr' => $stderr, 'result' => is_array($decoded) ? $decoded : null);
-    };
-    $beginResult = $finish($begin);
-    $finalResult = $finish($final);
+    $beginResult = dzn_tri_finish_child($begin);
+    $finalResult = dzn_tri_finish_child($final);
     @unlink($barrier);
     @unlink($readyBegin);
     @unlink($readyFinal);
@@ -178,6 +178,52 @@ function dzn_tri_race_pair(string $secret, string $command, int $userId, int $at
     dzn_tri_assert($beginResult['exit'] === 0 && is_array($beginResult['result']) && !empty($beginResult['result']['ok']), 'concurrent claim start must complete without deadlock: ' . $beginResult['stdout'] . ' ' . $beginResult['stderr']);
     dzn_tri_assert($finalResult['exit'] === 0 && is_array($finalResult['result']) && !empty($finalResult['result']['ok']), 'concurrent claim finalization must complete without deadlock: ' . $finalResult['stdout'] . ' ' . $finalResult['stderr']);
     return array('begin' => $beginResult['result'], 'finalize' => $finalResult['result']);
+}
+/**
+ * Race one claim operation against a paused revoke/reissue child that holds the per-Teacher lock.
+ * The paused child writes the marker after acquiring the lock and before its transaction; the
+ * competing claim child starts only after that marker and is released; then the paused operation
+ * is released to win with revocation/supersession.
+ */
+function dzn_tri_race_against_paused(string $claimAction, string $pausedAction, int $teacherId, string $secret, string $command, int $userId, int $attemptId, array $pausedExtra = array()): array {
+    $base = rtrim(sys_get_temp_dir(), '/') . '/dzn-tri-paused-race-' . bin2hex(random_bytes(6));
+    $marker = $base . '.paused';
+    $release = $base . '.release';
+    $readyPaused = $base . '.paused.ready';
+    $barrier = $base . '.claim.go';
+    $readyClaim = $base . '.claim.ready';
+    $pauseOperation = $pausedAction === 'revoke' ? 'revoke' : 'issue';
+    $paused = dzn_tri_start_claim_child($pausedAction, '', $pausedExtra['DZN_RACE_COMMAND'] ?? $command, 1, 0, '', $readyPaused, array_merge(array(
+        'DZN_RACE_ACTOR' => '1',
+        'DZN_RACE_TEACHER' => (string) $teacherId,
+        'DZN_RACE_PAUSE_OPERATION' => $pauseOperation,
+        'DZN_RACE_PAUSE_MARKER' => $marker,
+        'DZN_RACE_PAUSE_RELEASE' => $release,
+    ), $pausedExtra));
+    $deadline = microtime(true) + 15.0;
+    while (!is_file($marker) && microtime(true) < $deadline) usleep(20000);
+    $pausedHeld = is_file($marker);
+    if (!$pausedHeld) {
+        @unlink($release);
+        file_put_contents($release, 'go');
+    }
+    $claim = dzn_tri_start_claim_child($claimAction, $secret, $command, $userId, $attemptId, $barrier, $readyClaim, array(
+        'DZN_RACE_ACTOR' => (string) $userId,
+        'DZN_RACE_TEACHER' => (string) $teacherId,
+    ));
+    $deadline = microtime(true) + 15.0;
+    while (!is_file($readyClaim) && microtime(true) < $deadline) usleep(20000);
+    $claimReady = is_file($readyClaim);
+    if ($claimReady) file_put_contents($barrier, 'go');
+    usleep(400000);
+    file_put_contents($release, 'go');
+    $pausedResult = dzn_tri_finish_child($paused);
+    $claimResult = dzn_tri_finish_child($claim);
+    @unlink($marker); @unlink($release); @unlink($readyPaused); @unlink($barrier); @unlink($readyClaim);
+    dzn_tri_assert($pausedHeld && $claimReady, 'paused invitation mutation and competing claim must both reach their barriers');
+    dzn_tri_assert($pausedResult['exit'] === 0 && is_array($pausedResult['result']) && !empty($pausedResult['result']['ok']), 'paused invitation mutation must complete after release: ' . $pausedResult['stdout'] . ' ' . $pausedResult['stderr']);
+    dzn_tri_assert($claimResult['exit'] === 0 && is_array($claimResult['result']), 'competing claim must complete without deadlock: ' . $claimResult['stdout'] . ' ' . $claimResult['stderr']);
+    return array('paused' => $pausedResult['result'], 'claim' => $claimResult['result']);
 }
 function dzn_tri_with_held_lock(int $userId, callable $parentCall, int $delayMicroseconds = 1200000): array {
     $base = rtrim(sys_get_temp_dir(), '/') . '/dzn-tri-lock-' . bin2hex(random_bytes(6));
@@ -562,6 +608,82 @@ try {
     $generationU = (int) $wpdb->get_var($wpdb->prepare("SELECT generation_id FROM {$p}account_claim_attempts WHERE id=%d", (int) $claimU['attempt_id']));
     dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}account_claim_attempts WHERE generation_id=%d", $generationU)) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->users} WHERE user_email=%s", $emailU)) === 1, 'concurrent provisioned race must keep one attempt and one account');
     dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type='teacher_principal.claim_finalized' AND aggregate_id=%d", $teacherU)) === 1 && dzn_tri_audit_count('teacher_role.granted', $teacherU) >= 1, 'concurrent provisioned race must finalize and audit exactly once');
+
+    // 5e. Per-Teacher invitation locking: claim start/finalization versus revocation/reissue
+    //     (paused after the Teacher lock so revocation/supersession deterministically wins).
+    wp_set_current_user($adminId);
+    [$teacherV, $emailV, $secretV] = dzn_tri_issue($service, 'race-revoke-v');
+    $userV = dzn_tri_user_for_email($emailV, 'subscriber');
+    $GLOBALS['dzn_tri_created_users'][] = $userV;
+    wp_set_current_user($userV);
+    $commandV = PrincipalInvitationService::claimCommandForSecret($secretV);
+    $attemptV = $service->beginExistingClaim($secretV, $userV, $commandV);
+    $raceV = dzn_tri_race_against_paused('finalize', 'revoke', $teacherV, $secretV, $commandV, $userV, $attemptV);
+    dzn_tri_assert(empty($raceV['claim']['ok']), 'revocation winning before finalization must refuse the claim: ' . json_encode($raceV['claim']));
+    dzn_tri_assert(dzn_tri_active_link($teacherV) === null && !in_array('dzn_teacher', dzn_tri_roles($userV), true) && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type='teacher_principal.claim_finalized' AND aggregate_id=%d", $teacherV)) === 0, 'revocation-winning finalization must leave no link, role or finalized audit');
+
+    wp_set_current_user($adminId);
+    [$teacherW, $emailW, $secretW] = dzn_tri_issue($service, 'race-reissue-w');
+    $userW = dzn_tri_user_for_email($emailW, 'subscriber');
+    $GLOBALS['dzn_tri_created_users'][] = $userW;
+    wp_set_current_user($userW);
+    $commandW = PrincipalInvitationService::claimCommandForSecret($secretW);
+    $attemptW = $service->beginExistingClaim($secretW, $userW, $commandW);
+    $raceW = dzn_tri_race_against_paused('finalize', 'reissue', $teacherW, $secretW, $commandW, $userW, $attemptW, array(
+        'DZN_RACE_COMMAND' => 'runtime-race-reissue-' . $suffix,
+        'DZN_RACE_RECIPIENT' => 'tri-race-reissue-' . $suffix . '@teacher-role-runtime.invalid',
+    ));
+    dzn_tri_assert(empty($raceW['claim']['ok']), 'reissue superseding the generation before finalization must refuse the claim: ' . json_encode($raceW['claim']));
+    dzn_tri_assert(dzn_tri_active_link($teacherW) === null && !in_array('dzn_teacher', dzn_tri_roles($userW), true) && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type='teacher_principal.claim_finalized' AND aggregate_id=%d", $teacherW)) === 0, 'supersession-winning finalization must leave no link, role or finalized audit');
+
+    wp_set_current_user($adminId);
+    [$teacherX, $emailX, $secretX] = dzn_tri_issue($service, 'race-begin-x');
+    $userX = dzn_tri_user_for_email($emailX, 'subscriber');
+    $GLOBALS['dzn_tri_created_users'][] = $userX;
+    $commandX = PrincipalInvitationService::claimCommandForSecret($secretX);
+    $raceX = dzn_tri_race_against_paused('begin_existing', 'revoke', $teacherX, $secretX, $commandX, $userX, 0);
+    dzn_tri_assert(empty($raceX['claim']['ok']), 'revocation winning before claim start must refuse the claim: ' . json_encode($raceX['claim']));
+    dzn_tri_assert(dzn_tri_active_link($teacherX) === null && !in_array('dzn_teacher', dzn_tri_roles($userX), true), 'revocation-winning claim start must leave no link or role');
+
+    // 5f. A finalization that waits on the generation row past expiry must re-read the
+    //     clock after the row locks and leave no link, role or finalized audit.
+    wp_set_current_user($adminId);
+    [$teacherY, $emailY, $secretY] = dzn_tri_issue($service, 'expiry-y');
+    $userY = dzn_tri_user_for_email($emailY, 'subscriber');
+    $GLOBALS['dzn_tri_created_users'][] = $userY;
+    wp_set_current_user($userY);
+    $commandY = PrincipalInvitationService::claimCommandForSecret($secretY);
+    $attemptY = $service->beginExistingClaim($secretY, $userY, $commandY);
+    $generationY = (int) $wpdb->get_var($wpdb->prepare("SELECT generation_id FROM {$p}account_claim_attempts WHERE id=%d", $attemptY));
+    $baseY = rtrim(sys_get_temp_dir(), '/') . '/dzn-tri-expiry-' . bin2hex(random_bytes(6));
+    $lockedY = $baseY . '.locked';
+    $releaseY = $baseY . '.release';
+    $expiryEnv = getenv();
+    if (!is_array($expiryEnv)) $expiryEnv = array();
+    $expiryEnv = array_merge($expiryEnv, array(
+        'DZN_TEACHER_ROLE_GENERATION_EXPIRY' => 'authority',
+        'DZN_WP_ROOT' => ABSPATH,
+        'DZN_RACE_GENERATION' => (string) $generationY,
+        'DZN_RACE_LOCKED' => $lockedY,
+        'DZN_RACE_RELEASE' => $releaseY,
+    ));
+    $expiryHolder = proc_open(array(PHP_BINARY, __DIR__ . '/teacher-role-race-helper.php'), array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $expiryPipes, null, $expiryEnv);
+    dzn_tri_assert(is_resource($expiryHolder), 'generation expiry holder must start');
+    $expiryChild = array('proc' => $expiryHolder, 'pipes' => $expiryPipes);
+    $deadline = microtime(true) + 10.0;
+    while (!is_file($lockedY) && microtime(true) < $deadline) usleep(20000);
+    dzn_tri_assert(is_file($lockedY), 'generation expiry holder must acquire the generation row lock');
+    $releaserY = proc_open(array(PHP_BINARY, '-r', 'usleep(3200000); file_put_contents($argv[1], "go");', $releaseY), array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $relPipesY, null, $expiryEnv);
+    dzn_tri_assert(is_resource($releaserY), 'generation expiry releaser must start');
+    $releaserChildY = array('proc' => $releaserY, 'pipes' => $relPipesY);
+    $expiryError = null;
+    try { $service->finalizeClaim($commandY, $userY, $attemptY); } catch (Throwable $error) { $expiryError = $error; }
+    $expiryHolderResult = dzn_tri_finish_child($expiryChild);
+    $releaserResultY = dzn_tri_finish_child($releaserChildY);
+    @unlink($lockedY); @unlink($releaseY);
+    dzn_tri_assert($expiryHolderResult['exit'] === 0 && !empty($expiryHolderResult['result']['ok']) && $releaserResultY['exit'] === 0, 'generation expiry holder must update and release cleanly');
+    dzn_tri_assert($expiryError instanceof InvalidArgumentException && str_contains($expiryError->getMessage(), 'no longer claimable'), 'finalization waiting past expiry must be refused: ' . ($expiryError ? $expiryError->getMessage() : 'no error'));
+    dzn_tri_assert(dzn_tri_active_link($teacherY) === null && !in_array('dzn_teacher', dzn_tri_roles($userY), true) && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type='teacher_principal.claim_finalized' AND aggregate_id=%d", $teacherY)) === 0 && dzn_tri_attempt_state($attemptY) === 'authenticated_principal_pending', 'expired finalization must leave no link, role, finalized audit or finalized attempt');
 
     // 6. Authenticated Classes model with real owned canonical and introductory rows
     //    survives role drift only for the exact active principal; explicit denial is

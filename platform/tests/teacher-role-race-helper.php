@@ -10,7 +10,8 @@
  */
 $lockHold = getenv('DZN_TEACHER_ROLE_LOCK_HOLD') === 'authority';
 $claimRace = getenv('DZN_TEACHER_ROLE_CLAIM_RACE') === 'authority';
-if (!$lockHold && !$claimRace) {
+$expiryHold = getenv('DZN_TEACHER_ROLE_GENERATION_EXPIRY') === 'authority';
+if (!$lockHold && !$claimRace && !$expiryHold) {
     fwrite(STDERR, "Teacher role race helper refused.\n");
     exit(1);
 }
@@ -25,6 +26,32 @@ if (!in_array(wp_get_environment_type(), array('local', 'development'), true)) {
     exit(1);
 }
 
+if ($expiryHold) {
+    $generationId = (int) getenv('DZN_RACE_GENERATION');
+    $locked = (string) getenv('DZN_RACE_LOCKED');
+    $release = (string) getenv('DZN_RACE_RELEASE');
+    if ($generationId < 1 || $locked === '' || $release === '') {
+        fwrite(STDERR, "Teacher role generation expiry helper received incomplete context.\n");
+        exit(1);
+    }
+    global $wpdb;
+    $table = $wpdb->prefix . 'dzn_teacher_invitation_generations';
+    $wpdb->query('START TRANSACTION');
+    $row = $wpdb->get_row($wpdb->prepare("SELECT id FROM {$table} WHERE id=%d FOR UPDATE", $generationId));
+    if (!$row) {
+        $wpdb->query('ROLLBACK');
+        echo json_encode(array('ok' => false, 'error' => 'generation_missing'));
+        exit(0);
+    }
+    file_put_contents($locked, 'locked');
+    $deadline = microtime(true) + 30.0;
+    while (!is_file($release) && microtime(true) < $deadline) usleep(20000);
+    $wpdb->query($wpdb->prepare("UPDATE {$table} SET expires_at=UTC_TIMESTAMP() - INTERVAL 1 SECOND WHERE id=%d", $generationId));
+    $wpdb->query('COMMIT');
+    echo json_encode(array('ok' => true));
+    exit(0);
+}
+
 if ($claimRace) {
     $actor = max(1, (int) getenv('DZN_RACE_ACTOR'));
     $action = (string) getenv('DZN_RACE_ACTION');
@@ -32,13 +59,38 @@ if ($claimRace) {
     $command = (string) getenv('DZN_RACE_COMMAND');
     $userId = (int) getenv('DZN_RACE_USER');
     $attemptId = (int) getenv('DZN_RACE_ATTEMPT');
+    $teacherId = (int) getenv('DZN_RACE_TEACHER');
+    $recipient = (string) getenv('DZN_RACE_RECIPIENT');
     $ready = (string) getenv('DZN_RACE_READY');
     $barrier = (string) getenv('DZN_RACE_START');
-    if (!in_array($action, array('begin_existing', 'finalize'), true) || $secret === '' || $command === '' || $userId < 1) {
-        fwrite(STDERR, "Teacher role claim race helper received incomplete context.\n");
+    if (!in_array($action, array('begin_existing', 'finalize', 'revoke', 'reissue'), true)) {
+        fwrite(STDERR, "Teacher role claim race helper received unknown action.\n");
+        exit(1);
+    }
+    if (in_array($action, array('begin_existing', 'finalize'), true) && ($secret === '' || $command === '' || $userId < 1)) {
+        fwrite(STDERR, "Teacher role claim race helper received incomplete claim context.\n");
+        exit(1);
+    }
+    if (in_array($action, array('revoke', 'reissue'), true) && $teacherId < 1) {
+        fwrite(STDERR, "Teacher role claim race helper received incomplete invitation context.\n");
+        exit(1);
+    }
+    if ($action === 'reissue' && $recipient === '') {
+        fwrite(STDERR, "Teacher role claim race helper received incomplete reissue context.\n");
         exit(1);
     }
     wp_set_current_user($actor);
+    $pauseOperation = (string) getenv('DZN_RACE_PAUSE_OPERATION');
+    $pauseMarker = (string) getenv('DZN_RACE_PAUSE_MARKER');
+    $pauseRelease = (string) getenv('DZN_RACE_PAUSE_RELEASE');
+    if ($pauseOperation !== '' && $pauseMarker !== '' && $pauseRelease !== '') {
+        add_action('dzn_teacher_invitation_teacher_lock_held', static function ($operation, $lockedTeacherId) use ($pauseOperation, $pauseMarker, $pauseRelease): void {
+            if ((string) $operation !== $pauseOperation) return;
+            file_put_contents($pauseMarker, 'paused');
+            $deadline = microtime(true) + 20.0;
+            while (!is_file($pauseRelease) && microtime(true) < $deadline) usleep(20000);
+        }, 10, 2);
+    }
     if ($ready !== '') file_put_contents($ready, 'ready');
     if ($barrier !== '') {
         $deadline = microtime(true) + 20.0;
@@ -49,8 +101,14 @@ if ($claimRace) {
         if ($action === 'begin_existing') {
             $id = $service->beginExistingClaim($secret, $userId, $command);
             echo json_encode(array('ok' => true, 'attempt_id' => $id));
-        } else {
+        } elseif ($action === 'finalize') {
             $service->finalizeClaim($command, $userId, $attemptId > 0 ? $attemptId : null);
+            echo json_encode(array('ok' => true));
+        } elseif ($action === 'revoke') {
+            $service->revoke($teacherId, 'runtime_race_revoke');
+            echo json_encode(array('ok' => true));
+        } else {
+            $service->issue($teacherId, $recipient, 900, $command);
             echo json_encode(array('ok' => true));
         }
     } catch (\Throwable $error) {

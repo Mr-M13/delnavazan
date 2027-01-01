@@ -692,7 +692,7 @@ $scheduleRequired($now);
 $GLOBALS['dzn_w_health_scheduled'][$stmtHook] = $now + 60;
 $GLOBALS['dzn_w_health_options'][\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::OPTION_ENABLED] = '1';
 $GLOBALS['dzn_w_health_options'][\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::ACTOR_OPTION] = '2';
-add_action($stmtHook, array(\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::class, 'runDue'), 10, 0);
+add_action($stmtHook, static function (): void { do_action(\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::FAILED_ACTION, 'statement_batch_failed'); }, 10, 0);
 do_action($stmtHook);
 unset($GLOBALS['dzn_w_health_actions'][$stmtHook][10]);
 $caughtFailure = $rowFor($stmtHook, time());

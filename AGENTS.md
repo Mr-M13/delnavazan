@@ -1425,7 +1425,10 @@ is optional strict parity. Docker is required only for the runtime suites.
   connectivity evidence, read-only restrictions and artifact retention preserved. `ubuntu-slim`
   has no PHP, so the three diagnostics whose offline source contract invokes PHP keep that
   contract in a `validate` job on `ubuntu-24.04` and the slim `diagnose` job depends on it while
-  retaining exact revision validation and `bash -n`. Heavy CI, Docker runtime tests, build jobs
+  retaining exact revision validation and `bash -n`. For the two diagnostics whose `source_sha` is
+  an input, the `validate` job checks out trusted dispatched main (`github.sha`), validates the
+  input ancestry and runs the contract there; the slim job checks out the exact reviewed
+  `source_sha` only after ancestry validation. Heavy CI, Docker runtime tests, build jobs
   and other incompatible production workflows remain on `ubuntu-24.04`; mutating production-SSH
   migration is a later coordinated phase after the five-run read-only validation gate and
   worst-case duration review (record `69`). The policy is enforced offline by

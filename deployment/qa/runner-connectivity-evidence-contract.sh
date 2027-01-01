@@ -115,6 +115,10 @@ for name in workflows:
         if not vtm or int(vtm.group(1))>15: raise SystemExit(f'{name}: validate job needs bounded timeout-minutes <= 15')
         for needle in ('refs/heads/main','persist-credentials: false','actions/checkout@v5'):
             if needle not in v: raise SystemExit(f'{name}: validate job missing control {needle}')
+        if 'ref: ${{ github.sha }}' not in v and 'ref: main' not in v:
+            raise SystemExit(f'{name}: validate job must check out trusted dispatched main')
+        if 'ref: ${{ inputs.source_sha }}' in v:
+            raise SystemExit(f'{name}: validate job must check out trusted dispatched main, not the input source SHA')
         if 'git merge-base --is-ancestor' not in v and 'git rev-parse HEAD' not in v:
             raise SystemExit(f'{name}: validate job missing exact-revision validation')
         if 'needs: validate' not in d: raise SystemExit(f'{name}: slim diagnose job must depend on validate')

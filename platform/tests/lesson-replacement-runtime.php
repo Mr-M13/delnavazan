@@ -329,4 +329,56 @@ wp_set_current_user($futureStudentUserId);
 $expiredStudentRead=(new PortalAuthenticatedReadService())->student();
 dzn_rr_assert(empty(array_filter($expiredStudentRead['reschedule_proposals'],static fn($row)=>(string)($row['proposal_uid']??'')===(string)$freshProposal['proposal_uid'])),'the expired proposal must leave the Student actionable list');
 
+// ORP-ENR-010 Administrator views: failed and expired proposals remain visible with their
+// escaped failure_code in both the Student and Teacher workspaces.
+wp_set_current_user(1);
+$adminStudentRead=(new \Delnavazan\Platform\Core\Application\StudentWorkspaceReadService())->rescheduleHistory((int)$futureLesson->student_id);
+$adminFailed=null;$adminExpired=null;
+foreach($adminStudentRead as $row){
+    if((string)$row->uid===(string)$futureProposal['proposal_uid'])$adminFailed=$row;
+    if((string)$row->uid===(string)$freshProposal['proposal_uid'])$adminExpired=$row;
+}
+dzn_rr_assert($adminFailed!==null&&(string)$adminFailed->state_label==='failed'&&(string)$adminFailed->failure_code==='teacher_unavailable','the Administrator Student view must expose the failed proposal and its failure code');
+dzn_rr_assert($adminExpired!==null&&(string)$adminExpired->state_label==='expired'&&(string)$adminExpired->failure_code==='proposal_expired','the Administrator Student view must expose effective expiry and its failure code');
+$teacherWorkspaceService=new \Delnavazan\Platform\Core\Application\TeacherWorkspaceReadService();
+$teacherClassesMethod=new ReflectionMethod($teacherWorkspaceService,'classes');
+$teacherClassesMethod->setAccessible(true);
+$teacherClassesData=$teacherClassesMethod->invoke($teacherWorkspaceService,(int)$futureLesson->teacher_id,'UTC');
+$adminTeacherRows=(array)($teacherClassesData['reschedules']??array());
+$adminTeacherFailed=null;$adminTeacherExpired=null;
+foreach($adminTeacherRows as $row){
+    if((string)($row->proposal_uid??'')===(string)$futureProposal['proposal_uid'])$adminTeacherFailed=$row;
+    if((string)($row->proposal_uid??'')===(string)$freshProposal['proposal_uid'])$adminTeacherExpired=$row;
+}
+dzn_rr_assert($adminTeacherFailed!==null&&(string)$adminTeacherFailed->state_label==='failed'&&(string)$adminTeacherFailed->failure_code==='teacher_unavailable','the Administrator Teacher view must expose the failed proposal and its failure code');
+dzn_rr_assert($adminTeacherExpired!==null&&(string)$adminTeacherExpired->state_label==='expired'&&(string)$adminTeacherExpired->failure_code==='proposal_expired','the Administrator Teacher view must expose effective expiry and its failure code');
+
+// Effective expiry across the decision guard and read projections: a proposal whose proposed
+// start has passed is already unusable even while its stored expires_at remains in the future.
+wp_set_current_user($futureTeacherUserId);
+$boundaryProposal=$service->propose((string)$futureLesson->lesson_uid,(string)$futureLesson->version_uid,array(
+    'timezone'=>'UTC','calendar'=>'gregorian','local_date'=>$futureSlot['date'],'local_time'=>$futureSlot['time'],
+),'reschedule-runtime-boundary-'.wp_generate_uuid4());
+dzn_rr_assert((string)$boundaryProposal['state']==='pending'&&($boundaryProposal['kind']??'')==='reschedule','the boundary proposal must start pending');
+$wpdb->update($p.'lesson_reschedule_proposals',array(
+    'proposed_starts_at_utc'=>gmdate('Y-m-d H:i:s',time()-60),
+    'expires_at'=>gmdate('Y-m-d H:i:s',time()+3600),
+),array('uid'=>(string)$boundaryProposal['proposal_uid']));
+wp_set_current_user($futureStudentUserId);
+$boundaryStudentRead=(new PortalAuthenticatedReadService())->student();
+dzn_rr_assert(empty(array_filter($boundaryStudentRead['reschedule_proposals'],static fn($row)=>(string)($row['proposal_uid']??'')===(string)$boundaryProposal['proposal_uid'])),'a past-start proposal must not stay actionable in the Student portal even with future expires_at');
+wp_set_current_user($futureTeacherUserId);
+$boundaryPending=(new \Delnavazan\Platform\Core\Application\TeacherRescheduleAttentionReadService())->ownPending();
+dzn_rr_assert(empty(array_filter($boundaryPending,static fn($row)=>(string)($row['proposal_uid']??'')===(string)$boundaryProposal['proposal_uid'])),'a past-start proposal must not stay actionable in the Teacher pending list');
+$boundaryAttention=(new \Delnavazan\Platform\Core\Application\TeacherRescheduleAttentionReadService())->own();
+$boundaryRow=null;
+foreach($boundaryAttention as $row){if((string)($row['proposal_uid']??'')===(string)$boundaryProposal['proposal_uid'])$boundaryRow=$row;}
+dzn_rr_assert(is_array($boundaryRow)&&(string)$boundaryRow['proposal_state']==='expired'&&(string)$boundaryRow['failure_code']==='proposal_expired','a past-start proposal must surface as expired for the Teacher even when expires_at is future');
+wp_set_current_user($futureStudentUserId);
+$boundaryError=null;
+try{$service->decideForStudent((int)$futureLesson->student_id,(string)$boundaryProposal['proposal_uid'],'accept','reschedule-runtime-boundary-decision-'.wp_generate_uuid4());}catch(Throwable $error){$boundaryError=$error;}
+dzn_rr_assert($boundaryError instanceof Throwable&&$boundaryError->getMessage()==='reschedule_proposal_expired','the decision guard must refuse a past-start proposal while expires_at is future');
+$boundaryState=$wpdb->get_row($wpdb->prepare("SELECT state,failure_code FROM {$p}lesson_reschedule_proposals WHERE uid=%s LIMIT 1",(string)$boundaryProposal['proposal_uid']));
+dzn_rr_assert($boundaryState instanceof stdClass&&(string)$boundaryState->state==='failed'&&(string)$boundaryState->failure_code==='reschedule_proposal_expired','the refused boundary proposal must close as failed with its effective-expiry reason');
+
 echo "Lesson replacement runtime: PASS\n";

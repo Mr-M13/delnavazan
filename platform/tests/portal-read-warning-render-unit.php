@@ -57,6 +57,15 @@ $assert(str_contains($studentAccepted, 'جلسهٔ جبرانی پذیرفته �
 $_GET = array('reschedule_status' => 'failed', 'reschedule_code' => 'reschedule_proposal_already_decided');
 $studentAlready = $render($studentFile, $baseStudent, 'home');
 $assert(str_contains($studentAlready, 'این پیشنهاد دیگر قابل پاسخ نیست'), 'Superseded proposal must explain the stale action clearly');
+$_GET = array('reschedule_status' => 'failed', 'reschedule_code' => 'replacement_accepted');
+$studentMismatchFailure = $render($studentFile, $baseStudent, 'home');
+$assert(!str_contains($studentMismatchFailure, 'جلسهٔ جبرانی پذیرفته شد') && str_contains($studentMismatchFailure, 'پاسخ شما ثبت نشد یا این پیشنهاد دیگر معتبر نیست') && str_contains($studentMismatchFailure, 'role="alert"'), 'Successful outcome code paired with failed status must fall back to the failure notice');
+$_GET = array('reschedule_status' => 'ok', 'reschedule_code' => 'teacher_unavailable');
+$studentMismatchOk = $render($studentFile, $baseStudent, 'home');
+$assert(!str_contains($studentMismatchOk, 'خارج از زمان‌های در دسترس مدرس') && str_contains($studentMismatchOk, 'پاسخ شما به پیشنهاد تغییر زمان ثبت شد') && str_contains($studentMismatchOk, 'role="status"'), 'Failure outcome code paired with ok status must fall back to the generic success notice');
+$_GET = array('reschedule_status' => 'ok', 'reschedule_code' => 'crafted_code');
+$studentUnknownOk = $render($studentFile, $baseStudent, 'home');
+$assert(str_contains($studentUnknownOk, 'پاسخ شما به پیشنهاد تغییر زمان ثبت شد') && !str_contains($studentUnknownOk, 'crafted_code'), 'Unknown success code must fall back without echoing URL text');
 
 $pendingModel = $baseStudent + array('reschedule_proposals' => array(array(
     'proposal_uid' => 'PROPOSAL-1', 'kind_label' => 'تغییر زمان کلاس', 'instrument' => 'سه‌تار', 'teacher' => 'مدرس نمونه',
@@ -104,4 +113,15 @@ $assert($failed === array() && $health['teacher_booking_requests']['state'] === 
 $assert(!str_contains(json_encode($health), 'PRIVATE_SQL_SECRET'), 'Teacher exception leaked details');
 $retry = dzn_theme_platform_teacher_optional_read('teacher_booking_requests', static fn() => array(array('ref' => 'OWNED-TEACHER-1')), $health);
 $assert(count($retry) === 1 && $health['teacher_booking_requests']['state'] === 'ok', 'Teacher retry did not recover');
+
+// Teacher recovery copy must match terminal failure reasons and retain both escalation and the
+// current failure/expiry reason when three historical rejections exist.
+$terminalTerm = dzn_theme_platform_teacher_reschedule_attention_copy(array('proposal_state' => 'failed', 'failure_code' => 'term_not_current', 'request_kind' => 'reschedule', 'rejection_count' => 0), '');
+$assert(str_contains($terminalTerm['message'], 'ترم این جلسه دیگر جاری نیست') && $terminalTerm['retryable'] === false && $terminalTerm['primary'] === 'بررسی با مدیر آموزشگاه' && $terminalTerm['due'] === 'نیازمند بررسی مدیر', 'Term-not-current failure must advise administrator review, not a fresh time');
+$terminalAssignment = dzn_theme_platform_teacher_reschedule_attention_copy(array('proposal_state' => 'failed', 'failure_code' => 'stale_teacher_assignment', 'request_kind' => 'reschedule', 'rejection_count' => 0), '');
+$assert(str_contains($terminalAssignment['message'], 'دسترسی مدرس این جلسه تغییر کرده است') && $terminalAssignment['retryable'] === false && $terminalAssignment['primary'] === 'بررسی با مدیر آموزشگاه', 'Stale assignment failure must advise administrator review, not a fresh time');
+$escalatedFailed = dzn_theme_platform_teacher_reschedule_attention_copy(array('proposal_state' => 'failed', 'failure_code' => 'term_not_current', 'request_kind' => 'reschedule', 'rejection_count' => 3), '');
+$assert(str_contains($escalatedFailed['message'], 'سه بار') && str_contains($escalatedFailed['message'], 'ترم این جلسه دیگر جاری نیست') && str_contains($escalatedFailed['message'], 'علت بسته‌شدن پیشنهاد اخیر') && $escalatedFailed['retryable'] === false, 'Escalated failed proposal must retain the current failure reason alongside escalation');
+$escalatedExpired = dzn_theme_platform_teacher_reschedule_attention_copy(array('proposal_state' => 'expired', 'failure_code' => 'proposal_expired', 'request_kind' => 'reschedule', 'rejection_count' => 3), '۱۲ آبان ۱۹:۰۰');
+$assert(str_contains($escalatedExpired['message'], 'سه بار') && str_contains($escalatedExpired['message'], 'مهلت پاسخ') && str_contains($escalatedExpired['message'], 'علت بسته‌شدن پیشنهاد اخیر') && $escalatedExpired['retryable'] === false && $escalatedExpired['primary'] === 'در انتظار اقدام مدیر', 'Escalated expired proposal must retain the expiry reason alongside escalation');
 echo "Portal Persian RTL warning and teacher optional reads PASS\n";

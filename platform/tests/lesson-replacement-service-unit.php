@@ -111,13 +111,15 @@ namespace {
     $fail('proposal creation queues no retired Student or admin replacement notice', $store->notifications === array());
 
     $accepted = $service->decideForStudent(9, (string) $store->proposals[0]->uid, 'accept', 'decision-key-replacement-0001');
-    $fail('Student acceptance issues the linked replacement in the same transaction', $accepted['state'] === 'accepted' && count($replacementCalls) === 1 && $rescheduleCalls === 0);
+    $fail('Student acceptance issues the linked replacement in the same transaction and returns replacement kind', $accepted['state'] === 'accepted' && ($accepted['kind'] ?? '') === 'replacement' && count($replacementCalls) === 1 && $rescheduleCalls === 0);
     $fail('replacement issuance targets the original Lesson and Term', $replacementCalls[0]['origin_lesson_id'] === 41 && $replacementCalls[0]['term_id'] === 2 && $replacementCalls[0]['teacher_assignment_id'] === 8);
     $fail('the original Lesson is never mutated by replacement acceptance', $store->context->lifecycle_state === 'completed' && (string) $store->context->schedule_version_uid === 'SCH-71' && (string) $store->context->starts_at_utc === (string) $context('completed')->starts_at_utc);
     $fail('acceptance records the new schedule version and calendar hand-off', $accepted['result_schedule_version_id'] === 901 && (int) $store->calendarJobs[0]->lesson_id === 900 && (int) $store->calendarJobs[0]->to_schedule_version_id === 901);
     $fail('acceptance queues no retired acceptance notifications', count(array_filter($store->notifications, static fn($row) => $row->event_type === 'accepted')) === 0);
     $replay = $service->decideForStudent(9, (string) $store->proposals[0]->uid, 'accept', 'decision-key-replacement-0001');
-    $fail('repeated replacement acceptance is idempotent', $replay['idempotent'] === true && count($replacementCalls) === 1);
+    $fail('repeated replacement acceptance is idempotent and returns persisted replacement kind', $replay['idempotent'] === true && $replay['state'] === 'accepted' && ($replay['kind'] ?? '') === 'replacement' && count($replacementCalls) === 1);
+    $threw = false; try { $service->decideForStudent(9, (string) $store->proposals[0]->uid, 'reject', 'decision-key-replacement-0001'); } catch (Throwable $e) { $threw = $e->getMessage() === 'reschedule_proposal_already_decided'; }
+    $fail('an accepted replacement decision key cannot be replayed with the reject verb', $threw && count($replacementCalls) === 1);
 
     // Entitlement exhaustion is an actionable exception, never a silent failure.
     $exhausted = new ReplacementFakeStore(); $exhausted->context = $context('completed');
@@ -152,7 +154,9 @@ namespace {
     $rejectService = new LessonRescheduleService($rejectStore, static fn() => array(), $rescheduleCommit, static fn() => time(), static fn() => true, $replacementCommit, $exception);
     $first = $rejectService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-replacement-0010');
     $rejected = $rejectService->decideForStudent(9, (string) $rejectStore->proposals[0]->uid, 'reject', 'decision-key-replacement-0010');
-    $fail('rejection preserves the original schedule and notifies the Teacher', $rejected['state'] === 'rejected' && count($replacementCalls) >= 1 && count(array_filter($rejectStore->notifications, static fn($row) => $row->event_type === 'rejected' && $row->audience === 'teacher')) === 2);
+    $fail('rejection preserves the original schedule, returns replacement kind and notifies the Teacher', $rejected['state'] === 'rejected' && ($rejected['kind'] ?? '') === 'replacement' && count($replacementCalls) >= 1 && count(array_filter($rejectStore->notifications, static fn($row) => $row->event_type === 'rejected' && $row->audience === 'teacher')) === 2);
+    $rejectReplay = $rejectService->decideForStudent(9, (string) $rejectStore->proposals[0]->uid, 'reject', 'decision-key-replacement-0010');
+    $fail('replacement rejection replay is exact and preserves state and replacement kind', $rejectReplay['idempotent'] === true && $rejectReplay['state'] === 'rejected' && ($rejectReplay['kind'] ?? '') === 'replacement' && count(array_filter($rejectStore->notifications, static fn($row) => $row->event_type === 'rejected' && $row->audience === 'teacher')) === 2);
     $secondInput = $input; $secondInput['local_time'] = '19:30';
     $second = $rejectService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $secondInput, 'request-key-replacement-0011');
     $fail('the Teacher can propose another replacement after a rejection', $second['state'] === 'pending' && ($second['kind'] ?? '') === 'replacement');

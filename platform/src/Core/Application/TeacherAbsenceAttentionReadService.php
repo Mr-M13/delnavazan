@@ -50,7 +50,7 @@ final class TeacherAbsenceAttentionReadService {
                AND NOT EXISTS (
                    SELECT 1 FROM {$p}lesson_reschedule_proposals p
                    WHERE p.lesson_id=c.lesson_id AND p.created_at>=c.created_at
-                     AND (p.state IN ('committing','accepted') OR (p.state='pending' AND (p.expires_at IS NULL OR p.expires_at>UTC_TIMESTAMP())))
+                     AND (p.state IN ('committing','accepted') OR (p.state='pending' AND ".LessonRescheduleService::pendingSqlCondition('p')."))
                )
              ORDER BY c.occurrence_start_utc ASC,c.id ASC LIMIT 50",
             $teacherId

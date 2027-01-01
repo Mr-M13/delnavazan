@@ -145,7 +145,7 @@ final class StudentWorkspaceReadService {
             'enrolments' => $this->enrolments($studentId),
             'terms' => $this->terms($studentId),
             'lessons' => $this->lessons($studentId, $lessonPage, $lessonPerPage),
-            'reschedules' => $this->pendingReschedules($studentId),
+            'reschedules' => $this->rescheduleHistoryRows($studentId),
             'attendance_cases' => $this->attendanceCases($studentId),
             'finance' => $finance,
             'notifications' => $notifications,
@@ -1034,7 +1034,7 @@ final class StudentWorkspaceReadService {
         return array('rows'=>$rows,'total'=>$total,'page'=>$page,'pages'=>$pages,'per_page'=>$perPage);
     }
 
-    /** Pending Teacher reschedule proposals for this student. */
+    /** Pending or committing Teacher reschedule proposals that are still actionable. */
     private function pendingReschedules(int $studentId): array {
         global $wpdb;
         $rows = $wpdb->get_results($wpdb->prepare(
@@ -1046,12 +1046,44 @@ final class StudentWorkspaceReadService {
              LEFT JOIN {$this->p}courses c ON c.id=l.course_id
              LEFT JOIN {$this->p}teachers t ON t.id=rp.teacher_id
              WHERE rp.student_id=%d AND rp.state IN ('pending','committing')
+               AND (rp.state='committing' OR ".LessonRescheduleService::pendingSqlCondition('rp').")
              ORDER BY rp.created_at DESC,rp.id DESC LIMIT 25",
             $studentId
         )) ?: array();
         foreach ($rows as $row) {
-            $expired = (string) $row->state === 'pending' && !empty($row->expires_at) && (string) $row->expires_at <= gmdate('Y-m-d H:i:s');
+            $row->state_label = (string) $row->state;
+            $row->label = (string) ($row->course_name ?: 'Class') . ' · proposed ' . $this->zonedDateTime((string) $row->proposed_starts_at_utc, (string) $row->schedule_timezone) . ($row->schedule_timezone ? ' ' . (string) $row->schedule_timezone : '');
+        }
+        return $rows;
+    }
+
+    /** Read-only Administrator Student reschedule history with effective expiry and failure reasons. */
+    public function rescheduleHistory(int $studentId): array {
+        $this->require();
+        if ($studentId < 1) return array();
+        return $this->rescheduleHistoryRows($studentId);
+    }
+
+    private function rescheduleHistoryRows(int $studentId): array {
+        global $wpdb;
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT rp.id,rp.uid,rp.lesson_id,rp.state,rp.proposed_starts_at_utc,rp.schedule_timezone,rp.expires_at,rp.created_at,rp.failure_code,rp.decided_at,
+                    COALESCE(NULLIF(c.name_en,''),c.name_fa) course_name,
+                    COALESCE(NULLIF(t.display_name,''),NULLIF(t.english_name,''),t.persian_name) teacher_name
+             FROM {$this->p}lesson_reschedule_proposals rp
+             LEFT JOIN {$this->p}lessons l ON l.id=rp.lesson_id
+             LEFT JOIN {$this->p}courses c ON c.id=l.course_id
+             LEFT JOIN {$this->p}teachers t ON t.id=rp.teacher_id
+             WHERE rp.student_id=%d AND rp.state IN ('pending','committing','rejected','failed')
+             ORDER BY rp.created_at DESC,rp.id DESC LIMIT 25",
+            $studentId
+        )) ?: array();
+        $now = time();
+        foreach ($rows as $row) {
+            $expired = (string) $row->state === 'pending'
+                && LessonRescheduleService::proposalExpired((string) $row->proposed_starts_at_utc, $row->expires_at === null ? null : (string) $row->expires_at, $now);
             $row->state_label = $expired ? 'expired' : (string) $row->state;
+            $row->failure_code = $expired ? 'proposal_expired' : (($row->failure_code === null || $row->failure_code === '') ? '' : (string) $row->failure_code);
             $row->label = (string) ($row->course_name ?: 'Class') . ' · proposed ' . $this->zonedDateTime((string) $row->proposed_starts_at_utc, (string) $row->schedule_timezone) . ($row->schedule_timezone ? ' ' . (string) $row->schedule_timezone : '');
         }
         return $rows;

@@ -37,7 +37,7 @@ final class TeacherRescheduleAttentionReadService {
              INNER JOIN {$p}students s ON s.id=r.student_id
              LEFT JOIN {$p}courses c ON c.id=l.course_id
              LEFT JOIN {$p}instruments i ON i.id=c.instrument_id
-             WHERE r.teacher_id=%d AND (r.state IN ('rejected','failed') OR (r.state='pending' AND r.expires_at IS NOT NULL AND r.expires_at<=UTC_TIMESTAMP()))
+             WHERE r.teacher_id=%d AND (r.state IN ('rejected','failed') OR (r.state='pending' AND ".LessonRescheduleService::expiredSqlCondition('r')."))
                AND NOT EXISTS (SELECT 1 FROM {$p}lesson_reschedule_proposals newer WHERE newer.lesson_id=r.lesson_id AND newer.id>r.id)
              ORDER BY COALESCE(r.decided_at,r.expires_at) DESC,r.id DESC LIMIT 20",
             $teacherId
@@ -51,7 +51,7 @@ final class TeacherRescheduleAttentionReadService {
             $ended=strtotime((string)$row->current_end_utc.' UTC')<=$now;
             $kind=(string)($row->proposal_reason??'')==='teacher_replacement_proposed'?'replacement':($lifecycle==='completed'||$ended?'replacement':'reschedule');
             $state=(string)$row->proposal_state;
-            $expired=$state==='pending'&&(string)($row->expires_at??'')!==''&&strtotime((string)$row->expires_at.' UTC')<=$now;
+            $expired=$state==='pending'&&LessonRescheduleService::proposalExpired((string)$row->proposed_starts_at_utc,$row->expires_at===null?null:(string)$row->expires_at,$now);
             $result[]=array(
                 'proposal_id'=>(int)$row->proposal_id,
                 'proposal_uid'=>(string)$row->proposal_uid,
@@ -101,7 +101,7 @@ final class TeacherRescheduleAttentionReadService {
              INNER JOIN {$p}students s ON s.id=r.student_id
              LEFT JOIN {$p}courses c ON c.id=l.course_id
              LEFT JOIN {$p}instruments i ON i.id=c.instrument_id
-             WHERE r.teacher_id=%d AND r.state='pending' AND (r.expires_at IS NULL OR r.expires_at>UTC_TIMESTAMP())
+             WHERE r.teacher_id=%d AND r.state='pending' AND ".LessonRescheduleService::pendingSqlCondition('r')."
              ORDER BY r.proposed_starts_at_utc,r.id LIMIT 20",
             $teacherId
         ));

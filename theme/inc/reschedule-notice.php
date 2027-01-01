@@ -89,7 +89,8 @@ function dzn_theme_student_reschedule_status() {
 		? sanitize_key( wp_unslash( $_GET['reschedule_code'] ) )
 		: '';
 	$messages = dzn_theme_student_reschedule_status_messages();
-	if ( isset( $messages[ $code ] ) ) {
+	$expected_tone = 'ok' === $status ? 'success' : 'error';
+	if ( isset( $messages[ $code ] ) && (string) $messages[ $code ][0] === $expected_tone ) {
 		return array( 'tone' => (string) $messages[ $code ][0], 'message' => (string) $messages[ $code ][1] );
 	}
 	if ( 'ok' === $status ) {

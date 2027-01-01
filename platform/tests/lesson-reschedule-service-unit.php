@@ -134,6 +134,19 @@ namespace {
     $afterExpiry = $expiryService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-admin-0006');
     $fail('a fresh proposal is accepted after an expired proposal is closed', $afterExpiry['state'] === 'pending' && count($expiryStore->proposals) === 2 && (string) $expiryStore->proposals[1]->state === 'pending');
 
+    // Effective expiry is min(expires_at, proposed start): a future stored expires_at cannot
+    // advertise an already-past proposed time as actionable.
+    foreach (array('accept', 'reject') as $boundaryDecision) {
+        $boundaryStore = new FakeRescheduleStore(); $boundaryStore->context = $context();
+        $boundaryService = new LessonRescheduleService($boundaryStore, static fn() => array(), $adminCommit, static fn() => time(), static fn() => true);
+        $boundaryProposal = $boundaryService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-boundary-' . $boundaryDecision);
+        $boundaryStore->proposals[0]->expires_at = gmdate('Y-m-d H:i:s', time() + 3600);
+        $boundaryStore->proposals[0]->proposed_starts_at_utc = gmdate('Y-m-d H:i:s', time() - 60);
+        $threw = false; try { $boundaryService->decideForStudent(9, (string) $boundaryProposal['proposal_uid'], $boundaryDecision, 'decision-key-boundary-' . $boundaryDecision); } catch (Throwable $e) { $threw = $e->getMessage() === 'reschedule_proposal_expired'; }
+        $fail('proposed-start boundary expires a pending proposal while expires_at is still in the future for ' . $boundaryDecision, $threw && (string) $boundaryStore->proposals[0]->state === 'failed' && (string) $boundaryStore->proposals[0]->failure_code === 'reschedule_proposal_expired' && $boundaryStore->calendarJobs === array());
+    }
+    $fail('central effective expiry rule recognizes both stored expiry and proposed start', LessonRescheduleService::proposalExpired(gmdate('Y-m-d H:i:s', time() - 1), gmdate('Y-m-d H:i:s', time() + 3600), time()) === true && LessonRescheduleService::proposalExpired(gmdate('Y-m-d H:i:s', time() + 3600), gmdate('Y-m-d H:i:s', time() - 1), time()) === true && LessonRescheduleService::proposalExpired(gmdate('Y-m-d H:i:s', time() + 3600), gmdate('Y-m-d H:i:s', time() + 3600), time()) === false && str_contains(LessonRescheduleService::pendingSqlCondition('r'), 'r.proposed_starts_at_utc>UTC_TIMESTAMP()') && str_contains(LessonRescheduleService::pendingSqlCondition('r'), 'r.expires_at>UTC_TIMESTAMP()'));
+
     $store->studentConflicts = array(array('lesson_id' => 12));
     $conflictService = new LessonRescheduleService($store, static fn() => array(), $commit, static fn() => time(), static fn() => true);
     $threw = false; try { $conflictService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-0003'); } catch (Throwable $e) { $threw = $e->getMessage() === 'student_slot_conflict'; }
@@ -158,16 +171,25 @@ namespace {
         && $acceptedEvent->command_key_digest === hash('sha256', 'decision-key-0001')
         && $acceptedEvent->proposed_starts_at_utc === (string) $store->proposals[0]->proposed_starts_at_utc);
     $replay = $service->decideForStudent(9, (string) $store->proposals[0]->uid, 'accept', 'decision-key-0001');
-    $fail('repeated decision is idempotent', $replay['idempotent'] === true && count($commits) === 1);
+    $fail('repeated decision is idempotent and returns persisted kind', $replay['idempotent'] === true && $replay['state'] === 'accepted' && ($replay['kind'] ?? '') === 'reschedule' && count($commits) === 1);
     $threw = false; try { $service->decideForStudent(9, (string) $store->proposals[0]->uid, 'reject', 'decision-key-0002'); } catch (Throwable $e) { $threw = $e->getMessage() === 'reschedule_proposal_already_decided'; }
     $fail('a second concurrent decision cannot move an accepted proposal', $threw);
+    $threw = false; try { $service->decideForStudent(9, (string) $store->proposals[0]->uid, 'reject', 'decision-key-0001'); } catch (Throwable $e) { $threw = $e->getMessage() === 'reschedule_proposal_already_decided'; }
+    $fail('a decision key cannot be replayed with a different submitted verb', $threw && count($commits) === 1 && (string) $store->proposals[0]->state === 'accepted');
+    $secondProposal = $service->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-conflict-0001');
+    $threw = false; try { $service->decideForStudent(9, (string) $secondProposal['proposal_uid'], 'accept', 'decision-key-0001'); } catch (Throwable $e) { $threw = $e->getMessage() === 'reschedule_proposal_already_decided'; }
+    $fail('reusing a decision key for a different proposal is refused without moving it', $threw && (string) $store->proposals[1]->state === 'pending' && count($commits) === 1);
 
     $store2 = new FakeRescheduleStore(); $store2->context = $context(); $commits2 = array();
     $service2 = new LessonRescheduleService($store2, static fn() => array(), static function (array $payload) use (&$commits2): array { $commits2[] = $payload; return array('schedule_version_id' => 100); }, static fn() => time(), static fn() => true);
     $p2 = $service2->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-0010');
     $rejected = $service2->decideForStudent(9, (string) $store2->proposals[0]->uid, 'reject', 'decision-key-0010');
-    $fail('rejection never commits schedule authority', $rejected['state'] === 'rejected' && $commits2 === array());
+    $fail('rejection never commits schedule authority and returns persisted kind', $rejected['state'] === 'rejected' && ($rejected['kind'] ?? '') === 'reschedule' && $commits2 === array());
     $fail('rejection queues only the retained Teacher email and SMS notices', count($store2->notifications) === 2 && $store2->notifications[0]->event_type === 'rejected' && $store2->notifications[0]->audience === 'teacher' && $store2->notifications[0]->channel === 'email' && $store2->notifications[1]->event_type === 'rejected' && $store2->notifications[1]->audience === 'teacher' && $store2->notifications[1]->channel === 'sms');
+    $rejectReplay = $service2->decideForStudent(9, (string) $store2->proposals[0]->uid, 'reject', 'decision-key-0010');
+    $fail('rejection replay is exact and preserves rejected state and kind without duplicate notices', $rejectReplay['idempotent'] === true && $rejectReplay['state'] === 'rejected' && ($rejectReplay['kind'] ?? '') === 'reschedule' && count($store2->notifications) === 2);
+    $threw = false; try { $service2->decideForStudent(9, (string) $store2->proposals[0]->uid, 'accept', 'decision-key-0010'); } catch (Throwable $e) { $threw = $e->getMessage() === 'reschedule_proposal_already_decided'; }
+    $fail('a rejected proposal cannot report acceptance when its key is replayed with accept', $threw && $commits2 === array());
 
     $store3 = new FakeRescheduleStore(); $store3->context = $context(); $stale = $context(); $stale->schedule_version_id = 72;
     $service3 = new LessonRescheduleService($store3, static fn() => array(), static fn(array $p): array => array('schedule_version_id' => 101), static fn() => time(), static fn() => true);
@@ -244,6 +266,15 @@ namespace {
     $fail('provider recovery completes the same job without a second schedule revision', (string) $store->calendarJobs[0]->state === 'completed' && count($commits) === 1);
 
     $fail('accepted reschedule moves its protected commercial interval', str_contains((string) file_get_contents(dirname(__DIR__, 2) . '/platform/src/Core/Application/CommercialCapacityAuthority.php'), 'reviseForReschedule') && str_contains((string) file_get_contents(dirname(__DIR__, 2) . '/platform/src/Core/Application/CanonicalLessonScheduleService.php'), 'reviseForReschedule'));
+
+    require_once dirname(__DIR__, 2) . '/platform/src/Portals/LessonRescheduleController.php';
+    $studentCode = new ReflectionMethod(\Delnavazan\Platform\Portals\LessonRescheduleController::class, 'student_code');
+    $studentCode->setAccessible(true);
+    $fail('controlled outcome vocabulary keeps known refusal codes', $studentCode->invoke(null, new InvalidArgumentException('teacher_unavailable')) === 'teacher_unavailable');
+    $fail('controlled outcome vocabulary maps unknown slug-shaped exceptions to the generic fallback', $studentCode->invoke(null, new InvalidArgumentException('crafted_slug_exception_value')) === 'reschedule_failed');
+    $decisionOutcome = new ReflectionMethod(\Delnavazan\Platform\Portals\LessonRescheduleController::class, 'studentDecisionOutcome');
+    $decisionOutcome->setAccessible(true);
+    $fail('persisted rejection drives outcome regardless of submitted verb', $decisionOutcome->invoke(null, array('state' => 'rejected', 'kind' => 'replacement')) === array('replacement_rejected', false) && $decisionOutcome->invoke(null, array('state' => 'accepted', 'kind' => 'reschedule')) === array('reschedule_accepted', false) && $decisionOutcome->invoke(null, array('state' => 'rejected', 'kind' => 'reschedule')) === array('reschedule_rejected', false) && $decisionOutcome->invoke(null, array('state' => 'accepted', 'kind' => 'replacement')) === array('replacement_accepted', false) && $decisionOutcome->invoke(null, array('state' => 'failed', 'kind' => 'reschedule')) === array('reschedule_failed', true));
 
     echo "Lesson reschedule service unit passed\n";
 }

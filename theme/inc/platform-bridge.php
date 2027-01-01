@@ -2553,6 +2553,89 @@ function dzn_theme_platform_owner_followups_data() {
 	return $data;
 }
 
+/**
+ * Localized Teacher recovery copy for a rejected, expired or failed reschedule proposal.
+ *
+ * @return array{message:string,due:string,primary:string,request_kind:string,escalated:bool,failed:bool,expired:bool,retryable:bool,failure_code:string}
+ */
+function dzn_theme_platform_teacher_reschedule_attention_copy( array $declined, string $proposed_when ) {
+	$rejections = max( 1, (int) ( $declined['rejection_count'] ?? 1 ) );
+	$escalated = $rejections >= 3;
+	$request_kind = (string) ( $declined['request_kind'] ?? 'reschedule' );
+	$proposal_state = (string) ( $declined['proposal_state'] ?? '' );
+	$failed = 'failed' === $proposal_state;
+	$expired = 'expired' === $proposal_state;
+	$failure_code = (string) ( $declined['failure_code'] ?? '' );
+	$failure_messages = array(
+		'teacher_unavailable' => array( 'در زمان بررسی دوباره، این زمان خارج از ساعات در دسترس مدرس بود؛ جلسه بدون تغییر ماند. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.', true ),
+		'stale_schedule_version' => array( 'زمان کلاس هم‌زمان تغییر کرده بود و پیشنهاد قبلی منقضی شد. صفحه را تازه کنید و در صورت نیاز زمان تازه‌ای پیشنهاد دهید.', true ),
+		'student_slot_conflict' => array( 'زمان پیشنهادی با کلاس دیگری از هنرجو تداخل داشت؛ جلسه بدون تغییر ماند. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.', true ),
+		'teacher_slot_conflict' => array( 'زمان پیشنهادی با کلاس دیگری از مدرس تداخل داشت؛ جلسه بدون تغییر ماند. زمان تازه‌ای پیشنهاد دهید.', true ),
+		'reschedule_proposal_expired' => array( 'مهلت پاسخ هنرجو به این پیشنهاد به پایان رسید؛ جلسه بدون تغییر ماند. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.', true ),
+		'reschedule_start_not_future' => array( 'زمان پیشنهادی گذشته است؛ جلسه بدون تغییر ماند. زمان تازه‌ای در آینده پیشنهاد دهید.', true ),
+		'schedule_start_not_future' => array( 'زمان جلسه دیگر در آینده نیست و از این مسیر قابل تغییر زمان نیست. با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'schedule_unchanged' => array( 'زمان پیشنهادی با زمان فعلی کلاس یکسان بود؛ جلسه بدون تغییر ماند. زمان دیگری پیشنهاد دهید.', true ),
+		'term_not_current' => array( 'ترم این جلسه دیگر جاری نیست؛ تغییر زمان از پرتال مدرس ممکن نیست. با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'stale_teacher_assignment' => array( 'دسترسی مدرس این جلسه تغییر کرده است؛ پیش از هر اقدام با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'teacher_not_available' => array( 'دسترسی مدرس برای این تغییر زمان فعال نیست؛ جلسه بدون تغییر ماند. با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'lesson_not_schedulable' => array( 'این جلسه دیگر قابل تغییر زمان نیست؛ با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'delivery_outcome_exists' => array( 'برای این جلسه گزارش برگزاری ثبت شده و تغییر زمان آن مجاز نیست؛ با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'enrolment_not_schedulable' => array( 'ثبت‌نام این جلسه قابل تغییر زمان نیست؛ با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'canonical_lesson_required' => array( 'این جلسه در وضعیت معتبر زمان‌بندی برای تغییر زمان نیست؛ با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'canonical_enrolment_required' => array( 'ثبت‌نام این جلسه در وضعیت معتبر تغییر زمان نیست؛ با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'protected_interval_mismatch' => array( 'این زمان با یک تعهد ظرفیت ثبت‌شدهٔ کلاس مغایرت داشت؛ جلسه بدون تغییر ماند. با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'protected_interval_missing' => array( 'این زمان با یک تعهد ظرفیت ثبت‌شدهٔ کلاس مغایرت داشت؛ جلسه بدون تغییر ماند. با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'protected_interval_teacher_mismatch' => array( 'این زمان با یک تعهد ظرفیت ثبت‌شدهٔ کلاس مغایرت داشت؛ جلسه بدون تغییر ماند. با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'commercial_capacity_integrity_conflict' => array( 'این زمان با یک تعهد ظرفیت ثبت‌شدهٔ کلاس مغایرت داشت؛ جلسه بدون تغییر ماند. با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'canonical_lesson_integrity_conflict' => array( 'وضعیت این جلسه نیازمند بررسی مدیر آموزشگاه است؛ پیش از ارسال زمان تازه با مدیر هماهنگ کنید.', false ),
+		'canonical_schedule_integrity_conflict' => array( 'وضعیت زمان‌بندی این جلسه نیازمند بررسی مدیر آموزشگاه است؛ پیش از ارسال زمان تازه با مدیر هماهنگ کنید.', false ),
+		'direct_term_checkout_open' => array( 'وضعیت پرداخت این ترم در حال نهایی‌شدن است؛ با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'replacement_attendance_unresolved' => array( 'پیش از ثبت جلسهٔ جبرانی باید وضعیت حضور هنرجو روشن شود؛ با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'replacement_entitlement_exhausted' => array( 'سهمیهٔ جلسات جبرانی این ترم تمام شده است؛ با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'replacement_allocation_exhausted' => array( 'سهمیهٔ جلسات جبرانی این ترم تمام شده است؛ با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'replacement_already_issued' => array( 'برای این جلسه پیش‌تر جلسهٔ جبرانی صادر شده است؛ زمان تازه ارسال نکنید و با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'replacement_already_confirmed' => array( 'زمان جلسهٔ جبرانی این جلسه پیش‌تر تأیید شده است؛ زمان تازه ارسال نکنید.', false ),
+		'replacement_not_owed_delivered' => array( 'بر اساس گزارش معتبر این کلاس برگزار شده و جلسهٔ جبرانی مجاز نیست؛ با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'replacement_academy_owed' => array( 'این جلسه باید از مسیر جبران آموزشگاه بررسی شود؛ با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'attendance_outcome_disputed' => array( 'وضعیت حضور این جلسه مورد اعتراض است؛ با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'attendance_outcome_final' => array( 'وضعیت حضور این جلسه قطعی شده است؛ با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'replacement_origin_not_eligible' => array( 'این جلسه شرایط صدور جلسهٔ جبرانی را ندارد؛ با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'replacement_origin_already_claimed' => array( 'برای این جلسه پیش‌تر جلسهٔ جبرانی ایجاد شده است؛ با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'replacement_commit_result_invalid' => array( 'ثبت جلسهٔ جبرانی کامل نشد؛ پیش از تلاش دوباره با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'reschedule_system_actor_unconfigured' => array( 'سامانهٔ زمان‌بندی برای این تغییر آماده نیست؛ با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'reschedule_system_actor_invalid' => array( 'سامانهٔ زمان‌بندی برای این تغییر آماده نیست؛ با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'replacement_system_actor_unconfigured' => array( 'سامانهٔ جلسهٔ جبرانی برای این تغییر آماده نیست؛ با مدیر آموزشگاه هماهنگ کنید.', false ),
+		'replacement_system_actor_invalid' => array( 'سامانهٔ جلسهٔ جبرانی برای این تغییر آماده نیست؛ با مدیر آموزشگاه هماهنگ کنید.', false ),
+	);
+	$failure = $failure_messages[ $failure_code ] ?? array( 'پیشنهاد قبلی به دلیل محدودیتی بسته شد و جلسه بدون تغییر ماند. پیش از ارسال زمان تازه، علت را با مدیر آموزشگاه بررسی کنید.', false );
+	$failure_message = (string) $failure[0];
+	$failure_retryable = ! empty( $failure[1] );
+	$reason_message = $expired
+		? 'مهلت پاسخ هنرجو به پیشنهاد قبلی به پایان رسید و جلسه بدون تغییر ماند. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.'
+		: ( $failed
+			? $failure_message
+			: 'هنرجو زمان پیشنهادی ' . $proposed_when . ' را رد کرد. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.' );
+	if ( $escalated ) {
+		$message = 'هنرجو سه بار زمان پیشنهادی را رد کرده است. این مورد به مدیر ارجاع شده تا زمان کلاس را بررسی و در صورت نیاز دستی اصلاح کند. تا هماهنگی مدیر زمان تازه نفرستید.';
+		if ( $failed || $expired ) { $message .= ' علت بسته‌شدن پیشنهاد اخیر: ' . $reason_message; }
+	} else {
+		$message = $reason_message;
+	}
+	$retryable = ! $escalated && ( $failed ? $failure_retryable : true );
+	$terminal_failure = $failed && ! $failure_retryable;
+	return array(
+		'message' => $message,
+		'due' => $escalated ? 'ارجاع به مدیر' : ( $terminal_failure ? 'نیازمند بررسی مدیر' : 'نیازمند زمان تازه' ),
+		'primary' => $escalated ? 'در انتظار اقدام مدیر' : ( $terminal_failure ? 'بررسی با مدیر آموزشگاه' : ( 'replacement' === $request_kind ? 'ارسال زمان جلسهٔ جبرانی' : 'ارسال زمان تازه' ) ),
+		'request_kind' => $request_kind,
+		'escalated' => $escalated,
+		'failed' => $failed,
+		'expired' => $expired,
+		'retryable' => $retryable,
+		'failure_code' => $failure_code,
+	);
+}
+
 function dzn_theme_platform_teacher_model( $screen ) {
 	$support = function_exists( 'dzn_theme_support_view_context' ) ? dzn_theme_support_view_context() : null;
 	if ( null !== $support && 'teacher' === (string) ( $support['kind'] ?? '' ) ) {
@@ -3515,38 +3598,17 @@ function dzn_theme_platform_teacher_model( $screen ) {
 		try {
 			foreach ( ( new $reschedule_read_class() )->own() as $declined ) {
 				if ( ! is_array( $declined ) ) { continue; }
-				$rejections = max( 1, (int) ( $declined['rejection_count'] ?? 1 ) );
-				$escalated = $rejections >= 3;
-				$request_kind = (string) ( $declined['request_kind'] ?? 'reschedule' );
-				$can_reschedule = ! $escalated
+				$proposed_when = dzn_theme_platform_calendar_time( (string) ( $declined['proposed_starts_at_utc'] ?? '' ), $teacher_timezone, $teacher_calendar, $teacher_locale, 'datetime' );
+				$detail = dzn_theme_platform_teacher_reschedule_attention_copy( $declined, $proposed_when );
+				$request_kind = (string) $detail['request_kind'];
+				$escalated = ! empty( $detail['escalated'] );
+				$failed = ! empty( $detail['failed'] );
+				$expired = ! empty( $detail['expired'] );
+				$can_reschedule = ! empty( $detail['retryable'] )
 					&& in_array( (string) ( $declined['lifecycle_state'] ?? '' ), array( 'authorised', 'completed' ), true )
 					&& empty( $declined['has_outcome'] )
 					&& '' !== (string) ( $declined['lesson_uid'] ?? '' )
 					&& '' !== (string) ( $declined['schedule_version_uid'] ?? '' );
-				$proposed_when = dzn_theme_platform_calendar_time( (string) ( $declined['proposed_starts_at_utc'] ?? '' ), $teacher_timezone, $teacher_calendar, $teacher_locale, 'datetime' );
-				$proposal_state = (string) ( $declined['proposal_state'] ?? '' );
-				$failed = 'failed' === $proposal_state;
-				$expired = 'expired' === $proposal_state;
-				$failure_code = (string) ( $declined['failure_code'] ?? '' );
-				$failure_messages = array(
-					'teacher_unavailable' => 'در زمان بررسی دوباره، این زمان خارج از ساعات در دسترس مدرس بود؛ جلسه بدون تغییر ماند. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.',
-					'stale_schedule_version' => 'زمان کلاس هم‌زمان تغییر کرده بود و پیشنهاد قبلی منقضی شد. صفحه را تازه کنید و در صورت نیاز زمان تازه‌ای پیشنهاد دهید.',
-					'student_slot_conflict' => 'زمان پیشنهادی با کلاس دیگری از هنرجو تداخل داشت؛ جلسه بدون تغییر ماند. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.',
-					'teacher_slot_conflict' => 'زمان پیشنهادی با کلاس دیگری از مدرس تداخل داشت؛ جلسه بدون تغییر ماند. زمان تازه‌ای پیشنهاد دهید.',
-					'reschedule_proposal_expired' => 'مهلت پاسخ هنرجو به این پیشنهاد به پایان رسید؛ جلسه بدون تغییر ماند. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.',
-					'protected_interval_mismatch' => 'این زمان با یک تعهد ظرفیت ثبت‌شدهٔ کلاس مغایرت داشت؛ جلسه بدون تغییر ماند. با مدیر آموزشگاه هماهنگ کنید.',
-					'protected_interval_missing' => 'این زمان با یک تعهد ظرفیت ثبت‌شدهٔ کلاس مغایرت داشت؛ جلسه بدون تغییر ماند. با مدیر آموزشگاه هماهنگ کنید.',
-					'protected_interval_teacher_mismatch' => 'این زمان با یک تعهد ظرفیت ثبت‌شدهٔ کلاس مغایرت داشت؛ جلسه بدون تغییر ماند. با مدیر آموزشگاه هماهنگ کنید.',
-					'commercial_capacity_integrity_conflict' => 'این زمان با یک تعهد ظرفیت ثبت‌شدهٔ کلاس مغایرت داشت؛ جلسه بدون تغییر ماند. با مدیر آموزشگاه هماهنگ کنید.',
-					'teacher_not_available' => 'دسترسی مدرس برای این تغییر زمان فعال نیست؛ جلسه بدون تغییر ماند. با مدیر آموزشگاه هماهنگ کنید.',
-				);
-				$message = $escalated
-					? 'هنرجو سه بار زمان پیشنهادی را رد کرده است. این مورد به مدیر ارجاع شده تا زمان کلاس را بررسی و در صورت نیاز دستی اصلاح کند. تا هماهنگی مدیر زمان تازه نفرستید.'
-					: ( $expired
-						? 'مهلت پاسخ هنرجو به پیشنهاد قبلی به پایان رسید و جلسه بدون تغییر ماند. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.'
-						: ( $failed
-							? ( $failure_messages[ $failure_code ] ?? 'پیشنهاد قبلی به دلیل محدودیت سامانه بسته شد و جلسه بدون تغییر ماند. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.' )
-							: 'هنرجو زمان پیشنهادی ' . $proposed_when . ' را رد کرد. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.' ) );
 				$rescheduleAttention[] = array(
 					'ref' => 'declined-' . (int) ( $declined['proposal_id'] ?? 0 ),
 					'action_available' => true,
@@ -3554,9 +3616,9 @@ function dzn_theme_platform_teacher_model( $screen ) {
 					'state' => 'reschedule_declined',
 					'title' => $expired ? 'مهلت پیشنهاد زمان تمام شد' : ( $failed ? 'پیشنهاد زمان بسته شد' : 'زمان پیشنهادی رد شد' ),
 					'context' => trim( (string) ( $declined['student'] ?? '' ) . ( '' !== (string) ( $declined['course'] ?? '' ) ? ' · ' . (string) $declined['course'] : '' ) ),
-					'message' => $message,
-					'due' => $escalated ? 'ارجاع به مدیر' : 'نیازمند زمان تازه',
-					'primary' => $escalated ? 'در انتظار اقدام مدیر' : ( 'replacement' === $request_kind ? 'ارسال زمان جلسهٔ جبرانی' : 'ارسال زمان تازه' ),
+					'message' => (string) $detail['message'],
+					'due' => (string) $detail['due'],
+					'primary' => (string) $detail['primary'],
 					'request_kind' => $request_kind,
 					'lesson_uid' => (string) ( $declined['lesson_uid'] ?? '' ),
 					'schedule_version_uid' => (string) ( $declined['schedule_version_uid'] ?? '' ),

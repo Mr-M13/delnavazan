@@ -3,6 +3,7 @@ namespace Delnavazan\Platform\Core\Infrastructure\Repository;
 
 use Delnavazan\Platform\Portals\PortalReadQuery;
 
+use Delnavazan\Platform\Core\Application\LessonRescheduleService;
 use Delnavazan\Platform\Core\Application\LessonRescheduleStore;
 use Delnavazan\Platform\Core\Application\TermReplacementAllocationRule;
 
@@ -23,9 +24,9 @@ final class LessonRescheduleRepository implements LessonRescheduleStore {
     public function proposalByCommandDigest(string $digest):?object{return $this->one("SELECT * FROM {$this->p}lesson_reschedule_proposals WHERE command_key_digest=%s LIMIT 1",$digest);}
     public function proposalByDecisionDigest(string $digest):?object{return $this->one("SELECT * FROM {$this->p}lesson_reschedule_proposals WHERE decision_key_digest=%s LIMIT 1",$digest);}
     public function proposal(int $id,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}lesson_reschedule_proposals WHERE id=%d LIMIT 1".($lock?' FOR UPDATE':''),$id);}
-    public function pendingForStudent(int $studentId):array{return $this->rows("SELECT * FROM {$this->p}lesson_reschedule_proposals WHERE student_id=%d AND state='pending' AND (expires_at IS NULL OR expires_at>UTC_TIMESTAMP()) ORDER BY created_at,id",$studentId);}
+    public function pendingForStudent(int $studentId):array{return $this->rows("SELECT * FROM {$this->p}lesson_reschedule_proposals WHERE student_id=%d AND state='pending' AND ".LessonRescheduleService::pendingSqlCondition()." ORDER BY created_at,id",$studentId);}
     public function pendingForLesson(int $lessonId,bool $lock=false):?object{return $this->one("SELECT * FROM {$this->p}lesson_reschedule_proposals WHERE lesson_id=%d AND state='pending' ORDER BY id DESC LIMIT 1".($lock?' FOR UPDATE':''),$lessonId);}
-    public function pendingForTeacher(int $teacherId):array{return $this->rows("SELECT * FROM {$this->p}lesson_reschedule_proposals WHERE teacher_id=%d AND state='pending' AND (expires_at IS NULL OR expires_at>UTC_TIMESTAMP()) ORDER BY created_at,id",$teacherId);}
+    public function pendingForTeacher(int $teacherId):array{return $this->rows("SELECT * FROM {$this->p}lesson_reschedule_proposals WHERE teacher_id=%d AND state='pending' AND ".LessonRescheduleService::pendingSqlCondition()." ORDER BY created_at,id",$teacherId);}
     public function proposalRejectionCount(int $lessonId):int{return(int)$this->scalar("SELECT COUNT(*) FROM {$this->p}lesson_reschedule_proposals WHERE lesson_id=%d AND state='rejected'",$lessonId);}
 
     /**

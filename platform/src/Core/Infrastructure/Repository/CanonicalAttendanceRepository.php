@@ -117,7 +117,7 @@ final class CanonicalAttendanceRepository {
         $where=array(
             "c.state IN ('open','ready_for_review','settlement_pending')",
             "(v.id IS NULL OR (v.applicable_slot=1 AND v.superseded_at IS NULL))",
-            "NOT EXISTS (SELECT 1 FROM {$this->p}lesson_reschedule_proposals rp WHERE rp.lesson_id=c.lesson_id AND rp.created_at>=c.created_at AND (rp.state IN ('committing','accepted') OR (rp.state='pending' AND (rp.expires_at IS NULL OR rp.expires_at>UTC_TIMESTAMP()))))",
+            "NOT EXISTS (SELECT 1 FROM {$this->p}lesson_reschedule_proposals rp WHERE rp.lesson_id=c.lesson_id AND rp.created_at>=c.created_at AND (rp.state IN ('committing','accepted') OR (rp.state='pending' AND ".\Delnavazan\Platform\Core\Application\LessonRescheduleService::pendingSqlCondition('rp').")))",
         );
         $params=array();
         $q=trim((string)($filters['q']??''));
@@ -152,7 +152,7 @@ final class CanonicalAttendanceRepository {
         global $wpdb;$limit=max(1,min(250,$limit));
         // A pending or accepted replacement proposal is an in-progress party-led resolution. It is
         // deliberately not an administrator review item; three rejections/exhaustion remain visible.
-        return $wpdb->get_results("SELECT c.* FROM {$this->p}canonical_attendance_cases c LEFT JOIN {$this->p}canonical_lesson_schedule_versions v ON v.id=c.schedule_version_id AND v.lesson_id=c.lesson_id WHERE c.state IN ('open','ready_for_review','settlement_pending') AND (v.id IS NULL OR (v.applicable_slot=1 AND v.superseded_at IS NULL)) AND NOT EXISTS (SELECT 1 FROM {$this->p}lesson_reschedule_proposals rp WHERE rp.lesson_id=c.lesson_id AND rp.created_at>=c.created_at AND (rp.state IN ('committing','accepted') OR (rp.state='pending' AND (rp.expires_at IS NULL OR rp.expires_at>UTC_TIMESTAMP())))) ORDER BY c.occurrence_start_utc ASC,c.id ASC LIMIT {$limit}")?:array();
+        return $wpdb->get_results("SELECT c.* FROM {$this->p}canonical_attendance_cases c LEFT JOIN {$this->p}canonical_lesson_schedule_versions v ON v.id=c.schedule_version_id AND v.lesson_id=c.lesson_id WHERE c.state IN ('open','ready_for_review','settlement_pending') AND (v.id IS NULL OR (v.applicable_slot=1 AND v.superseded_at IS NULL)) AND NOT EXISTS (SELECT 1 FROM {$this->p}lesson_reschedule_proposals rp WHERE rp.lesson_id=c.lesson_id AND rp.created_at>=c.created_at AND (rp.state IN ('committing','accepted') OR (rp.state='pending' AND ".\Delnavazan\Platform\Core\Application\LessonRescheduleService::pendingSqlCondition('rp')."))) ORDER BY c.occurrence_start_utc ASC,c.id ASC LIMIT {$limit}")?:array();
     }
     /** Current applicable settlement_pending cases, oldest occurrence first, for bounded recovery. */
     public function pendingSettlementCases(int $limit=25):array{

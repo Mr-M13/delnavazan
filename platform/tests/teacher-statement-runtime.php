@@ -486,27 +486,30 @@ wp_set_current_user(1);
 $chainE = dzn_u_fix_chain($fixture);
 $chainF = dzn_u_fix_chain($fixture);
 $chainG = dzn_u_fix_chain($fixture);
+$chainH = dzn_u_fix_chain($fixture);
 $teacherE = (int) $chainE['teacher_id'];
 $teacherF = (int) $chainF['teacher_id'];
 $teacherG = (int) $chainG['teacher_id'];
-foreach (array($teacherE, $teacherF, $teacherG) as $correctionTeacher) {
+$teacherH = (int) $chainH['teacher_id'];
+foreach (array($teacherE, $teacherF, $teacherG, $teacherH) as $correctionTeacher) {
     $wpdb->update($p . 'teachers', array('timezone' => 'UTC'), array('id' => $correctionTeacher));
 }
 $userE = dzn_ts_link_teacher($teacherE, 'ts-teacher-e-' . $suffix);
 $userF = dzn_ts_link_teacher($teacherF, 'ts-teacher-f-' . $suffix);
 $userG = dzn_ts_link_teacher($teacherG, 'ts-teacher-g-' . $suffix);
-dzn_u_fix_assert($userE > 0 && $userF > 0 && $userG > 0, 'the correction scenario Teacher principals must exist');
-foreach (array(array($teacherE, 'ts-rate-e'), array($teacherF, 'ts-rate-f'), array($teacherG, 'ts-rate-g')) as $rateSpec) {
+$userH = dzn_ts_link_teacher($teacherH, 'ts-teacher-h-' . $suffix);
+dzn_u_fix_assert($userE > 0 && $userF > 0 && $userG > 0 && $userH > 0, 'the correction scenario Teacher principals must exist');
+foreach (array(array($teacherE, 'ts-rate-e'), array($teacherF, 'ts-rate-f'), array($teacherG, 'ts-rate-g'), array($teacherH, 'ts-rate-h')) as $rateSpec) {
     dzn_u_fix_rate((int) $rateSpec[0], array(
         'scope_kind' => 'teacher', 'course_scope_id' => 0, 'amount_minor' => 12000, 'currency' => 'AUD',
         'effective_from' => gmdate('Y-m-d H:i:s', time() - 3600), 'compensation_basis' => 'per_session',
     ), (string) $rateSpec[1]);
 }
 $correctionOccurrences = array(
-    'e' => dzn_u_fix_occurrence($chainE, $fixture, 'ts-e-1', 2, 1),
-    'f' => dzn_u_fix_occurrence($chainF, $fixture, 'ts-f-1', 2, 1),
-    'g1' => dzn_u_fix_occurrence($chainG, $fixture, 'ts-g-1', 2, 1),
-    'g2' => dzn_u_fix_occurrence($chainG, $fixture, 'ts-g-2', 2, 1),
+    'e' => dzn_u_fix_occurrence($chainE, $fixture, 'ts-e-1', 2, 1, false),
+    'f' => dzn_u_fix_occurrence($chainF, $fixture, 'ts-f-1', 2, 1, false),
+    'g1' => dzn_u_fix_occurrence($chainG, $fixture, 'ts-g-1', 2, 1, false),
+    'g2' => dzn_u_fix_occurrence($chainH, $fixture, 'ts-h-2', 2, 1, false),
 );
 dzn_u_fix_settle(array_values($correctionOccurrences));
 $attendance = new AdminAttendanceConfirmationService();

@@ -66,7 +66,7 @@ function dzn_u_fix_chain(array $fixture):array{
 }
 
 /** Issue and schedule one canonical occurrence; the chain's dedicated Teacher is never occupied twice. */
-function dzn_u_fix_occurrence(array $chain,array $fixture,string $label,int $leadSeconds=2,int $durationMinutes=30):array{
+function dzn_u_fix_occurrence(array $chain,array $fixture,string $label,int $leadSeconds=2,int $durationMinutes=30,bool $release=true):array{
     global $wpdb;$p=$wpdb->prefix.'dzn_';
     $lessonService=new CanonicalLessonAuthorityService();
     $scheduleService=new CanonicalLessonScheduleService();
@@ -77,7 +77,7 @@ function dzn_u_fix_occurrence(array $chain,array $fixture,string $label,int $lea
     $wall=gmdate('Y-m-d H:i:s',$start);
     $scheduled=$scheduleService->schedule($lessonId,(int)$chain['assignment_id'],array('schedule_timezone'=>'UTC','local_wall_date'=>substr($wall,0,10),'local_wall_time'=>substr($wall,11),'duration_minutes'=>$durationMinutes,'reason_code'=>'synthetic_schedule')+dzn_u_fix_evidence('u-schedule-'.$label),dzn_u_fix_key('schedule-'.$label));
     $version=$wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_lesson_schedule_versions WHERE id=%d",(int)$scheduled['schedule_version_id']));
-    $scheduleService->release($lessonId,array('expected_schedule_version_id'=>(int)$version->id,'reason_code'=>'synthetic_schedule_release')+dzn_u_fix_evidence('u-release-'.$label),dzn_u_fix_key('release-'.$label));
+    if($release)$scheduleService->release($lessonId,array('expected_schedule_version_id'=>(int)$version->id,'reason_code'=>'synthetic_schedule_release')+dzn_u_fix_evidence('u-release-'.$label),dzn_u_fix_key('release-'.$label));
     unset($fixture);
     return array('lesson_id'=>$lessonId,'schedule_version_id'=>(int)$version->id,'starts_at_utc'=>(string)$version->starts_at_utc,'ends_at_utc'=>(string)$version->ends_at_utc);
 }

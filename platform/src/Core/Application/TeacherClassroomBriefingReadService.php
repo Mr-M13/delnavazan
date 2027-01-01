@@ -6,6 +6,8 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\LessonRescheduleRepositor
 use Delnavazan\Platform\Core\Infrastructure\Repository\TeacherLessonNoteRepository;
 use Delnavazan\Platform\Portals\PortalPrincipalResolver;
 
+require_once __DIR__.'/LessonRescheduleService.php';
+
 /**
  * Read-only pre/post-class briefing for an owning Teacher.
  *

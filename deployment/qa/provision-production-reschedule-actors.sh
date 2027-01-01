@@ -42,6 +42,16 @@ set +e
 state="$(wp --path="$root" eval "eval(base64_decode('$code'));")"
 status=$?
 set -e
-printf 'RESCHEDULE_ACTORS_PROVISION=%s\n' "$state"
+normalized="$(printf '%s' "$state" | php -r '
+$raw=stream_get_contents(STDIN);
+try{$d=json_decode($raw,true,512,JSON_THROW_ON_ERROR);}catch(Throwable$e){exit(1);}
+if(!is_array($d)||array_is_list($d)||!isset($d["status"])||!is_string($d["status"]))exit(1);
+echo json_encode($d,JSON_UNESCAPED_SLASHES);
+' 2>/dev/null)" || normalized=''
+if [[ -z "$normalized" ]]; then
+  normalized='{"status":"refused","reason":"invalid_payload_output"}'
+  status=1
+fi
+printf 'RESCHEDULE_ACTORS_PROVISION=%s\n' "$normalized"
 exit "$status"
 REMOTE

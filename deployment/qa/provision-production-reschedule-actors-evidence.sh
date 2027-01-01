@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Filter combined provisioning stdout/stderr into deliberately sanitized artifact evidence.
-# Only the allowlisted outcome, backup-proof and guard-refusal lines are retained.
+# Validate and sanitize combined provisioning stdout/stderr onto a closed evidence schema.
 set -Eeuo pipefail
-tr -d '\r' | grep -E '^(RESCHEDULE_ACTORS_PROVISION=|MUTATION_BACKUP ok |FAIL  )' | cut -c1-4000 || true
+here="$(cd "$(dirname "$BASH_SOURCE")" && pwd)"
+exec php "$here/provision-production-reschedule-actors-evidence.php" "$@"

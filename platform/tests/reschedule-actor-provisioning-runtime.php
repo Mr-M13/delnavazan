@@ -5,7 +5,8 @@
  * Synthetic local data only. Runs the provisioning payload against real WordPress users,
  * capabilities, options, transactions, advisory locks and the three real actor guard classes.
  */
-if (getenv('DZN_RESCHEDULE_ACTOR_PROVISIONING_RUNTIME') !== 'authority'
+$mode = getenv('DZN_RESCHEDULE_ACTOR_PROVISIONING_RUNTIME');
+if (!in_array($mode, array('authority', 'connection_loss_attempt', 'connection_loss_verify'), true)
     || !defined('WP_CLI') || !WP_CLI
     || !in_array(wp_get_environment_type(), array('local', 'development'), true)) {
     fwrite(STDERR, "Reschedule actor provisioning runtime refused.\n");
@@ -34,6 +35,20 @@ function dzn_rap_expected(callable $call, string $expected, string $message): vo
     try { $call(); } catch (Throwable $error) { $caught = $error; }
     dzn_rap_assert($caught instanceof RuntimeException, $message . ' was accepted');
     dzn_rap_assert($caught->getMessage() === $expected, $message . ' failed with unexpected error: ' . $caught->getMessage());
+}
+function dzn_rap_db_connection(): mysqli {
+    $host = defined('DB_HOST') ? (string) DB_HOST : (string) getenv('WORDPRESS_DB_HOST');
+    $user = defined('DB_USER') ? (string) DB_USER : (string) getenv('WORDPRESS_DB_USER');
+    $pass = defined('DB_PASSWORD') ? (string) DB_PASSWORD : (string) getenv('WORDPRESS_DB_PASSWORD');
+    $name = defined('DB_NAME') ? (string) DB_NAME : (string) getenv('WORDPRESS_DB_NAME');
+    $port = 3306;
+    if (str_contains($host, ':')) {
+        [$host, $portText] = explode(':', $host, 2);
+        if (ctype_digit($portText)) $port = (int) $portText;
+    }
+    $conn = @new mysqli($host, $user, $pass, $name, $port);
+    if ($conn->connect_errno) throw new RuntimeException('runtime database second connection failed');
+    return $conn;
 }
 
 $options = array(
@@ -77,6 +92,43 @@ $reset = static function () use ($logins, $options): void {
 $assertAdminUnchanged = static function (array $before) use ($adminState): void {
     dzn_rap_assert($adminState() === $before, 'existing administrator account state must remain unchanged');
 };
+
+if ($mode === 'connection_loss_attempt') {
+    $reset();
+    $provId = (int) $GLOBALS['wpdb']->get_var('SELECT CONNECTION_ID()');
+    dzn_rap_assert($provId > 0, 'provisioning session id must be readable');
+    $killed = false;
+    $filter = static function ($query) use (&$killed, $provId) {
+        if (!$killed && preg_match('/^\s*(INSERT|UPDATE)\b/i', (string) $query) && str_contains((string) $query, 'dzn_reschedule_system_user_id')) {
+            $killed = true;
+            try {
+                $adminConn = dzn_rap_db_connection();
+                $adminConn->query('KILL ' . $provId);
+                $adminConn->close();
+            } catch (Throwable $error) {
+                fwrite(STDERR, "connection-kill fixture failed\n");
+            }
+        }
+        return $query;
+    };
+    add_filter('query', $filter, 1, 1);
+    $result = dzn_provision_reschedule_actors_run();
+    remove_filter('query', $filter, 1);
+    fwrite(STDERR, 'connection loss did not terminate provisioning: ' . json_encode($result) . "\n");
+    exit(2);
+}
+if ($mode === 'connection_loss_verify') {
+    foreach ($logins as $login) dzn_rap_assert(!(get_user_by('login', $login) instanceof WP_User), 'connection loss must not leave dedicated actor user: ' . $login);
+    foreach ($options as $option) dzn_rap_assert((int) get_option($option, 0) === 1, 'connection loss must leave old option unchanged: ' . $option);
+    $userCount = (int) $GLOBALS['wpdb']->get_var("SELECT COUNT(*) FROM {$GLOBALS['wpdb']->users}");
+    dzn_rap_assert($userCount === 1, 'connection loss must roll back every provisional user');
+    $markerCount = (int) $GLOBALS['wpdb']->get_var($GLOBALS['wpdb']->prepare("SELECT COUNT(*) FROM {$GLOBALS['wpdb']->usermeta} WHERE meta_key=%s", 'dzn_service_actor'));
+    dzn_rap_assert($markerCount === 0, 'connection loss must leave no ownership marker rows');
+    $retry = dzn_provision_reschedule_actors_run();
+    dzn_rap_assert(($retry['status'] ?? '') === 'provisioned' && ($retry['changed'] ?? false) === true, 'clean retry after connection loss must converge');
+    echo "reschedule_actor_connection_loss_retry=provisioned\n";
+    exit(0);
+}
 $assertBound = static function () use ($options, $expectedActors): void {
     $ids = array();
     foreach ($options as $key => $option) $ids[$key] = (int) get_option($option, 0);
@@ -126,6 +178,18 @@ wp_set_current_user(1);
 dzn_rap_expected(static fn() => LessonRescheduleSystemActor::run(static fn() => true), 'reschedule_system_actor_invalid', 'overprivileged reschedule actor');
 dzn_rap_expected(static fn() => LessonReplacementSystemActor::run(static fn() => true), 'replacement_system_actor_invalid', 'overprivileged replacement actor');
 dzn_rap_expected(static fn() => LessonRescheduleCalendarActor::run(static fn() => true), 'reschedule_calendar_actor_invalid', 'overprivileged calendar actor');
+
+// A second connection holding the advisory lock must refuse provisioning without writes.
+$lockConn = dzn_rap_db_connection();
+$lockResult = $lockConn->query("SELECT GET_LOCK('dzn_reschedule_actors_provisioning', 0)");
+$lockRow = $lockResult ? $lockResult->fetch_row() : null;
+dzn_rap_assert(is_array($lockRow) && (int) $lockRow[0] === 1, 'second connection must hold the provisioning advisory lock for contention proof');
+$lockBaseline = $snapshot();
+$lockBlocked = dzn_provision_reschedule_actors_run();
+$lockConn->query("SELECT RELEASE_LOCK('dzn_reschedule_actors_provisioning')");
+$lockConn->close();
+dzn_rap_assert(($lockBlocked['status'] ?? '') === 'refused' && ($lockBlocked['reason'] ?? '') === 'provisioning_lock_unavailable', 'second-session advisory lock must refuse provisioning');
+dzn_rap_assert($snapshot() === $lockBaseline, 'held advisory lock refusal must not write');
 
 // Fresh provisioning and all three real guards.
 $fresh = dzn_provision_reschedule_actors_run();

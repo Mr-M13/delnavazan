@@ -129,7 +129,7 @@ dzn_mutation_string_define(){
 # plugin schema matches the database schema option. Plugin code is never loaded here; schema
 # mismatch refuses instead of letting plugin bootstrap trigger a migration before backup.
 dzn_mutation_verify_build(){
-  local root="$1" sha="$2" plugin build plugin_schema db_schema
+  local root="$1" sha="$2" plugin build plugin_schema db_schema plugin_active schema_rc=0 active_rc=0
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || dzn_mutation_fail 'invalid source SHA'
   [[ -f "$root/wp-load.php" && -f "$root/wp-config.php" ]] || dzn_mutation_fail 'expected WordPress root is unavailable'
   command -v wp >/dev/null || dzn_mutation_fail 'WP-CLI is required'
@@ -141,9 +141,13 @@ dzn_mutation_verify_build(){
   [[ "$build" == "main-${sha:0:12}" ]] || dzn_mutation_fail "deployed build identity ($build) does not match main-${sha:0:12}"
   plugin_schema="$(dzn_mutation_string_define "$plugin" DZN_PLATFORM_SCHEMA_VERSION || true)"
   [[ "$plugin_schema" =~ ^[0-9]+$ ]] || dzn_mutation_fail 'deployed Platform schema constant is unreadable'
-  db_schema="$(wp --path="$root" --skip-plugins --skip-themes eval 'echo (string) get_option("dzn_platform_schema_version", "");' 2>/dev/null || true)"
+  db_schema="$(wp --path="$root" --skip-plugins --skip-themes eval 'echo (string) get_option("dzn_platform_schema_version", "");' 2>/dev/null)" || schema_rc=$?
+  [[ "$schema_rc" == 0 ]] || dzn_mutation_fail 'database schema read failed'
   [[ "$db_schema" =~ ^[0-9]+$ ]] || dzn_mutation_fail 'database schema option is unavailable'
   [[ "$db_schema" == "$plugin_schema" ]] || dzn_mutation_fail "database schema ($db_schema) does not match deployed plugin schema ($plugin_schema); refusing to trigger migration"
+  plugin_active="$(wp --path="$root" --skip-plugins --skip-themes eval 'echo in_array("delnavazan-platform/delnavazan-platform.php", (array) get_option("active_plugins", array()), true) ? "1" : "0";' 2>/dev/null)" || active_rc=$?
+  [[ "$active_rc" == 0 ]] || dzn_mutation_fail 'plugin activation state read failed'
+  [[ "$plugin_active" == '1' ]] || dzn_mutation_fail 'Platform plugin is not active'
 }
 
 # Require the protected workflow attestation token; only its SHA-256 is compared.

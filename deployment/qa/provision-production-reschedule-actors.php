@@ -23,8 +23,16 @@ function dzn_provision_reschedule_actors_run(): array {
     if (!function_exists('wp_roles') || !function_exists('wp_insert_user') || !function_exists('update_option') || !function_exists('get_user_meta')) {
         return $refused('wordpress_environment_unavailable');
     }
-    if (!is_object($wpdb) || !method_exists($wpdb, 'query') || !method_exists($wpdb, 'get_var')) {
+    if (!is_object($wpdb) || !method_exists($wpdb, 'query') || !method_exists($wpdb, 'get_var') || !method_exists($wpdb, 'get_results') || !method_exists($wpdb, 'prepare')) {
         return $refused('database_unavailable');
+    }
+    $guardClasses = array(
+        'reschedule' => 'Delnavazan\\Platform\\Core\\Application\\LessonRescheduleSystemActor',
+        'replacement' => 'Delnavazan\\Platform\\Core\\Application\\LessonReplacementSystemActor',
+        'calendar' => 'Delnavazan\\Platform\\Integrations\\LessonRescheduleCalendarActor',
+    );
+    foreach ($guardClasses as $guardClass) {
+        if (!class_exists($guardClass)) return $refused('actor_guard_unavailable');
     }
 
     $subscriberRole = wp_roles()->get_role('subscriber');
@@ -171,11 +179,77 @@ function dzn_provision_reschedule_actors_run(): array {
     $lockAcquired = false;
     $transactionActive = false;
     $userIds = array();
+    $connectionId = '';
+    $reconnectProperty = null;
+    $priorReconnectRetries = null;
+    $connectionCheck = static function () use ($wpdb, &$connectionId): bool {
+        if ($connectionId === '' || !is_object($wpdb) || !method_exists($wpdb, 'get_var')) return false;
+        $wpdb->last_error = '';
+        $current = $wpdb->get_var('SELECT CONNECTION_ID()');
+        return is_scalar($current) && (string) $current === $connectionId && empty($wpdb->last_error);
+    };
+    $rollbackTransaction = static function () use ($wpdb, &$transactionActive, &$userIds, $connectionCheck): bool {
+        if (!$transactionActive) return true;
+        if (!$connectionCheck()) {
+            $transactionActive = false;
+            if (function_exists('wp_cache_flush')) wp_cache_flush();
+            return false;
+        }
+        $wpdb->last_error = '';
+        $result = $wpdb->query('ROLLBACK');
+        $ok = $result !== false && empty($wpdb->last_error) && $connectionCheck();
+        $transactionActive = false;
+        if (function_exists('wp_cache_flush')) wp_cache_flush();
+        foreach ($userIds as $id) {
+            if (function_exists('clean_user_cache')) clean_user_cache((int) $id);
+        }
+        return $ok;
+    };
     try {
+        $wpdb->last_error = '';
+        $rawConnectionId = $wpdb->get_var('SELECT CONNECTION_ID()');
+        if (!is_scalar($rawConnectionId) || !ctype_digit((string) $rawConnectionId) || !empty($wpdb->last_error)) {
+            return $refused('database_connection_unavailable');
+        }
+        $connectionId = (string) $rawConnectionId;
+        if (!property_exists($wpdb, 'reconnect_retries')) return $refused('database_reconnect_guard_unavailable');
+        try {
+            $reconnectProperty = new \ReflectionProperty($wpdb, 'reconnect_retries');
+            $reconnectProperty->setAccessible(true);
+            $priorReconnectRetries = $reconnectProperty->getValue($wpdb);
+            $reconnectProperty->setValue($wpdb, 0);
+        } catch (\Throwable $error) {
+            $reconnectProperty = null;
+            $priorReconnectRetries = null;
+            return $refused('database_reconnect_guard_unavailable');
+        }
+        // All three mutated tables must be transactional; otherwise rollback would not be confirmed.
+        $wpdb->last_error = '';
+        $tableRows = $wpdb->get_results($wpdb->prepare(
+            'SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (%s,%s,%s)',
+            $wpdb->users,
+            $wpdb->usermeta,
+            $wpdb->options
+        ), ARRAY_A);
+        if (!empty($wpdb->last_error) || !is_array($tableRows) || count($tableRows) !== 3) {
+            return $refused('transactional_storage_unavailable');
+        }
+        $transactionalTables = 0;
+        foreach ($tableRows as $row) {
+            if (isset($row['ENGINE']) && strcasecmp((string) $row['ENGINE'], 'InnoDB') === 0) $transactionalTables++;
+        }
+        if ($transactionalTables !== 3) return $refused('transactional_storage_unavailable');
+        if (!$connectionCheck()) return $refused('database_connection_changed');
+        $wpdb->last_error = '';
         if ((string) $wpdb->get_var("SELECT GET_LOCK('{$lockName}', 0)") !== '1') {
             return $refused('provisioning_lock_unavailable');
         }
         $lockAcquired = true;
+        if (!$connectionCheck()) throw new RuntimeException('database_connection_changed');
+        $wpdb->last_error = '';
+        if ((string) $wpdb->get_var("SELECT IS_USED_LOCK('{$lockName}')") !== $connectionId || !empty($wpdb->last_error)) {
+            return $refused('provisioning_lock_unavailable');
+        }
 
         // Preflight every deterministic dedicated login before creating anything or rebinding options.
         $plans = array();
@@ -206,15 +280,18 @@ function dzn_provision_reschedule_actors_run(): array {
         if (count(array_unique(array_values(array_filter($userIds, static fn($id) => (int) $id > 0)))) !== count($userIds)) {
             return $refused('actor_users_not_distinct');
         }
+        if (!$connectionCheck()) return $refused('database_connection_changed');
         if (!$needsWrite && count($userIds) === 3) {
             $state = $evaluate($userIds);
             return $makeResult($state, false);
         }
 
+        $wpdb->last_error = '';
         if ($wpdb->query('START TRANSACTION') === false) {
             throw new RuntimeException('transaction_start_failed');
         }
         $transactionActive = true;
+        if (!$connectionCheck()) throw new RuntimeException('database_connection_changed');
         $wpdb->last_error = '';
         $created = false;
         foreach ($actors as $key => $actor) {
@@ -239,6 +316,7 @@ function dzn_provision_reschedule_actors_run(): array {
                 throw new RuntimeException('dedicated_actor_marker_failed');
             }
             if (!empty($wpdb->last_error)) throw new RuntimeException('database_write_failed');
+            if (!$connectionCheck()) throw new RuntimeException('database_connection_changed');
             $userIds[$key] = (int) $userId;
             $created = true;
         }
@@ -255,8 +333,24 @@ function dzn_provision_reschedule_actors_run(): array {
                 if ((int) get_option($actor['option'], 0) !== $userId) {
                     throw new RuntimeException('actor_option_bind_failed');
                 }
+                if (!$connectionCheck()) throw new RuntimeException('database_connection_changed');
                 $changed = true;
             }
+        }
+
+        $previousUser = function_exists('get_current_user_id') ? (int) get_current_user_id() : 0;
+        try {
+            $guardRun = $guardClasses['reschedule']::run(static fn() => true);
+            $guardRunReplacement = $guardClasses['replacement']::run(static fn() => true);
+            $guardRunCalendar = $guardClasses['calendar']::run(static fn() => true);
+            if ($guardRun !== true || $guardRunReplacement !== true || $guardRunCalendar !== true) {
+                throw new RuntimeException('actor_guard_verification_failed');
+            }
+            if ((function_exists('get_current_user_id') ? (int) get_current_user_id() : 0) !== $previousUser) {
+                throw new RuntimeException('actor_guard_verification_failed');
+            }
+        } catch (\Throwable $error) {
+            throw new RuntimeException('actor_guard_verification_failed');
         }
 
         $state = $evaluate($userIds);
@@ -264,34 +358,40 @@ function dzn_provision_reschedule_actors_run(): array {
         if ($preCommit['status'] === 'verification_failed') {
             throw new RuntimeException('post_write_verification_failed');
         }
-        if ($wpdb->query('COMMIT') === false) throw new RuntimeException('transaction_commit_failed');
+        if (!$connectionCheck()) throw new RuntimeException('database_connection_changed');
+        if (!empty($wpdb->last_error)) throw new RuntimeException('database_write_failed');
+        $wpdb->last_error = '';
+        if ((string) $wpdb->get_var("SELECT IS_USED_LOCK('{$lockName}')") !== $connectionId || !empty($wpdb->last_error)) {
+            throw new RuntimeException('provisioning_lock_lost');
+        }
+        $wpdb->last_error = '';
+        $commit = $wpdb->query('COMMIT');
+        if ($commit === false) {
+            $wpdb->last_error = '';
+            if (!$connectionCheck()) {
+                $transactionActive = false;
+                if (function_exists('wp_cache_flush')) wp_cache_flush();
+                return $refused('commit_outcome_uncertain');
+            }
+            if (!$rollbackTransaction()) return $refused('rollback_outcome_uncertain');
+            return $refused('transaction_commit_failed');
+        }
         $transactionActive = false;
         if (function_exists('wp_cache_flush')) wp_cache_flush();
 
         $finalState = $evaluate($userIds);
         return $makeResult($finalState, $changed);
     } catch (\RuntimeException $error) {
-        if ($transactionActive) {
-            $wpdb->query('ROLLBACK');
-            $transactionActive = false;
-            if (function_exists('wp_cache_flush')) wp_cache_flush();
-            foreach ($userIds as $id) {
-                if (function_exists('clean_user_cache')) clean_user_cache((int) $id);
-            }
-        }
+        if ($transactionActive && !$rollbackTransaction()) return $refused('rollback_outcome_uncertain');
         return $refused($safeReason($error));
     } catch (\Throwable $error) {
-        if ($transactionActive) {
-            $wpdb->query('ROLLBACK');
-            $transactionActive = false;
-            if (function_exists('wp_cache_flush')) wp_cache_flush();
-            foreach ($userIds as $id) {
-                if (function_exists('clean_user_cache')) clean_user_cache((int) $id);
-            }
-        }
+        if ($transactionActive && !$rollbackTransaction()) return $refused('rollback_outcome_uncertain');
         return $refused('unexpected_provisioning_failure');
     } finally {
-        if ($lockAcquired) $wpdb->get_var("SELECT RELEASE_LOCK('{$lockName}')");
+        if ($lockAcquired && $connectionCheck()) $wpdb->get_var("SELECT RELEASE_LOCK('{$lockName}')");
+        if ($reconnectProperty !== null && $priorReconnectRetries !== null) {
+            try { $reconnectProperty->setValue($wpdb, $priorReconnectRetries); } catch (\Throwable $error) {}
+        }
     }
 }
 

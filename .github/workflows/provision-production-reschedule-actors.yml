@@ -54,6 +54,7 @@ jobs:
           bash -n deployment/qa/provision-production-reschedule-actors.sh
           bash deployment/qa/provision-production-reschedule-actors-contract.sh
           bash -n deployment/qa/provision-production-reschedule-actors-evidence.sh
+          php -l deployment/qa/provision-production-reschedule-actors-evidence.php
           php deployment/qa/provision-production-reschedule-actors-unit.php
           bash deployment/qa/production-mutation-guard-unit.sh
 
@@ -99,13 +100,12 @@ jobs:
           set +e
           bash deployment/qa/provision-production-reschedule-actors.sh "$COMMIT_SHA" "$CONFIRM" >"$raw" 2>&1
           status=$?
+          bash deployment/qa/provision-production-reschedule-actors-evidence.sh "$status" < "$raw" > "$evidence"
+          evidence_status=$?
           set -e
-          {
-            printf 'PROVISION_EXIT_STATUS=%s\n' "$status"
-            bash deployment/qa/provision-production-reschedule-actors-evidence.sh < "$raw"
-          } > "$evidence"
           cat "$evidence"
-          exit "$status"
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
+          exit "$evidence_status"
 
       - name: Preserve provisioning evidence
         if: always()

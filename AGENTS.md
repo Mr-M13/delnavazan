@@ -1152,9 +1152,10 @@ is optional strict parity. Docker is required only for the runtime suites.
   fresh disposable WordPress/MariaDB stack it runs the provisioning payload with real users,
   capabilities, options, transactions, advisory locks and the three real actor guard classes; it
   proves fresh provisioning and subscriber-membership capability validation, idempotent read-only
-  replay with no write queries, rollback and retry convergence for creation/grant/marker/each
-  option/commit/lock failures, refusal of subscriber role drift and unmarked/extra-capability
-  reserved logins, and reuse of a marked least-privilege user.
+  replay with no write queries, second-session advisory-lock refusal, connection termination with
+  no partial users/bindings and clean retry convergence, rollback and retry convergence for
+  creation/grant/marker/each option/commit/lock failures, refusal of subscriber role drift and
+  unmarked/extra-capability reserved logins, and reuse of a marked least-privilege user.
   Running these suites inside the already-required
   `Post-intro runtime lifecycle` check makes it enforceable without changing the `Protect main`
   ruleset. No owner settings action is required, and no administrator bypass is used or needed.
@@ -1617,10 +1618,13 @@ is optional strict parity. Docker is required only for the runtime suites.
   `provision-production-reschedule-actors.yml` is operator-only for ORP-SEC-013 / ORP-REM-055: it
   creates or reuses three dedicated least-privilege subscriber service users (schedule-only,
   lesson+schedule, provider-integration-only) and rebinds the three actor options transactionally
-  under an advisory lock without modifying existing accounts; its source contract
-  `bash deployment/qa/provision-production-reschedule-actors-contract.sh`, evidence/unit checks
-  and offline behavioral unit `php deployment/qa/provision-production-reschedule-actors-unit.php`
-  run in the PR gate's production-tooling step, and the legacy replacement-actor provisioning
+  under an advisory lock on a non-reconnecting, verified-InnoDB connection without modifying
+  existing accounts, verifies the three real actor guards and publishes only closed-schema
+  outcome/backup/refusal evidence gated on valid outcome plus exactly one backup proof; its source
+  contract `bash deployment/qa/provision-production-reschedule-actors-contract.sh`, evidence
+  validator/unit checks and offline behavioral unit
+  `php deployment/qa/provision-production-reschedule-actors-unit.php` run in the PR gate's
+  production-tooling step, and the legacy replacement-actor provisioning
   workflow/script/payload/contract are retired and removed. Sessions never dispatch it and never
   handle the attestation secret. No production dispatch or secret read is authorised for sessions.
 - **Service tests:** `tools/ci/check.sh services` (runs `services/tests/run-all.sh` on PHP 8.3

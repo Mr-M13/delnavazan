@@ -14,7 +14,9 @@ $GLOBALS['wp_usermeta'] = array();
 $GLOBALS['wp_role_caps'] = array('read' => true, 'level_0' => true);
 $GLOBALS['wp_cache_flushes'] = 0;
 $GLOBALS['wp_current_user'] = 0;
-$GLOBALS['wp_unit_fail'] = array('create_login' => null, 'cap_calls' => null, 'marker' => false, 'option' => null, 'commit' => false, 'lock' => false);
+if (!defined('ARRAY_A')) define('ARRAY_A', 'ARRAY_A');
+if (!defined('OBJECT')) define('OBJECT', 'OBJECT');
+$GLOBALS['wp_unit_fail'] = array('create_login' => null, 'cap_calls' => null, 'marker' => false, 'option' => null, 'commit' => false, 'lock' => false, 'lock_owner' => false, 'engine' => 'InnoDB', 'commit_connection_change' => false);
 $GLOBALS['wp_cap_call_count'] = 0;
 
 class WP_Error {
@@ -56,22 +58,48 @@ class WP_User {
     }
 }
 class DznUnitWpdb {
+    protected int $reconnect_retries = 5;
     public string $last_error = '';
     public bool $suppress = false;
     public int $transaction_starts = 0;
     public int $commits = 0;
     public int $rollbacks = 0;
     public bool $lock_held = false;
+    public string $connection_id = '101';
+    public int $observed_reconnect_retries = -1;
+    public string $users = 'wp_users';
+    public string $usermeta = 'wp_usermeta';
+    public string $options = 'wp_options';
     private ?array $snapshot = null;
+    public function prepare(string $query, ...$args): string {
+        foreach ($args as $arg) $query = preg_replace('/%s/', "'" . addslashes((string) $arg) . "'", $query, 1);
+        return $query;
+    }
+    public function get_results(string $sql, $output = ARRAY_A): array {
+        if (str_contains($sql, 'information_schema.TABLES')) {
+            $engine = (string) ($GLOBALS['wp_unit_fail']['engine'] ?? 'InnoDB');
+            return array(
+                array('TABLE_NAME' => 'wp_users', 'ENGINE' => $engine),
+                array('TABLE_NAME' => 'wp_usermeta', 'ENGINE' => $engine),
+                array('TABLE_NAME' => 'wp_options', 'ENGINE' => $engine),
+            );
+        }
+        return array();
+    }
     public function query(string $sql): int|bool {
         $sql = trim($sql);
         if ($sql === 'START TRANSACTION') {
             $this->transaction_starts++;
+            $this->observed_reconnect_retries = $this->reconnect_retries;
             $this->snapshot = array('users' => $GLOBALS['wp_users'], 'options' => $GLOBALS['wp_options'], 'usermeta' => $GLOBALS['wp_usermeta']);
             return true;
         }
         if ($sql === 'COMMIT') {
-            if ($GLOBALS['wp_unit_fail']['commit']) { $this->last_error = 'simulated commit failure'; return false; }
+            if ($GLOBALS['wp_unit_fail']['commit']) {
+                $this->last_error = 'simulated commit failure';
+                if (!empty($GLOBALS['wp_unit_fail']['commit_connection_change'])) { $this->connection_id = '202'; $this->lock_held = false; }
+                return false;
+            }
             $this->commits++;
             $this->snapshot = null;
             return true;
@@ -89,10 +117,15 @@ class DznUnitWpdb {
         return true;
     }
     public function get_var(string $sql): ?string {
+        if (str_contains($sql, 'CONNECTION_ID')) return $this->connection_id;
         if (str_contains($sql, 'GET_LOCK')) {
             if ($GLOBALS['wp_unit_fail']['lock']) return '0';
             $this->lock_held = true;
             return '1';
+        }
+        if (str_contains($sql, 'IS_USED_LOCK')) {
+            if ($GLOBALS['wp_unit_fail']['lock_owner'] || !$this->lock_held) return '0';
+            return $this->connection_id;
         }
         if (str_contains($sql, 'RELEASE_LOCK')) {
             $this->lock_held = false;
@@ -112,7 +145,7 @@ function dzn_unit_reset(): void {
     $GLOBALS['wp_role_caps'] = array('read' => true, 'level_0' => true);
     $GLOBALS['wp_cache_flushes'] = 0;
     $GLOBALS['wp_current_user'] = 0;
-    $GLOBALS['wp_unit_fail'] = array('create_login' => null, 'cap_calls' => null, 'marker' => false, 'option' => null, 'commit' => false, 'lock' => false);
+    $GLOBALS['wp_unit_fail'] = array('create_login' => null, 'cap_calls' => null, 'marker' => false, 'option' => null, 'commit' => false, 'lock' => false, 'lock_owner' => false, 'engine' => 'InnoDB', 'commit_connection_change' => false);
     $GLOBALS['wp_cap_call_count'] = 0;
     $GLOBALS['wpdb'] = new DznUnitWpdb();
     $GLOBALS['next_user_id'] = 2;
@@ -258,6 +291,10 @@ $fail('fresh provisioning booleans', ($fresh['reschedule_valid'] ?? false) === t
 $assertBound();
 $fail('old admin account unchanged', $GLOBALS['wp_users'][1] === $adminBefore);
 $fail('cache flushed after commit', $GLOBALS['wp_cache_flushes'] > 0);
+$fail('auto reconnect disabled during transaction and restored afterwards', $GLOBALS['wpdb']->observed_reconnect_retries === 0);
+$reconnectProp = new ReflectionProperty($GLOBALS['wpdb'], 'reconnect_retries');
+$reconnectProp->setAccessible(true);
+$fail('wpdb reconnect_retries restored after provisioning', $reconnectProp->getValue($GLOBALS['wpdb']) === 5);
 $exerciseGuards();
 $fail('old admin account unchanged after guards', $GLOBALS['wp_users'][1] === $adminBefore);
 
@@ -277,6 +314,8 @@ $scenarios = array(
     'marker' => array('set' => array('marker' => true), 'reason' => 'dedicated_actor_marker_failed'),
     'commit' => array('set' => array('commit' => true), 'reason' => 'transaction_commit_failed'),
     'lock' => array('set' => array('lock' => true), 'reason' => 'provisioning_lock_unavailable'),
+    'lock_owner' => array('set' => array('lock_owner' => true), 'reason' => 'provisioning_lock_unavailable'),
+    'storage' => array('set' => array('engine' => 'MyISAM'), 'reason' => 'transactional_storage_unavailable'),
 );
 foreach ($options as $key => $option) {
     $scenarios['option_' . $key] = array('set' => array('option' => $option), 'reason' => 'actor_option_bind_failed');
@@ -295,6 +334,22 @@ foreach ($scenarios as $name => $scenario) {
     $assertBound();
     $exerciseGuards();
 }
+
+// 4b. Uncertain commit outcome is distinguished from confirmed rollback.
+dzn_unit_reset();
+$GLOBALS['wp_unit_fail']['commit'] = true;
+$GLOBALS['wp_unit_fail']['commit_connection_change'] = true;
+$uncertain = dzn_provision_reschedule_actors_run();
+$fail('uncertain commit outcome reported distinctly', ($uncertain['status'] ?? '') === 'refused' && ($uncertain['reason'] ?? '') === 'commit_outcome_uncertain');
+$fail('uncertain commit releases advisory lock', $GLOBALS['wpdb']->lock_held === false);
+$reconnectProp = new ReflectionProperty($GLOBALS['wpdb'], 'reconnect_retries');
+$reconnectProp->setAccessible(true);
+$fail('reconnect_retries restored after uncertain commit', $reconnectProp->getValue($GLOBALS['wpdb']) === 5);
+dzn_unit_reset();
+$retryAfterUncertain = dzn_provision_reschedule_actors_run();
+$fail('fresh retry after uncertain commit converges', ($retryAfterUncertain['status'] ?? '') === 'provisioned');
+$assertBound();
+$exerciseGuards();
 
 // 5. Subscriber role drift and extra capabilities are refused without writes.
 dzn_unit_reset();
@@ -335,12 +390,42 @@ $emailConflict = dzn_provision_reschedule_actors_run();
 $fail('email conflict refused', ($emailConflict['status'] ?? '') === 'refused' && ($emailConflict['reason'] ?? '') === 'dedicated_actor_email_conflict');
 $assertRollbackClean('email conflict', $baseline);
 
-// 7. Evidence filter keeps only allowlisted lines and drops secrets/untrusted output.
+// 7. Evidence validation keeps only closed schema/validated fields/fixed codes.
 $evidenceScript = __DIR__ . '/provision-production-reschedule-actors-evidence.sh';
-$sample = "RESCHEDULE_ACTORS_PROVISION={\"status\":\"provisioned\"}\nMUTATION_BACKUP ok file=pre-x.sql.gz sha256=abc bytes=70000\nFAIL  protected mutation attestation token is invalid\nSECRET_TOKEN=do-not-upload\nssh: handshake failed for token do-not-upload\n";
-$cmd = 'printf %s ' . escapeshellarg($sample) . ' | bash ' . escapeshellarg($evidenceScript);
-$evidence = shell_exec($cmd);
-$fail('evidence filter keeps outcome/backup/refusal', is_string($evidence) && str_contains($evidence, 'RESCHEDULE_ACTORS_PROVISION=') && str_contains($evidence, 'MUTATION_BACKUP ok ') && str_contains($evidence, 'FAIL  protected mutation attestation token is invalid'));
-$fail('evidence filter drops non-allowlisted/secret lines', is_string($evidence) && !str_contains($evidence, 'SECRET_TOKEN') && !str_contains($evidence, 'do-not-upload') && !str_contains($evidence, 'ssh: handshake'));
+$runEvidence = static function (string $raw, int $status) use ($evidenceScript): array {
+    $tmp = tempnam(sys_get_temp_dir(), 'dzn-evidence-');
+    file_put_contents($tmp, $raw);
+    $lines = array();
+    $code = 0;
+    exec('bash ' . escapeshellarg($evidenceScript) . ' ' . $status . ' < ' . escapeshellarg($tmp) . ' 2>&1', $lines, $code);
+    unlink($tmp);
+    return array('code' => $code, 'text' => implode("\n", $lines));
+};
+$successOutcome = '{"status":"provisioned","reschedule_configured":true,"reschedule_valid":true,"replacement_configured":true,"replacement_valid":true,"calendar_configured":true,"calendar_valid":true,"actors_distinct":true,"guard_rules_valid":true,"changed":true}';
+$backup = 'MUTATION_BACKUP ok file=pre-x.sql.gz sha256=' . str_repeat('a', 64) . ' bytes=70000';
+$success = $runEvidence("RESCHEDULE_ACTORS_PROVISION={$successOutcome}\n{$backup}\nSECRET_TOKEN=do-not-upload\n", 0);
+$fail('success evidence validated', $success['code'] === 0 && str_contains($success['text'], 'PROVISION_EXIT_STATUS=0') && str_contains($success['text'], 'RESCHEDULE_ACTORS_PROVISION=') && str_contains($success['text'], 'MUTATION_BACKUP ok sha256=' . str_repeat('a', 64) . ' bytes=70000'));
+$fail('success evidence drops raw/unlisted fields', !str_contains($success['text'], 'SECRET_TOKEN') && !str_contains($success['text'], 'do-not-upload') && !str_contains($success['text'], 'pre-x.sql.gz'));
+$fail('success evidence has no errors', !str_contains($success['text'], 'EVIDENCE_ERROR='));
+$missingOutcome = $runEvidence($backup . "\n", 0);
+$fail('missing success outcome invalid', $missingOutcome['code'] !== 0 && str_contains($missingOutcome['text'], 'EVIDENCE_ERROR=missing_outcome'));
+$duplicate = $runEvidence("RESCHEDULE_ACTORS_PROVISION={$successOutcome}\nRESCHEDULE_ACTORS_PROVISION={$successOutcome}\n{$backup}\n", 0);
+$fail('duplicate outcome invalid', $duplicate['code'] !== 0 && str_contains($duplicate['text'], 'EVIDENCE_ERROR=duplicate_outcome'));
+$missingBackup = $runEvidence("RESCHEDULE_ACTORS_PROVISION={$successOutcome}\n", 0);
+$fail('missing backup proof invalid', $missingBackup['code'] !== 0 && str_contains($missingBackup['text'], 'EVIDENCE_ERROR=missing_backup_proof'));
+$badOutcome = $runEvidence("RESCHEDULE_ACTORS_PROVISION={$successOutcome}EXTRA-SECRET\n{$backup}\n", 0);
+$fail('unexpected outcome suffix rejected', $badOutcome['code'] !== 0 && str_contains($badOutcome['text'], 'EVIDENCE_ERROR=invalid_outcome') && !str_contains($badOutcome['text'], 'EXTRA-SECRET'));
+$badBackup = $runEvidence("RESCHEDULE_ACTORS_PROVISION={$successOutcome}\n{$backup} EXTRA-SECRET\n", 0);
+$fail('unexpected backup suffix ignored and success refused', $badBackup['code'] !== 0 && str_contains($badBackup['text'], 'EVIDENCE_ERROR=missing_backup_proof') && !str_contains($badBackup['text'], 'EXTRA-SECRET'));
+$refusal = $runEvidence('RESCHEDULE_ACTORS_PROVISION={"status":"refused","reason":"provisioning_lock_unavailable"}' . "\n", 1);
+$fail('refusal evidence validated', $refusal['code'] === 0 && str_contains($refusal['text'], 'PROVISION_EXIT_STATUS=1') && str_contains($refusal['text'], '"reason":"provisioning_lock_unavailable"'));
+$unknownReason = $runEvidence('RESCHEDULE_ACTORS_PROVISION={"status":"refused","reason":"SECRET-REASON"}' . "\n", 1);
+$fail('unknown refusal reason rejected/sanitized', $unknownReason['code'] !== 0 && !str_contains($unknownReason['text'], 'SECRET-REASON') && str_contains($unknownReason['text'], 'EVIDENCE_ERROR=invalid_outcome'));
+$guardFailure = $runEvidence("FAIL  malicious do-not-upload\n", 1);
+$fail('guard failure mapped to fixed code', $guardFailure['code'] === 0 && str_contains($guardFailure['text'], 'GUARD_REFUSAL=other_failure') && !str_contains($guardFailure['text'], 'do-not-upload'));
+$emptyFailure = $runEvidence("untrusted ssh text do-not-upload\n", 1);
+$fail('missing failure evidence invalid/sanitized', $emptyFailure['code'] !== 0 && str_contains($emptyFailure['text'], 'EVIDENCE_ERROR=missing_failure_evidence') && !str_contains($emptyFailure['text'], 'do-not-upload'));
+$successWithGuard = $runEvidence("RESCHEDULE_ACTORS_PROVISION={$successOutcome}\n{$backup}\nFAIL  protected mutation attestation token is invalid\n", 0);
+$fail('guard failure cannot pass success evidence', $successWithGuard['code'] !== 0 && str_contains($successWithGuard['text'], 'EVIDENCE_ERROR=unexpected_guard_failure'));
 
 echo "reschedule actor provisioning unit passed\n";

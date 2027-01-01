@@ -7,14 +7,16 @@ payload="$root/deployment/qa/provision-production-reschedule-actors.php"
 workflow="$root/.github/workflows/provision-production-reschedule-actors.yml"
 unit="$root/deployment/qa/provision-production-reschedule-actors-unit.php"
 evidence="$root/deployment/qa/provision-production-reschedule-actors-evidence.sh"
+evidence_php="$root/deployment/qa/provision-production-reschedule-actors-evidence.php"
 guard_unit="$root/deployment/qa/production-mutation-guard-unit.sh"
 fail(){ printf 'FAIL  %s\n' "$1" >&2; exit 1; }
-for file in "$script" "$payload" "$workflow" "$unit" "$evidence" "$guard_unit"; do [[ -f "$file" ]] || fail "missing $file"; done
+for file in "$script" "$payload" "$workflow" "$unit" "$evidence" "$evidence_php" "$guard_unit"; do [[ -f "$file" ]] || fail "missing $file"; done
 bash -n "$script" || fail 'reschedule actor provisioning shell syntax'
 bash -n "$evidence" || fail 'reschedule actor evidence filter shell syntax'
 bash -n "$guard_unit" || fail 'production mutation guard unit shell syntax'
 php -l "$payload" >/dev/null || fail 'reschedule actor provisioning PHP syntax'
 php -l "$unit" >/dev/null || fail 'reschedule actor provisioning unit PHP syntax'
+php -l "$evidence_php" >/dev/null || fail 'reschedule actor provisioning evidence PHP syntax'
 grep -Fq 'PROVISION_RESCHEDULE_ACTORS' "$script" || fail 'reschedule actor provisioning requires explicit confirmation'
 grep -Fq 'SHA_RE' "$script" || fail 'reschedule actor provisioning requires an exact main SHA'
 grep -Fq 'set -Eeuo pipefail' "$script" || fail 'reschedule actor provisioning must fail closed'
@@ -44,12 +46,13 @@ for needle in \
   'fixedBaselineCaps' 'level_0' "cap === 'subscriber'" 'subscriber_role_capability_drift' \
   'GET_LOCK' 'START TRANSACTION' 'COMMIT' 'ROLLBACK' 'wp_cache_flush' 'dedicated_actor_user_unusable' \
   'already_provisioned' 'verification_failed' 'refused' 'guard_rules_valid' 'actors_distinct' \
-  'RESCHEDULE_ACTORS_PROVISION=' 'PROVISION_EXIT_STATUS='; do
-  if [[ "$needle" == 'RESCHEDULE_ACTORS_PROVISION=' || "$needle" == 'PROVISION_EXIT_STATUS=' ]]; then
-    grep -Fq "$needle" "$script" "$workflow" "$evidence" || fail "reschedule actor provisioning evidence missing $needle"
-  else
-    grep -Fq "$needle" "$payload" || fail "reschedule actor provisioning payload missing $needle"
-  fi
+  'CONNECTION_ID' 'IS_USED_LOCK' 'reconnect_retries' 'information_schema.TABLES' 'InnoDB' \
+  'transactional_storage_unavailable' 'database_connection_changed' 'commit_outcome_uncertain' \
+  'rollback_outcome_uncertain' 'actor_guard_unavailable' 'actor_guard_verification_failed'; do
+  grep -Fq "$needle" "$payload" || fail "reschedule actor provisioning payload missing $needle"
+done
+for needle in 'RESCHEDULE_ACTORS_PROVISION=' 'PROVISION_EXIT_STATUS=' 'invalid_payload_output' 'json_decode' 'EVIDENCE_ERROR'; do
+  grep -Fq "$needle" "$script" "$workflow" "$evidence_php" || fail "reschedule actor provisioning evidence missing $needle"
 done
 for forbidden in 'user delete' 'delete_user' 'wp_delete_user' 'wp_update_user' 'set_role' 'remove_cap' 'option delete' 'db query' 'maintenance-mode' 'plugin activate' 'plugin deactivate' 'wp_delete'; do
   if grep -Fq "$forbidden" "$script" "$payload"; then fail "reschedule actor provisioning must stay narrow: $forbidden"; fi
@@ -59,7 +62,7 @@ if grep -Eq 'echo .*user_login|echo .*user_email|json_encode\(.*user_login|json_
 fi
 if grep -Fq 'hashFiles' "$workflow"; then fail 'reschedule actor provisioning evidence upload must not use hashFiles on runner.temp'; fi
 for needle in 'reschedule-actors-provision-evidence.txt' 'if: always()' 'if-no-files-found: error' \
-  'provision-production-reschedule-actors-evidence.sh' 'PROVISION_EXIT_STATUS=' 'reschedule actor provisioning runtime' ; do
+  'provision-production-reschedule-actors-evidence.sh' 'provision-production-reschedule-actors-evidence.php' 'reschedule actor provisioning runtime' ; do
   if [[ "$needle" == 'reschedule actor provisioning runtime' ]]; then
     grep -Fq "$needle" "$root/.github/workflows/pr-runtime-gate.yml" || fail 'PR runtime gate must run the reschedule actor provisioning runtime'
   else
@@ -81,10 +84,19 @@ for retired in \
   "$root/deployment/qa/provision-production-replacement-actor-contract.sh"; do
   [[ ! -e "$retired" ]] || fail "legacy replacement-actor provisioning entry point still exists: $retired"
 done
-# Evidence filter unit check with synthetic success/refusal and secret-like lines.
-out="$(printf '%s\n' 'RESCHEDULE_ACTORS_PROVISION={"status":"provisioned"}' 'MUTATION_BACKUP ok file=pre-x.sql.gz sha256=abc bytes=70000' 'FAIL  protected mutation attestation token is invalid' 'SECRET_TOKEN=do-not-upload' 'ssh: handshake failed do-not-upload' | bash "$evidence")"
-printf '%s\n' "$out" | grep -Fq 'RESCHEDULE_ACTORS_PROVISION=' || fail 'evidence filter dropped outcome'
-printf '%s\n' "$out" | grep -Fq 'MUTATION_BACKUP ok ' || fail 'evidence filter dropped backup proof'
-printf '%s\n' "$out" | grep -Fq 'FAIL  protected mutation attestation token is invalid' || fail 'evidence filter dropped guard refusal'
-if printf '%s\n' "$out" | grep -Fq 'do-not-upload'; then fail 'evidence filter leaked non-allowlisted output'; fi
+# Evidence validator checks: success requires closed outcome + validated backup proof; failures map to fixed codes.
+success='{"status":"provisioned","reschedule_configured":true,"reschedule_valid":true,"replacement_configured":true,"replacement_valid":true,"calendar_configured":true,"calendar_valid":true,"actors_distinct":true,"guard_rules_valid":true,"changed":true}'
+backup="MUTATION_BACKUP ok file=pre-x.sql.gz sha256=$(printf 'a%.0s' {1..64}) bytes=70000"
+out="$(printf '%s\n' "RESCHEDULE_ACTORS_PROVISION=$success" "$backup" 'SECRET_TOKEN=do-not-upload' | bash "$evidence" 0)" || fail 'valid success evidence must validate'
+printf '%s\n' "$out" | grep -Fq 'RESCHEDULE_ACTORS_PROVISION=' || fail 'evidence validator dropped outcome'
+printf '%s\n' "$out" | grep -Fq "MUTATION_BACKUP ok sha256=$(printf 'a%.0s' {1..64}) bytes=70000" || fail 'evidence validator dropped sanitized backup proof'
+if printf '%s\n' "$out" | grep -Fq 'do-not-upload' || printf '%s\n' "$out" | grep -Fq 'pre-x.sql.gz'; then fail 'evidence validator leaked raw/unlisted output'; fi
+if printf '%s\n' 'MUTATION_BACKUP ok file=pre-x.sql.gz sha256=abc bytes=70000' | bash "$evidence" 0 >/dev/null 2>&1; then fail 'missing outcome must fail evidence validation'; fi
+if printf '%s\n' "RESCHEDULE_ACTORS_PROVISION=$success" | bash "$evidence" 0 >/dev/null 2>&1; then fail 'missing backup proof must fail evidence validation'; fi
+refusal_out="$(printf '%s\n' 'RESCHEDULE_ACTORS_PROVISION={"status":"refused","reason":"provisioning_lock_unavailable"}' | bash "$evidence" 1)" || fail 'valid refusal evidence must validate'
+printf '%s\n' "$refusal_out" | grep -Fq 'PROVISION_EXIT_STATUS=1' || fail 'evidence validator dropped refusal status'
+guard_out="$(printf '%s\n' 'FAIL  malicious do-not-upload' | bash "$evidence" 1)" || fail 'guard refusal evidence must validate'
+printf '%s\n' "$guard_out" | grep -Fq 'GUARD_REFUSAL=other_failure' || fail 'guard refusal was not mapped to fixed code'
+if printf '%s\n' "$guard_out" | grep -Fq 'do-not-upload'; then fail 'guard refusal leaked raw text'; fi
+if printf '%s\n' 'unexpected secret do-not-upload' | bash "$evidence" 1 >/dev/null 2>&1; then fail 'missing failure evidence must fail validation'; fi
 echo 'reschedule actor provisioning contract: PASS'

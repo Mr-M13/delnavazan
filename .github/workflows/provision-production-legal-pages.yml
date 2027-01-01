@@ -51,6 +51,12 @@ jobs:
           [[ "$(git rev-parse origin/main)" == "$COMMIT_SHA" ]] || { echo 'Requested SHA must still be current origin/main.' >&2; exit 1; }
           bash deployment/qa/provision-production-legal-pages-contract.sh
 
+      - name: Collect runner connectivity evidence
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          python3 deployment/qa/runner-connectivity-evidence.py --host cp119.hosting-cloud.net --port 22 || true
+
       - name: Configure pinned production SSH access
         shell: bash
         env:

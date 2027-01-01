@@ -50,6 +50,12 @@ jobs:
           bash -n deployment/qa/production-release-diagnostic.sh
           bash deployment/qa/production-release-diagnostic-contract.sh
 
+      - name: Collect runner connectivity evidence
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          python3 deployment/qa/runner-connectivity-evidence.py --host cp119.hosting-cloud.net --port 22 || true
+
       - name: Configure pinned production SSH access
         shell: bash
         env:

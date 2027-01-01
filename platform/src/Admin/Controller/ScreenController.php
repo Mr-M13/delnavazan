@@ -230,18 +230,23 @@ final class ScreenController {
             $teacherRemoved=$action==='revoke_remove_teacher_invitation';
             self::redirectNotice('Saved' . ($id && $currentPage !== 'dzn-teachers-menu' ? ' #' . (int) $id : ''), false, ($teacherRemoved?[]:(in_array($action,$teacherActions,true) ? ['id' => absint($post['teacher_id'] ?? 0)] : ($teacherLifecycleAction?['id'=>absint($post['id']??0)]:[]))));
         } catch (\Throwable $e) {
-            if ($action === 'issue_teacher_invitation_by_email' && $e->getMessage() !== 'invitation_dispatch_failed') {
+            if ($action === 'issue_teacher_invitation_by_email' && !in_array($e->getMessage(), array('invitation_dispatch_failed', 'invitation_dispatch_outcome_unrecorded', 'invitation_dispatch_state_unverified'), true)) {
                 $category = \Delnavazan\Platform\Core\Application\TeacherInvitationIssuanceFailure::category($e);
                 \Delnavazan\Platform\Core\Application\TeacherInvitationIssuanceFailure::log($category);
                 self::redirectNotice(\Delnavazan\Platform\Core\Application\TeacherInvitationIssuanceFailure::notice($category), true);
             }
-            $failureNotice = match ($e->getMessage()) {
-                'invitation_dispatch_failed' => 'Invitation dispatch failed; the recorded status below is authoritative.',
-                'student_identity_already_exists' => 'A student with this email or phone already exists. Open the existing record instead of creating a duplicate.',
-                default => 'Operation failed; no change was saved.',
-            };
-            self::redirectNotice($failureNotice, true, ['id' => absint($post['teacher_id'] ?? 0)]);
+            self::redirectNotice(self::failureNotice($e->getMessage()), true, ['id' => absint($post['teacher_id'] ?? 0)]);
         }
+    }
+
+    private static function failureNotice(string $message): string {
+        return match ($message) {
+            'invitation_dispatch_failed' => 'Invitation dispatch failed; the recorded status below is authoritative.',
+            'invitation_dispatch_outcome_unrecorded' => 'The invitation email was accepted by the transport, but its delivery status could not be recorded; the recorded status below remains authoritative. Do not resend blindly.',
+            'invitation_dispatch_state_unverified' => 'The invitation was saved, but immediate dispatch could not be verified. Reload and check the recorded delivery status before retrying.',
+            'student_identity_already_exists' => 'A student with this email or phone already exists. Open the existing record instead of creating a duplicate.',
+            default => 'Operation failed; no change was saved.',
+        };
     }
 
     private static function createPayload(string $entity, array $post): array {
@@ -399,7 +404,12 @@ final class ScreenController {
         $phone=sanitize_text_field((string)($post['phone']??''));
         $result=$service->issueForEmail(sanitize_email($post['recipient']??''),604800,hash('sha256','dzn_teacher_invitation_form:'.$formId),$phone);
         $generation=(int)($result['generation_id']??0);
-        if($generation>0&&\Delnavazan\Platform\Core\Application\TeacherInvitationDeliveryWorker::dispatchNow($generation)==='failed')throw new \RuntimeException('invitation_dispatch_failed');
+        if($generation>0){
+            $dispatch=\Delnavazan\Platform\Core\Application\TeacherInvitationDeliveryWorker::dispatchNow($generation);
+            if($dispatch==='failed')throw new \RuntimeException('invitation_dispatch_failed');
+            if($dispatch==='accepted_by_transport_outcome_unrecorded')throw new \RuntimeException('invitation_dispatch_outcome_unrecorded');
+            if($dispatch==='dispatch_state_unverified')throw new \RuntimeException('invitation_dispatch_state_unverified');
+        }
         return (int)($result['teacher_id']??0);
     }
     private static function revokeTeacherInvitation(array $post): int { (new \Delnavazan\Platform\Core\Application\PrincipalInvitationService())->revoke(absint($post['teacher_id']??0),'admin_revoked'); return absint($post['teacher_id']??0); }

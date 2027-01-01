@@ -255,29 +255,40 @@ dzn_ic_assert(count((new CanonicalAcademyObligationService())->forLesson($cancel
 // 11. ORP-CLS-008 academy-owed replacement: explicit schedule only, one replacement, no Student
 // allowance consumption, canonical delivery and Teacher remuneration through Finance.
 $owedService = new \Delnavazan\Platform\Core\Application\CanonicalAcademyObligationReplacementService();
-$owedObligation = $cancelObligations[0];
+$owedMidnight = strtotime('tomorrow UTC');
+// The cancelled-outcome obligation from section 10 must also preview as issuable without a slot.
+$cancelledOutcomePreview = $owedService->preview((int) $cancelObligations[0]->id);
+dzn_ic_assert(!empty($cancelledOutcomePreview['can_issue']) && $cancelledOutcomePreview['selected_local_date'] === null && $cancelledOutcomePreview['selected_local_time'] === null && !array_key_exists('suggested_date', $cancelledOutcomePreview) && !array_key_exists('suggested_time', $cancelledOutcomePreview), 'A cancelled-outcome obligation must preview as issuable without selecting a date or time');
+// A fresh chain owns the academy-unavailable cancellation source, so its released schedule
+// leaves no past buffered occupancy for the replacement slot.
+$owedChain = $chain();
+$owedTermId = (int) $owedChain['term_id'];
+$owedAssignmentId = (int) $owedChain['assignment_id'];
+$owedTeacherId = (int) $owedChain['teacher_id'];
+$owedSourceOccurrence = $occurrence($owedChain, 'owed-source', 1, gmdate('Y-m-d H:i:s', $owedMidnight + 12 * 3600));
+$sourceLessonId = (int) $owedSourceOccurrence['lesson_id'];
+(new \Delnavazan\Platform\Core\Application\AcademyClassCommandService())->cancelClass($sourceLessonId, (int) $owedSourceOccurrence['version_id'], 'academy_unavailable', 'Synthetic owed replacement source');
+$owedObligation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_academy_obligations WHERE source_lesson_id=%d AND state='owed' LIMIT 1", $sourceLessonId));
+dzn_ic_assert($owedObligation && (string) $owedObligation->source_kind === 'academy_cancellation', 'The replacement source must own one academy obligation');
 $owedObligationId = (int) $owedObligation->id;
-$owedTermId = (int) $chains['outcome']['term_id'];
-$owedAssignmentId = (int) $chains['outcome']['assignment_id'];
 $owedPreview = $owedService->preview($owedObligationId);
 dzn_ic_assert(!empty($owedPreview['can_issue']) && empty($owedPreview['blockers']) && $owedPreview['replacement'] === null, 'An unfulfilled academy obligation must preview as issuable without blockers');
 dzn_ic_assert($owedPreview['selected_local_date'] === null && $owedPreview['selected_local_time'] === null && !empty($owedPreview['requires_explicit_schedule']) && !array_key_exists('suggested_date', $owedPreview) && !array_key_exists('suggested_time', $owedPreview), 'The owed replacement preview must never select or suggest a date or time');
 dzn_ic_assert((string) ($owedPreview['availability_timezone'] ?? '') === 'UTC', 'The owed replacement preview must expose the Teacher availability timezone without selecting a slot');
-$owedDetail = (new \Delnavazan\Platform\Core\Application\EnrolmentWorkspaceReadService())->classDetail($cancelLesson);
+$owedDetail = (new \Delnavazan\Platform\Core\Application\EnrolmentWorkspaceReadService())->classDetail($sourceLessonId);
 $owedDetailRows = $owedDetail['academy_obligations']['rows'] ?? array();
 dzn_ic_assert(!empty($owedDetail['academy_obligations']['available']) && count($owedDetailRows) === 1 && !empty($owedDetailRows[0]['can_issue']) && $owedDetailRows[0]['replacement'] === null, 'The class interface must expose the owed obligation and schedule action');
 dzn_ic_rejected(fn() => $owedService->issue($owedObligationId, array('schedule_timezone' => 'UTC', 'local_wall_date' => '', 'local_wall_time' => '', 'evidence_reference' => 'interim-owed-missing-slot', 'evidence_at' => gmdate('Y-m-d H:i:s')), dzn_ic_key('owed-missing-slot')), 'owed_replacement_schedule_required', 'an owed replacement without an explicit date and time');
-dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE canonical_replacement_origin_lesson_id=%d", $cancelLesson)) === 0, 'A refused missing-slot request must not create a replacement Lesson');
+dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE canonical_replacement_origin_lesson_id=%d", $sourceLessonId)) === 0, 'A refused missing-slot request must not create a replacement Lesson');
 // A real rate is recorded before delivery so the replacement remuneration snapshot can be captured.
-(new \Delnavazan\Platform\Core\Application\Finance\TeacherRateService())->record((int) $chains['outcome']['teacher_id'], array(
+(new \Delnavazan\Platform\Core\Application\Finance\TeacherRateService())->record($owedTeacherId, array(
     'scope_kind' => 'teacher', 'course_scope_id' => 0, 'amount_minor' => 12000, 'currency' => 'AUD',
     'effective_from' => gmdate('Y-m-d H:i:s', time() - 3600), 'compensation_basis' => 'per_session',
     'evidence_channel' => 'staff_record', 'evidence_reference' => 'interim-owed-replacement-rate',
     'evidence_at' => gmdate('Y-m-d H:i:s'),
 ), dzn_ic_key('owed-replacement-rate'));
-$owedStart = time() + 15;
-$owedMidnight = strtotime('tomorrow UTC');
-if ($owedStart + 70 >= $owedMidnight) $owedStart = $owedMidnight + 30;
+$owedStart = time() + 30;
+if ($owedStart + 90 >= $owedMidnight) $owedStart = $owedMidnight + 60;
 $owedDate = gmdate('Y-m-d', $owedStart);
 $owedTime = gmdate('H:i:s', $owedStart);
 $owedInput = array(
@@ -298,7 +309,7 @@ $owedRollbackEventBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) 
 $owedRollbackCommandBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_commands c INNER JOIN {$p}lessons l ON l.id=c.result_lesson_id WHERE l.term_id=%d", $owedTermId));
 $owedRollbackVersionBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions v INNER JOIN {$p}lessons l ON l.id=v.lesson_id WHERE l.term_id=%d", $owedTermId));
 dzn_ic_rejected(fn() => $owedService->issue($owedObligationId, $owedInput, dzn_ic_key('owed-rollback-slot')), 'student_slot_conflict', 'an in-transaction schedule refusal after owed Lesson insertion');
-dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE canonical_replacement_origin_lesson_id=%d AND lesson_type='owed_replacement'", $cancelLesson)) === 0, 'A refused schedule must roll back the owed replacement Lesson');
+dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE canonical_replacement_origin_lesson_id=%d AND lesson_type='owed_replacement'", $sourceLessonId)) === 0, 'A refused schedule must roll back the owed replacement Lesson');
 dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_lifecycle_events ev INNER JOIN {$p}lessons l ON l.id=ev.lesson_id WHERE l.term_id=%d", $owedTermId)) === $owedRollbackEventBefore && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_commands c INNER JOIN {$p}lessons l ON l.id=c.result_lesson_id WHERE l.term_id=%d", $owedTermId)) === $owedRollbackCommandBefore && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions v INNER JOIN {$p}lessons l ON l.id=v.lesson_id WHERE l.term_id=%d", $owedTermId)) === $owedRollbackVersionBefore, 'A refused schedule must leave no orphan lifecycle event, command or schedule version');
 $owedPreviewAfterRollback = $owedService->preview($owedObligationId);
 dzn_ic_assert(!empty($owedPreviewAfterRollback['can_issue']) && $owedPreviewAfterRollback['replacement'] === null, 'A rolled-back owed issue must leave the obligation issuable');
@@ -310,30 +321,30 @@ $owedIssued = $owedService->issue($owedObligationId, $owedInput, $owedKey);
 dzn_ic_assert(!empty($owedIssued['created']) && empty($owedIssued['idempotent']) && (int) $owedIssued['lesson_id'] > 0 && (int) $owedIssued['schedule_version_id'] > 0, 'The academy-owed replacement must be created and scheduled atomically');
 $owedReplacementId = (int) $owedIssued['lesson_id'];
 $owedReplacement = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}lessons WHERE id=%d", $owedReplacementId));
-dzn_ic_assert($owedReplacement && (string) $owedReplacement->lesson_type === 'owed_replacement' && (int) $owedReplacement->canonical_replacement_origin_lesson_id === $cancelLesson && (string) $owedReplacement->lifecycle_state === 'authorised', 'The owed replacement must be a distinct authorised canonical Lesson linked to its source occurrence');
+dzn_ic_assert($owedReplacement && (string) $owedReplacement->lesson_type === 'owed_replacement' && (int) $owedReplacement->canonical_replacement_origin_lesson_id === $sourceLessonId && (string) $owedReplacement->lifecycle_state === 'authorised', 'The owed replacement must be a distinct authorised canonical Lesson linked to its source occurrence');
 $owedCommand = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_lesson_commands WHERE result_lesson_id=%d AND operation='create_owed_replacement' LIMIT 1", $owedReplacementId));
-dzn_ic_assert($owedCommand && (string) $owedCommand->result_state === 'authorised' && (int) $owedCommand->replacement_origin_lesson_id === $cancelLesson, 'The owed replacement must carry its own immutable creation command');
+dzn_ic_assert($owedCommand && (string) $owedCommand->result_state === 'authorised' && (int) $owedCommand->replacement_origin_lesson_id === $sourceLessonId, 'The owed replacement must carry its own immutable creation command');
 $owedVersion = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_lesson_schedule_versions WHERE id=%d", (int) $owedIssued['schedule_version_id']));
 dzn_ic_assert($owedVersion && (int) $owedVersion->lesson_id === $owedReplacementId && (string) $owedVersion->starts_at_utc === gmdate('Y-m-d H:i:s', $owedStart) && (int) $owedVersion->duration_minutes === 1, 'The owed replacement schedule must record the explicitly chosen local slot');
-$owedObligationsAfter = (new CanonicalAcademyObligationService())->forLesson($cancelLesson);
+$owedObligationsAfter = (new CanonicalAcademyObligationService())->forLesson($sourceLessonId);
 dzn_ic_assert(count($owedObligationsAfter) === 1 && (string) $owedObligationsAfter[0]->state === 'owed' && (int) $owedObligationsAfter[0]->id === $owedObligationId, 'Issuing the replacement must preserve the immutable source obligation');
 $owedAllocation = (new \Delnavazan\Platform\Core\Infrastructure\Repository\LessonRescheduleRepository())->termReplacementAllocation($owedTermId);
 dzn_ic_assert((int) $owedAllocation['used'] === 0, 'The academy-owed replacement must not consume the Student replacement allowance');
-dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE canonical_replacement_origin_lesson_id=%d AND lesson_type='replacement'", $cancelLesson)) === 0, 'No Student replacement-class Lesson may be created for an academy-owed occurrence');
+dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE canonical_replacement_origin_lesson_id=%d AND lesson_type='replacement'", $sourceLessonId)) === 0, 'No Student replacement-class Lesson may be created for an academy-owed occurrence');
 $owedReplay = $owedService->issue($owedObligationId, $owedInput, $owedKey);
 dzn_ic_assert(!empty($owedReplay['idempotent']) && (int) $owedReplay['lesson_id'] === $owedReplacementId && (int) $owedReplay['schedule_version_id'] === (int) $owedIssued['schedule_version_id'], 'An exact owed replacement replay must converge on the same Lesson and schedule');
-dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE canonical_replacement_origin_lesson_id=%d", $cancelLesson)) === 1, 'An exact replay must not create a second replacement Lesson');
+dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE canonical_replacement_origin_lesson_id=%d", $sourceLessonId)) === 1, 'An exact replay must not create a second replacement Lesson');
 $owedDuplicateInput = $owedInput;
 $owedDuplicateInput['evidence_at'] = gmdate('Y-m-d H:i:s');
 dzn_ic_rejected(fn() => $owedService->issue($owedObligationId, $owedDuplicateInput, dzn_ic_key('owed-replacement-duplicate')), 'owed_replacement_already_issued', 'a second replacement for one academy obligation');
 dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d", $owedReplacementId)) === 1, 'A duplicate request must not add another schedule version');
 $owedPreviewAfter = $owedService->preview($owedObligationId);
 dzn_ic_assert(empty($owedPreviewAfter['can_issue']) && in_array('owed_replacement_already_issued', $owedPreviewAfter['blockers'], true) && is_array($owedPreviewAfter['replacement']) && (int) $owedPreviewAfter['replacement']['lesson_id'] === $owedReplacementId && !empty($owedPreviewAfter['replacement']['is_owed_replacement']), 'The preview after issuance must link the single owed replacement and refuse a duplicate');
-$owedDetailAfter = (new \Delnavazan\Platform\Core\Application\EnrolmentWorkspaceReadService())->classDetail($cancelLesson);
+$owedDetailAfter = (new \Delnavazan\Platform\Core\Application\EnrolmentWorkspaceReadService())->classDetail($sourceLessonId);
 $owedDetailAfterRow = $owedDetailAfter['academy_obligations']['rows'][0] ?? null;
 dzn_ic_assert(is_array($owedDetailAfterRow) && !empty($owedDetailAfterRow['replacement']) && (int) $owedDetailAfterRow['replacement']['lesson_id'] === $owedReplacementId && empty($owedDetailAfterRow['can_issue']), 'The class interface must show the linked replacement and remove the duplicate schedule action');
-dzn_ic_rejected(fn() => (new CanonicalLessonAuthorityService())->createReplacement($owedTermId, $owedAssignmentId, $cancelLesson, dzn_ic_evidence('owed-student-replacement-denied'), dzn_ic_key('owed-student-replacement-denied')), 'replacement_origin_not_eligible', 'the Student replacement path on an academy-owed occurrence');
-$owedFacts = (new \Delnavazan\Platform\Core\Infrastructure\Repository\LessonRescheduleRepository())->replacementFacts($cancelLesson, $owedTermId);
+dzn_ic_rejected(fn() => (new CanonicalLessonAuthorityService())->createReplacement($owedTermId, $owedAssignmentId, $sourceLessonId, dzn_ic_evidence('owed-student-replacement-denied'), dzn_ic_key('owed-student-replacement-denied')), 'replacement_origin_not_eligible', 'the Student replacement path on an academy-owed occurrence');
+$owedFacts = (new \Delnavazan\Platform\Core\Infrastructure\Repository\LessonRescheduleRepository())->replacementFacts($sourceLessonId, $owedTermId);
 dzn_ic_assert((int) ($owedFacts['academy_obligation_id'] ?? 0) === $owedObligationId, 'The Student replacement eligibility facts must expose the academy obligation for the distinct academy-owed refusal');
 dzn_ic_rejected(fn() => (new CanonicalLessonAuthorityService())->cancel($owedReplacementId, 'authorised', dzn_ic_evidence('owed-cancel-guard') + array('reason_code' => 'student_cancelled'), dzn_ic_key('owed-cancel-guard')), 'owed_replacement_reschedule_required', 'cancelling an academy-owed replacement instead of rescheduling it');
 $owedReplacementAfterGuard = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}lessons WHERE id=%d", $owedReplacementId));
@@ -356,7 +367,7 @@ $owedRaceEnv = array_merge(getenv() ?: array(), array(
 ));
 $owedStartWorker = static function(array $extra) use($owedRaceEnv): array {
     $env = array_merge($owedRaceEnv, $extra);
-    $proc = proc_open(array(PHP_BINARY, __DIR__ . '/academy-obligation-replacement-race-helper.php'), array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes, null, $env);
+    $proc = proc_open(array(PHP_BINARY, '-d', 'memory_limit=512M', __DIR__ . '/academy-obligation-replacement-race-helper.php'), array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes, null, $env);
     if (!is_resource($proc)) throw new RuntimeException('owed replacement race helper could not start');
     return array('proc' => $proc, 'pipes' => $pipes);
 };
@@ -368,7 +379,7 @@ $owedFinishWorker = static function(array $child): array {
     $decoded = json_decode(trim($stdout), true);
     return array('exit' => $exit, 'stdout' => $stdout, 'stderr' => $stderr, 'result' => is_array($decoded) ? $decoded : null);
 };
-$owedWaitMarker = static function(string $path, float $timeout = 15.0): array {
+$owedWaitMarker = static function(string $path, float $timeout = 30.0): array {
     $deadline = microtime(true) + $timeout;
     while (!is_file($path) && microtime(true) < $deadline) usleep(10000);
     if (!is_file($path)) throw new RuntimeException('owed replacement race marker missing: ' . basename($path));
@@ -401,8 +412,8 @@ $owedWorkerEnv = static function(int $obligationId, string $key, int $slotEpoch,
     );
 };
 // Same-key race: one canonical creation; both connections converge on the same Lesson/schedule.
-$raceSourceSame = $owedMakeRaceSource('same', strtotime('+2 days 03:00:00 UTC'));
-$raceSlotSame = strtotime('+2 days 05:00:00 UTC');
+$raceSourceSame = $owedMakeRaceSource('same', $owedMidnight + 2 * 86400 + 3 * 3600);
+$raceSlotSame = $owedMidnight + 2 * 86400 + 5 * 3600;
 $raceKeySame = dzn_ic_key('owed-race-same');
 $raceEvidenceSame = gmdate('Y-m-d H:i:s');
 $raceGateSame = $owedRaceRoot . '/same'; @mkdir($raceGateSame, 0700, true);
@@ -420,8 +431,8 @@ dzn_ic_assert(!empty($raceSame1Data['result']['created']) && !empty($raceSame2Da
 dzn_ic_assert((float) $raceSame2Data['started_at'] < $owedRaceReleasedAt && (float) $raceSame2Data['ended_at'] > $owedRaceReleasedAt, 'The second same-key connection must have started before release and completed after the first committed');
 dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE canonical_replacement_origin_lesson_id=%d AND lesson_type='owed_replacement'", $raceSourceSame['lesson_id'])) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d", (int) $raceSame1Data['result']['lesson_id'])) === 1, 'Same-key race must commit exactly one owed Lesson and schedule');
 // Different-key race: exactly one connection wins; the loser is refused as already issued.
-$raceSourceDiff = $owedMakeRaceSource('diff', strtotime('+3 days 03:00:00 UTC'));
-$raceSlotDiff = strtotime('+3 days 05:00:00 UTC');
+$raceSourceDiff = $owedMakeRaceSource('diff', $owedMidnight + 3 * 86400 + 3 * 3600);
+$raceSlotDiff = $owedMidnight + 3 * 86400 + 5 * 3600;
 $raceKeyA = dzn_ic_key('owed-race-diff-a'); $raceKeyB = dzn_ic_key('owed-race-diff-b');
 $raceEvidenceDiff = gmdate('Y-m-d H:i:s');
 $raceGateDiff = $owedRaceRoot . '/diff'; @mkdir($raceGateDiff, 0700, true);
@@ -443,7 +454,7 @@ dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}less
 $recursiveCancel = (new \Delnavazan\Platform\Core\Application\AcademyClassCommandService())->cancelClass($raceWinnerLessonId, $raceWinnerVersionId, 'academy_unavailable', 'Synthetic recursive owed cancellation');
 $recursiveObRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_academy_obligations WHERE source_lesson_id=%d AND state='owed' LIMIT 1", $raceWinnerLessonId));
 dzn_ic_assert($recursiveObRow && (string) $recursiveObRow->source_kind === 'academy_cancellation', 'Cancelling an owed replacement as academy-unavailable must establish a recursive academy obligation');
-$recursiveSlot = strtotime('+4 days 05:00:00 UTC');
+$recursiveSlot = $owedMidnight + 4 * 86400 + 5 * 3600;
 $recursiveInput = array(
     'schedule_timezone' => 'UTC', 'local_wall_date' => gmdate('Y-m-d', $recursiveSlot), 'local_wall_time' => gmdate('H:i:s', $recursiveSlot),
     'duration_minutes' => 1, 'evidence_reference' => 'interim-owed-recursive-successor',
@@ -474,6 +485,6 @@ $owedDeliveredReplay = $cancelStatus->applyStatus($owedReplacementId, (int) $owe
 ), 'interim-owed-delivered-replay');
 dzn_ic_assert(!empty($owedDeliveredReplay['idempotent']), 'A repeated delivered confirmation must converge without duplicate settlement or remuneration');
 dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d", $owedReplacementId)) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_payability_evaluations WHERE lesson_id=%d", $owedReplacementId)) === 1, 'Repeated delivery must not duplicate the snapshot or append another payability evaluation');
-dzn_ic_assert(count((new CanonicalAcademyObligationService())->forLesson($cancelLesson)) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_academy_obligations WHERE source_lesson_id=%d", $owedReplacementId)) === 0, 'Delivering the replacement must not create a duplicate obligation or alter the source obligation');
+dzn_ic_assert(count((new CanonicalAcademyObligationService())->forLesson($sourceLessonId)) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_academy_obligations WHERE source_lesson_id=%d", $owedReplacementId)) === 0, 'Delivering the replacement must not create a duplicate obligation or alter the source obligation');
 
 echo "Interim attendance and completion runtime passed\n";

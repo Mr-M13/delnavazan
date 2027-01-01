@@ -391,6 +391,9 @@ namespace {
         if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'operational_verification' && $id === 77) {
             return (object) array('ID' => 77, 'user_status' => 0, 'roles' => array('subscriber'));
         }
+        if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'operational_verification' && $id === 88) {
+            return (object) array('ID' => 88, 'user_status' => 0, 'roles' => array('subscriber'));
+        }
         return false;
     }
     function get_current_user_id(): int { return 0; }
@@ -419,6 +422,7 @@ namespace {
             }
             return $sql;
         }
+        public function esc_like(string $text): string { return addcslashes($text, '_%\\'); }
         public function get_var(string $sql): mixed {
             if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'failed_reads'
                 && (str_contains($sql, 'commercial_payment_evidence')
@@ -534,8 +538,9 @@ namespace {
                 $this->last_error = 'Simulated database error: raw SQL detail must never be printed';
                 return array();
             }
-            if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'operational_verification' && str_contains($sql, 'from wp_usermeta')) {
-                return array(77);
+            if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'operational_verification' && str_contains($sql, 'FROM wp_usermeta')) {
+                if ((getenv('DZN_DIAG_FINANCE_CASE') ?: 'default') === 'operator_truncated') return array_merge(array(77, 88), range(100, 1099));
+                return array(77, 88);
             }
             if (str_contains($sql, 'teacher_principal_links l')) return array(101, 102);
             return array();
@@ -543,6 +548,7 @@ namespace {
         public function get_results(string $sql, mixed $mode = null): array {
             if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'operational_verification') {
                 if (str_contains($sql, 'FROM wp_dzn_lessons l') && str_contains($sql, 'WHERE l.id=%d LIMIT 1')) {
+                    if ((getenv('DZN_DIAG_FINANCE_CASE') ?: 'default') === 'missing_lesson') return array();
                     return array(array(
                         'lesson_id' => 502, 'lesson_reference' => 'DZN-LSN-502', 'teacher_id' => 16, 'teacher_reference' => 'DZN-TCH-16',
                         'student_id' => 35, 'student_reference' => 'DZN-STU-000035', 'course_id' => 1, 'course_reference' => 'DZN-CRS-1',
@@ -550,16 +556,27 @@ namespace {
                         'status' => 'completed', 'lesson_type' => 'introductory', 'canonical_sequence' => 1,
                         'schedule_version_id' => 601, 'occurrence_starts_at_utc' => '2026-12-08 09:45:00', 'occurrence_ends_at_utc' => '2026-12-08 10:15:00',
                         'completed_at' => '2026-12-08 10:26:25', 'cancelled_at' => null, 'snapshot_present' => 0,
-                        'payability_present' => 0, 'payability_disposition' => null,
+                        'payability_present' => 1, 'payability_disposition' => 'payable',
                     ));
                 }
                 if (str_contains($sql, 'FROM wp_dzn_finance_teacher_rates')) {
-                    return array(array('id' => 9, 'reference_code' => 'RATE-9', 'scope_kind' => 'teacher', 'course_scope_id' => 0, 'compensation_basis' => 'per_session', 'amount_minor' => 100000, 'currency' => 'TOM', 'effective_from' => '2026-01-01 00:00:00', 'effective_until' => null, 'status' => 'active', 'rate_version' => 1));
+                    $financeCase = getenv('DZN_DIAG_FINANCE_CASE') ?: 'default';
+                    if ($financeCase === 'rate_read_failed') { $this->last_error = 'Simulated database error: raw SQL detail must never be printed'; return array(); }
+                    $teacherRate = array('id' => 9, 'reference_code' => 'RATE-9', 'scope_kind' => 'teacher', 'course_scope_id' => 0, 'compensation_basis' => 'per_session', 'amount_minor' => 100000, 'currency' => 'TOM', 'effective_from' => '2026-01-01 00:00:00', 'effective_until' => null, 'status' => 'active', 'rate_version' => 1);
+                    if ($financeCase === 'withdrawn') { $teacherRate['status'] = 'withdrawn'; return array($teacherRate); }
+                    if ($financeCase === 'ambiguous') { $second = $teacherRate; $second['id'] = 10; $second['reference_code'] = 'RATE-10'; return array($teacherRate, $second); }
+                    if ($financeCase === 'course') {
+                        $courseRate = array('id' => 11, 'reference_code' => 'RATE-11', 'scope_kind' => 'teacher_course', 'course_scope_id' => 1, 'compensation_basis' => 'per_session', 'amount_minor' => 200000, 'currency' => 'TOM', 'effective_from' => '2026-01-01 00:00:00', 'effective_until' => null, 'status' => 'active', 'rate_version' => 1);
+                        $withdrawn = $courseRate; $withdrawn['id'] = 12; $withdrawn['reference_code'] = 'RATE-12'; $withdrawn['status'] = 'withdrawn'; $withdrawn['rate_version'] = 2;
+                        return array($teacherRate, $courseRate, $withdrawn);
+                    }
+                    return array($teacherRate);
                 }
                 if (str_contains($sql, 'FROM wp_dzn_finance_lesson_snapshots WHERE lesson_id=%d LIMIT 1') || str_contains($sql, 'FROM wp_dzn_finance_snapshot_commands WHERE lesson_id=%d')) {
                     return array();
                 }
                 if (str_contains($sql, 'finance_exceptions') && str_contains($sql, "state='open' AND reason_code='snapshot_missing_for_lesson'")) {
+                    if ((getenv('DZN_DIAG_FINANCE_CASE') ?: 'default') === 'base_failed') { $this->last_error = 'Simulated database error: raw SQL detail must never be printed'; return array(); }
                     return array(
                         array('id' => 12, 'reference_code' => 'FINEX-12', 'reason_code' => 'snapshot_missing_for_lesson', 'severity' => 'blocking', 'state' => 'open', 'teacher_id' => 15, 'lesson_id' => null, 'statement_id' => null, 'snapshot_id' => null, 'summary' => 'A Lesson of the period has no Finance snapshot', 'safe_detail' => null, 'detected_at' => '2026-12-22 02:44:07', 'last_seen_at' => '2026-12-22 02:44:07', 'occurrence_count' => 1, 'created_at' => '2026-12-22 02:44:07', 'created_by' => 1),
                         array('id' => 13, 'reference_code' => 'FINEX-13', 'reason_code' => 'snapshot_missing_for_lesson', 'severity' => 'blocking', 'state' => 'open', 'teacher_id' => 16, 'lesson_id' => 502, 'statement_id' => null, 'snapshot_id' => null, 'summary' => 'Lesson finance snapshot is pending after attendance_settlement (rate_missing_for_snapshot)', 'safe_detail' => 'capture_reason=attendance_settlement;cause=rate_missing_for_snapshot', 'detected_at' => '2026-12-22 02:44:08', 'last_seen_at' => '2026-12-22 02:44:08', 'occurrence_count' => 2, 'created_at' => '2026-12-22 02:44:08', 'created_by' => 1),
@@ -1285,13 +1302,45 @@ namespace {
     $directTermVerification = $operational['direct_term_verification'] ?? array();
     $assert(($financeVerification['read_only'] ?? false) === true && ($attendanceVerification['read_only'] ?? false) === true && ($studentVerification['read_only'] ?? false) === true && ($directTermVerification['read_only'] ?? false) === true, 'Operational verification subsections must be explicitly read-only.');
     if ($mode === 'operational_verification') {
-        $assert(($financeVerification['read_status'] ?? array()) === array('open_exceptions' => 'ok', 'resolved_exceptions' => 'ok', 'batch_runs' => 'ok', 'open_exception_contexts' => 'ok', 'draft_refusals' => 'ok'), 'Finance exception verification read status must be ok.');
+        $financeCase = getenv('DZN_DIAG_FINANCE_CASE') ?: 'default';
+        $expectedFinanceStatus = array('open_exceptions' => 'ok', 'resolved_exceptions' => 'ok', 'batch_runs' => 'ok', 'open_exception_contexts' => 'ok', 'draft_refusals' => 'ok');
+        if ($financeCase === 'rate_read_failed') $expectedFinanceStatus['open_exception_contexts'] = 'read_failed';
+        if ($financeCase === 'base_failed') { $expectedFinanceStatus['open_exceptions'] = 'read_failed'; $expectedFinanceStatus['open_exception_contexts'] = 'read_failed'; }
+        $assert(($financeVerification['read_status'] ?? array()) === $expectedFinanceStatus, 'Finance exception verification read status is wrong: ' . $financeCase);
         $openContexts = $financeVerification['open_exception_contexts'] ?? array();
-        $assert(count($openContexts) === 1 && ($openContexts[0]['lesson_id'] ?? 0) === 502 && ($openContexts[0]['student_reference'] ?? '') === 'DZN-STU-000035', 'Open exception lesson/student context is wrong.');
-        $assert(($openContexts[0]['remuneration_evidence']['read_status'] ?? '') === 'ok' && ($openContexts[0]['remuneration_evidence']['matching_occurrence_count'] ?? 0) === 1 && ($openContexts[0]['remuneration_evidence']['records'][0]['rate_id'] ?? 0) === 9, 'Open exception remuneration evidence is wrong.');
-        $assert(($openContexts[0]['snapshot_evidence']['snapshot_read_status'] ?? '') === 'ok' && ($openContexts[0]['snapshot_evidence']['snapshot_present'] ?? true) === false, 'Open exception snapshot evidence missing.');
         $operatorAuthority = $operational['finance_operator_authority'] ?? array();
-        $assert(($operatorAuthority['read_only'] ?? false) === true && ($operatorAuthority['target_account']['user_id'] ?? 0) === 77 && ($operatorAuthority['target_account']['statement_disbursement_ready'] ?? false) === true && ($operatorAuthority['target_account']['broad_payment_execution'] ?? true) === false && in_array('subscriber', $operatorAuthority['target_account']['roles'] ?? array(), true), 'Finance operator authority target account is wrong.');
+        if ($financeCase === 'base_failed') {
+            $assert($openContexts === array(), 'Open exception contexts must be empty when base exceptions are unreadable.');
+        } elseif ($financeCase === 'missing_lesson') {
+            $assert(count($openContexts) === 1 && ($openContexts[0]['lesson_present'] ?? true) === false && ($openContexts[0]['read_status'] ?? '') === 'lesson_missing', 'Missing lesson context must be distinguished from read failure.');
+        } else {
+            $assert(count($openContexts) === 1 && ($openContexts[0]['lesson_id'] ?? 0) === 502 && ($openContexts[0]['student_reference'] ?? '') === 'DZN-STU-000035', 'Open exception lesson/student context is wrong.');
+            $assert(($openContexts[0]['payability_present'] ?? false) === true && ($openContexts[0]['payability_disposition'] ?? '') === 'payable', 'Open exception payability presence/disposition is wrong.');
+            $rem = $openContexts[0]['remuneration_evidence'] ?? array();
+            if ($financeCase === 'rate_read_failed') {
+                $assert(($rem['read_status'] ?? '') === 'read_failed' && ($openContexts[0]['read_status'] ?? '') === 'partial_read_failed' && ($rem['canonical_resolution']['reason'] ?? '') === 'read_failed', 'Rate read failure must propagate to context and resolution status.');
+            } else {
+                $assert(($rem['read_status'] ?? '') === 'ok' && ($openContexts[0]['snapshot_evidence']['snapshot_read_status'] ?? '') === 'ok' && ($openContexts[0]['snapshot_evidence']['snapshot_present'] ?? true) === false && ($openContexts[0]['read_status'] ?? '') === 'ok', 'Open context nested read status is wrong.');
+                $res = $rem['canonical_resolution'] ?? array();
+                if ($financeCase === 'course') {
+                    $assert(($rem['covering_count'] ?? 0) === 3 && ($res['resolved'] ?? false) === true && ($res['winning_specificity'] ?? '') === 'teacher_course' && ($res['rate_id'] ?? 0) === 11 && ($res['amount_minor'] ?? 0) === 200000 && ($res['withdrawn_count'] ?? 0) === 1 && ($rem['rate_missing_for_occurrence'] ?? true) === false, 'Course precedence/withdrawn rate resolution is wrong.');
+                } elseif ($financeCase === 'withdrawn') {
+                    $assert(($rem['covering_count'] ?? 0) === 1 && ($rem['rate_resolution_status'] ?? '') === 'rate_missing_for_lesson' && ($res['resolved'] ?? true) === false && ($res['reason'] ?? '') === 'rate_missing_for_lesson' && ($rem['rate_missing_for_occurrence'] ?? false) === true, 'Withdrawn-only rate must resolve as missing.');
+                } elseif ($financeCase === 'ambiguous') {
+                    $assert(($rem['covering_count'] ?? 0) === 2 && ($rem['rate_resolution_status'] ?? '') === 'ambiguous_teacher_rate' && ($res['resolved'] ?? true) === false && ($res['reason'] ?? '') === 'ambiguous_teacher_rate' && ($rem['rate_missing_for_occurrence'] ?? true) === false, 'Ambiguous rate coverage must fail closed separately from missing.');
+                } else {
+                    $assert(($rem['covering_count'] ?? 0) === 1 && ($res['resolved'] ?? false) === true && ($res['rate_id'] ?? 0) === 9 && ($rem['rate_missing_for_occurrence'] ?? true) === false, 'Open exception remuneration evidence is wrong.');
+                }
+            }
+        }
+        if ($financeCase === 'operator_truncated') {
+            $assert(($operatorAuthority['read_only'] ?? false) === true && ($operatorAuthority['users_truncated'] ?? false) === true && ($operatorAuthority['read_status']['users'] ?? '') === 'truncated' && ($operatorAuthority['read_status']['user_lookup'] ?? '') === 'partial_failure' && ($operatorAuthority['target_account']['user_id'] ?? 0) === 77, 'Operator discovery truncation must be explicit and retain the requested target.');
+        } else {
+            $assert(($operatorAuthority['read_only'] ?? false) === true && ($operatorAuthority['target_account']['user_id'] ?? 0) === 77 && ($operatorAuthority['target_account']['statement_disbursement_ready'] ?? false) === true && ($operatorAuthority['target_account']['broad_payment_execution'] ?? true) === false && in_array('subscriber', $operatorAuthority['target_account']['roles'] ?? array(), true), 'Finance operator authority target account is wrong.');
+            $assert(($operatorAuthority['accounts_count'] ?? 0) === 1 && ($operatorAuthority['finance_capable_accounts'][0]['user_id'] ?? 0) === 77 && ($operatorAuthority['users_truncated'] ?? false) === false && ($operatorAuthority['candidate_limit'] ?? 0) === 1000 && ($operatorAuthority['read_status']['users'] ?? '') === 'ok' && ($operatorAuthority['read_status']['user_lookup'] ?? '') === 'ok', 'Finance operator authority discovery/filtering is wrong.');
+            $assert(in_array('dzn_manage_commercial_policies', $operatorAuthority['policy']['prohibited_unrelated'] ?? array(), true) && in_array('dzn_manage_commercial_promotions', $operatorAuthority['policy']['prohibited_unrelated'] ?? array(), true) && count(array_keys(array_count_values($operatorAuthority['policy']['prohibited_unrelated'] ?? array()), 2)) === 0, 'Finance operator prohibited capability vocabulary is wrong.');
+        }
+        if ($financeCase !== 'base_failed') {
         $assert(count($financeVerification['open_exception_rows'] ?? array()) === 2 && array_key_exists('lesson_id', $financeVerification['open_exception_rows'][0] ?? array()) && $financeVerification['open_exception_rows'][0]['lesson_id'] === null && ($financeVerification['open_exception_rows'][1]['lesson_id'] ?? 0) === 502, 'Finance exception rows must expose Lesson scope truthfully.');
         $assert(($financeVerification['batch_runs'][0]['period_start'] ?? '') === '2026-11-21 20:30:00' && ($financeVerification['batch_runs'][0]['failed_or_missing_teachers'][0]['teacher_id'] ?? 0) === 15, 'Finance batch-run period/teacher linkage is wrong.');
         $assert(count($financeVerification['candidate_missing_snapshot_lessons'][0]['lessons'] ?? array()) === 1 && ($financeVerification['candidate_missing_snapshot_lessons'][0]['lessons'][0]['lesson_id'] ?? 0) === 501, 'Candidate missing-snapshot Lesson linkage is wrong.');
@@ -1378,6 +1427,7 @@ namespace {
             $assert(strpos($financialJson, $rawLabel) === false, 'Financial diagnostic leaked an unallowlisted label: ' . $rawLabel);
         }
         $assert(($actors['provider_evidence_configured'] ?? null) === true && ($actors['settlement_configured'] ?? null) === true, 'Configured attendance actors must report true.');
+        }
     } elseif ($mode === 'options_absent') {
         $assert(($financial['reconciliation_cursor_option_present'] ?? true) === false, 'Absent cursor option must report false.');
         $assert(array_key_exists('reconciliation_cursor_value_valid', $financial) && $financial['reconciliation_cursor_value_valid'] === null, 'Absent cursor option value validity must be null.');
@@ -1428,6 +1478,14 @@ namespace {
             exec('DZN_DIAG_UNIT_MODE=' . escapeshellarg($childMode) . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' 2>&1', $output, $exitCode);
             if ($exitCode !== 0 || !in_array('Production release diagnostic output unit passed', $output, true)) {
                 throw new RuntimeException('Production release diagnostic unit mode failed: ' . $childMode . "\n" . implode("\n", $output));
+            }
+        }
+        foreach (array('course', 'withdrawn', 'ambiguous', 'rate_read_failed', 'base_failed', 'missing_lesson', 'operator_truncated') as $financeCase) {
+            $output = array();
+            $exitCode = 0;
+            exec('DZN_DIAG_UNIT_MODE=operational_verification DZN_DIAG_FINANCE_CASE=' . escapeshellarg($financeCase) . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' 2>&1', $output, $exitCode);
+            if ($exitCode !== 0 || !in_array('Production release diagnostic output unit passed', $output, true)) {
+                throw new RuntimeException('Production release diagnostic unit finance case failed: ' . $financeCase . "\n" . implode("\n", $output));
             }
         }
     }

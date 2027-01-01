@@ -449,14 +449,18 @@ recovery_context = next((item for item in recovery_contexts if int(item.get('exc
 check(recovery_context is not None, 'finance_recovery: lesson-scoped exception context missing')
 check(recovery_context.get('lesson_id') == int(recovery_fixture.get('lesson_id') or 0) and recovery_context.get('lesson_reference') == 'DZN-LSN-000774' and recovery_context.get('student_reference') == 'DZN-STU-000774' and recovery_context.get('teacher_reference') == 'DZN-TCH-000774' and recovery_context.get('course_reference') == 'DZN-CRS-000774', 'finance_recovery: lesson/student/teacher/course references wrong')
 remuneration = recovery_context.get('remuneration_evidence') or {}
-check(remuneration.get('read_status') == 'ok' and remuneration.get('matching_occurrence_count') == 1 and remuneration.get('rate_missing_for_occurrence') is False, 'finance_recovery: rate evidence resolution wrong')
-rate_rows = remuneration.get('records') or []
-check(len(rate_rows) == 1 and rate_rows[0].get('rate_id') == int(recovery_fixture.get('rate_id') or 0) and rate_rows[0].get('reference_code') == 'DZN-RATE-000774' and rate_rows[0].get('amount_minor') == 1234500 and rate_rows[0].get('currency') == 'TOM' and rate_rows[0].get('effective_for_occurrence') is True, 'finance_recovery: rate record fields wrong')
+check(remuneration.get('read_status') == 'ok' and remuneration.get('covering_count') == 3 and remuneration.get('covering_truncated') is False and remuneration.get('rate_resolution_status') == 'resolved' and remuneration.get('rate_missing_for_occurrence') is False, 'finance_recovery: rate evidence resolution wrong')
+resolution = remuneration.get('canonical_resolution') or {}
+check(resolution.get('resolved') is True and resolution.get('winning_specificity') == 'teacher_course' and resolution.get('rate_id') == int(recovery_fixture.get('course_rate_id') or 0) and resolution.get('scope_kind') == 'teacher_course' and resolution.get('amount_minor') == 2000000 and resolution.get('currency') == 'TOM' and resolution.get('eligible_count') == 1 and resolution.get('withdrawn_count') == 1, 'finance_recovery: canonical rate precedence/resolution wrong')
+rate_rows = remuneration.get('covering_records') or []
+rate_by_id = {int(row.get('rate_id') or 0): row for row in rate_rows}
+check(len(rate_rows) == 3 and int(recovery_fixture.get('rate_id') or 0) in rate_by_id and int(recovery_fixture.get('withdrawn_rate_id') or 0) in rate_by_id and int(recovery_fixture.get('course_rate_id') or 0) in rate_by_id, 'finance_recovery: covering rate records missing')
+check(rate_by_id.get(int(recovery_fixture.get('rate_id') or 0), {}).get('amount_minor') == 1234500 and rate_by_id.get(int(recovery_fixture.get('withdrawn_rate_id') or 0), {}).get('status') == 'withdrawn' and rate_by_id.get(int(recovery_fixture.get('course_rate_id') or 0), {}).get('reference_code') == 'DZN-RATE-000775' and all(row.get('effective_for_occurrence') is True for row in rate_rows), 'finance_recovery: rate record fields wrong')
 snapshot_evidence = recovery_context.get('snapshot_evidence') or {}
 check(snapshot_evidence.get('snapshot_read_status') == 'ok' and snapshot_evidence.get('snapshot_present') is False and snapshot_evidence.get('capture_command_read_status') == 'ok', 'finance_recovery: snapshot evidence wrong')
 operator_authority = recovery_operational.get('finance_operator_authority') or {}
 check(operator_authority.get('read_only') is True and operator_authority.get('requested_user_id') == int(recovery_fixture.get('operator_user_id') or 0), 'finance_recovery: operator authority request wrong')
-check((operator_authority.get('read_status') or {}).get('users') == 'ok' and (operator_authority.get('read_status') or {}).get('user_lookup') == 'ok', 'finance_recovery: operator authority read status wrong')
+check((operator_authority.get('read_status') or {}).get('users') == 'ok' and (operator_authority.get('read_status') or {}).get('user_lookup') == 'ok' and operator_authority.get('users_truncated') is False and operator_authority.get('candidate_limit') == 1000, 'finance_recovery: operator authority read/truncation status wrong')
 target_account = operator_authority.get('target_account') or {}
 target_caps = target_account.get('capabilities') or {}
 check(target_account.get('user_id') == int(recovery_fixture.get('operator_user_id') or 0) and target_account.get('statement_disbursement_ready') is True and target_account.get('broad_payment_execution') is True and target_account.get('has_manage_options') is False, 'finance_recovery: target account capabilities wrong')
@@ -466,7 +470,8 @@ check(staff_access.get('read_status') == 'ok' and 'teacher_statement_disbursemen
 delegated = target_account.get('delegated_assignment') or {}
 check(delegated.get('read_status') == 'ok' and 'finance.statements.disburse' in (delegated.get('effective_finance_permissions') or []), 'finance_recovery: delegated effective finance permissions wrong')
 recovery_raw = open(os.path.join(base, 'finance_recovery.json'), encoding='utf-8').read()
-for secret_marker in (recovery_fixture.get('secret_markers') or []):
+recovery_secret_markers = list(recovery_fixture.get('secret_markers') or []) + ['runtime-secret-student@example.invalid', 'runtime-secret-teacher@example.invalid']
+for secret_marker in recovery_secret_markers:
     check(secret_marker not in recovery_raw, 'finance_recovery: sensitive name/login/email leaked: ' + str(secret_marker))
 
 review_fixture = load('review-case-fixture')

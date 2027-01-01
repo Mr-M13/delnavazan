@@ -92,7 +92,7 @@ grep -Fq 'operator_user_id:' "$workflow" || fail 'diagnostic workflow must expos
 grep -Fq 'DZN_DIAGNOSTIC_OPERATOR_USER_ID' "$workflow" || fail 'diagnostic workflow must pass the optional operator user id through the validated environment variable'
 grep -Fq 'DZN_DIAGNOSTIC_OPERATOR_USER_ID' "$script" || fail 'diagnostic script must validate/pass the optional operator user id environment variable'
 grep -Fq 'DZN_DIAGNOSTIC_OPERATOR_USER_ID' "$payload" || fail 'diagnostic payload must read the optional operator user id environment variable'
-grep -Fq '^[0-9]{1,12}$' "$script" || fail 'diagnostic script must strictly validate the optional operator user id format'
+grep -Fq '^[1-9][0-9]{0,11}$' "$script" || fail 'diagnostic script must strictly validate the optional operator user id format'
 for forbidden in 'option update' 'option delete' 'db query' 'cron event run' 'cache flush' 'plugin activate' 'plugin deactivate' 'theme activate' 'post delete' 'user create' 'maintenance-mode activate' 'maintenance-mode deactivate' 'wp_insert' 'wp_update' 'wp_delete' 'wp_schedule_event' 'wp_clear_scheduled_hook' 'wp_unschedule_event' 'ensureForLesson' 'ensureForBooking' 'retryClassroom' 'approveCoHostException' 'wp_remote_' 'wp_salt(' 'has_action(' '->verified(' '->sendReady(' '->webhookReady(' '->open(' '_get_cron_array(' '->health(' 'rclone copy' 'rclone sync' 'rclone move' 'rclone delete' 'rclone purge' 'rclone mkdir' 'rclone rmdir' 'rclone config create' 'rclone config delete' 'rclone config reconnect' 'rclone touch' 'rclone backend'; do
   if grep -Fq -- "$forbidden" "$script" "$payload"; then fail "diagnostic must remain read-only: $forbidden"; fi
 done
@@ -398,6 +398,7 @@ set -u
 cat >/dev/null || true
 log="${SSH_STUB_LOG:?}"
 printf 'call\n' >> "$log"
+printf '%s\n' "$*" >> "${log}.args"
 mode="${SSH_STUB_MODE:-ok}"
 count="$(wc -l < "$log" | tr -d ' ')"
 if [[ "$mode" == 'connect-once' && "$count" == '1' ]]; then
@@ -440,6 +441,27 @@ fi
 [[ "$(wc -l < "$probe_dir/ssh-connect-once.log" | tr -d ' ')" == '2' ]] || fail 'pre-connect retry must make exactly two SSH attempts'
 [[ "$(grep -c '^RELEASE_DIAGNOSTIC={}$' "$probe_dir/retry-once.out")" == '1' ]] || fail 'retried diagnostic must emit exactly one payload'
 grep -Fq 'retrying once' "$probe_dir/retry-once.err" || fail 'retried diagnostic must disclose the retry on stderr'
+
+# Optional arguments must survive the SSH command boundary even when student_reference is empty.
+for arg_case in 'operator' 'student'; do
+  args_log="$probe_dir/ssh-args-$arg_case.log.args"
+  : > "$args_log"
+  if [[ "$arg_case" == 'operator' ]]; then
+    arg_env=('DZN_DIAGNOSTIC_OPERATOR_USER_ID=77')
+    expected_args='bash -s -- domains/delnavazan.com/public_html - 77'
+  else
+    arg_env=('DZN_DIAGNOSTIC_STUDENT_REFERENCE=DZN-STU-000035')
+    expected_args='bash -s -- domains/delnavazan.com/public_html DZN-STU-000035 -'
+  fi
+  if ! env PATH="$probe_dir/ssh-bin:$PATH" PRODUCTION_SSH_USER=stuboperator \
+    SSH_STUB_LOG="$probe_dir/ssh-args-$arg_case.log" SSH_STUB_MODE=ok \
+    "${arg_env[@]}" bash "$script" "$diagnostic_test_sha" > "$probe_dir/args-$arg_case.out" 2> "$probe_dir/args-$arg_case.err"; then
+    fail "diagnostic $arg_case-only dispatch failed: $(cat "$probe_dir/args-$arg_case.err")"
+  fi
+  grep -Fq -- "$expected_args" "$args_log" || fail "diagnostic $arg_case-only SSH arguments missing sentinel preservation: $(cat "$args_log")"
+done
+grep -Fq '[[ "$student_reference" == "-" ]] && student_reference=""' "$script" || fail 'remote diagnostic must translate the empty student-reference sentinel'
+grep -Fq '[[ "$operator_user_id" == "-" ]] && operator_user_id=""' "$script" || fail 'remote diagnostic must translate the empty operator-user-id sentinel'
 
 if run_diagnostic_stub connect-always "$probe_dir/retry-always"; then
   fail 'diagnostic succeeded despite repeated pre-connect failures'

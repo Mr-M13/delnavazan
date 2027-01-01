@@ -573,6 +573,24 @@ if ($mode === 'setup') {
     ));
     dzn_release_diagnostic_runtime_assert($rateInserted !== false, 'finance recovery rate fixture failed: ' . $wpdb->last_error);
     $rateId = (int) $wpdb->insert_id;
+    $withdrawnRateInserted = $wpdb->insert($p . 'finance_teacher_rates', array(
+        'uid' => $uid('RDR'), 'reference_code' => 'DZN-RATE-000776', 'teacher_id' => $teacherId, 'scope_kind' => 'teacher_course',
+        'course_scope_id' => $courseId, 'compensation_basis' => 'per_session', 'amount_minor' => 1111100, 'currency' => 'TOM',
+        'effective_from' => '2026-01-01 00:00:00', 'effective_until' => null, 'status' => 'withdrawn',
+        'rate_version' => 2, 'active_slot' => null, 'rate_origin' => 'explicit', 'recorded_at' => $now,
+        'created_at' => $now, 'created_by' => 1, 'updated_at' => $now,
+    ));
+    dzn_release_diagnostic_runtime_assert($withdrawnRateInserted !== false, 'finance recovery withdrawn rate fixture failed: ' . $wpdb->last_error);
+    $withdrawnRateId = (int) $wpdb->insert_id;
+    $courseRateInserted = $wpdb->insert($p . 'finance_teacher_rates', array(
+        'uid' => $uid('RDR'), 'reference_code' => 'DZN-RATE-000775', 'teacher_id' => $teacherId, 'scope_kind' => 'teacher_course',
+        'course_scope_id' => $courseId, 'compensation_basis' => 'per_session', 'amount_minor' => 2000000, 'currency' => 'TOM',
+        'effective_from' => '2026-01-01 00:00:00', 'effective_until' => null, 'status' => 'active',
+        'rate_version' => 1, 'active_slot' => 1, 'rate_origin' => 'explicit', 'recorded_at' => $now,
+        'created_at' => $now, 'created_by' => 1, 'updated_at' => $now,
+    ));
+    dzn_release_diagnostic_runtime_assert($courseRateInserted !== false, 'finance recovery course rate fixture failed: ' . $wpdb->last_error);
+    $courseRateId = (int) $wpdb->insert_id;
     $fingerprint = hash('sha256', 'release-diagnostic-finance-recovery-' . $suffix);
     $exceptionInserted = $wpdb->insert($p . 'finance_exceptions', array(
         'uid' => $uid('RDE'), 'reference_code' => 'FINEX-RD-774', 'reason_code' => 'snapshot_missing_for_lesson',
@@ -601,6 +619,7 @@ if ($mode === 'setup') {
         'finance_recovery_fixture' => true, 'student_id' => $studentId, 'student_reference' => 'DZN-STU-000774',
         'teacher_id' => $teacherId, 'teacher_reference' => 'DZN-TCH-000774', 'course_reference' => 'DZN-CRS-000774',
         'lesson_id' => $lessonId, 'lesson_reference' => 'DZN-LSN-000774', 'rate_id' => $rateId,
+        'withdrawn_rate_id' => $withdrawnRateId, 'course_rate_id' => $courseRateId,
         'rate_reference' => 'DZN-RATE-000774', 'exception_id' => $exceptionId, 'operator_user_id' => $operatorId,
         'secret_markers' => array($operatorLogin, $operatorEmail, 'Runtime Secret Operator Name', 'Runtime Secret Finance Teacher', 'Runtime Secret Finance Student'),
     )), "\n";

@@ -82,8 +82,12 @@ $outcomeLines = 0;
 $invalidOutcome = false;
 $backupProofs = array();
 $guardCodes = array();
+$transportConfirmed = 0;
+$transportAmbiguous = 0;
+$transportUnclassified = 0;
 foreach ($lines as $line) {
     $line = (string) $line;
+    if (trim($line) === '') continue;
     if (str_starts_with($line, 'RESCHEDULE_ACTORS_PROVISION=')) {
         $outcomeLines++;
         $payload = substr($line, strlen('RESCHEDULE_ACTORS_PROVISION='));
@@ -117,6 +121,25 @@ foreach ($lines as $line) {
         elseif (preg_match('/WP-CLI is required|PHP CLI is required|expected WordPress root|invalid provisioning target|SSH username|usage:/i', $message)) $code = 'precondition_failed';
         else $code = 'other_failure';
         $guardCodes[$code] = true;
+        continue;
+    }
+    if (preg_match('/^ssh: connect to host cp119\.hosting-cloud\.net port 22: (?:Connection timed out|Connection refused|No route to host|Network is unreachable)$/D', $line) === 1) {
+        $transportConfirmed++;
+        continue;
+    }
+    if (preg_match('/^(?:kex_exchange_identification: (?:read: )?Connection reset by peer|Connection reset by 103\.119\.110\.199 port 22|Connection to cp119\.hosting-cloud\.net closed by remote host\.|client_loop: send disconnect: Broken pipe|ssh: connect to host cp119\.hosting-cloud\.net port 22: .+|Connection closed|scp: Connection closed)$/D', $line) === 1) {
+        $transportAmbiguous++;
+        continue;
+    }
+    $transportUnclassified++;
+}
+
+$transportClass = null;
+if ($exitStatus === 255 && $outcomeLines === 0 && $backupProofs === array() && $guardCodes === array() && !$invalidOutcome) {
+    if ($transportConfirmed > 0 && $transportAmbiguous === 0 && $transportUnclassified === 0) {
+        $transportClass = 'confirmed_pre_connect';
+    } elseif ($transportAmbiguous > 0 || $transportConfirmed > 0) {
+        $transportClass = 'ambiguous_transport_failure';
     }
 }
 
@@ -140,13 +163,14 @@ if ($exitStatus === 0) {
     if ($guardCodes !== array()) $errors['unexpected_guard_failure'] = true;
 } else {
     if ($successOutcome) $errors['outcome_exit_status_mismatch'] = true;
-    if (!$failureOutcome && $guardCodes === array() && !$invalidOutcome && $outcomeLines === 0) $errors['missing_failure_evidence'] = true;
+    if ($transportClass !== 'confirmed_pre_connect' && !$failureOutcome && $guardCodes === array() && !$invalidOutcome && $outcomeLines === 0) $errors['missing_failure_evidence'] = true;
 }
 $valid = $exitStatus === 0
     ? ($outcomeLines === 1 && !$invalidOutcome && $successOutcome && count($backupProofs) === 1 && $guardCodes === array() && $errors === array())
-    : ($errors === array() && ($failureOutcome || $guardCodes !== array()));
+    : ($errors === array() && ($failureOutcome || $guardCodes !== array() || $transportClass === 'confirmed_pre_connect'));
 
 echo 'PROVISION_EXIT_STATUS=', $exitStatus, "\n";
+if ($transportClass !== null) echo 'TRANSPORT_FAILURE=', $transportClass, "\n";
 $errorOrder = array(
     'missing_outcome', 'duplicate_outcome', 'invalid_outcome', 'outcome_not_success',
     'outcome_exit_status_mismatch', 'missing_backup_proof', 'duplicate_backup_proof',

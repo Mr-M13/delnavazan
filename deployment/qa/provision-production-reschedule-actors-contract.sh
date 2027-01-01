@@ -55,6 +55,9 @@ done
 for needle in 'RESCHEDULE_ACTORS_PROVISION=' 'PROVISION_EXIT_STATUS=' 'invalid_payload_output' 'json_decode' 'EVIDENCE_ERROR'; do
   grep -Fq "$needle" "$script" "$workflow" "$evidence_php" || fail "reschedule actor provisioning evidence missing $needle"
 done
+for needle in 'TRANSPORT_FAILURE=' 'confirmed_pre_connect' 'ambiguous_transport_failure'; do
+  grep -Fq "$needle" "$evidence_php" || fail "reschedule actor provisioning transport classification missing $needle"
+done
 for forbidden in 'user delete' 'delete_user' 'wp_delete_user' 'wp_update_user' 'set_role' 'remove_cap' 'option delete' 'db query' 'maintenance-mode' 'plugin activate' 'plugin deactivate' 'wp_delete'; do
   if grep -Fq "$forbidden" "$script" "$payload"; then fail "reschedule actor provisioning must stay narrow: $forbidden"; fi
 done
@@ -100,6 +103,17 @@ guard_out="$(printf '%s\n' 'FAIL  malicious do-not-upload' | bash "$evidence" 1)
 printf '%s\n' "$guard_out" | grep -Fq 'GUARD_REFUSAL=other_failure' || fail 'guard refusal was not mapped to fixed code'
 if printf '%s\n' "$guard_out" | grep -Fq 'do-not-upload'; then fail 'guard refusal leaked raw text'; fi
 if printf '%s\n' 'unexpected secret do-not-upload' | bash "$evidence" 1 >/dev/null 2>&1; then fail 'missing failure evidence must fail validation'; fi
+preconnect_out="$(printf '%s\n' 'ssh: connect to host cp119.hosting-cloud.net port 22: Connection timed out' | bash "$evidence" 255)" || fail 'confirmed pre-connect timeout must validate as closed transport evidence'
+printf '%s\n' "$preconnect_out" | grep -Fq 'TRANSPORT_FAILURE=confirmed_pre_connect' || fail 'confirmed pre-connect classification missing'
+if printf '%s\n' "$preconnect_out" | grep -Fq 'Connection timed out'; then fail 'confirmed pre-connect classification leaked raw SSH text'; fi
+if printf '%s\n' "$preconnect_out" | grep -Fq 'EVIDENCE_ERROR='; then fail 'confirmed pre-connect classification must not emit an evidence error'; fi
+if ambiguous_out="$(printf '%s\n' 'kex_exchange_identification: read: Connection reset by peer' | bash "$evidence" 255)"; then fail 'ambiguous transport failure must not validate'; fi
+printf '%s\n' "$ambiguous_out" | grep -Fq 'TRANSPORT_FAILURE=ambiguous_transport_failure' || fail 'ambiguous transport classification missing'
+printf '%s\n' "$ambiguous_out" | grep -Fq 'EVIDENCE_ERROR=missing_failure_evidence' || fail 'ambiguous transport failure must remain missing/invalid failure evidence'
+if printf '%s\n' "$ambiguous_out" | grep -Fq 'Connection reset'; then fail 'ambiguous transport classification leaked raw SSH text'; fi
+if mixed_out="$(printf '%s\n' 'ssh: connect to host cp119.hosting-cloud.net port 22: Connection timed out' 'remote-secret do-not-upload' | bash "$evidence" 255)"; then fail 'mixed/unclassified transport output must not be confirmed pre-connect'; fi
+printf '%s\n' "$mixed_out" | grep -Fq 'TRANSPORT_FAILURE=ambiguous_transport_failure' || fail 'mixed transport output must classify as ambiguous'
+if printf '%s\n' "$mixed_out" | grep -Fq 'do-not-upload'; then fail 'mixed transport classification leaked raw output'; fi
 # Synthetic attestation transport test: token stays out of SSH argv/logs/artifacts and is sent on stdin.
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

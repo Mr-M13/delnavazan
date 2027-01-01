@@ -717,7 +717,6 @@ dzn_fin_runtime_assert(!str_contains($orpFinHtml, 'wp dzn-finance lessonless-evi
 dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Teacher statement generation and issuance are blocked for this teacher/period'), 'The impact wording must distinguish the statement issuance gate from unsupported payment claims');
 dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Completed batch run that recorded this gap') && str_contains($orpFinHtml, 'list="dzn-finance-batch-evidence-'), 'Lesson-less resolution must label the suggested run accurately and allow an authoritative ID entry');
 dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Run #' . $evidenceRunId . ' · Persian month 1405-09 (synthetic)'), 'The completed batch-run option must identify the recorded period');
-dzn_fin_runtime_assert(str_contains($orpFinHtml, 'No qualifying completed batch run was found; complete a batch for the affected period that records this gap, or leave open and escalate'), 'The no-options path must explain the authoritative evidence rule without suggesting a clean batch');
 $recoveryKey = FinanceSupport::key('orp-fin-008-recovery-' . $suffix);
 $recoveredId = (new LessonFinanceCaptureRecoveryService())->recover($orpFinLesson, $orpFinTeacher, 'runtime_test', $recoveryKey, 1);
 dzn_fin_runtime_assert($recoveredId === $orpFinScoped, 'Canonical capture recovery must resolve the exact lesson-scoped statement-draft exception');
@@ -825,6 +824,7 @@ FinanceReconciliationController::render();
 $orpFinHtml = (string) ob_get_clean();
 dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Statement-scoped exception; Retry cannot clear it'), 'A statement-scoped snapshot exception must not promise that Retry clears it');
 dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Statement issuance is blocked until this exception is resolved; the draft may still be withdrawn'), 'The statement-scoped impact wording must state the actual issuance gate and draft withdrawal option');
+dzn_fin_runtime_assert(str_contains($orpFinHtml, 'No qualifying completed batch run was found; complete a batch for the affected period that records this gap, or leave open and escalate'), 'The no-options path must explain the authoritative evidence rule without suggesting a clean batch');
 dzn_fin_runtime_assert(str_contains($orpFinHtml, 'id="resolved-finance-exceptions"') && str_contains($orpFinHtml, 'Resolved — closed with recorded note evidence'), 'The reconciliation screen must show recently resolved exceptions with recorded note evidence');
 dzn_fin_runtime_assert(str_contains($orpFinHtml, 'Finance &lt;script&gt;alert(1)&lt;/script&gt; ' . $suffix) && !str_contains($orpFinHtml, $hostileTeacherName), 'Teacher display names must be HTML-escaped in the reconciliation screen');
 $batchTable = $p . 'finance_statement_batch_runs';

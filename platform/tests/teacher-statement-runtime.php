@@ -386,6 +386,10 @@ $propagationExceptionId=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}f
 dzn_u_fix_assert($propagationExceptionId>0,'a committed delivery change whose Finance propagation failed must record a durable exception');
 dzn_u_fix_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE reason_code=%s AND lesson_id=%d AND state='open'",DeliveryFinancePropagationService::FAILURE_REASON,$reDeriveLesson))===1&&(int)$wpdb->get_var($wpdb->prepare("SELECT occurrence_count FROM {$p}finance_exceptions WHERE id=%d",$propagationExceptionId))>=2,'repeated propagation failures must converge on one open exception with an incremented occurrence count');
 dzn_u_fix_assert($payability->effectiveDeliveryOutcomeId($reDeriveLesson)!==$currentOutcomeId,'the propagation failure fixture must leave the effective payability naming the previous outcome');
+// The shared Phase-J fixture seeds active principal links without the compatibility projection;
+// align the fixture rows before the schema verifier runs (test-only setup, no production path).
+$projectionRepair=$wpdb->query("UPDATE {$p}teachers t INNER JOIN {$p}teacher_principal_links l ON l.teacher_id=t.id AND l.status='active' AND l.revoked_at IS NULL SET t.wordpress_user_id=l.wordpress_user_id");
+dzn_u_fix_assert($projectionRepair!==false,'the schema verifier fixture must project active Teacher principal links: '.$wpdb->last_error);
 try{\Delnavazan\Platform\Core\Infrastructure\Migration\Migrator::maybe_upgrade();}catch(Throwable$error){dzn_u_fix_assert(false,'the schema verifier must accept a stored delivery_correction_propagation_failed exception: '.$error->getMessage());}
 dzn_u_fix_assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}finance_exceptions WHERE id=%d",$propagationExceptionId))==='open','a failed retry must leave the propagation exception open');
 $reconciliationService=new FinanceReconciliationService();

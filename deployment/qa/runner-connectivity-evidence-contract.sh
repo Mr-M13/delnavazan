@@ -88,8 +88,12 @@ for name in workflows:
         if label=='ubuntu-slim':
             all_slim.append(f'{name}/{job}')
             if name not in diagnostics or job!='diagnose': raise SystemExit(f'{name}/{job}: ubuntu-slim is allowed only for read-only diagnostics in this phase')
-            for needle in ('environment: production','Verify ubuntu-slim diagnostic tooling','Collect runner connectivity evidence','StrictHostKeyChecking yes','BatchMode yes','ConnectTimeout 20','ServerAliveInterval 15','ServerAliveCountMax 3','persist-credentials: false'):
+            for needle in ('environment: production','Verify ubuntu-slim diagnostic tooling','Collect runner connectivity evidence','StrictHostKeyChecking yes','BatchMode yes','ConnectTimeout 20','ServerAliveInterval 15','ServerAliveCountMax 3','persist-credentials: false','refs/heads/main','bash -n deployment/qa/','actions/upload-artifact@v4','for tool in bash git python3 jq curl ssh ssh-keygen install tar base64 grep sed awk tail mktemp tr tee cat rm sleep; do'):
                 if needle not in body: raise SystemExit(f'{name}/{job}: slim diagnostic missing control {needle}')
+            if 'git rev-parse HEAD' not in body and 'git merge-base --is-ancestor' not in body:
+                raise SystemExit(f'{name}/{job}: slim diagnostic missing exact-revision validation')
+            if re.search(r'^\s+confirm:',text,re.M) or re.search(r'PURGE_ATTESTATION_TOKEN|DZN_MUTATION_ATTESTATION',text):
+                raise SystemExit(f'{name}: read-only diagnostic must not carry confirm or attestation token')
             tm=re.search(r'^    timeout-minutes:\s*(\d+)\s*$',body,re.M)
             if not tm or int(tm.group(1))>15: raise SystemExit(f'{name}/{job}: ubuntu-slim job needs timeout-minutes <= 15')
             if re.search(r'(^|\s)(docker|sudo|podman|apt-get)\s',body): raise SystemExit(f'{name}/{job}: slim diagnostic must not use privileged or container tooling')
@@ -106,7 +110,13 @@ for name in workflows:
         if 'validate' not in jobs: raise SystemExit(f'{name}: PHP-dependent diagnostic needs an ubuntu-24.04 validate job')
         v=jobs['validate']; d=jobs['diagnose']
         if not re.search(r'^    runs-on:\s*ubuntu-24\.04\s*$',v,re.M): raise SystemExit(f'{name}: validate job must stay on ubuntu-24.04')
-        if 'contract' not in v or contract not in v: raise SystemExit(f'{name}: validate job must run existing offline contract {contract}')
+        if contract not in v: raise SystemExit(f'{name}: validate job must run existing offline contract {contract}')
+        vtm=re.search(r'^    timeout-minutes:\s*(\d+)\s*$',v,re.M)
+        if not vtm or int(vtm.group(1))>15: raise SystemExit(f'{name}: validate job needs bounded timeout-minutes <= 15')
+        for needle in ('refs/heads/main','persist-credentials: false','actions/checkout@v5'):
+            if needle not in v: raise SystemExit(f'{name}: validate job missing control {needle}')
+        if 'git merge-base --is-ancestor' not in v and 'git rev-parse HEAD' not in v:
+            raise SystemExit(f'{name}: validate job missing exact-revision validation')
         if 'needs: validate' not in d: raise SystemExit(f'{name}: slim diagnose job must depend on validate')
         if contract in d: raise SystemExit(f'{name}: PHP-dependent contract must not run on the slim job')
     elif name in diagnostics:

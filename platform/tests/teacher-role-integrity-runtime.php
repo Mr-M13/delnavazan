@@ -872,7 +872,7 @@ try {
     $screenNotice = new ReflectionMethod(\Delnavazan\Platform\Admin\Controller\ScreenController::class, 'failureNotice');
     $screenNotice->setAccessible(true);
     $unverifiedNotice = $screenNotice->invoke(null, 'invitation_dispatch_state_unverified');
-    dzn_tri_assert(is_string($unverifiedNotice) && str_contains($unverifiedNotice, 'could not be verified') && $unverifiedNotice !== 'Operation failed; no change was saved.', 'unverified dispatch state must surface an explicit operator warning');
+    dzn_tri_assert(is_string($unverifiedNotice) && str_contains($unverifiedNotice, 'The invitation was saved, but immediate dispatch could not be verified.') && !str_contains($unverifiedNotice, 'no status was changed') && $unverifiedNotice !== 'Operation failed; no change was saved.', 'unverified dispatch state must surface an explicit operator warning without claiming no status changed');
     foreach (array('generation', 'outbox') as $failureMode) {
         wp_set_current_user($adminId);
         $emailK = 'tri-read-failure-' . $failureMode . '-' . $suffix . '@teacher-role-runtime.invalid';
@@ -916,6 +916,57 @@ try {
         dzn_tri_assert($outboxK !== null && (string) $outboxK->status === 'pending' && $outboxK->failure_reason_code === null && $generationRowK !== null && (string) $generationRowK->status === 'queued_for_delivery' && (int) $generationRowK->delivery_attempt_count === 0, 'locking-read failure must leave the queued delivery unchanged');
         dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type IN ('teacher_invitation.delivery_failed','teacher_invitation.delivery_delivered') AND aggregate_id=%d", $invitationK)) === 0, 'locking-read failure must not write a delivery outcome audit');
     }
+
+    // 5k. A committed reissue followed by an injected dispatch read failure must keep
+    //     the supersession/replacement facts honest and warn that issuance was saved
+    //     while immediate dispatch remains unverified.
+    wp_set_current_user($adminId);
+    $emailL = 'tri-reissue-read-failure-' . $suffix . '@teacher-role-runtime.invalid';
+    $firstIssueL = $service->issueForEmail($emailL, 900, 'runtime-reissue-read-failure-first-' . $suffix);
+    $teacherL = (int) ($firstIssueL['teacher_id'] ?? 0);
+    $generationFirstL = (int) ($firstIssueL['generation_id'] ?? 0);
+    $invitationL = (int) ($firstIssueL['invitation_id'] ?? 0);
+    dzn_tri_assert($teacherL > 0 && $generationFirstL > 0 && $invitationL > 0, 'reissue read-failure fixture must create the original invitation');
+    $reissueL = $service->issueForEmail($emailL, 900, 'runtime-reissue-read-failure-second-' . $suffix);
+    $generationReplacementL = (int) ($reissueL['generation_id'] ?? 0);
+    dzn_tri_assert($generationReplacementL > 0 && $generationReplacementL !== $generationFirstL, 'committed reissue must create a replacement generation');
+    $mailAttemptsL = 0;
+    $transportConfiguredL = static fn($configured) => true;
+    $preMailL = static function ($shortCircuit, $atts) use (&$mailAttemptsL): bool { $mailAttemptsL++; return true; };
+    $reissueFailureFilter = static function ($query) use ($p): string {
+        if (str_contains((string) $query, 'FROM ' . $p . 'teacher_invitation_generations') && str_contains((string) $query, 'FOR UPDATE')) {
+            return 'SELECT id FROM ' . $p . '__missing_reissue_generation_lock_probe FOR UPDATE';
+        }
+        return (string) $query;
+    };
+    add_filter('dzn_teacher_invitation_email_transport_configured', $transportConfiguredL, 10, 1);
+    add_filter('pre_wp_mail', $preMailL, 10, 2);
+    add_filter('query', $reissueFailureFilter, 10, 1);
+    $reissueOutcomeL = null;
+    $reissueErrorL = null;
+    $oldSuppressionL = $wpdb->suppress_errors(true);
+    try {
+        $reissueOutcomeL = $workerDeliverJ->invoke(null, $generationReplacementL, 'https://teacher-role-runtime.invalid/teacher-invitation/');
+    } catch (Throwable $error) {
+        $reissueErrorL = $error;
+    } finally {
+        remove_filter('pre_wp_mail', $preMailL, 10);
+        remove_filter('dzn_teacher_invitation_email_transport_configured', $transportConfiguredL, 10);
+        remove_filter('query', $reissueFailureFilter, 10);
+        $wpdb->suppress_errors($oldSuppressionL);
+    }
+    dzn_tri_assert($reissueErrorL === null && $reissueOutcomeL === 'dispatch_state_unverified', 'reissue dispatch read failure must report dispatch_state_unverified: ' . ($reissueErrorL ? $reissueErrorL->getMessage() : (string) $reissueOutcomeL));
+    dzn_tri_assert($mailAttemptsL === 0, 'reissue dispatch read failure must not attempt mail');
+    $firstGenerationRowL = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}teacher_invitation_generations WHERE id=%d", $generationFirstL));
+    $replacementGenerationRowL = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}teacher_invitation_generations WHERE id=%d", $generationReplacementL));
+    $firstOutboxL = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}platform_outbox WHERE generation_id=%d AND event_type='teacher_invitation.delivery_requested' ORDER BY id DESC LIMIT 1", $generationFirstL));
+    $replacementOutboxL = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}platform_outbox WHERE generation_id=%d AND event_type='teacher_invitation.delivery_requested' ORDER BY id DESC LIMIT 1", $generationReplacementL));
+    dzn_tri_assert($firstGenerationRowL !== null && (string) $firstGenerationRowL->status === 'superseded', 'committed reissue must leave the prior generation superseded');
+    dzn_tri_assert($firstOutboxL !== null && (string) $firstOutboxL->status === 'cancelled', 'committed reissue must cancel the prior pending delivery outbox');
+    dzn_tri_assert($replacementGenerationRowL !== null && (string) $replacementGenerationRowL->status === 'queued_for_delivery' && (int) $replacementGenerationRowL->delivery_attempt_count === 0 && $replacementOutboxL !== null && (string) $replacementOutboxL->status === 'pending' && $replacementOutboxL->failure_reason_code === null, 'dispatch read failure must leave the replacement generation queued and pending');
+    dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type IN ('teacher_invitation.delivery_failed','teacher_invitation.delivery_delivered') AND aggregate_id=%d", $invitationL)) === 0, 'reissue dispatch read failure must not write a delivery outcome audit');
+    $reissueWarningL = $screenNotice->invoke(null, 'invitation_dispatch_state_unverified');
+    dzn_tri_assert(is_string($reissueWarningL) && str_contains($reissueWarningL, 'The invitation was saved, but immediate dispatch could not be verified.') && !str_contains($reissueWarningL, 'no status was changed'), 'reissue warning must say issuance was saved while dispatch is unverified');
 
     // 6. Authenticated Classes model with real owned canonical and introductory rows
     //    survives role drift only for the exact active principal; explicit denial is

@@ -243,7 +243,7 @@ final class ScreenController {
         return match ($message) {
             'invitation_dispatch_failed' => 'Invitation dispatch failed; the recorded status below is authoritative.',
             'invitation_dispatch_outcome_unrecorded' => 'The invitation email was accepted by the transport, but its delivery status could not be recorded; the recorded status below remains authoritative. Do not resend blindly.',
-            'invitation_dispatch_state_unverified' => 'Invitation dispatch state could not be verified; the recorded status below remains authoritative. No email was sent by this action and no status was changed. Reload and check before retrying.',
+            'invitation_dispatch_state_unverified' => 'The invitation was saved, but immediate dispatch could not be verified. Reload and check the recorded delivery status before retrying.',
             'student_identity_already_exists' => 'A student with this email or phone already exists. Open the existing record instead of creating a duplicate.',
             default => 'Operation failed; no change was saved.',
         };

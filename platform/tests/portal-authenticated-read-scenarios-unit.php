@@ -79,6 +79,7 @@ namespace {
         public function delete($table, $where) { $this->writes++; throw new \RuntimeException('mutation_in_read'); }
     }
     $wpdb = new FakePortalDB();
+    require dirname(__DIR__) . '/src/Core/Application/LessonRescheduleService.php';
     require dirname(__DIR__) . '/src/Portals/PortalAuthenticatedReadService.php';
     $assert = static function($condition, string $message): void {
         if (!$condition) throw new \RuntimeException($message);

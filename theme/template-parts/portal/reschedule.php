@@ -6,23 +6,18 @@
  */
 
 $items = isset( $args['items'] ) && is_array( $args['items'] ) ? $args['items'] : array();
-$status = sanitize_key( (string) ( $_GET['reschedule_status'] ?? '' ) );
-if ( ! $items && ! in_array( $status, array( 'ok', 'failed' ), true ) ) {
+if ( ! $items ) {
 	return;
 }
 ?>
-<section class="dzn-portal-section dzn-reschedule" aria-labelledby="dzn-reschedule-title">
+<section class="dzn-portal-section dzn-reschedule" id="dzn-student-reschedule" aria-labelledby="dzn-reschedule-title">
 	<div class="dzn-portal-section__heading">
 		<div>
 			<p class="dzn-portal-kicker"><?php esc_html_e( 'پیشنهاد زمان تازه', 'delnavazan-theme' ); ?></p>
 			<h2 id="dzn-reschedule-title"><?php esc_html_e( 'درخواست تغییر زمان کلاس', 'delnavazan-theme' ); ?></h2>
 		</div>
 	</div>
-	<?php if ( 'ok' === $status ) : ?><p class="dzn-portal-action-status" role="status"><?php esc_html_e( 'پاسخ شما به پیشنهاد تغییر زمان ثبت شد.', 'delnavazan-theme' ); ?></p><?php elseif ( 'failed' === $status ) : ?><p class="dzn-portal-action-status" role="alert"><?php esc_html_e( 'پاسخ شما ثبت نشد یا این پیشنهاد دیگر معتبر نیست. صفحه را تازه کنید.', 'delnavazan-theme' ); ?></p><?php endif; ?>
-	<?php if ( ! $items ) : ?>
-		<p class="dzn-portal-empty"><?php esc_html_e( 'در حال حاضر پیشنهاد تغییر زمانی در انتظار پاسخ شما نیست.', 'delnavazan-theme' ); ?></p>
-	<?php else : ?>
-		<ul class="dzn-reschedule-list">
+	<ul class="dzn-reschedule-list">
 			<?php foreach ( $items as $item ) : ?>
 				<li class="dzn-reschedule-card">
 					<div class="dzn-reschedule-card__facts">
@@ -51,5 +46,4 @@ if ( ! $items && ! in_array( $status, array( 'ok', 'failed' ), true ) ) {
 				</li>
 			<?php endforeach; ?>
 		</ul>
-	<?php endif; ?>
 </section>

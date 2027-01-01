@@ -197,8 +197,9 @@ final class StudentWorkspaceController {
         if (!empty($profile['attendance_cases'])) {
             $items[] = array('label' => count($profile['attendance_cases']) . ' attendance case' . (count($profile['attendance_cases']) === 1 ? '' : 's') . ' awaiting review', 'anchor' => 'student-lessons');
         }
-        if (!empty($profile['reschedules'])) {
-            $items[] = array('label' => count($profile['reschedules']) . ' pending reschedule proposal' . (count($profile['reschedules']) === 1 ? '' : 's'), 'anchor' => 'student-lessons');
+        $pendingReschedules = array_values(array_filter((array) $profile['reschedules'], static fn(object $proposal): bool => in_array((string) ($proposal->state_label ?? $proposal->state), array('pending', 'committing'), true)));
+        if (!empty($pendingReschedules)) {
+            $items[] = array('label' => count($pendingReschedules) . ' pending reschedule proposal' . (count($pendingReschedules) === 1 ? '' : 's'), 'anchor' => 'student-lessons');
         }
         $suppression = $profile['notifications']['suppression'] ?? null;
         if (!empty($suppression)) {
@@ -515,8 +516,11 @@ final class StudentWorkspaceController {
             echo '</tbody></table></div>';
         }
         if ($profile['reschedules']) {
-            echo '<h3>Pending reschedule proposals</h3><div class="dzn-table-scroll"><table class="widefat striped"><thead><tr><th>Class</th><th>Proposed time</th><th>Teacher</th><th>State</th></tr></thead><tbody>';
-            foreach ($profile['reschedules'] as $proposal) echo '<tr><td>' . esc_html((string) ($proposal->course_name ?? 'Class')) . '</td><td>' . esc_html(self::human((string) $proposal->proposed_starts_at_utc)) . ' ' . esc_html((string) $proposal->schedule_timezone) . '</td><td>' . esc_html((string) ($proposal->teacher_name ?? '')) . '</td><td>' . esc_html(ucfirst(str_replace('_', ' ', (string) $proposal->state))) . '</td></tr>';
+            echo '<h3>Reschedule proposals</h3><div class="dzn-table-scroll"><table class="widefat striped"><thead><tr><th>Class</th><th>Proposed time</th><th>Teacher</th><th>State</th><th>Reason</th></tr></thead><tbody>';
+            foreach ($profile['reschedules'] as $proposal) {
+                $failureCode = trim((string) ($proposal->failure_code ?? ''));
+                echo '<tr><td>' . esc_html((string) ($proposal->course_name ?? 'Class')) . '</td><td>' . esc_html(self::human((string) $proposal->proposed_starts_at_utc)) . ' ' . esc_html((string) $proposal->schedule_timezone) . '</td><td>' . esc_html((string) ($proposal->teacher_name ?? '')) . '</td><td>' . esc_html(ucfirst(str_replace('_', ' ', (string) ($proposal->state_label ?? $proposal->state)))) . '</td><td>' . esc_html($failureCode !== '' ? $failureCode : '—') . '</td></tr>';
+            }
             echo '</tbody></table></div>';
         }
         self::sectionClose();

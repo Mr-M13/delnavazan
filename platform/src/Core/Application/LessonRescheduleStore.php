@@ -23,6 +23,8 @@ interface LessonRescheduleStore {
     public function replacementFacts(int $lessonId,int $termId):array;
     public function lessonContext(int $lessonId):?object;
     public function lessonContextByUid(string $lessonUid):?object;
+    /** Basic Lesson identity/ownership even when no schedule version is currently applicable. */
+    public function lessonIdentity(int $lessonId):?object;
     public function versionIdByUid(string $uid):int;
     public function bookingClassByUid(string $uid):?object;
     public function insertProposal(array $data):int;

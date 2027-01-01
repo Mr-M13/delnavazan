@@ -50,7 +50,7 @@ final class TeacherAbsenceAttentionReadService {
                AND NOT EXISTS (
                    SELECT 1 FROM {$p}lesson_reschedule_proposals p
                    WHERE p.lesson_id=c.lesson_id AND p.created_at>=c.created_at
-                     AND (p.state IN ('committing','accepted') OR (p.state='pending' AND (p.expires_at IS NULL OR p.expires_at>UTC_TIMESTAMP())))
+                     AND ".LessonRescheduleService::activeResolutionSqlCondition('p',$p.'canonical_lesson_schedule_versions')."
                )
              ORDER BY c.occurrence_start_utc ASC,c.id ASC LIMIT 50",
             $teacherId
@@ -69,7 +69,7 @@ final class TeacherAbsenceAttentionReadService {
             // Only an eligible occurrence that owns one of the Term's replacement slots is an
             // actionable Teacher task. Excess reports, disputes and already-issued replacements
             // remain visible to the administrator instead.
-            $occurrenceKey=(int)$row->lesson_id.':'.(int)$row->schedule_version_id;
+            $occurrenceKey=(int)$row->lesson_id.':'.(int)$row->origin_schedule_version_id;
             if(!in_array($occurrenceKey,$allocations[$termId]['allocated_occurrence_keys'],true))continue;
             // A reported absence is actionable only while the occurrence still has a canonical
             // self-service path. Disputed/delivered/academy-owed outcomes remain visible to the
@@ -81,7 +81,7 @@ final class TeacherAbsenceAttentionReadService {
             $result[]=array(
                 'case_id'=>(int)$row->case_id,
                 'lesson_id'=>(int)$row->lesson_id,
-                'schedule_version_id'=>(int)$row->schedule_version_id,
+                'schedule_version_id'=>(int)$row->origin_schedule_version_id,
                 'origin_schedule_version_id'=>(int)$row->origin_schedule_version_id,
                 'lesson_uid'=>(string)$row->lesson_uid,
                 'lesson_reference'=>(string)$row->lesson_reference,

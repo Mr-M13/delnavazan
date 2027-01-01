@@ -6,6 +6,8 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\LessonRescheduleRepositor
 use Delnavazan\Platform\Core\Infrastructure\Repository\TeacherLessonNoteRepository;
 use Delnavazan\Platform\Portals\PortalPrincipalResolver;
 
+require_once __DIR__.'/LessonRescheduleService.php';
+
 /**
  * Read-only pre/post-class briefing for an owning Teacher.
  *
@@ -212,8 +214,7 @@ final class TeacherClassroomBriefingReadService {
                     l.uid lesson_uid,l.reference_code
              FROM {$p}lesson_reschedule_proposals r
              INNER JOIN {$p}lessons l ON l.id=r.lesson_id AND l.archived_at IS NULL AND l.term_id=%d
-             WHERE r.teacher_id=%d AND r.student_id=%d AND r.state='pending'
-               AND (r.expires_at IS NULL OR r.expires_at>UTC_TIMESTAMP())
+             WHERE r.teacher_id=%d AND r.student_id=%d AND ".LessonRescheduleService::actionablePendingSqlCondition('r',$p.'canonical_lesson_schedule_versions')."
              ORDER BY r.proposed_starts_at_utc,r.id LIMIT 10",
             $termId,$teacherId,$studentId
         ));

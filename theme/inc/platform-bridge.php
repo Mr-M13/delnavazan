@@ -1641,6 +1641,7 @@ function dzn_theme_platform_student_model( $screen ) {
 		$post_intro[ $intro_index ]['timezone_label'] = dzn_theme_platform_timezone_label( $student_timezone ) ?: $student_timezone;
 	}
 	$reschedule_proposals = array_values( array_filter( (array) ( $data['reschedule_proposals'] ?? array() ), 'is_array' ) );
+	$reschedule_presented = dzn_theme_platform_student_reschedule_proposals( $reschedule_proposals, $student_timezone, $student_calendar, $student_locale );
 	$read_health = is_array( $data['read_health'] ?? null ) ? $data['read_health'] : array();
 	$read_unavailable = in_array( 'unavailable', array_map( static fn( $item ) => (string) ( $item['state'] ?? '' ), array_filter( $read_health, 'is_array' ) ), true );
 	$provisioning = dzn_theme_platform_provisioning_notice( $enrolments );
@@ -1700,6 +1701,7 @@ function dzn_theme_platform_student_model( $screen ) {
 		'navigation' => $navigation,
 		'provisioning' => $provisioning,
 		'support' => dzn_theme_platform_student_support_model( is_array( $data['support_group'] ?? null ) ? $data['support_group'] : array() ),
+		'reschedule_proposals' => $reschedule_presented,
 	);
 	$student_inbox = dzn_theme_platform_notification_model( $student_timezone, $student_calendar, $student_locale, 'student' );
 	$model['notifications']            = $student_inbox['items'];
@@ -1709,7 +1711,6 @@ function dzn_theme_platform_student_model( $screen ) {
 	$model['notification_actions']     = $student_inbox['actions'];
 	if ( 'schedule' === $screen ) {
 		$model['schedule'] = dzn_theme_platform_student_schedule_rows( $lessons, $booking_classes, $enrolments, $student_timezone, $now, $student_calendar, $student_locale );
-		$model['reschedule_proposals'] = dzn_theme_platform_student_reschedule_proposals( $reschedule_proposals, $student_timezone, $student_calendar, $student_locale );
 		$model['timezone_label'] = dzn_theme_platform_timezone_label( $student_timezone );
 		$schedule_enrolment = array();
 		foreach ( $enrolments as $candidate ) {
@@ -1960,7 +1961,6 @@ function dzn_theme_platform_student_model( $screen ) {
 	$model['history'] = array_map( static fn( array $lesson ) => dzn_theme_platform_history_item( $lesson, $student_calendar, $student_locale, $student_timezone ), array_slice( $history_lessons, 0, 5 ) );
 	$model['read_health'] = $read_health;
 	$model['post_intro'] = $post_intro;
-	$model['reschedule_proposals'] = dzn_theme_platform_student_reschedule_proposals( $reschedule_proposals, $student_timezone, $student_calendar, $student_locale );
 	return $model;
 }
 add_filter( 'dzn_theme_student_portal_view_model', function( $model, $screen ) {
@@ -2551,6 +2551,98 @@ function dzn_theme_platform_owner_followups_data() {
 		}
 	}
 	return $data;
+}
+
+/**
+ * Localized Teacher recovery copy for a rejected, expired or failed reschedule proposal.
+ *
+ * A reason describes what happened; exactly one next step is composed for the card. Escalated
+ * cards tell the Teacher to wait for the Administrator and never append a conflicting retry
+ * instruction, while still retaining the current failure/expiry reason.
+ *
+ * @return array{message:string,due:string,primary:string,request_kind:string,escalated:bool,failed:bool,expired:bool,retryable:bool,failure_code:string}
+ */
+function dzn_theme_platform_teacher_reschedule_attention_copy( array $declined, string $proposed_when ) {
+	$rejections = max( 1, (int) ( $declined['rejection_count'] ?? 1 ) );
+	$escalated = $rejections >= 3;
+	$request_kind = (string) ( $declined['request_kind'] ?? 'reschedule' );
+	$proposal_state = (string) ( $declined['proposal_state'] ?? '' );
+	$failed = 'failed' === $proposal_state;
+	$expired = 'expired' === $proposal_state;
+	$failure_code = (string) ( $declined['failure_code'] ?? '' );
+	$failure_messages = array(
+		'teacher_unavailable' => array( 'در زمان بررسی دوباره، این زمان خارج از ساعات در دسترس مدرس بود و جلسه بدون تغییر ماند.', true ),
+		'stale_schedule_version' => array( 'زمان کلاس هم‌زمان تغییر کرده بود و پیشنهاد قبلی منقضی شد.', true ),
+		'student_slot_conflict' => array( 'زمان پیشنهادی با کلاس دیگری از هنرجو تداخل داشت و جلسه بدون تغییر ماند.', true ),
+		'teacher_slot_conflict' => array( 'زمان پیشنهادی با کلاس دیگری از مدرس تداخل داشت و جلسه بدون تغییر ماند.', true ),
+		'reschedule_proposal_expired' => array( 'مهلت پاسخ هنرجو به این پیشنهاد به پایان رسید و جلسه بدون تغییر ماند.', true ),
+		'reschedule_start_not_future' => array( 'زمان پیشنهادی گذشته است و جلسه بدون تغییر ماند.', true ),
+		'schedule_start_not_future' => array( 'زمان جلسه دیگر در آینده نیست و از این مسیر قابل تغییر زمان نیست.', false ),
+		'schedule_unchanged' => array( 'زمان پیشنهادی با زمان فعلی کلاس یکسان بود و جلسه بدون تغییر ماند.', true ),
+		'term_not_current' => array( 'ترم این جلسه دیگر جاری نیست و تغییر زمان از پرتال مدرس ممکن نیست.', false ),
+		'stale_teacher_assignment' => array( 'دسترسی مدرس این جلسه تغییر کرده است.', false ),
+		'teacher_not_available' => array( 'دسترسی مدرس برای این تغییر زمان فعال نیست و جلسه بدون تغییر ماند.', false ),
+		'lesson_not_schedulable' => array( 'این جلسه دیگر قابل تغییر زمان نیست.', false ),
+		'delivery_outcome_exists' => array( 'برای این جلسه گزارش برگزاری ثبت شده و تغییر زمان آن مجاز نیست.', false ),
+		'enrolment_not_schedulable' => array( 'ثبت‌نام این جلسه قابل تغییر زمان نیست.', false ),
+		'canonical_lesson_required' => array( 'این جلسه در وضعیت معتبر زمان‌بندی برای تغییر زمان نیست.', false ),
+		'canonical_enrolment_required' => array( 'ثبت‌نام این جلسه در وضعیت معتبر تغییر زمان نیست.', false ),
+		'protected_interval_mismatch' => array( 'این زمان با یک تعهد ظرفیت ثبت‌شدهٔ کلاس مغایرت داشت و جلسه بدون تغییر ماند.', false ),
+		'protected_interval_missing' => array( 'این زمان با یک تعهد ظرفیت ثبت‌شدهٔ کلاس مغایرت داشت و جلسه بدون تغییر ماند.', false ),
+		'protected_interval_teacher_mismatch' => array( 'این زمان با یک تعهد ظرفیت ثبت‌شدهٔ کلاس مغایرت داشت و جلسه بدون تغییر ماند.', false ),
+		'commercial_capacity_integrity_conflict' => array( 'این زمان با یک تعهد ظرفیت ثبت‌شدهٔ کلاس مغایرت داشت و جلسه بدون تغییر ماند.', false ),
+		'canonical_lesson_integrity_conflict' => array( 'وضعیت این جلسه نیازمند بررسی مدیر آموزشگاه است.', false ),
+		'canonical_schedule_integrity_conflict' => array( 'وضعیت زمان‌بندی این جلسه نیازمند بررسی مدیر آموزشگاه است.', false ),
+		'direct_term_checkout_open' => array( 'وضعیت پرداخت این ترم در حال نهایی‌شدن است و پیشنهاد قابل تغییر زمان نیست.', false ),
+		'replacement_attendance_unresolved' => array( 'پیش از ثبت جلسهٔ جبرانی باید وضعیت حضور هنرجو روشن شود.', false ),
+		'replacement_entitlement_exhausted' => array( 'سهمیهٔ جلسات جبرانی این ترم تمام شده است.', false ),
+		'replacement_allocation_exhausted' => array( 'سهمیهٔ جلسات جبرانی این ترم تمام شده است.', false ),
+		'replacement_already_issued' => array( 'برای این جلسه پیش‌تر جلسهٔ جبرانی صادر شده است.', false ),
+		'replacement_already_confirmed' => array( 'زمان جلسهٔ جبرانی این جلسه پیش‌تر تأیید شده است.', false ),
+		'replacement_not_owed_delivered' => array( 'بر اساس گزارش معتبر این کلاس برگزار شده و جلسهٔ جبرانی مجاز نیست.', false ),
+		'replacement_academy_owed' => array( 'این جلسه باید از مسیر جبران آموزشگاه بررسی شود.', false ),
+		'attendance_outcome_disputed' => array( 'وضعیت حضور این جلسه مورد اعتراض است.', false ),
+		'attendance_outcome_final' => array( 'وضعیت حضور این جلسه قطعی شده است.', false ),
+		'replacement_origin_not_eligible' => array( 'این جلسه شرایط صدور جلسهٔ جبرانی را ندارد.', false ),
+		'replacement_origin_already_claimed' => array( 'برای این جلسه پیش‌تر جلسهٔ جبرانی ایجاد شده است.', false ),
+		'replacement_commit_result_invalid' => array( 'ثبت جلسهٔ جبرانی کامل نشد.', false ),
+		'reschedule_system_actor_unconfigured' => array( 'سامانهٔ زمان‌بندی برای این تغییر آماده نیست.', false ),
+		'reschedule_system_actor_invalid' => array( 'سامانهٔ زمان‌بندی برای این تغییر آماده نیست.', false ),
+		'replacement_system_actor_unconfigured' => array( 'سامانهٔ جلسهٔ جبرانی برای این تغییر آماده نیست.', false ),
+		'replacement_system_actor_invalid' => array( 'سامانهٔ جلسهٔ جبرانی برای این تغییر آماده نیست.', false ),
+	);
+	$failure = $failure_messages[ $failure_code ] ?? array( 'پیشنهاد قبلی به دلیل محدودیتی بسته شد و جلسه بدون تغییر ماند.', false );
+	$failure_reason = (string) $failure[0];
+	$failure_retryable = ! empty( $failure[1] );
+	$reason_message = $expired
+		? 'مهلت پاسخ هنرجو به پیشنهاد قبلی به پایان رسید و جلسه بدون تغییر ماند.'
+		: ( $failed
+			? $failure_reason
+			: 'هنرجو زمان پیشنهادی ' . $proposed_when . ' را رد کرد.' );
+	if ( $escalated ) {
+		$message = 'هنرجو سه بار زمان پیشنهادی را رد کرده است. این مورد به مدیر ارجاع شده تا زمان کلاس را بررسی و در صورت نیاز دستی اصلاح کند. تا هماهنگی مدیر زمان تازه نفرستید.';
+		if ( $failed || $expired ) { $message .= ' علت بسته‌شدن پیشنهاد اخیر: ' . $reason_message; }
+	} else {
+		$next_step = ( ! $failed || $failure_retryable )
+			? ( 'stale_schedule_version' === $failure_code
+				? 'صفحه را تازه کنید و در صورت نیاز زمان تازه‌ای پیشنهاد دهید.'
+				: ( 'schedule_unchanged' === $failure_code ? 'زمان دیگری پیشنهاد دهید.' : 'با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.' ) )
+			: 'با مدیر آموزشگاه هماهنگ کنید.';
+		$message = trim( $reason_message . ' ' . $next_step );
+	}
+	$retryable = ! $escalated && ( ! $failed || $failure_retryable );
+	$terminal_failure = $failed && ! $failure_retryable;
+	return array(
+		'message' => $message,
+		'due' => $escalated ? 'ارجاع به مدیر' : ( $terminal_failure ? 'نیازمند بررسی مدیر' : 'نیازمند زمان تازه' ),
+		'primary' => $escalated ? 'در انتظار اقدام مدیر' : ( $terminal_failure ? 'بررسی با مدیر آموزشگاه' : ( 'replacement' === $request_kind ? 'ارسال زمان جلسهٔ جبرانی' : 'ارسال زمان تازه' ) ),
+		'request_kind' => $request_kind,
+		'escalated' => $escalated,
+		'failed' => $failed,
+		'expired' => $expired,
+		'retryable' => $retryable,
+		'failure_code' => $failure_code,
+	);
 }
 
 function dzn_theme_platform_teacher_model( $screen ) {
@@ -3515,31 +3607,27 @@ function dzn_theme_platform_teacher_model( $screen ) {
 		try {
 			foreach ( ( new $reschedule_read_class() )->own() as $declined ) {
 				if ( ! is_array( $declined ) ) { continue; }
-				$rejections = max( 1, (int) ( $declined['rejection_count'] ?? 1 ) );
-				$escalated = $rejections >= 3;
-				$request_kind = (string) ( $declined['request_kind'] ?? 'reschedule' );
-				$can_reschedule = ! $escalated
+				$proposed_when = dzn_theme_platform_calendar_time( (string) ( $declined['proposed_starts_at_utc'] ?? '' ), $teacher_timezone, $teacher_calendar, $teacher_locale, 'datetime' );
+				$detail = dzn_theme_platform_teacher_reschedule_attention_copy( $declined, $proposed_when );
+				$request_kind = (string) $detail['request_kind'];
+				$escalated = ! empty( $detail['escalated'] );
+				$failed = ! empty( $detail['failed'] );
+				$expired = ! empty( $detail['expired'] );
+				$can_reschedule = ! empty( $detail['retryable'] )
 					&& in_array( (string) ( $declined['lifecycle_state'] ?? '' ), array( 'authorised', 'completed' ), true )
 					&& empty( $declined['has_outcome'] )
 					&& '' !== (string) ( $declined['lesson_uid'] ?? '' )
 					&& '' !== (string) ( $declined['schedule_version_uid'] ?? '' );
-				$proposed_when = dzn_theme_platform_calendar_time( (string) ( $declined['proposed_starts_at_utc'] ?? '' ), $teacher_timezone, $teacher_calendar, $teacher_locale, 'datetime' );
-				$failed = 'failed' === (string) ( $declined['proposal_state'] ?? '' );
-				$message = $escalated
-					? 'هنرجو سه بار زمان پیشنهادی را رد کرده است. این مورد به مدیر ارجاع شده تا زمان کلاس را بررسی و در صورت نیاز دستی اصلاح کند. تا هماهنگی مدیر زمان تازه نفرستید.'
-					: ( $failed
-						? 'پیشنهاد قبلی به دلیل محدودیت سامانه بسته شد و جلسه بدون تغییر ماند. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.'
-						: 'هنرجو زمان پیشنهادی ' . $proposed_when . ' را رد کرد. با هنرجو صحبت کنید و زمان تازه‌ای پیشنهاد دهید.' );
 				$rescheduleAttention[] = array(
 					'ref' => 'declined-' . (int) ( $declined['proposal_id'] ?? 0 ),
 					'action_available' => true,
 					'authoritative_request' => false,
 					'state' => 'reschedule_declined',
-					'title' => $failed ? 'پیشنهاد زمان بسته شد' : 'زمان پیشنهادی رد شد',
+					'title' => $expired ? 'مهلت پیشنهاد زمان تمام شد' : ( $failed ? 'پیشنهاد زمان بسته شد' : 'زمان پیشنهادی رد شد' ),
 					'context' => trim( (string) ( $declined['student'] ?? '' ) . ( '' !== (string) ( $declined['course'] ?? '' ) ? ' · ' . (string) $declined['course'] : '' ) ),
-					'message' => $message,
-					'due' => $escalated ? 'ارجاع به مدیر' : 'نیازمند زمان تازه',
-					'primary' => $escalated ? 'در انتظار اقدام مدیر' : ( 'replacement' === $request_kind ? 'ارسال زمان جلسهٔ جبرانی' : 'ارسال زمان تازه' ),
+					'message' => (string) $detail['message'],
+					'due' => (string) $detail['due'],
+					'primary' => (string) $detail['primary'],
 					'request_kind' => $request_kind,
 					'lesson_uid' => (string) ( $declined['lesson_uid'] ?? '' ),
 					'schedule_version_uid' => (string) ( $declined['schedule_version_uid'] ?? '' ),

@@ -7,6 +7,8 @@
 **Production baseline at investigation start:** `main-d5e6521fe2bf` (SHA `d5e6521fe2bfda9678074eecb226738e7f31da25`), schema 66, maintenance inactive, canonical deploy `53090554691`; protected read-only diagnostic `53091151072` (artifact `18381698333`); `main` current at diagnostic time.
 **No production data, user, role, option, payment, message or schedule was changed by this session.** Findings remain OPEN/unwaived unless explicitly stated.
 
+**Post-investigation status (2027-01-01, see record 63):** PRs #1471–#1477 have since merged and the latest application deployment is PR #1476 build `main-2073f5105d11` (SHA `2073f5105d11282c9281457fabe8f74adaf925e8`, production, schema 66); current `main` is `1d2b89973ecb885a238025a6418539714ba2408c` (PR #1477, workflow/tooling-only). ORP-SEC-014 has a deployed dedicated disbursement capability and narrow `statement_disbursement_officer` template but remains OPEN pending operator Nima audit/assignment; ORP-INFRA-007 observability is merged with successful/failed runner-IP samples; ORP-FIN-015 presentation improvements are deployed and remain OPEN pending operator use/acceptance. Every finding in this record remains OPEN/unwaived and record 63 supersedes stale revision references below.
+
 ## 1. Verified baseline and PR #1468 outcome
 
 - PR #1468 merged normally as `d5e6521fe2bfda9678074eecb226738e7f31da25`; reviewed exact head `0ea7de6d59a4cd7544ea79b7bb0154cd3cac0c3f`; native reviewer **APPROVED**; exact-head CI run `53087104938` 27/27; post-merge main gate `53088311475` SUCCESS.

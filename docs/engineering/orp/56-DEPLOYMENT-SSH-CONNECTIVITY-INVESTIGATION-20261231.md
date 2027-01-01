@@ -44,3 +44,8 @@ Source: GitHub Actions workflow-run API and failed-step logs for `deploy-product
 ## 4. Disposition
 
 - Registered `ORP-INFRA-007` (P2 CONFIRMED_DEFECT external infrastructure reliability; root cause unverified, O-5 owner/hosting evidence required) with remediation `ORP-REM-052` IN_PROGRESS; record `40` §6/O-5 updated with this consolidated evidence and exact log requests. No finding closure/downgrade; O-1 hold, freeze, recording containment, notification cutover OFF and O-6/ORP-DEP-003 OPEN unchanged.
+
+
+## Update — 2027-01-01 observability and first actual runner-IP evidence
+
+PR #1477 merged the owner-approved non-mutating runner connectivity evidence step across all 24 production-SSH workflows (`deployment/qa/runner-connectivity-evidence.py`, offline contract wired into `PHP source contracts`). Two spaced read-only diagnostics after merge captured: (1) successful run `53120792066` at `2027-01-01T09:42:53.236Z` from runner IPv4 `4.155.199.81` to `103.119.110.199:22` (DNS 62 ms, TCP/22 SSH-2 probe 323 ms, `ok`); (2) failed run `53122137408` at `2027-01-01T09:55:10.987Z` from runner IPv4 `3.41.210.70` to the same destination (DNS 23 ms, TCP/22 probe timed out 5002 ms `confirmed_pre_connect`, both SSH attempts timed out exit 255). Historical runs before PR #1477 still lack recoverable runner IPs and GitHub `/meta` ranges are not substituted. See record `63` and the provider-ready follow-up prepared for DreamIT Host; ORP-INFRA-007 / ORP-REM-052 remain OPEN pending provider resolution/acceptance.

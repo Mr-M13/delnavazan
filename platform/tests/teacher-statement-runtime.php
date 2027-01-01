@@ -18,7 +18,7 @@ require __DIR__ . '/phase-2a2u-fixture.php';
 
 use Delnavazan\Platform\Core\Application\CanonicalLessonAuthorityService;
 use Delnavazan\Platform\Core\Application\CanonicalLessonDeliveryService;
-use Delnavazan\Platform\Core\Application\Finance\{FinancePolicyService, GoldenHourPolicyService, GoldenHourRule, LessonFinanceSnapshotService, LessonPayabilityService, TeacherStatementService};
+use Delnavazan\Platform\Core\Application\Finance\{DeliveryFinancePropagationService, FinancePolicyService, FinanceReconciliationService, GoldenHourPolicyService, GoldenHourRule, LessonFinanceSnapshotService, LessonPayabilityService, TeacherStatementService};
 use Delnavazan\Platform\Core\Application\Finance\Pricing\PricingMoney;
 use Delnavazan\Platform\Core\Application\Finance\Read\TeacherStatementReadService;
 use Delnavazan\Platform\Core\Application\Finance\Integrity\FinanceStatementIntegrity;
@@ -358,6 +358,35 @@ dzn_u_fix_assert($evaluationCount() === 4, 'the delivery correction must append 
 $correctReplay = $deliveryService->correct($reDeriveLesson, $disputeOutcomeId, $correctInput, $correctKey);
 dzn_u_fix_assert(!empty($correctReplay['idempotent']), 'an identical delivery correction must converge');
 dzn_u_fix_assert($evaluationCount() === 4, 'an identical delivery replay must not append another evaluation');
+
+// A post-commit propagation failure must be durable and operator-visible; Resolve cannot bypass
+// convergence, while an authorised retry re-derives from the current delivery outcome and resolves.
+$snapshotTable=$p.'finance_lesson_snapshots';
+$snapshotHold=$p.'finance_lesson_snapshots_propagation_hold';
+$renamedSnapshots=$wpdb->query("RENAME TABLE `{$snapshotTable}` TO `{$snapshotHold}`");
+dzn_u_fix_assert($renamedSnapshots!==false,'propagation failure fixture must rename the snapshot table: '.$wpdb->last_error);
+try{
+    $deliveryService->dispute($reDeriveLesson,array('outcome_code'=>'review_required','reason_code'=>'late_report_dispute_propagation')+dzn_u_fix_evidence('ts-c-propagation-failure'),dzn_u_fix_key('ts-c-propagation-failure'));
+}finally{
+    $restoredSnapshots=$wpdb->query("RENAME TABLE `{$snapshotHold}` TO `{$snapshotTable}`");
+    dzn_u_fix_assert($restoredSnapshots!==false,'propagation failure fixture must restore the snapshot table: '.$wpdb->last_error);
+}
+$propagationExceptionId=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}finance_exceptions WHERE reason_code=%s AND lesson_id=%d AND state='open' ORDER BY id DESC LIMIT 1",DeliveryFinancePropagationService::FAILURE_REASON,$reDeriveLesson));
+dzn_u_fix_assert($propagationExceptionId>0,'a committed delivery change whose Finance propagation failed must record a durable exception');
+$staleOutcomeId=(int)$wpdb->get_var($wpdb->prepare("SELECT id FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d AND applicable_slot=1",$reDeriveLesson));
+dzn_u_fix_assert($payability->effectiveDeliveryOutcomeId($reDeriveLesson)!==$staleOutcomeId,'the propagation failure fixture must leave the effective payability naming the previous outcome');
+$reconciliationService=new FinanceReconciliationService();
+$bypassResolve=null;
+try{$reconciliationService->resolveException($propagationExceptionId,array('resolution_note'=>'Attempted bypass before propagation convergence.'),dzn_u_fix_key('ts-propagation-bypass'));}catch(Throwable$error){$bypassResolve=$error;}
+dzn_u_fix_assert($bypassResolve instanceof \Delnavazan\Platform\Core\Application\Finance\FinanceRefusalException&&$bypassResolve->reasonCode()===DeliveryFinancePropagationService::FAILURE_REASON,'resolving a propagation failure before convergence must be refused');
+dzn_u_fix_assert((string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}finance_exceptions WHERE id=%d",$propagationExceptionId))==='open','a refused premature resolution must leave the propagation exception open');
+$propagationService=new DeliveryFinancePropagationService();
+$retriedPropagation=$propagationService->retry($reDeriveLesson);
+dzn_u_fix_assert((string)($retriedPropagation['state']??'')==='propagated'&&$payability->effectiveDeliveryOutcomeId($reDeriveLesson)===$staleOutcomeId,'authorised propagation retry must converge on the current delivery outcome');
+$afterRetry=$payability->effective($reDeriveLesson);
+dzn_u_fix_assert((string)$afterRetry['disposition']==='pending'&&(string)$afterRetry['basis_code']==='delivery_review_required','propagation retry must append the derived payability for the disputed outcome');
+$resolvedPropagation=$reconciliationService->resolveException($propagationExceptionId,array('resolution_note'=>'Propagation retry converged on the current delivery outcome.'),dzn_u_fix_key('ts-propagation-resolve'));
+dzn_u_fix_assert((string)($resolvedPropagation['state']??'')==='resolved'&&(string)$wpdb->get_var($wpdb->prepare("SELECT state FROM {$p}finance_exceptions WHERE id=%d",$propagationExceptionId))==='resolved','a propagation exception resolves only after convergence is proved and audited');
 
 // The paid statement is the recorded authority: a payability override and a delivery-driven
 // re-derivation are both refused (a paid statement needs its payment reversed first) and the paid

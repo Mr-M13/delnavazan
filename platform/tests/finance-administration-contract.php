@@ -307,7 +307,28 @@ $contains($reconciliation, array(
     'mb_strlen($note)',
     'The batch-run evidence list could not be read; enter the authoritative completed batch-run ID',
     'SELECT id,result_json FROM {$p}finance_statement_batch_runs',
+    'RETRY_PROPAGATION_ACTION',
+    'Retry Finance propagation',
+    'Open Teacher statements',
+    'Open Lesson payability',
+    'Attendance correction blocked by an issued statement',
+    'Attendance correction blocked by a paid statement',
+    'Attendance correction Finance propagation failed',
+    'Do not use Resolve without repair',
 ), 'The reconciliation surface must distinguish snapshot retry from closing an exception, show actionable plain-language grouped exception context, surface read failures honestly and avoid routine WP-CLI dependence');
+$contains($reconciliation, array(
+    "add_action('admin_post_'.self::RETRY_PROPAGATION_ACTION",
+    'DeliveryFinancePropagationService',
+    '->retry((int)$row->lesson_id)',
+    'finance_propagation_retry_not_applicable',
+), 'Attendance propagation failures must have an authorised convergence-checked retry action');
+$contains($read('src/Core/Application/Finance/DeliveryFinancePropagationService.php'), array(
+    'public const FAILURE_REASON',
+    'FinanceSupport::exception(self::FAILURE_REASON',
+    'public function retry(int $lessonId):array',
+    'assertRecovered',
+    'effectiveDeliveryOutcomeId',
+), 'Attendance correction propagation failures must be durably recorded and recoverable');
 $assert(!str_contains($reconciliation, 'Originating completed batch run'), 'The batch-run selector must not overpromise that every suggested run is the strict originating run');
 $assert(!str_contains($reconciliation, 'run a clean month preview/batch first'), 'The no-evidence hint must not direct operators to a clean batch that cannot record a snapshot gap');
 $assert(!str_contains($reconciliation, 'wp dzn-finance lessonless-evidence'), 'Routine reconciliation must not instruct administrators to use WP-CLI for lesson-less evidence');

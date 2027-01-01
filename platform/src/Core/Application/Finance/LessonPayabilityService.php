@@ -147,15 +147,17 @@ final class LessonPayabilityService {
      *
      * @return array|null the appended/converged evaluation, or null when there is nothing to re-derive
      */
-    public function rederiveAfterDeliveryChange(int $lessonId,int $deliveryOutcomeId):?array{
+    public function rederiveAfterDeliveryChange(int $lessonId,int $deliveryOutcomeId,bool $fromCommittedDeliveryAuthority=false):?array{
         if($deliveryOutcomeId<1)return null;
         // Only an actor who already holds one of the authorities that can change canonical delivery or
-        // payability may cause the append; the derivation itself carries no operator discretion.
-        if(!current_user_can(self::CAPABILITY)&&!current_user_can('dzn_manage_canonical_lesson_delivery')&&!current_user_can('dzn_submit_own_delivery_claim'))return null;
+        // payability may cause the append; the derivation itself carries no operator discretion. A
+        // committed delivery authority may resume the derivation even when the post-commit worker
+        // principal holds no Finance capability, because the delivery fact itself is the authority.
+        if(!$fromCommittedDeliveryAuthority&&!current_user_can(self::CAPABILITY)&&!current_user_can('dzn_manage_canonical_lesson_delivery')&&!current_user_can('dzn_submit_own_delivery_claim'))return null;
         if(!$this->facts->lesson($lessonId))return null;
         // Payability is a derivation from a committed snapshot. Before the first capture there is no
         // snapshot to derive from, and the completion orchestration owns that first evaluation.
-        if(!$this->snapshots->byLesson($lessonId))return null;
+        if(!$this->snapshots->byLessonChecked($lessonId))return null;
         $context=$this->facts->context($lessonId);
         $outcome=$context['outcome'];
         if(!$outcome||(int)$outcome->id!==$deliveryOutcomeId)return null;
@@ -324,6 +326,12 @@ final class LessonPayabilityService {
         $row=FinancePayabilityIntegrity::effective($lessonId,$this->evaluations,$this->snapshots);
         if(!$row)return null;
         return array('evaluation_id'=>(int)$row->id,'lesson_id'=>(int)$row->lesson_id,'disposition'=>(string)$row->disposition,'basis_code'=>(string)$row->basis_code,'snapshot_id'=>(int)$row->snapshot_id,'override_id'=>$row->override_id===null?null:(int)$row->override_id,'policy_key'=>$row->policy_key===null?null:(string)$row->policy_key,'policy_version'=>$row->policy_version===null?null:(int)$row->policy_version);
+    }
+    /** The exact delivery outcome the effective payability row was derived from, if any. */
+    public function effectiveDeliveryOutcomeId(int $lessonId):?int{
+        $row=FinancePayabilityIntegrity::effective($lessonId,$this->evaluations,$this->snapshots);
+        if(!$row||$row->delivery_outcome_id===null)return null;
+        return (int)$row->delivery_outcome_id;
     }
     /**
      * §15.3/§9.1: an identical replay converges on the recorded evaluation — and only after that row has

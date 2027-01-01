@@ -10,6 +10,10 @@ final class FinanceSnapshotRepository extends FinanceRepository {
     public function byLesson(int $lessonId,bool $lock=false):?object{
         return $this->one("SELECT * FROM {$this->p}finance_lesson_snapshots WHERE lesson_id=%d".($lock?' FOR UPDATE':''),$lessonId);
     }
+    /** Decisive snapshot read: a failed query is never mistaken for an absent snapshot. */
+    public function byLessonChecked(int $lessonId,bool $lock=false):?object{
+        return $this->oneChecked("SELECT * FROM {$this->p}finance_lesson_snapshots WHERE lesson_id=%d".($lock?' FOR UPDATE':''),$lessonId);
+    }
     public function byId(int $id,bool $lock=false):?object{
         return $this->one("SELECT * FROM {$this->p}finance_lesson_snapshots WHERE id=%d".($lock?' FOR UPDATE':''),$id);
     }

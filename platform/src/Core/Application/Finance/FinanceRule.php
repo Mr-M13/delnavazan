@@ -267,7 +267,7 @@ final class FinanceRule {
         'statement_supersession_required','statement_reversal_required','statement_totals_mismatch','statement_derivation_mismatch',
         'statement_owner_mismatch',
         'statement_timezone_representation_invalid','statement_payment_instant_invalid','statement_payment_evidence_invalid','lesson_stated_twice','lesson_not_finalised_in_period',
-        'currency_mismatch_for_statement','upstream_aggregate_invalid','reconciliation_finding_open',
+        'delivery_correction_propagation_failed','currency_mismatch_for_statement','upstream_aggregate_invalid','reconciliation_finding_open',
     );
 
     /** Reconciliation finding codes written to `finance_reconciliation_findings.finding_code` (contract §5.2.1, 21 members). */

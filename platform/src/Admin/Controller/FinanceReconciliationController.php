@@ -1,6 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Admin\Controller;
 
+use Delnavazan\Platform\Core\Application\Finance\DeliveryFinancePropagationService;
 use Delnavazan\Platform\Core\Application\Finance\FinanceReconciliationService;
 use Delnavazan\Platform\Core\Application\Finance\FinancialEvidenceCorrectionService;
 use Delnavazan\Platform\Core\Application\Finance\LessonFinanceOrchestrationService;
@@ -20,6 +21,7 @@ final class FinanceReconciliationController {
     public const PARENT_SLUG=Menu::ROOT_SLUG;
     public const RESOLVE_ACTION='dzn_finance_exception_resolve';
     public const RETRY_ACTION='dzn_finance_snapshot_retry';
+    public const RETRY_PROPAGATION_ACTION='dzn_finance_propagation_retry';
     public const EVIDENCE_NOTE_ACTION='dzn_finance_evidence_note';
     public const EVIDENCE_PROPOSE_ACTION='dzn_finance_evidence_propose_mapping';
     public const EVIDENCE_APPROVE_ACTION='dzn_finance_evidence_approve_mapping';
@@ -29,6 +31,7 @@ final class FinanceReconciliationController {
         add_action('admin_menu',array(__CLASS__,'menu'));
         add_action('admin_post_'.self::RESOLVE_ACTION,array(__CLASS__,'handleResolve'));
         add_action('admin_post_'.self::RETRY_ACTION,array(__CLASS__,'handleRetry'));
+        add_action('admin_post_'.self::RETRY_PROPAGATION_ACTION,array(__CLASS__,'handleRetryPropagation'));
         add_action('admin_post_'.self::EVIDENCE_NOTE_ACTION,array(__CLASS__,'handleEvidenceNote'));
         add_action('admin_post_'.self::EVIDENCE_PROPOSE_ACTION,array(__CLASS__,'handleEvidenceProposeMapping'));
         add_action('admin_post_'.self::EVIDENCE_APPROVE_ACTION,array(__CLASS__,'handleEvidenceApproveMapping'));
@@ -94,6 +97,35 @@ final class FinanceReconciliationController {
         exit;
     }
 
+
+    /**
+     * Retry a generic post-commit Finance propagation failure from the current effective
+     * canonical delivery outcome, then resolve the exception only after convergence is proved.
+     */
+    public static function handleRetryPropagation():void{
+        if(!current_user_can('dzn_manage_finance_statements'))wp_die('Forbidden',403);
+        check_admin_referer(self::RETRY_PROPAGATION_ACTION);
+        $exceptionId=absint($_POST['exception_id']??0);
+        $commandKey=sanitize_text_field((string)wp_unslash($_POST['command_key']??''));
+        if($commandKey==='')$commandKey='finance-propagation-retry-'.$exceptionId.'-'.wp_generate_uuid4();
+        try{
+            if($exceptionId<1)throw new \InvalidArgumentException('finance_exception_required');
+            global $wpdb;$p=$wpdb->prefix.'dzn_';
+            $row=$wpdb->get_row($wpdb->prepare("SELECT id,reason_code,state,lesson_id FROM {$p}finance_exceptions WHERE id=%d",$exceptionId));
+            if(!$row||(string)$row->state!=='open'||(string)$row->reason_code!==DeliveryFinancePropagationService::FAILURE_REASON||(int)($row->lesson_id??0)<1)throw new \InvalidArgumentException('finance_propagation_retry_not_applicable');
+            $result=(new DeliveryFinancePropagationService())->retry((int)$row->lesson_id);
+            $stillOpen=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE id=%d AND state='open'",$exceptionId));
+            if($stillOpen<1)throw new \RuntimeException('finance_propagation_retry_exception_changed');
+            (new FinanceReconciliationService())->resolveException($exceptionId,array('resolution_note'=>'Finance propagation retry converged on the current canonical delivery outcome and effective payability.'),$commandKey);
+            $notice=array('ok'=>true,'message'=>'Finance payability propagation converged on the current canonical delivery outcome. The exception was resolved with an audited note (delivery outcome #'.(int)$result['outcome_id'].').');
+        }catch(\Throwable $error){
+            error_log('[Delnavazan finance] propagation retry refused: '.get_class($error).' '.$error->getMessage());
+            $notice=array('ok'=>false,'message'=>self::message($error));
+        }
+        set_transient(self::NOTICE_KEY.get_current_user_id(),$notice,120);
+        wp_safe_redirect(add_query_arg(array('page'=>self::MENU_SLUG),admin_url('admin.php')));
+        exit;
+    }
 
     /** Purely informational Finance triage note; no ledger or evidence state changes. */
     public static function handleEvidenceNote():void{
@@ -222,6 +254,15 @@ final class FinanceReconciliationController {
             'finance_snapshot_retry_not_applicable'=>'Only an open pending-snapshot exception that names a Lesson can be retried.',
             'finance_snapshot_retry_statement_scoped'=>'This snapshot exception is attached to a Statement; Retry capture cannot clear it. Review or withdraw/re-draft the Statement, or resolve it through Finance reconciliation.',
             'finance_snapshot_retry_still_pending'=>'The snapshot is still pending; the underlying Finance blocker is unchanged.',
+            'finance_propagation_retry_not_applicable'=>'Only an open delivery-propagation failure exception that names a Lesson can be retried here.',
+            'finance_propagation_lesson_required'=>'This propagation exception has no Lesson to re-derive.',
+            'finance_propagation_outcome_missing'=>'No effective canonical delivery outcome exists for this Lesson; confirm the attendance outcome before retrying.',
+            'finance_propagation_not_converged'=>'Payability was re-derived but still does not name the current delivery outcome; the exception remains open.',
+            'finance_propagation_retry_exception_changed'=>'This exception changed while you were working; reload and review it.',
+            'delivery_correction_propagation_failed'=>'Finance payability has not converged on the current attendance outcome. Retry propagation after repairing the Finance blocker; the exception cannot be closed before convergence.',
+            'statement_supersession_required'=>'An issued statement still records this Lesson. Supersede the affected statement in Teacher payments before retrying or resolving this exception.',
+            'statement_reversal_required'=>'A paid statement still records this Lesson. Reverse the recorded payment in Teacher payments (preserving payment evidence) and rebuild the statement before retrying.',
+            'snapshot_missing_for_lesson'=>'This Lesson has no Finance snapshot yet. Retry snapshot capture or complete the Lesson first, then retry propagation.',
             'Unauthorized'=>'You do not have the statement-management authority.',
             default=>'The exception could not be resolved; nothing was changed.',
         };
@@ -242,7 +283,7 @@ final class FinanceReconciliationController {
         $notice=self::notice();
         if(is_array($notice))echo '<div class="notice '.($notice['ok']?'notice-success':'notice-error').' inline is-dismissible"><p>'.esc_html((string)$notice['message']).'</p></div>';
         echo '<div class="notice notice-info"><p><strong>Pending Lesson snapshots:</strong> where an exception names a Lesson and is not attached to a Statement, use <em>Retry snapshot capture</em>. The retry creates the missing snapshot and clears the exception when it succeeds; it is safe to repeat and never double-counts. Rows without a Lesson ID cannot be retried because no exact Lesson can be targeted. Statement-scoped exceptions cannot be cleared by Retry capture alone; review or withdraw/re-draft the Statement. <strong>Resolve without repair</strong> is not a retry: it closes the exception with a note and does not create a snapshot or change an amount. If the retry says the Lesson is not finalised, complete or finalise the Lesson first.</p>'
-            .'<p>Runs and findings are read-only and repair nothing. A blocking finding keeps the Teacher\'s statement refused for the period it covers until that exception is resolved.</p><p><strong>Lesson-less snapshot exceptions</strong> require a completed statement batch run that originated the gap plus a fresh per-Teacher/per-period preview with zero missing snapshots/payability facts. Choose the run from the evidence selector on the exception; the resolution revalidates the preview live and records its digest, and ambiguous cases stay open. No WP-CLI step is required for routine reconciliation.</p></div>';
+            .'<p>Runs and findings are read-only and repair nothing. A blocking finding keeps the Teacher\'s statement refused for the period it covers until that exception is resolved.</p><p><strong>Lesson-less snapshot exceptions</strong> require a completed statement batch run that originated the gap plus a fresh per-Teacher/per-period preview with zero missing snapshots/payability facts. Choose the run from the evidence selector on the exception; the resolution revalidates the preview live and records its digest, and ambiguous cases stay open. No WP-CLI step is required for routine reconciliation.</p><p><strong>Attendance/delivery correction exceptions:</strong> an issued statement blocks correction propagation until it is superseded; a paid statement must have its payment reversed first. A generic propagation failure stays open until Retry Finance propagation converges on the current delivery outcome; a generic Resolve cannot bypass that convergence proof.</p></div>';
         $exceptions=(array)$wpdb->get_results("SELECT reason_code,severity,state,COUNT(*) AS total FROM {$p}finance_exceptions GROUP BY reason_code,severity,state ORDER BY reason_code");
         echo '<h2>Exceptions by reason</h2><table class="widefat"><thead><tr><th>Reason</th><th>Severity</th><th>State</th><th>Count</th></tr></thead><tbody>';
         foreach($exceptions as $row)echo '<tr><td>'.esc_html((string)$row->reason_code).'</td><td>'.esc_html((string)$row->severity).'</td><td>'.esc_html((string)$row->state).'</td><td>'.esc_html((string)$row->total).'</td></tr>';
@@ -319,25 +360,45 @@ final class FinanceReconciliationController {
                     echo '<td>'.esc_html(self::safeRepairText($row)).'</td><td>'.esc_html(self::resolutionResultText($row)).'</td>';
                     if($canResolve){
                         $batchOptions=$isSnapshot&&!$hasLesson&&$group['teacher_id']>0&&isset($batchEvidence['by_teacher'][$group['teacher_id']])?(array)$batchEvidence['by_teacher'][$group['teacher_id']]:array();
-                        echo '<td><form method="post" action="'.esc_url(admin_url('admin-post.php')).'">'
-                            .'<input type="hidden" name="action" value="'.esc_attr(self::RESOLVE_ACTION).'">'
-                            .'<input type="hidden" name="exception_id" value="'.esc_attr((string)$row->id).'">'
-                            .'<input type="hidden" name="command_key" value="'.esc_attr('finance-exception-'.$row->id.'-'.wp_generate_uuid4()).'">'
-                            .wp_nonce_field(self::RESOLVE_ACTION,'_wpnonce',true,false);
-                        if($isSnapshot&&!$hasLesson){
-                            $listId='dzn-finance-batch-evidence-'.$row->id;
-                            if($batchOptions!==array()){
-                                echo '<label>Completed batch run that recorded this gap<input type="text" inputmode="numeric" pattern="[0-9]+" name="evidence_batch_run_id" required list="'.esc_attr($listId).'"><datalist id="'.esc_attr($listId).'">';
-                                foreach($batchOptions as $option)echo '<option value="'.esc_attr((string)$option['id']).'">Run #'.esc_html((string)$option['id']).' · '.esc_html((string)$option['period_label']).'</option>';
-                                echo '</datalist></label> <small>Choose a suggested run or enter the authoritative completed batch-run ID.</small> ';
-                            }elseif(!$batchEvidence['ok']){
-                                echo '<label>Completed statement batch run ID<input type="text" inputmode="numeric" pattern="[0-9]+" name="evidence_batch_run_id" required></label> <small>The batch-run evidence list could not be read; enter the authoritative completed batch-run ID or retry after the repair.</small> ';
-                            }else{
-                                echo '<label>Completed statement batch run ID<input type="text" inputmode="numeric" pattern="[0-9]+" name="evidence_batch_run_id" required></label> <small>No qualifying completed batch run was found; complete a batch for the affected period that records this gap, or leave open and escalate.</small> ';
+                        $reasonCode=(string)($row->reason_code??'');
+                        $propagationFailure=$reasonCode===DeliveryFinancePropagationService::FAILURE_REASON;
+                        $statementBlocker=in_array($reasonCode,DeliveryFinancePropagationService::STATEMENT_BLOCKERS,true);
+                        if(!$propagationFailure){
+                            echo '<td><form method="post" action="'.esc_url(admin_url('admin-post.php')).'">'
+                                .'<input type="hidden" name="action" value="'.esc_attr(self::RESOLVE_ACTION).'">'
+                                .'<input type="hidden" name="exception_id" value="'.esc_attr((string)$row->id).'">'
+                                .'<input type="hidden" name="command_key" value="'.esc_attr('finance-exception-'.$row->id.'-'.wp_generate_uuid4()).'">'
+                                .wp_nonce_field(self::RESOLVE_ACTION,'_wpnonce',true,false);
+                            if($isSnapshot&&!$hasLesson){
+                                $listId='dzn-finance-batch-evidence-'.$row->id;
+                                if($batchOptions!==array()){
+                                    echo '<label>Completed batch run that recorded this gap<input type="text" inputmode="numeric" pattern="[0-9]+" name="evidence_batch_run_id" required list="'.esc_attr($listId).'"><datalist id="'.esc_attr($listId).'">';
+                                    foreach($batchOptions as $option)echo '<option value="'.esc_attr((string)$option['id']).'">Run #'.esc_html((string)$option['id']).' · '.esc_html((string)$option['period_label']).'</option>';
+                                    echo '</datalist></label> <small>Choose a suggested run or enter the authoritative completed batch-run ID.</small> ';
+                                }elseif(!$batchEvidence['ok']){
+                                    echo '<label>Completed statement batch run ID<input type="text" inputmode="numeric" pattern="[0-9]+" name="evidence_batch_run_id" required></label> <small>The batch-run evidence list could not be read; enter the authoritative completed batch-run ID or retry after the repair.</small> ';
+                                }else{
+                                    echo '<label>Completed statement batch run ID<input type="text" inputmode="numeric" pattern="[0-9]+" name="evidence_batch_run_id" required></label> <small>No qualifying completed batch run was found; complete a batch for the affected period that records this gap, or leave open and escalate.</small> ';
+                                }
                             }
+                            echo '<label>Resolution note<input type="text" name="resolution_note" maxlength="190" required></label> '
+                                .'<button class="button button-small">Resolve without repair</button></form>';
+                        }else{
+                            echo '<td>';
                         }
-                        echo '<label>Resolution note<input type="text" name="resolution_note" maxlength="190" required></label> '
-                            .'<button class="button button-small">Resolve without repair</button></form>';
+                        if($propagationFailure&&$hasLesson){
+                            echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'" style="margin-top:6px">'
+                                .'<input type="hidden" name="action" value="'.esc_attr(self::RETRY_PROPAGATION_ACTION).'">'
+                                .'<input type="hidden" name="exception_id" value="'.esc_attr((string)$row->id).'">'
+                                .'<input type="hidden" name="command_key" value="'.esc_attr('finance-propagation-retry-'.$row->id.'-'.wp_generate_uuid4()).'">'
+                                .wp_nonce_field(self::RETRY_PROPAGATION_ACTION,'_wpnonce',true,false)
+                                .'<button class="button button-small">Retry Finance propagation</button><br><small>Re-derives payability from the current delivery outcome and clears this exception only after convergence.</small></form>';
+                        }
+                        if($statementBlocker&&$group['teacher_id']>0){
+                            $statementsUrl=add_query_arg(array('page'=>FinanceAdminController::MENU_SLUG,'tab'=>FinanceAdminController::TAB_STATEMENTS,'teacher_id'=>$group['teacher_id']),admin_url('admin.php'));
+                            $payabilityUrl=add_query_arg(array('page'=>FinancePayabilityController::MENU_SLUG,'teacher_id'=>$group['teacher_id']),admin_url('admin.php'));
+                            echo '<p><a class="button button-small" href="'.esc_url($statementsUrl).'">Open Teacher statements</a> <a class="button button-small" href="'.esc_url($payabilityUrl).'">Open Lesson payability</a></p><small>Repair the statement first; do not use Resolve without repair.</small>';
+                        }
                         if($isSnapshot&&$hasLesson&&!$hasStatement){
                             echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'" style="margin-top:6px">'
                                 .'<input type="hidden" name="action" value="'.esc_attr(self::RETRY_ACTION).'">'
@@ -516,22 +577,35 @@ final class FinanceReconciliationController {
 
     private static function issueReasonText(object $row):string{
         $reason=(string)($row->reason_code??'');
-        $labels=array('snapshot_missing_for_lesson'=>'Missing finance snapshot');
+        $labels=array(
+            'snapshot_missing_for_lesson'=>'Missing finance snapshot',
+            'statement_supersession_required'=>'Attendance correction blocked by an issued statement',
+            'statement_reversal_required'=>'Attendance correction blocked by a paid statement',
+            DeliveryFinancePropagationService::FAILURE_REASON=>'Attendance correction Finance propagation failed',
+        );
         return $labels[$reason]??ucwords(str_replace('_',' ',$reason!==''?$reason:'finance issue'));
     }
 
     private static function blockedImpactText(object $row):string{
-        if((string)($row->reason_code??'')==='snapshot_missing_for_lesson'){
+        $reason=(string)($row->reason_code??'');
+        if($reason==='snapshot_missing_for_lesson'){
             if((int)($row->statement_id??0)>0)return 'Statement issuance is blocked until this exception is resolved; the draft may still be withdrawn.';
             return 'Teacher statement generation and issuance are blocked for this teacher/period; no payment can be recorded until a valid statement is issued and this exception is resolved.';
         }
+        if($reason==='statement_supersession_required')return 'The canonical attendance/delivery correction is recorded, but the affected issued statement still records the old outcome and blocks the corrected payability. Statement issuance is blocked for this Teacher/period until the statement is superseded and the correction is propagated.';
+        if($reason==='statement_reversal_required')return 'The canonical attendance/delivery correction is recorded, but a paid statement still records the old outcome. Payment evidence is preserved; the statement position must be reversed/rebuilt before the corrected payability can be recorded.';
+        if($reason===DeliveryFinancePropagationService::FAILURE_REASON)return 'The canonical attendance/delivery correction is recorded, but Finance payability re-derivation failed. The Finance position may be stale and blocking statement issuance until propagation succeeds.';
         return 'May block teacher statement issuance for this teacher/period until resolved; payment cannot be recorded without a valid issued statement.';
     }
 
     private static function recommendedActionText(object $row):string{
-        $isSnapshot=(string)($row->reason_code??'')==='snapshot_missing_for_lesson';
+        $reason=(string)($row->reason_code??'');
+        $isSnapshot=$reason==='snapshot_missing_for_lesson';
         $hasLesson=(int)($row->lesson_id??0)>0;
         $hasStatement=(int)($row->statement_id??0)>0;
+        if($reason==='statement_supersession_required')return 'Open Teacher statements for this Teacher and review/supersede the affected issued statement through its controlled lifecycle, then re-derive the Lesson payability if needed. Do not use Resolve without repair.';
+        if($reason==='statement_reversal_required')return 'Open Teacher statements for this Teacher, reverse the recorded payment (preserving payment evidence), then rebuild/supersede the statement and re-derive payability. Do not use Resolve without repair.';
+        if($reason===DeliveryFinancePropagationService::FAILURE_REASON)return 'Use Retry Finance propagation after repairing the underlying Finance blocker. The exception stays open until the effective payability names the current delivery outcome.';
         if($isSnapshot&&$hasLesson&&!$hasStatement)return 'Use Retry snapshot capture. If it reports a blocker, resolve that Finance blocker and retry; never use Resolve without repair to hide missing evidence.';
         if($isSnapshot&&$hasStatement)return 'Review the statement and use the controlled statement/lifecycle action (withdraw, re-draft or resolve through the evidence rule). Retry capture cannot clear a statement-scoped row.';
         if($isSnapshot)return 'Choose the completed batch run that recorded this gap (or enter its authoritative ID) with a fresh clean period preview, then resolve with a note; otherwise leave open and repair the underlying snapshot debt.';
@@ -539,9 +613,12 @@ final class FinanceReconciliationController {
     }
 
     private static function safeRepairText(object $row):string{
-        $isSnapshot=(string)($row->reason_code??'')==='snapshot_missing_for_lesson';
+        $reason=(string)($row->reason_code??'');
+        $isSnapshot=$reason==='snapshot_missing_for_lesson';
         $hasLesson=(int)($row->lesson_id??0)>0;
         $hasStatement=(int)($row->statement_id??0)>0;
+        if($reason===DeliveryFinancePropagationService::FAILURE_REASON)return 'Yes — Retry Finance propagation after repairing the blocker.';
+        if($reason==='statement_supersession_required'||$reason==='statement_reversal_required')return 'No automatic repair — controlled statement lifecycle action required.';
         if($isSnapshot&&$hasLesson&&!$hasStatement)return 'Yes — Retry snapshot capture (only when the Lesson is finalised and its facts validate).';
         if($isSnapshot)return 'No automatic repair — evidence-based/statement lifecycle action required.';
         return 'No automatic repair — manual review required.';

@@ -1427,8 +1427,12 @@ is optional strict parity. Docker is required only for the runtime suites.
   contract in a `validate` job on `ubuntu-24.04` and the slim `diagnose` job depends on it while
   retaining exact revision validation and `bash -n`. For the two diagnostics whose `source_sha` is
   an input, the `validate` job checks out trusted dispatched main (`github.sha`), validates the
-  input ancestry and runs the contract there; the slim job checks out the exact reviewed
-  `source_sha` only after ancestry validation. Heavy CI, Docker runtime tests, build jobs
+  input ancestry, requires the slim-executed diagnostic wrapper/payload/connectivity files at
+  `source_sha` to be byte-identical to trusted main via `deployment/qa/diagnostic-source-lock.sh`,
+  and runs the unchanged contract there. The
+  slim job checks out the exact reviewed `source_sha` first and then runs inline ancestry
+  validation before any checked-out script execution, `bash -n`, connectivity evidence, SSH or
+  secret use. Heavy CI, Docker runtime tests, build jobs
   and other incompatible production workflows remain on `ubuntu-24.04`; mutating production-SSH
   migration is a later coordinated phase after the five-run read-only validation gate and
   worst-case duration review (record `69`). The policy is enforced offline by

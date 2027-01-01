@@ -90,6 +90,10 @@ jobs:
             || { echo 'The reviewed source SHA must be a commit on main.' >&2; exit 1; }
           git merge-base --is-ancestor "$COMMIT_SHA" origin/main \
             || { echo 'The deployed SHA must be a commit on main.' >&2; exit 1; }
+          bash deployment/qa/diagnostic-source-lock.sh "$SOURCE_SHA" \
+            deployment/qa/diagnose-post-intro-enrolment.sh \
+            deployment/qa/diagnose-post-intro-enrolment.php \
+            deployment/qa/runner-connectivity-evidence.py
           bash deployment/qa/diagnose-post-intro-enrolment-contract.sh
 
   diagnose:

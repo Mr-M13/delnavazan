@@ -61,6 +61,11 @@ php_contracts={
  'diagnose-post-intro-enrolment':'diagnose-post-intro-enrolment-contract.sh',
  'diagnose-production-release':'production-release-diagnostic-contract.sh',
 }
+source_file_locks={
+ 'diagnose-intro-preflight':['deployment/qa/intro-preflight-diagnostic.sh','deployment/qa/diagnose-intro-preflight.php','deployment/qa/runner-connectivity-evidence.py'],
+ 'diagnose-post-intro-enrolment':['deployment/qa/diagnose-post-intro-enrolment.sh','deployment/qa/diagnose-post-intro-enrolment.php','deployment/qa/runner-connectivity-evidence.py'],
+ 'diagnose-production-release':[],
+}
 def job_blocks(text):
     lines=text.splitlines(); jobs={}; in_jobs=False; current=None; buf=[]
     for line in lines:
@@ -92,7 +97,7 @@ for name in workflows:
                 if needle not in body: raise SystemExit(f'{name}/{job}: slim diagnostic missing control {needle}')
             if 'git rev-parse HEAD' not in body and 'git merge-base --is-ancestor' not in body:
                 raise SystemExit(f'{name}/{job}: slim diagnostic missing exact-revision validation')
-            if re.search(r'^\s+confirm:',text,re.M) or re.search(r'PURGE_ATTESTATION_TOKEN|DZN_MUTATION_ATTESTATION',text):
+            if re.search(r'^\s+confirm:',text,re.M) or re.search(r'ATTESTATION_TOKEN|DZN_MUTATION_ATTESTATION|PURGE_ATTESTATION',text):
                 raise SystemExit(f'{name}: read-only diagnostic must not carry confirm or attestation token')
             tm=re.search(r'^    timeout-minutes:\s*(\d+)\s*$',body,re.M)
             if not tm or int(tm.group(1))>15: raise SystemExit(f'{name}/{job}: ubuntu-slim job needs timeout-minutes <= 15')
@@ -117,10 +122,15 @@ for name in workflows:
             if needle not in v: raise SystemExit(f'{name}: validate job missing control {needle}')
         if 'ref: ${{ github.sha }}' not in v and 'ref: main' not in v:
             raise SystemExit(f'{name}: validate job must check out trusted dispatched main')
-        if 'ref: ${{ inputs.source_sha }}' in v:
-            raise SystemExit(f'{name}: validate job must check out trusted dispatched main, not the input source SHA')
+        if re.search(r'ref:\s*\$\{\{\s*inputs\.',v):
+            raise SystemExit(f'{name}: validate job must not check out an input ref')
         if 'git merge-base --is-ancestor' not in v and 'git rev-parse HEAD' not in v:
             raise SystemExit(f'{name}: validate job missing exact-revision validation')
+        if source_file_locks[name]:
+            if 'bash deployment/qa/diagnostic-source-lock.sh "$SOURCE_SHA"' not in v:
+                raise SystemExit(f'{name}: validate job must require executed source_sha files to match trusted main via diagnostic-source-lock.sh')
+            for path in source_file_locks[name]:
+                if path not in v: raise SystemExit(f'{name}: source file equality check missing {path}')
         if 'needs: validate' not in d: raise SystemExit(f'{name}: slim diagnose job must depend on validate')
         if contract in d: raise SystemExit(f'{name}: PHP-dependent contract must not run on the slim job')
     elif name in diagnostics:
@@ -132,6 +142,28 @@ PY
 tmp="$(mktemp -d)"
 cleanup(){ [[ -n "${server_pid:-}" ]] && kill "$server_pid" 2>/dev/null || true; rm -rf "$tmp"; }
 trap cleanup EXIT
+[[ -f "$root/deployment/qa/diagnostic-source-lock.sh" ]] || fail 'diagnostic source lock helper is missing'
+mkdir -p "$tmp/source-lock/deployment/qa"
+(
+  cd "$tmp/source-lock"
+  git init -q
+  git config user.email synthetic@dzn.invalid
+  git config user.name Synthetic
+  printf 'one\n' > deployment/qa/diag-fixture.sh
+  git add deployment/qa/diag-fixture.sh
+  git commit -qm one
+  sha_one="$(git rev-parse HEAD)"
+  printf 'two\n' > deployment/qa/diag-fixture.sh
+  git commit -qam two
+  sha_two="$(git rev-parse HEAD)"
+  bash "$root/deployment/qa/diagnostic-source-lock.sh" "$sha_two" deployment/qa/diag-fixture.sh >/dev/null
+  if bash "$root/deployment/qa/diagnostic-source-lock.sh" "$sha_one" deployment/qa/diag-fixture.sh >/dev/null 2>&1; then
+    echo 'mismatched source file was accepted' >&2; exit 1
+  fi
+  if bash "$root/deployment/qa/diagnostic-source-lock.sh" "$sha_one" deployment/qa/missing-fixture.sh >/dev/null 2>&1; then
+    echo 'missing source file was accepted' >&2; exit 1
+  fi
+) || fail 'diagnostic source lock mismatch/missing test failed'
 mkdir -p "$tmp/bin" "$tmp/empty"
 cat > "$tmp/bin/curl" <<'STUB'
 #!/usr/bin/env bash

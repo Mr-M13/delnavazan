@@ -3,6 +3,7 @@ namespace Delnavazan\Platform\Core\Application;
 
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalLessonAuthorityRepository,CanonicalLessonDeliveryRepository,CanonicalLessonScheduleRepository};
 use Delnavazan\Platform\Core\Application\Finance\LessonPayabilityService;
+use Delnavazan\Platform\Core\Application\Finance\DeliveryFinancePropagationService;
 use Delnavazan\Platform\Core\Support\Identifier;
 
 /**
@@ -38,11 +39,13 @@ final class CanonicalLessonDeliveryService {
         private ?CanonicalLessonDeliveryRepository $repository=null,
         private ?CanonicalLessonAuthorityRepository $lessons=null,
         private ?CanonicalLessonScheduleRepository $schedules=null,
-        private ?LessonPayabilityService $payability=null
+        private ?LessonPayabilityService $payability=null,
+        private ?DeliveryFinancePropagationService $propagation=null
     ){
         $this->repository??=new CanonicalLessonDeliveryRepository();
         $this->lessons??=new CanonicalLessonAuthorityRepository();
         $this->schedules??=new CanonicalLessonScheduleRepository();
+        $this->propagation??=new DeliveryFinancePropagationService($this->payability);
     }
 
     /** Record the first material/exceptional outcome against a canonical Lesson occurrence. */
@@ -605,16 +608,17 @@ final class CanonicalLessonDeliveryService {
         return $result;
     }
 
-    /** Best-effort, post-commit re-derivation of the Lesson's payability from the new delivery fact. */
+    /** Post-commit re-derivation of payability; failures are recorded durably and never reverse delivery. */
     private function rederivePayability(array $result):void{
         $lessonId=(int)($result['lesson_id']??0);
         $outcomeId=(int)($result['outcome_id']??0);
         if($lessonId<1||$outcomeId<1)return;
         try{
-            ($this->payability??=new LessonPayabilityService())->rederiveAfterDeliveryChange($lessonId,$outcomeId);
+            ($this->propagation??=new DeliveryFinancePropagationService($this->payability))->propagate($lessonId,$outcomeId,true);
         }catch(\Throwable$error){
-            // The recorded refusal (for example `statement_supersession_required`) is already durable
-            // evidence; canonical delivery truth is never rolled back for a Finance blocker.
+            // Statement blockers persist their own Finance exception inside the refusing command;
+            // every other failure is recorded by the propagation service. Canonical delivery truth
+            // is never rolled back for a Finance blocker.
             error_log('[Delnavazan finance] payability re-derivation after a delivery change failed for lesson '.$lessonId.': '.$error->getMessage());
             if(function_exists('do_action'))do_action('dzn_canonical_delivery_payability_rederive_failed',$lessonId,$outcomeId,get_class($error));
         }

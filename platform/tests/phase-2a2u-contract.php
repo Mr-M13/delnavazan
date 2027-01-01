@@ -82,8 +82,8 @@ foreach ( array(
     "RATE_SCOPE_KINDS=array('teacher','teacher_course')",
     "RATE_STATES=array('active','superseded','withdrawn')",
     "COMPENSATION_BASES=array('per_session')",
-    "STATEMENT_STATES=array('draft','issued','paid','superseded','withdrawn')",
-    "STATEMENT_EVENT_TYPES=array('drafted','issued','payment_recorded','superseded','withdrawn')",
+    "STATEMENT_STATES=array('draft','issued','paid','reversed','superseded','withdrawn')",
+    "STATEMENT_EVENT_TYPES=array('drafted','issued','payment_recorded','payment_reversed','superseded','withdrawn','email_queued','email_transport_accepted','email_failed')",
     "CORRECTION_KINDS=array('snapshot_correction','payability_override','statement_supersession')",
     "SNAPSHOT_BOUNDARY='occurrence_start'",
     "MAX_STATEMENT_PERIOD_DAYS=62",
@@ -109,7 +109,7 @@ preg_match_all( "/'([a-z0-9_]+)'/", $findingSet[1], $findings );
 preg_match_all( "/'([a-z0-9_]+)'/", $operatorSet[1], $operators );
 preg_match_all( "/'([a-z0-9_]+)'/", $sharedSet[1], $shared );
 $exceptions = array_values( array_unique( $exceptions[1] ) ); $findings = array_values( array_unique( $findings[1] ) ); $operators = array_values( array_unique( $operators[1] ) ); $shared = array_values( array_unique( $shared[1] ) );
-if ( count( $exceptions ) !== 48 ) throw new RuntimeException( 'The declared durable exception/refusal vocabulary must have exactly 48 members' );
+if ( count( $exceptions ) !== 49 ) throw new RuntimeException( 'The declared durable exception/refusal vocabulary must have exactly 49 members' );
 if ( count( $findings ) !== 21 ) throw new RuntimeException( 'The declared reconciliation finding vocabulary must have exactly 21 members' );
 if ( count( $operators ) !== 4 ) throw new RuntimeException( 'The declared operator reason vocabulary must have exactly 4 members' );
 $intersection = array_values( array_intersect( $exceptions, $findings ) ); sort( $intersection ); sort( $shared );

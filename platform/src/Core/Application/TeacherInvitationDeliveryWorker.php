@@ -80,7 +80,7 @@ final class TeacherInvitationDeliveryWorker {
         return $recorded==='recorded'?'accepted_by_transport':'accepted_by_transport_outcome_unrecorded';
     }
     private static function failPendingBeforePreparation(PrincipalInvitationRepository $repository,int $generationId,string $reason):string{
-        try{return $repository->failPendingDelivery($generationId,$reason)?'failed':'not_prepared';}catch(\Throwable $error){return 'failed';}
+        try{return $repository->failPendingDelivery($generationId,$reason)?'failed':'not_prepared';}catch(\Throwable $error){return 'dispatch_state_unverified';}
     }
     private static function recordKnownDeliveryOutcome(PrincipalInvitationRepository $repository,int $generationId,array $outcome):string{
         for($attempt=0;$attempt<2;$attempt++){

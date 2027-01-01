@@ -866,6 +866,57 @@ try {
     $outboxJ2 = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}platform_outbox WHERE generation_id=%d AND event_type='teacher_invitation.delivery_requested' ORDER BY id DESC LIMIT 1", $generationJ));
     dzn_tri_assert($outboxJ2 !== null && (string) $outboxJ2->status === 'delivered' && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type='teacher_invitation.delivery_delivered' AND aggregate_id=%d", $invitationJ)) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type='teacher_invitation.delivery_failed' AND aggregate_id=%d", $invitationJ)) === 0, 'two-dispatcher race must end delivered with one success audit and no failure audit');
 
+    // 5j. Locking-read failures must not masquerade as verified no-ops or success:
+    //     inject generation and outbox FOR UPDATE read errors; assert no mail, no audit,
+    //     unchanged queued/pending state and the explicit operator warning.
+    $screenNotice = new ReflectionMethod(\Delnavazan\Platform\Admin\Controller\ScreenController::class, 'failureNotice');
+    $screenNotice->setAccessible(true);
+    $unverifiedNotice = $screenNotice->invoke(null, 'invitation_dispatch_state_unverified');
+    dzn_tri_assert(is_string($unverifiedNotice) && str_contains($unverifiedNotice, 'could not be verified') && $unverifiedNotice !== 'Operation failed; no change was saved.', 'unverified dispatch state must surface an explicit operator warning');
+    foreach (array('generation', 'outbox') as $failureMode) {
+        wp_set_current_user($adminId);
+        $emailK = 'tri-read-failure-' . $failureMode . '-' . $suffix . '@teacher-role-runtime.invalid';
+        $issuedK = $service->issueForEmail($emailK, 900, 'runtime-read-failure-' . $failureMode . '-' . $suffix);
+        $teacherK = (int) ($issuedK['teacher_id'] ?? 0);
+        $generationK = (int) ($issuedK['generation_id'] ?? 0);
+        $invitationK = (int) ($issuedK['invitation_id'] ?? 0);
+        dzn_tri_assert($teacherK > 0 && $generationK > 0 && $invitationK > 0, 'read-failure fixture must issue a queued invitation');
+        $mailAttemptsK = 0;
+        $transportConfiguredK = static fn($configured) => true;
+        $preMailK = static function ($shortCircuit, $atts) use (&$mailAttemptsK): bool { $mailAttemptsK++; return true; };
+        $queryFailureFilter = static function ($query) use ($failureMode, $p): string {
+            if ($failureMode === 'generation' && str_contains((string) $query, 'FROM ' . $p . 'teacher_invitation_generations') && str_contains((string) $query, 'FOR UPDATE')) {
+                return 'SELECT id FROM ' . $p . '__missing_generation_lock_probe FOR UPDATE';
+            }
+            if ($failureMode === 'outbox' && str_contains((string) $query, 'FROM ' . $p . 'platform_outbox') && str_contains((string) $query, 'FOR UPDATE')) {
+                return 'SELECT id FROM ' . $p . '__missing_outbox_lock_probe FOR UPDATE';
+            }
+            return (string) $query;
+        };
+        add_filter('dzn_teacher_invitation_email_transport_configured', $transportConfiguredK, 10, 1);
+        add_filter('pre_wp_mail', $preMailK, 10, 2);
+        add_filter('query', $queryFailureFilter, 10, 1);
+        $outcomeK = null;
+        $errorK = null;
+        $oldSuppressionK = $wpdb->suppress_errors(true);
+        try {
+            $outcomeK = $workerDeliverJ->invoke(null, $generationK, 'https://teacher-role-runtime.invalid/teacher-invitation/');
+        } catch (Throwable $error) {
+            $errorK = $error;
+        } finally {
+            remove_filter('pre_wp_mail', $preMailK, 10);
+            remove_filter('dzn_teacher_invitation_email_transport_configured', $transportConfiguredK, 10);
+            remove_filter('query', $queryFailureFilter, 10);
+            $wpdb->suppress_errors($oldSuppressionK);
+        }
+        dzn_tri_assert($errorK === null && $outcomeK === 'dispatch_state_unverified', 'locking-read failure must report dispatch_state_unverified: ' . ($errorK ? $errorK->getMessage() : (string) $outcomeK));
+        dzn_tri_assert($mailAttemptsK === 0, 'locking-read failure must not attempt mail');
+        $outboxK = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}platform_outbox WHERE generation_id=%d AND event_type='teacher_invitation.delivery_requested' ORDER BY id DESC LIMIT 1", $generationK));
+        $generationRowK = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}teacher_invitation_generations WHERE id=%d", $generationK));
+        dzn_tri_assert($outboxK !== null && (string) $outboxK->status === 'pending' && $outboxK->failure_reason_code === null && $generationRowK !== null && (string) $generationRowK->status === 'queued_for_delivery' && (int) $generationRowK->delivery_attempt_count === 0, 'locking-read failure must leave the queued delivery unchanged');
+        dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type IN ('teacher_invitation.delivery_failed','teacher_invitation.delivery_delivered') AND aggregate_id=%d", $invitationK)) === 0, 'locking-read failure must not write a delivery outcome audit');
+    }
+
     // 6. Authenticated Classes model with real owned canonical and introductory rows
     //    survives role drift only for the exact active principal; explicit denial is
     //    respected with and without the role; Join stays strict; writes stay gated.

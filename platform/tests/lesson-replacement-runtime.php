@@ -430,9 +430,9 @@ dzn_rr_assert($boundaryState instanceof stdClass&&(string)$boundaryState->state=
 // Student/Teacher reads hide it, Teacher replay reports it terminal, rejection queues no notice,
 // and acceptance commits no new authority or calendar job.
 $staleSlot=null;
-for($offset=10;$offset<29;$offset++){
-    $timestamp=strtotime('+'.$offset.' days 06:00:00 UTC');
-    if($timestamp===false)continue;
+$staleBase=strtotime((string)$newSlot['start'].' UTC');
+for($offset=1;$offset<10;$offset++){
+    $timestamp=$staleBase+$offset*86400+3600;
     $start=gmdate('Y-m-d H:i:s',$timestamp);$end=gmdate('Y-m-d H:i:s',$timestamp+3600);
     if($conflicts->studentConflict((int)$newLesson->student_id,$start,$end,(int)$newLesson->id))continue;
     if($occupancy->overlapping((int)$newLesson->teacher_id,$start,$end,(int)$newLesson->id))continue;
@@ -636,9 +636,9 @@ if($adminUser instanceof WP_User){
 $futureCurrentVersion=$wpdb->get_row($wpdb->prepare("SELECT v.id,v.uid,v.starts_at_utc FROM {$p}canonical_lesson_schedule_versions v WHERE v.lesson_id=%d AND v.applicable_slot=1 AND v.superseded_at IS NULL LIMIT 1",(int)$futureLesson->id));
 dzn_rr_assert($futureCurrentVersion instanceof stdClass,'the future lesson must still have a current applicable version for the positive controls');
 $positiveSlot=null;
-for($offset=2;$offset<28;$offset++){
-    $timestamp=strtotime('+'.$offset.' days 07:00:00 UTC');
-    if($timestamp===false)continue;
+$positiveBase=strtotime((string)$futureCurrentVersion->starts_at_utc.' UTC');
+for($offset=1;$offset<12;$offset++){
+    $timestamp=$positiveBase+$offset*86400+3600;
     $start=gmdate('Y-m-d H:i:s',$timestamp);$end=gmdate('Y-m-d H:i:s',$timestamp+3600);
     if($start===(string)$futureCurrentVersion->starts_at_utc)continue;
     if($conflicts->studentConflict((int)$futureLesson->student_id,$start,$end,(int)$futureLesson->id))continue;
@@ -747,7 +747,7 @@ dzn_rr_assert($releasedCandidate instanceof stdClass,'the disposable fixture rel
 dzn_rr_assert((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d AND applicable_slot=1 AND superseded_at IS NULL",(int)$releasedCandidate->id))===0,'the released fixture must have no successor applicable schedule version');
 $releasedVersionRow=$wpdb->get_row($wpdb->prepare("SELECT applicable_slot,superseded_at FROM {$p}canonical_lesson_schedule_versions WHERE id=%d LIMIT 1",(int)$releasedCandidate->version_id));
 dzn_rr_assert($releasedVersionRow instanceof stdClass&&$releasedVersionRow->superseded_at!==null&&(int)$releasedVersionRow->applicable_slot!==1,'the released schedule version must be superseded without a successor');
-$releasedStartTs=strtotime('+5 days 02:00:00 UTC');
+$releasedStartTs=strtotime((string)$movedVersion->starts_at_utc.' UTC')+86400;
 $releasedStarts=gmdate('Y-m-d H:i:s',$releasedStartTs);
 $releasedEnds=gmdate('Y-m-d H:i:s',$releasedStartTs+1800);
 $releasedOccupied=gmdate('Y-m-d H:i:s',$releasedStartTs+2700);

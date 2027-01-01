@@ -356,6 +356,7 @@ dzn_ic_rejected(fn() => $cancelStatus->applyStatus($owedReplacementId, (int) $ow
     'attendance_status' => 'cancelled', 'cause_code' => 'student',
     'correction_reason' => 'Synthetic refused Student cancellation of owed replacement',
     'evidence_reference' => 'interim-owed-student-cancel', 'evidence_channel' => 'staff_record',
+    'observed_at' => gmdate('Y-m-d H:i:s'),
 ), dzn_ic_key('owed-student-cancel')), 'owed_replacement_cancellation_requires_reobligation', 'a Student cancellation outcome on an owed replacement');
 dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d", $owedReplacementId)) === 0 && $lessonState($owedReplacementId) === 'authorised', 'The refused attendance cancellation must leave no outcome or lifecycle change');
 

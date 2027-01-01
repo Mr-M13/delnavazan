@@ -527,7 +527,8 @@ final class FinanceAdminController {
         $_POST = wp_unslash($_POST);
         $operation = sanitize_key((string) ($_POST['statement_operation'] ?? ''));
         // A statement manager may draft/issue/supersede the recorded amount owed. Recording or
-        // reversing the actual disbursement is payment execution and needs its own authority.
+        // reversing an actual external disbursement needs the dedicated teacher-statement
+        // disbursement authority; broad payment execution is neither required nor sufficient.
         if (in_array($operation, array('record_payment', 'reverse_payment'), true) && !TeacherStatementDisbursementAuthority::canDisburse()) {
             wp_die('Forbidden', 403);
         }
@@ -1994,7 +1995,7 @@ final class FinanceAdminController {
                             . '<label>Note <input type="text" name="payment_note" maxlength="190"></label>'
                             . '<button class="button button-small" onclick="return confirm(\'Mark this statement as paid? This records an append-only settlement event.\')">Mark paid</button></form>';
                     } else {
-                        $action .= '<div><small>Payment-execution authority is required to record a settlement.</small></div>';
+                        $action .= '<div><small>Teacher statement disbursement authority is required to record a settlement.</small></div>';
                     }
                 }
             } elseif ($state === 'paid') {
@@ -2016,7 +2017,7 @@ final class FinanceAdminController {
                             . '<label>Account label <input type="text" name="reversal_account_label" maxlength="191"></label>'
                             . '<label>Note <input type="text" name="reversal_note" maxlength="190"></label>'
                             . '<button class="button button-small" onclick="return confirm(\'Record an append-only reversal of this payment? This does not move money.\')">Reverse payment</button></form>'
-                        : '<div><small>Payment-execution authority is required to reverse a settlement.</small></div>';
+                        : '<div><small>Teacher statement disbursement authority is required to reverse a settlement.</small></div>';
                 } else {
                     $action .= '<div><small>No payment event is recorded; review Finance before reversing.</small></div>';
                 }

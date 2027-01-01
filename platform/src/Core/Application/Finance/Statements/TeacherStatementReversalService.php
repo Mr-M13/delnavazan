@@ -12,8 +12,9 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\FinanceStatementRepositor
  * and moves the statement from `paid` to `reversed`. The period becomes live again so a
  * corrected statement can be drafted, issued and paid as a separate settlement.
  *
- * A reversal is a payment-execution correction, not statement management, so it requires both
- * authorities through TeacherStatementDisbursementAuthority.
+ * A reversal is a controlled teacher-statement disbursement correction, not broad payment
+ * execution, so it requires statement management and the dedicated disbursement capability
+ * through TeacherStatementDisbursementAuthority.
  */
 final class TeacherStatementReversalService {
     private const METHODS=array('manual_bank_transfer','cash','other');

@@ -149,6 +149,7 @@ final class PermissionRegistry {
                     'view' => self::action('View statements', 'Read teacher statements and payability.', array('dzn_view_finance_authority')),
                     'rates' => self::action('Manage teacher rates', 'Record teacher rate changes.', array('dzn_manage_teacher_rates'), true),
                     'statements' => self::action('Manage statements', 'Draft, issue or withdraw statements.', array('dzn_manage_finance_statements'), true),
+                    'disburse' => self::action('Record teacher statement payments', 'Record an externally paid teacher statement or its controlled reversal. Does not grant broad payment execution, refunds, transfers or provider secrets.', array('dzn_manage_teacher_statement_disbursements'), true),
                 )),
                 'ledger' => self::area('Ledger & reconciliation', 'Cash ledger and reconciliation.', array(
                     'view' => self::action('View ledger', 'Read the cash ledger.', array('dzn_view_cash_ledger')),

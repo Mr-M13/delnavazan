@@ -65,28 +65,54 @@ $fail($roles['full_administrator']['protected'] === true, 'Full administrator mu
 $fail(!in_array('manage_options', PermissionRegistry::capabilitiesFor($roles['academy_coordinator']['permissions']), true), 'A template role must not project manage_options');
 $fail(in_array('classes.regular.delete', $roles['academy_coordinator']['permissions'], true) === false, 'Least privilege: coordinator must not delete classes');
 
-/* The Finance officer manages statements but never executes payments. Teacher disbursement needs
-   both authorities, so this template must not be able to mark a statement paid or reverse it. */
+/* The Finance officer manages statements and records/reverses external teacher statement
+   payments with the dedicated disbursement capability, but never executes broad payments or
+   refunds. */
 $financeOfficerCaps = PermissionRegistry::capabilitiesFor($roles['finance_officer']['permissions']);
 $fail(in_array('dzn_manage_finance_statements', $financeOfficerCaps, true), 'The Finance officer template must keep statement management');
-$fail(!in_array('dzn_manage_payment_execution', $financeOfficerCaps, true), 'Least privilege: the Finance officer template must not execute payments');
+$fail(in_array('dzn_manage_teacher_statement_disbursements', $financeOfficerCaps, true), 'The Finance officer template must include the dedicated teacher statement disbursement authority');
+$fail(in_array('finance.statements.disburse', $roles['finance_officer']['permissions'], true), 'The Finance officer template must request the narrow statement disbursement permission');
+$fail(!in_array('dzn_manage_payment_execution', $financeOfficerCaps, true), 'Least privilege: the Finance officer template must not execute broad payments');
 $fail(!in_array('finance.payments.execute', $roles['finance_officer']['permissions'], true), 'Least privilege: the Finance officer template must not request payment execution');
+$narrowStatementRole = $roles['statement_disbursement_officer'] ?? null;
+$fail(is_array($narrowStatementRole), 'A dedicated least-privilege statement disbursement officer template is required for Nima');
+$narrowCaps = PermissionRegistry::capabilitiesFor($narrowStatementRole['permissions']);
+$fail(in_array('dzn_manage_finance_statements', $narrowCaps, true) && in_array('dzn_manage_teacher_statement_disbursements', $narrowCaps, true), 'The narrow statement officer must hold statement management and dedicated disbursement');
+$fail(in_array('dzn_view_finance_authority', $narrowCaps, true) && in_array('dzn_view_payment_execution_authority', $narrowCaps, true) && in_array('dzn_view_cash_ledger', $narrowCaps, true), 'The narrow statement officer must hold the finance reporting read capabilities');
+foreach (array('dzn_manage_payment_execution', 'dzn_manage_refund_reviews', 'dzn_manage_teacher_rates', 'dzn_manage_finance_policies', 'dzn_manage_cash_ledger', 'dzn_manage_teachers', 'dzn_manage_students', 'manage_options') as $forbidden) {
+    $fail(!in_array($forbidden, $narrowCaps, true), 'The narrow statement officer must not hold forbidden capability: ' . $forbidden);
+}
+$fail(!in_array('finance.payments.execute', $narrowStatementRole['permissions'], true) && !in_array('finance.statements.rates', $narrowStatementRole['permissions'], true) && !in_array('finance.pricing.finance_policies', $narrowStatementRole['permissions'], true) && !in_array('finance.ledger.manage', $narrowStatementRole['permissions'], true), 'Narrow statement officer template must request only read/reporting and statement disbursement permissions');
 $fullAdministratorCaps = PermissionRegistry::capabilitiesFor($roles['full_administrator']['permissions']);
-$fail(in_array('dzn_manage_finance_statements', $fullAdministratorCaps, true) && in_array('dzn_manage_payment_execution', $fullAdministratorCaps, true), 'The protected full administrator must keep both disbursement authorities');
+$fail(in_array('dzn_manage_finance_statements', $fullAdministratorCaps, true) && in_array('dzn_manage_payment_execution', $fullAdministratorCaps, true) && in_array('dzn_manage_teacher_statement_disbursements', $fullAdministratorCaps, true), 'The protected full administrator must keep statement, disbursement and broad payment-execution authorities');
 
-/* The single disbursement authority requires both capabilities; neither one alone may pay. */
+/* The single disbursement authority requires statement management plus the dedicated
+   teacher-statement disbursement capability; neither one alone, broad payment execution,
+   viewing or Administrator alone may record/reverse a teacher statement payment. */
 $GLOBALS['dzn_actor_caps'] = array('dzn_manage_finance_statements');
 $fail(!TeacherStatementDisbursementAuthority::canDisburse(), 'Statement management alone must not disburse');
 $GLOBALS['dzn_actor_caps'] = array('dzn_manage_payment_execution');
-$fail(!TeacherStatementDisbursementAuthority::canDisburse(), 'Payment execution alone must not manage a statement');
+$fail(!TeacherStatementDisbursementAuthority::canDisburse(), 'Broad payment execution alone must not disburse a teacher statement');
+$GLOBALS['dzn_actor_caps'] = array('dzn_manage_teacher_statement_disbursements');
+$fail(!TeacherStatementDisbursementAuthority::canDisburse(), 'Dedicated disbursement without statement management must not disburse');
+$GLOBALS['dzn_actor_caps'] = array('dzn_manage_finance_statements', 'dzn_manage_payment_execution');
+$fail(!TeacherStatementDisbursementAuthority::canDisburse(), 'Broad payment execution must not substitute for the dedicated teacher statement disbursement capability');
 $GLOBALS['dzn_actor_caps'] = array('dzn_view_finance_authority', 'dzn_view_payment_execution_authority');
 $fail(!TeacherStatementDisbursementAuthority::canDisburse(), 'Read-only finance viewing must not disburse');
 $GLOBALS['dzn_actor_caps'] = array('read');
 $fail(!TeacherStatementDisbursementAuthority::canDisburse(), 'A Teacher-role account must not disburse');
-$GLOBALS['dzn_actor_caps'] = array('dzn_manage_finance_statements', 'dzn_manage_payment_execution');
-$fail(TeacherStatementDisbursementAuthority::canDisburse(), 'Both authorities must allow a teacher disbursement');
+$GLOBALS['dzn_actor_caps'] = array('dzn_manage_finance_statements', 'dzn_manage_teacher_statement_disbursements');
+$fail(TeacherStatementDisbursementAuthority::canDisburse(), 'Statement management plus dedicated disbursement authority must allow a teacher statement payment');
 $GLOBALS['dzn_actor_caps'] = array('manage_options');
 $fail(!TeacherStatementDisbursementAuthority::canDisburse(), 'manage_options alone must not become disbursement authority');
+require_once dirname(__DIR__) . '/src/Core/Application/Finance/FinanceSupport.php';
+$GLOBALS['dzn_actor_caps'] = array('dzn_manage_finance_statements', 'dzn_manage_payment_execution');
+try { TeacherStatementDisbursementAuthority::requireDisbursement(); $fail('Old statement+payment-execution combination must be refused by requireDisbursement'); }
+catch (RuntimeException $error) { $fail($error->getMessage() === 'Unauthorized', 'requireDisbursement must fail closed with Unauthorized for old combination'); }
+$GLOBALS['dzn_actor_caps'] = array('dzn_manage_finance_statements', 'dzn_manage_teacher_statement_disbursements');
+try { TeacherStatementDisbursementAuthority::requireDisbursement(); }
+catch (RuntimeException $error) { $fail('New statement+dedicated disbursement combination must pass requireDisbursement'); }
+$GLOBALS['dzn_actor_caps'] = array('manage_options');
 
 /* Direct grant projects the canonical capability. */
 $result = $service->saveAssignment(2, array(), array('diagnostics.health.view'), array(), 1);
@@ -113,8 +139,12 @@ $fail($fresh['permissions'] === array(), 'A fresh account with no grants must ha
 $service->saveAssignment(2, array(), array('finance.payments.execute'), array(), 1);
 $fail(in_array('dzn_manage_payment_execution', $GLOBALS['dzn_users'][2]->caps, true), 'Payment execution must project its canonical capability');
 $fail(!in_array('dzn_manage_finance_statements', $GLOBALS['dzn_users'][2]->caps, true), 'Payment execution must not project statement management');
+$service->saveAssignment(2, array(), array('finance.statements.statements', 'finance.statements.disburse'), array(), 1);
+$fail(in_array('dzn_manage_finance_statements', $GLOBALS['dzn_users'][2]->caps, true) && in_array('dzn_manage_teacher_statement_disbursements', $GLOBALS['dzn_users'][2]->caps, true), 'An explicit statement + disbursement assignment must project both teacher statement authorities');
+$fail(!in_array('dzn_manage_payment_execution', $GLOBALS['dzn_users'][2]->caps, true), 'Teacher statement disbursement assignment must not project broad payment execution');
 $service->saveAssignment(2, array(), array('finance.payments.execute', 'finance.statements.statements'), array(), 1);
-$fail(in_array('dzn_manage_payment_execution', $GLOBALS['dzn_users'][2]->caps, true) && in_array('dzn_manage_finance_statements', $GLOBALS['dzn_users'][2]->caps, true), 'An explicit combined assignment must project both disbursement authorities');
+$fail(in_array('dzn_manage_payment_execution', $GLOBALS['dzn_users'][2]->caps, true) && in_array('dzn_manage_finance_statements', $GLOBALS['dzn_users'][2]->caps, true), 'An explicit combined assignment must project both requested capabilities');
+$fail(!in_array('dzn_manage_teacher_statement_disbursements', $GLOBALS['dzn_users'][2]->caps, true), 'Broad payment execution plus statement management must not imply the dedicated teacher statement disbursement capability');
 $GLOBALS['dzn_user_meta'] = array();
 $GLOBALS['dzn_users'][2]->caps = array();
 

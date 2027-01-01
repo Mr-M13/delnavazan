@@ -98,6 +98,17 @@ namespace Delnavazan\Platform\Tests {
     $assert(count($GLOBALS['dzn_staff_audit']) === 1, 'Grant/revoke audit not written');
     $assert(str_contains((string) $GLOBALS['dzn_staff_audit'][0]['data']['safe_detail'], 'students'), 'Audit must describe the new area grants');
 
+    $disbursementSelection = $selection;
+    $disbursementSelection['sensitive']['teacher_statement_disbursement'] = true;
+    $service->apply(2, $disbursementSelection, 1);
+    $user = $GLOBALS['dzn_staff_users'][2];
+    $assert($user->has_cap('dzn_manage_teacher_statement_disbursements'), 'Narrow statement disbursement grant missing');
+    $assert(!$user->has_cap('dzn_manage_payment_execution'), 'Statement disbursement grant must not project broad payment execution');
+    $assert(!$user->has_cap('dzn_manage_finance_statements'), 'Statement disbursement sensitive grant must not project statement management by itself');
+    $disbursementSelection['sensitive']['teacher_statement_disbursement'] = false;
+    $service->apply(2, $disbursementSelection, 1);
+    $assert(!$GLOBALS['dzn_staff_users'][2]->has_cap('dzn_manage_teacher_statement_disbursements'), 'Revoking statement disbursement must remove its capability immediately');
+    $selection = $disbursementSelection;
     $GLOBALS['dzn_staff_fail_audit'] = true;
     try { $service->apply(2, $service->emptySelection(), 1); throw new \RuntimeException('Expected audit failure'); }
     catch (\RuntimeException $error) { $assert($error->getMessage() === 'staff_access_audit_failed', 'Audit failure must refuse the change'); }

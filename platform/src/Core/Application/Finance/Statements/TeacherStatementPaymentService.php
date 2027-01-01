@@ -14,8 +14,9 @@ use Delnavazan\Platform\Core\Infrastructure\Repository\{FinancePayabilityReposit
  * A statement is settled in full exactly once; partial settlement is deliberately not
  * modelled because the statement is the smallest recorded payable unit.
  *
- * Recording the settlement is payment execution, not statement management, so it requires both
- * authorities through TeacherStatementDisbursementAuthority.
+ * Recording the external settlement uses the dedicated teacher-statement disbursement capability
+ * together with statement management through TeacherStatementDisbursementAuthority; it does not
+ * require or grant broad payment execution or authority to initiate a transfer.
  */
 final class TeacherStatementPaymentService {
     private const METHODS=array('manual_bank_transfer','cash','other');

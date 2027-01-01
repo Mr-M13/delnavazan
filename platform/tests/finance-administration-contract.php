@@ -330,7 +330,7 @@ $contains($read('src/Core/Application/Finance/FinanceSupport.php'), array(
 ), 'Refused replay may carry the originally refused scope instead of collapsing to teacher-only evidence');
 $assert(str_contains($finance, 'Pending Checkout attempts usually need no action'), 'The payments surface must say that pending Checkout attempts need no routine action');
 
-// Teacher payout authority is statement management plus payment execution, never one alone.
+// Teacher settlement authority is statement management plus the dedicated teacher statement disbursement capability, never broad payment execution or one capability alone.
 $disbursementAuthority = $read('src/Core/Application/Finance/Statements/TeacherStatementDisbursementAuthority.php');
 $statementPayment = $read('src/Core/Application/Finance/Statements/TeacherStatementPaymentService.php');
 $statementReversal = $read('src/Core/Application/Finance/Statements/TeacherStatementReversalService.php');
@@ -339,26 +339,29 @@ $screen = $read('src/Admin/Controller/ScreenController.php');
 $ownerFollowup = $read('src/Portals/OwnerFollowupPaymentController.php');
 $contains($disbursementAuthority, array(
     "STATEMENT_CAPABILITY = 'dzn_manage_finance_statements'",
-    "PAYMENT_EXECUTION_CAPABILITY = 'dzn_manage_payment_execution'",
+    "DISBURSEMENT_CAPABILITY = 'dzn_manage_teacher_statement_disbursements'",
     'public static function canDisburse',
     'public static function requireDisbursement',
-), 'The disbursement authority must name both capabilities and expose one can/require pair');
-$contains($statementPayment, array('TeacherStatementDisbursementAuthority::requireDisbursement()', "'record_payment'"), 'Recording a settlement must require statement management and payment execution');
-$contains($statementReversal, array('TeacherStatementDisbursementAuthority::requireDisbursement()', "'reverse_payment'"), 'Reversing a settlement must require statement management and payment execution');
+), 'The disbursement authority must name statement management and the dedicated disbursement capability and expose one can/require pair');
+$assert(!str_contains($disbursementAuthority, 'dzn_manage_payment_execution'), 'Teacher statement disbursement must not depend on broad payment execution');
+$contains($statementPayment, array('TeacherStatementDisbursementAuthority::requireDisbursement()', "'record_payment'"), 'Recording a settlement must require statement management and the dedicated disbursement capability');
+$contains($statementReversal, array('TeacherStatementDisbursementAuthority::requireDisbursement()', "'reverse_payment'"), 'Reversing a settlement must require statement management and the dedicated disbursement capability');
 $assert(!str_contains($statementPayment, 'requireCapability(self::CAPABILITY)') && !str_contains($statementReversal, 'requireCapability(self::CAPABILITY)'), 'Neither settlement service may keep the old statement-only capability check');
 $contains($finance, array(
     '$canDisburse = TeacherStatementDisbursementAuthority::canDisburse()',
     "in_array(\$operation, array('record_payment', 'reverse_payment'), true) && !TeacherStatementDisbursementAuthority::canDisburse()",
-    'Payment-execution authority is required to record a settlement',
-    'Payment-execution authority is required to reverse a settlement',
-), 'The Finance workspace must gate the Mark-paid and Reverse-payment controls and handlers on payment execution');
+    'Teacher statement disbursement authority is required to record a settlement',
+    'Teacher statement disbursement authority is required to reverse a settlement',
+), 'The Finance workspace must gate the Mark-paid and Reverse-payment controls and handlers on the dedicated statement disbursement authority');
 $assert(substr_count($finance, 'TeacherStatementDisbursementAuthority::canDisburse()') >= 2, 'Both the rendered controls and the direct handler must ask the disbursement authority');
-$contains($teacherView, array('TeacherStatementDisbursementAuthority::canDisburse()', 'Record payment'), 'The Teacher profile must not offer settlement without payment-execution authority');
+$contains($teacherView, array('TeacherStatementDisbursementAuthority::canDisburse()', 'Record payment'), 'The Teacher profile must not offer settlement without the dedicated statement disbursement authority');
 $contains($screen, array(
-    "'record_teacher_statement_payment' => array('dzn_manage_finance_statements', 'dzn_manage_payment_execution')",
+    "'record_teacher_statement_payment' => array('dzn_manage_finance_statements', 'dzn_manage_teacher_statement_disbursements')",
     'array_filter($capabilities',
-), 'The Teacher profile mutation gate must require both capabilities, not just the action name');
-$contains($ownerFollowup, array('TeacherStatementDisbursementAuthority::canDisburse()'), 'The single-operator follow-up settlement must also prove payment-execution authority');
+), 'The Teacher profile mutation gate must require statement management and dedicated disbursement, not just the action name');
+$contains($ownerFollowup, array('TeacherStatementDisbursementAuthority::canDisburse()'), 'The single-operator follow-up settlement must also prove statement disbursement authority');
+$ownerFollowupView = $read('../theme/template-parts/teacher-portal/owner-followups.php');
+$assert(str_contains($ownerFollowupView, 'TeacherStatementDisbursementAuthority::canDisburse()') && str_contains($ownerFollowupView, 'ثبت پرداخت به اختیار پرداخت صورت‌حساب معلم نیاز دارد'), 'The owner-follow-up view must gate its payment form on the same disbursement authority');
 
 // §10.2 ownership binding: a statement's derivation binds its owner and recorded timezone, every line
 // must name the statement's own Teacher, and the teacher read seam never selects a foreign line.

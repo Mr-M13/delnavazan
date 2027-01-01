@@ -32,6 +32,7 @@ namespace {
     }
     function wp_get_environment_type(): string { return $GLOBALS['dzn_env']; }
     function is_user_logged_in(): bool { return true; }
+    function current_user_can($capability): bool { return (bool) ( $GLOBALS['dzn_test_can_disburse'] ?? true ); }
     function wp_logout_url($r = ''): string { return 'https://example.invalid/logout'; }
     function wp_login_url($r = ''): string { return 'https://example.invalid/login?redirect_to=' . $r; }
     function home_url($p = ''): string { return 'https://example.invalid' . $p; }
@@ -51,6 +52,7 @@ namespace {
     }
 
     require_once dirname(__DIR__, 2) . '/platform/src/Core/Application/OwnerFollowupAuthority.php';
+    require_once dirname(__DIR__, 2) . '/platform/src/Core/Application/Finance/Statements/TeacherStatementDisbursementAuthority.php';
     require_once $theme . '/inc/brand.php';
     require_once $theme . '/inc/teacher-portal.php';
 
@@ -194,6 +196,10 @@ namespace {
     $check('a follow-up intro row without contact details renders no empty action block', substr_count($followupHtml, 'class="dzn-tp-followup-actions"') === 3);
     $check('the follow-up payment posts through the guarded front-end action', str_contains($followupHtml, 'value="dzn_owner_followup_payment"') && str_contains($followupHtml, 'name="command_key"') && str_contains($followupHtml, 'name="payment_at"') && str_contains($followupHtml, '_wpnonce'));
     $check('an archived Teacher with an unpaid statement stays on the list, marked and payable', str_contains($followupHtml, 'Archived Teacher') && str_contains($followupHtml, 'مدرس آرشیوشده') && str_contains($followupHtml, 'name="statement_id" value="12"') && str_contains($followupHtml, 'name="statement_id" value="11"'));
+    $GLOBALS['dzn_test_can_disburse'] = false;
+    $followupWithoutDisbursement = $render('followups', $followupModel);
+    $check('the follow-up payment form is hidden when the operator lacks statement disbursement authority', !str_contains($followupWithoutDisbursement, 'dzn_owner_followup_payment') && !str_contains($followupWithoutDisbursement, 'name="statement_id"') && str_contains($followupWithoutDisbursement, 'ثبت پرداخت به اختیار پرداخت صورت‌حساب معلم نیاز دارد'));
+    $GLOBALS['dzn_test_can_disburse'] = true;
 
     // 1c. Attendance confirmation is a fallback: Meet-confirmed classes must not show it.
     $autoClass = $class(array('completion_available' => false, 'completion_completed' => false, 'completion_claimed' => false, 'temporal_state' => 'ended', 'attendance_evidence' => array('state' => 'confirmed', 'minutes' => 25, 'threshold_minutes' => 20, 'reason' => 'overlap_confirmed')));

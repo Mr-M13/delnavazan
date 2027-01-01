@@ -101,9 +101,9 @@ $contains($screen, array(
     'LessonRescheduleService', 'CanonicalAttendanceIntakeService', 'CanonicalEnrolmentLifecycleService',
 ), 'Teacher profile mutations must route through canonical services.');
 $contains($screen, array(
-    "'record_teacher_statement_payment' => array('dzn_manage_finance_statements', 'dzn_manage_payment_execution')",
+    "'record_teacher_statement_payment' => array('dzn_manage_finance_statements', 'dzn_manage_teacher_statement_disbursements')",
     'array_filter($capabilities',
-), 'Recording a Teacher settlement from the profile must require payment execution as well as statement management.');
+), 'Recording a Teacher settlement from the profile must require the dedicated statement disbursement capability as well as statement management.');
 $contains($view, array('TeacherStatementDisbursementAuthority::canDisburse()'), 'The Teacher profile must not render Record payment without the disbursement authority.');
 $contains($view, array('show_all_classes', 'Show all records', 'Reschedule and replacement decisions', 'Attendance exceptions', 'Pause assignment', 'Resume assignment'), 'Teacher-scoped class, attendance and student decisions must be available inline with an untruncated history.');
 $contains($service, array('statementReconciliation', 'lesson_reschedule_proposals', 'case_version'), 'Teacher-scoped finance reconciliation and class decisions must come from canonical read models.');

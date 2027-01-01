@@ -47,6 +47,7 @@ $fiTeacherReserved = array(
     'dzn_manage_canonical_attendance_review',
     'dzn_view_canonical_attendance_review',
     'dzn_manage_canonical_attendance_identity',
+    'dzn_manage_teacher_statement_disbursements',
     'dzn_manage_canonical_continuation',
     'dzn_view_canonical_continuation',
     'dzn_manage_commercial_catalogue',
@@ -63,6 +64,7 @@ $fiTeacherReserved = array(
 $fiAdminGrants = array_merge(
     array('dzn_manage_canonical_lesson_delivery'),
     array('dzn_ingest_canonical_attendance_evidence', 'dzn_submit_own_attendance_claim', 'dzn_submit_own_delivery_claim', 'dzn_manage_canonical_attendance_review', 'dzn_view_canonical_attendance_review', 'dzn_manage_canonical_attendance_identity'),
+    array('dzn_manage_teacher_statement_disbursements'),
     array('dzn_manage_canonical_continuation', 'dzn_view_canonical_continuation'),
     array('dzn_manage_commercial_catalogue', 'dzn_manage_commercial_promotions', 'dzn_manage_commercial_adjustments', 'dzn_issue_commercial_offers', 'dzn_ingest_commercial_payment_evidence', 'dzn_bind_commercial_term_funding', 'dzn_manage_commercial_capacity', 'dzn_manage_commercial_policies', 'dzn_manage_commercial_exceptions', 'dzn_view_commercial_authority')
 );
@@ -103,5 +105,10 @@ $fiTeacher->caps['dzn_manage_commercial_catalogue'] = true;
 $fiMethod->invoke(null);
 foreach ($fiTeacherReserved as $cap) if ($fiTeacher->has_cap($cap)) throw new RuntimeException('Reserved capability remained on Teacher after repair: ' . $cap);
 foreach ($fiTeacherOwned as $cap) if (!$fiTeacher->has_cap($cap)) throw new RuntimeException('Repair removed a Teacher-owned grant: ' . $cap);
+
+// 5. Existing current-schema upgrade state: only the new statement disbursement grant is missing.
+$fiAdmin->caps['dzn_manage_teacher_statement_disbursements'] = false;
+$fiMethod->invoke(null);
+if (!$fiAdmin->has_cap('dzn_manage_teacher_statement_disbursements')) throw new RuntimeException('Existing upgrade state did not repair the statement disbursement capability');
 
 echo "Fresh-install capability bootstrap passed\n";

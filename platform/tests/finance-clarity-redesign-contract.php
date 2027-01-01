@@ -221,13 +221,14 @@ $contains($reversal, array('class TeacherStatementReversalService', 'payment_rev
 $disbursementAuthority = $read('src/Core/Application/Finance/Statements/TeacherStatementDisbursementAuthority.php');
 $contains($disbursementAuthority, array(
     "STATEMENT_CAPABILITY = 'dzn_manage_finance_statements'",
-    "PAYMENT_EXECUTION_CAPABILITY = 'dzn_manage_payment_execution'",
+    "DISBURSEMENT_CAPABILITY = 'dzn_manage_teacher_statement_disbursements'",
     'public static function canDisburse',
     'public static function requireDisbursement',
-), 'Teacher disbursement must require both statement management and payment execution');
+), 'Teacher disbursement must require statement management and the dedicated statement disbursement capability');
+$assert(!str_contains($disbursementAuthority, 'dzn_manage_payment_execution'), 'Teacher disbursement must not require broad payment execution');
 $contains($payment, array('TeacherStatementDisbursementAuthority::requireDisbursement()'), 'Recording a settlement must require the disbursement authority, not statement management alone');
 $contains($reversal, array('TeacherStatementDisbursementAuthority::requireDisbursement()'), 'Reversing a settlement must require the disbursement authority, not statement management alone');
-$contains($finance, array('TeacherStatementDisbursementAuthority::canDisburse()', 'Payment-execution authority is required to record a settlement', 'Payment-execution authority is required to reverse a settlement'), 'The Mark-paid and Reverse-payment controls must render only for an operator holding payment execution');
+$contains($finance, array('TeacherStatementDisbursementAuthority::canDisburse()', 'Teacher statement disbursement authority is required to record a settlement', 'Teacher statement disbursement authority is required to reverse a settlement'), 'The Mark-paid and Reverse-payment controls must render only for an operator holding the dedicated statement disbursement authority');
 $contains($repository, array('function reversalFor', 'function reversePayment', 'function statementsForLesson'), 'The statement repository must expose reversal and lesson-in-statement lookups');
 $contains($payment, array('account_label', 'note', 'amount_minor', 'currency', 'method_code'), 'A recorded payment must persist its amount, currency, method and account label');
 $contains($finance, array('reverse_payment', 'reversal_reference', 'payment_account_label', 'payment_note', 'statement_reversed'), 'The admin must offer payment details and an append-only reversal action');

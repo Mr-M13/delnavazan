@@ -61,9 +61,11 @@ if ($claimRace) {
     $attemptId = (int) getenv('DZN_RACE_ATTEMPT');
     $teacherId = (int) getenv('DZN_RACE_TEACHER');
     $recipient = (string) getenv('DZN_RACE_RECIPIENT');
+    $generationId = (int) getenv('DZN_RACE_GENERATION');
+    $claimUrl = (string) getenv('DZN_RACE_CLAIM_URL');
     $ready = (string) getenv('DZN_RACE_READY');
     $barrier = (string) getenv('DZN_RACE_START');
-    if (!in_array($action, array('begin_existing', 'finalize', 'revoke', 'reissue', 'issue_email'), true)) {
+    if (!in_array($action, array('begin_existing', 'finalize', 'revoke', 'reissue', 'issue_email', 'deliver'), true)) {
         fwrite(STDERR, "Teacher role claim race helper received unknown action.\n");
         exit(1);
     }
@@ -77,6 +79,10 @@ if ($claimRace) {
     }
     if (in_array($action, array('reissue', 'issue_email'), true) && $recipient === '') {
         fwrite(STDERR, "Teacher role claim race helper received incomplete reissue context.\n");
+        exit(1);
+    }
+    if ($action === 'deliver' && ($generationId < 1 || $claimUrl === '')) {
+        fwrite(STDERR, "Teacher role claim race helper received incomplete delivery context.\n");
         exit(1);
     }
     wp_set_current_user($actor);
@@ -118,6 +124,25 @@ if ($claimRace) {
             file_put_contents($acquiredMarker, 'acquired');
         }, 10, 1);
     }
+    $deliveryMailAttempts = 0;
+    if ($action === 'deliver') {
+        add_filter('dzn_teacher_invitation_email_transport_configured', static fn($configured) => true, 10, 1);
+        $pauseMailMarker = (string) getenv('DZN_RACE_PAUSE_MAIL_MARKER');
+        $pauseMailRelease = (string) getenv('DZN_RACE_PAUSE_MAIL_RELEASE');
+        add_filter('pre_wp_mail', static function ($shortCircuit, $atts) use (&$deliveryMailAttempts, $pauseMailMarker, $pauseMailRelease): bool {
+            $deliveryMailAttempts++;
+            if ($pauseMailMarker !== '' && $pauseMailRelease !== '') {
+                static $paused = false;
+                if (!$paused) {
+                    $paused = true;
+                    file_put_contents($pauseMailMarker, 'paused');
+                    $deadline = microtime(true) + 20.0;
+                    while (!is_file($pauseMailRelease) && microtime(true) < $deadline) usleep(20000);
+                }
+            }
+            return true;
+        }, 10, 2);
+    }
     if ($ready !== '') file_put_contents($ready, 'ready');
     if ($barrier !== '') {
         $deadline = microtime(true) + 20.0;
@@ -137,6 +162,11 @@ if ($claimRace) {
         } elseif ($action === 'issue_email') {
             $service->issueForEmail($recipient, 900, $command !== '' ? $command : null);
             echo json_encode(array('ok' => true));
+        } elseif ($action === 'deliver') {
+            $method = new \ReflectionMethod(\Delnavazan\Platform\Core\Application\TeacherInvitationDeliveryWorker::class, 'deliver');
+            $method->setAccessible(true);
+            $outcome = $method->invoke(null, $generationId, $claimUrl);
+            echo json_encode(array('ok' => true, 'outcome' => $outcome, 'mail_attempts' => $deliveryMailAttempts));
         } else {
             $service->issue($teacherId, $recipient, 900, $command);
             echo json_encode(array('ok' => true));

@@ -814,6 +814,58 @@ try {
     $outboxD2 = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}platform_outbox WHERE generation_id=%d AND event_type='teacher_invitation.delivery_requested' ORDER BY id DESC LIMIT 1", $generationD));
     dzn_tri_assert($outboxD2 !== null && (string) $outboxD2->status === 'delivered' && $mailAttemptsD === 1, 'known accepted outcome must be recordable after lock release without a resend');
 
+    // 5i. Competing dispatchers: a second dispatcher must treat the already-prepared
+    //     generation as a no-op and must never mark the first dispatcher's accepted mail failed.
+    wp_set_current_user($adminId);
+    $emailJ = 'tri-two-dispatch-' . $suffix . '@teacher-role-runtime.invalid';
+    $issuedJ = $service->issueForEmail($emailJ, 900, 'runtime-two-dispatch-' . $suffix);
+    $teacherJ = (int) ($issuedJ['teacher_id'] ?? 0);
+    $generationJ = (int) ($issuedJ['generation_id'] ?? 0);
+    $invitationJ = (int) ($issuedJ['invitation_id'] ?? 0);
+    dzn_tri_assert($teacherJ > 0 && $generationJ > 0 && $invitationJ > 0, 'two-dispatcher fixture must issue a queued invitation');
+    $baseJ = rtrim(sys_get_temp_dir(), '/') . '/dzn-tri-two-dispatch-' . bin2hex(random_bytes(6));
+    $readyFirstJ = $baseJ . '.first.ready';
+    $mailPausedJ = $baseJ . '.mail.paused';
+    $mailReleaseJ = $baseJ . '.mail.release';
+    $firstDispatcher = dzn_tri_start_claim_child('deliver', '', '', 1, 0, '', $readyFirstJ, array(
+        'DZN_RACE_ACTOR' => '1',
+        'DZN_RACE_GENERATION' => (string) $generationJ,
+        'DZN_RACE_CLAIM_URL' => 'https://teacher-role-runtime.invalid/teacher-invitation/',
+        'DZN_RACE_PAUSE_MAIL_MARKER' => $mailPausedJ,
+        'DZN_RACE_PAUSE_MAIL_RELEASE' => $mailReleaseJ,
+    ));
+    dzn_tri_assert(dzn_tri_wait_file($readyFirstJ) && dzn_tri_wait_file($mailPausedJ), 'first dispatcher must pause after preparation and before synthetic mail acceptance');
+    $secondMailAttemptsJ = 0;
+    $transportConfiguredJ = static fn($configured) => true;
+    $secondPreMailJ = static function ($shortCircuit, $atts) use (&$secondMailAttemptsJ): bool { $secondMailAttemptsJ++; return true; };
+    add_filter('dzn_teacher_invitation_email_transport_configured', $transportConfiguredJ, 10, 1);
+    add_filter('pre_wp_mail', $secondPreMailJ, 10, 2);
+    $workerDeliverJ = new ReflectionMethod(\Delnavazan\Platform\Core\Application\TeacherInvitationDeliveryWorker::class, 'deliver');
+    $workerDeliverJ->setAccessible(true);
+    $secondOutcomeJ = null;
+    $secondErrorJ = null;
+    try {
+        $secondOutcomeJ = $workerDeliverJ->invoke(null, $generationJ, 'https://teacher-role-runtime.invalid/teacher-invitation/');
+    } catch (Throwable $error) {
+        $secondErrorJ = $error;
+    } finally {
+        remove_filter('pre_wp_mail', $secondPreMailJ, 10);
+        remove_filter('dzn_teacher_invitation_email_transport_configured', $transportConfiguredJ, 10);
+    }
+    dzn_tri_assert($secondErrorJ === null && $secondOutcomeJ === 'not_prepared', 'competing dispatcher must treat the already-prepared generation as a no-op: ' . ($secondErrorJ ? $secondErrorJ->getMessage() : (string) $secondOutcomeJ));
+    dzn_tri_assert($secondMailAttemptsJ === 0, 'competing dispatcher must not attempt transport');
+    $outboxJ = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}platform_outbox WHERE generation_id=%d AND event_type='teacher_invitation.delivery_requested' ORDER BY id DESC LIMIT 1", $generationJ));
+    dzn_tri_assert($outboxJ !== null && (string) $outboxJ->status === 'prepared', 'competing dispatcher must leave the first dispatcher prepared outbox untouched');
+    dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT delivery_attempt_count FROM {$p}teacher_invitation_generations WHERE id=%d", $generationJ)) === 1, 'competing dispatcher must not prepare a second delivery attempt');
+    dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type='teacher_invitation.delivery_failed' AND aggregate_id=%d", $invitationJ)) === 0, 'competing dispatcher must not write a failure audit');
+    file_put_contents($mailReleaseJ, 'go');
+    $firstDispatcherResult = dzn_tri_finish_child($firstDispatcher);
+    @unlink($readyFirstJ); @unlink($mailPausedJ); @unlink($mailReleaseJ);
+    dzn_tri_assert($firstDispatcherResult['exit'] === 0 && is_array($firstDispatcherResult['result']) && !empty($firstDispatcherResult['result']['ok']), 'first dispatcher must complete after release: ' . $firstDispatcherResult['stdout'] . ' ' . $firstDispatcherResult['stderr']);
+    dzn_tri_assert(($firstDispatcherResult['result']['outcome'] ?? '') === 'accepted_by_transport' && (int) ($firstDispatcherResult['result']['mail_attempts'] ?? 0) === 1 && $secondMailAttemptsJ === 0, 'two dispatchers must perform exactly one email attempt in total');
+    $outboxJ2 = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}platform_outbox WHERE generation_id=%d AND event_type='teacher_invitation.delivery_requested' ORDER BY id DESC LIMIT 1", $generationJ));
+    dzn_tri_assert($outboxJ2 !== null && (string) $outboxJ2->status === 'delivered' && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type='teacher_invitation.delivery_delivered' AND aggregate_id=%d", $invitationJ)) === 1 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}platform_audit_events WHERE event_type='teacher_invitation.delivery_failed' AND aggregate_id=%d", $invitationJ)) === 0, 'two-dispatcher race must end delivered with one success audit and no failure audit');
+
     // 6. Authenticated Classes model with real owned canonical and introductory rows
     //    survives role drift only for the exact active principal; explicit denial is
     //    respected with and without the role; Join stays strict; writes stay gated.

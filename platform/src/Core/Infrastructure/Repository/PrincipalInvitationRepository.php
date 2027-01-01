@@ -42,13 +42,14 @@ final class PrincipalInvitationRepository {
     /** A transport exception after secret preparation is terminal for this generation.
      * The secret is intentionally never reused; a resend creates a replacement. */
     public function failPreparedDelivery(int $generationId,string $reason):void{$this->finishPreparedDelivery($generationId,'failed',sanitize_key($reason));}
-    public function failPendingDelivery(int $generationId,string $reason):void{
+    public function failPendingDelivery(int $generationId,string $reason):bool{
         $teacherId=$this->teacherIdForGenerationRead($generationId);
-        $run=function() use ($generationId,$reason):void{
+        $run=function() use ($generationId,$reason):bool{
             global $wpdb;$now=current_time('mysql',true);$this->begin();
-            try{$generation=$this->generationForUpdate($generationId);$outbox=$this->deliveryOutboxForGenerationForUpdate($generationId);if(!$generation||!$outbox||$outbox->status!=='pending')throw new \RuntimeException('Invitation delivery is not pending');$n=$wpdb->update($this->prefix.'platform_outbox',array('status'=>'failed','failure_reason_code'=>sanitize_key($reason),'processed_at'=>$now),array('id'=>(int)$outbox->id,'status'=>'pending'));if($n!==1)throw new \RuntimeException('Invitation delivery outcome conflict');$this->audit('teacher_invitation',(int)$generation->invitation_id,'teacher_invitation.delivery_failed',null,hash('sha256','delivery-outcome:'.$generationId.':failed:'.$now),sanitize_key($reason));$this->commit();}catch(\Throwable $e){$this->rollback();throw $e;}
+            try{$generation=$this->generationForUpdate($generationId);$outbox=$this->deliveryOutboxForGenerationForUpdate($generationId);if(!$generation||!$outbox||$outbox->status!=='pending'){$this->commit();return false;}$n=$wpdb->update($this->prefix.'platform_outbox',array('status'=>'failed','failure_reason_code'=>sanitize_key($reason),'processed_at'=>$now),array('id'=>(int)$outbox->id,'status'=>'pending'));if($n!==1)throw new \RuntimeException('Invitation delivery outcome conflict');$this->audit('teacher_invitation',(int)$generation->invitation_id,'teacher_invitation.delivery_failed',null,hash('sha256','delivery-outcome:'.$generationId.':failed:'.$now),sanitize_key($reason));$this->commit();return true;}catch(\Throwable $e){$this->rollback();throw $e;}
         };
-        if($teacherId>0)$this->withInvitationTeacherLock($teacherId,'delivery_fail_pending',$run);else$run();
+        if($teacherId>0)return $this->withInvitationTeacherLock($teacherId,'delivery_fail_pending',$run);
+        return $run();
     }
     private function withInvitationTeacherLock(int $teacherId,string $operation,callable $callback):mixed{
         return \Delnavazan\Platform\Core\Application\TeacherRoleAuthority::withLock('t',$teacherId,static function() use ($operation,$teacherId,$callback):mixed{

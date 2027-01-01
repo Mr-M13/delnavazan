@@ -33,7 +33,8 @@ final class TeacherOnboardingLifecycleService {
         $teacherId = Normalizer::id($teacherId);
         $reason = $this->reason($reason);
         $actor = get_current_user_id() ?: null;
-        return TeacherRoleAuthority::withLock('t', $teacherId, function () use ($teacherId, $reason, $actor): array {
+        $operationId = function_exists('wp_generate_uuid4') ? wp_generate_uuid4() : bin2hex(random_bytes(16));
+        return TeacherRoleAuthority::withLock('t', $teacherId, function () use ($teacherId, $reason, $actor, $operationId): array {
             $now = current_time('mysql', true);
             $this->repo->begin();
             try {
@@ -44,10 +45,10 @@ final class TeacherOnboardingLifecycleService {
                 if ($link || (int) $teacher->wordpress_user_id > 0) throw new \InvalidArgumentException('teacher_account_exists');
                 $history = $this->protectedHistory($teacherId);
                 if ($history !== array()) throw new \InvalidArgumentException('teacher_history_exists');
-                $this->revokeInvitationWithinTransaction($teacherId, $now, $actor, $reason);
+                $this->revokeInvitationWithinTransaction($teacherId, $now, $actor, $reason, $operationId);
                 $this->deleteOnboardingFacts($teacherId, false);
                 $deleted = $this->deleteTeacherRow($teacherId);
-                $this->repo->audit('teacher', $teacherId, 'teacher_invitation.removed', $actor, hash('sha256', 'teacher-remove:' . $teacherId . ':' . $now . ':' . wp_generate_uuid4()), 'reason=' . $reason . ';deleted=' . $deleted);
+                $this->repo->audit('teacher', $teacherId, 'teacher_invitation.removed', $actor, hash('sha256', 'teacher-remove:' . $teacherId . ':' . $operationId), 'reason=' . $reason . ';deleted=' . $deleted);
                 $this->repo->commit();
                 return array('teacher_id' => $teacherId, 'removed' => $deleted, 'reason' => $reason);
             } catch (\Throwable $error) {
@@ -79,7 +80,7 @@ final class TeacherOnboardingLifecycleService {
                     if ((string) $teacher->status === 'archived' || $teacher->archived_at !== null) throw new \InvalidArgumentException('Archived Teacher records use restore, not onboarding reset');
                     $history = $this->protectedHistory($teacherId);
                     if ($history !== array()) throw new \InvalidArgumentException('teacher_history_exists');
-                    $this->revokeInvitationWithinTransaction($teacherId, $now, $actor, $reason);
+                    $this->revokeInvitationWithinTransaction($teacherId, $now, $actor, $reason, $operationId);
                     $link = $this->repo->activeTeacherLinkForTeacher($teacherId);
                     $userId = $link ? (int) $link->wordpress_user_id : (int) ($teacher->wordpress_user_id ?? 0);
                     if ($userId < 1 && $lockUserId > 0) $userId = $lockUserId;
@@ -133,7 +134,7 @@ final class TeacherOnboardingLifecycleService {
         return $found;
     }
 
-    private function revokeInvitationWithinTransaction(int $teacherId, string $now, ?int $actor, string $reason): void {
+    private function revokeInvitationWithinTransaction(int $teacherId, string $now, ?int $actor, string $reason, string $operationId): void {
         $invitation = $this->repo->invitationForTeacher($teacherId);
         if (!$invitation) return;
         $this->repo->revokeUnclaimedGenerations((int) $invitation->id, $now);
@@ -145,7 +146,7 @@ final class TeacherOnboardingLifecycleService {
             $this->repo->anonymizeTerminalRecipientSnapshots((int) $invitation->id);
             $this->repo->anonymizeInvitationRecipientDigest((int) $invitation->id);
         }
-        $this->repo->audit('teacher_invitation', (int) $invitation->id, 'teacher_invitation.revoked_for_cleanup', $actor, hash('sha256', 'invitation-cleanup:' . $teacherId . ':' . $now), $reason);
+        $this->repo->audit('teacher_invitation', (int) $invitation->id, 'teacher_invitation.revoked_for_cleanup', $actor, hash('sha256', 'invitation-cleanup:' . $teacherId . ':' . $operationId), $reason);
     }
 
     /** Keep a hidden reset marker so the failed attempt leaves active views without losing audit history. */

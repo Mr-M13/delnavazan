@@ -44,18 +44,18 @@ final class TeacherInvitationDeliveryWorker {
     private static function deliver(int $generationId,?string $claimUrlOverride=null):string{
         $repository=new PrincipalInvitationRepository();
         if(!apply_filters('dzn_teacher_invitation_email_transport_configured',false)){
-            try{$repository->failPendingDelivery($generationId,'email_transport_not_configured');}catch(\Throwable){}
-            return 'failed';
+            return self::failPendingBeforePreparation($repository,$generationId,'email_transport_not_configured');
         }
         $service=new PrincipalInvitationService();
         try { $claimUrl=$claimUrlOverride??NotificationActionLinkPolicy::currentTeacherInvitation(); }
-        catch (\Throwable) { try{$repository->failPendingDelivery($generationId,'notification_action_link_unavailable');}catch(\Throwable){} return 'failed'; }
+        catch (\Throwable) { return self::failPendingBeforePreparation($repository,$generationId,'notification_action_link_unavailable'); }
         try{$payload=$service->prepareDelivery($generationId);}
         catch(\Throwable $e){
-            // Preparation is atomic and fail-closed. A prepared secret must never be retried,
-            // and no transport context is logged because it can be sensitive.
-            try{$repository->failPreparedDelivery($generationId,'mail_transport_exception');}catch(\Throwable){try{$repository->failPendingDelivery($generationId,'delivery_preparation_failed');}catch(\Throwable){}}
-            return 'failed';
+            // Preparation is atomic and fail-closed. A dispatcher that did not prepare
+            // the generation must only close a still-pending row; an already-prepared
+            // or terminal row owned by another dispatcher is a no-op, never a transport
+            // failure. No transport context is logged because it can be sensitive.
+            return self::failPendingBeforePreparation($repository,$generationId,'delivery_preparation_failed');
         }
         $sent=false;$transportThrew=false;
         try{
@@ -78,6 +78,9 @@ final class TeacherInvitationDeliveryWorker {
         unset($payload['secret']);
         if(!$sent)return 'failed';
         return $recorded==='recorded'?'accepted_by_transport':'accepted_by_transport_outcome_unrecorded';
+    }
+    private static function failPendingBeforePreparation(PrincipalInvitationRepository $repository,int $generationId,string $reason):string{
+        try{return $repository->failPendingDelivery($generationId,$reason)?'failed':'not_prepared';}catch(\Throwable $error){return 'failed';}
     }
     private static function recordKnownDeliveryOutcome(PrincipalInvitationRepository $repository,int $generationId,array $outcome):string{
         for($attempt=0;$attempt<2;$attempt++){

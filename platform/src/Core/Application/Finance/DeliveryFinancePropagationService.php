@@ -95,7 +95,16 @@ final class DeliveryFinancePropagationService {
         if(!in_array($reasonCode,self::STATEMENT_BLOCKERS,true))throw new FinanceRefusalException('finance_vocabulary_member_not_allowed','A statement-blocker reason is required',array('lesson_id'=>$lessonId));
         $guard=$this->payability->statementGuardState($lessonId);
         if($guard!==null)throw new FinanceRefusalException($reasonCode,'The recorded statement blocker still prevents the corrected payability from being derived',array('lesson_id'=>$lessonId));
-        $this->assertRecovered($lessonId);
+        $context=$this->facts->context($lessonId);
+        $outcome=$context['outcome']??null;
+        if($outcome){
+            if($this->payability->effectiveDeliveryOutcomeId($lessonId)!==(int)$outcome->id)throw new FinanceRefusalException(self::FAILURE_REASON,'Finance payability has not converged on the current canonical delivery outcome. Retry propagation or repair the Finance blocker before resolving this exception.',array('lesson_id'=>$lessonId));
+            return;
+        }
+        // Ordinary canonical and legacy introductory Lessons legitimately have no delivery
+        // outcome row (O-D2). Once the statement guard is clear, prove a valid effective
+        // payability evaluation still exists rather than requiring an outcome that cannot exist.
+        if($this->payability->effective($lessonId)===null)throw new FinanceRefusalException(self::FAILURE_REASON,'No effective Finance payability evaluation exists for this outcome-less Lesson. Re-derive payability before resolving this exception.',array('lesson_id'=>$lessonId));
     }
 
     /** Read-only predicate used by the reconciliation surface to show Resolve only after repair. */

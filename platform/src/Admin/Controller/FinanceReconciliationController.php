@@ -268,7 +268,7 @@ final class FinanceReconciliationController {
             'finance_propagation_retry_exception_changed'=>'This exception changed while you were working; reload and review it.',
             'delivery_correction_propagation_failed'=>'Finance payability has not converged on the current attendance outcome. Retry propagation after repairing the Finance blocker; the exception cannot be closed before convergence.',
             'statement_supersession_required'=>'An issued statement still records this Lesson. Supersede the affected statement in Teacher payments before retrying or resolving this exception.',
-            'statement_reversal_required'=>'A paid statement still records this Lesson. Reverse the recorded payment in Teacher payments (preserving payment evidence) and rebuild the statement before retrying.',
+            'statement_reversal_required'=>'A paid statement still records this Lesson. Follow the controlled payment-reversal/statement lifecycle in Teacher payments (preserving payment evidence) and re-derive payability before retrying or resolving this exception.',
             'snapshot_missing_for_lesson'=>'This Lesson has no Finance snapshot yet. Retry snapshot capture or complete the Lesson first, then retry propagation.',
             'Unauthorized'=>'You do not have the statement-management authority.',
             default=>'The exception could not be resolved; nothing was changed.',
@@ -604,7 +604,6 @@ final class FinanceReconciliationController {
         if($reason==='statement_supersession_required')return 'The canonical attendance/delivery correction is recorded, but the affected issued statement still records the old outcome and blocks the corrected payability. This exception row is informational for statement issuance; the payability/statement guard itself refuses the correction until the statement is superseded and payability is re-derived.';
         if($reason==='statement_reversal_required')return 'The canonical attendance/delivery correction is recorded, but a paid statement still records the old outcome. Payment evidence is preserved. This exception row is informational for statement issuance; the payability/statement guard refuses the correction until the controlled statement/payment lifecycle and payability re-derivation complete.';
         if($reason===DeliveryFinancePropagationService::FAILURE_REASON)return 'The canonical attendance/delivery correction is recorded, but Finance payability re-derivation failed. Because this is a blocking exception, statement issuance for the Teacher/period remains blocked until propagation succeeds.';
-        if($reason===DeliveryFinancePropagationService::FAILURE_REASON)return 'The canonical attendance/delivery correction is recorded, but Finance payability re-derivation failed. The Finance position may be stale and blocking statement issuance until propagation succeeds.';
         return 'May block teacher statement issuance for this teacher/period until resolved; payment cannot be recorded without a valid issued statement.';
     }
 
@@ -613,8 +612,8 @@ final class FinanceReconciliationController {
         $isSnapshot=$reason==='snapshot_missing_for_lesson';
         $hasLesson=(int)($row->lesson_id??0)>0;
         $hasStatement=(int)($row->statement_id??0)>0;
-        if($reason==='statement_supersession_required')return 'Open Teacher statements for this Teacher and review/supersede the affected issued statement through its controlled lifecycle, then re-derive the Lesson payability. Resolve is unavailable until the statement guard is clear and payability converges.';
-        if($reason==='statement_reversal_required')return 'Open Teacher statements for this Teacher and follow the controlled payment-reversal/statement lifecycle while preserving payment evidence; then re-derive payability from Lesson payability. Resolve is unavailable until the statement guard is clear and payability converges.';
+        if($reason==='statement_supersession_required')return 'Open Teacher statements for this Teacher and review/supersede the affected issued statement through its controlled lifecycle, then ensure a valid effective payability evaluation exists. Resolve is unavailable until the statement guard is clear and payability is valid.';
+        if($reason==='statement_reversal_required')return 'Open Teacher statements for this Teacher and follow the controlled payment-reversal/statement lifecycle while preserving payment evidence; then ensure a valid effective payability evaluation exists. Resolve is unavailable until the statement guard is clear and payability is valid.';
         if($reason===DeliveryFinancePropagationService::FAILURE_REASON)return 'Use Retry Finance propagation after repairing the underlying Finance blocker. The exception stays open until the effective payability names the current delivery outcome.';
         if($isSnapshot&&$hasLesson&&!$hasStatement)return 'Use Retry snapshot capture. If it reports a blocker, resolve that Finance blocker and retry; never use Resolve without repair to hide missing evidence.';
         if($isSnapshot&&$hasStatement)return 'Review the statement and use the controlled statement/lifecycle action (withdraw, re-draft or resolve through the evidence rule). Retry capture cannot clear a statement-scoped row.';

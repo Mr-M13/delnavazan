@@ -142,10 +142,23 @@ final class FinanceReconciliationService {
             $exception=$this->reconciliation->exceptionById($exceptionId,true);
             if(!$exception||(string)$exception->state!=='open')throw new FinanceRefusalException('finance_parent_not_live','Only an open exception may be resolved',array('teacher_id'=>$exception?(int)$exception->teacher_id:null));
             $propagationReason=(string)$exception->reason_code;
-            if($propagationReason===\Delnavazan\Platform\Core\Application\Finance\DeliveryFinancePropagationService::FAILURE_REASON){
-                (new \Delnavazan\Platform\Core\Application\Finance\DeliveryFinancePropagationService())->assertRecovered((int)($exception->lesson_id??0));
-            }elseif(in_array($propagationReason,\Delnavazan\Platform\Core\Application\Finance\DeliveryFinancePropagationService::STATEMENT_BLOCKERS,true)){
-                (new \Delnavazan\Platform\Core\Application\Finance\DeliveryFinancePropagationService())->assertStatementBlockerRepaired((int)($exception->lesson_id??0),$propagationReason);
+            if($propagationReason===\Delnavazan\Platform\Core\Application\Finance\DeliveryFinancePropagationService::FAILURE_REASON
+                ||in_array($propagationReason,\Delnavazan\Platform\Core\Application\Finance\DeliveryFinancePropagationService::STATEMENT_BLOCKERS,true)){
+                $guardScope=array();
+                foreach(array('teacher_id','lesson_id','statement_id','snapshot_id') as $scopeField){
+                    if($exception->{$scopeField}!==null&&(int)$exception->{$scopeField}>0)$guardScope[$scopeField]=(int)$exception->{$scopeField};
+                }
+                try{
+                    if($propagationReason===\Delnavazan\Platform\Core\Application\Finance\DeliveryFinancePropagationService::FAILURE_REASON){
+                        (new \Delnavazan\Platform\Core\Application\Finance\DeliveryFinancePropagationService())->assertRecovered((int)($exception->lesson_id??0));
+                    }else{
+                        (new \Delnavazan\Platform\Core\Application\Finance\DeliveryFinancePropagationService())->assertStatementBlockerRepaired((int)($exception->lesson_id??0),$propagationReason);
+                    }
+                }catch(FinanceRefusalException $guardError){
+                    // Converge the refused resolution on the exact exception row being resolved instead
+                    // of creating a second teacher-less exception with a different fingerprint.
+                    throw new FinanceRefusalException($guardError->reasonCode(),$guardError->summary(),$guardScope,$guardError);
+                }
             }
             $note=(string)($input['resolution_note']??'');
             if(trim($note)==='')throw new FinanceRefusalException('finance_vocabulary_member_not_allowed','A resolution records a short bounded note');

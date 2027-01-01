@@ -336,12 +336,19 @@ $contains($read('src/Core/Application/Finance/DeliveryFinancePropagationService.
     'assertRecovered',
     'assertStatementBlockerRepaired',
     'effectiveDeliveryOutcomeId',
+    'Ordinary canonical and legacy introductory Lessons legitimately have no delivery',
+    'outcome row (O-D2)',
+    '$this->payability->effective($lessonId)===null',
 ), 'Attendance correction propagation failures must be durably recorded and recoverable');
 $contains($read('src/Core/Application/Finance/FinanceReconciliationService.php'), array(
     'assertRecovered',
     'assertStatementBlockerRepaired',
     'DeliveryFinancePropagationService::STATEMENT_BLOCKERS',
-), 'Resolution must refuse un-repaired propagation and statement-blocker exceptions');
+    '$guardScope',
+    'teacher_id',
+    'statement_id',
+    'snapshot_id',
+), 'Resolution must refuse un-repaired propagation and statement-blocker exceptions while preserving original exception scope');
 $assert(!str_contains($reconciliation, 'Originating completed batch run'), 'The batch-run selector must not overpromise that every suggested run is the strict originating run');
 $assert(!str_contains($reconciliation, 'run a clean month preview/batch first'), 'The no-evidence hint must not direct operators to a clean batch that cannot record a snapshot gap');
 $assert(!str_contains($reconciliation, 'wp dzn-finance lessonless-evidence'), 'Routine reconciliation must not instruct administrators to use WP-CLI for lesson-less evidence');

@@ -1,4 +1,4 @@
-name: Provision production replacement actor
+name: Provision production reschedule actors
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
         type: string
         required: true
       confirm:
-        description: Type PROVISION to grant the canonical Lesson capability to the existing reschedule actor
+        description: Type PROVISION_RESCHEDULE_ACTORS to create/rebind dedicated least-privilege reschedule, replacement and calendar actors
         type: string
         required: true
 
@@ -16,12 +16,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: delnavazan-production-replacement-actor
+  group: delnavazan-production-deploy
   cancel-in-progress: false
 
 jobs:
   provision:
-    name: Provision least-privilege replacement issuer
+    name: Provision least-privilege reschedule, replacement and calendar actors
     runs-on: ubuntu-24.04
     environment: production
     steps:
@@ -45,12 +45,18 @@ jobs:
           CONFIRM: ${{ inputs.confirm }}
         run: |
           set -Eeuo pipefail
+          : > "$GITHUB_WORKSPACE/reschedule-actors-provision-evidence.txt"
           [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Provide one full 40-character commit SHA.' >&2; exit 1; }
-          [[ "$CONFIRM" == 'PROVISION' ]] || { echo 'Type PROVISION to confirm this production capability grant.' >&2; exit 1; }
-          git fetch --no-tags origin main
+          [[ "$CONFIRM" == 'PROVISION_RESCHEDULE_ACTORS' ]] || { echo 'Type PROVISION_RESCHEDULE_ACTORS to confirm this production service-actor provisioning.' >&2; exit 1; }
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          [[ "$(git rev-parse HEAD)" == "$COMMIT_SHA" ]] || { echo 'Checked out source must match the requested exact main SHA.' >&2; exit 1; }
           [[ "$(git rev-parse origin/main)" == "$COMMIT_SHA" ]] || { echo 'Requested SHA must still be current origin/main.' >&2; exit 1; }
-          bash -n deployment/qa/provision-production-replacement-actor.sh
-          bash deployment/qa/provision-production-replacement-actor-contract.sh
+          bash -n deployment/qa/provision-production-reschedule-actors.sh
+          bash deployment/qa/provision-production-reschedule-actors-contract.sh
+          bash -n deployment/qa/provision-production-reschedule-actors-evidence.sh
+          php -l deployment/qa/provision-production-reschedule-actors-evidence.php
+          php deployment/qa/provision-production-reschedule-actors-unit.php
+          bash deployment/qa/production-mutation-guard-unit.sh
 
       - name: Configure pinned production SSH access
         shell: bash
@@ -89,11 +95,22 @@ jobs:
         run: |
           set -Eeuo pipefail
           [[ -n "$PRODUCTION_SSH_USER" ]] || { echo 'Production SSH user is not configured.' >&2; exit 1; }
-          bash deployment/qa/provision-production-replacement-actor.sh "$COMMIT_SHA" "$CONFIRM" | tee "$RUNNER_TEMP/replacement-actor-provision.txt"
+          raw="$RUNNER_TEMP/reschedule-actors-provision-raw.txt"
+          evidence="$GITHUB_WORKSPACE/reschedule-actors-provision-evidence.txt"
+          set +e
+          bash deployment/qa/provision-production-reschedule-actors.sh "$COMMIT_SHA" "$CONFIRM" >"$raw" 2>&1
+          status=$?
+          bash deployment/qa/provision-production-reschedule-actors-evidence.sh "$status" < "$raw" > "$evidence"
+          evidence_status=$?
+          set -e
+          cat "$evidence"
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
+          exit "$evidence_status"
 
       - name: Preserve provisioning evidence
-        if: always() && hashFiles('${{ runner.temp }}/replacement-actor-provision.txt') != ''
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: replacement-actor-provision-${{ inputs.commit_sha }}
-          path: ${{ runner.temp }}/replacement-actor-provision.txt
+          name: reschedule-actors-provision-${{ inputs.commit_sha }}
+          path: reschedule-actors-provision-evidence.txt
+          if-no-files-found: error

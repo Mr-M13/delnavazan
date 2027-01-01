@@ -288,7 +288,17 @@ $contains($reconciliation, array(
     'finance_snapshot_retry_statement_scoped',
     'Statement-scoped exception; Retry cannot clear it',
     'exception_not_cleared',
-), 'The reconciliation surface must distinguish snapshot retry from closing an exception and show actionable exception context');
+    'Open exceptions are grouped by Teacher and affected financial period',
+    'Missing finance snapshot',
+    'Recommended action',
+    'Safe automatic repair',
+    'Resolution result',
+    'Technical details',
+    'No WP-CLI step is required for routine reconciliation',
+    'batchEvidenceRunsByTeacher',
+    'evidence_batch_run_id',
+), 'The reconciliation surface must distinguish snapshot retry from closing an exception, show actionable plain-language grouped exception context, and avoid routine WP-CLI dependence');
+$assert(!str_contains($reconciliation, 'wp dzn-finance lessonless-evidence'), 'Routine reconciliation must not instruct administrators to use WP-CLI for lesson-less evidence');
 $statementDraftSource = $read('src/Core/Application/Finance/TeacherStatementService.php');
 $contains($statementDraftSource, array(
     'public static function snapshotMissingRefusal(int $teacherId,int $lessonId,?int $statementId=null,?string $summary=null):FinanceRefusalException',

@@ -242,61 +242,136 @@ final class FinanceReconciliationController {
         $notice=self::notice();
         if(is_array($notice))echo '<div class="notice '.($notice['ok']?'notice-success':'notice-error').' inline is-dismissible"><p>'.esc_html((string)$notice['message']).'</p></div>';
         echo '<div class="notice notice-info"><p><strong>Pending Lesson snapshots:</strong> where an exception names a Lesson and is not attached to a Statement, use <em>Retry snapshot capture</em>. The retry creates the missing snapshot and clears the exception when it succeeds; it is safe to repeat and never double-counts. Rows without a Lesson ID cannot be retried because no exact Lesson can be targeted. Statement-scoped exceptions cannot be cleared by Retry capture alone; review or withdraw/re-draft the Statement. <strong>Resolve without repair</strong> is not a retry: it closes the exception with a note and does not create a snapshot or change an amount. If the retry says the Lesson is not finalised, complete or finalise the Lesson first.</p>'
-            .'<p>Runs and findings are read-only and repair nothing. A blocking finding keeps the Teacher\'s statement refused for the period it covers until that exception is resolved.</p><p><strong>Lesson-less snapshot exceptions</strong> require the ID of a completed statement batch run plus a fresh per-Teacher/per-period preview with zero missing snapshots/payability facts; the resolution revalidates that evidence live and records its digest. Use <code>wp dzn-finance lessonless-evidence &lt;exception-id&gt; &lt;batch-run-id&gt; --user=&lt;administrator-id&gt;</code> to inspect the authoritative preview before resolving.</p></div>';
+            .'<p>Runs and findings are read-only and repair nothing. A blocking finding keeps the Teacher\'s statement refused for the period it covers until that exception is resolved.</p><p><strong>Lesson-less snapshot exceptions</strong> require a completed statement batch run that originated the gap plus a fresh per-Teacher/per-period preview with zero missing snapshots/payability facts. Choose the run from the evidence selector on the exception; the resolution revalidates the preview live and records its digest, and ambiguous cases stay open. No WP-CLI step is required for routine reconciliation.</p></div>';
         $exceptions=(array)$wpdb->get_results("SELECT reason_code,severity,state,COUNT(*) AS total FROM {$p}finance_exceptions GROUP BY reason_code,severity,state ORDER BY reason_code");
         echo '<h2>Exceptions by reason</h2><table class="widefat"><thead><tr><th>Reason</th><th>Severity</th><th>State</th><th>Count</th></tr></thead><tbody>';
         foreach($exceptions as $row)echo '<tr><td>'.esc_html((string)$row->reason_code).'</td><td>'.esc_html((string)$row->severity).'</td><td>'.esc_html((string)$row->state).'</td><td>'.esc_html((string)$row->total).'</td></tr>';
         echo '</tbody></table>';
 
         $canResolve=current_user_can('dzn_manage_finance_statements');
-        $open=(array)$wpdb->get_results("SELECT id,reference_code,reason_code,severity,summary,safe_detail,teacher_id,lesson_id,statement_id,last_seen_at,occurrence_count,created_at FROM {$p}finance_exceptions WHERE state='open' ORDER BY id DESC LIMIT 50");
+        $batchEvidence=self::batchEvidenceRunsByTeacher();
+        $wpdb->last_error='';
+        $open=(array)$wpdb->get_results("SELECT e.id,e.reference_code,e.reason_code,e.severity,e.summary,e.safe_detail,e.teacher_id,e.lesson_id,e.statement_id,e.last_seen_at,e.occurrence_count,e.created_at,
+                t.display_name teacher_name,t.reference_code teacher_reference,
+                l.student_id,l.course_id,l.record_model lesson_record_model,l.lesson_type,l.status legacy_lesson_status,
+                s.display_name student_name,s.reference_code student_reference,
+                c.name_en course_name_en,c.name_fa course_name_fa,
+                i.name_en instrument_name_en,i.name_fa instrument_name_fa,
+                st.period_label statement_period_label,st.period_start_utc statement_period_start_utc,st.period_end_utc statement_period_end_utc,st.period_timezone statement_period_timezone,st.currency statement_currency,st.state statement_state,
+                COALESCE(outcome.occurrence_starts_at_utc,canonical_schedule.starts_at_utc,legacy_schedule.starts_at_utc) occurrence_start_utc
+             FROM {$p}finance_exceptions e
+             LEFT JOIN {$p}teachers t ON t.id=e.teacher_id
+             LEFT JOIN {$p}lessons l ON l.id=e.lesson_id
+             LEFT JOIN {$p}students s ON s.id=l.student_id
+             LEFT JOIN {$p}courses c ON c.id=l.course_id
+             LEFT JOIN {$p}instruments i ON i.id=c.instrument_id
+             LEFT JOIN {$p}finance_statements st ON st.id=e.statement_id
+             LEFT JOIN {$p}canonical_lesson_delivery_outcomes outcome ON outcome.lesson_id=l.id AND outcome.applicable_slot=1
+             LEFT JOIN {$p}canonical_lesson_schedule_versions canonical_schedule ON canonical_schedule.lesson_id=l.id AND canonical_schedule.applicable_slot=1
+             LEFT JOIN {$p}lesson_schedule_versions legacy_schedule ON legacy_schedule.lesson_id=l.id AND legacy_schedule.id=l.current_schedule_version_id AND legacy_schedule.superseded_at IS NULL
+             WHERE e.state='open' ORDER BY e.id DESC LIMIT 50");
+        $openQueryFailed=$wpdb->last_error!=='';
+        if($openQueryFailed)$open=array();
         $missingSnapshotWithoutLesson=0;
         echo '<h2>Open exceptions</h2>';
-        if($open===array()){echo '<p>No open Finance exception.</p>';}
+        if($openQueryFailed){
+            echo '<div class="notice notice-error inline"><p>Open Finance exceptions could not be read right now; no action can be taken until the Finance database read succeeds. This is an unavailable state, not an empty queue.</p></div>';
+        }elseif($open===array()){echo '<p>No open Finance exception.</p>';}
         else{
-            echo '<table class="widefat"><thead><tr><th>#</th><th>Reason</th><th>Severity</th><th>Detail</th><th>Teacher</th><th>Lesson</th><th>Statement</th><th>Recorded</th>'.($canResolve?'<th>Resolve</th>':'').'</tr></thead><tbody>';
+            if(!$batchEvidence['ok'])echo '<div class="notice notice-warning inline"><p>The completed batch-run evidence list could not be read; lesson-less resolution still requires the correct batch run ID and live revalidation.</p></div>';
+            $groups=array();
             foreach($open as $row){
-                $reference=trim((string)($row->reference_code??''));
-                $safeDetail=trim((string)($row->safe_detail??''));
-                $occurrences=max(1,(int)($row->occurrence_count??1));
-                $lastSeen=trim((string)($row->last_seen_at??''));
-                echo '<tr><td>#'.esc_html((string)$row->id).($reference!==''?'<br><small>'.esc_html($reference).'</small>':'').'</td><td>'.esc_html((string)$row->reason_code).'</td><td>'.esc_html((string)$row->severity).'</td>'
-                    .'<td>'.esc_html((string)$row->summary).($safeDetail!==''?'<br><small>'.esc_html($safeDetail).'</small>':'').'</td>'
-                    .'<td>'.esc_html((string)($row->teacher_id??'—')).'</td><td>'.esc_html((string)($row->lesson_id??'—')).'</td><td>'.esc_html((string)($row->statement_id??'—')).'</td>'
-                    .'<td>'.esc_html((string)$row->created_at).'<br><small>Last seen '.esc_html($lastSeen!==''?$lastSeen:(string)$row->created_at).' · seen '.esc_html((string)$occurrences).'×</small></td>';
-                if($canResolve){
-                    $isSnapshot=(string)$row->reason_code==='snapshot_missing_for_lesson';
+                $teacherId=(int)($row->teacher_id??0);
+                $teacherName=trim((string)($row->teacher_name??''));
+                if($teacherName==='')$teacherName=$teacherId>0?'Teacher #'.$teacherId:'Teacher not recorded';
+                $periodLabel=self::exceptionPeriodLabel($row,$batchEvidence);
+                $groupKey=$teacherId.'|'.$periodLabel;
+                if(!isset($groups[$groupKey]))$groups[$groupKey]=array('teacher_id'=>$teacherId,'teacher_name'=>$teacherName,'teacher_reference'=>trim((string)($row->teacher_reference??'')),'period_label'=>$periodLabel,'rows'=>array());
+                $groups[$groupKey]['rows'][]=$row;
+            }
+            uasort($groups,static fn(array $a,array $b):int=>strcasecmp($a['teacher_name'],$b['teacher_name'])?:strcmp($a['period_label'],$b['period_label']));
+            echo '<p>Open exceptions are grouped by Teacher and affected financial period. Each underlying exception row is preserved.</p>';
+            foreach($groups as $group){
+                $rows=$group['rows'];
+                echo '<details class="dzn-finance-reconciliation-group" open><summary><strong>'.esc_html($group['teacher_name']).'</strong>'.($group['teacher_reference']!==''?' · '.esc_html($group['teacher_reference']):'').' · '.esc_html($group['period_label']).' · '.count($rows).' open exception(s)</summary>';
+                echo '<table class="widefat"><thead><tr><th>Problem</th><th>Teacher / student / class</th><th>Impact and recommended action</th><th>Safe automatic repair?</th><th>Resolution result</th>'.($canResolve?'<th>Action</th>':'').'</tr></thead><tbody>';
+                foreach($rows as $row){
+                    $reference=trim((string)($row->reference_code??''));
+                    $safeDetail=trim((string)($row->safe_detail??''));
+                    $occurrences=max(1,(int)($row->occurrence_count??1));
+                    $lastSeen=trim((string)($row->last_seen_at??''));
+                    $isSnapshot=(string)($row->reason_code??'')==='snapshot_missing_for_lesson';
                     $hasLesson=(int)($row->lesson_id??0)>0;
                     $hasStatement=(int)($row->statement_id??0)>0;
                     if($isSnapshot&&!$hasLesson)$missingSnapshotWithoutLesson++;
-                    echo '<td><form method="post" action="'.esc_url(admin_url('admin-post.php')).'">'
-                        .'<input type="hidden" name="action" value="'.esc_attr(self::RESOLVE_ACTION).'">'
-                        .'<input type="hidden" name="exception_id" value="'.esc_attr((string)$row->id).'">'
-                        .'<input type="hidden" name="command_key" value="'.esc_attr('finance-exception-'.$row->id.'-'.wp_generate_uuid4()).'">'
-                        .wp_nonce_field(self::RESOLVE_ACTION,'_wpnonce',true,false)
-                        .($isSnapshot&&!$hasLesson?'<label>Completed statement batch run ID<input type="number" name="evidence_batch_run_id" min="1" required></label> ':'')
-                        .'<label>Resolution note<input type="text" name="resolution_note" maxlength="190" required></label> '
-                        .'<button class="button button-small">Resolve without repair</button></form>';
-                    if($isSnapshot&&$hasLesson&&!$hasStatement){
-                        echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'" style="margin-top:6px">'
-                            .'<input type="hidden" name="action" value="'.esc_attr(self::RETRY_ACTION).'">'
+                    $student=trim((string)($row->student_name??''));
+                    $studentRef=trim((string)($row->student_reference??''));
+                    $course=trim((string)($row->course_name_en??''))?:trim((string)($row->course_name_fa??''));
+                    $instrument=trim((string)($row->instrument_name_en??''))?:trim((string)($row->instrument_name_fa??''));
+                    $classLabel=trim($instrument.($instrument!==''&&$course!==''?' · ':'').$course);
+                    if($classLabel==='')$classLabel='Course/instrument not recorded';
+                    $classDate=self::formatLocalDateTime(isset($row->occurrence_start_utc)?(string)$row->occurrence_start_utc:null,$hasStatement?(string)($row->statement_period_timezone??''):'');
+                    echo '<tr><td><strong>'.esc_html(self::issueReasonText($row)).'</strong><br><small>'.esc_html((string)($row->summary??'')).'</small>'.($safeDetail!==''?'<br><small><strong>Recorded detail:</strong> '.esc_html($safeDetail).'</small>':'').'</td>';
+                    echo '<td><strong>Teacher:</strong> '.esc_html(trim((string)($row->teacher_name??''))?:($group['teacher_name'])).'<br><strong>Student:</strong> '.esc_html($student!==''?($student.($studentRef!==''?' · '.$studentRef:'')):'Not recorded on this exception').'<br><strong>Class:</strong> '.esc_html($classLabel).'<br><strong>Class date:</strong> '.esc_html($classDate).'<br><strong>Financial period:</strong> '.esc_html($group['period_label']).'</td>';
+                    echo '<td><strong>Impact:</strong> '.esc_html(self::blockedImpactText($row)).'<br><strong>Recommended action:</strong> '.esc_html(self::recommendedActionText($row)).'</td>';
+                    echo '<td>'.esc_html(self::safeRepairText($row)).'</td><td>'.esc_html(self::resolutionResultText($row)).'</td>';
+                    if($canResolve){
+                        $batchOptions=$isSnapshot&&!$hasLesson&&$group['teacher_id']>0&&isset($batchEvidence['by_teacher'][$group['teacher_id']])?(array)$batchEvidence['by_teacher'][$group['teacher_id']]:array();
+                        echo '<td><form method="post" action="'.esc_url(admin_url('admin-post.php')).'">'
+                            .'<input type="hidden" name="action" value="'.esc_attr(self::RESOLVE_ACTION).'">'
                             .'<input type="hidden" name="exception_id" value="'.esc_attr((string)$row->id).'">'
-                            .wp_nonce_field(self::RETRY_ACTION,'_wpnonce',true,false)
-                            .'<button class="button button-small">Retry snapshot capture</button><br><small>Creates the missing snapshot.</small></form>';
-                    }elseif($isSnapshot&&$hasStatement){
-                        echo '<br><small>Statement-scoped exception; Retry cannot clear it. Review or withdraw/re-draft the Statement.</small>';
-                    }elseif($isSnapshot){
-                        echo '<br><small>Retry needs a Lesson ID; this row cannot target a Lesson.</small>';
+                            .'<input type="hidden" name="command_key" value="'.esc_attr('finance-exception-'.$row->id.'-'.wp_generate_uuid4()).'">'
+                            .wp_nonce_field(self::RESOLVE_ACTION,'_wpnonce',true,false);
+                        if($isSnapshot&&!$hasLesson){
+                            if($batchOptions!==array()){
+                                echo '<label>Originating completed batch run<select name="evidence_batch_run_id" required><option value="">Choose completed batch run…</option>';
+                                foreach($batchOptions as $option)echo '<option value="'.esc_attr((string)$option['id']).'">Run #'.esc_html((string)$option['id']).' · '.esc_html((string)$option['period_label']).'</option>';
+                                echo '</select></label> ';
+                            }else{
+                                echo '<label>Completed statement batch run ID<input type="number" name="evidence_batch_run_id" min="1" required></label> <small>No matching completed batch run was found; run a clean month preview/batch first.</small> ';
+                            }
+                        }
+                        echo '<label>Resolution note<input type="text" name="resolution_note" maxlength="190" required></label> '
+                            .'<button class="button button-small">Resolve without repair</button></form>';
+                        if($isSnapshot&&$hasLesson&&!$hasStatement){
+                            echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'" style="margin-top:6px">'
+                                .'<input type="hidden" name="action" value="'.esc_attr(self::RETRY_ACTION).'">'
+                                .'<input type="hidden" name="exception_id" value="'.esc_attr((string)$row->id).'">'
+                                .wp_nonce_field(self::RETRY_ACTION,'_wpnonce',true,false)
+                                .'<button class="button button-small">Retry snapshot capture</button><br><small>Creates the missing snapshot.</small></form>';
+                        }elseif($isSnapshot&&$hasStatement){
+                            echo '<br><small>Statement-scoped exception; Retry cannot clear it. Review or withdraw/re-draft the Statement.</small>';
+                        }elseif($isSnapshot){
+                            echo '<br><small>Retry needs a Lesson ID; this row cannot target a Lesson.</small>';
+                        }
+                        echo '</td>';
                     }
-                    echo '</td>';
+                    echo '</tr>';
+                    echo '<tr><td colspan="'.($canResolve?6:5).'"><details><summary>Technical details</summary><small>'
+                        .'Reference: '.esc_html($reference!==''?$reference:'—').' · Exception #'.esc_html((string)$row->id).' · Reason code: '.esc_html((string)($row->reason_code??'')).' · Severity: '.esc_html((string)($row->severity??''))
+                        .' · Teacher ID: '.esc_html((string)($row->teacher_id??'—')).' · Lesson ID: '.esc_html((string)($row->lesson_id??'—')).' · Statement ID: '.esc_html((string)($row->statement_id??'—'))
+                        .' · Statement state: '.esc_html((string)($row->statement_state??'—')).' · Lesson model/type: '.esc_html((string)($row->lesson_record_model??'—').' / '.(string)($row->lesson_type??'—'))
+                        .' · Recorded: '.esc_html((string)($row->created_at??'—')).' UTC · Last seen: '.esc_html($lastSeen!==''?$lastSeen:(string)($row->created_at??'—')).' UTC · Seen: '.esc_html((string)$occurrences).'×'
+                        .'</small></details></td></tr>';
                 }
-                echo '</tr>';
+                echo '</tbody></table></details>';
             }
-            echo '</tbody></table>';
-            if($missingSnapshotWithoutLesson>0)echo '<div class="notice notice-warning inline"><p><strong>Retry is unavailable for '.esc_html((string)$missingSnapshotWithoutLesson).' pending-snapshot exception(s) shown here:</strong> no Lesson ID is recorded, so Retry cannot target an exact Lesson. Resolve requires a completed statement batch run ID and a fresh per-Teacher/per-period preview with zero missing snapshots/payability facts; use <code>wp dzn-finance lessonless-evidence</code> to inspect that evidence and leave ambiguous cases open.</p></div>';
+            if($missingSnapshotWithoutLesson>0)echo '<div class="notice notice-warning inline"><p><strong>Retry is unavailable for '.esc_html((string)$missingSnapshotWithoutLesson).' pending-snapshot exception(s) shown here:</strong> no Lesson ID is recorded, so Retry cannot target an exact Lesson. Resolve requires a completed statement batch run that originated the gap and a fresh per-Teacher/per-period preview with zero missing snapshots/payability facts. Select the run from the evidence selector where available, keep ambiguous cases open, and use the live revalidation result shown after submission.</p></div>';
             if(!$canResolve)echo '<p class="description">Resolving an exception needs the statement-management authority.</p>';
         }
-
+        if($canResolve){
+            $wpdb->last_error='';
+            $resolved=(array)$wpdb->get_results("SELECT e.id,e.reference_code,e.reason_code,e.resolved_at,e.resolution_note,t.display_name teacher_name FROM {$p}finance_exceptions e LEFT JOIN {$p}teachers t ON t.id=e.teacher_id WHERE e.state='resolved' ORDER BY e.resolved_at DESC,e.id DESC LIMIT 10");
+            if($wpdb->last_error==='' && $resolved!==array()){
+                echo '<details class="dzn-finance-settings-section" id="resolved-finance-exceptions"><summary><strong>Recently resolved exceptions</strong> · '.count($resolved).'</summary>';
+                echo '<table class="widefat"><thead><tr><th>Reference</th><th>Teacher</th><th>Reason</th><th>Resolved at (UTC)</th><th>Resolution result</th></tr></thead><tbody>';
+                foreach($resolved as $row){
+                    $note=trim((string)($row->resolution_note??''));
+                    echo '<tr><td>'.esc_html(trim((string)($row->reference_code??''))?:'#'.(int)$row->id).'</td><td>'.esc_html(trim((string)($row->teacher_name??''))?:'Teacher not recorded').'</td><td>'.esc_html(self::issueReasonText($row)).'</td><td>'.esc_html((string)($row->resolved_at??'')).'</td><td>Resolved — closed with recorded note evidence'.($note!==''?' ('.esc_html((string)strlen($note)).' characters)':'').'; no amount was changed automatically.</td></tr>';
+                }
+                echo '</tbody></table></details>';
+            }
+        }
 
         if(current_user_can(FinancialEvidenceCorrectionService::VIEW_CAPABILITY)){
             echo '<h2>Financial evidence corrections (scoped ORP workflow)</h2>';
@@ -374,4 +449,86 @@ final class FinanceReconciliationController {
         }
         echo '</div>';
     }
+    /** Completed batch runs whose recorded teacher rows contain a strict snapshot-missing gap. */
+    private static function batchEvidenceRunsByTeacher(): array{
+        global $wpdb;$p=$wpdb->prefix.'dzn_';
+        $wpdb->last_error='';
+        $rows=$wpdb->get_results("SELECT * FROM {$p}finance_statement_batch_runs WHERE state='completed' ORDER BY id DESC LIMIT 100");
+        if($wpdb->last_error!==''||!is_array($rows))return array('ok'=>false,'by_teacher'=>array());
+        $by=array();
+        foreach($rows as $run){
+            $decoded=json_decode((string)($run->result_json??''),true);
+            if(!is_array($decoded))continue;
+            $period=FinanceReconciliationService::batchRunPeriod($run);
+            $label=trim((string)($decoded['period_label']??''));
+            if($label===''&&$period!==null)$label=substr((string)$period[0],0,10).' → '.substr((string)$period[1],0,10).' UTC';
+            if($label==='')$label='Period unavailable';
+            foreach((array)($decoded['teachers']??array()) as $teacherRow){
+                if(!is_array($teacherRow))continue;
+                $teacherId=(int)($teacherRow['teacher_id']??0);
+                if($teacherId<1||!FinanceReconciliationService::batchRunRecordedSnapshotGap($run,$teacherId))continue;
+                $by[$teacherId][]=array('id'=>(int)$run->id,'period_label'=>$label,'period'=>$period);
+            }
+        }
+        foreach($by as $teacherId=>$list)$by[$teacherId]=array_slice($list,0,20);
+        return array('ok'=>true,'by_teacher'=>$by);
+    }
+
+    private static function exceptionPeriodLabel(object $row,array $batchEvidence):string{
+        $statementLabel=trim((string)($row->statement_period_label??''));
+        if($statementLabel!=='')return $statementLabel;
+        $occurrence=trim((string)($row->occurrence_start_utc??''));
+        if($occurrence!==''){
+            $ts=strtotime($occurrence.' UTC');
+            if($ts!==false)return gmdate('F Y',$ts).' (class occurrence month, UTC)';
+        }
+        $teacherId=(int)($row->teacher_id??0);
+        if($teacherId>0&&!empty($batchEvidence['by_teacher'][$teacherId][0]['period_label']))return (string)$batchEvidence['by_teacher'][$teacherId][0]['period_label'];
+        return 'Financial period not recorded on exception';
+    }
+
+    private static function formatLocalDateTime(?string $utc,string $timezone=''):string{
+        if($utc===null||trim($utc)==='')return 'Class date unavailable';
+        $zone=$timezone!==''?$timezone:(function_exists('wp_timezone_string')?wp_timezone_string():'UTC');
+        try{$dt=(new \DateTimeImmutable($utc,new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone($zone));return $dt->format('Y-m-d H:i').' '.$dt->getTimezone()->getName();}
+        catch(\Throwable $error){return $utc.' UTC';}
+    }
+
+    private static function issueReasonText(object $row):string{
+        $reason=(string)($row->reason_code??'');
+        $labels=array('snapshot_missing_for_lesson'=>'Missing finance snapshot');
+        return $labels[$reason]??ucwords(str_replace('_',' ',$reason!==''?$reason:'finance issue'));
+    }
+
+    private static function blockedImpactText(object $row):string{
+        if((string)($row->reason_code??'')==='snapshot_missing_for_lesson'){
+            if((int)($row->statement_id??0)>0)return 'The affected statement lifecycle is blocked until this exception is resolved.';
+            return 'Teacher statement generation and payment are blocked for this teacher/period.';
+        }
+        return 'May block teacher statement issuance or payment for this teacher/period until resolved.';
+    }
+
+    private static function recommendedActionText(object $row):string{
+        $isSnapshot=(string)($row->reason_code??'')==='snapshot_missing_for_lesson';
+        $hasLesson=(int)($row->lesson_id??0)>0;
+        $hasStatement=(int)($row->statement_id??0)>0;
+        if($isSnapshot&&$hasLesson&&!$hasStatement)return 'Use Retry snapshot capture. If it reports a blocker, resolve that Finance blocker and retry; never use Resolve without repair to hide missing evidence.';
+        if($isSnapshot&&$hasStatement)return 'Review the statement and use the controlled statement/lifecycle action (withdraw, re-draft or resolve through the evidence rule). Retry capture cannot clear a statement-scoped row.';
+        if($isSnapshot)return 'Select the completed batch run that originated this gap (with a fresh clean period preview), then resolve with a note; otherwise leave open and repair the underlying snapshot debt.';
+        return 'Review the recorded evidence and use Resolve without repair only when a documented business decision closes the issue.';
+    }
+
+    private static function safeRepairText(object $row):string{
+        $isSnapshot=(string)($row->reason_code??'')==='snapshot_missing_for_lesson';
+        $hasLesson=(int)($row->lesson_id??0)>0;
+        $hasStatement=(int)($row->statement_id??0)>0;
+        if($isSnapshot&&$hasLesson&&!$hasStatement)return 'Yes — Retry snapshot capture (only when the Lesson is finalised and its facts validate).';
+        if($isSnapshot)return 'No automatic repair — evidence-based/statement lifecycle action required.';
+        return 'No automatic repair — manual review required.';
+    }
+
+    private static function resolutionResultText(object $row):string{
+        return 'Open — not resolved; no financial amount has been changed.';
+    }
+
 }

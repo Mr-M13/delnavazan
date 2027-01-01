@@ -40,6 +40,81 @@ for name in workflows:
     if evidence_at > min(configure_at): raise SystemExit(f'{name}: evidence step must run before SSH configuration')
 print(f'production workflow evidence wiring: {len(workflows)} workflows PASS')
 PY
+# ORP-INFRA-007 runner policy: only the read-only diagnostic SSH jobs may run on the
+# unprivileged ubuntu-slim pool; PHP-dependent offline contracts run in a bounded
+# ubuntu-24.04 validation job while the slim job keeps exact revision and read-only controls.
+"$python_bin" - "$root" <<'PY' || fail 'production workflow runner policy contract failed'
+import pathlib,re,sys
+root=pathlib.Path(sys.argv[1])
+workflows=[
+ 'deactivate-production-maintenance','delete-test-student','deploy-production','diagnose-intro-preflight',
+ 'diagnose-post-intro-enrolment','diagnose-production-google-oauth','diagnose-production-release',
+ 'diagnose-production-static-serving','dispatch-production-calendar-projections','enr11-course-repair',
+ 'install-production-host-tooling','provision-production-legal-pages','provision-production-projection-worker',
+ 'provision-production-reschedule-actors','publish-articles','purge-production-test-data',
+ 'reconcile-duplicate-students','record-intro-continuation-override','recover-production-calendar-job',
+ 'recover-sms-provider-error-114','remove-introductory-enrolment','remove-stray-canonical-lessons',
+ 'retire-imported-enrolment','reverse-intro-no-show']
+diagnostics=['diagnose-intro-preflight','diagnose-post-intro-enrolment','diagnose-production-google-oauth','diagnose-production-release','diagnose-production-static-serving']
+php_contracts={
+ 'diagnose-intro-preflight':'intro-preflight-diagnostic-contract.sh',
+ 'diagnose-post-intro-enrolment':'diagnose-post-intro-enrolment-contract.sh',
+ 'diagnose-production-release':'production-release-diagnostic-contract.sh',
+}
+def job_blocks(text):
+    lines=text.splitlines(); jobs={}; in_jobs=False; current=None; buf=[]
+    for line in lines:
+        if line.strip()=='jobs:' and line.startswith('jobs:'):
+            in_jobs=True; continue
+        if not in_jobs: continue
+        m=re.match(r'^  ([A-Za-z0-9_-]+):\s*$',line)
+        if m:
+            if current is not None: jobs[current]='\n'.join(buf)
+            current=m.group(1); buf=[]
+        elif current is not None:
+            buf.append(line)
+    if current is not None: jobs[current]='\n'.join(buf)
+    return jobs
+all_slim=[]
+for name in workflows:
+    text=(root/'.github/workflows'/f'{name}.yml').read_text()
+    jobs=job_blocks(text)
+    if not jobs: raise SystemExit(f'{name}: no jobs parsed')
+    for job,body in jobs.items():
+        m=re.search(r'^    runs-on:\s*(\S+)\s*$',body,re.M)
+        if not m: raise SystemExit(f'{name}/{job}: missing runs-on')
+        label=m.group(1)
+        if label not in ('ubuntu-24.04','ubuntu-slim'): raise SystemExit(f'{name}/{job}: unexpected runner label {label}')
+        if label=='ubuntu-slim':
+            all_slim.append(f'{name}/{job}')
+            if name not in diagnostics or job!='diagnose': raise SystemExit(f'{name}/{job}: ubuntu-slim is allowed only for read-only diagnostics in this phase')
+            for needle in ('environment: production','Verify ubuntu-slim diagnostic tooling','Collect runner connectivity evidence','StrictHostKeyChecking yes','BatchMode yes','ConnectTimeout 20','ServerAliveInterval 15','ServerAliveCountMax 3','persist-credentials: false'):
+                if needle not in body: raise SystemExit(f'{name}/{job}: slim diagnostic missing control {needle}')
+            tm=re.search(r'^    timeout-minutes:\s*(\d+)\s*$',body,re.M)
+            if not tm or int(tm.group(1))>15: raise SystemExit(f'{name}/{job}: ubuntu-slim job needs timeout-minutes <= 15')
+            if re.search(r'(^|\s)(docker|sudo|podman|apt-get)\s',body): raise SystemExit(f'{name}/{job}: slim diagnostic must not use privileged or container tooling')
+    if name in diagnostics:
+        if 'runs-on: ubuntu-slim' not in text: raise SystemExit(f'{name}: read-only diagnostic SSH job must run on ubuntu-slim')
+        candidates=[n for n in ('Configure pinned production SSH access','Configure pinned production SSH','Configure SSH') if f'- name: {n}' in text]
+        if not candidates: raise SystemExit(f'{name}: missing SSH configuration step')
+        if text.count('- name: Collect runner connectivity evidence')!=1: raise SystemExit(f'{name}: connectivity evidence step must be unique')
+        if text.index('- name: Collect runner connectivity evidence') > min(text.index(f'- name: {n}') for n in candidates):
+            raise SystemExit(f'{name}: connectivity evidence must precede SSH configuration')
+        if 'bash -n deployment/qa/' not in text and 'bash deployment/qa/' not in text: raise SystemExit(f'{name}: missing diagnostic validation')
+    contract=php_contracts.get(name)
+    if contract:
+        if 'validate' not in jobs: raise SystemExit(f'{name}: PHP-dependent diagnostic needs an ubuntu-24.04 validate job')
+        v=jobs['validate']; d=jobs['diagnose']
+        if not re.search(r'^    runs-on:\s*ubuntu-24\.04\s*$',v,re.M): raise SystemExit(f'{name}: validate job must stay on ubuntu-24.04')
+        if 'contract' not in v or contract not in v: raise SystemExit(f'{name}: validate job must run existing offline contract {contract}')
+        if 'needs: validate' not in d: raise SystemExit(f'{name}: slim diagnose job must depend on validate')
+        if contract in d: raise SystemExit(f'{name}: PHP-dependent contract must not run on the slim job')
+    elif name in diagnostics:
+        if 'validate' in jobs: raise SystemExit(f'{name}: tooling-compatible diagnostic does not need a separate validate job')
+if sorted(all_slim)!=sorted(f'{name}/diagnose' for name in diagnostics):
+    raise SystemExit(f'unexpected ubuntu-slim job set: {sorted(all_slim)}')
+print(f'production workflow runner policy: {len(diagnostics)} read-only diagnostics on ubuntu-slim PASS')
+PY
 tmp="$(mktemp -d)"
 cleanup(){ [[ -n "${server_pid:-}" ]] && kill "$server_pid" 2>/dev/null || true; rm -rf "$tmp"; }
 trap cleanup EXIT

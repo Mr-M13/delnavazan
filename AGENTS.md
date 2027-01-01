@@ -1416,6 +1416,22 @@ is optional strict parity. Docker is required only for the runtime suites.
   `bash deployment/qa/runner-connectivity-evidence-contract.sh` in the PR gate's
   production-tooling step; the contract also verifies all 24 production-SSH workflows wire the
   step before SSH configuration.
+- **ubuntu-slim runner policy (ORP-INFRA-007):** the five protected read-only diagnostic SSH jobs
+  (`diagnose-intro-preflight`, `diagnose-post-intro-enrolment`,
+  `diagnose-production-google-oauth`, `diagnose-production-release` and
+  `diagnose-production-static-serving`) run on `ubuntu-slim` (1 CPU, 5 GB RAM, unprivileged,
+  hard 15-minute job limit) with `environment: production`, timeout ≤ 15 minutes, an explicit
+  tooling-availability step, existing exact-revision validation, pinned SSH controls,
+  connectivity evidence, read-only restrictions and artifact retention preserved. `ubuntu-slim`
+  has no PHP, so the three diagnostics whose offline source contract invokes PHP keep that
+  contract in a `validate` job on `ubuntu-24.04` and the slim `diagnose` job depends on it while
+  retaining exact revision validation and `bash -n`. Heavy CI, Docker runtime tests, build jobs
+  and other incompatible production workflows remain on `ubuntu-24.04`; mutating production-SSH
+  migration is a later coordinated phase after the five-run read-only validation gate and
+  worst-case duration review (record `69`). The policy is enforced offline by
+  `deployment/qa/runner-connectivity-evidence-contract.sh` in the PR gate's production-tooling
+  step. Never globally replace runner labels, shorten backup/migration/verification/rollback
+  operations to fit the hard limit, or weaken firewall/host-key/attestation controls.
 - **Calendar recovery and static-serving diagnostics:** `production-calendar-job-recovery.php`
   emits safe machine error codes only (no character-filtered error hint text), and
   `production-static-serving-diagnostic.sh` emits only `.htaccess` directive names and

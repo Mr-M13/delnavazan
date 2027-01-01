@@ -106,4 +106,9 @@ $fiMethod->invoke(null);
 foreach ($fiTeacherReserved as $cap) if ($fiTeacher->has_cap($cap)) throw new RuntimeException('Reserved capability remained on Teacher after repair: ' . $cap);
 foreach ($fiTeacherOwned as $cap) if (!$fiTeacher->has_cap($cap)) throw new RuntimeException('Repair removed a Teacher-owned grant: ' . $cap);
 
+// 5. Existing current-schema upgrade state: only the new statement disbursement grant is missing.
+$fiAdmin->caps['dzn_manage_teacher_statement_disbursements'] = false;
+$fiMethod->invoke(null);
+if (!$fiAdmin->has_cap('dzn_manage_teacher_statement_disbursements')) throw new RuntimeException('Existing upgrade state did not repair the statement disbursement capability');
+
 echo "Fresh-install capability bootstrap passed\n";

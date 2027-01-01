@@ -73,6 +73,18 @@ final class AccessRoleService {
                 'built_in' => false,
                 'protected' => false,
             ),
+            'statement_disbursement_officer' => array(
+                'name' => 'Statement disbursement officer',
+                'description' => 'Review financial reporting and teacher statements, then record or reverse external teacher statement payments. No broad payment execution, refunds, transfers, teacher/student write grants, rate/policy or cash-ledger management.',
+                'permissions' => array(
+                    'finance.payments.view', 'finance.pricing.view', 'finance.statements.view',
+                    'finance.statements.statements', 'finance.statements.disburse',
+                    'finance.ledger.view',
+                ),
+                'active' => true,
+                'built_in' => false,
+                'protected' => false,
+            ),
             'communications_officer' => array(
                 'name' => 'Communications officer',
                 'description' => 'Notification catalogue, templates and delivery operations.',

@@ -74,6 +74,15 @@ $fail(in_array('dzn_manage_teacher_statement_disbursements', $financeOfficerCaps
 $fail(in_array('finance.statements.disburse', $roles['finance_officer']['permissions'], true), 'The Finance officer template must request the narrow statement disbursement permission');
 $fail(!in_array('dzn_manage_payment_execution', $financeOfficerCaps, true), 'Least privilege: the Finance officer template must not execute broad payments');
 $fail(!in_array('finance.payments.execute', $roles['finance_officer']['permissions'], true), 'Least privilege: the Finance officer template must not request payment execution');
+$narrowStatementRole = $roles['statement_disbursement_officer'] ?? null;
+$fail(is_array($narrowStatementRole), 'A dedicated least-privilege statement disbursement officer template is required for Nima');
+$narrowCaps = PermissionRegistry::capabilitiesFor($narrowStatementRole['permissions']);
+$fail(in_array('dzn_manage_finance_statements', $narrowCaps, true) && in_array('dzn_manage_teacher_statement_disbursements', $narrowCaps, true), 'The narrow statement officer must hold statement management and dedicated disbursement');
+$fail(in_array('dzn_view_finance_authority', $narrowCaps, true) && in_array('dzn_view_payment_execution_authority', $narrowCaps, true) && in_array('dzn_view_cash_ledger', $narrowCaps, true), 'The narrow statement officer must hold the finance reporting read capabilities');
+foreach (array('dzn_manage_payment_execution', 'dzn_manage_refund_reviews', 'dzn_manage_teacher_rates', 'dzn_manage_finance_policies', 'dzn_manage_cash_ledger', 'dzn_manage_teachers', 'dzn_manage_students', 'manage_options') as $forbidden) {
+    $fail(!in_array($forbidden, $narrowCaps, true), 'The narrow statement officer must not hold forbidden capability: ' . $forbidden);
+}
+$fail(!in_array('finance.payments.execute', $narrowStatementRole['permissions'], true) && !in_array('finance.statements.rates', $narrowStatementRole['permissions'], true) && !in_array('finance.pricing.finance_policies', $narrowStatementRole['permissions'], true) && !in_array('finance.ledger.manage', $narrowStatementRole['permissions'], true), 'Narrow statement officer template must request only read/reporting and statement disbursement permissions');
 $fullAdministratorCaps = PermissionRegistry::capabilitiesFor($roles['full_administrator']['permissions']);
 $fail(in_array('dzn_manage_finance_statements', $fullAdministratorCaps, true) && in_array('dzn_manage_payment_execution', $fullAdministratorCaps, true) && in_array('dzn_manage_teacher_statement_disbursements', $fullAdministratorCaps, true), 'The protected full administrator must keep statement, disbursement and broad payment-execution authorities');
 
@@ -96,6 +105,14 @@ $GLOBALS['dzn_actor_caps'] = array('dzn_manage_finance_statements', 'dzn_manage_
 $fail(TeacherStatementDisbursementAuthority::canDisburse(), 'Statement management plus dedicated disbursement authority must allow a teacher statement payment');
 $GLOBALS['dzn_actor_caps'] = array('manage_options');
 $fail(!TeacherStatementDisbursementAuthority::canDisburse(), 'manage_options alone must not become disbursement authority');
+require_once dirname(__DIR__) . '/src/Core/Application/Finance/FinanceSupport.php';
+$GLOBALS['dzn_actor_caps'] = array('dzn_manage_finance_statements', 'dzn_manage_payment_execution');
+try { TeacherStatementDisbursementAuthority::requireDisbursement(); $fail('Old statement+payment-execution combination must be refused by requireDisbursement'); }
+catch (RuntimeException $error) { $fail($error->getMessage() === 'Unauthorized', 'requireDisbursement must fail closed with Unauthorized for old combination'); }
+$GLOBALS['dzn_actor_caps'] = array('dzn_manage_finance_statements', 'dzn_manage_teacher_statement_disbursements');
+try { TeacherStatementDisbursementAuthority::requireDisbursement(); }
+catch (RuntimeException $error) { $fail('New statement+dedicated disbursement combination must pass requireDisbursement'); }
+$GLOBALS['dzn_actor_caps'] = array('manage_options');
 
 /* Direct grant projects the canonical capability. */
 $result = $service->saveAssignment(2, array(), array('diagnostics.health.view'), array(), 1);

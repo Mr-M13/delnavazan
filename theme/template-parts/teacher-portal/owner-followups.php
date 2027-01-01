@@ -165,6 +165,7 @@ $count = static fn ( array $rows ): string => dzn_theme_teacher_portal_digits( c
 								<a class="dzn-tp-followup-action" href="<?php echo esc_url( 'sms:' . $digits ); ?>" aria-label="پیامک به <?php echo esc_attr( (string) ( $row['teacher'] ?? '' ) ); ?>"><span aria-hidden="true">✉</span> پیامک</a>
 							</div>
 						<?php endif; ?>
+						<?php if ( \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementDisbursementAuthority::canDisburse() ) : ?>
 						<details class="dzn-tp-followup-pay">
 							<summary class="dzn-button dzn-button--secondary">پرداخت شد</summary>
 							<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="dzn-tp-followup-pay__form" data-dzn-tp-submit>
@@ -179,6 +180,9 @@ $count = static fn ( array $rows ): string => dzn_theme_teacher_portal_digits( c
 								<button type="submit" class="dzn-button" data-dzn-tp-busy-label="در حال ثبت…">ثبت پرداخت</button>
 							</form>
 						</details>
+						<?php else : ?>
+							<p class="dzn-tp-followup-item__meta">ثبت پرداخت به اختیار پرداخت صورت‌حساب معلم نیاز دارد.</p>
+						<?php endif; ?>
 					</li>
 				<?php endforeach; ?>
 			</ul>

@@ -41,8 +41,9 @@ foreach ($all as $key => $action) {
     }
 }
 
-/* Statement management is not payment execution: paying or reversing a Teacher settlement is a
-   payment-execution act and must never be implied by the statement or the statement-view grant. */
+/* Statement management is not broad payment execution or teacher statement disbursement:
+   recording/reversing a teacher statement payment requires its dedicated capability and must
+   never be implied by statement management, statement viewing or broad payment execution. */
 $fail(!in_array('dzn_manage_payment_execution', $all['finance.statements.statements']['caps'], true), 'Statement management must not grant payment execution');
 $fail(!in_array('dzn_manage_payment_execution', $all['finance.statements.view']['caps'], true), 'Statement viewing must not grant payment execution');
 $fail($all['finance.payments.execute']['caps'] === ['dzn_manage_payment_execution'], 'Payment execution must be its own narrow capability');

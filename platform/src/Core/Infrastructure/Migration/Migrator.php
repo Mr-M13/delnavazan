@@ -2435,6 +2435,8 @@ final class Migrator {
 		// Administrator-only; Teacher and Student roles never hold it.
 		if(!$role->has_cap('dzn_manage_teacher_statement_disbursements'))$role->add_cap('dzn_manage_teacher_statement_disbursements');
 		foreach(array('dzn_teacher','dzn_student') as $disbursementRoleName){$disbursementRole=get_role($disbursementRoleName);if($disbursementRole&&$disbursementRole->has_cap('dzn_manage_teacher_statement_disbursements'))$disbursementRole->remove_cap('dzn_manage_teacher_statement_disbursements');}
+		if(!$role->has_cap('dzn_manage_teacher_statement_disbursements'))throw new \RuntimeException('Teacher statement disbursement capability installation failed');
+		foreach(array('dzn_teacher','dzn_student') as $disbursementRoleName){$disbursementRole=get_role($disbursementRoleName);if($disbursementRole&&$disbursementRole->has_cap('dzn_manage_teacher_statement_disbursements'))throw new \RuntimeException('Teacher statement disbursement capability installation failed: least privilege');}
 		foreach($configurationGrants as $capability)if(!$role->has_cap($capability)){$role->add_cap($capability);$configurationRepair=true;}
 		foreach(array('dzn_teacher','dzn_student') as $configurationRoleName){$configurationRole=get_role($configurationRoleName);if(!$configurationRole)continue;foreach($configurationGrants as $reserved)if($configurationRole->has_cap($reserved)){$configurationRole->remove_cap($reserved);$configurationRepair=true;}}
 		if($configurationRepair||$configurationMarker!==self::CAPABILITY_VERSION_CONFIGURATION)update_option(self::CAPABILITY_OPTION_CONFIGURATION,self::CAPABILITY_VERSION_CONFIGURATION,false);

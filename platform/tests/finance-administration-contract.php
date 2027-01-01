@@ -360,6 +360,8 @@ $contains($screen, array(
     'array_filter($capabilities',
 ), 'The Teacher profile mutation gate must require statement management and dedicated disbursement, not just the action name');
 $contains($ownerFollowup, array('TeacherStatementDisbursementAuthority::canDisburse()'), 'The single-operator follow-up settlement must also prove statement disbursement authority');
+$ownerFollowupView = $read('../theme/template-parts/teacher-portal/owner-followups.php');
+$assert(str_contains($ownerFollowupView, 'TeacherStatementDisbursementAuthority::canDisburse()') && str_contains($ownerFollowupView, 'ثبت پرداخت به اختیار پرداخت صورت‌حساب معلم نیاز دارد'), 'The owner-follow-up view must gate its payment form on the same disbursement authority');
 
 // §10.2 ownership binding: a statement's derivation binds its owner and recorded timezone, every line
 // must name the statement's own Teacher, and the teacher read seam never selects a foreign line.

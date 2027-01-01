@@ -1152,8 +1152,10 @@ is optional strict parity. Docker is required only for the runtime suites.
   fresh disposable WordPress/MariaDB stack it runs the provisioning payload with real users,
   capabilities, options, transactions, advisory locks and the three real actor guard classes; it
   proves fresh provisioning and subscriber-membership capability validation, idempotent read-only
-  replay with no write queries, second-session advisory-lock refusal, connection termination with
-  no partial users/bindings and clean retry convergence, rollback and retry convergence for
+  replay with no write queries, second-session advisory-lock refusal, proven connection termination
+  (accepting terminal nonzero exit or controlled connection-loss refusal only, rejecting
+  skipped/failed/unreached injections and forged success, with no partial users/bindings and clean
+  retry convergence), rollback and retry convergence for
   creation/grant/marker/each option/commit/lock failures, refusal of subscriber role drift and
   unmarked/extra-capability reserved logins, and reuse of a marked least-privilege user.
   Running these suites inside the already-required

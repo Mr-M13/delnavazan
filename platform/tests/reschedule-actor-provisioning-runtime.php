@@ -95,7 +95,7 @@ $assertAdminUnchanged = static function (array $before) use ($adminState): void 
 
 if ($mode === 'connection_loss_attempt') {
     $injection = (string) (getenv('DZN_RESCHEDULE_ACTOR_CONNECTION_LOSS_INJECTION') ?: 'kill');
-    if (!in_array($injection, array('kill', 'skip', 'fail'), true)) exit(2);
+    if (!in_array($injection, array('kill', 'skip', 'fail', 'unreached'), true)) exit(2);
     $markerPath = '/var/www/html/.dzn-reschedule-connection-loss-marker.json';
     @unlink($markerPath);
     $reset();
@@ -109,7 +109,7 @@ if ($mode === 'connection_loss_attempt') {
         $query = (string) $query;
         if (preg_match('/^\s*INSERT\s+INTO\s+`?[^`\s]*users`?\s/i', $query)) $usersInserted++;
         if (preg_match('/^\s*(INSERT\s+INTO|UPDATE)\s+`?[^`\s]*usermeta`?/i', $query) && str_contains($query, 'dzn_service_actor')) $markersWritten++;
-        if (!$handled && preg_match('/^\s*(INSERT\s+INTO|UPDATE)\s+`?[^`\s]*options`?/i', $query) && str_contains($query, 'dzn_reschedule_system_user_id')) {
+        if ($injection !== 'unreached' && !$handled && preg_match('/^\s*(INSERT\s+INTO|UPDATE)\s+`?[^`\s]*options`?/i', $query) && str_contains($query, 'dzn_reschedule_system_user_id')) {
             $handled = true;
             $marker = array(
                 'stage' => 'injection_failed', 'kill_success' => false, 'target_query_matched' => true,
@@ -148,6 +148,7 @@ if ($mode === 'connection_loss_attempt') {
     if (!is_array($marker)) $marker = array('stage' => 'never_reached', 'kill_success' => false, 'target_query_matched' => false, 'users_inserted' => $usersInserted, 'markers_written' => $markersWritten);
     $marker['returned_after_injection'] = true;
     $marker['result_status'] = is_array($result) ? (string) ($result['status'] ?? 'unknown') : 'none';
+    $marker['result_reason'] = is_array($result) && isset($result['reason']) ? (string) $result['reason'] : null;
     @file_put_contents($markerPath, json_encode($marker, JSON_UNESCAPED_SLASHES));
     exit(2);
 }

@@ -124,7 +124,7 @@ grep -Fq 'source /dev/stdin' "$tmp/args" || fail 'SSH stdin bootstrap missing'
 # Runtime proof runner must contain strict positive/negative connection-loss marker checks.
 runtime="$root/platform/runtime/bin/run-reschedule-actor-provisioning-runtime.sh"
 runtime_php="$root/platform/tests/reschedule-actor-provisioning-runtime.php"
-for needle in 'marker_valid' 'marker_negative_evidence' 'DZN_RESCHEDULE_ACTOR_CONNECTION_LOSS_INJECTION' 'connection_loss_verify' 'authority'; do
+for needle in 'marker_valid' 'marker_negative_evidence' 'DZN_RESCHEDULE_ACTOR_CONNECTION_LOSS_INJECTION' 'connection_loss_verify' 'authority' 'unreached' 'rollback_outcome_uncertain' 'forged_success'; do
   if [[ "$needle" == 'DZN_RESCHEDULE_ACTOR_CONNECTION_LOSS_INJECTION' || "$needle" == 'connection_loss_verify' || "$needle" == 'authority' ]]; then
     grep -Fq "$needle" "$runtime" || fail "runtime runner missing $needle"
   else

@@ -234,10 +234,9 @@ try {
 
     // Role-only reset preserves a previously exclusive-looking account, direct grants,
     // guardian authority and historical-link accounts.
-    $d = dzn_tri_claim_existing($service, 'reset-d', 'dzn_teacher');
+    $d = dzn_tri_claim_existing($service, 'reset-d', 'editor');
     $dUser = dzn_tri_fresh_user($d['user_id']);
-    $dUser->add_role('dzn_student');
-    $dUser->add_cap('dzn_view_own_portal_schedule');
+    $dUser->add_cap('dzn_view_own_portal_schedule', false);
     if (function_exists('clean_user_cache')) clean_user_cache($d['user_id']);
     $fixtureData = get_option('dzn_phase_2a2j_fixture');
     $studentForGrant = (int) ($fixtureData['sources'][1]['student_id'] ?? 0);
@@ -259,8 +258,9 @@ try {
     $resetD = (new TeacherOnboardingLifecycleService())->resetOnboarding($d['teacher_id'], 'runtime_reset_role_only');
     dzn_tri_assert($resetD['deleted_user'] === false && dzn_tri_fresh_user($d['user_id']) !== false, 'reset must never delete a WordPress account');
     $rolesD = dzn_tri_roles($d['user_id']);
-    dzn_tri_assert(!in_array('dzn_teacher', $rolesD, true) && in_array('dzn_student', $rolesD, true), 'reset must remove only the Teacher role and preserve unrelated roles');
-    dzn_tri_assert(user_can($d['user_id'], 'dzn_view_own_portal_schedule'), 'reset must preserve an unrelated direct capability grant');
+    dzn_tri_assert(!in_array('dzn_teacher', $rolesD, true) && in_array('editor', $rolesD, true), 'reset must remove only the Teacher role and preserve unrelated roles');
+    $dCaps = (array) (get_user_meta($d['user_id'], $wpdb->prefix . 'capabilities', true));
+    dzn_tri_assert(array_key_exists('dzn_view_own_portal_schedule', $dCaps) && $dCaps['dzn_view_own_portal_schedule'] === false, 'reset must preserve an unrelated stored direct capability decision');
     if ($studentForGrant > 0) {
         dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}student_acceptance_authority_grants WHERE acting_wordpress_user_id=%d AND state='active'", $d['user_id'])) === 1, 'reset must preserve guardian authority');
     }
@@ -374,6 +374,67 @@ try {
     $service->finalizeClaim($commandM, $userM, $retryM);
     dzn_tri_assert(dzn_tri_active_link($teacherM) !== null && in_array('dzn_teacher', dzn_tri_roles($userM), true), 'provisioned-account retry after lock timeout must complete');
 
+    // 5b. Claim-start outcomes prevent blank/wrong/duplicate accounts and preserve
+    //     authenticated recovery for same-command and legacy pending attempts.
+    wp_set_current_user($adminId);
+    $blankEmailBefore = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->users} WHERE user_email='' OR user_email IS NULL");
+    [$teacherN, $emailN, $secretN] = dzn_tri_issue($service, 'claim-outcomes-n');
+    $commandN = PrincipalInvitationService::claimCommandForSecret($secretN);
+    $firstN = $service->beginProvisioning($secretN, $commandN);
+    dzn_tri_assert(($firstN['outcome'] ?? '') === 'new_provisioning' && ($firstN['recipient'] ?? '') === $emailN && (int) $firstN['attempt_id'] > 0, 'fresh anonymous claim must return a new provisioning owner with frozen recipient');
+    $secondN = $service->beginProvisioning($secretN, $commandN);
+    dzn_tri_assert(($secondN['outcome'] ?? '') === 'already_pending' && ($secondN['recipient'] ?? null) === null && (int) $secondN['attempt_id'] === (int) $firstN['attempt_id'], 'repeated anonymous submission must not become a new provisioning owner');
+    $differentCommandRejected = false;
+    try { $service->beginProvisioning($secretN, 'other-claim-command-' . $suffix); } catch (Throwable $error) { $differentCommandRejected = true; }
+    dzn_tri_assert($differentCommandRejected, 'a second anonymous command for an in-progress generation must be refused');
+    dzn_tri_assert((int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->users} WHERE user_email='' OR user_email IS NULL") === $blankEmailBefore, 'no blank-email WordPress user may be created');
+    $wrongUserN = dzn_tri_user_for_email('tri-wrong-' . $suffix . '@teacher-role-runtime.invalid', 'subscriber');
+    $GLOBALS['dzn_tri_created_users'][] = $wrongUserN;
+    $mismatchRejected = false;
+    try { $service->recordProvisioningResult($commandN, $wrongUserN, true); } catch (Throwable $error) { $mismatchRejected = true; }
+    dzn_tri_assert($mismatchRejected && dzn_tri_attempt_state((int) $firstN['attempt_id']) === 'provisioning_pending' && dzn_tri_active_link($teacherN) === null && !in_array('dzn_teacher', dzn_tri_roles($wrongUserN), true), 'provisioning result binding must reject a different recipient account');
+    $userN = dzn_tri_user_for_email($emailN, 'subscriber');
+    $GLOBALS['dzn_tri_created_users'][] = $userN;
+    $service->recordProvisioningResult($commandN, $userN, true);
+    $service->finalizeClaim($commandN, $userN, (int) $firstN['attempt_id']);
+    dzn_tri_assert(dzn_tri_active_link($teacherN) !== null && (int) dzn_tri_active_link($teacherN)->wordpress_user_id === $userN && in_array('dzn_teacher', dzn_tri_roles($userN), true), 'valid recipient provisioning must bind only the frozen-recipient account');
+    dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->users} WHERE user_email=%s", $emailN)) === 1, 'provisioning must not create duplicate recipient accounts');
+
+    wp_set_current_user($adminId);
+    [$teacherO, $emailO, $secretO] = dzn_tri_issue($service, 'claim-existing-o');
+    $commandO = PrincipalInvitationService::claimCommandForSecret($secretO);
+    $claimO = $service->beginProvisioning($secretO, $commandO);
+    $userO = dzn_tri_user_for_email($emailO, 'subscriber');
+    $GLOBALS['dzn_tri_created_users'][] = $userO;
+    $service->recordExistingAccountRequired($commandO);
+    $pendingO = $service->beginProvisioning($secretO, $commandO);
+    dzn_tri_assert(($pendingO['outcome'] ?? '') === 'existing_account_required' && ($pendingO['recipient'] ?? null) === null, 'existing-account-required retry must not become a new provisioning owner');
+    wp_set_current_user($userO);
+    $adoptedO = $service->beginExistingClaim($secretO, $userO, $commandO);
+    dzn_tri_assert($adoptedO === (int) $claimO['attempt_id'], 'authenticated retry must adopt the same-command existing-account attempt');
+    $service->finalizeClaim($commandO, $userO, $adoptedO);
+    dzn_tri_assert(dzn_tri_active_link($teacherO) !== null && in_array('dzn_teacher', dzn_tri_roles($userO), true), 'existing account appearing during provisioning must bind and receive the role');
+    dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->users} WHERE user_email=%s", $emailO)) === 1, 'account-appeared handoff must not create a duplicate user');
+
+    wp_set_current_user($adminId);
+    [$teacherP, $emailP, $secretP] = dzn_tri_issue($service, 'claim-recovery-p');
+    $legacyCommandP = 'legacy-claim-' . $suffix;
+    $claimP = $service->beginProvisioning($secretP, $legacyCommandP);
+    $service->recordProvisioningResult($legacyCommandP, null, false);
+    dzn_tri_assert(dzn_tri_attempt_state((int) $claimP['attempt_id']) === 'recovery_required', 'uncertain provisioning must record recovery_required');
+    $legacyAnonymousRejected = false;
+    try { $service->beginProvisioning($secretP, PrincipalInvitationService::claimCommandForSecret($secretP)); } catch (Throwable $error) { $legacyAnonymousRejected = true; }
+    dzn_tri_assert($legacyAnonymousRejected, 'anonymous retry must not create a new owner from a legacy recovery attempt');
+    $userP = dzn_tri_user_for_email($emailP, 'subscriber');
+    $GLOBALS['dzn_tri_created_users'][] = $userP;
+    wp_set_current_user($userP);
+    $commandP = PrincipalInvitationService::claimCommandForSecret($secretP);
+    $adoptedP = $service->beginExistingClaim($secretP, $userP, $commandP);
+    dzn_tri_assert($adoptedP === (int) $claimP['attempt_id'], 'legacy pending recovery must be adoptable by the authenticated recipient');
+    $service->finalizeClaim($commandP, $userP, $adoptedP);
+    dzn_tri_assert(dzn_tri_active_link($teacherP) !== null && (int) dzn_tri_active_link($teacherP)->wordpress_user_id === $userP && in_array('dzn_teacher', dzn_tri_roles($userP), true), 'legacy recovery must bind the authenticated recipient');
+    dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->users} WHERE user_email=%s", $emailP)) === 1, 'legacy recovery must not create a duplicate user');
+
     // 6. Authenticated Classes model with real owned canonical and introductory rows
     //    survives role drift only for the exact active principal; explicit denial is
     //    respected with and without the role; Join stays strict; writes stay gated.
@@ -389,22 +450,23 @@ try {
         $teacherReal
     ));
     dzn_tri_assert($canonicalLesson !== null, 'a real owned canonical scheduled class row must exist for the Classes proof');
-    $introRow = $wpdb->get_row($wpdb->prepare(
-        "SELECT c.* FROM {$p}booking_request_confirmations c INNER JOIN {$p}booking_requests r ON r.id=c.booking_request_id INNER JOIN {$p}booking_request_contact_snapshots s ON s.booking_request_id=r.id AND s.snapshot_sequence=1 WHERE c.teacher_id=%d AND r.privacy_erased_at IS NULL AND TRIM(s.full_name)<>'' ORDER BY c.id DESC LIMIT 1",
-        $teacherReal
-    ));
-    dzn_tri_assert($introRow !== null, 'a real introductory booking confirmation row must exist for the Classes proof');
+    $bookingFixture = $GLOBALS['dzn_pia_booking_fixture'] ?? ($booking ?? null);
+    dzn_tri_assert(is_callable($bookingFixture), 'the runtime booking fixture helper must create a dedicated outcome-free intro');
+    $driftIntro = $bookingFixture('role-drift-intro', 0, '12:00:00');
+    $introUid = (string) ($driftIntro['confirmation'] ?? '');
+    dzn_tri_assert($introUid !== '', 'dedicated introductory booking fixture must return its confirmation UID');
+    $introRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}booking_request_confirmations WHERE uid=%s", $introUid));
+    dzn_tri_assert($introRow !== null && (int) $introRow->teacher_id === $teacherReal, 'dedicated introductory booking row must belong to the fixture Teacher');
+    dzn_tri_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE booking_request_id=%d", (int) $introRow->booking_request_id)) === 0, 'dedicated intro fixture must have no recorded outcome');
     $introStart = gmdate('Y-m-d H:i:s', time() + 86400);
     $introEnd = gmdate('Y-m-d H:i:s', time() + 88200);
     $now = gmdate('Y-m-d H:i:s');
     $wpdb->update($p . 'booking_request_confirmations', array(
-        'state' => 'confirmed', 'starts_at_utc' => $introStart, 'ends_at_utc' => $introEnd,
+        'starts_at_utc' => $introStart, 'ends_at_utc' => $introEnd,
         'schedule_timezone' => 'UTC', 'local_wall_date' => substr($introStart, 0, 10), 'local_wall_time' => substr($introStart, 11),
         'provider_code' => 'google_calendar', 'provider_event_digest' => str_repeat('a', 64),
         'confirmed_at' => $now, 'updated_at' => $now, 'updated_by' => $adminId,
     ), array('id' => (int) $introRow->id));
-    $wpdb->update($p . 'booking_request_teacher_deliveries', array('state' => 'confirmed', 'teacher_id' => $teacherReal, 'updated_at' => $now, 'responded_at' => $now), array('id' => (int) $introRow->delivery_id));
-    $wpdb->update($p . 'booking_requests', array('lifecycle_status' => 'closed', 'resolution_state' => 'teacher_confirmed', 'privacy_erased_at' => null, 'updated_at' => $now, 'updated_by' => $adminId), array('id' => (int) $introRow->booking_request_id));
     $introUid = (string) $introRow->uid;
 
     wp_set_current_user($userReal);
@@ -464,6 +526,26 @@ try {
     dzn_tri_assert($rolelessDenied, 'roleless explicit denial must refuse owner-scoped read');
     remove_filter('user_has_cap', $deny, 999);
     dzn_tri_assert(TeacherRoleAuthority::canReadOwnSchedule($userReal, $teacherReal) === true, 'schedule fallback must resume after the denial filter is removed');
+
+    // Stored negative capability and mapped do_not_allow denials are respected too.
+    $uReal = dzn_tri_fresh_user($userReal);
+    $uReal->add_cap('dzn_view_own_portal_schedule', false);
+    if (function_exists('clean_user_cache')) clean_user_cache($userReal);
+    wp_set_current_user($userReal);
+    dzn_tri_assert(current_user_can('dzn_view_own_portal_schedule') === false && TeacherRoleAuthority::canReadOwnSchedule($userReal, $teacherReal) === false, 'stored per-user false capability denial must be respected');
+    $uReal = dzn_tri_fresh_user($userReal);
+    $uReal->remove_cap('dzn_view_own_portal_schedule');
+    if (function_exists('clean_user_cache')) clean_user_cache($userReal);
+    wp_set_current_user($userReal);
+    dzn_tri_assert(TeacherRoleAuthority::canReadOwnSchedule($userReal, $teacherReal) === true, 'fallback must resume after stored denial removal');
+    $denyMap = static function (array $caps, string $cap, int $userId, array $args) use ($userReal): array {
+        if ($userId === $userReal && $cap === 'dzn_view_own_portal_schedule') return array('do_not_allow');
+        return $caps;
+    };
+    add_filter('map_meta_cap', $denyMap, 999, 4);
+    dzn_tri_assert(TeacherRoleAuthority::canReadOwnSchedule($userReal, $teacherReal) === false, 'mapped do_not_allow denial must be respected');
+    remove_filter('map_meta_cap', $denyMap, 999);
+    dzn_tri_assert(TeacherRoleAuthority::canReadOwnSchedule($userReal, $teacherReal) === true, 'fallback must resume after mapped denial removal');
 
     // Role drift must not widen write permissions.
     $writeBlocked = false;

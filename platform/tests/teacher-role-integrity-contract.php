@@ -198,14 +198,23 @@ foreach (array('platform/src/Integrations/TeacherClassJoinService.php', 'platfor
     $assert(str_contains($joinSource, 'PortalAccessPolicy::assertObject(') && !str_contains($joinSource, 'ownerScheduleRead') && !str_contains($joinSource, 'canReadOwnSchedule'), 'Join actions must retain the strict capability policy without the schedule-read fallback: ' . $joinFile);
 }
 $authoritySource = $read($root . '/src/Core/Application/TeacherRoleAuthority.php');
-$assert(str_contains($authoritySource, "apply_filters('user_has_cap'") && str_contains($authoritySource, 'A roleless explicit denial'), 'Owner-scoped fallback must probe explicit capability denial even when the role is absent.');
+$assert(str_contains($authoritySource, 'map_meta_cap') && str_contains($authoritySource, 'array_key_exists(self::SCHEDULE_CAPABILITY,$allcaps)') && str_contains($authoritySource, "apply_filters('user_has_cap'") && !str_contains($authoritySource, '$allcaps[self::SCHEDULE_CAPABILITY]=true'), 'Owner-scoped fallback must honor stored denials, map_meta_cap and actual filter results without synthesizing a grant.');
 $controllerSource = $read($root . '/src/Portals/TeacherInvitationController.php');
 $serviceSource = $read($root . '/src/Core/Application/PrincipalInvitationService.php');
 $assert(str_contains($serviceSource, 'claimCommandForSecret') && str_contains($controllerSource, 'claimCommandForSecret') && !str_contains($controllerSource, 'teacher-claim-'), 'Invitation browser retries must reuse the stable command for the same secret.');
+foreach (array('already_pending', 'existing_account_required', 'recovery_required', 'authenticated_resume', 'new_provisioning', 'Established WordPress principal does not match invitation recipient') as $needle) {
+    $assert(str_contains($serviceSource, $needle), 'Claim-start/result binding control is missing: ' . $needle);
+}
+$assert(str_contains($controllerSource, "'already_pending' === \$outcome") && str_contains($controllerSource, "'new_provisioning' !== \$outcome") && str_contains($controllerSource, "'' === \$recipient || ! is_email( \$recipient )") && str_contains($controllerSource, "'recovery_required' === \$outcome"), 'Invitation controller must reject pending/recovery outcomes and never create an account without a validated frozen recipient.');
 $assert(str_contains($read($root . '/src/Core/Application/TeacherLifecycleService.php'), 'use ($teacherId,$lockUserId)') && str_contains($claimService, 'use ($teacherId,$reason,$lockUserId)'), 'Lifecycle callbacks must capture the locked principal ID.');
+$onboardingSource = $read($root . '/src/Core/Application/TeacherOnboardingLifecycleService.php');
+$assert(str_contains($onboardingSource, '$operationId') && str_contains($onboardingSource, "'teacher-reset-user:' . \$teacherId . ':' . \$userId . ':' . \$operationId"), 'Reset audit evidence must be tied to the reset operation rather than a wall-clock second.');
 $scheduler = $read($project . '/platform/tests/post-intro-enrolment-automation-runtime.php');
 $runtimeTest = $read($root . '/tests/teacher-role-integrity-runtime.php');
 $assert(str_contains($scheduler, "require __DIR__ . '/teacher-role-integrity-runtime.php'") && str_contains($runtimeTest, 'teacher_id') && str_contains($runtimeTest, 'booking_classes'), 'The role runtime proof must be wired to the required runtime check with canonical and introductory class rows.');
+foreach (array('already_pending', 'new_provisioning', 'recovery_required', 'booking_request_intro_outcomes', 'do_not_allow', 'stored per-user false', 'dzn_pia_booking_fixture') as $needle) {
+    $assert(str_contains($runtimeTest, $needle), 'Runtime fixture is missing required proof coverage: ' . $needle);
+}
 require __DIR__ . '/teacher-role-integrity-unit.php';
 
 echo "Teacher role integrity contract passed\n";

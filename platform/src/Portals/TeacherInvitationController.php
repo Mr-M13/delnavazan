@@ -30,7 +30,14 @@ final class TeacherInvitationController {
                 if ( $passwordLength < 8 ) self::redirectState( 'password_short' );
                 if ( ! hash_equals( $password, $confirmation ) ) self::redirectState( 'password_mismatch' );
                 if ( $service->requiresExistingAccountAuthentication( $secret ) ) self::redirectState( 'existing_account' );
-                $claim = $service->beginProvisioning( $secret, $command ); $recipient = (string) $claim['recipient'];
+                $claim = $service->beginProvisioning( $secret, $command );
+                $outcome = (string) ( $claim['outcome'] ?? '' );
+                if ( 'already_pending' === $outcome ) self::redirect( 'این دعوت در حال پردازش است. چند لحظه صبر کنید و دوباره تلاش کنید.', true );
+                if ( 'existing_account_required' === $outcome ) self::redirectState( 'existing_account' );
+                if ( 'recovery_required' === $outcome ) self::redirect( 'وضعیت ساخت حساب نیازمند بررسی است. با مدیر تماس بگیرید یا بعداً دوباره تلاش کنید.', true );
+                if ( 'new_provisioning' !== $outcome ) throw new \RuntimeException( 'Provisioning claim owner unavailable' );
+                $recipient = trim( (string) ( $claim['recipient'] ?? '' ) );
+                if ( '' === $recipient || ! is_email( $recipient ) ) throw new \RuntimeException( 'Invited recipient unavailable' );
                 if ( email_exists( $recipient ) ) { $service->recordExistingAccountRequired( $command ); self::redirectState( 'existing_account' ); }
                 $login = sanitize_user( $recipient, true );
                 if ( $login !== $recipient || strlen( $login ) > 60 || username_exists( $login ) ) {

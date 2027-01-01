@@ -61,12 +61,13 @@ final class TeacherOnboardingLifecycleService {
         $teacherId = Normalizer::id($teacherId);
         $reason = $this->reason($reason);
         $actor = get_current_user_id() ?: null;
+        $operationId = function_exists('wp_generate_uuid4') ? wp_generate_uuid4() : bin2hex(random_bytes(16));
         if ($teacherId < 1) throw new \InvalidArgumentException('Teacher not found');
-        return TeacherRoleAuthority::withLock('t', $teacherId, function () use ($teacherId, $reason, $actor): array {
+        return TeacherRoleAuthority::withLock('t', $teacherId, function () use ($teacherId, $reason, $actor, $operationId): array {
             $preLink = $this->repo->latestTeacherLinkForTeacherRead($teacherId);
             $lockUserId = (int) ($preLink->wordpress_user_id ?? 0);
             if ($lockUserId < 1) $lockUserId = $this->repo->teacherWordpressUserIdRead($teacherId);
-            $run = function () use ($teacherId, $reason, $actor, $lockUserId): array {
+            $run = function () use ($teacherId, $reason, $actor, $lockUserId, $operationId): array {
                 $now = current_time('mysql', true);
                 $userId = 0;
                 $this->repo->begin();
@@ -89,16 +90,15 @@ final class TeacherOnboardingLifecycleService {
                     $this->repo->update('teachers', array('wordpress_user_id' => null, 'updated_at' => $now, 'updated_by' => $actor), array('id' => $teacherId));
                     $this->markOnboardingReset($teacherId, $now, $actor);
                     $this->clearTemporaryUnavailability($teacherId, $now, $actor);
-                    $this->repo->audit('teacher', $teacherId, 'teacher_onboarding.reset', $actor, hash('sha256', 'teacher-reset:' . $teacherId . ':' . $now . ':' . wp_generate_uuid4()), 'reason=' . $reason . ';linked_user=' . $userId);
+                    $this->repo->audit('teacher', $teacherId, 'teacher_onboarding.reset', $actor, hash('sha256', 'teacher-reset:' . $teacherId . ':' . $operationId), 'reason=' . $reason . ';linked_user=' . $userId);
                     $this->repo->commit();
                 } catch (\Throwable $error) {
                     $this->repo->rollback();
                     throw $error;
                 }
-                $deleted = false;
                 if ($userId > 0) {
-                    $cleanup = TeacherRoleAuthority::reconcileLocked($userId, 'onboarding_reset', $actor, 'reset:'.$teacherId.':'.$userId);
-                    $this->repo->audit('teacher', $teacherId, 'teacher_onboarding.access_unlinked', $actor, hash('sha256', 'teacher-reset-user:' . $teacherId . ':' . $userId . ':' . $now), 'account_preserved_role_only_cleanup;cleanup=' . $cleanup);
+                    $cleanup = TeacherRoleAuthority::reconcileLocked($userId, 'onboarding_reset', $actor, 'reset:'.$teacherId.':'.$operationId);
+                    $this->repo->audit('teacher', $teacherId, 'teacher_onboarding.access_unlinked', $actor, hash('sha256', 'teacher-reset-user:' . $teacherId . ':' . $userId . ':' . $operationId), 'account_preserved_role_only_cleanup;cleanup=' . $cleanup);
                 }
                 return array('teacher_id' => $teacherId, 'deleted_user' => false, 'linked_user_id' => $userId, 'reason' => $reason);
             };

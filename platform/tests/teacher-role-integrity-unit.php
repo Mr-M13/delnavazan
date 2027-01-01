@@ -34,6 +34,8 @@ namespace {
     final class RoleAuthorityTestUser {
         public int $ID;
         public array $roles;
+        public array $allcaps = array();
+        public array $caps = array();
         public int $adds = 0;
         public int $removes = 0;
         public bool $failAdd = false;
@@ -106,6 +108,11 @@ namespace {
     $GLOBALS['role_authority_caps'] = array();
     $GLOBALS['role_authority_cache_clears'] = array();
     $GLOBALS['role_authority_filter_callbacks'] = array();
+    $GLOBALS['role_authority_mapped_caps'] = array();
+    function map_meta_cap(string $capability, int $userId, ...$args): array {
+        if (isset($GLOBALS['role_authority_mapped_caps'][$userId][$capability])) return $GLOBALS['role_authority_mapped_caps'][$userId][$capability];
+        return array($capability);
+    }
     function get_role(string $role): ?object {
         return $role === 'dzn_teacher' && $GLOBALS['role_authority_role_exists'] ? (object) array('name' => $role) : null;
     }
@@ -169,6 +176,7 @@ namespace {
         $GLOBALS['role_authority_caps'] = array();
         $GLOBALS['role_authority_cache_clears'] = array();
         $GLOBALS['role_authority_filter_callbacks'] = array();
+        $GLOBALS['role_authority_mapped_caps'] = array();
     };
 
     // 1. Grant is reconciled outside the transaction under the principal lock,
@@ -281,6 +289,17 @@ namespace {
     $fail('roleless explicit capability denial is respected', TeacherRoleAuthority::canReadOwnSchedule(7, 5) === false && ExceptionService::$records === array() && $GLOBALS['role_authority_users'][7]->adds === 0);
     remove_filter('user_has_cap', $rolelessDeny, 10);
     $fail('schedule fallback resumes when the denial filter is removed', TeacherRoleAuthority::canReadOwnSchedule(7, 5) === true);
+    $GLOBALS['role_authority_users'][7]->allcaps = array('dzn_view_own_portal_schedule' => false);
+    $GLOBALS['role_authority_users'][7]->caps = array('dzn_view_own_portal_schedule' => false);
+    $fail('stored per-user false capability denial is respected', TeacherRoleAuthority::canReadOwnSchedule(7, 5) === false);
+    $GLOBALS['role_authority_users'][7]->allcaps = array();
+    $GLOBALS['role_authority_users'][7]->caps = array();
+    $GLOBALS['role_authority_mapped_caps'][7]['dzn_view_own_portal_schedule'] = array('do_not_allow');
+    $fail('mapped do_not_allow denial is respected', TeacherRoleAuthority::canReadOwnSchedule(7, 5) === false);
+    $GLOBALS['role_authority_mapped_caps'][7]['dzn_view_own_portal_schedule'] = array('manage_options');
+    $fail('mapped alternate capability requirement is not overridden', TeacherRoleAuthority::canReadOwnSchedule(7, 5) === false);
+    unset($GLOBALS['role_authority_mapped_caps'][7]['dzn_view_own_portal_schedule']);
+    $fail('schedule fallback resumes with default mapping', TeacherRoleAuthority::canReadOwnSchedule(7, 5) === true);
     PrincipalInvitationRepository::$authority = false;
     $fail('inactive canonical principal gets no schedule fallback', TeacherRoleAuthority::canReadOwnSchedule(7, 5) === false);
     $GLOBALS['role_authority_caps'][7]['manage_options'] = false;

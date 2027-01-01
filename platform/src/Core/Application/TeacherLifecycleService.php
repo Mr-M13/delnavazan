@@ -20,7 +20,7 @@ final class TeacherLifecycleService {
         TeacherRoleAuthority::withLock('t',$teacherId,function() use ($teacherId):void{
             $preLink=$this->repo->latestTeacherLinkForTeacherRead($teacherId);
             $lockUserId=(int)($preLink->wordpress_user_id??0);
-            $run=function() use ($teacherId):void{
+            $run=function() use ($teacherId,$lockUserId):void{
                 $actor=get_current_user_id()?:null;$now=current_time('mysql',true);$userId=0;$teachers=new TeacherRepository();
                 $this->repo->begin();
                 try{

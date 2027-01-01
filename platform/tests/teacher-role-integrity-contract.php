@@ -89,9 +89,9 @@ $auditExpectations = array(
         'clean_user_cache', 'wp_login', 'dzn_view_own_portal_schedule',
     ),
     'platform/src/Core/Application/TeacherOnboardingLifecycleService.php' => array(
-        'teacher_onboarding.reset', 'teacher_onboarding.access_unlinked', 'teacher_onboarding.exclusive_user_deleted',
-        'TeacherRoleAuthority::reconcileLocked', 'TeacherRoleAuthority::withLock', 'wp_delete_user',
-        'Teacher cleanup dependency read failed',
+        'teacher_onboarding.reset', 'teacher_onboarding.access_unlinked',
+        'TeacherRoleAuthority::reconcileLocked', 'TeacherRoleAuthority::withLock',
+        'Teacher dependency read failed',
     ),
     'platform/src/Core/Application/PrincipalInvitationService.php' => array(
         'teacher_principal.offboarded', 'teacher_principal.admin_linked', 'teacher_principal.claim_finalized',
@@ -164,7 +164,7 @@ foreach (array(
 ) as $needle) {
     $assert(str_contains($authority, $needle), 'TeacherRoleAuthority missing required control: ' . $needle);
 }
-$assert(!str_contains($authority, 'grantWithinTransaction') && !str_contains($authority, 'user_has_cap'), 'Role writes must not occur inside the canonical transaction or a capability-filter override.');
+$assert(!str_contains($authority, 'grantWithinTransaction') && preg_match('/add_filter\s*\(\s*[\'"]user_has_cap[\'"]/', $authority) !== 1, 'Role writes must not occur inside the canonical transaction or a capability-filter override.');
 $claimService = $read($root . '/src/Core/Application/PrincipalInvitationService.php');
 $finalizeStart = strpos($claimService, 'public function finalizeClaim');
 $linkStart = strpos($claimService, 'public function linkExistingPrincipal');
@@ -179,16 +179,33 @@ $assert(str_contains($claimService, 'TeacherRoleAuthority::reconcileLocked($user
 $assert(str_contains($read($root . '/src/Core/Application/TeacherLifecycleService.php'), 'TeacherRoleAuthority::reconcileLocked') && !str_contains($read($root . '/src/Core/Application/TeacherLifecycleService.php'), 'mayRemoveTeacherRole'), 'Teacher archive must reconcile role removal under the principal lock');
 $onboarding = $read($root . '/src/Core/Application/TeacherOnboardingLifecycleService.php');
 $assert(str_contains($onboarding, 'TeacherRoleAuthority::reconcileLocked') && str_contains($onboarding, 'TeacherRoleAuthority::withLock') && !str_contains($onboarding, 'mayRemoveTeacherRole'), 'Onboarding reset must reconcile role removal under the principal lock');
-$assert(str_contains($onboarding, "if ((string) (\$wpdb->last_error ?? '') !== '') throw new \\RuntimeException('Teacher cleanup dependency read failed')"), 'Onboarding cleanup must fail closed on dependency read errors.');
+$assert(str_contains($onboarding, "if ((string) (\$wpdb->last_error ?? '') !== '') throw new \\RuntimeException('Teacher dependency read failed"), 'Onboarding cleanup must fail closed on dependency read errors.');
+$assert(!str_contains($onboarding, 'wp_delete_user') && !str_contains($onboarding, 'isExclusiveOnboardingAccount'), 'Onboarding reset must preserve the WordPress account and never delete it.');
 $assert(str_contains($read($root . '/src/Core/Application/ExceptionService.php'), "'teacher_role_integrity_drift'"), 'Operational exception allowlist must include Teacher role drift');
 $assert(str_contains($support, 'teacher_role.granted') && str_contains($support, 'teacher_role.removed') && str_contains($diagnostic, 'teacher_role.granted') && str_contains($diagnostic, 'teacher_role.removed'), 'Role integrity diagnostics must include the platform role grant and removal audit events');
 $portalOwner = $read($root . '/src/Portals/PortalOwnerPorts.php');
+$assert(str_contains($portalOwner, 'bool $ownerScheduleRead=false') && str_contains($portalOwner, '!$scheduleAllowed&&$ownerScheduleRead'), 'Owner-scoped schedule fallback must be opt-in at read call sites and off by default for Join/action policy.');
 $upcomingRead = $read($root . '/src/Portals/TeacherUpcomingBookingReadService.php');
 $provisioningRead = $read($root . '/src/Portals/TeacherBookingProvisioningReadService.php');
 $briefingRead = $read($root . '/src/Core/Application/TeacherClassroomBriefingReadService.php');
-foreach (array($portalOwner, $upcomingRead, $provisioningRead, $briefingRead) as $source) {
+$portalRead = $read($root . '/src/Portals/PortalAuthenticatedReadService.php');
+foreach (array($upcomingRead, $provisioningRead, $briefingRead) as $source) {
     $assert(str_contains($source, 'TeacherRoleAuthority::canReadOwnSchedule'), 'Owner-scoped Teacher schedule read must use the canonical fallback helper.');
 }
+$assert(str_contains($portalRead, 'null,') && str_contains($portalRead, '$this->principals,') && str_contains($portalRead, '$kind === \'teacher\'') && str_contains($portalRead, '$this->principals, true'), 'Teacher schedule read proofs must opt into owner-scoped fallback; student/other proofs must not.');
+foreach (array('platform/src/Integrations/TeacherClassJoinService.php', 'platform/src/Integrations/GoogleWorkspace/MeetClassroomJoinService.php') as $joinFile) {
+    $joinSource = $read($project . '/' . $joinFile);
+    $assert(str_contains($joinSource, 'PortalAccessPolicy::assertObject(') && !str_contains($joinSource, 'ownerScheduleRead') && !str_contains($joinSource, 'canReadOwnSchedule'), 'Join actions must retain the strict capability policy without the schedule-read fallback: ' . $joinFile);
+}
+$authoritySource = $read($root . '/src/Core/Application/TeacherRoleAuthority.php');
+$assert(str_contains($authoritySource, "apply_filters('user_has_cap'") && str_contains($authoritySource, 'A roleless explicit denial'), 'Owner-scoped fallback must probe explicit capability denial even when the role is absent.');
+$controllerSource = $read($root . '/src/Portals/TeacherInvitationController.php');
+$serviceSource = $read($root . '/src/Core/Application/PrincipalInvitationService.php');
+$assert(str_contains($serviceSource, 'claimCommandForSecret') && str_contains($controllerSource, 'claimCommandForSecret') && !str_contains($controllerSource, 'teacher-claim-'), 'Invitation browser retries must reuse the stable command for the same secret.');
+$assert(str_contains($read($root . '/src/Core/Application/TeacherLifecycleService.php'), 'use ($teacherId,$lockUserId)') && str_contains($claimService, 'use ($teacherId,$reason,$lockUserId)'), 'Lifecycle callbacks must capture the locked principal ID.');
+$scheduler = $read($project . '/platform/tests/post-intro-enrolment-automation-runtime.php');
+$runtimeTest = $read($root . '/tests/teacher-role-integrity-runtime.php');
+$assert(str_contains($scheduler, "require __DIR__ . '/teacher-role-integrity-runtime.php'") && str_contains($runtimeTest, 'teacher_id') && str_contains($runtimeTest, 'booking_classes'), 'The role runtime proof must be wired to the required runtime check with canonical and introductory class rows.');
 require __DIR__ . '/teacher-role-integrity-unit.php';
 
 echo "Teacher role integrity contract passed\n";

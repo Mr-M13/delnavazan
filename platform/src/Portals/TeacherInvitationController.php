@@ -16,7 +16,7 @@ final class TeacherInvitationController {
         check_admin_referer( 'dzn_teacher_invitation_claim' );
         $post = wp_unslash( $_POST ); $secret = trim( (string) ( $post['invitation_code'] ?? '' ) );
         if ( ! preg_match( '/^[a-f0-9]{64}$/', $secret ) ) self::redirect( 'کد دعوت معتبر نیست یا منقضی شده است.', true );
-        $service = new PrincipalInvitationService(); $command = 'teacher-claim-' . wp_generate_uuid4();
+        $service = new PrincipalInvitationService(); $command = PrincipalInvitationService::claimCommandForSecret( $secret );
         try {
             if ( is_user_logged_in() ) {
                 $userId = (int) get_current_user_id();
@@ -54,7 +54,7 @@ final class TeacherInvitationController {
                 }
                 $userId = (int) $userId;
                 $service->recordProvisioningResult( $command, $userId, true );
-                $service->finalizeClaim( $command, $userId );
+                $service->finalizeClaim( $command, $userId, (int) $claim['attempt_id'] );
                 TeacherRoleAuthority::reconcileForUser( $userId, 'claim_complete', null, $command );
             }
             if ( ! is_user_logged_in() ) { wp_set_current_user( $userId ); wp_set_auth_cookie( $userId, true, is_ssl() ); }

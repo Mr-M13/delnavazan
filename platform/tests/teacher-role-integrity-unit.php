@@ -105,6 +105,7 @@ namespace {
     $GLOBALS['role_authority_filters'] = array();
     $GLOBALS['role_authority_caps'] = array();
     $GLOBALS['role_authority_cache_clears'] = array();
+    $GLOBALS['role_authority_filter_callbacks'] = array();
     function get_role(string $role): ?object {
         return $role === 'dzn_teacher' && $GLOBALS['role_authority_role_exists'] ? (object) array('name' => $role) : null;
     }
@@ -116,7 +117,28 @@ namespace {
     }
     function clean_user_cache(int $id): void { $GLOBALS['role_authority_cache_clears'][] = $id; }
     function do_action(string $hook, ...$args): void { $GLOBALS['role_authority_hooks'][] = array($hook, $args); }
-    function add_filter(string $hook, ...$args): void { $GLOBALS['role_authority_filters'][] = $hook; }
+    function add_filter(string $hook, callable $callback, int $priority = 10, int $acceptedArgs = 1): void {
+        $GLOBALS['role_authority_filters'][] = $hook;
+        $GLOBALS['role_authority_filter_callbacks'][$hook][$priority][] = array($callback, $acceptedArgs);
+    }
+    function remove_filter(string $hook, callable $callback, int $priority = 10): void {
+        if (empty($GLOBALS['role_authority_filter_callbacks'][$hook][$priority])) return;
+        $GLOBALS['role_authority_filter_callbacks'][$hook][$priority] = array_values(array_filter(
+            $GLOBALS['role_authority_filter_callbacks'][$hook][$priority],
+            static fn(array $entry): bool => $entry[0] !== $callback
+        ));
+    }
+    function apply_filters(string $hook, mixed $value, ...$args): mixed {
+        if (empty($GLOBALS['role_authority_filter_callbacks'][$hook])) return $value;
+        ksort($GLOBALS['role_authority_filter_callbacks'][$hook]);
+        foreach ($GLOBALS['role_authority_filter_callbacks'][$hook] as $callbacks) {
+            foreach ($callbacks as $entry) {
+                $all = array_merge(array($value), $args);
+                $value = call_user_func_array($entry[0], array_slice($all, 0, max(1, (int) $entry[1])));
+            }
+        }
+        return $value;
+    }
     function add_action(string $hook, ...$args): void {}
 
     require_once dirname(__DIR__) . '/src/Core/Application/TeacherRoleAuthority.php';
@@ -146,6 +168,7 @@ namespace {
         $GLOBALS['role_authority_filters'] = array();
         $GLOBALS['role_authority_caps'] = array();
         $GLOBALS['role_authority_cache_clears'] = array();
+        $GLOBALS['role_authority_filter_callbacks'] = array();
     };
 
     // 1. Grant is reconciled outside the transaction under the principal lock,
@@ -231,6 +254,14 @@ namespace {
     $GLOBALS['role_authority_caps'][7]['dzn_view_own_portal_schedule'] = false;
     $rolePresentDenied = TeacherRoleAuthority::canReadOwnSchedule(7, 5);
     $fail('role present with capability absent/denied is not overridden', $rolePresentDenied === false && ExceptionService::$records === array());
+    $rolePresentDeny = static function (array $allcaps, array $caps, array $args, object $user): array {
+        if ((int) $user->ID === 7 && in_array('dzn_view_own_portal_schedule', $caps, true)) $allcaps['dzn_view_own_portal_schedule'] = false;
+        return $allcaps;
+    };
+    add_filter('user_has_cap', $rolePresentDeny, 10, 4);
+    $fail('explicit user_has_cap denial with role present is respected', TeacherRoleAuthority::canReadOwnSchedule(7, 5) === false && ExceptionService::$records === array());
+    remove_filter('user_has_cap', $rolePresentDeny, 10);
+    $GLOBALS['role_authority_users'][7]->roles = array('subscriber');
 
     $reset();
     $GLOBALS['role_authority_caps'][7]['dzn_view_own_portal_schedule'] = true;
@@ -242,6 +273,14 @@ namespace {
     $wpdb->activeLinks = array((object) array('teacher_id' => 5));
     PrincipalInvitationRepository::$authority = true;
     $fail('role drift allows only the exact active canonical Teacher schedule read', TeacherRoleAuthority::canReadOwnSchedule(7, 5) === true && TeacherRoleAuthority::canReadOwnSchedule(7, 6) === false && ExceptionService::$records === array() && $GLOBALS['role_authority_users'][7]->adds === 0);
+    $rolelessDeny = static function (array $allcaps, array $caps, array $args, object $user): array {
+        if ((int) $user->ID === 7 && in_array('dzn_view_own_portal_schedule', $caps, true)) $allcaps['dzn_view_own_portal_schedule'] = false;
+        return $allcaps;
+    };
+    add_filter('user_has_cap', $rolelessDeny, 10, 4);
+    $fail('roleless explicit capability denial is respected', TeacherRoleAuthority::canReadOwnSchedule(7, 5) === false && ExceptionService::$records === array() && $GLOBALS['role_authority_users'][7]->adds === 0);
+    remove_filter('user_has_cap', $rolelessDeny, 10);
+    $fail('schedule fallback resumes when the denial filter is removed', TeacherRoleAuthority::canReadOwnSchedule(7, 5) === true);
     PrincipalInvitationRepository::$authority = false;
     $fail('inactive canonical principal gets no schedule fallback', TeacherRoleAuthority::canReadOwnSchedule(7, 5) === false);
     $GLOBALS['role_authority_caps'][7]['manage_options'] = false;

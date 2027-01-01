@@ -16,6 +16,11 @@ use Delnavazan\Platform\Integrations\Notifications\PhoneNumberNormalizer;
 final class PrincipalInvitationService {
     public function __construct(private ?PrincipalInvitationRepository $repo=null){$this->repo??=new PrincipalInvitationRepository();}
 
+    /** Stable browser-retry command for one invitation secret; never stores the raw secret. */
+    public static function claimCommandForSecret(string $secret):string{
+        return 'teacher-claim-'.hash('sha256',$secret);
+    }
+
     /**
      * Queues a generation and its delivery intent. Issuance deliberately
      * neither creates nor returns a reusable invitation secret.
@@ -210,7 +215,7 @@ final class PrincipalInvitationService {
         TeacherRoleAuthority::withLock('t',$teacherId,function() use ($teacherId,$reason):void{
             $preLink=$this->repo->latestTeacherLinkForTeacherRead($teacherId);
             $lockUserId=(int)($preLink->wordpress_user_id??0);
-            $run=function() use ($teacherId,$reason):void{
+            $run=function() use ($teacherId,$reason,$lockUserId):void{
                 $actor=get_current_user_id()?:null;$userId=0;$now=current_time('mysql',true);
                 $this->repo->begin();
                 try{

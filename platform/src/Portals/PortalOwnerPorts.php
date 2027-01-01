@@ -36,7 +36,7 @@ final class PortalAccessPolicy {
      * projection here would make it possible for an internal caller to bypass an owning validator.
      * `$legacyPort` remains an ignored compatibility argument for the previously materialised seam.
      */
-    public static function assertObject(string $surface,string $kind,int $targetId,array $principal,?object $legacyPort=null,?PortalPrincipalResolver $principals=null):array {
+    public static function assertObject(string $surface,string $kind,int $targetId,array $principal,?object $legacyPort=null,?PortalPrincipalResolver $principals=null,bool $ownerScheduleRead=false):array {
         try {
             $allowed=(in_array($principal['kind'],array('student','guardian'),true)&&in_array($kind,array('lesson','enrolment'),true))||($principal['kind']==='teacher'&&in_array($kind,array('lesson','assignment'),true));
             if(!$allowed)throw new \InvalidArgumentException('portal_object_not_portal_visible');
@@ -44,7 +44,13 @@ final class PortalAccessPolicy {
             // reads as the target person, so the subject must carry their WP user id rather
             // than the administrator who opened the read-only copy.
             $subjectUserId=$principals!==null?$principals->wordpressUserId():(int)get_current_user_id();
-            if($principal['kind']==='teacher'&&!user_can($subjectUserId,'dzn_view_own_portal_schedule')&&!(class_exists('\\Delnavazan\\Platform\\Core\\Application\\TeacherRoleAuthority')&&\Delnavazan\Platform\Core\Application\TeacherRoleAuthority::canReadOwnSchedule($subjectUserId,(int)$principal['id'])))throw new \InvalidArgumentException('portal_object_not_owned');
+            if($principal['kind']==='teacher'){
+                $scheduleAllowed=user_can($subjectUserId,'dzn_view_own_portal_schedule');
+                if(!$scheduleAllowed&&$ownerScheduleRead&&class_exists('\\Delnavazan\\Platform\\Core\\Application\\TeacherRoleAuthority')){
+                    $scheduleAllowed=\Delnavazan\Platform\Core\Application\TeacherRoleAuthority::canReadOwnSchedule($subjectUserId,(int)$principal['id']);
+                }
+                if(!$scheduleAllowed)throw new \InvalidArgumentException('portal_object_not_owned');
+            }
             $subject=new AuthenticatedPortalReadSubject($surface,$subjectUserId,(string)$principal['kind'],(int)$principal['id'],$principal['kind']==='guardian'?(int)($principal['grant_id']??0):null,$principal['kind']==='guardian'?(string)($principal['grant_scope']??''):null);
             $surfaceReader=new PortalInternalReadSurface();
             if($kind==='lesson')return in_array($principal['kind'],array('student','guardian'),true)?$surfaceReader->studentLesson($subject,$targetId):$surfaceReader->teacherLesson($subject,$targetId);

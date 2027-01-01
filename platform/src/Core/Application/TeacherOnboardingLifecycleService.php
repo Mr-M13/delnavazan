@@ -97,10 +97,10 @@ final class TeacherOnboardingLifecycleService {
                 }
                 $deleted = false;
                 if ($userId > 0) {
-                    $deleted = $this->removeTeacherSpecificAccess($userId, $teacherId, $actor);
-                    $this->repo->audit('teacher', $teacherId, $deleted ? 'teacher_onboarding.exclusive_user_deleted' : 'teacher_onboarding.access_unlinked', $actor, hash('sha256', 'teacher-reset-user:' . $teacherId . ':' . $userId . ':' . $now), $deleted ? 'exclusive_onboarding_account' : 'account_preserved_other_roles_or_content');
+                    $cleanup = TeacherRoleAuthority::reconcileLocked($userId, 'onboarding_reset', $actor, 'reset:'.$teacherId.':'.$userId);
+                    $this->repo->audit('teacher', $teacherId, 'teacher_onboarding.access_unlinked', $actor, hash('sha256', 'teacher-reset-user:' . $teacherId . ':' . $userId . ':' . $now), 'account_preserved_role_only_cleanup;cleanup=' . $cleanup);
                 }
-                return array('teacher_id' => $teacherId, 'deleted_user' => $deleted, 'linked_user_id' => $userId, 'reason' => $reason);
+                return array('teacher_id' => $teacherId, 'deleted_user' => false, 'linked_user_id' => $userId, 'reason' => $reason);
             };
             return $lockUserId > 0 ? TeacherRoleAuthority::withLock('u', $lockUserId, $run) : $run();
         });
@@ -199,64 +199,6 @@ final class TeacherOnboardingLifecycleService {
         $deleted = $wpdb->query($wpdb->prepare("DELETE FROM {$p}teachers WHERE id=%d AND archived_at IS NULL", $teacherId));
         if ($deleted === false) throw new \RuntimeException('Teacher removal failed.');
         return $deleted === 1;
-    }
-
-    /** Remove teacher access only when the account is demonstrably exclusive to onboarding. */
-    private function removeTeacherSpecificAccess(int $userId, int $teacherId, ?int $actor): bool {
-        $user = get_userdata($userId);
-        if (!$user) return false;
-        try {
-            $exclusive = $this->isExclusiveOnboardingAccount($userId, $user);
-        } catch (\Throwable $error) {
-            $this->recordCleanupFailure($teacherId, $userId, 'teacher_role_cleanup_dependency_read_failed');
-            TeacherRoleAuthority::reconcileLocked($userId, 'onboarding_reset', $actor, 'reset:'.$teacherId.':'.$userId);
-            return false;
-        }
-        if ($exclusive) {
-            require_once ABSPATH . 'wp-admin/includes/user.php';
-            $deleted = (bool) wp_delete_user($userId);
-            if ($deleted) return true;
-            $this->recordCleanupFailure($teacherId, $userId, 'teacher_role_cleanup_delete_failed');
-        }
-        TeacherRoleAuthority::reconcileLocked($userId, 'onboarding_reset', $actor, 'reset:'.$teacherId.':'.$userId);
-        return false;
-    }
-
-    private function isExclusiveOnboardingAccount(int $userId, object $user): bool {
-        // Any additional role — including WordPress's default subscriber role — is
-        // an unrelated relationship and forbids account deletion.
-        $roles = array_values(array_diff((array) $user->roles, array('dzn_teacher')));
-        if ($roles !== array()) return false;
-        global $wpdb;
-        $p = $wpdb->prefix . 'dzn_';
-        $posts = $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_author=%d AND post_status<>'auto-draft'", $userId));
-        if ((string) ($wpdb->last_error ?? '') !== '') throw new \RuntimeException('Teacher cleanup dependency read failed');
-        if ((int) $posts > 0) return false;
-        $studentLinks = $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}student_principal_links WHERE wordpress_user_id=%d AND status='active'", $userId));
-        if ((string) ($wpdb->last_error ?? '') !== '') throw new \RuntimeException('Teacher cleanup dependency read failed');
-        if ((int) $studentLinks > 0) return false;
-        $teacherLinks = $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}teacher_principal_links WHERE wordpress_user_id=%d AND status='active' AND teacher_id<>0", $userId));
-        if ((string) ($wpdb->last_error ?? '') !== '') throw new \RuntimeException('Teacher cleanup dependency read failed');
-        if ((int) $teacherLinks > 0) return false;
-        if (user_can($userId, 'manage_options')) return false;
-        return true;
-    }
-
-    private function recordCleanupFailure(int $teacherId, int $userId, string $errorCode): void {
-        if ($teacherId < 1 || !class_exists(ExceptionService::class)) return;
-        try {
-            (new ExceptionService())->recordTrusted(array(
-                'exception_type' => 'teacher_role_integrity_drift',
-                'severity' => 'warning',
-                'entity_type' => 'teacher',
-                'entity_id' => $teacherId,
-                'fingerprint_key' => 'teacher_role_cleanup_pending:'.$userId,
-                'summary' => 'Revoked Teacher principal still requires role/account cleanup',
-                'safe_detail' => 'canonical_teacher_authority=revoked;cleanup=pending;wordpress_user_id='.$userId,
-                'error_code' => $errorCode,
-                'retry_available' => true,
-            ));
-        } catch (\Throwable) {}
     }
 
     private function authorizeBoth(string $first, string $second): void {

@@ -197,6 +197,15 @@ final class TeacherRoleAuthority {
         $user=function_exists('get_userdata')?get_userdata($wordpressUserId):false;
         if(!$user)return false;
         if(in_array(self::ROLE,self::rolesOf($user),true))return false;
+        // A roleless explicit denial (for example a user_has_cap filter that refuses
+        // this capability) must still win. Probe the same filter seam with a synthetic
+        // grant so a roleless denial can be distinguished from the missing role grant.
+        if(function_exists('apply_filters')){
+            $allcaps=is_array($user->allcaps??null)?$user->allcaps:array();
+            $allcaps[self::SCHEDULE_CAPABILITY]=true;
+            $filtered=apply_filters('user_has_cap',$allcaps,array(self::SCHEDULE_CAPABILITY),array(self::SCHEDULE_CAPABILITY),$user);
+            if(empty($filtered[self::SCHEDULE_CAPABILITY]))return false;
+        }
         return self::hasActiveCanonicalAuthorityFor($wordpressUserId,$teacherId);
     }
 

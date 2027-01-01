@@ -62,7 +62,7 @@ PYNEG
 attempt_rc=0
 run_attempt() {
   local injection="$1"
-  rm -f "$marker"
+  # The container runs as root and clears the marker itself; the host runner only reads it.
   attempt_rc=0
   dzn_wp_env DZN_RESCHEDULE_ACTOR_PROVISIONING_RUNTIME=connection_loss_attempt \
     DZN_RESCHEDULE_ACTOR_CONNECTION_LOSS_INJECTION="$injection" \
@@ -74,9 +74,12 @@ run_attempt() {
   [ -f "$marker" ] || { echo "connection-loss attempt ($injection) did not emit marker evidence" >&2; exit 1; }
 }
 # Validator self-checks: forged success after a kill marker must be rejected even with kill proof;
-# controlled connection-loss refusal is accepted; terminal exit requires a nonzero status.
-forged_success="$DZN_WP_DIR/.dzn-reschedule-connection-loss-forged-success.json"
-forged_terminal="$DZN_WP_DIR/.dzn-reschedule-connection-loss-forged-terminal.json"
+# controlled connection-loss refusal is accepted; terminal exit requires a nonzero status. The
+# forged files live in host temp storage because the bind-mounted WordPress directory is owned by
+# the container user and is read-only to the host runner.
+forged_success="$(mktemp)"
+forged_terminal="$(mktemp)"
+trap 'rm -f "$forged_success" "$forged_terminal"' EXIT
 cat > "$forged_success" <<'JSON'
 {"stage":"killed","kill_success":true,"target_query_matched":true,"users_inserted":3,"markers_written":3,"returned_after_injection":true,"result_status":"provisioned","result_reason":null}
 JSON
@@ -90,7 +93,6 @@ cat > "$forged_terminal" <<'JSON'
 JSON
 if marker_valid "$forged_terminal" 0; then echo 'strict validator accepted terminal marker with zero exit' >&2; exit 1; fi
 marker_valid "$forged_terminal" 1 || { echo 'strict validator rejected terminal marker with nonzero exit' >&2; exit 1; }
-rm -f "$forged_success" "$forged_terminal"
 # Skipped, failed and unreached injections must be rejected by the strict marker validator.
 for negative in skip fail unreached; do
   run_attempt "$negative"

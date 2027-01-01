@@ -602,8 +602,9 @@ is optional strict parity. Docker is required only for the runtime suites.
   RCA-specific executable checks wired into the `PHP source contracts` job (RCA-3/full path):
   `bash deployment/qa/rca-classifier-unit.sh`, `bash deployment/qa/rca-guard-unit.sh`,
   `php deployment/qa/production-rollback-decision-unit.php`,
-  `bash deployment/qa/production-rollback-contract.sh` and
-  `bash deployment/qa/scheduled-regression-contract.sh`. RCA-2 PRs run the trusted base copy of
+  `bash deployment/qa/production-rollback-contract.sh`,
+  `bash deployment/qa/scheduled-regression-contract.sh` and
+  `bash deployment/qa/runner-connectivity-evidence-contract.sh`. RCA-2 PRs run the trusted base copy of
   `deployment/qa/rca-fast-checks.sh` in the required `PHP source contracts` job. The Academy
   Configuration Centre surface (draft→preview→publish lifecycle, validation, concurrency,
   history/restore, UI nonces/capabilities, REST/CLI automation, theme/portal/worker hooks,
@@ -1397,6 +1398,18 @@ is optional strict parity. Docker is required only for the runtime suites.
   captures stdout so failed attempts emit no partial payload, and reports the attempt count;
   mutating deploy/corrective workflows never wrap the remote operation in a blind retry. Covered
   by `deployment/qa/production-release-diagnostic-contract.sh`.
+- **Runner connectivity evidence (ORP-INFRA-007):** every production-SSH workflow runs the
+  non-mutating `deployment/qa/runner-connectivity-evidence.py` before configuring SSH. It emits
+  one sanitized `RUNNER_CONNECTIVITY_EVIDENCE={...}` JSON line containing bounded HTTPS public
+  IPv4/IPv6 discovery (with fixed error codes), UTC timestamps, run/job/attempt metadata, target
+  host/port, bounded DNS resolution, and one non-authenticated TCP/22 SSH-banner probe with
+  duration, closed outcome, and `ok` / `confirmed_pre_connect` / `ambiguous_transport_failure`
+  classification. It never invokes SSH authentication, prints raw banners/errors or secrets, or
+  blocks an authorised operation (it always exits 0; the workflow step also guards with
+  `|| true`). It adds no mutating retry and no SSH connection reuse. Covered offline by
+  `bash deployment/qa/runner-connectivity-evidence-contract.sh` in the PR gate's
+  production-tooling step; the contract also verifies all 24 production-SSH workflows wire the
+  step before SSH configuration.
 - **Calendar recovery and static-serving diagnostics:** `production-calendar-job-recovery.php`
   emits safe machine error codes only (no character-filtered error hint text), and
   `production-static-serving-diagnostic.sh` emits only `.htaccess` directive names and

@@ -13,11 +13,20 @@ $controller = $read('src/Admin/Controller/FinanceAdminController.php');
 $export = $read('src/Core/Application/Finance/FinanceExportService.php');
 $migration = $read('src/Core/Infrastructure/Migration/Migrator.php');
 $plugin = $read('delnavazan-platform.php');
+$statementRepository = $read('src/Core/Infrastructure/Repository/FinanceStatementRepository.php');
+$policyRepository = $read('src/Core/Infrastructure/Repository/FinancePolicyRepository.php');
+$repository = $read('src/Core/Infrastructure/Repository/FinanceRepository.php');
+$period = $read('src/Core/Application/Finance/Statements/StatementPeriod.php');
 
 $contains($schedule, array('OPTION_ENABLED', "get_option(self::OPTION_ENABLED, '0')", 'previous completed Persian', 'PersianCalendar', 'draft_only', 'runPreviousMonth', 'runPersianMonth', 'run_key', 'already_completed', 'already_running', 'lease_expires_at', 'ACTOR_OPTION'), 'Monthly scheduling must be default-off, Persian-month, draft-only, durable and retryable');
 $assert(!str_contains($schedule, "'issue' => '1'") && !str_contains($schedule, "'email' => '1'"), 'Scheduled runs must never issue or email automatically');
 $contains($migration, array('062_statement_batch_runs', 'finance_statement_batch_runs', 'run_key'), 'Schema 062 must persist batch-run history');
-$contains($controller, array('handleStatementSchedule', 'handleExport', 'dzn_finance_statement_schedule', 'dzn_finance_export', 'Draft previous month now', 'Export payments CSV', 'Export refunds CSV', 'Export statements CSV'), 'Finance must expose guarded schedule and export actions');
+$contains($controller, array('handleStatementSchedule', 'handleExport', 'dzn_finance_statement_schedule', 'dzn_finance_export', 'Draft previous month now', 'Export payments CSV', 'Export refunds CSV', 'Export statements CSV', 'statement_schedule_readiness_blocked', 'Readiness:', 'Enable monthly scheduling'), 'Finance must expose guarded schedule, readiness and export actions');
+$contains($schedule, array('function readiness', 'openBlockingExceptionCount', 'readiness_read_failed', 'readiness_preview_failed', 'open_blocking_finance_exceptions', 'previous_period_not_ready', 'actor_manage_capability_missing', 'actor_view_capability_missing', 'upstream_aggregate_invalid', 'readiness_blocked', 'statement_schedule_readiness_blocked'), 'Monthly scheduling must enforce the read-only readiness gate on enable and automatic runs');
+$contains($statementRepository, array('openBlockingExceptionCount', 'manyChecked("SELECT * FROM {$this->p}finance_statements', 'manyChecked("SELECT lesson.id AS lesson_id', 'manyChecked(', 'teachersWithWork'), 'Readiness preview reads must be decisive checked reads');
+$contains($policyRepository, array('coveringChecked', 'oneChecked('), 'The statement timezone policy read must have a decisive checked path');
+$contains($repository, array('valueChecked', 'manyChecked', 'oneChecked'), 'Finance repository checked-read helpers must remain available');
+$contains($period, array('bool $checked = false', '$policies->resolve(FinanceRule::UNSET_POLICY_KEY, $atUtc, $checked)'), 'Statement timezone resolution must support fail-closed reads');
 $contains($export, array('PAYMENTS_CAPABILITY', 'REFUNDS_CAPABILITY', 'STATEMENTS_CAPABILITY', 'csvRow', 'fputcsv', 'settlement_uid', 'refund_review_id', 'statement_uid', 'preg_match(\'/^[=+\\-@]/\''), 'Exports must be capability-gated, stable and CSV-injection safe');
 $assert(!preg_match('/\b(?:INSERT|UPDATE|DELETE|REPLACE)\b/i', $export), 'Exports must never write financial state');
 

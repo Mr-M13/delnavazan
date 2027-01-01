@@ -28,9 +28,9 @@ final class StatementPeriod {
      *
      * @return array{timezone:?string,timezone_policy_version:?int}
      */
-    public static function resolve(?FinancePolicyService $policies, string $atUtc): array {
+    public static function resolve(?FinancePolicyService $policies, string $atUtc, bool $checked = false): array {
         if ($policies === null || !FinanceRule::utc($atUtc)) return self::binding(null, null);
-        $policy = $policies->resolve(FinanceRule::UNSET_POLICY_KEY, $atUtc);
+        $policy = $policies->resolve(FinanceRule::UNSET_POLICY_KEY, $atUtc, $checked);
         return !empty($policy['set'])
             ? self::binding((string) ($policy['value'] ?? ''), isset($policy['version']) ? (int) $policy['version'] : null)
             : self::binding(null, null);

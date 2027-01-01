@@ -23,12 +23,15 @@ final class FinancePolicyService {
      * live row. A `superseded` version is normal history; a `withdrawn` version resolves to unset but
      * reports its version so a consumer can tell "never set" from "retracted at T".
      *
+     * When `$checked` is true a failed policy read throws instead of resolving as unset, which is
+     * required for decisive readiness/preview reads that must fail closed.
+     *
      * @return array{key:string,set:bool,value:?string,value_type:?string,version:?int,status:?string,withdrawn:bool}
      */
-    public function resolve(string $policyKey,string $atUtc):array{
+    public function resolve(string $policyKey,string $atUtc,bool $checked=false):array{
         if(!FinanceRule::policyKey($policyKey))throw new FinanceRefusalException('finance_policy_key_not_allowed','Structural finance invariants are not configurable finance policies');
         if(!FinanceRule::utc($atUtc))throw new \InvalidArgumentException('Valid UTC instant required');
-        $row=$this->policies->covering($policyKey,$atUtc);
+        $row=$checked?$this->policies->coveringChecked($policyKey,$atUtc):$this->policies->covering($policyKey,$atUtc);
         if(!$row)return array('key'=>$policyKey,'set'=>false,'value'=>null,'value_type'=>null,'version'=>null,'status'=>null,'withdrawn'=>false);
         $withdrawn=(string)$row->status==='withdrawn';
         return array('key'=>$policyKey,'set'=>!$withdrawn,'value'=>$withdrawn?null:(string)$row->policy_value,'value_type'=>$withdrawn?null:(string)$row->value_type,'version'=>(int)$row->policy_version,'status'=>(string)$row->status,'withdrawn'=>$withdrawn);

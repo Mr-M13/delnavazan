@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Core\Application\Finance\Statements;
 
 use Delnavazan\Platform\Core\Application\Finance\{FinancePolicyService,FinanceSupport};
+use Delnavazan\Platform\Core\Infrastructure\Repository\FinanceStatementRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\StatementBatchRunRepository;
 use Delnavazan\Platform\Core\Support\Identifier;
 use Delnavazan\Platform\Core\Support\PersianCalendar;
@@ -28,10 +29,12 @@ final class TeacherStatementScheduleService {
 
     public function __construct(
         private ?TeacherStatementBatchService $batch = null,
-        private ?StatementBatchRunRepository $runs = null
+        private ?StatementBatchRunRepository $runs = null,
+        private ?FinanceStatementRepository $statements = null
     ) {
         $this->batch ??= new TeacherStatementBatchService();
         $this->runs ??= new StatementBatchRunRepository();
+        $this->statements ??= new FinanceStatementRepository();
     }
 
     public static function register(): void {
@@ -50,7 +53,13 @@ final class TeacherStatementScheduleService {
         $previous = (int) get_current_user_id();
         wp_set_current_user($actor);
         try {
-            $result = (new self())->runPreviousMonth(false);
+            $service = new self();
+            $readiness = $service->readiness($actor);
+            if (empty($readiness['ready'])) {
+                do_action(self::SKIPPED_ACTION, 'readiness_blocked');
+                return;
+            }
+            $result = $service->runPreviousMonth(false);
             $state = (string) ($result['state'] ?? 'unknown');
             if ($state === 'failed') do_action(self::FAILED_ACTION, 'statement_batch_failed');
             elseif ($state === 'completed') do_action(self::COMPLETED_ACTION, $state);
@@ -66,8 +75,85 @@ final class TeacherStatementScheduleService {
     public function enabled(): bool { return (string) get_option(self::OPTION_ENABLED, '0') === '1'; }
     public function setEnabled(bool $enabled): void {
         FinanceSupport::requireCapability(self::MANAGE_CAPABILITY);
+        if ($enabled) {
+            $readiness = $this->readiness(max(0, (int) get_current_user_id()));
+            if (empty($readiness['ready'])) throw new \RuntimeException('statement_schedule_readiness_blocked');
+        }
         update_option(self::OPTION_ENABLED, $enabled ? '1' : '0', false);
         if ($enabled) update_option(self::ACTOR_OPTION, max(0, (int) get_current_user_id()), false);
+    }
+
+    /**
+     * Read-only operational readiness gate for automatic Persian-month draft generation.
+     *
+     * Automatic drafts may only be enabled/run when the acting scheduler account is active and
+     * holds both statement-management and finance-view authority, no blocking Finance exception is
+     * open, and the previous completed Persian-month preview has no missing snapshots, pending
+     * payability or Teacher failure. Nothing is repaired or written by this check.
+     *
+     * @return array{ready:bool,blockers:list<string>,actor_id:?int,period_month:?string,open_blocking_exceptions:?int,teachers_not_ready:?int,checked_at_utc:string}
+     */
+    public function readiness(?int $actorId = null): array {
+        $actorId = $actorId ?? (int) get_option(self::ACTOR_OPTION, 0);
+        $blockers = array();
+        if ($actorId < 1) {
+            $blockers[] = 'actor_unconfigured';
+        } else {
+            $user = function_exists('get_userdata') ? get_userdata($actorId) : false;
+            if (!is_object($user) || (int) ($user->user_status ?? 0) !== 0) {
+                $blockers[] = 'actor_missing_or_inactive';
+            } else {
+                $can = static function (string $capability) use ($actorId, $user): bool {
+                    if (function_exists('user_can')) return user_can($actorId, $capability);
+                    return method_exists($user, 'has_cap') && $user->has_cap($capability);
+                };
+                if (!$can(self::MANAGE_CAPABILITY)) $blockers[] = 'actor_manage_capability_missing';
+                if (!$can(self::VIEW_CAPABILITY)) $blockers[] = 'actor_view_capability_missing';
+            }
+        }
+        $openCount = null;
+        try {
+            $openCount = $this->statements->openBlockingExceptionCount();
+            if ($openCount > 0) $blockers[] = 'open_blocking_finance_exceptions';
+        } catch (\Throwable $error) {
+            $blockers[] = 'readiness_read_failed';
+        }
+        $month = null;
+        $notReady = null;
+        $now = gmdate('Y-m-d H:i:s');
+        try {
+            $binding = StatementPeriod::resolve(new FinancePolicyService(), $now, true);
+            $period = PersianCalendar::previousMonthForInstant($now, StatementPeriod::boundaryTimezone($binding['timezone']));
+            $month = (string) ($period['key'] ?? '');
+            $batch = $this->batch ??= new TeacherStatementBatchService();
+            $preview = $batch->previewPeriod($batch->persianPeriod($month, $binding));
+            $notReady = 0;
+            $previewReadFailed = false;
+            foreach ((array) ($preview['teachers'] ?? array()) as $teacher) {
+                $reason = trim((string) ($teacher['reason'] ?? ''));
+                if ((int) ($teacher['missing_count'] ?? 0) > 0
+                    || count((array) ($teacher['missing'] ?? array())) > 0
+                    || (int) ($teacher['pending_lessons'] ?? 0) > 0
+                    || $reason !== '') {
+                    $notReady++;
+                }
+                if ($reason === 'upstream_aggregate_invalid') $previewReadFailed = true;
+            }
+            if ($notReady > 0) $blockers[] = 'previous_period_not_ready';
+            if ($previewReadFailed) $blockers[] = 'readiness_preview_failed';
+        } catch (\Throwable $error) {
+            $blockers[] = 'readiness_preview_failed';
+        }
+        $blockers = array_values(array_unique($blockers));
+        return array(
+            'ready' => $blockers === array(),
+            'blockers' => $blockers,
+            'actor_id' => $actorId > 0 ? $actorId : null,
+            'period_month' => $month !== '' ? $month : null,
+            'open_blocking_exceptions' => $openCount,
+            'teachers_not_ready' => $notReady,
+            'checked_at_utc' => $now,
+        );
     }
     /** @return list<object> */
     public function history(int $limit = 20): array {
@@ -151,7 +237,12 @@ final class TeacherStatementScheduleService {
         $result = array();
         try {
             $result = $this->batch->runPeriod($period, array('issue' => '', 'email' => ''), 'scheduled-draft:' . $runKey . ':' . $runId);
-            $state = 'completed'; $errorCode = null;
+            $readFailure = false;
+            foreach ((array) ($result['teachers'] ?? array()) as $teacher) {
+                if ((string) ($teacher['reason'] ?? '') === 'upstream_aggregate_invalid') { $readFailure = true; break; }
+            }
+            $state = $readFailure ? 'failed' : 'completed';
+            $errorCode = $readFailure ? 'upstream_aggregate_invalid' : null;
         } catch (\Throwable $error) {
             $state = 'failed'; $errorCode = preg_match('/^[a-z0-9_]{3,64}$/D', trim($error->getMessage())) === 1 ? trim($error->getMessage()) : 'statement_batch_failed';
         }

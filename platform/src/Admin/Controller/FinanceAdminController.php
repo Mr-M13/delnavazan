@@ -2087,11 +2087,38 @@ final class FinanceAdminController {
         echo '<details class="dzn-finance-settings-section" id="statement-schedule"><summary><strong>Persian-month draft-only schedule</strong></summary>';
         echo '<p>When enabled, a daily worker prepares drafts for the <strong>previous completed Persian month</strong> using half-open month boundaries in the statement timezone policy (Asia/Tehran only while that policy is unset). It never issues or emails a statement automatically; the administrator reviews the ready batch, then issues and sends. Disabled by default. One Persian month is never drafted twice.</p>';
         echo '<p><strong>Status:</strong> ' . ($enabled ? 'Enabled' : 'Disabled') . '</p>';
+        $readinessActor = $enabled ? null : ($canManage ? (int) get_current_user_id() : null);
+        try {
+            $readiness = $schedule->readiness($readinessActor);
+        } catch (\Throwable $error) {
+            $readiness = array('ready' => false, 'blockers' => array('readiness_preview_failed'), 'period_month' => null, 'open_blocking_exceptions' => null, 'teachers_not_ready' => null);
+        }
+        $readinessLabels = array(
+            'actor_unconfigured' => 'No enabled schedule actor is configured yet; enabling records the current authorised administrator as actor.',
+            'actor_missing_or_inactive' => 'The schedule actor account is missing or inactive. Correct the actor before enabling or running automatic drafts.',
+            'actor_manage_capability_missing' => 'The schedule actor lacks statement-management authority (dzn_manage_finance_statements).',
+            'actor_view_capability_missing' => 'The schedule actor lacks finance-view authority needed to preview readiness.',
+            'open_blocking_finance_exceptions' => 'Open blocking Finance exceptions remain. Clear them through the authorised reconciliation workflow first.',
+            'readiness_read_failed' => 'Finance exception readiness could not be read safely. No automatic drafts may run until the read is healthy.',
+            'previous_period_not_ready' => 'The previous completed Persian-month preview still reports missing snapshots, pending payability or Teacher failures.',
+            'readiness_preview_failed' => 'The previous-month readiness preview could not be completed safely. No automatic drafts may run.',
+        );
+        echo '<p><strong>Readiness:</strong> ' . (!empty($readiness['ready']) ? 'Ready' : 'Blocked');
+        if (!empty($readiness['period_month'])) echo ' · previous period ' . esc_html((string) $readiness['period_month']);
+        if ($readiness['open_blocking_exceptions'] !== null) echo ' · open blocking exceptions ' . esc_html((string) (int) $readiness['open_blocking_exceptions']);
+        if ($readiness['teachers_not_ready'] !== null) echo ' · teachers not ready ' . esc_html((string) (int) $readiness['teachers_not_ready']);
+        echo '</p>';
+        if (empty($readiness['ready'])) {
+            echo '<ul class="dzn-finance-readiness-blockers">';
+            foreach ((array) $readiness['blockers'] as $blocker) echo '<li>' . esc_html($readinessLabels[$blocker] ?? 'Readiness blocker: ' . $blocker) . '</li>';
+            echo '</ul>';
+        }
         if ($canManage) {
+            $enableDisabled = !$enabled && empty($readiness['ready']);
             echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" style="display:inline">'
                 . '<input type="hidden" name="action" value="dzn_finance_statement_schedule"><input type="hidden" name="schedule_operation" value="' . ($enabled ? 'disable' : 'enable') . '">'
                 . wp_nonce_field('dzn_finance_statement_schedule', '_wpnonce', true, false)
-                . '<button class="button">' . ($enabled ? 'Disable monthly scheduling' : 'Enable monthly scheduling') . '</button></form> ';
+                . '<button class="button"' . ($enableDisabled ? ' disabled' : '') . '>' . ($enabled ? 'Disable monthly scheduling' : 'Enable monthly scheduling') . '</button></form> ';
             echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" style="display:inline">'
                 . '<input type="hidden" name="action" value="dzn_finance_statement_schedule"><input type="hidden" name="schedule_operation" value="run">'
                 . wp_nonce_field('dzn_finance_statement_schedule', '_wpnonce', true, false)
@@ -2959,6 +2986,7 @@ final class FinanceAdminController {
                     'refund_review_not_found' => 'The refund review case no longer exists.',
                     'refund_review_failed' => 'The refund review operation failed. No decision was recorded.',
                     'statement_schedule_operation_invalid' => 'The statement schedule operation was not recognised.',
+                    'statement_schedule_readiness_blocked' => 'Monthly scheduling is blocked until the readiness checks pass: the acting account needs active statement-management and finance-view authority, no blocking Finance exception may be open, and the previous completed Persian-month preview must have no missing snapshots, pending payability or Teacher failures. No schedule setting was changed.',
                     'manual_refund_ownership_conflict' => 'The offer, purchase and Student ownership do not match. No refund was reserved.',
                     'manual_refund_reservation_required' => 'The refund reservation no longer exists.',
                     'manual_refund_reservation_not_releasable' => 'Only a pre-evidence reservation can be released.',

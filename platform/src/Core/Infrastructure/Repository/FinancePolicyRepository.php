@@ -12,6 +12,10 @@ final class FinancePolicyRepository extends FinanceRepository {
     public function covering(string $policyKey,string $atUtc,bool $lock=false):?object{
         return $this->one("SELECT * FROM {$this->p}finance_policies WHERE policy_key=%s AND effective_from<=%s ORDER BY effective_from DESC,policy_version DESC LIMIT 1".($lock?' FOR UPDATE':''),$policyKey,$atUtc);
     }
+    /** Decisive covering-version read: a failed query is never mistaken for an unset policy. */
+    public function coveringChecked(string $policyKey,string $atUtc,bool $lock=false):?object{
+        return $this->oneChecked("SELECT * FROM {$this->p}finance_policies WHERE policy_key=%s AND effective_from<=%s ORDER BY effective_from DESC,policy_version DESC LIMIT 1".($lock?' FOR UPDATE':''),$policyKey,$atUtc);
+    }
     public function byKeyVersion(string $policyKey,int $policyVersion,bool $lock=false):?object{
         return $this->one("SELECT * FROM {$this->p}finance_policies WHERE policy_key=%s AND policy_version=%d".($lock?' FOR UPDATE':''),$policyKey,$policyVersion);
     }

@@ -412,7 +412,12 @@ $teacherD=(int)$chainD['teacher_id'];
 $wpdb->update($p.'teachers',array('timezone'=>'UTC'),array('id'=>$teacherD));
 $studentD=(int)$wpdb->get_var($wpdb->prepare("SELECT student_id FROM {$p}enrolments WHERE id=%d",(int)$chainD['enrolment_id']));
 $courseD=(int)$chainD['course_id'];
-dzn_u_fix_rate($teacherD,array('scope_kind'=>'teacher','course_scope_id'=>0,'amount_minor'=>11000,'currency'=>'AUD','effective_from'=>gmdate('Y-m-d H:i:s',time()-10000),'compensation_basis'=>'per_session'),'ts-rate-d');
+// Disposable fixture setup: the fresh install seeds INTRO_PAYABILITY_POLICY at install time,
+// which is later than this synthetic elapsed occurrence. Move the seeded version's effective
+// instant earlier so the test occurrence is covered; no production rule is changed.
+$introPolicyAdjusted=$wpdb->update($p.'finance_policies',array('effective_from'=>gmdate('Y-m-d H:i:s',time()-10000)),array('policy_key'=>'INTRO_PAYABILITY_POLICY','policy_version'=>1));
+dzn_u_fix_assert($introPolicyAdjusted===1,'the disposable intro payability policy fixture must cover the synthetic past occurrence: '.$wpdb->last_error);
+dzn_u_fix_rate($teacherD,array('scope_kind'=>'teacher','course_scope_id'=>0,'amount_minor'=>11000,'currency'=>'AUD','effective_from'=>gmdate('Y-m-d H:i:s',time()-9000),'compensation_basis'=>'per_session'),'ts-rate-d');
 $outcomeLessStart=gmdate('Y-m-d H:i:s',time()-7200);
 $outcomeLessEnd=gmdate('Y-m-d H:i:s',time()-5400);
 $nowLegacy=gmdate('Y-m-d H:i:s');

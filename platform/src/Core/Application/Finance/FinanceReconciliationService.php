@@ -154,10 +154,16 @@ final class FinanceReconciliationService {
                     }else{
                         (new \Delnavazan\Platform\Core\Application\Finance\DeliveryFinancePropagationService())->assertStatementBlockerRepaired((int)($exception->lesson_id??0),$propagationReason);
                     }
-                }catch(FinanceRefusalException $guardError){
+                }catch(\Throwable $guardError){
                     // Converge the refused resolution on the exact exception row being resolved instead
-                    // of creating a second teacher-less exception with a different fingerprint.
-                    throw new FinanceRefusalException($guardError->reasonCode(),$guardError->summary(),$guardScope,$guardError);
+                    // of creating a second teacher-less exception with a different fingerprint. A
+                    // declared integrity/read failure converts to a refusal; non-refusal persistence
+                    // failures remain raw errors.
+                    $guardRefusal=FinanceSupport::refusalFrom($guardError);
+                    if($guardRefusal instanceof FinanceRefusalException){
+                        throw new FinanceRefusalException($guardRefusal->reasonCode(),$guardRefusal->summary(),$guardScope,$guardRefusal);
+                    }
+                    throw $guardError;
                 }
             }
             $note=(string)($input['resolution_note']??'');

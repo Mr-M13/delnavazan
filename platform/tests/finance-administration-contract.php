@@ -345,6 +345,8 @@ $contains($read('src/Core/Application/Finance/FinanceReconciliationService.php')
     'assertStatementBlockerRepaired',
     'DeliveryFinancePropagationService::STATEMENT_BLOCKERS',
     '$guardScope',
+    'catch(\\Throwable $guardError)',
+    'FinanceSupport::refusalFrom($guardError)',
     'teacher_id',
     'statement_id',
     'snapshot_id',

@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Core\Application\Finance\Statements;
 
 use Delnavazan\Platform\Core\Application\Finance\{FinancePolicyService,FinanceSupport};
+use Delnavazan\Platform\Core\Infrastructure\Repository\FinanceStatementRepository;
 use Delnavazan\Platform\Core\Infrastructure\Repository\StatementBatchRunRepository;
 use Delnavazan\Platform\Core\Support\Identifier;
 use Delnavazan\Platform\Core\Support\PersianCalendar;
@@ -28,10 +29,12 @@ final class TeacherStatementScheduleService {
 
     public function __construct(
         private ?TeacherStatementBatchService $batch = null,
-        private ?StatementBatchRunRepository $runs = null
+        private ?StatementBatchRunRepository $runs = null,
+        private ?FinanceStatementRepository $statements = null
     ) {
         $this->batch ??= new TeacherStatementBatchService();
         $this->runs ??= new StatementBatchRunRepository();
+        $this->statements ??= new FinanceStatementRepository();
     }
 
     public static function register(): void {
@@ -108,36 +111,36 @@ final class TeacherStatementScheduleService {
                 if (!$can(self::VIEW_CAPABILITY)) $blockers[] = 'actor_view_capability_missing';
             }
         }
-        global $wpdb;
-        $p = $wpdb->prefix . 'dzn_';
-        $wpdb->last_error = '';
-        $openBlocking = $wpdb->get_var("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE state='open' AND severity='blocking'");
         $openCount = null;
-        if ($wpdb->last_error !== '' || $openBlocking === null || preg_match('/^[0-9]+$/D', (string) $openBlocking) !== 1) {
-            $blockers[] = 'readiness_read_failed';
-        } else {
-            $openCount = (int) $openBlocking;
+        try {
+            $openCount = $this->statements->openBlockingExceptionCount();
             if ($openCount > 0) $blockers[] = 'open_blocking_finance_exceptions';
+        } catch (\Throwable $error) {
+            $blockers[] = 'readiness_read_failed';
         }
         $month = null;
         $notReady = null;
         $now = gmdate('Y-m-d H:i:s');
         try {
-            $binding = StatementPeriod::resolve(new FinancePolicyService(), $now);
+            $binding = StatementPeriod::resolve(new FinancePolicyService(), $now, true);
             $period = PersianCalendar::previousMonthForInstant($now, StatementPeriod::boundaryTimezone($binding['timezone']));
             $month = (string) ($period['key'] ?? '');
             $batch = $this->batch ??= new TeacherStatementBatchService();
             $preview = $batch->previewPeriod($batch->persianPeriod($month, $binding));
             $notReady = 0;
+            $previewReadFailed = false;
             foreach ((array) ($preview['teachers'] ?? array()) as $teacher) {
+                $reason = trim((string) ($teacher['reason'] ?? ''));
                 if ((int) ($teacher['missing_count'] ?? 0) > 0
                     || count((array) ($teacher['missing'] ?? array())) > 0
                     || (int) ($teacher['pending_lessons'] ?? 0) > 0
-                    || !empty($teacher['reason'])) {
+                    || $reason !== '') {
                     $notReady++;
                 }
+                if ($reason === 'upstream_aggregate_invalid') $previewReadFailed = true;
             }
             if ($notReady > 0) $blockers[] = 'previous_period_not_ready';
+            if ($previewReadFailed) $blockers[] = 'readiness_preview_failed';
         } catch (\Throwable $error) {
             $blockers[] = 'readiness_preview_failed';
         }
@@ -234,7 +237,12 @@ final class TeacherStatementScheduleService {
         $result = array();
         try {
             $result = $this->batch->runPeriod($period, array('issue' => '', 'email' => ''), 'scheduled-draft:' . $runKey . ':' . $runId);
-            $state = 'completed'; $errorCode = null;
+            $readFailure = false;
+            foreach ((array) ($result['teachers'] ?? array()) as $teacher) {
+                if ((string) ($teacher['reason'] ?? '') === 'upstream_aggregate_invalid') { $readFailure = true; break; }
+            }
+            $state = $readFailure ? 'failed' : 'completed';
+            $errorCode = $readFailure ? 'upstream_aggregate_invalid' : null;
         } catch (\Throwable $error) {
             $state = 'failed'; $errorCode = preg_match('/^[a-z0-9_]{3,64}$/D', trim($error->getMessage())) === 1 ? trim($error->getMessage()) : 'statement_batch_failed';
         }

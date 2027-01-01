@@ -45,7 +45,7 @@ final class FinanceStatementRepository extends FinanceRepository {
         return $this->latestEmailEvent($statementId)!==null;
     }
     public function liveInPeriod(int $teacherId,string $startUtc,string $endUtc,int $excludeId=0,bool $lock=false):array{
-        return $this->many("SELECT * FROM {$this->p}finance_statements WHERE teacher_id=%d AND state IN ('draft','issued','paid') AND id<>%d AND period_start_utc<%s AND period_end_utc>%s".($lock?' FOR UPDATE':''),$teacherId,$excludeId,$endUtc,$startUtc);
+        return $this->manyChecked("SELECT * FROM {$this->p}finance_statements WHERE teacher_id=%d AND state IN ('draft','issued','paid') AND id<>%d AND period_start_utc<%s AND period_end_utc>%s".($lock?' FOR UPDATE':''),$teacherId,$excludeId,$endUtc,$startUtc);
     }
     public function nextVersion(int $teacherId,string $startUtc,string $endUtc):int{
         return (int)$this->value("SELECT COALESCE(MAX(statement_version),0)+1 FROM {$this->p}finance_statements WHERE teacher_id=%d AND period_start_utc=%s AND period_end_utc=%s",$teacherId,$startUtc,$endUtc);
@@ -117,7 +117,7 @@ final class FinanceStatementRepository extends FinanceRepository {
     public function insertCommand(array $data):int{return $this->insert('finance_statement_commands',$data,'Statement command persistence failed');}
     /** Candidate Lessons of one Teacher with their recorded anchors; the period filter is applied in PHP. */
     public function candidateLessons(int $teacherId):array{
-        return $this->many("SELECT lesson.id AS lesson_id,lesson.lesson_type,lesson.record_model,lesson.lifecycle_state,lesson.status AS legacy_status,lesson.archived_at,lesson.enrolment_id,lesson.term_id,lesson.course_id,lesson.teacher_assignment_id,outcome.occurrence_starts_at_utc AS outcome_starts,canonical_schedule.starts_at_utc AS canonical_starts,legacy_schedule.starts_at_utc AS legacy_starts FROM {$this->p}lessons lesson LEFT JOIN {$this->p}canonical_lesson_delivery_outcomes outcome ON outcome.lesson_id=lesson.id AND outcome.applicable_slot=1 LEFT JOIN {$this->p}canonical_lesson_schedule_versions canonical_schedule ON canonical_schedule.lesson_id=lesson.id AND canonical_schedule.applicable_slot=1 LEFT JOIN {$this->p}lesson_schedule_versions legacy_schedule ON legacy_schedule.lesson_id=lesson.id AND legacy_schedule.id=lesson.current_schedule_version_id AND legacy_schedule.superseded_at IS NULL WHERE lesson.teacher_id=%d AND lesson.activity_type<>'test' AND NOT EXISTS (SELECT 1 FROM {$this->p}commercial_term_funding_plans plan WHERE plan.term_id=lesson.term_id AND EXISTS (SELECT 1 FROM {$this->p}commercial_obligation_settlements settlement INNER JOIN {$this->p}commercial_offer_obligations obligation ON obligation.id=settlement.obligation_id WHERE obligation.offer_id=plan.offer_id AND settlement.provider_mode NOT IN ('live','manual','platform')))",$teacherId);
+        return $this->manyChecked("SELECT lesson.id AS lesson_id,lesson.lesson_type,lesson.record_model,lesson.lifecycle_state,lesson.status AS legacy_status,lesson.archived_at,lesson.enrolment_id,lesson.term_id,lesson.course_id,lesson.teacher_assignment_id,outcome.occurrence_starts_at_utc AS outcome_starts,canonical_schedule.starts_at_utc AS canonical_starts,legacy_schedule.starts_at_utc AS legacy_starts FROM {$this->p}lessons lesson LEFT JOIN {$this->p}canonical_lesson_delivery_outcomes outcome ON outcome.lesson_id=lesson.id AND outcome.applicable_slot=1 LEFT JOIN {$this->p}canonical_lesson_schedule_versions canonical_schedule ON canonical_schedule.lesson_id=lesson.id AND canonical_schedule.applicable_slot=1 LEFT JOIN {$this->p}lesson_schedule_versions legacy_schedule ON legacy_schedule.lesson_id=lesson.id AND legacy_schedule.id=lesson.current_schedule_version_id AND legacy_schedule.superseded_at IS NULL WHERE lesson.teacher_id=%d AND lesson.activity_type<>'test' AND NOT EXISTS (SELECT 1 FROM {$this->p}commercial_term_funding_plans plan WHERE plan.term_id=lesson.term_id AND EXISTS (SELECT 1 FROM {$this->p}commercial_obligation_settlements settlement INNER JOIN {$this->p}commercial_offer_obligations obligation ON obligation.id=settlement.obligation_id WHERE obligation.offer_id=plan.offer_id AND settlement.provider_mode NOT IN ('live','manual','platform')))",$teacherId);
     }
     /**
      * Teachers with at least one candidate Lesson anchored inside the period.
@@ -129,7 +129,7 @@ final class FinanceStatementRepository extends FinanceRepository {
      * @return list<object>
      */
     public function teachersWithWork(string $startUtc, string $endUtc): array {
-        return $this->many(
+        return $this->manyChecked(
             "SELECT lesson.teacher_id,COUNT(*) lesson_count,
                     COALESCE(teacher.display_name,'') teacher_name,
                     COALESCE(teacher.reference_code,'') teacher_reference,
@@ -150,6 +150,13 @@ final class FinanceStatementRepository extends FinanceRepository {
             $startUtc,
             $endUtc
         );
+    }
+
+    /** Decisive count of open blocking Finance exceptions: read failure is never mistaken for zero. */
+    public function openBlockingExceptionCount(): int {
+        $value=$this->valueChecked("SELECT COUNT(*) FROM {$this->p}finance_exceptions WHERE state='open' AND severity='blocking'");
+        if(!is_numeric($value)||preg_match('/^[0-9]+$/D',(string)$value)!==1)throw new \RuntimeException('upstream_aggregate_invalid');
+        return (int)$value;
     }
 
     /** §10.5 rule 9: the open blocking exceptions of one Teacher within the period's scope. */

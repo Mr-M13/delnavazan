@@ -122,6 +122,10 @@ final class DznWorkerHealthWpdb {
         }
         return false;
     }
+    public function query(string $sql) {
+        $this->last_error = '';
+        return true;
+    }
     public function get_var(string $sql) {
         $this->last_error = '';
         if (str_contains($sql, 'GET_LOCK')) {
@@ -154,6 +158,11 @@ final class DznWorkerHealthWpdb {
     public function get_results(string $sql): array {
         $this->last_error = '';
         $table = $this->tableName($sql);
+        if ($table === 'wp_dzn_lessons') {
+            if (isset($this->throwTables[$table])) throw new RuntimeException('simulated read failure for ' . $table);
+            if ($this->failIfRequested($table)) return array();
+            return array();
+        }
         if ($table === 'wp_dzn_booking_request_waiting_entries') {
             if ($this->waitingQueryFail) {
                 $this->last_error = 'query_failed';
@@ -189,6 +198,9 @@ final class DznWorkerHealthWpdb {
     }
     public function get_row(string $sql, string $output = OBJECT) {
         $this->last_error = '';
+        $table = $this->tableName($sql);
+        if ($table !== '' && isset($this->throwTables[$table])) throw new RuntimeException('simulated read failure for ' . $table);
+        if ($table === 'wp_dzn_finance_policies' || $table === 'wp_dzn_finance_statement_batch_runs') return null;
         if (!str_contains($sql, 'FROM wp_dzn_booking_requests r')) {
             $this->last_error = 'unexpected_get_row';
             return null;
@@ -271,12 +283,22 @@ function apply_filters(string $hook, $value, ...$args) {
     return $value;
 }
 function current_user_can(string $capability): bool {
+    if (in_array($capability, array('dzn_view_finance_authority', 'dzn_manage_finance_statements'), true)) {
+        return get_current_user_id() === 2;
+    }
     return in_array($capability, array('dzn_view_diagnostics', 'manage_options'), true);
 }
 function get_users(array $args = array()): array { return array(); }
-function user_can($user, string $capability): bool { return false; }
-function get_current_user_id(): int { return 1; }
-function wp_set_current_user(int $userId): int { return $userId; }
+function user_can($user, string $capability): bool {
+    $id = is_object($user) ? (int) ($user->ID ?? 0) : (int) $user;
+    return $id === 2 && in_array($capability, array('dzn_view_finance_authority', 'dzn_manage_finance_statements'), true);
+}
+function get_userdata($userId) {
+    if ((int) $userId === 2) return (object) array('ID' => 2, 'user_status' => 0);
+    return false;
+}
+function get_current_user_id(): int { return (int) ($GLOBALS['dzn_w_health_current_user_id'] ?? 1); }
+function wp_set_current_user(int $userId): int { $GLOBALS['dzn_w_health_current_user_id'] = $userId; return $userId; }
 
 spl_autoload_register(static function (string $class): void {
     $prefix = 'Delnavazan\\Platform\\';
@@ -309,6 +331,7 @@ $reset = static function (?int $installedAt = null) use ($now): void {
     $GLOBALS['dzn_w_health_environment'] = 'local';
     $GLOBALS['dzn_w_health_filters'] = array();
     $GLOBALS['dzn_w_health_fail_update_option'] = '';
+    $GLOBALS['dzn_w_health_current_user_id'] = 1;
     $GLOBALS['wpdb']->tables = array();
     $GLOBALS['wpdb']->failTables = array();
     $GLOBALS['wpdb']->throwTables = array();
@@ -692,9 +715,11 @@ $scheduleRequired($now);
 $GLOBALS['dzn_w_health_scheduled'][$stmtHook] = $now + 60;
 $GLOBALS['dzn_w_health_options'][\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::OPTION_ENABLED] = '1';
 $GLOBALS['dzn_w_health_options'][\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::ACTOR_OPTION] = '2';
-add_action($stmtHook, static function (): void { do_action(\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::FAILED_ACTION, 'statement_batch_failed'); }, 10, 0);
+$GLOBALS['wpdb']->throwTables['wp_dzn_finance_statement_batch_runs'] = true;
+add_action($stmtHook, array(\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::class, 'runDue'), 10, 0);
 do_action($stmtHook);
 unset($GLOBALS['dzn_w_health_actions'][$stmtHook][10]);
+$GLOBALS['wpdb']->throwTables = array();
 $caughtFailure = $rowFor($stmtHook, time());
 $fail($caughtFailure['state'] === 'failed' && $caughtFailure['last_worker_outcome'] === 'failed', 'Caught monthly statement failure must not become worker success');
 $fail($caughtFailure['last_error_code'] === 'dzn_monthly_statement_draft_failed' && $caughtFailure['last_callback_completed_at'] !== null && $caughtFailure['last_success_at'] === null, 'Caught failure must retain failure signal and callback completion separately');
@@ -748,6 +773,19 @@ $skippedWorker = $rowFor($stmtHook, time());
 $fail($skippedWorker['state'] === 'skipped' && $skippedWorker['last_error_code'] === 'actor_unconfigured', 'Actionable monthly skip must remain distinct and visible');
 $skippedSummary = (new WorkerHealthService())->summary($now);
 $fail(in_array('teacher_statement.schedule', $skippedSummary['attention_ids'], true), 'Actionable skip must raise attention');
+
+$reset($now - 1000);
+$scheduleRequired($now);
+$GLOBALS['dzn_w_health_scheduled'][$stmtHook] = $now + 60;
+$GLOBALS['dzn_w_health_options'][\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::OPTION_ENABLED] = '1';
+$GLOBALS['dzn_w_health_options'][\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::ACTOR_OPTION] = '2';
+$GLOBALS['wpdb']->failTables['wp_dzn_finance_exceptions'] = true;
+add_action($stmtHook, array(\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementScheduleService::class, 'runDue'), 10, 0);
+do_action($stmtHook);
+unset($GLOBALS['dzn_w_health_actions'][$stmtHook][10]);
+$GLOBALS['wpdb']->failTables = array();
+$readinessBlockedWorker = $rowFor($stmtHook, time());
+$fail($readinessBlockedWorker['state'] === 'skipped' && $readinessBlockedWorker['last_error_code'] === 'readiness_blocked', 'Readiness-blocked monthly statement run must emit the actionable skip outcome through the real callback');
 
 /* Payment retention failure maps into the Finance maintenance hook outcome. */
 $reset($now - 1000);

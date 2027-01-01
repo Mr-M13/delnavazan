@@ -37,6 +37,13 @@ abstract class FinanceRepository {
         if($wpdb->last_error!==''||!is_array($rows))throw new \RuntimeException('upstream_aggregate_invalid');
         return $rows;
     }
+    /** Decisive scalar read: a failed query is never mistaken for zero/null. */
+    protected function valueChecked(string $sql,...$args):mixed{
+        global $wpdb;$wpdb->last_error='';
+        $value=$wpdb->get_var($args===array()?$sql:$wpdb->prepare($sql,...$args));
+        if($wpdb->last_error!==''||$value===null)throw new \RuntimeException('upstream_aggregate_invalid');
+        return $value;
+    }
     protected function insert(string $table,array $data,string $message):int{return FinanceSupport::insertRow($table,$data,$message);}
     protected function cas(string $table,array $values,array $where,string $message):int{return FinanceSupport::compareAndSwap($table,$values,$where,$message);}
     /** Assign the stable public handle of a row once, immediately after its first insert. */

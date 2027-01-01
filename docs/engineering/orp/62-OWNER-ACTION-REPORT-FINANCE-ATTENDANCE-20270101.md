@@ -4,6 +4,8 @@
 **Authority:** DZN-ORP-001; AGENTS.md v3.2
 **No secrets are requested or included here. AI sessions must not dispatch operator-only workflows or handle attestation tokens.**
 
+**Revision-status notice (2027-01-01, see record 63):** the expected revision shown in §A is historical (report time). Current verified production is build `main-2073f5105d11` (SHA `2073f5105d11282c9281457fabe8f74adaf925e8`) and current `main` is `1d2b89973ecb885a238025a6418539714ba2408c`; re-establish exact current-main/deployed alignment under governance before any later authorised dispatch. All operator and owner decision items in this report remain open.
+
 ## A. Operator-only reschedule actor provisioning (PR #1468)
 
 Before executing, verify that the target SHA is still current authorised `main` and deployed production:

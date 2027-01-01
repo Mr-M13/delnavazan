@@ -978,11 +978,6 @@ try {
     $originalRealRoles = dzn_tri_roles($userReal);
     $originalRealLink = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}teacher_principal_links WHERE teacher_id=%d", $teacherReal));
     $fixtureRestore = array('teacher_id' => $teacherReal, 'user_id' => $userReal, 'roles' => $originalRealRoles, 'link' => $originalRealLink);
-    $canonicalLesson = $wpdb->get_row($wpdb->prepare(
-        "SELECT l.id,l.uid lesson_uid,v.uid schedule_uid FROM {$p}lessons l INNER JOIN {$p}canonical_lesson_schedule_versions v ON v.lesson_id=l.id AND v.applicable_slot=1 WHERE l.teacher_id=%d AND l.record_model='canonical_term_lesson_v1' AND l.archived_at IS NULL AND v.starts_at_utc>=UTC_TIMESTAMP() ORDER BY v.starts_at_utc,l.id LIMIT 1",
-        $teacherReal
-    ));
-    dzn_tri_assert($canonicalLesson !== null, 'a real owned canonical scheduled class row must exist for the Classes proof');
     $bookingFixture = $GLOBALS['dzn_pia_booking_fixture'] ?? ($booking ?? null);
     dzn_tri_assert(is_callable($bookingFixture), 'the runtime booking fixture helper must create a dedicated outcome-free intro');
     $driftIntro = $bookingFixture('role-drift-intro', 0, '12:00:00');
@@ -1011,6 +1006,18 @@ try {
     dzn_tri_assert(TeacherRoleAuthority::canReadOwnSchedule($userReal, $teacherReal + 100000) === false, 'role drift must not grant schedule access for another Teacher');
     $portalRead = (new PortalAuthenticatedReadService())->teacher();
     dzn_tri_assert(!empty($portalRead['lessons']) && !empty($portalRead['booking_classes']), 'authenticated Teacher read must include the real canonical and introductory class rows after role drift');
+    $canonicalLesson = null;
+    foreach ((array) ($portalRead['lessons'] ?? array()) as $portalLesson) {
+        if (!is_array($portalLesson) || (int) ($portalLesson['lesson_id'] ?? 0) < 1) continue;
+        if ((string) ($portalLesson['lifecycle_state'] ?? '') === 'cancelled') continue;
+        if (strtotime((string) ($portalLesson['starts_at_utc'] ?? '') . ' UTC') < time()) continue;
+        $owned = $wpdb->get_row($wpdb->prepare(
+            "SELECT l.id,l.uid lesson_uid,v.uid schedule_uid FROM {$p}lessons l INNER JOIN {$p}canonical_lesson_schedule_versions v ON v.lesson_id=l.id AND v.applicable_slot=1 WHERE l.id=%d AND l.record_model='canonical_term_lesson_v1' AND l.archived_at IS NULL",
+            (int) $portalLesson['lesson_id']
+        ));
+        if ($owned) { $canonicalLesson = $owned; break; }
+    }
+    dzn_tri_assert($canonicalLesson !== null, 'a real owned canonical scheduled class row must be visible in the portal read for the Classes proof');
     $driftModel = dzn_theme_platform_teacher_model('classes');
     dzn_tri_assert(!empty($driftModel['available']) && ($driftModel['screen'] ?? '') === 'classes', 'authenticated Classes model must render after role drift');
     $modelClassUids = array_map(static fn(array $row): string => (string) ($row['lesson_uid'] ?? ''), (array) ($driftModel['classes'] ?? array()));

@@ -51,6 +51,24 @@ No workflow uses `rsync`; no SSH connection reuse/`ControlMaster` multiplexing i
 
 **Concurrency between workflows:** some deploy/corrective/provisioning workflows share the non-cancelling `delnavazan-production-deploy` concurrency group; several diagnostics/other workflows use separate groups and can overlap across workflows. No workflow job opens concurrent SSH connections.
 
-## 3. Forwardable owner message
+## 4. 2027-01-01 canonical deployment blocker — three failed pre-connect attempts (update 2027-01-02)
+
+The pending release of merged PR #1484 (main `100e24eab71fa9ff3b574cda4fc284d748f55493`, migration 104 / Schema 67) was attempted three times through the canonical guarded `deploy-production.yml` workflow from `main`. All three attempt steps failed before TCP establishment/authentication with SSH `Connection timed out` after `ConnectTimeout 20` and `scp: Connection closed`, exit 255. `source-gate` passed in each run; no remote command or production mutation occurred and no backup/deployment record was produced. Production remains on the previous successfully deployed `main-a18f8ec88f57` / schema 66.
+
+| Run / UTC creation | Deploy SSH timeout UTC | Observed runner public IPv4 | Connectivity evidence / probe UTC | Result |
+|---|---|---|---|---|
+| `53157932039` · `2027-01-01T15:20:52Z` | `15:21:52.978Z` | `3.41.210.122` | captured `15:21:25.856Z`–`15:21:30.923Z`; probe started `15:21:25.918Z`, finished `15:21:30.923Z`, 5005 ms `connect_timeout`, `confirmed_pre_connect` | FAIL exit 255; no mutation |
+| `53158125079` · `2027-01-01T15:22:29Z` | `15:23:29.501Z` | `3.42.157.25` | captured `15:23:02.096Z`–`15:23:07.241Z`; probe started `15:23:02.236Z`, finished `15:23:07.240Z`, 5004 ms `connect_timeout`, `confirmed_pre_connect` | FAIL exit 255; no mutation |
+| `53158322580` · `2027-01-01T15:24:09Z` | `15:25:06.257Z` | `3.42.157.138` | captured `15:24:38.757Z`–`15:24:43.912Z`; probe started `15:24:38.907Z`, finished `15:24:43.912Z`, 5005 ms `connect_timeout`, `confirmed_pre_connect` | FAIL exit 255; no mutation |
+
+All three samples resolved `cp119.hosting-cloud.net` to `103.119.110.199` (IPv4; DNS 13–21 ms), IPv6 discovery unavailable, proxy environment absent. Exact failure text in each deploy log: `ssh: connect to host cp119.hosting-cloud.net port 22: Connection timed out` / `scp: Connection closed`.
+
+### Source-address pattern (observation only — no established root cause)
+
+- Observed pre-connect failures now include runner addresses `3.41.210.122` (15:21Z), `3.42.157.25` (15:23Z), `3.42.157.138` (15:24Z), plus earlier `3.41.210.70` (09:55Z), `3.42.157.175` (13:46Z), and `20.64.67.80` (13:46Z). Successful observed connections include `4.155.199.81` (09:42Z) and `52.157.32.193` (11:16Z).
+- Several failures cluster in `3.41.210.0/24` and `3.42.157.0/24` across separate ephemeral runners, but failures also occur from `20.64.67.80`, and only a small number of successful IP samples exist. GitHub-hosted runners use shared ephemeral Azure/public pools; availability can also vary by route, time, provider edge state, admission/rate limits or pool filtering. This sample is **not** sufficient to establish a CIDR block, provider-wide filtering rule or specific source-address cause; provider edge/host logs are required. Broad allowlisting of GitHub `/meta` CIDRs remains unacceptable.
+- **Retry suspension:** no fourth deployment attempt is to be dispatched until meaningful new connectivity evidence (for example a successful fresh TCP/22 probe/SSH from a production workflow) or provider confirmation is received. Do not dispatch connectivity-only sampling; collect samples passively only during necessary authorised workflows.
+
+## 5. Forwardable owner message
 
 A concise copy-paste message with the three observed samples and the grouped connection counts is preserved at `.opencode/DREAMIT-HOST-FORWARD-MESSAGE-20270101.md` (owner artifact; not committed). This record is the durable sanitized evidence reference.

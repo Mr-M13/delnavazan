@@ -25,6 +25,45 @@ $assert(!str_contains($policy, 'wp_') && !str_contains($policy, 'get_option'), '
 $contains($controller, array("PAGE = 'dzn-emergency-continuity'", "CAPABILITY = 'manage_options'", 'ACTION_START', 'ACTION_EXEMPT', 'ACTION_UNEXEMPT', 'ACTION_REOPEN', 'check_admin_referer(', 'EmergencySuspensionService::start(', 'EmergencySuspensionService::exemptTeacher(', 'EmergencySuspensionService::removeExemption(', 'EmergencySuspensionService::reopen('), 'administrator page/actions');
 $contains($bootstrap, array('EmergencyContinuityController::register();'), 'controller registered');
 
+$shell = $read('src/Admin/Controller/AdminShellController.php');
+$dashboard = $read('src/Admin/Controller/AcademyOperationsController.php');
+$configurationRuntime = $read('src/Core/Configuration/ConfigurationRuntime.php');
+$bookingTheme = $read('../theme/inc/booking.php');
+$bookingJs = $read('../theme/assets/js/booking.js');
+$contains($shell, array(
+    "'configuration' => ['Configuration Centre', [",
+    "['Configuration Centre', 'dzn-configuration', 'dzn_view_configuration']",
+    "['Emergency Continuity', EmergencyContinuityController::PAGE, EmergencyContinuityController::CAPABILITY]",
+    "'dzn-emergency-continuity' => 'configuration'",
+), 'Emergency Continuity must be a permanent visible Configuration Centre destination with its existing capability');
+$contains($dashboard, array(
+    'EmergencySuspensionService::status()',
+    'emergencySuspensionIndicator()',
+    'data-dzn-emergency-indicator="active"',
+    'EmergencyContinuityController::PAGE',
+    'current_user_can(EmergencyContinuityController::CAPABILITY)',
+    'Open Emergency Continuity',
+), 'Academy dashboard must show the active suspension indicator with an authorised direct link');
+$contains($configurationRuntime, array(
+    'emergencySuspensionAnnouncement',
+    'EmergencySuspensionService',
+    'data-dzn-emergency-announcement="public"',
+    "self::emergencySuspensionAnnouncement('public')",
+    'self::emergencySuspensionAnnouncement($audience)',
+    'if (!$class::isActive()) return null;',
+), 'Public and portal emergency suspension announcements must derive read-only from the single suspension authority');
+$contains($bookingTheme, array(
+    'dzn_theme_booking_intake_suspended',
+    'EmergencySuspensionService',
+    'intakePaused()',
+    'data-intake-suspended="1"',
+    'ثبت درخواست جدید کلاس آشنایی تا اطلاع بعدی موقتاً متوقف شده است',
+), 'Public booking route must show truthful suspension notice instead of a disabled form');
+$contains($bookingJs, array(
+    'booking_intake_suspended:',
+    'ثبت درخواست جدید کلاس آشنایی موقتاً متوقف شده است',
+), 'Public booking JavaScript must render a clear message for a suspended intake response');
+
 $lessonRepo = $read('src/Core/Infrastructure/Repository/CanonicalLessonAuthorityRepository.php');
 $lessonWorker = $read('src/Integrations/LessonCompletionAutomationWorker.php');
 $lessonPolicy = $read('src/Core/Application/CanonicalLessonCompletionPolicy.php');

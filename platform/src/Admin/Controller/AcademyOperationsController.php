@@ -8,6 +8,7 @@ use Delnavazan\Platform\Core\Application\AcademyDashboardReadService;
 use Delnavazan\Platform\Core\Application\AcademyJourneyReadService;
 use Delnavazan\Platform\Core\Application\AcademySnapshotReadService;
 use Delnavazan\Platform\Core\Application\CoreReadService;
+use Delnavazan\Platform\Core\Application\EmergencySuspensionService;
 use Delnavazan\Platform\Core\Application\EnrolmentWorkspaceReadService;
 use Delnavazan\Platform\Core\Application\NotificationDiagnosticsReadService;
 use Delnavazan\Platform\Core\Application\NotificationRule;
@@ -34,6 +35,7 @@ final class AcademyOperationsController {
         $summary = (new AcademyDashboardReadService())->summary();
         $snapshot = (new AcademySnapshotReadService())->snapshot();
         echo '<div class="wrap dzn-academy-dashboard"><h1>Overview</h1>';
+        self::emergencySuspensionIndicator();
         // Every clock on this page reads the Academy time zone. When no Academy zone is recorded
         // the resolver falls back to the WordPress site timezone, so name that inheritance here
         // instead of showing site time as if it were the Academy policy.
@@ -46,6 +48,30 @@ final class AcademyOperationsController {
         if (AcademyDashboardScreen::shows('coverage')) self::coveragePanel();
         if (current_user_can(Menu::ENROLMENT_WORKSPACE_CAP)) EnrolmentWorkspaceView::modal();
         echo '</div>';
+    }
+
+    /**
+     * Visible emergency continuity status while teaching suspension (or its fail-closed corrupt
+     * state) is active. The indicator is read-only and links only authorised administrators to
+     * the existing Emergency Continuity authority; it never duplicates or mutates suspension state.
+     */
+    private static function emergencySuspensionIndicator(): void {
+        $status = EmergencySuspensionService::status();
+        if (empty($status['active'])) return;
+        $corrupt = !empty($status['corrupt']);
+        $suspension = is_array($status['suspension'] ?? null) ? $status['suspension'] : null;
+        echo '<aside class="notice notice-warning dzn-emergency-indicator" role="status" data-dzn-emergency-indicator="active">';
+        echo '<p><strong>' . ($corrupt ? 'Emergency continuity — fail-closed protection active' : 'Emergency continuity — teaching suspension active') . '</strong>';
+        if ($suspension !== null && !empty($suspension['started_at_utc'])) {
+            echo ' <span>Started ' . esc_html((string) $suspension['started_at_utc']) . ' UTC.</span>';
+        }
+        if ($suspension !== null) {
+            echo ' <span>' . esc_html(number_format_i18n(count((array) ($suspension['exemptions'] ?? array())))) . ' teacher exemption(s).</span>';
+        }
+        if (current_user_can(EmergencyContinuityController::CAPABILITY)) {
+            echo ' <a href="' . esc_url(admin_url('admin.php?page=' . EmergencyContinuityController::PAGE)) . '">Open Emergency Continuity</a>';
+        }
+        echo '</p></aside>';
     }
 
     /**

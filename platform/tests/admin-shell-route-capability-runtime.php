@@ -19,6 +19,7 @@ if ( ! function_exists( 'sanitize_key' ) ) { function sanitize_key( string $valu
 if ( ! function_exists( 'wp_unslash' ) ) { function wp_unslash( string $value ): string { return $value; } }
 
 require_once dirname( __DIR__ ) . '/src/Admin/Controller/Menu.php';
+require_once dirname( __DIR__ ) . '/src/Admin/Controller/EmergencyContinuityController.php';
 require_once dirname( __DIR__ ) . '/src/Admin/Controller/AdminShellController.php';
 
 $shell = new ReflectionClass( \Delnavazan\Platform\Admin\Controller\AdminShellController::class );
@@ -94,6 +95,28 @@ foreach ( $submenu['dzn-platform'] as $item ) {
     if ( $item[2] === 'dzn-teachers-menu' ) $teacherAllowed = current_user_can( $item[1] );
 }
 if ( $teacherAllowed ) throw new RuntimeException( 'Restricted operator can resolve an unauthorized teacher route.' );
+
+// Emergency Continuity is a visible Configuration Centre item for administrators with its
+// existing manage_options capability, and stays hidden from configuration-only operators.
+$GLOBALS['dzn_shell_test_caps'] = array( 'dzn_view_configuration', 'manage_options' );
+$_GET['page'] = 'dzn-emergency-continuity';
+ob_start();
+\Delnavazan\Platform\Admin\Controller\AdminShellController::renderNavigation();
+$emergencyHtml = ob_get_clean();
+if ( ! str_contains( $emergencyHtml, 'page=dzn-emergency-continuity' )
+    || ! str_contains( $emergencyHtml, 'Emergency Continuity' )
+    || ! str_contains( $emergencyHtml, 'page=dzn-configuration' )
+    || ! str_contains( $emergencyHtml, 'dzn-admin-shell__subtabs' ) ) {
+    throw new RuntimeException( 'Emergency Continuity must be visible as a Configuration Centre item with a direct route.' );
+}
+$GLOBALS['dzn_shell_test_caps'] = array( 'dzn_view_configuration' );
+$_GET['page'] = 'dzn-configuration';
+ob_start();
+\Delnavazan\Platform\Admin\Controller\AdminShellController::renderNavigation();
+$configurationOnlyHtml = ob_get_clean();
+if ( str_contains( $configurationOnlyHtml, 'page=dzn-emergency-continuity' ) ) {
+    throw new RuntimeException( 'Configuration-only operators must not see the manage_options Emergency Continuity item.' );
+}
 
 // Academy is one combined page with no second navigation row.
 $GLOBALS['dzn_shell_test_caps'] = array( 'dzn_view_booking_requests' );

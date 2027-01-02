@@ -33,7 +33,7 @@ code="$(tail -n +2 "$payload" | base64 | tr -d '\n')"
 [[ -n "$code" ]] || { echo 'Release diagnostic payload is empty.' >&2; exit 1; }
 
 run_diagnostic() {
-  local label="$1" student_reference="${2:-}" operator_user_id="${3:-}"
+  local label="$1" student_reference="${2:-}" operator_user_id="${3:-}" exposure_start_utc="${4:-}"
   local out="$state_dir/$label.json"
   local err="$state_dir/$label.err"
   local chunk_size=48000
@@ -51,6 +51,9 @@ run_diagnostic() {
   fi
   if [[ -n "$operator_user_id" ]]; then
     diag_env+=("DZN_DIAGNOSTIC_OPERATOR_USER_ID=$operator_user_id")
+  fi
+  if [[ -n "$exposure_start_utc" ]]; then
+    diag_env+=("DZN_DIAGNOSTIC_EXPOSURE_START_UTC=$exposure_start_utc")
   fi
   if ! dzn_wp_env "${diag_env[@]}" -- --skip-plugins --skip-themes "$cron_guard" eval 'eval(base64_decode(implode("", array_map(static fn($i) => getenv("DZN_DIAGNOSTIC_CODE_" . $i), range(1, (int) getenv("DZN_DIAGNOSTIC_CODE_COUNT"))))));' >"$out" 2>"$err"; then
     cat "$out" "$err" >&2
@@ -151,6 +154,15 @@ run_diagnostic backup_recovery
 helper_run snapshot "$state_dir/backup-recovery.after.json"
 assert_snapshot_equal "$state_dir/backup-recovery.before.json" "$state_dir/backup-recovery.after.json" backup_recovery
 
+# Synthetic emergency-suspension fixture: proves the read-only diagnostic reports the
+# activated suspension, audit event, wait-list preservation and protection surfaces without writing.
+helper_run bcp_fixture "$state_dir/bcp-fixture.json"
+helper_run snapshot "$state_dir/bcp_suspension.before.json"
+run_diagnostic bcp_suspension "" "" "2027-01-01T00:00:00Z"
+helper_run snapshot "$state_dir/bcp_suspension.after.json"
+assert_snapshot_equal "$state_dir/bcp_suspension.before.json" "$state_dir/bcp_suspension.after.json" bcp_suspension
+helper_run bcp_cleanup "$state_dir/bcp-cleanup.json"
+
 # Optional student payment/entitlement verification fixture. Runs before break_reads so every
 # new SELECT shape is parsed/executed against the real disposable schema and the snapshot proof
 # confirms the diagnostic performs no writes.
@@ -247,6 +259,31 @@ def isolated_checks(data, label, expected_schema='58', expected_plugin_root=True
 
 stale = load('stale_unconfigured')
 isolated_checks(stale, 'stale_unconfigured')
+stale_emergency = stale.get('emergency_continuity') or {}
+check(stale_emergency.get('read_only') is True and stale_emergency.get('active') is False and stale_emergency.get('corrupt') is False and stale_emergency.get('suspension') is None, 'stale_unconfigured: absent suspension must report inactive, not corrupt')
+check((stale_emergency.get('pre_activation_reconciliation') or {}).get('window_status') == 'suspension_not_active', 'stale_unconfigured: reconciliation status')
+
+bcp_diag = load('bcp_suspension')
+bcp_fixture = load('bcp-fixture')
+bcp_emergency = bcp_diag.get('emergency_continuity') or {}
+check(bcp_emergency.get('read_only') is True and bcp_emergency.get('active') is True and bcp_emergency.get('intake_paused') is True and bcp_emergency.get('deadlines_deferred') is True and bcp_emergency.get('notifications_paused') is True, 'bcp_suspension: active suspension booleans wrong')
+check((bcp_emergency.get('suspension') or {}).get('id') == 'BCP-20270102T120000Z-abcdef12' and (bcp_emergency.get('suspension') or {}).get('started_at_utc') == bcp_fixture.get('activation_started_at_utc'), 'bcp_suspension: activation timestamp/identity wrong')
+check((bcp_emergency.get('audit') or {}).get('read_status') == 'ok' and len((bcp_emergency.get('audit') or {}).get('events') or []) >= 1, 'bcp_suspension: audit event missing')
+for protection_key in ('canonical_lessons', 'legacy_lessons', 'intro_confirmations'):
+    check(((bcp_emergency.get('upcoming_protection') or {}).get(protection_key) or {}).get('read_status') == 'ok', 'bcp_suspension: protection read status wrong: ' + protection_key)
+check((bcp_emergency.get('waiting_list') or {}).get('read_status') == 'ok', 'bcp_suspension: waiting-list read status wrong')
+guards = bcp_emergency.get('automation_guards') or {}
+check(guards.get('checked') is True and guards.get('all_guard_markers_present') is True and int(guards.get('files_checked') or 0) >= 10, 'bcp_suspension: deployed automation guard probes missing')
+reconciliation = bcp_emergency.get('pre_activation_reconciliation') or {}
+check(reconciliation.get('window_status') == 'ready' and reconciliation.get('exposure_start_utc') == bcp_fixture.get('exposure_start_utc') and reconciliation.get('activation_started_at_utc') == bcp_fixture.get('activation_started_at_utc'), 'bcp_suspension: reconciliation window wrong')
+for fact_key, fact in (reconciliation.get('facts') or {}).items():
+    check(fact.get('read_status') == 'ok', 'bcp_suspension: reconciliation fact read status wrong: ' + fact_key)
+intro_fact = (reconciliation.get('facts') or {}).get('intro_outcomes') or {}
+intro_items = intro_fact.get('items') or []
+check(intro_fact.get('total') == 2 and intro_fact.get('automatic_total') == 1 and len(intro_items) == 2, 'bcp_suspension: intro outcome reconciliation counts wrong')
+intro_by_source = {row.get('source'): row for row in intro_items}
+check(intro_by_source.get('automatic_completion', {}).get('recommended_safe_action') == 'review_and_reorganize_intro_without_second_payment', 'bcp_suspension: automatic completion action wrong')
+check(intro_by_source.get('teacher_portal', {}).get('recommended_safe_action') == 'reassess_attendance_under_canonical_authority', 'bcp_suspension: manual intro outcome action wrong')
 migration = stale.get('migration_readiness') or {}
 check(migration.get('schema_option') == '58', 'stale_unconfigured: schema_option')
 check(migration.get('completed_marker_count') == 1, 'stale_unconfigured: marker count')

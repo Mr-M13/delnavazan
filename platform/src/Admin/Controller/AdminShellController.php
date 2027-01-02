@@ -30,6 +30,7 @@ final class AdminShellController {
         ]],
         'configuration' => ['Configuration Centre', [
             ['Configuration Centre', 'dzn-configuration', 'dzn_view_configuration'],
+            ['Emergency Continuity', EmergencyContinuityController::PAGE, EmergencyContinuityController::CAPABILITY],
         ]],
         'settings' => ['Settings', [
             ['General', 'dzn-general', 'manage_options'],
@@ -116,6 +117,7 @@ final class AdminShellController {
         'dzn-finance-rates' => 'finance', 'dzn-finance-statements' => 'finance', 'dzn-finance-payability' => 'finance',
         'dzn-general' => 'settings', 'dzn-app' => 'settings', 'dzn-courses' => 'settings', 'dzn-integration-email' => 'settings', 'dzn-integration-whatsapp' => 'settings',
         'dzn-policies' => 'settings', 'dzn-delegated-access' => 'settings', 'dzn-configuration' => 'configuration',
+        'dzn-emergency-continuity' => 'configuration',
         'dzn-integration-sms' => 'settings', 'dzn-notifications' => 'notifications', 'dzn-communications' => 'notifications', 'dzn-communications-templates' => 'notifications',
         'dzn-integrations' => 'settings', 'dzn-integration-google' => 'settings', 'dzn-integration-meta-pixel' => 'settings',
         'dzn-stripe-settings' => 'settings', 'dzn-staff-access' => 'settings',

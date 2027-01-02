@@ -12,6 +12,9 @@ namespace {
         putenv('DZN_DIAGNOSTIC_OPERATOR_USER_ID=77');
         if (getenv('DZN_DIAG_OPERATOR_OVERRIDE') !== false) putenv('DZN_DIAGNOSTIC_OPERATOR_USER_ID=' . getenv('DZN_DIAG_OPERATOR_OVERRIDE'));
     }
+    if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'bcp_active') {
+        putenv('DZN_DIAGNOSTIC_EXPOSURE_START_UTC=2027-01-01T00:00:00Z');
+    }
     $GLOBALS['dzn_diag_wp_salt_calls'] = 0;
     $GLOBALS['dzn_diag_wp_cron_array_calls'] = 0;
     $GLOBALS['dzn_diag_removed_actions'] = array();
@@ -255,7 +258,34 @@ namespace {
             'timed_out_runs' => array(array('started_at' => 1790000100)),
         ),
     );
-    if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'edges') {
+    if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'bcp_active') {
+        $GLOBALS['dzn_diag_options']['dzn_bcp_001_suspension'] = array(
+            'version' => 3,
+            'suspensions' => array(
+                array(
+                    'id' => 'BCP-20270102T120000Z-abcd1234',
+                    'started_at_utc' => '2027-01-02 12:00:00',
+                    'started_by' => 7,
+                    'start_note' => 'Iran blackout emergency <script>alert(1)</script> unit-start-note',
+                    'reopened_at_utc' => null,
+                    'reopened_by' => null,
+                    'reopen_note' => '',
+                    'grace_days' => 7,
+                    'grace_until_utc' => null,
+                    'exemptions' => array(
+                        '19' => array(
+                            'teacher_id' => 19,
+                            'authorised_by' => 7,
+                            'authorised_at_utc' => '2027-01-02 12:05:00',
+                            'note' => 'Connectivity confirmed unit-exemption-note',
+                        ),
+                    ),
+                ),
+            ),
+        );
+    } elseif (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'bcp_corrupt') {
+        $GLOBALS['dzn_diag_options']['dzn_bcp_001_suspension'] = 'unit-raw-bcp-secret-marker';
+    } elseif (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'edges') {
         $GLOBALS['dzn_diag_options']['dzn_platform_migration_lock'] = '';
         $GLOBALS['dzn_diag_options']['dzn_financial_reconciliation_cursors'] = array();
     } elseif (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'options_absent') {
@@ -386,6 +416,10 @@ namespace {
             $id = is_object($user) ? (int) ($user->ID ?? 0) : (int) $user;
             return $id === 77 && in_array($capability, array('dzn_manage_finance_statements', 'dzn_manage_teacher_statement_disbursements', 'dzn_view_finance_authority', 'dzn_manage_teacher_rates'), true);
         }
+        if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'bcp_active') {
+            $id = is_object($user) ? (int) ($user->ID ?? 0) : (int) $user;
+            return $id === 7 && $capability === 'manage_options';
+        }
         return false;
     }
     function get_userdata(int $id): object|false {
@@ -394,6 +428,9 @@ namespace {
         }
         if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'operational_verification' && $id === 88) {
             return (object) array('ID' => 88, 'user_status' => 0, 'roles' => array('subscriber'));
+        }
+        if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'bcp_active' && $id === 7) {
+            return (object) array('ID' => 7, 'user_status' => 0, 'roles' => array('administrator'));
         }
         return false;
     }
@@ -425,6 +462,17 @@ namespace {
         }
         public function esc_like(string $text): string { return addcslashes($text, '_%\\'); }
         public function get_var(string $sql): mixed {
+            if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'bcp_active') {
+                if (str_contains($sql, 'booking_request_waiting_entries')) return 1;
+                if (str_contains($sql, "resolution_state='waiting_list'")) return 3;
+                if (str_contains($sql, 'canonical_lesson_presumed_completed')) return 1;
+                if (str_contains($sql, "l.record_model='legacy_phase1' AND l.status='completed'")) return 1;
+                if (str_contains($sql, 'booking_request_intro_outcomes')) return str_contains($sql, "source='automatic_completion'") ? 1 : 2;
+                if (str_contains($sql, 'canonical_attendance_cases WHERE occurrence_end_utc>=%s')) return 1;
+                if (str_contains($sql, 'commercial_offers WHERE expires_at>=%s')) return 2;
+                if (str_contains($sql, 'canonical_continuation_reservations WHERE expires_at>=%s')) return 2;
+                if (str_contains($sql, 'finance_lesson_snapshots WHERE created_at>=%s')) return 1;
+            }
             if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'bcp_failed_reads'
                 && (str_contains($sql, "s.status='active' AND s.archived_at IS NULL")
                     || str_contains($sql, 'FROM wp_dzn_portal_notifications'))) {
@@ -559,6 +607,85 @@ namespace {
             return array();
         }
         public function get_results(string $sql, mixed $mode = null): array {
+            if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'bcp_active') {
+                if (str_contains($sql, "WHERE aggregate_type='bcp_suspension' GROUP BY event_type")) {
+                    return array(
+                        array('event_type' => 'bcp_suspension.started', 'total' => 1, 'newest_utc' => '2027-01-02 12:00:00'),
+                        array('event_type' => 'bcp_suspension.teacher_exempted', 'total' => 1, 'newest_utc' => '2027-01-02 12:05:00'),
+                    );
+                }
+                if (str_contains($sql, "WHERE aggregate_type='bcp_suspension' ORDER BY id DESC")) {
+                    return array(
+                        array(
+                            'id' => 22, 'aggregate_id' => 0, 'event_type' => 'bcp_suspension.teacher_exempted', 'actor_type' => 'administrator', 'actor_id' => 7,
+                            'reason_code' => 'bcp_teacher_exempted', 'occurred_at' => '2027-01-02 12:05:00',
+                            'safe_detail' => json_encode(array('suspension_id' => 'BCP-20270102T120000Z-abcd1234', 'teacher_id' => 19, 'authorised_at_utc' => '2027-01-02 12:05:00', 'note' => 'Connectivity confirmed unit-exemption-note', 'ignored_secret' => 'unit-secret-audit-detail')),
+                        ),
+                        array(
+                            'id' => 21, 'aggregate_id' => 0, 'event_type' => 'bcp_suspension.started', 'actor_type' => 'administrator', 'actor_id' => 7,
+                            'reason_code' => 'bcp_suspension_started', 'occurred_at' => '2027-01-02 12:00:00',
+                            'safe_detail' => json_encode(array('suspension_id' => 'BCP-20270102T120000Z-abcd1234', 'started_at_utc' => '2027-01-02 12:00:00', 'note' => 'Iran blackout emergency <script>alert(1)</script> unit-start-note')),
+                        ),
+                    );
+                }
+                if (str_contains($sql, 'record_model=\'canonical_term_lesson_v1\'') && str_contains($sql, 'LIMIT 501')) {
+                    return array(
+                        array('lesson_id' => 501, 'lesson_reference' => 'DZN-LSN-501', 'teacher_id' => 15, 'teacher_reference' => 'DZN-TCH-15', 'student_id' => 35, 'student_reference' => 'DZN-STU-000035', 'course_id' => 3, 'course_reference' => 'DZN-CRS-3', 'lesson_type' => 'standard', 'canonical_sequence' => 4, 'starts_at_utc' => '2027-01-03 10:00:00', 'ends_at_utc' => '2027-01-03 10:30:00', 'schedule_timezone' => 'Asia/Tehran'),
+                        array('lesson_id' => 502, 'lesson_reference' => 'DZN-LSN-502', 'teacher_id' => 19, 'teacher_reference' => 'DZN-TCH-19', 'student_id' => 36, 'student_reference' => 'DZN-STU-000036', 'course_id' => 4, 'course_reference' => 'DZN-CRS-4', 'lesson_type' => 'standard', 'canonical_sequence' => 2, 'starts_at_utc' => '2027-01-03 12:00:00', 'ends_at_utc' => '2027-01-03 12:30:00', 'schedule_timezone' => 'Asia/Tehran'),
+                    );
+                }
+                if (str_contains($sql, "l.record_model='legacy_phase1' AND l.status='scheduled'")) {
+                    return array(
+                        array('lesson_id' => 601, 'lesson_reference' => 'DZN-LSN-601', 'teacher_id' => 15, 'teacher_reference' => 'DZN-TCH-15', 'student_id' => 35, 'student_reference' => 'DZN-STU-000035', 'course_id' => 3, 'course_reference' => 'DZN-CRS-3', 'lesson_type' => 'standard', 'starts_at_utc' => '2027-01-04 10:00:00', 'ends_at_utc' => '2027-01-04 10:30:00', 'schedule_timezone' => 'Asia/Tehran'),
+                    );
+                }
+                if (str_contains($sql, 'FROM wp_dzn_booking_request_confirmations c') && str_contains($sql, 'LIMIT 501')) {
+                    return array(
+                        array('confirmation_id' => 71, 'booking_request_id' => 81, 'request_reference' => 'DZN-REQ-81', 'teacher_id' => 15, 'teacher_reference' => 'DZN-TCH-15', 'student_id' => 35, 'student_reference' => 'DZN-STU-000035', 'state' => 'confirmed', 'starts_at_utc' => '2027-01-03 08:00:00', 'ends_at_utc' => '2027-01-03 08:30:00', 'schedule_timezone' => 'Asia/Tehran'),
+                        array('confirmation_id' => 72, 'booking_request_id' => 82, 'request_reference' => 'DZN-REQ-82', 'teacher_id' => 19, 'teacher_reference' => 'DZN-TCH-19', 'student_id' => 36, 'student_reference' => 'DZN-STU-000036', 'state' => 'confirmed', 'starts_at_utc' => '2027-01-03 09:00:00', 'ends_at_utc' => '2027-01-03 09:30:00', 'schedule_timezone' => 'Asia/Tehran'),
+                    );
+                }
+                if (str_contains($sql, 'booking_request_waiting_entries') && str_contains($sql, 'GROUP BY state')) {
+                    return array(array('label' => 'active', 'total' => 1));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_booking_request_waiting_entries w')) {
+                    return array(array('id' => 9, 'booking_request_id' => 91, 'request_reference' => 'DZN-REQ-91', 'retired_reason_code' => 'terminal_offer_window_closed', 'state' => 'active', 'retired_at' => '2027-01-01 10:00:00', 'reactivated_at' => null, 'original_local_date' => '2027-01-08', 'original_local_start_time' => '18:00:00', 'original_timezone' => 'Asia/Tehran'));
+                }
+                if (str_contains($sql, 'canonical_lesson_lifecycle_events ev') && str_contains($sql, 'LIMIT 201')) {
+                    return array(array('lesson_id' => 701, 'lesson_reference' => 'DZN-LSN-701', 'teacher_id' => 15, 'teacher_reference' => 'DZN-TCH-15', 'student_id' => 35, 'student_reference' => 'DZN-STU-000035', 'course_id' => 3, 'course_reference' => 'DZN-CRS-3', 'lesson_type' => 'standard', 'completed_at' => '2027-01-01 12:35:00', 'starts_at_utc' => '2027-01-01 12:00:00', 'ends_at_utc' => '2027-01-01 12:30:00', 'completion_reason' => 'canonical_lesson_presumed_completed', 'occurred_at' => '2027-01-01 12:35:00'));
+                }
+                if (str_contains($sql, "l.record_model='legacy_phase1' AND l.status='completed'") && str_contains($sql, 'LIMIT 201')) {
+                    return array(array('lesson_id' => 702, 'lesson_reference' => 'DZN-LSN-702', 'teacher_id' => 16, 'teacher_reference' => 'DZN-TCH-16', 'student_id' => 36, 'student_reference' => 'DZN-STU-000036', 'course_id' => 4, 'course_reference' => 'DZN-CRS-4', 'lesson_type' => 'standard', 'completed_at' => '2027-01-01 15:05:00', 'starts_at_utc' => '2027-01-01 15:00:00', 'ends_at_utc' => '2027-01-01 15:30:00'));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_booking_request_intro_outcomes o') && str_contains($sql, 'LIMIT 201')) {
+                    return array(
+                        array('outcome_id' => 31, 'booking_request_id' => 81, 'request_reference' => 'DZN-REQ-81', 'confirmation_id' => 71, 'teacher_id' => 15, 'teacher_reference' => 'DZN-TCH-15', 'student_id' => 35, 'student_reference' => 'DZN-STU-000035', 'outcome' => 'delivered', 'source' => 'automatic_completion', 'occurred_at' => '2027-01-01 08:30:00', 'recorded_at' => '2027-01-01 08:40:00', 'confirmation_starts_at_utc' => '2027-01-01 08:00:00', 'confirmation_ends_at_utc' => '2027-01-01 08:30:00'),
+                        array('outcome_id' => 32, 'booking_request_id' => 82, 'request_reference' => 'DZN-REQ-82', 'confirmation_id' => 72, 'teacher_id' => 19, 'teacher_reference' => 'DZN-TCH-19', 'student_id' => 36, 'student_reference' => 'DZN-STU-000036', 'outcome' => 'delivered', 'source' => 'teacher_portal', 'occurred_at' => '2027-01-01 09:30:00', 'recorded_at' => '2027-01-01 09:40:00', 'confirmation_starts_at_utc' => '2027-01-01 09:00:00', 'confirmation_ends_at_utc' => '2027-01-01 09:30:00'),
+                    );
+                }
+                if (str_contains($sql, 'FROM wp_dzn_canonical_attendance_cases c LEFT JOIN wp_dzn_teachers t') && str_contains($sql, 'LIMIT 201')) {
+                    return array(array('case_id' => 41, 'lesson_id' => 701, 'teacher_id' => 15, 'teacher_reference' => 'DZN-TCH-15', 'state' => 'settled', 'occurrence_start_utc' => '2027-01-01 12:00:00', 'occurrence_end_utc' => '2027-01-01 12:30:00', 'updated_at' => '2027-01-01 12:40:00'));
+                }
+                if (str_contains($sql, 'FROM wp_dzn_commercial_offers o LEFT JOIN wp_dzn_students s') && str_contains($sql, 'LIMIT 101')) {
+                    return array(
+                        array('offer_id' => 51, 'reference_code' => 'DZN-OFF-51', 'student_id' => 35, 'student_reference' => 'DZN-STU-000035', 'state' => 'issued', 'currency' => 'TOM', 'amount_due_minor' => 1200000, 'expires_at' => '2027-01-01 18:00:00'),
+                        array('offer_id' => 52, 'reference_code' => 'DZN-OFF-52', 'student_id' => 36, 'student_reference' => 'DZN-STU-000036', 'state' => 'accepted', 'currency' => 'TOM', 'amount_due_minor' => 1200000, 'expires_at' => '2027-01-01 19:00:00'),
+                    );
+                }
+                if (str_contains($sql, 'FROM wp_dzn_canonical_continuation_reservations r') && str_contains($sql, 'LIMIT 101')) {
+                    return array(
+                        array('reservation_id' => 61, 'student_id' => 35, 'student_reference' => 'DZN-STU-000035', 'teacher_id' => 15, 'teacher_reference' => 'DZN-TCH-15', 'state' => 'released', 'starts_at_utc' => '2027-01-08 10:00:00', 'ends_at_utc' => '2027-01-08 10:30:00', 'expires_at' => '2027-01-01 20:00:00'),
+                        array('reservation_id' => 62, 'student_id' => 36, 'student_reference' => 'DZN-STU-000036', 'teacher_id' => 19, 'teacher_reference' => 'DZN-TCH-19', 'state' => 'active', 'starts_at_utc' => '2027-01-08 12:00:00', 'ends_at_utc' => '2027-01-08 12:30:00', 'expires_at' => '2027-01-01 21:00:00'),
+                    );
+                }
+                if (str_contains($sql, 'FROM wp_dzn_finance_lesson_snapshots fs') && str_contains($sql, 'LIMIT 101')) {
+                    return array(array('snapshot_id' => 81, 'snapshot_reference' => 'DZN-FSN-81', 'lesson_id' => 701, 'lesson_reference' => 'DZN-LSN-701', 'teacher_id' => 15, 'student_id' => 35, 'student_reference' => 'DZN-STU-000035', 'occurrence_starts_at_utc' => '2027-01-01 12:00:00', 'occurrence_ends_at_utc' => '2027-01-01 12:30:00', 'created_at' => '2027-01-01 12:36:00', 'payability_disposition_at_capture' => 'pending'));
+                }
+            }
+            if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'bcp_corrupt'
+                && str_contains($sql, 'record_model=\'canonical_term_lesson_v1\'') && str_contains($sql, 'LIMIT 501')) {
+                return array(array('lesson_id' => 501, 'lesson_reference' => 'DZN-LSN-501', 'teacher_id' => 15, 'teacher_reference' => 'DZN-TCH-15', 'student_id' => 35, 'student_reference' => 'DZN-STU-000035', 'course_id' => 3, 'course_reference' => 'DZN-CRS-3', 'lesson_type' => 'standard', 'canonical_sequence' => 4, 'starts_at_utc' => '2027-01-03 10:00:00', 'ends_at_utc' => '2027-01-03 10:30:00', 'schedule_timezone' => 'Asia/Tehran'));
+            }
             if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'bcp_failed_reads'
                 && (str_contains($sql, "s.status='active' AND s.archived_at IS NULL")
                     || str_contains($sql, 'FROM wp_dzn_portal_notifications')
@@ -1017,6 +1144,7 @@ namespace {
         @unlink($dznRuntimeFixture . '/.htaccess');
         @rmdir($dznRuntimeFixture);
     });
+    require_once __DIR__ . '/../../platform/src/Core/Application/EmergencySuspensionPolicy.php';
     require_once __DIR__ . '/../../platform/src/Core/Application/CommercialRule.php';
     require_once __DIR__ . '/../../platform/src/Core/Application/Finance/FinanceRule.php';
     require_once __DIR__ . '/../../platform/src/Core/Application/Finance/RefundEvidencePolicy.php';
@@ -1043,6 +1171,61 @@ namespace {
     }
     $payloadSourceBcp = (string) file_get_contents(__DIR__ . '/production-release-diagnostic.php');
     $assert(strpos($payloadSourceBcp, "\$activeIntroStates = array('confirmed', 'awaiting_payment', 'pending_projection', 'awaiting_conference', 'retryable');") !== false, 'Business continuity impact active intro state list must be explicit in payload source.');
+    $emergency = $out['emergency_continuity'] ?? null;
+    $assert(is_array($emergency) && ($emergency['read_only'] ?? false) === true && ($emergency['option'] ?? '') === 'dzn_bcp_001_suspension', 'Emergency continuity section must be present and read-only.');
+    foreach (array('active', 'suspension', 'history', 'audit', 'upcoming_protection', 'waiting_list', 'automation_guards', 'unrelated_control_surfaces', 'pre_activation_reconciliation') as $emergencyKey) {
+        $assert(array_key_exists($emergencyKey, $emergency), 'Emergency continuity section missing key: ' . $emergencyKey);
+    }
+    if ($mode === 'bcp_active') {
+        $assert(($emergency['active'] ?? null) === true && ($emergency['intake_paused'] ?? null) === true && ($emergency['deadlines_deferred'] ?? null) === true && ($emergency['notifications_paused'] ?? null) === true, 'Active suspension state booleans are wrong.');
+        $suspension = $emergency['suspension'] ?? array();
+        $assert(($suspension['id'] ?? '') === 'BCP-20270102T120000Z-abcd1234' && ($suspension['started_at_utc'] ?? '') === '2027-01-02 12:00:00', 'Active suspension identity/start timestamp is wrong.');
+        $assert(($suspension['started_by'] ?? 0) === 7 && ($suspension['started_by_actor']['user_exists'] ?? false) === true && ($suspension['started_by_actor']['roles'] ?? array()) === array('administrator') && ($suspension['started_by_actor']['can_manage_options'] ?? false) === true, 'Administrator actor identity evidence is wrong.');
+        $assert(($suspension['start_note']['present'] ?? false) === true && str_contains((string) ($suspension['start_note']['safe_text'] ?? ''), 'blackout') && !str_contains($json, '<script>alert(1)</script>'), 'Suspension note must be sanitized and preserve safe text.');
+        $assert(($suspension['exemption_count'] ?? 0) === 1 && ($suspension['exemptions'][0]['teacher_id'] ?? 0) === 19 && ($suspension['exemptions'][0]['admin_path'] ?? '') === 'admin.php?page=dzn-teachers-menu&id=19', 'Teacher exemption scope is wrong.');
+        $assert(($emergency['audit']['read_status'] ?? '') === 'ok' && count($emergency['audit']['event_counts'] ?? array()) === 2 && count($emergency['audit']['events'] ?? array()) === 2, 'Suspension audit evidence is missing.');
+        $assert(!str_contains($json, 'unit-secret-audit-detail'), 'Audit detail must withhold unknown fields.');
+        $canonical = $emergency['upcoming_protection']['canonical_lessons'] ?? array();
+        $assert(($canonical['read_status'] ?? '') === 'ok' && ($canonical['total'] ?? -1) === 2 && ($canonical['counts']['protected'] ?? 0) === 1 && ($canonical['counts']['teacher_exempt'] ?? 0) === 1, 'Upcoming canonical protection classification is wrong.');
+        $legacyProtection = $emergency['upcoming_protection']['legacy_lessons'] ?? array();
+        $assert(($legacyProtection['counts']['protected'] ?? 0) === 1, 'Upcoming legacy protection classification is wrong.');
+        $intros = $emergency['upcoming_protection']['intro_confirmations'] ?? array();
+        $assert(($intros['total'] ?? -1) === 2 && ($intros['counts']['protected'] ?? 0) === 1 && ($intros['counts']['teacher_exempt'] ?? 0) === 1, 'Upcoming intro protection classification is wrong.');
+        $assert(($intros['items'][0]['admin_path'] ?? '') === 'admin.php?page=dzn-booking-requests&request_id=81', 'Protected intro admin link is wrong.');
+        $waiting = $emergency['waiting_list'] ?? array();
+        $assert(($waiting['read_status'] ?? '') === 'ok' && ($waiting['entries_total'] ?? -1) === 1 && ($waiting['requests_in_waiting_list_state'] ?? -1) === 3 && count($waiting['entries'] ?? array()) === 1, 'Waiting-list preservation evidence is wrong.');
+        $reconciliation = $emergency['pre_activation_reconciliation'] ?? array();
+        $assert(($reconciliation['window_status'] ?? '') === 'ready' && ($reconciliation['exposure_start_utc'] ?? '') === '2027-01-01 00:00:00' && ($reconciliation['activation_started_at_utc'] ?? '') === '2027-01-02 12:00:00', 'Pre-activation reconciliation window is wrong.');
+        $facts = $reconciliation['facts'] ?? array();
+        $expectedFactTotals = array(
+            'canonical_presumed_completed_lessons' => 1,
+            'legacy_completed_lessons' => 1,
+            'intro_outcomes' => 2,
+            'attendance_cases' => 1,
+            'commercial_offer_deadlines' => 2,
+            'continuation_reservation_deadlines' => 2,
+            'finance_snapshots' => 1,
+        );
+        foreach ($expectedFactTotals as $factKey => $expectedTotal) {
+            $assert(($facts[$factKey]['read_status'] ?? '') === 'ok' && ($facts[$factKey]['total'] ?? -1) === $expectedTotal && count($facts[$factKey]['items'] ?? array()) === $expectedTotal, 'Pre-activation reconciliation fact is wrong: ' . $factKey);
+        }
+        $assert(($facts['intro_outcomes']['automatic_total'] ?? -1) === 1 && ($facts['intro_outcomes']['items'][0]['source'] ?? '') === 'automatic_completion' && ($facts['intro_outcomes']['items'][0]['recommended_safe_action'] ?? '') === 'review_and_reorganize_intro_without_second_payment', 'Automatic intro outcome reconciliation evidence is wrong.');
+        $assert(($facts['intro_outcomes']['items'][1]['source'] ?? '') === 'teacher_portal' && ($facts['intro_outcomes']['items'][1]['recommended_safe_action'] ?? '') === 'reassess_attendance_under_canonical_authority', 'Non-automatic intro outcome action must remain attendance reassessment.');
+        $assert(($facts['commercial_offer_deadlines']['items'][0]['recommended_safe_action'] ?? '') === 'reopen_payment_window_via_resume_enrolment' && ($facts['commercial_offer_deadlines']['items'][1]['recommended_safe_action'] ?? '') === 'review_payment_outcome_under_canonical_authority', 'Offer remediation action must be state-aware.');
+        $assert(($facts['continuation_reservation_deadlines']['items'][0]['recommended_safe_action'] ?? '') === 'review_schedule_outcome_under_canonical_authority' && ($facts['continuation_reservation_deadlines']['items'][1]['recommended_safe_action'] ?? '') === 'restore_schedule_via_reschedule_authority', 'Reservation remediation action must be state-aware.');
+        $assert(($facts['canonical_presumed_completed_lessons']['items'][0]['admin_path'] ?? '') === 'admin.php?page=dzn-lesson&id=701', 'Reconciliation lesson admin link is wrong.');
+        $assert(($emergency['unrelated_control_surfaces']['backup_recovery_section_read_only'] ?? false) === true && ($emergency['unrelated_control_surfaces']['financial_operational_section_read_only'] ?? false) === true, 'Unrelated control surfaces must remain read-only.');
+        $assert(strpos($json, 'unit-raw-bcp-secret-marker') === false, 'Raw suspension option marker must not leak.');
+    } elseif ($mode === 'bcp_corrupt') {
+        $assert(($emergency['corrupt'] ?? false) === true && ($emergency['fail_closed'] ?? false) === true && ($emergency['active'] ?? false) === true && array_key_exists('suspension', $emergency) && $emergency['suspension'] === null, 'Corrupt suspension state must fail closed.');
+        $assert(($emergency['deadlines_deferred'] ?? false) === true && ($emergency['notifications_paused'] ?? false) === true, 'Corrupt suspension state must defer deadlines and pause notices.');
+        $assert(($emergency['upcoming_protection']['canonical_lessons']['counts']['protected_fail_closed'] ?? 0) === 1 && ($emergency['upcoming_protection']['canonical_lessons']['items'][0]['classification'] ?? '') === 'protected_fail_closed', 'Corrupt suspension state must classify upcoming occurrences as protected fail-closed.');
+        $assert(($emergency['pre_activation_reconciliation']['window_status'] ?? '') === 'state_corrupt_fail_closed', 'Corrupt suspension reconciliation status must fail closed.');
+        $assert(strpos($json, 'unit-raw-bcp-secret-marker') === false, 'Raw corrupt suspension option must never leak.');
+    } elseif ($mode === 'default') {
+        $assert(($emergency['active'] ?? true) === false && ($emergency['corrupt'] ?? true) === false && array_key_exists('suspension', $emergency) && $emergency['suspension'] === null, 'Absent suspension option must report inactive, not corrupt.');
+        $assert(($emergency['read_status'] ?? '') === 'ok' && ($emergency['pre_activation_reconciliation']['window_status'] ?? '') === 'suspension_not_active', 'Absent suspension option reconciliation status is wrong.');
+    }
     $meet = $out['meet_operational'] ?? null;
     $assert(is_array($meet) && ($meet['read_only'] ?? false) === true, 'The Meet diagnostic section must be present and explicitly read-only.');
 
@@ -1533,7 +1716,7 @@ namespace {
     }
 
     if ($mode === 'default') {
-        foreach (array('edges', 'options_absent', 'options_malformed', 'hardening', 'failed_reads', 'bcp_failed_reads', 'legacy_attendance_service', 'isolated_stub', 'legacy_cron', 'unknown_recurrence_cron', 'third_party_cron', 'malformed_cron', 'malformed_root_cron', 'malformed_structure_cron', 'legacy_booking_recovery', 'operational_verification') as $childMode) {
+        foreach (array('edges', 'options_absent', 'options_malformed', 'hardening', 'failed_reads', 'bcp_failed_reads', 'bcp_active', 'bcp_corrupt', 'legacy_attendance_service', 'isolated_stub', 'legacy_cron', 'unknown_recurrence_cron', 'third_party_cron', 'malformed_cron', 'malformed_root_cron', 'malformed_structure_cron', 'legacy_booking_recovery', 'operational_verification') as $childMode) {
             $output = array();
             $exitCode = 0;
             exec('DZN_DIAG_UNIT_MODE=' . escapeshellarg($childMode) . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' 2>&1', $output, $exitCode);

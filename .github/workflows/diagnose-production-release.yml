@@ -17,6 +17,11 @@ on:
         type: string
         required: false
         default: ''
+      exposure_start_utc:
+        description: Optional UTC timestamp (YYYY-MM-DDTHH:MM:SSZ) of actual incident onset for read-only pre-activation exposure reconciliation
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -133,6 +138,7 @@ jobs:
           COMMIT_SHA: ${{ inputs.commit_sha }}
           DZN_DIAGNOSTIC_STUDENT_REFERENCE: ${{ inputs.student_reference }}
           DZN_DIAGNOSTIC_OPERATOR_USER_ID: ${{ inputs.operator_user_id }}
+          DZN_DIAGNOSTIC_EXPOSURE_START_UTC: ${{ inputs.exposure_start_utc }}
         run: |
           set -Eeuo pipefail
           [[ -n "$PRODUCTION_SSH_USER" ]] || { echo 'Production SSH user is not configured.' >&2; exit 1; }

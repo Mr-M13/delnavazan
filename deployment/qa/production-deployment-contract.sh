@@ -97,6 +97,13 @@ need "$workflow" 'handoff_status'
 need "$workflow" 'stage_upload_outcome'
 need "$workflow" 'release_upload_outcome'
 need "$workflow" 'verify_upload_outcome'
+need "$workflow" 'backup_path_sha256'
+need "$workflow" 'EXPECTED_BACKUP_SHA256'
+need "$workflow" 'hashlib.sha256'
+if grep -Fq 'steps.deploy.outputs.backup }}' "$workflow"; then
+  echo 'FAIL workflow must not export the secret-derived backup path as a job output' >&2
+  exit 1
+fi
 need "$workflow" 'id: upload_deploy_stage'
 need "$workflow" 'id: upload_release_package'
 need "$workflow" 'id: upload_verify_stage'

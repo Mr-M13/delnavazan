@@ -154,8 +154,10 @@ or bypassing the `production` environment/ruleset.
     `deployment/production-deploy.sh "$TARGET" "$COMMIT_SHA"` with the unchanged preflight backup,
     encrypted cut-over off-site upload, shared host mutation lock, maintenance window, migration,
     identity/theme verification and cache flush; extracts and records the machine-readable
-    deployment record output (`backup`, `db_compatibility`, `committed`, `status`, `sha`,
-    `deployment_record_sha256`); uploads the immutable release package and deploy-stage evidence as
+    deployment record output (`backup_path_sha256`, `db_compatibility`, `committed`, `status`,
+    `sha`, `deployment_record_sha256`; the secret-derived backup path itself is never exported as a
+    GitHub job output because the runner drops outputs containing secret values); uploads the
+    immutable release package and deploy-stage evidence as
     non-fatal post-mutation artifact steps (`upload_deploy_stage`/`upload_release_package` outcomes
     exported as job outputs and required `success` in `finalize`) so smoke/recovery always run after
     a committed deploy. No `continue-on-error` exists on the deploy mutation step itself; no local
@@ -175,7 +177,9 @@ or bypassing the `production` environment/ruleset.
     (connectivity/SSH-config steps run with `always()` so a failed nonessential/validation step
     cannot skip maintenance activation), activates maintenance after a confirmed failure, runs the
     guarded `production-rollback-decision.sh` + `production-auto-rollback.sh` application rollback
-    only after exact-revision validation and SSH configuration succeeded, fails closed for any
+    only after exact-revision validation, SSH configuration and deploy-stage artifact download
+    succeeded (the backup path is read from that artifact after verifying the recorded digest, never
+    from a secret-derived job output), fails closed for any
     recover trigger without a confirmed maintenance decision (activating maintenance and writing
     `smoke_decision_unavailable` or `verification_unavailable`), concludes the workflow as failed
     in every recover trigger (even when app rollback completed), and uploads rollback-stage
@@ -227,6 +231,17 @@ or bypassing the `production` environment/ruleset.
   mutation was performed by the implementation PR; Schema 67 deployment still requires the normal
   exact-main canonical dispatch and post-deploy verification. ORP-INFRA-007 remains OPEN pending
   operational verification over the 7–14 day window.
+- **Operational validation of the split and evidence-handoff correction:** The first canonical
+  split run `53262264397` dispatched from exact main `906ee2b94e9bd202b32d688eb2ddba968def9c04`
+  succeeded on `ubuntu-slim` `deploy` (build `main-906ee2b94e9b`, schema 66→67 with migration
+  `104_canonical_attendance_correction_authority`, encrypted cut-over backup verified), `verify`
+  smoke `RESULT: PASS` (primary only; confirmation skipped), and `recover` skipped, but the
+  workflow failed at `finalize` because GitHub Actions skipped the `backup` job output (the backup
+  path contains the masked `PRODUCTION_BACKUP_DIR` secret value), so the verify handoff digest/field
+  check failed on the empty expected backup. Production deployment itself committed and smoke
+  passed; the fix replaces the secret-derived output with `backup_path_sha256` for handoff and has
+  recover derive the backup path from the digest-verified deploy-stage artifact. A fresh canonical
+  dispatch from the merged correction head is required to produce the green deployment record.
 
 ## 8. Open obligations preserved
 

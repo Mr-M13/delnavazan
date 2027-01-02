@@ -74,7 +74,7 @@ jobs:
     needs: source-gate
     timeout-minutes: 14
     outputs:
-      backup: ${{ steps.deploy.outputs.backup }}
+      backup_path_sha256: ${{ steps.deploy.outputs.backup_path_sha256 }}
       db_compatibility: ${{ steps.deploy.outputs.db_compatibility }}
       committed: ${{ steps.deploy.outputs.committed }}
       status: ${{ steps.deploy.outputs.status }}
@@ -204,12 +204,12 @@ jobs:
           pathlib.Path(sys.argv[2]).write_text(json.dumps(record, sort_keys=True) + "\n")
           PY
           cp "$RUNNER_TEMP/production-deployment.json" "$GITHUB_WORKSPACE/production-deployment.json"
-          backup="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("backup",""))' "$RUNNER_TEMP/production-deployment.json")"
+          backup_path_digest="$(python3 -c 'import hashlib,json,sys; print(hashlib.sha256(str(json.load(open(sys.argv[1])).get("backup","")).encode()).hexdigest())' "$RUNNER_TEMP/production-deployment.json")"
           db_compat="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("db_compatibility","unknown"))' "$RUNNER_TEMP/production-deployment.json")"
           status="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status",""))' "$RUNNER_TEMP/production-deployment.json")"
           record_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("sha",""))' "$RUNNER_TEMP/production-deployment.json")"
           digest="$(sha256sum "$GITHUB_WORKSPACE/production-deployment.json" | awk '{print $1}')"
-          echo "backup=$backup" >> "$GITHUB_OUTPUT"
+          echo "backup_path_sha256=$backup_path_digest" >> "$GITHUB_OUTPUT"
           echo "db_compatibility=$db_compat" >> "$GITHUB_OUTPUT"
           echo "status=$status" >> "$GITHUB_OUTPUT"
           echo "sha=$record_sha" >> "$GITHUB_OUTPUT"
@@ -342,7 +342,7 @@ jobs:
           DOWNLOAD_OUTCOME: ${{ steps.download_deploy_stage.outcome }}
           EXPECTED_DIGEST: ${{ needs.deploy.outputs.deployment_record_sha256 }}
           COMMIT_SHA: ${{ inputs.commit_sha }}
-          EXPECTED_BACKUP: ${{ needs.deploy.outputs.backup }}
+          EXPECTED_BACKUP_SHA256: ${{ needs.deploy.outputs.backup_path_sha256 }}
           EXPECTED_DB_COMPAT: ${{ needs.deploy.outputs.db_compatibility }}
         run: |
           set -Eeuo pipefail
@@ -353,14 +353,16 @@ jobs:
           fi
           if [[ "$DOWNLOAD_OUTCOME" == 'success' && -n "$record" && -f "$record" ]]; then
             actual="$(sha256sum "$record" | awk '{print $1}')"
-            if [[ -n "$EXPECTED_DIGEST" && "$actual" == "$EXPECTED_DIGEST" ]] && python3 - "$record" "$COMMIT_SHA" "$EXPECTED_BACKUP" "$EXPECTED_DB_COMPAT" <<'PY'
-          import json, pathlib, sys
+            if [[ -n "$EXPECTED_DIGEST" && "$actual" == "$EXPECTED_DIGEST" ]] && python3 - "$record" "$COMMIT_SHA" "$EXPECTED_BACKUP_SHA256" "$EXPECTED_DB_COMPAT" <<'PY'
+          import hashlib, json, pathlib, sys
           record = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          backup = record.get("backup") if isinstance(record, dict) else None
           ok = (
               isinstance(record, dict)
               and record.get("status") == "deployed"
               and record.get("sha") == sys.argv[2]
-              and record.get("backup") == sys.argv[3]
+              and isinstance(backup, str) and backup != ""
+              and hashlib.sha256(backup.encode()).hexdigest() == sys.argv[3]
               and record.get("db_compatibility") == sys.argv[4]
           )
           raise SystemExit(0 if ok else 1)
@@ -448,6 +450,13 @@ jobs:
           }, sort_keys=True) + "\n")
           PY
 
+      - name: Download deployment record for rollback
+        id: download_record
+        uses: actions/download-artifact@v4
+        with:
+          name: production-deploy-stage-${{ inputs.commit_sha }}
+          path: deploy-stage
+
       - name: Collect runner connectivity evidence
         if: always()
         shell: bash
@@ -497,12 +506,12 @@ jobs:
 
       - name: Attempt guarded automatic application rollback
         id: rollback
-        if: always() && needs.verify.outputs.maintenance == 'yes' && steps.validate.outcome == 'success' && steps.configure_ssh.outcome == 'success'
+        if: always() && needs.verify.outputs.maintenance == 'yes' && steps.validate.outcome == 'success' && steps.configure_ssh.outcome == 'success' && steps.download_record.outcome == 'success'
         shell: bash
         env:
           PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
           COMMIT_SHA: ${{ inputs.commit_sha }}
-          BACKUP_PATH: ${{ needs.deploy.outputs.backup }}
+          DEPLOY_RECORD_DIGEST: ${{ needs.deploy.outputs.deployment_record_sha256 }}
           DB_COMPAT: ${{ needs.deploy.outputs.db_compatibility }}
           DEPLOY_COMMITTED: ${{ needs.deploy.outputs.committed }}
           PRIMARY_SMOKE: ${{ needs.verify.outputs.smoke_outcome }}
@@ -516,6 +525,11 @@ jobs:
           fi
           rollback="$(sed -n 's/^ROLLBACK=//p' <<<"$decision")"
           reason="$(sed -n 's/^REASON=//p' <<<"$decision")"
+          backup_record="$(find deploy-stage -type f -name production-deployment.json -print -quit 2>/dev/null || true)"
+          BACKUP_PATH=""
+          if [[ -n "$backup_record" && -f "$backup_record" && "$(sha256sum "$backup_record" | awk '{print $1}')" == "$DEPLOY_RECORD_DIGEST" ]]; then
+            BACKUP_PATH="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("backup",""))' "$backup_record")"
+          fi
           update_verification() {
             local auto_status="$1" mode="$2"
             python3 - "$GITHUB_WORKSPACE/production-verification.json" "$auto_status" "$mode" "$reason" <<'PY'

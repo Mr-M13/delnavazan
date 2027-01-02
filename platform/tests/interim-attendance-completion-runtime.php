@@ -452,8 +452,8 @@ dzn_ic_rejected(fn() => $cancelStatus->applyStatus($owedReplacementId, (int) $ow
 dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d", $owedReplacementId)) === 0 && $lessonState($owedReplacementId) === 'authorised', 'The refused attendance cancellation must leave no outcome or lifecycle change');
 
 // P2: an academy-unavailable cancellation of a Student replacement Lesson yields an obligation
-// whose academy-owed replacement is issuable from the replacement origin; non-standard origins
-// remain excluded from Student replacement allocation and proposals.
+// whose academy-owed replacement is issuable from the replacement origin; owed-replacement
+// origins remain excluded from Student replacement allocation and proposals.
 $phaseMOriginEpoch = $owedMidnight + 6 * 86400 + 5 * 3600;
 $phaseMOriginLessonId = (int) (new CanonicalLessonAuthorityService())->createStandard($owedTermId, $owedAssignmentId, dzn_ic_evidence('phase-m-origin'), dzn_ic_key('phase-m-origin'))['lesson_id'];
 $phaseMOriginSchedule = (new CanonicalLessonScheduleService())->schedule($phaseMOriginLessonId, $owedAssignmentId, array(

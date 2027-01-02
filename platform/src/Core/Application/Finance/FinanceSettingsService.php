@@ -200,7 +200,11 @@ final class FinanceSettingsService {
         $courseId = $scope === 'student_teacher_course' ? max(0, (int) ($input['course_scope_id'] ?? 0)) : 0;
         $baseText = trim((string) ($input['base_rate_amount'] ?? ''));
         $baseMinor = null;
-        if ($baseText !== '') $baseMinor = PricingMoney::toMinor($baseText, self::TEACHER_CURRENCY);
+        if ($baseText !== '') {
+            try { $baseMinor = PricingMoney::toMinor($baseText, self::TEACHER_CURRENCY); }
+            catch (\InvalidArgumentException) { throw new \InvalidArgumentException('finance_amount_not_exact'); }
+            if ($baseMinor < 1) throw new \InvalidArgumentException('finance_amount_not_exact');
+        }
         $treatment = (string) ($input['golden_hour_treatment'] ?? 'inherit');
         $points = null;
         if ($treatment === 'override') {

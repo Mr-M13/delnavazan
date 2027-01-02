@@ -41,6 +41,13 @@ $assert(str_contains($migration, "\$required[] = '105_remuneration_agreements';"
 $assert(str_contains($migration, "if(!in_array('105_remuneration_agreements',\$done,true))"), 'Migration 105 must be scheduled in the migration ledger.');
 $assert(str_contains($migration, 'if($table!==\'finance_remuneration_agreements\'&&$wpdb->get_row("SHOW COLUMNS FROM {$physical} LIKE \'updated_at\'"))'), 'Agreement events and commands must remain immutable.');
 $assert(str_contains($migration, 'scope_kind NOT IN (\'student_teacher\',\'student_teacher_course\')'), 'Verifier must reject a teacher-wide agreement row.');
+$assert(str_contains($migration, 'dbDelta(self::dbdelta_sql($sql))'), 'Migration 105 must use the repository dbDelta normaliser.');
+$assert(!str_contains($migration, 'finance_remuneration_agreement_commands (id bigint unsigned NOT NULL AUTO_INCREMENT,uid '), 'The agreement command table must match the peer command shape without a uid column.');
+$assert(str_contains($service, "if(\$baseAmount===null||\$baseAmount<1)throw new FinanceRefusalException('finance_amount_not_exact'"), 'An agreed base rate must be a positive exact amount.');
+$assert(str_contains($integrity, '(int)$amount<1'), 'Integrity must reject a zero or negative agreed base rate.');
+$assert(str_contains($readService, "function activeStudents(") && str_contains($readService, "\$this->requireAny(array('dzn_view_finance_authority','dzn_manage_teacher_rates'));"), 'The Student selector must require finance view or teacher-rate authority only.');
+$runScript = $read('runtime/bin/run-finance-runtime.sh');
+$assert(str_contains($runScript, 'DZN_REMUNERATION_AGREEMENT_RUNTIME_TEST=agreement') && str_contains($runScript, 'remuneration-agreement-runtime.php'), 'The required Finance runtime job must execute the remuneration-agreement runtime fixture.');
 
 $contains($rule, array(
     "REMUNERATION_AGREEMENT_SCOPE_KINDS=array('student_teacher','student_teacher_course')",

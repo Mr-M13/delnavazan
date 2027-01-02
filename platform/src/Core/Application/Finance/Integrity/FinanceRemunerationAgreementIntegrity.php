@@ -39,7 +39,7 @@ final class FinanceRemunerationAgreementIntegrity {
         if(($amount===null)!==($currency===null))throw new \RuntimeException('finance_amount_not_exact');
         if($amount!==null){
             $amountOk=is_int($amount)||(is_string($amount)&&preg_match('/^\d{1,15}$/D',trim($amount))===1);
-            if(!$amountOk||(int)$amount<0)throw new \RuntimeException('finance_amount_not_exact');
+            if(!$amountOk||(int)$amount<1)throw new \RuntimeException('finance_amount_not_exact');
             if(preg_match('/^[A-Z]{3}$/D',(string)$currency)!==1)throw new \RuntimeException('finance_amount_not_exact');
         }
         $treatment=(string)($agreement->golden_hour_treatment??'');

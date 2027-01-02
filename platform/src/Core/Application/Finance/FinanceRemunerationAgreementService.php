@@ -32,7 +32,8 @@ final class FinanceRemunerationAgreementService {
         if($scopeKind==='')$scopeKind=$courseScopeId>0?'student_teacher_course':'student_teacher';
         $rawAmount=$input['base_rate_amount_minor']??null;
         $hasBase=$rawAmount!==null&&$rawAmount!=='';
-        $baseAmount=$hasBase?FinanceSupport::amount($rawAmount,'Exact integer base-rate amount required'):null;
+        try{$baseAmount=$hasBase?FinanceSupport::amount($rawAmount,'Exact integer base-rate amount required'):null;}
+        catch(\InvalidArgumentException){throw new FinanceRefusalException('finance_amount_not_exact','An agreed base rate must be a positive exact amount',array('teacher_id'=>$teacherId));}
         $rawCurrency=trim((string)($input['base_rate_currency']??''));
         $baseCurrency=$rawCurrency===''?null:strtoupper($rawCurrency);
         $treatment=(string)($input['golden_hour_treatment']??'inherit');
@@ -57,6 +58,7 @@ final class FinanceRemunerationAgreementService {
             if(!FinanceRule::member($treatment,FinanceRule::GOLDEN_HOUR_TREATMENTS))throw new FinanceRefusalException('finance_vocabulary_member_not_allowed','The golden-hour treatment is inherit, suppress or override',array('teacher_id'=>$teacherId));
             if($effectiveFrom===''||!FinanceRule::utc($effectiveFrom))throw new FinanceRefusalException('finance_policy_effective_from_missing','An agreement always records its effective instant',array('teacher_id'=>$teacherId));
             if($hasBase){
+                if($baseAmount===null||$baseAmount<1)throw new FinanceRefusalException('finance_amount_not_exact','An agreed base rate must be a positive exact amount',array('teacher_id'=>$teacherId));
                 if($baseCurrency===null||preg_match('/^[A-Z]{3}$/D',(string)$baseCurrency)!==1)throw new FinanceRefusalException('finance_amount_not_exact','An explicit ISO-4217 currency is required with an agreed base rate',array('teacher_id'=>$teacherId));
             }elseif($baseCurrency!==null)throw new FinanceRefusalException('finance_amount_not_exact','An agreed base-rate amount is required with its currency',array('teacher_id'=>$teacherId));
             if($treatment==='override'){
@@ -144,7 +146,7 @@ final class FinanceRemunerationAgreementService {
         return FinanceSupport::runCommand($lock,'finance_remuneration_agreement_commands',$command,function()use($agreementId,$actor,$now,$payload,$digest,$input,&$command,$reason){
             if($existing=$this->agreements->command($digest))return $this->replay($existing,$payload,'withdraw');
             $row=$this->agreements->byId($agreementId,true);
-            if(!$row||(string)$row->status==='withdrawn')throw new FinanceRefusalException('teacher_rate_state_not_resolvable','Only an active or superseded agreement may be withdrawn');
+            if(!$row||(string)$row->status!=='active'||(int)$row->active_slot!==1)throw new FinanceRefusalException('teacher_rate_state_not_resolvable','Only the active agreement version may be withdrawn');
             $proof=FinanceSupport::evidence($input);
             if((int)$row->active_slot!==1&&$row->effective_until===null)throw new FinanceRefusalException('teacher_rate_state_not_resolvable','A withdrawn agreement always carries a closed interval');
             $closeAt=$row->effective_until===null?max($now,(string)$row->effective_from):(string)$row->effective_until;

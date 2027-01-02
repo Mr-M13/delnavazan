@@ -79,4 +79,5 @@ $check('the operator runbook documents the ten-minute policy and the free replac
     && str_contains($runbook, 'intro_attendance.default_completed'));
 $check('the contract runs in the PR gate', str_contains($gate, 'php platform/tests/intro-default-completion-contract.php'));
 
+require __DIR__ . '/emergency-continuity-contract.php';
 echo "Intro default completion contract passed\n";

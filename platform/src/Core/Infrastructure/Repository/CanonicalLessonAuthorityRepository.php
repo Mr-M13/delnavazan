@@ -26,10 +26,13 @@ final class CanonicalLessonAuthorityRepository {
      *
      * @return array<int,int>
      */
-    public function endedAuthorisedLessonIds(string $nowUtc,int $limit=25):array{
+    public function endedAuthorisedLessonIds(string $nowUtc,int $limit=25,array $exclusion=array()):array{
         global $wpdb;
         if(!\Delnavazan\Platform\Core\Application\CanonicalLessonScheduleValidator::utc($nowUtc))throw new \InvalidArgumentException('canonical_completion_instant_required');
         $limit=max(1,min(100,(int)$limit));
+        $exclusionSql=isset($exclusion['sql'])&&is_string($exclusion['sql'])?$exclusion['sql']:'';
+        $args=array($nowUtc,$nowUtc);
+        if(!empty($exclusion['args'])&&is_array($exclusion['args']))$args=array_merge($args,$exclusion['args']);
         // Permanently ineligible Lessons are excluded in the candidate query itself. A skipped
         // Lesson stays `authorised`, so if it were returned every run, a bounded batch would starve
         // every newer occurrence once enough old outcomes/reviews existed.
@@ -38,9 +41,8 @@ final class CanonicalLessonAuthorityRepository {
             // case is missing proof, not a contradiction, and the owner policy completes the
             // occurrence by default so the Teacher can still confirm it afterwards. Conflicting
             // reports are refused by CanonicalLessonCompletionPolicy::assertPresumable().
-            "SELECT l.id FROM {$this->p}lessons l INNER JOIN {$this->p}canonical_lesson_schedule_versions v ON v.lesson_id=l.id AND v.id=(SELECT MAX(latest.id) FROM {$this->p}canonical_lesson_schedule_versions latest WHERE latest.lesson_id=l.id) WHERE l.record_model='canonical_term_lesson_v1' AND l.lifecycle_state='authorised' AND l.archived_at IS NULL AND l.activity_type<>'test' AND v.applicable_slot=1 AND v.superseded_at IS NULL AND v.starts_at_utc<=%s AND v.ends_at_utc<=%s AND NOT EXISTS (SELECT 1 FROM {$this->p}canonical_lesson_delivery_outcomes d WHERE d.lesson_id=l.id) AND NOT EXISTS (SELECT 1 FROM {$this->p}canonical_attendance_cases c WHERE c.lesson_id=l.id AND c.state='settlement_pending') ORDER BY v.ends_at_utc ASC,l.id ASC LIMIT {$limit}",
-            $nowUtc,
-            $nowUtc
+            "SELECT l.id FROM {$this->p}lessons l INNER JOIN {$this->p}canonical_lesson_schedule_versions v ON v.lesson_id=l.id AND v.id=(SELECT MAX(latest.id) FROM {$this->p}canonical_lesson_schedule_versions latest WHERE latest.lesson_id=l.id) WHERE l.record_model='canonical_term_lesson_v1' AND l.lifecycle_state='authorised' AND l.archived_at IS NULL AND l.activity_type<>'test' AND v.applicable_slot=1 AND v.superseded_at IS NULL AND v.starts_at_utc<=%s AND v.ends_at_utc<=%s AND NOT EXISTS (SELECT 1 FROM {$this->p}canonical_lesson_delivery_outcomes d WHERE d.lesson_id=l.id) AND NOT EXISTS (SELECT 1 FROM {$this->p}canonical_attendance_cases c WHERE c.lesson_id=l.id AND c.state='settlement_pending'){$exclusionSql} ORDER BY v.ends_at_utc ASC,l.id ASC LIMIT {$limit}",
+            ...$args
         ));
         return array_values(array_map('intval',is_array($rows)?$rows:array()));
     }

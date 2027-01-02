@@ -55,10 +55,60 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate:
+    name: Validate intro pre-flight diagnostic source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require dispatch from main
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo 'Run this diagnostic from main only.' >&2; exit 1; }
+
+      - name: Check out the trusted main diagnostic source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate source and target
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          STUDENT_REFERENCE: ${{ inputs.student_reference }}
+          TEACHER_ID: ${{ inputs.teacher_id }}
+          COURSE_ID: ${{ inputs.course_id }}
+          LOCAL_DATE: ${{ inputs.local_date }}
+          LOCAL_TIME: ${{ inputs.local_time }}
+          TIMEZONE: ${{ inputs.timezone }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Provide one full 40-character reviewed source SHA.' >&2; exit 1; }
+          [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Provide one full 40-character deployed SHA.' >&2; exit 1; }
+          [[ "$STUDENT_REFERENCE" =~ ^DZN-STU-[A-Z0-9]+$ ]] || { echo 'Provide the student record reference (DZN-STU-...).' >&2; exit 1; }
+          [[ "$TEACHER_ID" =~ ^[0-9]+$ && "$COURSE_ID" =~ ^[0-9]+$ ]] || { echo 'Teacher and Course ids must be numeric.' >&2; exit 1; }
+          [[ "$LOCAL_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo 'Local date must be YYYY-MM-DD.' >&2; exit 1; }
+          [[ "$LOCAL_TIME" =~ ^[0-9]{2}:[0-9]{2}$ ]] || { echo 'Local time must be HH:MM.' >&2; exit 1; }
+          [[ -n "$TIMEZONE" ]] || { echo 'Provide an IANA timezone.' >&2; exit 1; }
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          git merge-base --is-ancestor "$SOURCE_SHA" origin/main \
+            || { echo 'The reviewed source SHA must be a commit on main.' >&2; exit 1; }
+          git merge-base --is-ancestor "$COMMIT_SHA" origin/main \
+            || { echo 'The deployed SHA must be a commit on main.' >&2; exit 1; }
+          bash deployment/qa/diagnostic-source-lock.sh "$SOURCE_SHA" \
+            deployment/qa/intro-preflight-diagnostic.sh \
+            deployment/qa/diagnose-intro-preflight.php \
+            deployment/qa/runner-connectivity-evidence.py
+          bash deployment/qa/intro-preflight-diagnostic-contract.sh
+
   diagnose:
     name: Diagnose one intro pre-flight
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     environment: production
+    needs: validate
     timeout-minutes: 15
     steps:
       - name: Require dispatch from main
@@ -66,6 +116,14 @@ jobs:
         run: |
           set -Eeuo pipefail
           [[ "$GITHUB_REF" == refs/heads/main ]] || { echo 'Run this diagnostic from main only.' >&2; exit 1; }
+
+      - name: Verify ubuntu-slim diagnostic tooling
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for tool in bash git python3 jq curl ssh ssh-keygen install tar base64 grep sed awk tail mktemp tr tee cat rm sleep wc date cut head; do
+            command -v "$tool" >/dev/null 2>&1 || { echo "Required ubuntu-slim diagnostic tool is unavailable: $tool" >&2; exit 1; }
+          done
 
       - name: Check out the reviewed diagnostic source
         uses: actions/checkout@v5
@@ -99,7 +157,7 @@ jobs:
             || { echo 'The reviewed source SHA must be a commit on main.' >&2; exit 1; }
           git merge-base --is-ancestor "$COMMIT_SHA" origin/main \
             || { echo 'The deployed SHA must be a commit on main.' >&2; exit 1; }
-          bash deployment/qa/intro-preflight-diagnostic-contract.sh
+          bash -n deployment/qa/intro-preflight-diagnostic.sh
 
       - name: Collect runner connectivity evidence
         shell: bash

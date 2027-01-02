@@ -77,7 +77,7 @@ final class PostIntroStudentReadService {
             // one is immutable. This is the same truth the continuation service enforces.
             $offerChangeable = $offer !== null && $actionable
                 && (string) $offer->state === 'issued'
-                && ($offer->expires_at === null || (string) $offer->expires_at > gmdate('Y-m-d H:i:s'))
+                && ($offer->expires_at === null || !\Delnavazan\Platform\Core\Application\EmergencySuspensionService::deadlinePassed((string) $offer->expires_at, gmdate('Y-m-d H:i:s')))
                 && (int) ($offer->amount_due_minor ?? 0) > 0
                 && $this->repository->purchaseForOffer((int) $offer->id) === null;
             $planOptions = is_array($quote['options'] ?? null) ? $quote['options'] : array();

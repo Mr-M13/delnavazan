@@ -46,7 +46,7 @@ final class StudentCommercialCheckoutReadService {
             // hold; only an unaccepted issued offer is bounded by its expiry instant.
             $offerState=(string)$offer->state;
             // An issued offer whose window has closed is no longer a plan the Student can settle.
-            $offerExpired=$offerState==='issued'&&$offer->expires_at!==null&&(string)$offer->expires_at<=$now;
+            $offerExpired=$offerState==='issued'&&$offer->expires_at!==null&&\Delnavazan\Platform\Core\Application\EmergencySuspensionService::deadlinePassed((string)$offer->expires_at,$now);
             $canPay=in_array($offerState,array('issued','accepted'),true)
                 &&($offerState==='accepted'||!$offerExpired);
             $funding=(new \Delnavazan\Platform\Core\Application\CommercialTermFundingService())->obligationStatus((int)$offer->id);

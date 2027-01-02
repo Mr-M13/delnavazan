@@ -200,7 +200,7 @@ final class CommercialPaymentService {
             }
             // The offer window bounds the initial checkout only. An accepted commitment remains
             // collectable for its later obligations even after that original hold.
-            if((string)$offer->state==='issued'&&$offer->expires_at!==null&&$occurredAt!==null&&$occurredAt>(string)$offer->expires_at){
+            if((string)$offer->state==='issued'&&$offer->expires_at!==null&&$occurredAt!==null&&\Delnavazan\Platform\Core\Application\EmergencySuspensionService::deadlinePassed((string)$offer->expires_at,$occurredAt,false)){
                 $this->repository->commit();
                 return $this->reject($offer,$obligation,$providerKey,$providerDigest,$factDigest,$kind,$amount,$currency,$occurredAt,$obligationDigest,$accountDigest,$evidence,$actor,$now,'late_payment_after_offer_window',$providerMode,$eventUid);
             }
@@ -471,7 +471,7 @@ final class CommercialPaymentService {
                 return $outcome;
             }
             if(!in_array((string)$offer->state,array('issued','accepted'),true))throw new \InvalidArgumentException('invalid_or_expired_offer');
-            if((string)$offer->state==='issued'&&$offer->expires_at!==null&&$occurredAt>(string)$offer->expires_at)throw new \InvalidArgumentException('late_payment_after_offer_window');
+            if((string)$offer->state==='issued'&&$offer->expires_at!==null&&\Delnavazan\Platform\Core\Application\EmergencySuspensionService::deadlinePassed((string)$offer->expires_at,$occurredAt,false))throw new \InvalidArgumentException('late_payment_after_offer_window');
             if((int)$obligation->amount_minor!==$amount||(string)$obligation->currency!==$currency)throw new \InvalidArgumentException('commercial_evidence_conflict');
             if($this->payments->settlementForObligation((int)$obligation->id,true))throw new \InvalidArgumentException('conflicting_payment_evidence');
             $this->payments->updateEvidenceAttribution((int)$evidence->id,array(

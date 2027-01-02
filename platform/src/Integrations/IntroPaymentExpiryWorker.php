@@ -22,7 +22,9 @@ final class IntroPaymentExpiryWorker {
         if(!wp_next_scheduled(self::HOOK))wp_schedule_event(time()+120,'dzn_two_minutes',self::HOOK);
     }
     public static function run():void{
-        $now=gmdate('Y-m-d H:i:s');$repo=new IntroPaymentRepository();$service=new IntroPaymentService($repo);
+        $now=gmdate('Y-m-d H:i:s');
+        if(\Delnavazan\Platform\Core\Application\EmergencySuspensionService::deadlinesDeferred($now))return;
+        $repo=new IntroPaymentRepository();$service=new IntroPaymentService($repo);
         foreach($repo->dueObligations($now,25) as $obligationId){
             try{$service->expireLapsedObligation((int)$obligationId,$now);}
             catch(\Throwable $error){do_action('dzn_intro_payment_expiry_failed',(int)$obligationId,get_class($error));}

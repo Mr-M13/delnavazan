@@ -236,7 +236,7 @@ final class StudentCheckoutInitiationService {
         // commitment, later unpaid instalments remain reachable under their own obligations; the
         // original hold must not make tranche 2 unpayable weeks before Lesson 7.
         $state = (string) $offer->state;
-        $expired = $offer->expires_at !== null && (string) $offer->expires_at <= gmdate('Y-m-d H:i:s');
+        $expired = $offer->expires_at !== null && \Delnavazan\Platform\Core\Application\EmergencySuspensionService::deadlinePassed((string) $offer->expires_at, gmdate('Y-m-d H:i:s'));
         if (!in_array($state, array('issued', 'accepted'), true) || ($state === 'issued' && $expired)) {
             throw new \InvalidArgumentException('checkout_unavailable');
         }

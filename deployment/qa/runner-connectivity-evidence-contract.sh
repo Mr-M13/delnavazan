@@ -29,8 +29,48 @@ workflows=[
 evidence='Collect runner connectivity evidence'
 command='python3 deployment/qa/runner-connectivity-evidence.py --host cp119.hosting-cloud.net --port 22 || true'
 configure_names=['Configure pinned production SSH access','Configure pinned production SSH','Configure SSH']
+def job_blocks(text):
+    blocks={}
+    current=None
+    buf=[]
+    in_jobs=False
+    for line in text.splitlines():
+        if line.strip()=='jobs:' and line.startswith('jobs:'):
+            in_jobs=True
+            continue
+        if not in_jobs:
+            continue
+        import re
+        m=re.match(r'^  ([A-Za-z0-9_-]+):\s*$', line)
+        if m:
+            if current is not None:
+                blocks[current]='\n'.join(buf)
+            current=m.group(1)
+            buf=[]
+        elif current is not None:
+            buf.append(line)
+    if current is not None:
+        blocks[current]='\n'.join(buf)
+    return blocks
+
 for name in workflows:
     text=(root/'.github/workflows'/f'{name}.yml').read_text()
+    if name == 'deploy-production':
+        blocks=job_blocks(text)
+        if text.count(evidence) != 2: raise SystemExit(f'{name}: split SSH jobs must each carry one evidence step')
+        for job in ('deploy','recover'):
+            body=blocks.get(job)
+            if body is None: raise SystemExit(f'{name}: missing split SSH job {job}')
+            if body.count(evidence) != 1: raise SystemExit(f'{name}/{job}: missing or duplicate evidence step')
+            if command not in body: raise SystemExit(f'{name}/{job}: evidence command invalid')
+            evidence_at=body.index(f'- name: {evidence}')
+            configure_at=[body.index(f'- name: {n}') for n in configure_names if f'- name: {n}' in body]
+            if not configure_at: raise SystemExit(f'{name}/{job}: missing SSH configuration step')
+            if evidence_at > min(configure_at): raise SystemExit(f'{name}/{job}: evidence step must run before SSH configuration')
+        for job in ('source-gate','verify','finalize'):
+            body=blocks.get(job, '')
+            if evidence in body: raise SystemExit(f'{name}/{job}: non-SSH job must not carry connectivity evidence')
+        continue
     if evidence not in text: raise SystemExit(f'{name}: missing evidence step')
     if command not in text: raise SystemExit(f'{name}: evidence command invalid')
     if text.count(evidence) != 1: raise SystemExit(f'{name}: evidence step not unique')
@@ -40,9 +80,82 @@ for name in workflows:
     if evidence_at > min(configure_at): raise SystemExit(f'{name}: evidence step must run before SSH configuration')
 print(f'production workflow evidence wiring: {len(workflows)} workflows PASS')
 PY
+# ORP-INFRA-007 runner policy (Phase 1 + Phase 2): validated offline by the helper,
+# with negative self-tests on a temporary workflow copy proving violations are rejected.
+[[ -f "$root/deployment/qa/runner-workflow-policy-check.py" ]] || fail 'runner workflow policy checker is missing'
+"$python_bin" "$root/deployment/qa/runner-workflow-policy-check.py" "$root" || fail 'production workflow runner policy contract failed'
+"$python_bin" - "$root" <<'PY_POLICY_SELF_TEST' || fail 'runner policy negative self-test failed'
+import importlib.util, pathlib, shutil, sys, tempfile
+root = pathlib.Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location('runner_workflow_policy', root / 'deployment/qa/runner-workflow-policy-check.py')
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+with tempfile.TemporaryDirectory() as td:
+    tmp = pathlib.Path(td)
+    shutil.copytree(root / '.github/workflows', tmp / '.github/workflows')
+    (tmp / 'deployment/qa').mkdir(parents=True)
+    (tmp / 'deployment/qa/sms-provider-error-114-recovery.sh').write_text(
+        'StrictHostKeyChecking=yes BatchMode=yes ConnectTimeout=20 ServerAliveInterval=15 ServerAliveCountMax=3\n'
+    )
+    def must_fail(workflow, old, new, needle):
+        path = tmp / '.github/workflows' / f'{workflow}.yml'
+        original = path.read_text()
+        if old not in original:
+            raise AssertionError(f'negative self-test setup missing marker in {workflow}')
+        try:
+            path.write_text(original.replace(old, new, 1))
+            try:
+                module.check(tmp)
+            except SystemExit as error:
+                if needle not in str(error):
+                    raise AssertionError(f'negative self-test refused with unexpected error: {error}')
+                return
+            raise AssertionError(f'negative self-test expected rejection for {workflow}: {needle}')
+        finally:
+            path.write_text(original)
+    must_fail('publish-articles', '    runs-on: ubuntu-24.04', '    runs-on: ubuntu-slim', 'not in the approved migration set')
+    must_fail('deploy-production', '    runs-on: ubuntu-24.04', '    runs-on: ubuntu-slim', 'must run on ubuntu-24.04')
+    must_fail('deploy-production', '    timeout-minutes: 14\n', '', 'timeout-minutes')
+    must_fail('deploy-production', '      - name: Deploy exact current-main SHA\n', '      - name: Deploy exact current-main SHA\n        continue-on-error: true\n', 'must not continue after remote failure outside artifact upload')
+    must_fail('deploy-production', "    if: always() && needs.deploy.result == 'success' && (needs.verify.result != 'success' || needs.verify.outputs.decision_outcome != 'success' || needs.verify.outputs.maintenance == 'yes')", "    if: always() && needs.deploy.result == 'success' && needs.verify.outputs.maintenance == 'yes'", 'missing recover split control')
+    must_fail('deactivate-production-maintenance', '      - name: Verify ubuntu-slim runner tooling',
+              '      - name: Loop step\n        shell: bash\n        run: |\n          for i in 1 2; do ssh host true; done\n\n      - name: Verify ubuntu-slim runner tooling',
+              'loop/retry')
+    must_fail('delete-test-student', '    timeout-minutes: 12\n', '', 'timeout-minutes')
+    must_fail('delete-test-student', '          bash deployment/qa/diagnostic-source-lock.sh "$SOURCE_SHA" \\\n', '', 'source_sha files')
+    must_fail('delete-test-student', '      - name: Verify ubuntu-slim runner tooling',
+              '      - name: Leaked validation\n        shell: bash\n        run: |\n          bash deployment/qa/delete-test-student-contract.sh\n\n      - name: Verify ubuntu-slim runner tooling',
+              'moved validation')
+    must_fail('dispatch-production-calendar-projections',
+              '          [[ "$(git rev-parse HEAD)" == "$COMMIT_SHA" ]] || { echo \'Checked out source must match the requested exact main SHA.\' >&2; exit 1; }\n',
+              '', 'HEAD == COMMIT_SHA')
+print('production workflow runner policy negative self-tests: 10 PASS')
+PY_POLICY_SELF_TEST
 tmp="$(mktemp -d)"
 cleanup(){ [[ -n "${server_pid:-}" ]] && kill "$server_pid" 2>/dev/null || true; rm -rf "$tmp"; }
 trap cleanup EXIT
+[[ -f "$root/deployment/qa/diagnostic-source-lock.sh" ]] || fail 'diagnostic source lock helper is missing'
+mkdir -p "$tmp/source-lock/deployment/qa"
+(
+  cd "$tmp/source-lock"
+  git init -q
+  git config user.email synthetic@dzn.invalid
+  git config user.name Synthetic
+  printf 'one\n' > deployment/qa/diag-fixture.sh
+  git add deployment/qa/diag-fixture.sh
+  git commit -qm one
+  sha_one="$(git rev-parse HEAD)"
+  printf 'two\n' > deployment/qa/diag-fixture.sh
+  git commit -qam two
+  sha_two="$(git rev-parse HEAD)"
+  bash "$root/deployment/qa/diagnostic-source-lock.sh" "$sha_two" deployment/qa/diag-fixture.sh >/dev/null
+  if bash "$root/deployment/qa/diagnostic-source-lock.sh" "$sha_one" deployment/qa/diag-fixture.sh >/dev/null 2>&1; then
+    echo 'mismatched source file was accepted' >&2; exit 1
+  fi
+  if bash "$root/deployment/qa/diagnostic-source-lock.sh" "$sha_one" deployment/qa/missing-fixture.sh >/dev/null 2>&1; then
+    echo 'missing source file was accepted' >&2; exit 1
+  fi
+) || fail 'diagnostic source lock mismatch/missing test failed'
 mkdir -p "$tmp/bin" "$tmp/empty"
 cat > "$tmp/bin/curl" <<'STUB'
 #!/usr/bin/env bash

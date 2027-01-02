@@ -1639,7 +1639,7 @@ final class EnrolmentWorkspaceReadService {
             'exception_detail' => (string) ($prep->exception_detail ?? ''),
             'reservation_expires_at' => $reservation ? (string) $reservation->expires_at : null,
             'reservation_state' => $reservation ? (string) $reservation->state : '',
-            'reservation_capacity_effective' => $reservation && CanonicalContinuationRule::capacityEffective((string) $reservation->state, (string) $reservation->expires_at, gmdate('Y-m-d H:i:s')),
+            'reservation_capacity_effective' => $reservation && EmergencySuspensionService::continuationCapacityEffective((string) $reservation->state, (string) $reservation->expires_at, gmdate('Y-m-d H:i:s')),
             'schedule_timezone' => (string) ($reservation->schedule_timezone ?? $slot->schedule_timezone ?? ''),
             'local_date' => (string) ($reservation->local_wall_date ?? $slot->local_wall_date ?? ''),
             'local_time' => substr((string) ($reservation->local_wall_time ?? $slot->local_wall_time ?? ''), 0, 5),
@@ -1889,7 +1889,7 @@ final class EnrolmentWorkspaceReadService {
             'state' => (string) $row->state,
             'expires_at' => (string) $row->expires_at,
             'schedule_timezone' => (string) $row->schedule_timezone,
-            'capacity_effective' => CanonicalContinuationRule::capacityEffective((string) $row->state, (string) $row->expires_at, gmdate('Y-m-d H:i:s')),
+            'capacity_effective' => EmergencySuspensionService::continuationCapacityEffective((string) $row->state, (string) $row->expires_at, gmdate('Y-m-d H:i:s')),
         );
     }
 

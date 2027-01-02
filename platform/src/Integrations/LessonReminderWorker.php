@@ -39,6 +39,7 @@ final class LessonReminderWorker {
         $now=gmdate('Y-m-d H:i:s');
         $leadSeconds=\Delnavazan\Platform\Core\Configuration\ConfigurationRuntime::reminderLeadSeconds('lesson',self::LEAD_SECONDS);
         $upper=gmdate('Y-m-d H:i:s',time()+$leadSeconds);
+        $exclusion=\Delnavazan\Platform\Core\Application\EmergencySuspensionService::sqlProtectedExclusion('l.teacher_id','v.starts_at_utc','v.ends_at_utc');
         $rows=$wpdb->get_results($wpdb->prepare(
             "SELECT l.id lesson_id
                FROM {$p}lessons l
@@ -47,10 +48,10 @@ final class LessonReminderWorker {
                 AND l.lifecycle_state='authorised'
                 AND l.archived_at IS NULL
                 AND l.activity_type<>'test'
-                AND v.starts_at_utc>%s AND v.starts_at_utc<=%s
+                AND v.starts_at_utc>%s AND v.starts_at_utc<=%s{$exclusion['sql']}
               ORDER BY l.id ASC
               LIMIT %d",
-            $now,$upper,self::BATCH
+            ...array_merge(array($now,$upper),$exclusion['args'],array(self::BATCH))
         ));
         if(!is_array($rows))return $result;
         $service=new LessonLifecycleNotificationService();

@@ -159,6 +159,8 @@ require_once $root . '/src/Integrations/GoogleWorkspace/MeetOrganizerAuthority.p
 require_once $root . '/src/Integrations/GoogleWorkspace/MeetAlertService.php';
 require_once $root . '/src/Integrations/GoogleWorkspace/MeetAttendanceClaimService.php';
 require_once $root . '/src/Integrations/GoogleWorkspace/IntroAttendanceEvidenceService.php';
+require_once $root . '/src/Core/Application/EmergencySuspensionPolicy.php';
+require_once $root . '/src/Core/Application/EmergencySuspensionService.php';
 require_once $root . '/src/Integrations/GoogleWorkspace/MeetIntroAttendanceService.php';
 require_once $root . '/src/Core/Infrastructure/Repository/PostIntroRepository.php';
 if (!class_exists('DznMeetLiaisonFakeWpdb')) {

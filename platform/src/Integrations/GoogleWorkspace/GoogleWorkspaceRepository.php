@@ -131,8 +131,11 @@ final class GoogleWorkspaceRepository {
      * non-erased booking is eligible, and only once the confirmation schedule still matches the
      * classroom it was created for.
      */
-    public function dueIntroCompletions(string $dueBefore,string $oldest,string $eligibleFrom,int $limit=20):array{
+    public function dueIntroCompletions(string $dueBefore,string $oldest,string $eligibleFrom,int $limit=20,array $exclusion=array()):array{
         $limit=max(1,min(100,$limit));
+        $exclusionSql=isset($exclusion['sql'])&&is_string($exclusion['sql'])?$exclusion['sql']:'';
+        $args=array($dueBefore,$oldest,$eligibleFrom);
+        if(!empty($exclusion['args'])&&is_array($exclusion['args']))$args=array_merge($args,$exclusion['args']);
         return $this->rows("SELECT m.*,c.uid AS confirmation_uid,c.booking_request_id AS request_id,c.id AS confirmation_id".
             " FROM {$this->p}meet_classrooms m".
             " INNER JOIN {$this->p}booking_request_confirmations c ON c.id=m.booking_confirmation_id".
@@ -144,8 +147,8 @@ final class GoogleWorkspaceRepository {
             " AND c.starts_at_utc=m.starts_at_utc AND c.ends_at_utc=m.ends_at_utc".
             " AND m.ends_at_utc<=%s AND m.ends_at_utc>=%s AND c.ends_at_utc>=%s".
             " AND o.id IS NULL".
-            " ORDER BY m.ends_at_utc ASC,m.id ASC LIMIT ".$limit,
-            $dueBefore,$oldest,$eligibleFrom);
+            "{$exclusionSql} ORDER BY m.ends_at_utc ASC,m.id ASC LIMIT ".$limit,
+            ...$args);
     }
     /** Future canonical classrooms for the pre-lesson configuration sync. */
     public function upcoming(int $limit=50):array{

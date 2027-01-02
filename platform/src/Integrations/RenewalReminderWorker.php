@@ -55,6 +55,7 @@ final class RenewalReminderWorker {
             do_action('dzn_renewal_reminder_failed',0,'renewal_storage_unavailable','');
             return $result;
         }
+        if(\Delnavazan\Platform\Core\Application\EmergencySuspensionService::notificationsPaused(gmdate('Y-m-d H:i:s')))return $result;
         $prefix=$wpdb->prefix.'dzn_';
         $from=gmdate('Y-m-d H:i:s',time()-2*86400);
         $to=gmdate('Y-m-d H:i:s',time()+17*86400);

@@ -16,6 +16,7 @@ final class BookingAllocationWorker {
         if(!wp_next_scheduled(self::HOOK))wp_schedule_event(time()+60,'dzn_two_minutes',self::HOOK);
     }
     public static function run():void{
+        if(\Delnavazan\Platform\Core\Application\EmergencySuspensionService::isActive())return;
         $now=gmdate('Y-m-d H:i:s');$repo=new BookingAllocationRepository();$service=new BookingAllocationService($repo);
         foreach($repo->dueRequests($now,25) as $requestId){
             try{$service->process((int)$requestId,$now);}

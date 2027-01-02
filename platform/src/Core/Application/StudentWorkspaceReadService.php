@@ -1465,7 +1465,7 @@ final class StudentWorkspaceReadService {
         if ($offerState === '') return 'No payment due';
         if ($paid > 0 && $outstanding <= 0) return 'Paid';
         if ($outstanding <= 0) return 'No payment due';
-        $overdue = $nextDue !== null && $nextDue !== '' && $nextDue < gmdate('Y-m-d H:i:s');
+        $overdue = $nextDue !== null && $nextDue !== '' && \Delnavazan\Platform\Core\Application\EmergencySuspensionService::deadlinePassed($nextDue, gmdate('Y-m-d H:i:s'));
         if ($plan === 'introductory') return $overdue ? 'Intro overdue' : 'Intro due';
         if ($overdue) return 'Overdue';
         if ($plan === 'two_instalments') return $paid > 0 ? 'Instalment due' : 'Instalment plan';

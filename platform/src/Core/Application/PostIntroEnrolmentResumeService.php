@@ -193,7 +193,7 @@ final class PostIntroEnrolmentResumeService
             }
             if ($reservation) {
                 $now = gmdate('Y-m-d H:i:s');
-                $lapsed = (string) $reservation->expires_at <= $now;
+                $lapsed = \Delnavazan\Platform\Core\Application\EmergencySuspensionService::deadlinePassed((string) $reservation->expires_at, $now);
                 if ($lapsed) {
                     return $this->reopenWindow($requestId, $preparation, $caseId, $actorUserId, $note, $correlationId);
                 }
@@ -506,7 +506,7 @@ final class PostIntroEnrolmentResumeService
         $reservation = $this->reservationForCase($caseId);
         if ($reservation === null
             || (string) $reservation->state === 'released'
-            || ((string) $reservation->state === 'active' && (string) $reservation->expires_at > gmdate('Y-m-d H:i:s'))) {
+            || ((string) $reservation->state === 'active' && !\Delnavazan\Platform\Core\Application\EmergencySuspensionService::deadlinePassed((string) $reservation->expires_at, gmdate('Y-m-d H:i:s')))) {
             return null;
         }
         return $this->dispatch($requestId, (int) $preparation->id, (int) ($preparation->enrolment_id ?? 0), $actorUserId, self::STEP_RESERVATION, 'continuation_reservation_expired', 'The payment is verified but its continuation reservation has lapsed; reopening the reservation so the verified payment can fund the enrolment.', sprintf('continuation case #%d reservation #%d', (int) $caseId, (int) $reservation->id), 'reopen_payment_window', 'dispatched', $correlationId, function () use ($caseId, $actorUserId): array {

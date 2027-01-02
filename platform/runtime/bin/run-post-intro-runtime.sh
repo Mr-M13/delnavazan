@@ -24,4 +24,5 @@ docker run --rm --pull=never --network "$DZN_NETWORK" -u 0 \
 "$bin/provision-post-intro-actor.sh"
 dzn_wp_env DZN_PHASE_2A2J_RUNTIME_TEST=fixture -- eval-file "$DZN_PLUGIN_SOURCE/platform/tests/phase-2a2j-fixture.php" --user=1
 dzn_wp_env DZN_POST_INTRO_RUNTIME_TEST=authority -- eval-file "$DZN_PLUGIN_SOURCE/platform/tests/post-intro-enrolment-automation-runtime.php" --user=1
+dzn_wp_env DZN_EMERGENCY_CONTINUITY_RUNTIME=authority -- eval-file "$DZN_PLUGIN_SOURCE/platform/tests/emergency-continuity-runtime.php" --user=1
 echo 'Post-intro runtime: PASS'

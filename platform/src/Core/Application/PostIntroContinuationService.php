@@ -288,7 +288,7 @@ final class PostIntroContinuationService {
 
             $reservation = $preparation->reservation_id ? $repository->reservationForCase((int) $preparation->continuation_case_id) : null;
             if (!$reservation) throw new \RuntimeException('continuation_reservation_required');
-            if (!CanonicalContinuationRule::proceedsToOffer((string) $reservation->state, (string) $reservation->expires_at, gmdate('Y-m-d H:i:s'))) {
+            if (!EmergencySuspensionService::proceedsToOffer((string) $reservation->state, (string) $reservation->expires_at, gmdate('Y-m-d H:i:s'))) {
                 $this->expire($preparation);
                 throw new \InvalidArgumentException('post_intro_invitation_expired');
             }
@@ -744,7 +744,7 @@ final class PostIntroContinuationService {
             $preparation = $this->save((int) $preparation->id, array('reservation_id' => (int) $existingReservation->id));
         }
         $reservation = $repository->reservationForCase((int) $preparation->continuation_case_id);
-        if (!$reservation || !CanonicalContinuationRule::proceedsToOffer((string) $reservation->state, (string) $reservation->expires_at, gmdate('Y-m-d H:i:s'))) {
+        if (!$reservation || !EmergencySuspensionService::proceedsToOffer((string) $reservation->state, (string) $reservation->expires_at, gmdate('Y-m-d H:i:s'))) {
             $this->expire($preparation);
             throw new \InvalidArgumentException('post_intro_invitation_expired');
         }
@@ -923,7 +923,7 @@ final class PostIntroContinuationService {
             throw new \InvalidArgumentException('plan_choice_conflict');
         }
         if ((string) $offer->state !== 'issued'
-            || ($offer->expires_at !== null && (string) $offer->expires_at <= gmdate('Y-m-d H:i:s'))
+            || ($offer->expires_at !== null && EmergencySuspensionService::deadlinePassed((string) $offer->expires_at, gmdate('Y-m-d H:i:s')))
             || $repository->purchaseForOffer((int) $offer->id) !== null) {
             throw new \InvalidArgumentException('plan_change_unavailable');
         }
@@ -963,7 +963,7 @@ final class PostIntroContinuationService {
     private function offerWindowLapsed(object $offer, PostIntroRepository $repository): bool {
         return (string) $offer->state === 'issued'
             && $offer->expires_at !== null
-            && (string) $offer->expires_at <= gmdate('Y-m-d H:i:s')
+            && EmergencySuspensionService::deadlinePassed((string) $offer->expires_at, gmdate('Y-m-d H:i:s'))
             && $repository->purchaseForOffer((int) $offer->id) === null;
     }
 

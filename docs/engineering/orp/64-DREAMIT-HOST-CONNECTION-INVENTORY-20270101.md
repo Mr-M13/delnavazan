@@ -63,11 +63,21 @@ The pending release of merged PR #1484 (main `100e24eab71fa9ff3b574cda4fc284d748
 
 All three samples resolved `cp119.hosting-cloud.net` to `103.119.110.199` (IPv4; DNS 13–21 ms), IPv6 discovery unavailable, proxy environment absent. Exact failure text in each deploy log: `ssh: connect to host cp119.hosting-cloud.net port 22: Connection timed out` / `scp: Connection closed`.
 
-### Source-address pattern (observation only — no established root cause)
+### Provider-confirmed root cause (2027-01-02 update)
 
-- Observed pre-connect failures now include runner addresses `3.41.210.122` (15:21Z), `3.42.157.25` (15:23Z), `3.42.157.138` (15:24Z), plus earlier `3.41.210.70` (09:55Z), `3.42.157.175` (13:46Z), and `20.64.67.80` (13:46Z). Successful observed connections include `4.155.199.81` (09:42Z) and `52.157.32.193` (11:16Z).
-- Several failures cluster in `3.41.210.0/24` and `3.42.157.0/24` across separate ephemeral runners, but failures also occur from `20.64.67.80`, and only a small number of successful IP samples exist. GitHub-hosted runners use shared ephemeral Azure/public pools; availability can also vary by route, time, provider edge state, admission/rate limits or pool filtering. This sample is **not** sufficient to establish a CIDR block, provider-wide filtering rule or specific source-address cause; provider edge/host logs are required. Broad allowlisting of GitHub `/meta` CIDRs remains unacceptable.
-- **Retry suspension:** no fourth deployment attempt is to be dispatched until meaningful new connectivity evidence (for example a successful fresh TCP/22 probe/SSH from a production workflow) or provider confirmation is received. Do not dispatch connectivity-only sampling; collect samples passively only during necessary authorised workflows.
+DreamIT Host confirmed the root cause through server-side firewall and SSH logs (record [`69`](69-UBUNTU-SLIM-RUNNER-MIGRATION-20270102.md)):
+
+- Runner IP **`3.41.210.70`** reached `cp119` but was **dropped by the firewall at 09:56:00 UTC on 1 January 2027** because it was individually blocklisted.
+- Runner IP **`4.155.199.81`** reached SSH at 09:42:53 UTC and successfully authenticated at 09:42:55 UTC.
+- The provider found no evidence connecting the blocked address's previous abusive activity to Delnavazan.
+- Approximately half of GitHub's published AWS runner addresses are reportedly blocklisted, compared with approximately 0.02% of its other runner addresses (predominantly Azure).
+- The provider recommends `ubuntu-slim` for SSH-related jobs, retaining public-IP evidence collection and existing SSH security controls. The provider no longer requires the connection-count inventory.
+
+**Classification:** the correlated incident root cause is **provider-confirmed firewall blocklisting of the GitHub AWS-hosted runner IP**, replacing the earlier observation-only source-address pattern below. This does not claim every historical transport failure has been individually attributed (pre-PR #1477 runs lack recoverable runner public IPs). Broad allowlisting of GitHub `/meta` CIDRs or disabling provider protections remains unacceptable.
+
+Historical observations preserved: pre-connect failures include runner addresses `3.41.210.122` (15:21Z), `3.42.157.25` (15:23Z), `3.42.157.138` (15:24Z), `3.41.210.70` (09:55Z), `3.42.157.175` (13:46Z) and `20.64.67.80` (13:46Z); successful observed connections include `4.155.199.81` (09:42Z) and `52.157.32.193` (11:16Z).
+
+- **Mitigation status:** owner-approved narrow runner migration under ORP-INFRA-007 (record `69`) implements protected read-only diagnostics on `ubuntu-slim` first, followed by a five-run validation gate and then compatible production-SSH jobs. No fourth deployment attempt is dispatched until the deployment runner is reviewed, CI-tested and operationally validated. Do not dispatch connectivity-only sampling; collect samples passively only during necessary authorised workflows.
 
 ## 5. Forwardable owner message
 

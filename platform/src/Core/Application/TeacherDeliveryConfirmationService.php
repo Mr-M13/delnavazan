@@ -62,6 +62,10 @@ final class TeacherDeliveryConfirmationService {
 
         $version=$this->schedules->applicableVersion($lessonId);
         if(!$version||(string)$version->uid!==$scheduleVersionUid)throw new \InvalidArgumentException('schedule_version_conflict');
+        // DZN-BCP-001: a protected occurrence cannot be completed/confirmed/FInance-captured by a
+        // non-exempt Teacher during an emergency suspension. This is the exact Lesson + schedule
+        // version; individually authorised Teacher exemptions are evaluated by the authority.
+        if(EmergencySuspensionService::occurrenceSuspended((int)$lesson->teacher_id,(string)$version->starts_at_utc,(string)$version->ends_at_utc))throw new \InvalidArgumentException('lesson_suspended_under_bcp_001');
         $now=gmdate('Y-m-d H:i:s');
         if((string)$version->ends_at_utc>$now)throw new \InvalidArgumentException('occurrence_not_ended');
         if(!ManualAttendanceWindowRule::open((string)$version->ends_at_utc,$now))throw new \InvalidArgumentException('manual_attendance_window_expired');

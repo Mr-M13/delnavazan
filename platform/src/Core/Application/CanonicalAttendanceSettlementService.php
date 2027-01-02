@@ -70,6 +70,10 @@ final class CanonicalAttendanceSettlementService {
         $state=(string)$case->state;
         $enteredSettled=$state==='settled';
         if(!in_array($state,array('settlement_pending','settled'),true))throw new \InvalidArgumentException('attendance_settlement_not_pending');
+        // DZN-BCP-001: an already-settled case may converge its recorded result, but a pending
+        // settlement for a protected, non-exempt occurrence must never complete the Lesson,
+        // create an attendance outcome or trigger Finance during the suspension.
+        if($state==='settlement_pending'&&EmergencySuspensionService::occurrenceSuspended((int)($case->teacher_id??0),(string)($case->occurrence_start_utc??''),(string)($case->occurrence_end_utc??'')))throw new \InvalidArgumentException('lesson_suspended_under_bcp_001');
         if(!CanonicalAttendanceValidator::validForCase($caseId,$this->repository,$this->lessons,$this->schedules))throw new \InvalidArgumentException('canonical_attendance_integrity_conflict');
         $versions=$this->schedules->versionsForLesson((int)$case->lesson_id,true);
         $latest=$versions?$versions[count($versions)-1]:null;

@@ -308,6 +308,7 @@ final class AcademySnapshotReadService {
                 AND c.starts_at_utc>=%s AND c.starts_at_utc<%s",
             array($bounds['start_utc'], $bounds['end_utc'])
         );
+        $reservationCutoff = EmergencySuspensionService::reservationExpiryCutoff($nowUtc) ?? '0000-01-01 00:00:00';
         $completed = $this->scalar(
             "SELECT COUNT(DISTINCT r.id) FROM {$p}booking_request_intro_outcomes o
              INNER JOIN {$p}booking_requests r ON r.id=o.booking_request_id
@@ -323,7 +324,7 @@ final class AcademySnapshotReadService {
                 AND COALESCE(cc.current_decision,'')<>'not_continuing'
                 AND COALESCE(cr.expires_at, DATE_ADD(c.ends_at_utc, INTERVAL " . CanonicalContinuationRule::HOLD_DAYS . " DAY)) > %s
                 AND " . $this->convertedEnrolmentExists('r'),
-            array($nowUtc)
+            array($reservationCutoff)
         );
         // The denominator is every delivered, attended intro with authoritative
         // non-automatic evidence. It deliberately does not require a preparation row:

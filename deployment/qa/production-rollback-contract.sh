@@ -715,10 +715,37 @@ need "$workflow" 'auto-rollback.json'
 need "$workflow" 'DZN_RELEASE_ARTIFACT_DIR'
 need "$workflow" 'production-smoke-decision.sh'
 need "$workflow" 'deployment_script_failed_or_no_record'
-need "$workflow" 'if: always() && steps.decision.outputs.maintenance == '\''yes'\'''
+need "$workflow" 'if: always() && needs.verify.outputs.maintenance == '\''yes'\'''
 need "$workflow" '--skip-plugins --skip-themes'
 need "$workflow" 'production-auto-rollback.log'
 need "$workflow" 'rollback_script_failed_or_invalid_record'
+# Split deploy workflow: verification/recovery stay separate from transport, with
+# exact-revision jobs, unconditional artifact handoff and fail-closed decisions.
+need "$workflow" 'needs: source-gate'
+need "$workflow" 'needs: deploy'
+need "$workflow" 'needs: [deploy, verify]'
+need "$workflow" 'needs: [source-gate, deploy, verify, recover]'
+need "$workflow" 'needs.verify.outputs.maintenance'
+need "$workflow" "needs.verify.result != 'success'"
+need "$workflow" "needs.verify.outputs.decision_outcome != 'success'"
+need "$workflow" "if: always() && needs.verify.outputs.maintenance != 'yes'"
+need "$workflow" "if: always() && (needs.verify.outputs.maintenance == 'yes' || needs.verify.result != 'success' || needs.verify.outputs.decision_outcome != 'success')"
+need "$workflow" "steps.validate.outcome == 'success' && steps.configure_ssh.outcome == 'success' && steps.download_record.outcome == 'success'"
+need "$workflow" 'id: download_record'
+need "$workflow" 'DEPLOY_RECORD_DIGEST'
+need "$workflow" 'backup_record="$(find deploy-stage'
+need "$workflow" 'bash deployment/qa/production-auto-rollback.sh "$COMMIT_SHA" "$BACKUP_PATH"'
+if grep -Fq 'BACKUP_PATH: ${{' "$workflow"; then
+  echo 'FAIL rollback must derive the backup path from the verified deploy-stage artifact, not a secret-derived job output' >&2
+  exit 1
+fi
+need "$workflow" 'production-deploy-stage-'
+need "$workflow" 'production-verify-stage-'
+need "$workflow" 'production-rollback-stage-'
+need "$workflow" 'production-deployment-${{ inputs.commit_sha }}'
+need "$workflow" 'handoff_status'
+need "$workflow" 'release_ok'
+[[ "$(grep -Fc "if: always() && needs.verify.outputs.maintenance == 'yes'" "$workflow")" -ge 2 ]] || fail 'maintenance activation and guarded rollback must both run with always() after the verified maintenance decision'
 # Deployment record artifact must upload unconditionally even when deploy
 # failed before emitting a record, so failure diagnostics are never lost.
 if grep -Fq "hashFiles('production-deployment.json')" "$workflow"; then

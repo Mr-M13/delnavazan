@@ -43,10 +43,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  repair:
+  validate:
+    name: Validate enr11-course-repair source
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require dispatch from main
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo 'Run this workflow from main only.' >&2; exit 1; }
+      - name: Check out trusted main source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Lock executed source files and run offline validation
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -Eeuo pipefail
+          bash deployment/qa/diagnostic-source-lock.sh "$SOURCE_SHA" \
+            deployment/qa/enr11-repair.sh \
+            deployment/qa/enr11-repair.php \
+            deployment/qa/runner-connectivity-evidence.py
+          bash deployment/qa/enr11-repair-contract.sh
+
+  repair:
+    runs-on: ubuntu-slim
     environment: production
-    timeout-minutes: 45
+    needs: validate
+    timeout-minutes: 12
     steps:
       - name: Require main
         run: |
@@ -54,6 +83,14 @@ jobs:
             echo "This workflow must be dispatched from main." >&2
             exit 1
           fi
+
+      - name: Verify ubuntu-slim runner tooling
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for tool in bash git python3 jq curl ssh ssh-keygen install tar base64 grep sed awk tail mktemp tr tee cat rm sleep wc date cut head; do
+            command -v "$tool" >/dev/null 2>&1 || { echo "Required ubuntu-slim runner tool is unavailable: $tool" >&2; exit 1; }
+          done
 
       - name: Check out the reviewed source
         uses: actions/checkout@v5
@@ -82,7 +119,6 @@ jobs:
           git fetch --no-tags origin main
           git merge-base --is-ancestor "$SOURCE_SHA" origin/main || { echo "source_sha is not on main" >&2; exit 1; }
           git merge-base --is-ancestor "$COMMIT_SHA" origin/main || { echo "commit_sha is not on main" >&2; exit 1; }
-          bash deployment/qa/enr11-repair-contract.sh
 
       - name: Collect runner connectivity evidence
         shell: bash

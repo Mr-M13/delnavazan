@@ -29,8 +29,48 @@ workflows=[
 evidence='Collect runner connectivity evidence'
 command='python3 deployment/qa/runner-connectivity-evidence.py --host cp119.hosting-cloud.net --port 22 || true'
 configure_names=['Configure pinned production SSH access','Configure pinned production SSH','Configure SSH']
+def job_blocks(text):
+    blocks={}
+    current=None
+    buf=[]
+    in_jobs=False
+    for line in text.splitlines():
+        if line.strip()=='jobs:' and line.startswith('jobs:'):
+            in_jobs=True
+            continue
+        if not in_jobs:
+            continue
+        import re
+        m=re.match(r'^  ([A-Za-z0-9_-]+):\s*$', line)
+        if m:
+            if current is not None:
+                blocks[current]='\n'.join(buf)
+            current=m.group(1)
+            buf=[]
+        elif current is not None:
+            buf.append(line)
+    if current is not None:
+        blocks[current]='\n'.join(buf)
+    return blocks
+
 for name in workflows:
     text=(root/'.github/workflows'/f'{name}.yml').read_text()
+    if name == 'deploy-production':
+        blocks=job_blocks(text)
+        if text.count(evidence) != 2: raise SystemExit(f'{name}: split SSH jobs must each carry one evidence step')
+        for job in ('deploy','recover'):
+            body=blocks.get(job)
+            if body is None: raise SystemExit(f'{name}: missing split SSH job {job}')
+            if body.count(evidence) != 1: raise SystemExit(f'{name}/{job}: missing or duplicate evidence step')
+            if command not in body: raise SystemExit(f'{name}/{job}: evidence command invalid')
+            evidence_at=body.index(f'- name: {evidence}')
+            configure_at=[body.index(f'- name: {n}') for n in configure_names if f'- name: {n}' in body]
+            if not configure_at: raise SystemExit(f'{name}/{job}: missing SSH configuration step')
+            if evidence_at > min(configure_at): raise SystemExit(f'{name}/{job}: evidence step must run before SSH configuration')
+        for job in ('source-gate','verify','finalize'):
+            body=blocks.get(job, '')
+            if evidence in body: raise SystemExit(f'{name}/{job}: non-SSH job must not carry connectivity evidence')
+        continue
     if evidence not in text: raise SystemExit(f'{name}: missing evidence step')
     if command not in text: raise SystemExit(f'{name}: evidence command invalid')
     if text.count(evidence) != 1: raise SystemExit(f'{name}: evidence step not unique')
@@ -74,7 +114,10 @@ with tempfile.TemporaryDirectory() as td:
         finally:
             path.write_text(original)
     must_fail('publish-articles', '    runs-on: ubuntu-24.04', '    runs-on: ubuntu-slim', 'not in the approved migration set')
-    must_fail('deploy-production', '    runs-on: ubuntu-24.04', '    runs-on: ubuntu-slim', 'not in the approved migration set')
+    must_fail('deploy-production', '    runs-on: ubuntu-24.04', '    runs-on: ubuntu-slim', 'must run on ubuntu-24.04')
+    must_fail('deploy-production', '    timeout-minutes: 14\n', '', 'timeout-minutes')
+    must_fail('deploy-production', '      - name: Deploy exact current-main SHA\n', '      - name: Deploy exact current-main SHA\n        continue-on-error: true\n', 'must not continue after remote failure outside artifact upload')
+    must_fail('deploy-production', "    if: always() && needs.deploy.result == 'success' && (needs.verify.result != 'success' || needs.verify.outputs.decision_outcome != 'success' || needs.verify.outputs.maintenance == 'yes')", "    if: always() && needs.deploy.result == 'success' && needs.verify.outputs.maintenance == 'yes'", 'missing recover split control')
     must_fail('deactivate-production-maintenance', '      - name: Verify ubuntu-slim runner tooling',
               '      - name: Loop step\n        shell: bash\n        run: |\n          for i in 1 2; do ssh host true; done\n\n      - name: Verify ubuntu-slim runner tooling',
               'loop/retry')
@@ -86,7 +129,7 @@ with tempfile.TemporaryDirectory() as td:
     must_fail('dispatch-production-calendar-projections',
               '          [[ "$(git rev-parse HEAD)" == "$COMMIT_SHA" ]] || { echo \'Checked out source must match the requested exact main SHA.\' >&2; exit 1; }\n',
               '', 'HEAD == COMMIT_SHA')
-print('production workflow runner policy negative self-tests: 7 PASS')
+print('production workflow runner policy negative self-tests: 10 PASS')
 PY_POLICY_SELF_TEST
 tmp="$(mktemp -d)"
 cleanup(){ [[ -n "${server_pid:-}" ]] && kill "$server_pid" 2>/dev/null || true; rm -rf "$tmp"; }

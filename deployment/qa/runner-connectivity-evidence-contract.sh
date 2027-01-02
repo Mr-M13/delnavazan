@@ -117,6 +117,7 @@ with tempfile.TemporaryDirectory() as td:
     must_fail('deploy-production', '    runs-on: ubuntu-24.04', '    runs-on: ubuntu-slim', 'must run on ubuntu-24.04')
     must_fail('deploy-production', '    timeout-minutes: 14\n', '', 'timeout-minutes')
     must_fail('deploy-production', '      - name: Deploy exact current-main SHA\n', '      - name: Deploy exact current-main SHA\n        continue-on-error: true\n', 'must not continue after remote failure outside artifact upload')
+    must_fail('deploy-production', "    if: always() && needs.deploy.result == 'success' && (needs.verify.result != 'success' || needs.verify.outputs.decision_outcome != 'success' || needs.verify.outputs.maintenance == 'yes')", "    if: always() && needs.deploy.result == 'success' && needs.verify.outputs.maintenance == 'yes'", 'missing recover split control')
     must_fail('deactivate-production-maintenance', '      - name: Verify ubuntu-slim runner tooling',
               '      - name: Loop step\n        shell: bash\n        run: |\n          for i in 1 2; do ssh host true; done\n\n      - name: Verify ubuntu-slim runner tooling',
               'loop/retry')
@@ -128,7 +129,7 @@ with tempfile.TemporaryDirectory() as td:
     must_fail('dispatch-production-calendar-projections',
               '          [[ "$(git rev-parse HEAD)" == "$COMMIT_SHA" ]] || { echo \'Checked out source must match the requested exact main SHA.\' >&2; exit 1; }\n',
               '', 'HEAD == COMMIT_SHA')
-print('production workflow runner policy negative self-tests: 9 PASS')
+print('production workflow runner policy negative self-tests: 10 PASS')
 PY_POLICY_SELF_TEST
 tmp="$(mktemp -d)"
 cleanup(){ [[ -n "${server_pid:-}" ]] && kill "$server_pid" 2>/dev/null || true; rm -rf "$tmp"; }

@@ -1440,14 +1440,16 @@ is optional strict parity. Docker is required only for the runtime suites.
   (`ubuntu-slim`, timeout 14, transport and canonical mutation with the unreduced backup/off-site
   cutover/migration safeguards), `verify` (bounded `ubuntu-24.04`, timeout 35, unreduced smoke
   probes plus primary/independent confirmation decision), `recover` (`ubuntu-slim`, timeout 12,
-  maintenance activation and guarded automatic application rollback/fail-closed decision-unavailable
-  activation), and `finalize` (`ubuntu-24.04`, timeout 10, unconditional deployment-record artifact
-  assembly, verified stage-artifact digest handoff enforcement, failure issue notification and
-  final failure conclusion). Both slim deploy/recover jobs run from the exact trusted main SHA,
-  carry `environment: production`, verify tools and connectivity evidence before pinned SSH, have
-  no local PHP, no privileged/container tooling, no blind retry loops and no failure masking on the
+  maintenance activation and guarded automatic application rollback/fail-closed activation when
+  verification fails or its decision is unavailable), and `finalize` (`ubuntu-24.04`, timeout 10,
+  unconditional deployment-record artifact assembly, verified stage-artifact digest handoff and
+  upload-outcome enforcement, `always()` failure issue notification and final failure conclusion).
+  Both slim deploy/recover jobs run from the exact trusted main SHA, carry
+  `environment: production`, verify tools and connectivity evidence before pinned SSH, have no
+  local PHP, no privileged/container tooling, no blind retry loops and no failure masking on the
   remote mutation; artifact-stage uploads after a completed deploy are non-fatal evidence steps so
-  verification and recovery always run. Smoke/confirmation/rollback operations are not shortened;
+  verification and recovery always run, while their outcomes must succeed before `finalize` can
+  mark the release verified. Smoke/confirmation/rollback operations are not shortened;
   the split keeps the failure-path decision and rollback out of the hard-limited runner and
   preserves exact-revision and artifact-digest handoff. `ubuntu-slim` has no PHP, so PHP-dependent
   workflows keep their unchanged offline contracts/PHP unit checks in a bounded `ubuntu-24.04`

@@ -132,9 +132,9 @@ Bound basis: current production compressed database export ~6.7 MB and public_ht
 | `retire-imported-enrolment` / `retire-enrolment` | 19 / 19 | report/execute + verified DB export + archival, 3×19 s + 2×20 s | ≤3.5 min | 12 min | ≥8.5 min |
 | `reverse-intro-no-show` / `reverse-no-show` | 24 / 150 (any max pre-mitigation transport timeout) | report/execute + verified DB export + reversal, 3×24 s + 2×20 s | ≤3.5 min | 12 min | ≥8.5 min |
 
-All 17 migrated jobs therefore fit within their explicit 10–14-minute job timeouts (and the 15-minute hard limit) with at least ~5 minutes margin (install) and ~7–10 minutes for the others under this conservative bound; full backup/export/install verification commands remain unshortened. Held jobs remain `publish-articles` (858 s observed of 900 s) and `deploy-production` (failure-path worst-case not safely bounded, see below).
+All 17 Phase 2 migrated jobs therefore fit within their explicit 10–14-minute job timeouts (and the 15-minute hard limit) with at least ~5 minutes margin (install) and ~7–10 minutes for the others under this conservative bound; full backup/export/install verification commands remain unshortened. The only remaining held job is `publish-articles` (858 s observed of 900 s); `deploy-production` is migrated through the reviewed split in §7 (Phase 2 hold superseded).
 
-`deployment/qa/runner-connectivity-evidence-contract.sh` invokes `deployment/qa/runner-workflow-policy-check.py`, which enforces the Phase 1 + Phase 2 approved `ubuntu-slim` job set, validate/source-lock controls, tooling/SSH/connectivity/no-local-PHP/no-privileged-tooling/timeout/anchor/no-retry/no-continue-on-error assertions, holds `deploy-production`/`publish-articles` on `ubuntu-24.04`, and which the contract exercises with seven negative self-tests (held workflow slim label, retry/loop injection, timeout removal, source-lock removal, leaked validate contract, missing HEAD==COMMIT_SHA) on a temporary workflow copy; the contract also proves the source-lock helper accepts matching bytes and rejects mismatch/missing files offline. All existing protections remain: no firewall bypass, no broad allowlist, no host-key weakening, no password authentication, no blind mutating retries, no mutation-guard/attestation bypass and no new infrastructure purchase.
+`deployment/qa/runner-connectivity-evidence-contract.sh` invokes `deployment/qa/runner-workflow-policy-check.py`, which enforces the Phase 1 + Phase 2 + Phase 3 approved `ubuntu-slim` job set, validate/source-lock controls, tooling/SSH/connectivity/no-local-PHP/no-privileged-tooling/timeout/anchor/no-retry/no-continue-on-error assertions, approves only `deploy-production/deploy` and `deploy-production/recover` on `ubuntu-slim` with dedicated split-job checks, holds `publish-articles` on `ubuntu-24.04`, and which the contract exercises with ten negative self-tests (publish-article slim label, deploy source-gate slim label, deploy timeout removal, deploy mutation continue-on-error injection, deploy recover fail-closed condition removal, retry/loop injection, timeout removal, source-lock removal, leaked validate contract, missing HEAD==COMMIT_SHA) on a temporary workflow copy; the contract also verifies both split deploy/recover SSH jobs carry their own connectivity evidence before SSH and non-SSH jobs do not, and proves the source-lock helper accepts matching bytes and rejects mismatch/missing files offline. All existing protections remain: no firewall bypass, no broad allowlist, no host-key weakening, no password authentication, no blind mutating retries, no mutation-guard/attestation bypass and no new infrastructure purchase.
 
 ## 7. Phase 3 — reviewed `deploy-production` split workflow
 
@@ -149,48 +149,68 @@ or bypassing the `production` environment/ruleset.
     both checked-out `HEAD` and fetched current `origin/main`, runs `validated-commit-gate.sh`, the
     existing PHP-free production deployment smoke/source contracts and shell syntax validation.
   - `deploy` (`ubuntu-slim`, timeout 14, `environment: production`, `needs: source-gate`):
-    tooling-availability check (no local PHP), exact-main checkout/validation, connectivity evidence
-    before pinned SSH, `deployment/production-deploy.sh "$TARGET" "$COMMIT_SHA"` with the unchanged
-    preflight backup, encrypted cut-over off-site upload, shared host mutation lock, maintenance
-    window, migration, identity/theme verification and cache flush; extracts and records the
-    machine-readable deployment record output (`backup`, `db_compatibility`, `committed`, `status`,
-    `sha`, `deployment_record_sha256`); uploads the immutable release package and deploy-stage
-    evidence as non-fatal post-mutation artifact steps so smoke/recovery always run after a committed
-    deploy. No `continue-on-error` exists on the deploy mutation step itself; no local PHP, no retry
-    loop, no privileged/container tooling.
+    tooling-availability check (no local PHP, including scp/find/xargs/cp/mkdir/chmod/sha256sum),
+    exact-main checkout/validation, connectivity evidence before pinned SSH,
+    `deployment/production-deploy.sh "$TARGET" "$COMMIT_SHA"` with the unchanged preflight backup,
+    encrypted cut-over off-site upload, shared host mutation lock, maintenance window, migration,
+    identity/theme verification and cache flush; extracts and records the machine-readable
+    deployment record output (`backup`, `db_compatibility`, `committed`, `status`, `sha`,
+    `deployment_record_sha256`); uploads the immutable release package and deploy-stage evidence as
+    non-fatal post-mutation artifact steps (`upload_deploy_stage`/`upload_release_package` outcomes
+    exported as job outputs and required `success` in `finalize`) so smoke/recovery always run after
+    a committed deploy. No `continue-on-error` exists on the deploy mutation step itself; no local
+    PHP, no retry loop, no privileged/container tooling.
   - `verify` (`ubuntu-24.04`, timeout 35, `needs: deploy`): trusted exact-main checkout validation,
     requires committed `status=deployed` matching exact SHA/DB compatibility, runs the unreduced
     `production-smoke.sh` probes, conditional independent confirmation probe, maintenance/release
     decision, downloads and verifies the deploy-stage artifact SHA-256 digest and record fields
-    (`handoff_status=verified|invalid|unavailable`), and uploads verify-stage evidence as a
-    non-fatal artifact step; smoke/decision steps use `continue-on-error` only to reach the decision
-    and recorded outcomes, never to mask failures.
+    (`handoff_status=verified|invalid|unavailable`, where unavailable means the stage artifact could
+    not be downloaded/read), and uploads verify-stage evidence as a non-fatal artifact step
+    (`upload_verify_stage` outcome required `success` in `finalize`); smoke/decision steps use
+    `continue-on-error` only to reach the decision and recorded outcomes, never to mask failures.
   - `recover` (`ubuntu-slim`, timeout 12, `environment: production`, `needs: [deploy, verify]`,
-    conditional): runs only after a committed deploy when maintenance is required or when smoke
-    failed and the decision is unavailable; exact-main checkout validation, tooling/connectivity
-    evidence before pinned SSH, activates maintenance after confirmed failure, runs the guarded
-    `production-rollback-decision.sh` + `production-auto-rollback.sh` application rollback (same
-    unchanged scripts), fails closed when the smoke decision is unavailable, concludes the workflow
-    as failed after confirmed smoke failure even when app rollback completed (matching prior
-    behavior), and uploads rollback-stage evidence; no local PHP/retry/privileged tooling and no
-    `continue-on-error` in the slim job.
+    conditional): runs after a committed deploy whenever verification did not reach a passing
+    outcome (`needs.verify.result != 'success'`, or decision outcome not `success`, or maintenance
+    required). Exact-main checkout validation, tooling/connectivity evidence before pinned SSH
+    (connectivity/SSH-config steps run with `always()` so a failed nonessential/validation step
+    cannot skip maintenance activation), activates maintenance after a confirmed failure, runs the
+    guarded `production-rollback-decision.sh` + `production-auto-rollback.sh` application rollback
+    only after exact-revision validation and SSH configuration succeeded, fails closed for any
+    recover trigger without a confirmed maintenance decision (activating maintenance and writing
+    `smoke_decision_unavailable` or `verification_unavailable`), concludes the workflow as failed
+    in every recover trigger (even when app rollback completed), and uploads rollback-stage
+    evidence; no local PHP/retry/privileged tooling and no `continue-on-error` in the slim job.
   - `finalize` (`ubuntu-24.04`, timeout 10, `needs: [source-gate, deploy, verify, recover]`, runs
     when source-gate succeeded): downloads stage artifacts without gating safety, assembles the
-    machine-readable `production-deployment-<sha>` record/log/rollback/verification files,
-    unconditionally uploads that artifact (`if: always()`, no `hashFiles` conditional), computes
-    release outcome from exact job results/verify outputs (`handoff_status=verified` required),
-    notifies maintainers with an issue on any failure/unverified handoff (same message controls) and
-    fails the workflow when deployment was not verified.
+    machine-readable `production-deployment-<sha>` record/log/rollback/verification files, verifies
+    the assembled deployment/verification JSON for a successful deploy, uploads the record
+    unconditionally (`if: always()`, no `hashFiles` conditional), computes the release outcome with
+    `always()` and safe default `false` requiring every job result, verified digest handoff,
+    successful decision, and successful deploy-stage/release-package/verify-stage/final-record
+    artifact upload outcomes, notifies maintainers with an `always()` failure-issue step on any
+    failure/unverified handoff, and fails the workflow with an `always()` fail-release step.
 - **Worst-case bound and residual risk:** observed deploy step max 281 s / job max 312 s over 28
   successful runs; the slim `deploy` job's remote work is now only transport + canonical deploy
   (smoke, confirmation, decision, maintenance activation and guarded rollback moved out of the
   hard-limited job). Conservative bound: 2× observed remote work (562 s) plus ~90 s runner overhead
   and 20 s connect allowance ≈ 11.2 min, under the explicit 14-minute timeout (hard limit 15 min)
   with ≈2.8 min margin. Failure-path smoke (worst-case per-probe retry budgets) and confirmation run
-  on the non-hard-limited `ubuntu-24.04` `verify` job (explicit 35-minute bound). The residual risk
-  remains a runner termination at the 14-minute timeout under exceptional remote duration; it cannot
-  shorten or remove backups/migrations, and durable host mutation lock/maintenance/backup and
-  guarded operator recovery procedures remain. No automatic retry/requeue was added.
+  on the non-hard-limited `ubuntu-24.04` `verify` job (explicit 35-minute bound). The `recover` slim
+  job (maintenance activation plus unchanged guarded application rollback, conservative ≤4 min
+  remote + 20 s connect + ≤90 s runner overhead ≈ ≤5.7 min) has an explicit 12-minute timeout with
+  ≥6 min margin; no backup/migration/rollback operation was shortened. Residual risk remains runner
+  termination at the 14-minute deploy or 12-minute recover timeout under exceptional remote
+  duration; it cannot shorten or remove backups/migrations, and durable host mutation
+  lock/maintenance/backup plus guarded operator restoration runbook remain. **Post-commit
+  deploy-timeout path:** if the deploy job is cancelled/timed out after the remote script committed
+  but before GitHub finalizes its job outputs/result (including during the non-fatal artifact
+  upload steps), `verify`/`recover` can be skipped because the committed outputs are unavailable;
+  the host lock/maintenance/backup/deployment record remain durable and an operator must verify with
+  the protected read-only diagnostic/runbook (no automatic retry). This residual is bounded by the
+  observed 281 s deploy step versus the 14-minute timeout and is documented rather than masked. If
+  the deploy job succeeds but `verify` fails/cancels before producing a passing decision, `recover`
+  now runs fail-closed and activates maintenance regardless of whether a smoke outcome was
+  recorded. No automatic retry/requeue was added.
 - **Contracts and policy:** `deployment/qa/production-deployment-contract.sh` and
   `deployment/qa/production-rollback-contract.sh` extended to assert the split jobs, needs graph,
   exact-revision/verified artifact handoff, recover/fail-closed semantics, unconditional record
@@ -199,9 +219,10 @@ or bypassing the `production` environment/ruleset.
   `deploy-production/recover` on `ubuntu-slim` with dedicated split-job checks (source-gate/verify/
   finalize remain `ubuntu-24.04`, PHP-free validation, tooling/connectivity before SSH, no local PHP,
   no retry/loop, no privileged tooling, bounded timeouts, no `continue-on-error` except the two
-  non-fatal artifact uploads after deploy); `deployment/qa/runner-connectivity-evidence-contract.sh`
-  now verifies both split SSH jobs carry their own connectivity evidence before SSH and non-SSH jobs
-  do not, plus 9 policy negative self-tests. `AGENTS.md` runner policy updated in the same change.
+  non-fatal artifact uploads after deploy, recover trigger includes verify failure and fail-closed
+  maintenance activation); `deployment/qa/runner-connectivity-evidence-contract.sh` now verifies both
+  split SSH jobs carry their own connectivity evidence before SSH and non-SSH jobs do not, plus 10
+  policy negative self-tests. `AGENTS.md` runner policy updated in the same change.
   `publish-articles.yml` remains held on `ubuntu-24.04` (858 s of 900 s). No production deploy or
   mutation was performed by the implementation PR; Schema 67 deployment still requires the normal
   exact-main canonical dispatch and post-deploy verification. ORP-INFRA-007 remains OPEN pending

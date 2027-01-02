@@ -80,6 +80,8 @@ jobs:
       status: ${{ steps.deploy.outputs.status }}
       sha: ${{ steps.deploy.outputs.sha }}
       deployment_record_sha256: ${{ steps.deploy.outputs.deployment_record_sha256 }}
+      stage_upload_outcome: ${{ steps.upload_deploy_stage.outcome }}
+      release_upload_outcome: ${{ steps.upload_release_package.outcome }}
     steps:
       - name: Require dispatch from main
         shell: bash
@@ -94,6 +96,12 @@ jobs:
           for tool in bash git python3 jq curl ssh ssh-keygen install tar base64 grep sed awk tail mktemp tr tee cat rm sleep wc date cut head; do
             command -v "$tool" >/dev/null 2>&1 || { echo "Required ubuntu-slim runner tool is unavailable: $tool" >&2; exit 1; }
           done
+          command -v scp >/dev/null 2>&1 || { echo 'Required ubuntu-slim runner tool is unavailable: scp' >&2; exit 1; }
+          command -v find >/dev/null 2>&1 || { echo 'Required ubuntu-slim runner tool is unavailable: find' >&2; exit 1; }
+          command -v xargs >/dev/null 2>&1 || { echo 'Required ubuntu-slim runner tool is unavailable: xargs' >&2; exit 1; }
+          command -v cp >/dev/null 2>&1 || { echo 'Required ubuntu-slim runner tool is unavailable: cp' >&2; exit 1; }
+          command -v mkdir >/dev/null 2>&1 || { echo 'Required ubuntu-slim runner tool is unavailable: mkdir' >&2; exit 1; }
+          command -v chmod >/dev/null 2>&1 || { echo 'Required ubuntu-slim runner tool is unavailable: chmod' >&2; exit 1; }
           command -v sha256sum >/dev/null 2>&1 || { echo 'Required ubuntu-slim runner tool is unavailable: sha256sum' >&2; exit 1; }
 
       - name: Check out source
@@ -213,6 +221,7 @@ jobs:
           echo "committed=yes" >> "$GITHUB_OUTPUT"
 
       - name: Preserve deploy stage evidence
+        id: upload_deploy_stage
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@v4
@@ -224,6 +233,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Preserve immutable release package
+        id: upload_release_package
         if: always() && hashFiles('release-artifacts/**') != ''
         continue-on-error: true
         uses: actions/upload-artifact@v4
@@ -245,6 +255,7 @@ jobs:
       confirmation_outcome: ${{ steps.confirmation.outcome }}
       decision_outcome: ${{ steps.decision.outcome }}
       handoff_status: ${{ steps.handoff.outputs.status }}
+      verify_upload_outcome: ${{ steps.upload_verify_stage.outcome }}
     steps:
       - name: Require dispatch from main
         shell: bash
@@ -335,7 +346,7 @@ jobs:
           EXPECTED_DB_COMPAT: ${{ needs.deploy.outputs.db_compatibility }}
         run: |
           set -Eeuo pipefail
-          status="invalid"
+          status="unavailable"
           record=""
           if [[ -d deploy-stage ]]; then
             record="$(find deploy-stage -type f -name production-deployment.json -print -quit 2>/dev/null || true)"
@@ -357,6 +368,7 @@ jobs:
             then
               status="verified"
             else
+              status="invalid"
               echo 'Deployment record artifact handoff could not be verified.' >&2
             fi
           else
@@ -365,6 +377,7 @@ jobs:
           echo "status=$status" >> "$GITHUB_OUTPUT"
 
       - name: Preserve verify stage evidence
+        id: upload_verify_stage
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@v4
@@ -378,7 +391,7 @@ jobs:
     runs-on: ubuntu-slim
     environment: production
     needs: [deploy, verify]
-    if: always() && needs.deploy.result == 'success' && (needs.verify.outputs.maintenance == 'yes' || (needs.verify.outputs.smoke_outcome == 'failure' && needs.verify.outputs.decision_outcome != 'success'))
+    if: always() && needs.deploy.result == 'success' && (needs.verify.result != 'success' || needs.verify.outputs.decision_outcome != 'success' || needs.verify.outputs.maintenance == 'yes')
     timeout-minutes: 12
     steps:
       - name: Require dispatch from main
@@ -394,6 +407,12 @@ jobs:
           for tool in bash git python3 jq curl ssh ssh-keygen install tar base64 grep sed awk tail mktemp tr tee cat rm sleep wc date cut head; do
             command -v "$tool" >/dev/null 2>&1 || { echo "Required ubuntu-slim runner tool is unavailable: $tool" >&2; exit 1; }
           done
+          command -v scp >/dev/null 2>&1 || { echo 'Required ubuntu-slim runner tool is unavailable: scp' >&2; exit 1; }
+          command -v find >/dev/null 2>&1 || { echo 'Required ubuntu-slim runner tool is unavailable: find' >&2; exit 1; }
+          command -v xargs >/dev/null 2>&1 || { echo 'Required ubuntu-slim runner tool is unavailable: xargs' >&2; exit 1; }
+          command -v cp >/dev/null 2>&1 || { echo 'Required ubuntu-slim runner tool is unavailable: cp' >&2; exit 1; }
+          command -v mkdir >/dev/null 2>&1 || { echo 'Required ubuntu-slim runner tool is unavailable: mkdir' >&2; exit 1; }
+          command -v chmod >/dev/null 2>&1 || { echo 'Required ubuntu-slim runner tool is unavailable: chmod' >&2; exit 1; }
 
       - name: Check out source
         uses: actions/checkout@v5
@@ -403,6 +422,7 @@ jobs:
           persist-credentials: false
 
       - name: Validate exact main SHA and rollback records
+        id: validate
         shell: bash
         env:
           COMMIT_SHA: ${{ inputs.commit_sha }}
@@ -419,7 +439,7 @@ jobs:
           release_status = sys.argv[2] or "failed"
           primary = sys.argv[3]
           confirmation = sys.argv[4] or "skipped"
-          maintenance = "required" if sys.argv[5] == "yes" else "not_required"
+          maintenance = "required" if sys.argv[5] == "yes" else "unknown"
           pathlib.Path(sys.argv[1]).write_text(json.dumps({
               "status": release_status,
               "primary_smoke": primary,
@@ -429,12 +449,15 @@ jobs:
           PY
 
       - name: Collect runner connectivity evidence
+        if: always()
         shell: bash
         timeout-minutes: 2
         run: |
           python3 deployment/qa/runner-connectivity-evidence.py --host cp119.hosting-cloud.net --port 22 || true
 
       - name: Configure pinned production SSH access
+        id: configure_ssh
+        if: always()
         shell: bash
         env:
           PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
@@ -462,18 +485,19 @@ jobs:
           chmod 600 "$HOME/.ssh/config"
 
       - name: Activate maintenance after confirmed failure
-        if: needs.verify.outputs.maintenance == 'yes'
+        if: always() && needs.verify.outputs.maintenance == 'yes'
         shell: bash
         env:
           PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
         run: |
           set -Eeuo pipefail
+          [[ -n "$PRODUCTION_SSH_USER" ]] || { echo 'Production SSH user is not configured.' >&2; exit 1; }
           ssh -T "${PRODUCTION_SSH_USER}@cp119.hosting-cloud.net" 'wp --skip-plugins --skip-themes --path="$HOME/domains/delnavazan.com/public_html" maintenance-mode activate'
           printf '%s\n' '{"status":"smoke_failed","primary_smoke":"${{ needs.verify.outputs.smoke_outcome }}","confirmation_smoke":"${{ needs.verify.outputs.confirmation_outcome }}","maintenance_mode":"enabled"}' > "$GITHUB_WORKSPACE/production-verification.json"
 
       - name: Attempt guarded automatic application rollback
         id: rollback
-        if: always() && needs.verify.outputs.maintenance == 'yes'
+        if: always() && needs.verify.outputs.maintenance == 'yes' && steps.validate.outcome == 'success' && steps.configure_ssh.outcome == 'success'
         shell: bash
         env:
           PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
@@ -560,25 +584,40 @@ jobs:
           exit 1
 
       - name: Fail release after confirmed smoke failure
-        if: always() && needs.verify.outputs.maintenance == 'yes'
+        if: always() && (needs.verify.outputs.maintenance == 'yes' || needs.verify.result != 'success' || needs.verify.outputs.decision_outcome != 'success')
         shell: bash
         run: |
-          echo 'The primary and independent confirmation probes both failed. Production remains in maintenance mode.' >&2
+          echo 'Production release verification did not pass or was unavailable. See production-verification.json and auto-rollback.json for the recorded host/service state.' >&2
           exit 1
 
       - name: Fail closed when the smoke decision is unavailable
-        if: always() && needs.verify.outputs.smoke_outcome == 'failure' && needs.verify.outputs.decision_outcome != 'success'
+        if: always() && needs.verify.outputs.maintenance != 'yes'
         shell: bash
         env:
           PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
+          PRIMARY_SMOKE: ${{ needs.verify.outputs.smoke_outcome }}
+          CONFIRMATION_SMOKE: ${{ needs.verify.outputs.confirmation_outcome }}
+          DECISION_OUTCOME: ${{ needs.verify.outputs.decision_outcome }}
         run: |
           set -Eeuo pipefail
+          [[ -n "$PRODUCTION_SSH_USER" ]] || { echo 'Production SSH user is not configured.' >&2; exit 1; }
           ssh -T "${PRODUCTION_SSH_USER}@cp119.hosting-cloud.net" 'wp --skip-plugins --skip-themes --path="$HOME/domains/delnavazan.com/public_html" maintenance-mode activate'
-          printf '%s\n' '{"status":"smoke_decision_unavailable","maintenance_mode":"enabled"}' > "$GITHUB_WORKSPACE/production-verification.json"
-          echo 'Smoke decision was unavailable; maintenance mode enabled and release failed.' >&2
+          verification_status='verification_unavailable'
+          if [[ "$PRIMARY_SMOKE" == 'failure' && "$DECISION_OUTCOME" != 'success' ]]; then verification_status='smoke_decision_unavailable'; fi
+          python3 - "$GITHUB_WORKSPACE/production-verification.json" "$verification_status" "$PRIMARY_SMOKE" "${CONFIRMATION_SMOKE:-skipped}" <<'PY'
+          import json, pathlib, sys
+          pathlib.Path(sys.argv[1]).write_text(json.dumps({
+              "status": sys.argv[2],
+              "primary_smoke": sys.argv[3],
+              "confirmation_smoke": sys.argv[4],
+              "maintenance_mode": "enabled",
+          }, sort_keys=True) + "\n")
+          PY
+          echo 'Release verification was unavailable; maintenance mode enabled and release failed.' >&2
           exit 1
 
       - name: Preserve rollback stage evidence
+        id: upload_rollback_stage
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -618,6 +657,7 @@ jobs:
           path: stage-rollback
 
       - name: Assemble machine-readable deployment record
+        id: assemble
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -637,7 +677,37 @@ jobs:
             pick_file stage-verify production-verification.json production-verification.json
           fi
 
+      - name: Verify assembled machine-readable deployment record
+        id: verify_record
+        if: always()
+        shell: bash
+        env:
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+        run: |
+          set -Eeuo pipefail
+          if [[ "$DEPLOY_RESULT" == 'success' ]]; then
+            for file in production-deployment.json production-verification.json production-deploy.log; do
+              [[ -f "$file" ]] || { echo "Missing assembled deployment evidence: $file" >&2; exit 1; }
+            done
+            python3 - "$PWD/production-deployment.json" "$PWD/production-verification.json" "$COMMIT_SHA" <<'PY'
+          import json, pathlib, sys
+          deployment = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          verification = json.loads(pathlib.Path(sys.argv[2]).read_text())
+          ok = (
+              isinstance(deployment, dict)
+              and deployment.get("status") == "deployed"
+              and deployment.get("sha") == sys.argv[3]
+              and isinstance(verification, dict)
+              and isinstance(verification.get("status"), str)
+              and "maintenance_mode" in verification
+          )
+          raise SystemExit(0 if ok else 1)
+          PY
+          fi
+
       - name: Preserve machine-readable deployment record
+        id: upload_final_record
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -652,6 +722,7 @@ jobs:
 
       - name: Determine release outcome
         id: outcome
+        if: always()
         shell: bash
         env:
           SOURCE_GATE_RESULT: ${{ needs.source-gate.result }}
@@ -661,19 +732,22 @@ jobs:
           HANDOFF_STATUS: ${{ needs.verify.outputs.handoff_status }}
           DECISION_OUTCOME: ${{ needs.verify.outputs.decision_outcome }}
           SMOKE_OUTCOME: ${{ needs.verify.outputs.smoke_outcome }}
+          DEPLOY_STAGE_UPLOAD: ${{ needs.deploy.outputs.stage_upload_outcome }}
+          RELEASE_PACKAGE_UPLOAD: ${{ needs.deploy.outputs.release_upload_outcome }}
+          VERIFY_STAGE_UPLOAD: ${{ needs.verify.outputs.verify_upload_outcome }}
+          FINAL_RECORD_UPLOAD: ${{ steps.upload_final_record.outcome }}
+          RECORD_VERIFY_OUTCOME: ${{ steps.verify_record.outcome }}
+          ASSEMBLE_OUTCOME: ${{ steps.assemble.outcome }}
         run: |
           set -Eeuo pipefail
-          release_ok=true
-          if [[ "$SOURCE_GATE_RESULT" != 'success' || "$DEPLOY_RESULT" != 'success' || "$VERIFY_RESULT" != 'success' || "$RECOVER_RESULT" != 'skipped' || "$HANDOFF_STATUS" != 'verified' || "$DECISION_OUTCOME" != 'success' ]]; then
-            release_ok=false
-          fi
-          if [[ "$DECISION_OUTCOME" != 'success' && "$SMOKE_OUTCOME" == 'failure' && "$RECOVER_RESULT" == 'failure' ]]; then
-            release_ok=false
+          release_ok=false
+          if [[ "$SOURCE_GATE_RESULT" == 'success' && "$DEPLOY_RESULT" == 'success' && "$VERIFY_RESULT" == 'success' && "$RECOVER_RESULT" == 'skipped' && "$HANDOFF_STATUS" == 'verified' && "$DECISION_OUTCOME" == 'success' && "$DEPLOY_STAGE_UPLOAD" == 'success' && "$RELEASE_PACKAGE_UPLOAD" == 'success' && "$VERIFY_STAGE_UPLOAD" == 'success' && "$FINAL_RECORD_UPLOAD" == 'success' && "$RECORD_VERIFY_OUTCOME" == 'success' && "$ASSEMBLE_OUTCOME" == 'success' ]]; then
+            release_ok=true
           fi
           echo "release_ok=$release_ok" >> "$GITHUB_OUTPUT"
 
       - name: Notify maintainers of deployment failure
-        if: steps.outcome.outputs.release_ok != 'true'
+        if: always() && steps.outcome.outputs.release_ok != 'true'
         continue-on-error: true
         shell: bash
         env:
@@ -698,7 +772,7 @@ jobs:
           gh issue create --repo "$REPO" --title "Production deployment failed for ${SHA:0:12} (${{ github.run_id }})" --body "$body" --assignee "${{ github.repository_owner }}" || echo '::warning::Could not create failure issue; deployment artifacts and run URL remain accessible.'
 
       - name: Fail release when deployment was not verified
-        if: steps.outcome.outputs.release_ok != 'true'
+        if: always() && steps.outcome.outputs.release_ok != 'true'
         shell: bash
         run: |
           echo 'Production deployment did not complete with verified smoke, rollback, and evidence handoff.' >&2

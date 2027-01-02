@@ -235,7 +235,7 @@ def step_blocks(job_body):
 
 
 def check_deploy_split_job(name, job, body):
-    labels = ('source-gate', 'deploy', 'verify', 'recover', 'finalize')
+    labels = DEPLOY_SPLIT_SLIM_JOBS[name]
     require(job in labels, f'{name}: unexpected job {job}')
     expected_label = 'ubuntu-slim' if job in DEPLOY_SPLIT_SLIM['deploy-production'] else 'ubuntu-24.04'
     require(
@@ -262,6 +262,8 @@ def check_deploy_split_job(name, job, body):
                 'handoff_status',
                 'production-deploy-stage-',
                 'actions/download-artifact@v4',
+                'id: upload_verify_stage',
+                'verify_upload_outcome',
             ):
                 require(needle in body, f'{name}/{job}: missing split verification control {needle}')
         if job == 'source-gate':
@@ -285,6 +287,13 @@ def check_deploy_split_job(name, job, body):
                 'handoff_status',
                 'Notify maintainers of deployment failure',
                 'gh issue create',
+                'stage_upload_outcome',
+                'release_upload_outcome',
+                'verify_upload_outcome',
+                'id: upload_final_record',
+                'RECORD_VERIFY_OUTCOME',
+                'id: verify_record',
+                "if: always() && steps.outcome.outputs.release_ok != 'true'",
             ):
                 require(needle in body, f'{name}/{job}: missing finalize control {needle}')
         return
@@ -356,16 +365,27 @@ def check_deploy_split_job(name, job, body):
             'DZN_CUTOVER_OFFSITE_BACKUP:',
             'production-deploy-stage-',
             'production-release-',
+            'id: upload_deploy_stage',
+            'id: upload_release_package',
+            'stage_upload_outcome',
+            'release_upload_outcome',
         ):
             require(needle in body, f'{name}/{job}: missing deploy split control {needle}')
     if job == 'recover':
         for needle in (
             'needs: [deploy, verify]',
             'needs.verify.outputs.maintenance',
+            "if: always() && needs.deploy.result == 'success' && (needs.verify.result != 'success' || needs.verify.outputs.decision_outcome != 'success' || needs.verify.outputs.maintenance == 'yes')",
+            "needs.verify.result != 'success'",
+            "needs.verify.outputs.decision_outcome != 'success'",
             'production-rollback-decision.sh',
             'production-auto-rollback.sh',
             'production-rollback-stage-',
             'Fail closed when the smoke decision is unavailable',
+            "if: always() && needs.verify.outputs.maintenance == 'yes'",
+            "if: always() && needs.verify.outputs.maintenance != 'yes'",
+            "steps.validate.outcome == 'success'",
+            "steps.configure_ssh.outcome == 'success'",
         ):
             require(needle in body, f'{name}/{job}: missing recover split control {needle}')
 

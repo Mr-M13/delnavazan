@@ -726,15 +726,18 @@ need "$workflow" 'needs: deploy'
 need "$workflow" 'needs: [deploy, verify]'
 need "$workflow" 'needs: [source-gate, deploy, verify, recover]'
 need "$workflow" 'needs.verify.outputs.maintenance'
-need "$workflow" 'needs.verify.outputs.smoke_outcome == '\''failure'\'''
-need "$workflow" 'needs.verify.outputs.decision_outcome != '\''success'\'''
+need "$workflow" "needs.verify.result != 'success'"
+need "$workflow" "needs.verify.outputs.decision_outcome != 'success'"
+need "$workflow" "if: always() && needs.verify.outputs.maintenance != 'yes'"
+need "$workflow" "if: always() && (needs.verify.outputs.maintenance == 'yes' || needs.verify.result != 'success' || needs.verify.outputs.decision_outcome != 'success')"
+need "$workflow" "steps.validate.outcome == 'success' && steps.configure_ssh.outcome == 'success'"
 need "$workflow" 'production-deploy-stage-'
 need "$workflow" 'production-verify-stage-'
 need "$workflow" 'production-rollback-stage-'
 need "$workflow" 'production-deployment-${{ inputs.commit_sha }}'
 need "$workflow" 'handoff_status'
 need "$workflow" 'release_ok'
-[[ "$(grep -Fc "if: always() && needs.verify.outputs.maintenance == 'yes'" "$workflow")" -ge 2 ]] || fail 'rollback and fail-release steps must both follow the verified maintenance decision'
+[[ "$(grep -Fc "if: always() && needs.verify.outputs.maintenance == 'yes'" "$workflow")" -ge 2 ]] || fail 'maintenance activation and guarded rollback must both run with always() after the verified maintenance decision'
 # Deployment record artifact must upload unconditionally even when deploy
 # failed before emitting a record, so failure diagnostics are never lost.
 if grep -Fq "hashFiles('production-deployment.json')" "$workflow"; then

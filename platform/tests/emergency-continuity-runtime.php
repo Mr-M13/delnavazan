@@ -16,7 +16,7 @@ use Delnavazan\Platform\Core\Application\EmergencySuspensionService;
 use Delnavazan\Platform\Core\Application\PostIntroPreparationService;
 use Delnavazan\Platform\Core\Application\TeacherDeliveryConfirmationService;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalContinuationRepository;
-use Delnavazan\Platform\Integrations\LessonCompletionAutomationWorker;
+use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonAuthorityRepository;
 
 global $wpdb;
 $p = $wpdb->prefix . 'dzn_';
@@ -122,10 +122,14 @@ try {
         $introGuardCode = $error->getMessage();
     }
     dzn_bcp_assert($introGuardCode === 'intro_suspended_under_bcp_001', 'Teacher intro outcome must refuse a protected occurrence');
-    $workerRun = LessonCompletionAutomationWorker::run();
-    dzn_bcp_assert(is_array($workerRun) && (int) ($workerRun['errors'] ?? 0) === 0, 'Lesson completion worker must not error under active suspension SQL exclusion');
+    $exclusion = EmergencySuspensionService::sqlProtectedExclusion('l.teacher_id', 'v.starts_at_utc', 'v.ends_at_utc');
+    $boundedCandidates = (new CanonicalLessonAuthorityRepository())->endedAuthorisedLessonIds($now, 25, $exclusion);
+    dzn_bcp_assert(is_array($boundedCandidates), 'Bounded completion query with suspension SQL exclusion must execute cleanly');
 
-    EmergencySuspensionService::exemptTeacher(1, $teacherId, 'Synthetic runtime exemption');
+    wp_set_current_user(1);
+    dzn_bcp_assert(current_user_can('manage_options'), 'Administrator context is required for the exemption mutation');
+    $exemption = EmergencySuspensionService::exemptTeacher(1, $teacherId, 'Synthetic runtime exemption');
+    dzn_bcp_assert((int) ($exemption['teacher_id'] ?? 0) === $teacherId && (int) ($exemption['authorised_by'] ?? 0) === 1, 'Exemption must be recorded for the fixture Teacher by the administrator');
     dzn_bcp_assert(!EmergencySuspensionService::occurrenceSuspended($teacherId, $startInterval, $endInterval), 'Exempt teacher occurrence is not protected');
     dzn_bcp_assert(EmergencySuspensionService::occurrenceSuspended($teacherId + 900000, $startInterval, $endInterval), 'Non-exempt teacher remains protected');
     wp_set_current_user($teacherUser);
@@ -135,7 +139,7 @@ try {
     } catch (Throwable $error) {
         $exemptTeacherCode = $error->getMessage();
     }
-    dzn_bcp_assert($exemptTeacherCode !== 'lesson_suspended_under_bcp_001' && $exemptTeacherCode !== null, 'Exempt teacher must pass the suspension guard and reach the ordinary future-occurrence refusal');
+    dzn_bcp_assert($exemptTeacherCode === 'occurrence_not_ended', 'Exempt teacher must pass the suspension guard and reach the exact future-occurrence refusal');
     $exemptIntroCode = null;
     try {
         (new PostIntroPreparationService())->recordTeacherOutcome((string) $guardConfirmation->uid, $teacherId, 'delivered', 'Runtime exempt intro guard');

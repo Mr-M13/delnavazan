@@ -41,7 +41,7 @@ final class EmergencySuspensionService {
         return EmergencySuspensionPolicy::isCorrupt(self::state());
     }
 
-    /** @return array{active:bool,suspension:?array<string,mixed>,grace_until_utc:?string,corrupt:bool,state:array<string,mixed>} */
+    /** @return array{active:bool,suspension:?array<string,mixed>,grace_until_utc:?string,corrupt:bool,fail_closed:bool,state:array<string,mixed>} */
     public static function status(): array {
         $state = self::state();
         $active = EmergencySuspensionPolicy::activeSuspension($state);
@@ -216,8 +216,9 @@ final class EmergencySuspensionService {
 
     /**
      * Serialise state mutations with a MySQL advisory lock so concurrent admin commands cannot
-     * overwrite one another's history. Environments without a database handle (pure unit harness)
-     * simply run the callback; tests can still exercise the lock path with a get_var double.
+     * overwrite one another's history. Pure WordPress-free unit harnesses without update_option
+     * may run the callback directly; a live WordPress options environment without a database
+     * handle fails closed with bcp_storage_unavailable rather than mutating unserialised state.
      */
     private static function withMutationLock(callable $callback) {
         global $wpdb;

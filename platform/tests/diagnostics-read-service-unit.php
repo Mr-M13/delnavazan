@@ -87,11 +87,11 @@ final class DznDiagReadFakeWpdb {
     }
 }
 $GLOBALS['wpdb'] = new DznDiagReadFakeWpdb();
-$GLOBALS['dzn_diag_schema_version'] = '67';
+$GLOBALS['dzn_diag_schema_version'] = '68';
 
 if (!defined('ABSPATH')) define('ABSPATH', dirname(__DIR__, 2) . '/');
 if (!defined('ARRAY_A')) define('ARRAY_A', 'ARRAY_A');
-if (!defined('DZN_PLATFORM_SCHEMA_VERSION')) define('DZN_PLATFORM_SCHEMA_VERSION', '67');
+if (!defined('DZN_PLATFORM_SCHEMA_VERSION')) define('DZN_PLATFORM_SCHEMA_VERSION', '68');
 if (!defined('DZN_PLATFORM_VERSION')) define('DZN_PLATFORM_VERSION', '0.1.0');
 function current_user_can(string $capability): bool {
     $caps = $GLOBALS['dzn_diag_caps'] ?? null;
@@ -320,7 +320,7 @@ $fail($portal['capabilities_by_purpose_state'] === array() && $portal['expired_n
 $wpdb->failOn('COUNT(*) FROM wp_dzn_teachers');
 $generalHtml = $render(static fn() => GeneralSettingsController::render());
 $fail(str_contains($generalHtml, 'Unavailable — the recorded schema version matches this build'), 'General must report unavailable core table diagnostics when a count read fails');
-$fail(str_contains($generalHtml, '<th scope="row">Schema version</th><td>67</td>'), 'General must keep the independently recorded schema version');
+$fail(str_contains($generalHtml, '<th scope="row">Schema version</th><td>68</td>'), 'General must keep the independently recorded schema version');
 $fail(!str_contains($generalHtml, 'Not installed'), 'A failed core table read must never be reported as Not installed');
 $wpdb->reset();
 $healthyGeneral = $render(static fn() => GeneralSettingsController::render());
@@ -329,7 +329,7 @@ $GLOBALS['dzn_diag_schema_version'] = null;
 $wpdb->failOn('COUNT(*) FROM wp_dzn_teachers');
 $missingGeneral = $render(static fn() => GeneralSettingsController::render());
 $fail(!str_contains($missingGeneral, 'Not installed') && str_contains($missingGeneral, 'does not prove the database is not installed'), 'An absent schema option beside a failed read must be unavailable, not proven Not installed');
-$GLOBALS['dzn_diag_schema_version'] = '67';
+$GLOBALS['dzn_diag_schema_version'] = '68';
 
 $wpdb->failOn('FROM wp_dzn_portal_public_capabilities c ORDER BY');
 $portalHtml = $render(static fn() => PortalCapabilityController::render());

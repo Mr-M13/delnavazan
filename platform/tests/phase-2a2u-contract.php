@@ -214,7 +214,7 @@ foreach ( $capabilities as $capability ) if ( str_contains( $controllers, 'add_m
 
 // ---- §15.7 infrastructure allowlist and root discipline. ---------------------------------------
 if ( ! str_contains( $rule, "INFRASTRUCTURE_TABLES=array('platform_audit_events','platform_outbox')" ) ) throw new RuntimeException( 'The two declared infrastructure seams must be asserted as declared data' );
-$allowlist = array_merge( $tables, array( 'platform_audit_events', 'platform_outbox' ) );
+$allowlist = array_merge( $tables, array( 'finance_remuneration_agreements', 'finance_remuneration_agreement_events', 'finance_remuneration_agreement_commands', 'platform_audit_events', 'platform_outbox' ) );
 $writeSources = $application . $repositories;
 preg_match_all( "/\\\$wpdb->(?:insert|update)\(\\\$p\.'([a-z_]+)'/", $writeSources, $helperWrites );
 foreach ( $helperWrites[1] as $name ) if ( ! in_array( $name, $allowlist, true ) ) throw new RuntimeException( 'A Finance code path writes a table outside the declared allowlist: ' . $name );

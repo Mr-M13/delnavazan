@@ -11,7 +11,6 @@ allocation_amount_invalid
 allocation_percentages_must_total_100_percent
 already_disputed
 already_reconciled_non_delivery
-ambiguous_teacher_rate
 amount_out_of_range
 attempt_lifecycle_invalid
 attendance_conflict_unresolved
@@ -140,7 +139,6 @@ coverage_clock_timezone_invalid
 coverage_clock_weekday_invalid
 coverage_instruments_unavailable
 coverage_teachers_unavailable
-currency_mismatch_for_statement
 currency_region_mismatch
 cutover_instant_not_prospective
 delegated_access_assignment_save_failed
@@ -170,7 +168,6 @@ exact_occurrence_required
 existing_term_allocation_conflict
 existing_term_invalid
 existing_term_not_applicable
-finance_amount_not_exact
 finance_lesson_kind_not_allowed
 finance_monthly_activity_unavailable
 finance_notification_required
@@ -810,7 +807,6 @@ teacher_note_too_long
 teacher_pending_reschedule_unavailable
 teacher_rate_effective_instant_conflict
 teacher_rate_origin_invalid
-teacher_rate_state_not_resolvable
 teacher_required
 teacher_reschedule_attention_unavailable
 template_variable_mismatch

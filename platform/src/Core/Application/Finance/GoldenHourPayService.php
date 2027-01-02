@@ -17,12 +17,14 @@ final class GoldenHourPayService {
         private ?GoldenHourPolicyService $policies = null,
         private ?FinanceGoldenHourRepository $details = null,
         private ?FinanceFacts $facts = null,
-        private ?TeacherRateService $rates = null
+        private ?TeacherRateService $rates = null,
+        private ?FinanceRemunerationAgreementService $agreements = null
     ) {
         $this->policies ??= new GoldenHourPolicyService();
         $this->details ??= new FinanceGoldenHourRepository();
         $this->facts ??= new FinanceFacts();
         $this->rates ??= new TeacherRateService();
+        $this->agreements ??= new FinanceRemunerationAgreementService(null, $this->facts);
     }
 
     /**
@@ -40,11 +42,13 @@ final class GoldenHourPayService {
         int $actor,
         string $now,
         string $commandDigest,
-        int $correctionId = 0
+        int $correctionId = 0,
+        ?object $agreement = null
     ): array {
         $existing = $this->details->bySnapshotVersion($snapshotId, $correctionId);
         if ($existing) return $this->decode($existing);
-        $resolved = $this->resolve($context, $baseAmountMinor, $currency);
+        if ($agreement === null) $agreement = $this->resolveAgreement($context, (string) $context['occurrence_starts_at_utc']);
+        $resolved = $this->resolve($context, $baseAmountMinor, $currency, $agreement);
         $data = array(
             'snapshot_id' => $snapshotId,
             'snapshot_correction_id' => $correctionId,
@@ -74,6 +78,11 @@ final class GoldenHourPayService {
             'calculation_version' => GoldenHourRule::RULE_VERSION,
             'calculation_outcome' => (string) $resolved['outcome'],
             'review_reason' => $resolved['review_reason'],
+            'agreement_id' => $resolved['agreement_id'],
+            'agreement_version' => (int) $resolved['agreement_version'],
+            'agreement_base_rate_amount_minor' => $resolved['agreement_base_rate_amount_minor'],
+            'agreement_golden_hour_treatment' => $resolved['agreement_golden_hour_treatment'],
+            'agreement_golden_hour_basis_points' => $resolved['agreement_golden_hour_basis_points'],
             'created_at' => $now,
             'created_by' => $actor,
         );
@@ -160,6 +169,11 @@ final class GoldenHourPayService {
             'calculation_version' => GoldenHourRule::RULE_VERSION,
             'calculation_outcome' => (string) $calculation['outcome'],
             'review_reason' => $calculation['review_reason'],
+            'agreement_id' => $baseData['agreement_id'] ?? null,
+            'agreement_version' => (int) ($baseData['agreement_version'] ?? 0),
+            'agreement_base_rate_amount_minor' => $baseData['agreement_base_rate_amount_minor'] ?? null,
+            'agreement_golden_hour_treatment' => $baseData['agreement_golden_hour_treatment'] ?? null,
+            'agreement_golden_hour_basis_points' => $baseData['agreement_golden_hour_basis_points'] ?? null,
             'created_at' => $now,
             'created_by' => $actor,
         );
@@ -194,16 +208,22 @@ final class GoldenHourPayService {
             $context = $this->facts->context($lessonId);
             if (!empty($context['finalised'])) return null;
             $instant = (string) $context['occurrence_starts_at_utc'];
-            if (!$this->policies->anyEnabledAt($instant)) return null;
+            $agreement = $this->resolveAgreement($context, $instant);
+            if (!$this->policies->anyEnabledAt($instant) && $agreement === null) return null;
             $resolution = $this->rates->resolveFor((int) $context['teacher_id'], (int) $context['course_id'], $instant);
             if (empty($resolution['resolved'])) return null;
             $rate = $resolution['rate'];
-            $resolved = $this->resolve($context, (int) $rate->amount_minor, (string) $rate->currency);
+            $baseAmount = (int) $rate->amount_minor;
+            if ($agreement !== null && $agreement->base_rate_amount_minor !== null) {
+                if ((string) $agreement->base_rate_currency !== (string) $rate->currency) return null;
+                $baseAmount = (int) $agreement->base_rate_amount_minor;
+            }
+            $resolved = $this->resolve($context, $baseAmount, (string) $rate->currency, $agreement);
             return array(
                 'lesson_id' => $lessonId,
                 'snapshot_id' => null,
                 'snapshot_correction_id' => 0,
-                'base_amount_minor' => (int) $rate->amount_minor,
+                'base_amount_minor' => $baseAmount,
                 'currency' => (string) $rate->currency,
                 'lesson_starts_at_utc' => (string) $context['occurrence_starts_at_utc'],
                 'lesson_ends_at_utc' => (string) $context['occurrence_ends_at_utc'],
@@ -226,14 +246,29 @@ final class GoldenHourPayService {
                 'calculation_outcome' => $resolved['outcome'],
                 'review_reason' => $resolved['review_reason'],
                 'base_rate_source' => $this->rateSource($rate),
+                'agreement_id' => $resolved['agreement_id'],
+                'agreement_version' => (int) $resolved['agreement_version'],
+                'agreement_base_rate_amount_minor' => $resolved['agreement_base_rate_amount_minor'],
+                'agreement_golden_hour_treatment' => $resolved['agreement_golden_hour_treatment'],
+                'agreement_golden_hour_basis_points' => $resolved['agreement_golden_hour_basis_points'],
             );
         } catch (\Throwable) {
             return null;
         }
     }
 
+    /** @return array<string,mixed>|null */
+    private function resolveAgreement(array $context, string $occurrence): ?object {
+        $studentId = (int) ($context['student_id'] ?? 0);
+        $teacherId = (int) ($context['teacher_id'] ?? 0);
+        $courseId = (int) ($context['course_id'] ?? 0);
+        if ($studentId < 1 || $teacherId < 1 || $occurrence === '' || !GoldenHourRule::utc($occurrence)) return null;
+        $resolved = $this->agreements->resolveFor($studentId, $teacherId, $courseId, $occurrence);
+        return !empty($resolved['resolved']) ? $resolved['agreement'] : null;
+    }
+
     /** @return array<string,mixed> */
-    private function resolve(array $context, int $baseAmountMinor, string $currency): array {
+    private function resolve(array $context, int $baseAmountMinor, string $currency, ?object $agreement = null): array {
         $occurrence = (string) $context['occurrence_starts_at_utc'];
         $policy = $this->policies->resolveAt(GoldenHourRule::GLOBAL_IRAN_KEY, $occurrence);
         $resolved = array(
@@ -256,6 +291,11 @@ final class GoldenHourPayService {
             'window_definitions' => array(),
             'outcome' => GoldenHourRule::OUTCOME_DISABLED,
             'review_reason' => null,
+            'agreement_id' => $agreement ? (int) $agreement->id : null,
+            'agreement_version' => $agreement ? (int) $agreement->agreement_version : 0,
+            'agreement_base_rate_amount_minor' => $agreement && $agreement->base_rate_amount_minor !== null ? (int) $agreement->base_rate_amount_minor : null,
+            'agreement_golden_hour_treatment' => $agreement ? (string) $agreement->golden_hour_treatment : null,
+            'agreement_golden_hour_basis_points' => $agreement && $agreement->golden_hour_basis_points !== null ? (int) $agreement->golden_hour_basis_points : null,
         );
         if (empty($policy['enabled'])) return $resolved;
         // The same per-window rows drive enablement, presentation and this pay calculation. A
@@ -265,16 +305,20 @@ final class GoldenHourPayService {
             $resolved['outcome'] = GoldenHourRule::OUTCOME_ZERO;
             return $resolved;
         }
+        $treatment = $agreement ? (string) $agreement->golden_hour_treatment : 'inherit';
+        $overridePoints = $agreement && $agreement->golden_hour_basis_points !== null ? (int) $agreement->golden_hour_basis_points : null;
         $windows = array();
         foreach ($effective['rules'] as $rule) {
-            if ((int) ($rule['bonus_basis_points'] ?? 0) <= 0) continue;
+            $basisPoints = (int) ($rule['bonus_basis_points'] ?? 0);
+            if ($treatment === 'override' && $overridePoints !== null) $basisPoints = $overridePoints;
+            if ($basisPoints <= 0) continue;
             $windows[] = array(
                 'source' => GoldenHourRule::GLOBAL_IRAN_KEY,
                 'timezone' => (string) $policy['timezone'],
                 'weekdays' => array_values(array_map('intval', (array) ($rule['weekdays'] ?? array()))),
                 'start' => (string) ($rule['start'] ?? ''),
                 'end' => (string) ($rule['end'] ?? ''),
-                'bonus_basis_points' => (int) $rule['bonus_basis_points'],
+                'bonus_basis_points' => $basisPoints,
             );
         }
         $policyLabel = 'policy version ' . (int) $policy['setting_version'];
@@ -282,6 +326,10 @@ final class GoldenHourPayService {
         // a real window refuses the capture instead of committing a zero or unreadable bonus.
         $windows = GoldenHourWindowDefinition::normalizeList($windows, $policyLabel, (string) $policy['timezone']);
         $resolved['window_definitions'] = $windows;
+        if ($treatment === 'suppress' || ($treatment === 'override' && $overridePoints === 0)) {
+            $resolved['outcome'] = GoldenHourRule::OUTCOME_AGREEMENT_SUPPRESSED;
+            return $resolved;
+        }
         if ($windows === array()) {
             $resolved['outcome'] = GoldenHourRule::OUTCOME_ZERO;
             return $resolved;
@@ -317,6 +365,17 @@ final class GoldenHourPayService {
         if (is_string($raw)) {
             $decoded = $raw === '' ? null : json_decode($raw, true);
             $raw = is_array($decoded) ? $decoded : null;
+        }
+        $treatment = (string) ($recorded['agreement_golden_hour_treatment'] ?? '');
+        $overridePoints = $recorded['agreement_golden_hour_basis_points'] ?? null;
+        if ($treatment === 'suppress' || ($treatment === 'override' && $overridePoints !== null && (int) $overridePoints === 0)) {
+            return array('bonus_minor'=>0,'total_minor'=>$baseAmountMinor,'eligible_minutes'=>0,'eligible_seconds'=>0,'breakdown'=>array(),'window_definitions'=>is_array($raw)?$raw:null,'outcome'=>GoldenHourRule::OUTCOME_AGREEMENT_SUPPRESSED,'review_reason'=>null);
+        }
+        if ($treatment === 'override' && $overridePoints !== null && is_array($raw)) {
+            $raw = array_map(static function ($window) use ($overridePoints) {
+                if (is_array($window)) $window['bonus_basis_points'] = (int) $overridePoints;
+                return $window;
+            }, $raw);
         }
         if (!is_array($raw)) {
             // The record cannot name the window it was calculated from. If it also recorded no
@@ -400,6 +459,11 @@ final class GoldenHourPayService {
             'calculation_version' => (string) ($row->calculation_version ?? ''),
             'calculation_outcome' => (string) ($row->calculation_outcome ?? ''),
             'review_reason' => $row->review_reason ?? null,
+            'agreement_id' => isset($row->agreement_id) && $row->agreement_id !== null ? (int) $row->agreement_id : null,
+            'agreement_version' => (int) ($row->agreement_version ?? 0),
+            'agreement_base_rate_amount_minor' => isset($row->agreement_base_rate_amount_minor) && $row->agreement_base_rate_amount_minor !== null ? (int) $row->agreement_base_rate_amount_minor : null,
+            'agreement_golden_hour_treatment' => isset($row->agreement_golden_hour_treatment) && $row->agreement_golden_hour_treatment !== null && $row->agreement_golden_hour_treatment !== '' ? (string) $row->agreement_golden_hour_treatment : null,
+            'agreement_golden_hour_basis_points' => isset($row->agreement_golden_hour_basis_points) && $row->agreement_golden_hour_basis_points !== null ? (int) $row->agreement_golden_hour_basis_points : null,
             'created_at' => (string) ($row->created_at ?? ''),
             'created_by' => (int) ($row->created_by ?? 0),
         );
@@ -442,6 +506,11 @@ final class GoldenHourPayService {
             'policy_effective_from' => $data['policy_effective_from'] ?? null,
             'policy_effective_until' => $data['policy_effective_until'] ?? null,
             'base_rate_source' => (string) ($data['base_rate_source'] ?? 'unknown'),
+            'agreement_id' => $data['agreement_id'] ?? null,
+            'agreement_version' => (int) ($data['agreement_version'] ?? 0),
+            'agreement_base_rate_amount_minor' => $data['agreement_base_rate_amount_minor'] ?? null,
+            'agreement_golden_hour_treatment' => $data['agreement_golden_hour_treatment'] ?? null,
+            'agreement_golden_hour_basis_points' => $data['agreement_golden_hour_basis_points'] ?? null,
         );
     }
 

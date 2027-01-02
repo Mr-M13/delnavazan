@@ -21,7 +21,7 @@ $migration = $read('src/Core/Infrastructure/Migration/Migrator.php');
 $authority = $read('src/Core/Infrastructure/Repository/PrincipalInvitationRepository.php');
 
 // The backfill must not force a schema bump; the additive schema stays published.
-$assert(str_contains($plugin, "DZN_PLATFORM_SCHEMA_VERSION', '67'"), 'The current additive schema must remain published');
+$assert(str_contains($plugin, "DZN_PLATFORM_SCHEMA_VERSION', '68'"), 'The current additive schema must remain published');
 
 // 093 is registered in the fast path (completed-migrations gate), the slow path
 // (install block + completion marker) and the current-schema required ledger.

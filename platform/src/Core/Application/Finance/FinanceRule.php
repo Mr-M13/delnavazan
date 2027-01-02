@@ -99,6 +99,7 @@ final class FinanceRule {
         'finance_payability_commands'=>array('result_evaluation_id','result_override_id'),
         'finance_statement_commands'=>array('result_statement_id'),
         'finance_reconciliation_commands'=>array('result_run_id','result_exception_id'),
+        'finance_remuneration_agreement_commands'=>array('result_agreement_id'),
     );
 
     /**
@@ -134,6 +135,11 @@ final class FinanceRule {
             'run'=>array('result_run_id'),
             'resolve_exception'=>array('result_exception_id'),
         ),
+        'finance_remuneration_agreement_commands'=>array(
+            'record'=>array('result_agreement_id'),
+            'close'=>array('result_agreement_id'),
+            'withdraw'=>array('result_agreement_id'),
+        ),
     );
 
     /** §15.3: the typed result columns of one declared command table, or an empty set if undeclared. */
@@ -162,6 +168,12 @@ final class FinanceRule {
     public const BASIS_CODES=array('delivered_occurrence','student_no_show','interruption','teacher_non_delivery','academy_obligation','delivery_review_required','presumed_completion_review','occurrence_not_attempted','lesson_not_finalised','introductory_policy_non_payable','administrator_override');
     /** §5.2 teacher rate scope. */
     public const RATE_SCOPE_KINDS=array('teacher','teacher_course');
+    /** ORP-FIN-016 / ORP-REM-058: a Student-scoped remuneration agreement is never teacher-wide. */
+    public const REMUNERATION_AGREEMENT_SCOPE_KINDS=array('student_teacher','student_teacher_course');
+    /** ORP-FIN-016: golden-hour treatment for the exact Student and Teacher scope. */
+    public const GOLDEN_HOUR_TREATMENTS=array('inherit','suppress','override');
+    public const REMUNERATION_AGREEMENT_STATES=array('active','superseded','withdrawn');
+    public const REMUNERATION_AGREEMENT_EVENT_TYPES=array('recorded','closed','superseded','withdrawn');
     /** §5.2 teacher rate status. */
     public const RATE_STATES=array('active','superseded','withdrawn');
     /** §5.2 compensation basis: `per_session` is the only member this phase may record. */
@@ -206,7 +218,7 @@ final class FinanceRule {
     );
 
     /** §13.1: the declared Finance tables, including the later golden-hour snapshot-detail table. */
-    public const TABLES=array('finance_policy_roots','finance_teacher_roots','finance_policies','finance_policy_commands','finance_teacher_rates','finance_teacher_rate_events','finance_teacher_rate_commands','finance_lesson_snapshots','finance_snapshot_corrections','finance_snapshot_commands','finance_payability_evaluations','finance_payability_overrides','finance_payability_commands','finance_statements','finance_statement_lines','finance_statement_events','finance_statement_commands','finance_reconciliation_runs','finance_reconciliation_findings','finance_reconciliation_commands','finance_exceptions','finance_golden_hour_details','finance_manual_refund_reservations','finance_manual_refund_events','finance_statement_email_intents','finance_statement_email_attempts','finance_statement_batch_runs','finance_notification_intents');
+    public const TABLES=array('finance_policy_roots','finance_teacher_roots','finance_policies','finance_policy_commands','finance_teacher_rates','finance_teacher_rate_events','finance_teacher_rate_commands','finance_lesson_snapshots','finance_snapshot_corrections','finance_snapshot_commands','finance_payability_evaluations','finance_payability_overrides','finance_payability_commands','finance_statements','finance_statement_lines','finance_statement_events','finance_statement_commands','finance_reconciliation_runs','finance_reconciliation_findings','finance_reconciliation_commands','finance_exceptions','finance_golden_hour_details','finance_manual_refund_reservations','finance_manual_refund_events','finance_statement_email_intents','finance_statement_email_attempts','finance_statement_batch_runs','finance_notification_intents','finance_remuneration_agreements','finance_remuneration_agreement_events','finance_remuneration_agreement_commands');
     /** §13.1: the five tables addressed by a stable public handle. */
     public const HANDLE_TABLES=array('finance_teacher_rates','finance_lesson_snapshots','finance_statements','finance_reconciliation_runs','finance_exceptions');
     /** §15.7: the two pre-existing infrastructure seams this phase may write, insert-only. */
@@ -350,6 +362,12 @@ final class FinanceRule {
     public static function scopeValid(string $scopeKind,int $courseScopeId):bool{
         if($scopeKind==='teacher')return $courseScopeId===0;
         if($scopeKind==='teacher_course')return $courseScopeId>0;
+        return false;
+    }
+    /** ORP-FIN-016: a Student+Teacher agreement scope is always Student-scoped, never teacher-wide. */
+    public static function remunerationScopeValid(string $scopeKind,int $courseScopeId):bool{
+        if($scopeKind==='student_teacher')return $courseScopeId===0;
+        if($scopeKind==='student_teacher_course')return $courseScopeId>0;
         return false;
     }
     /** §10.1: a half-open statement period of at most 62 days. */

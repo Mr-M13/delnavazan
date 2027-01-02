@@ -24,13 +24,15 @@ final class LessonFinanceSnapshotService {
         private ?TeacherRateRepository $rates=null,
         private ?TeacherRateService $rateService=null,
         private ?FinanceFacts $facts=null,
-        private ?FinancePolicyService $policies=null
+        private ?FinancePolicyService $policies=null,
+        private ?FinanceRemunerationAgreementService $agreements=null
     ){
         $this->snapshots??=new FinanceSnapshotRepository();
         $this->rates??=new TeacherRateRepository();
         $this->facts??=new FinanceFacts();
         $this->rateService??=new TeacherRateService($this->rates,$this->facts);
         $this->policies??=new FinancePolicyService();
+        $this->agreements??=new FinanceRemunerationAgreementService(null,$this->facts);
     }
 
     /** The immutable snapshot id already recorded for this Lesson, or null. */
@@ -96,6 +98,12 @@ final class LessonFinanceSnapshotService {
             $resolution=$this->rateService->resolveFor((int)$context['teacher_id'],(int)$context['course_id'],$instant,true);
             if(!$resolution['resolved'])throw new FinanceRefusalException('rate_missing_for_lesson','No effective teacher rate covers the Lesson\'s locked instant (recorded gap)',array('teacher_id'=>(int)$context['teacher_id'],'lesson_id'=>$lessonId));
             $rate=$resolution['rate'];
+            // ORP-FIN-016: a Student+Teacher (+Course) agreement may set the agreed base rate and/or
+            // suppress or override the golden-hour bonus for this Lesson. The canonical rate row still
+            // anchors rate_id/rate_version; the agreed base is the snapshot's derived amount and the
+            // golden detail records the exact agreement version as immutable provenance.
+            $agreementResolution=$this->agreements->resolveFor((int)$context['student_id'],(int)$context['teacher_id'],(int)$context['course_id'],$instant,true);
+            $agreement=!empty($agreementResolution['resolved'])?$agreementResolution['agreement']:null;
             $introKey=null;$introVersion=null;
             if((string)$context['kind']==='introductory'){
                 $intro=$this->policies->resolve('INTRO_PAYABILITY_POLICY',$instant);
@@ -106,8 +114,13 @@ final class LessonFinanceSnapshotService {
             foreach(array('INTRO_PAYABILITY_POLICY','STUDENT_NO_SHOW_COMPENSATION_POLICY','INTERRUPTION_COMPENSATION_POLICY') as $key)$policies[$key]=$this->policies->resolve($key,$instant);
             $provenance=LessonPayabilityService::derive($context,$policies);
             $disposition=$provenance['disposition']??'pending';
-            // U-D1/§8.3: `per_session` is the only basis, so the derived amount is an exact copy.
+            // U-D1/§8.3: `per_session` is the only basis, so the derived amount is an exact copy
+            // unless an effective Student+Teacher agreement records an agreed base rate for this scope.
             $derivedAmount=(int)$rate->amount_minor;
+            if($agreement&&$agreement->base_rate_amount_minor!==null){
+                if((string)$agreement->base_rate_currency!==(string)$rate->currency)throw new FinanceRefusalException('currency_mismatch_for_statement','A remuneration agreement base-rate currency must match the snapshotted rate currency',array('teacher_id'=>(int)$context['teacher_id'],'lesson_id'=>$lessonId));
+                $derivedAmount=(int)$agreement->base_rate_amount_minor;
+            }
             $values=array(
                 'lesson_id'=>$lessonId,'enrolment_id'=>$context['enrolment_id'],'term_id'=>$context['term_id'],
                 'teacher_id'=>(int)$context['teacher_id'],'teacher_assignment_id'=>(int)$context['teacher_assignment_id'],
@@ -149,13 +162,13 @@ final class LessonFinanceSnapshotService {
             // Golden-hour pay is committed at this exact immutable snapshot point. The golden row
             // records the window/policy version and minutes so the result is reproducible; a policy
             // saved later cannot rewrite it. A Lesson without a reliable area keeps its base pay.
-            $golden=(new GoldenHourPayService())->captureForSnapshot(
-                $lessonId,$snapshotId,$context,$derivedAmount,(string)$rate->currency,$rate,$actor,$now,$digest
+            $golden=(new GoldenHourPayService(null,null,$this->facts,null,$this->agreements))->captureForSnapshot(
+                $lessonId,$snapshotId,$context,$derivedAmount,(string)$rate->currency,$rate,$actor,$now,$digest,0,$agreement
             );
             FinanceSupport::audit('finance_lesson_snapshots',$snapshotId,'capture',$actor,$digest,null,$now,$auditDetail);
             $command['snapshot_id']=$snapshotId;$command['result_snapshot_id']=$snapshotId;
             $commandId=$this->snapshots->insertCommand($command);
-            return array('snapshot_id'=>$snapshotId,'lesson_id'=>$lessonId,'rate_id'=>(int)$rate->id,'rate_version'=>(int)$rate->rate_version,'derived_amount_minor'=>$derivedAmount,'golden_hour_bonus_minor'=>(int)($golden['total_bonus_minor']??0),'total_amount_minor'=>(int)($golden['committed_total_minor']??$derivedAmount),'golden_hour'=>$golden,'currency'=>(string)$rate->currency,'snapshot_instant_utc'=>$instant,'captured'=>true,'command_id'=>$commandId);
+            return array('snapshot_id'=>$snapshotId,'lesson_id'=>$lessonId,'rate_id'=>(int)$rate->id,'rate_version'=>(int)$rate->rate_version,'derived_amount_minor'=>$derivedAmount,'agreement_id'=>$agreement?(int)$agreement->id:null,'golden_hour_bonus_minor'=>(int)($golden['total_bonus_minor']??0),'total_amount_minor'=>(int)($golden['committed_total_minor']??$derivedAmount),'golden_hour'=>$golden,'currency'=>(string)$rate->currency,'snapshot_instant_utc'=>$instant,'captured'=>true,'command_id'=>$commandId);
         },function()use($lessonId,$teacherId){return $this->withdrawnCaptureResult($lessonId,true,$teacherId);});
     }
 

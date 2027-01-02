@@ -32,6 +32,8 @@ final class GoldenHourRule {
     public const OUTCOME_ZERO = 'policy_zero_percent';
     public const OUTCOME_AREA_REQUIRED = 'service_area_required';
     public const OUTCOME_LEGACY = 'legacy_migrated';
+    /** ORP-FIN-016: an effective Student+Teacher agreement suppresses the golden-hour bonus. */
+    public const OUTCOME_AGREEMENT_SUPPRESSED = 'agreement_suppressed';
 
     /** The global Iran-time window is an additional policy, not an Enrolment service area. */
     public static function globalDefinition(): array {

@@ -91,7 +91,7 @@ $payableA2 = dzn_u_fix_occurrence($chainA, $fixture, 'ts-a-2', 2, 1);
 $nonPayable = dzn_u_fix_occurrence($chainA, $fixture, 'ts-a-3', 2, 1);
 
 dzn_u_fix_rate($teacherA, array(
-    'scope_kind' => 'teacher', 'course_scope_id' => 0, 'amount_minor' => 12000, 'currency' => 'AUD',
+    'scope_kind' => 'teacher', 'course_scope_id' => 0, 'amount_minor' => 12000, 'currency' => 'TOM',
     'effective_from' => gmdate('Y-m-d H:i:s', time() - 3600), 'compensation_basis' => 'per_session',
 ), 'ts-rate-a');
 
@@ -299,7 +299,7 @@ dzn_u_fix_assert($paidLines === $before, 'settlement must not alter the recorded
 // A later rate change must not alter the issued statement's recorded lines.
 wp_set_current_user(1);
 dzn_u_fix_rate($teacherA, array(
-    'scope_kind' => 'teacher', 'course_scope_id' => 0, 'amount_minor' => 999999, 'currency' => 'AUD',
+    'scope_kind' => 'teacher', 'course_scope_id' => 0, 'amount_minor' => 999999, 'currency' => 'TOM',
     'effective_from' => gmdate('Y-m-d H:i:s', time() + 3600), 'compensation_basis' => 'per_session',
 ), 'ts-rate-a-later');
 wp_set_current_user($userA);
@@ -316,7 +316,7 @@ $wpdb->update($p . 'teachers', array('timezone' => 'UTC'), array('id' => $teache
 $userC = dzn_ts_link_teacher($teacherC, 'ts-teacher-c-' . $suffix);
 dzn_u_fix_assert($userC > 0, 'the re-derivation Teacher principal must exist');
 dzn_u_fix_rate($teacherC, array(
-    'scope_kind' => 'teacher', 'course_scope_id' => 0, 'amount_minor' => 12000, 'currency' => 'AUD',
+    'scope_kind' => 'teacher', 'course_scope_id' => 0, 'amount_minor' => 12000, 'currency' => 'TOM',
     'effective_from' => gmdate('Y-m-d H:i:s', time() - 3600), 'compensation_basis' => 'per_session',
 ), 'ts-rate-c');
 $reDerived = dzn_u_fix_occurrence($chainC, $fixture, 'ts-c-1', 2, 1);
@@ -422,7 +422,7 @@ $courseD=(int)$chainD['course_id'];
 // instant earlier so the test occurrence is covered; no production rule is changed.
 $introPolicyAdjusted=$wpdb->update($p.'finance_policies',array('effective_from'=>gmdate('Y-m-d H:i:s',time()-10000)),array('policy_key'=>'INTRO_PAYABILITY_POLICY','policy_version'=>1));
 dzn_u_fix_assert($introPolicyAdjusted===1,'the disposable intro payability policy fixture must cover the synthetic past occurrence: '.$wpdb->last_error);
-dzn_u_fix_rate($teacherD,array('scope_kind'=>'teacher','course_scope_id'=>0,'amount_minor'=>11000,'currency'=>'AUD','effective_from'=>gmdate('Y-m-d H:i:s',time()-9000),'compensation_basis'=>'per_session'),'ts-rate-d');
+dzn_u_fix_rate($teacherD,array('scope_kind'=>'teacher','course_scope_id'=>0,'amount_minor'=>11000,'currency'=>'TOM','effective_from'=>gmdate('Y-m-d H:i:s',time()-9000),'compensation_basis'=>'per_session'),'ts-rate-d');
 $outcomeLessStart=gmdate('Y-m-d H:i:s',time()-7200);
 $outcomeLessEnd=gmdate('Y-m-d H:i:s',time()-5400);
 $nowLegacy=gmdate('Y-m-d H:i:s');
@@ -501,7 +501,7 @@ $userH = dzn_ts_link_teacher($teacherH, 'ts-teacher-h-' . $suffix);
 dzn_u_fix_assert($userE > 0 && $userF > 0 && $userG > 0 && $userH > 0, 'the correction scenario Teacher principals must exist');
 foreach (array(array($teacherE, 'ts-rate-e'), array($teacherF, 'ts-rate-f'), array($teacherG, 'ts-rate-g'), array($teacherH, 'ts-rate-h')) as $rateSpec) {
     dzn_u_fix_rate((int) $rateSpec[0], array(
-        'scope_kind' => 'teacher', 'course_scope_id' => 0, 'amount_minor' => 12000, 'currency' => 'AUD',
+        'scope_kind' => 'teacher', 'course_scope_id' => 0, 'amount_minor' => 12000, 'currency' => 'TOM',
         'effective_from' => gmdate('Y-m-d H:i:s', time() - 3600), 'compensation_basis' => 'per_session',
     ), (string) $rateSpec[1]);
 }

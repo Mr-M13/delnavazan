@@ -155,7 +155,7 @@ $operationsController = $read('src/Admin/Controller/AcademyClassOperationsContro
 $academyTab = $read('src/Admin/View/AcademyTabView.php');
 $enrolmentView = $read('src/Admin/View/EnrolmentWorkspaceView.php');
 $academyJs = $read('src/Admin/Assets/academy-tab.js');
-$assert(str_contains($plugin, "DZN_PLATFORM_SCHEMA_VERSION', '68'") && str_contains($migration, '104_canonical_attendance_correction_authority') && str_contains($migration, 'cause_code varchar(32) NULL'), 'Schema 67 migration must add the controlled cause column additively');
+$assert(str_contains($plugin, "DZN_PLATFORM_SCHEMA_VERSION', '69'") && str_contains($migration, '104_canonical_attendance_correction_authority') && str_contains($migration, 'cause_code varchar(32) NULL'), 'Schema 67 migration must add the controlled cause column additively');
 $assert(str_contains($migration, 'verify_canonical_attendance_correction_authority_schema') && str_contains($migration, "'104_canonical_attendance_correction_authority'"), 'Migration 104 must be recorded and verified');
 $assert(str_contains($deliveryValidator, "CODES=array('delivered','student_no_show','teacher_non_delivery','interruption','review_required','cancelled')") && str_contains($deliveryValidator, "CAUSE_CODES=array('student','teacher','mutual','academy_technical')") && str_contains($deliveryValidator, "profile(string \$code,?string \$cause=null)"), 'Delivery validator must own the explicit cancelled outcome and cause vocabulary');
 $assert(str_contains($deliveryValidator, "if(\$code==='cancelled')") && str_contains($deliveryValidator, "remedy_class'=>\$cause==='student'?'none':'academy_obligation'") && str_contains($deliveryValidator, '$code===\'cancelled\''), 'Cancellation must derive the remedy class from the controlled cause');

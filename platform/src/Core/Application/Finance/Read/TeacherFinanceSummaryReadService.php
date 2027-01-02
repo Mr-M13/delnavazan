@@ -257,15 +257,19 @@ final class TeacherFinanceSummaryReadService {
             elseif($state==='paid')$paid[]=$statement;
         }
         $all=array_merge($issued,$paid);
-        $currency='';$currencies=array();$earned=0;$paidTotal=0;$unpaid=0;$oldestUnpaid=null;
+        $currency='';$currencies=array();$earned=0;$paidTotal=0;$unpaid=0;$creditTotal=0;$oldestUnpaid=null;
         foreach($all as $statement){
             $statementCurrency=strtoupper(trim((string)($statement['currency']??'')));
             if(preg_match('/^[A-Z]{3}$/D',$statementCurrency)!==1)continue;
             $currencies[$statementCurrency]=true;
-            $amount=(int)($statement['payable_amount_minor']??0);
-            $earned+=$amount;
-            if((string)($statement['state']??'')==='paid'){$paidTotal+=$amount;}
-            else{$unpaid+=$amount;$end=trim((string)($statement['period_end_utc']??''));if($end!==''&&($oldestUnpaid===null||$end<$oldestUnpaid))$oldestUnpaid=$end;}
+            $recorded=(int)($statement['payable_amount_minor']??0);
+            $effective=array_key_exists('effective_payable_minor',$statement)?max(0,(int)$statement['effective_payable_minor']):$recorded;
+            $netPaid=array_key_exists('net_paid_minor',$statement)?max(0,(int)$statement['net_paid_minor']):((string)($statement['state']??'')==='paid'?$effective:0);
+            $outstanding=max(0,$effective-$netPaid);
+            $earned+=$effective;
+            $paidTotal+=$netPaid;
+            $creditTotal+=max(0,$netPaid-$effective);
+            if($outstanding>0){$unpaid+=$outstanding;$end=trim((string)($statement['period_end_utc']??''));if($end!==''&&($oldestUnpaid===null||$end<$oldestUnpaid))$oldestUnpaid=$end;}
         }
         if(count($currencies)===1)$currency=(string)array_key_first($currencies);
         $paymentStatus=self::paymentStatus($unpaid,$oldestUnpaid,$nowUtc);
@@ -312,13 +316,13 @@ final class TeacherFinanceSummaryReadService {
         $payout=$earnedModel['state']==='available'
             ?array(
                 'state'=>'available','status'=>$paymentStatus,'reason'=>null,
-                'paid_minor'=>$paidTotal,'unpaid_minor'=>$unpaid,'actual_payments'=>$paidTotal,
+                'paid_minor'=>$paidTotal,'unpaid_minor'=>$unpaid,'actual_payments'=>$paidTotal,'credit_minor'=>$creditTotal,
                 'currency'=>$currency,'oldest_unpaid_period_end'=>$oldestUnpaid,
                 'paid_statement_count'=>count($paid),'unpaid_statement_count'=>count($issued),
             )
             :array(
                 'state'=>'unavailable','status'=>'unavailable','reason'=>$earnedModel['reason'],
-                'paid_minor'=>null,'unpaid_minor'=>null,'actual_payments'=>null,
+                'paid_minor'=>null,'unpaid_minor'=>null,'actual_payments'=>null,'credit_minor'=>null,
                 'currency'=>$currency!==''?$currency:($rate['currency']??null),'oldest_unpaid_period_end'=>null,
                 'paid_statement_count'=>null,'unpaid_statement_count'=>null,
             );
@@ -396,13 +400,22 @@ final class TeacherFinanceSummaryReadService {
         }
         $statements=array();
         if(self::tableExists($p.'finance_statements')){
+            $eventsTable=$p.'finance_statement_events';
             $statements=$wpdb->get_results($wpdb->prepare(
-                "SELECT id,currency,period_end_utc,payable_amount_minor,payable_line_count,state
-                 FROM {$p}finance_statements
-                 WHERE teacher_id=%d AND state IN ('issued','paid') AND period_end_utc<=%s
-                 ORDER BY period_end_utc DESC,id DESC",
+                "SELECT statement.id,statement.currency,statement.period_end_utc,statement.payable_amount_minor,statement.payable_line_count,statement.state,
+                        COALESCE((SELECT SUM(CASE WHEN event.event_type='adjustment_recorded' THEN CASE WHEN event.adjustment_type='debit' THEN COALESCE(event.amount_minor,0) ELSE -COALESCE(event.amount_minor,0) END ELSE 0 END) FROM {$eventsTable} event WHERE event.statement_id=statement.id),0) adjustments_net_minor,
+                        COALESCE((SELECT SUM(CASE WHEN event.event_type='payment_recorded' THEN COALESCE(event.amount_minor,statement.payable_amount_minor) WHEN event.event_type='payment_reversed' THEN -COALESCE(event.amount_minor,statement.payable_amount_minor) ELSE 0 END) FROM {$eventsTable} event WHERE event.statement_id=statement.id),0) net_paid_minor
+                 FROM {$p}finance_statements statement
+                 WHERE statement.teacher_id=%d AND state IN ('issued','paid') AND period_end_utc<=%s
+                 ORDER BY statement.period_end_utc DESC,statement.id DESC",
                 $teacherId,$nowUtc
             ),ARRAY_A);
+            if($wpdb->last_error!=='')throw new \RuntimeException('teacher_finance_summary_unavailable');
+            $statements=is_array($statements)?$statements:array();
+            foreach($statements as &$statementRow){
+                $statementRow['effective_payable_minor']=max(0,(int)$statementRow['payable_amount_minor']+(int)$statementRow['adjustments_net_minor']);
+            }
+            unset($statementRow);
             if($wpdb->last_error!=='')throw new \RuntimeException('teacher_finance_summary_unavailable');
             $statements=is_array($statements)?$statements:array();
         }

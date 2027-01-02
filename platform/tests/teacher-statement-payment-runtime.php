@@ -64,7 +64,7 @@ $effective = gmdate('Y-m-d H:i:s', strtotime('-2 days'));
     'evidence_channel'=>'staff_record','evidence_reference'=>'synthetic-statement-timezone','evidence_at'=>gmdate('Y-m-d H:i:s'),
 ), dzn_ts_key('timezone-policy'));
 (new TeacherRateService())->record($assignedTeacherId, array(
-    'scope_kind'=>'teacher','course_scope_id'=>0,'amount_minor'=>5000,'currency'=>'AUD',
+    'scope_kind'=>'teacher','course_scope_id'=>0,'amount_minor'=>5000,'currency'=>'TOM',
     'effective_from'=>$effective,'compensation_basis'=>'per_session','rate_origin'=>'explicit',
     'evidence_channel'=>'staff_record','evidence_reference'=>'synthetic-teacher-rate','evidence_at'=>gmdate('Y-m-d H:i:s'),
 ), dzn_ts_key('rate'));

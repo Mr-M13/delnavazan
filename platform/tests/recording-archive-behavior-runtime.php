@@ -139,7 +139,7 @@ function dzn_ra_drop_trigger(string $name): void {
     $wpdb->query('DROP TRIGGER IF EXISTS `' . $name . '`');
 }
 
-dzn_ra_assert((string) DZN_PLATFORM_SCHEMA_VERSION === '68', 'behavior runtime requires the current package schema');
+dzn_ra_assert((string) DZN_PLATFORM_SCHEMA_VERSION === '69', 'behavior runtime requires the current package schema');
 $noticeService = new RecordingNoticePublicationService();
 $notice = array();
 foreach (array(

@@ -650,7 +650,10 @@ final class TeacherWorkspaceView {
                 $state = (string) $statement['state'];
                 $amount = PricingMoney::format((int) $statement['payable_amount_minor'], (string) $statement['currency']);
                 $period = (string) ($statement['period_label'] ?: self::dateValue((string) $statement['period_start_utc']) . ' → ' . self::dateValue((string) $statement['period_end_utc']));
-                $payment = !empty($statement['payment_recorded']) ? 'Paid ' . self::dateValue((string) $statement['paid_at']) : ($state === 'issued' ? 'Not recorded' : '—');
+                $paymentState = (string) ($statement['payment_state'] ?? '');
+                $payment = $paymentState === 'partially_paid'
+                    ? 'Partial · paid ' . self::dateValue((string) ($statement['paid_at'] ?? '')) . ' · outstanding ' . PricingMoney::format((int) ($statement['outstanding_minor'] ?? 0), (string) $statement['currency'])
+                    : ($paymentState === 'paid' ? 'Paid ' . self::dateValue((string) ($statement['paid_at'] ?? '')) : ($state === 'issued' ? 'Not recorded' : '—'));
                 $reconciliation = is_array($statement['reconciliation'] ?? null) ? $statement['reconciliation'] : null;
                 if ($reconciliation === null) $reconciliationCell = '<span class="dzn-tw-muted">Not available</span>';
                 elseif (!empty($reconciliation['reconciled'])) $reconciliationCell = '<span class="dzn-tw-status dzn-tw-status--active">Reconciled</span>';
@@ -661,7 +664,7 @@ final class TeacherWorkspaceView {
                     self::formFields('issue_teacher_statement', $teacherId);
                     echo '<input type="hidden" name="statement_id" value="' . esc_attr((string) $statement['statement_id']) . '"><button class="button button-small button-primary">Issue</button></form>';
                 }
-                if (\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementDisbursementAuthority::canDisburse() && $state === 'issued' && empty($statement['payment_recorded'])) {
+                if (\Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementDisbursementAuthority::canDisburse() && $state === 'issued') {
                     echo '<details class="dzn-tw-disclosure"><summary>Record payment</summary><form method="post" class="dzn-tw-form">';
                     self::formFields('record_teacher_statement_payment', $teacherId);
                     echo '<input type="hidden" name="statement_id" value="' . esc_attr((string) $statement['statement_id']) . '"><input type="hidden" name="payment_at" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '"><label>Paid on <input type="date" name="payment_date" value="' . esc_attr(gmdate('Y-m-d')) . '" required></label><label>Method <select name="payment_method"><option value="manual_bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="other">Other</option></select></label><label>Evidence reference <input type="text" name="payment_reference" maxlength="191" required></label><button class="button">Record payment</button></form></details>';
@@ -681,7 +684,7 @@ final class TeacherWorkspaceView {
             }
             echo '</tbody></table></div>';
         }
-        echo '<p class="dzn-tw-note">A statement records compensation facts only. It is not a payout receipt, tax invoice or bank instruction. Payment is shown only when an append-only settlement event exists. The canonical settlement authority records full settlement once; partial settlement is not modelled and is never inferred.</p>';
+        echo '<p class="dzn-tw-note">A statement records compensation facts only. It is not a payout receipt, tax invoice or bank instruction. Payment is shown only when an append-only settlement event exists. The canonical settlement authority records full or partial payments in Finance with immutable payment events, an explicit outstanding balance and overpayment credit; the current payment state is never inferred.</p>';
         echo '<p class="dzn-tw-note"><strong>Remaining outside this profile:</strong> statement email delivery/PDF export and cross-teacher central-ledger reconciliation stay in Finance because they are transport and multi-teacher operations. Teacher-specific rate entry, statement draft/issue/payment and statement reconciliation are embedded above.</p></section>';
     }
 

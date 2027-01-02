@@ -61,7 +61,13 @@ namespace {
                     (object) ['currency'=>'AUD','amount_minor'=>1000,'statement_count'=>1],
                 ];
             }
-            if (str_contains($query, "event.to_state IN ('paid','reversed')")) {
+            if (str_contains($query, "GREATEST(0,GREATEST(0,statement.payable_amount_minor")) {
+                return [
+                    (object) ['currency'=>'TOM','amount_minor'=>400000,'statement_count'=>2],
+                    (object) ['currency'=>'AUD','amount_minor'=>1000,'statement_count'=>1],
+                ];
+            }
+            if (str_contains($query, "event.event_type IN ('payment_recorded','payment_reversed')")) {
                 if (str_contains($query, 'event.occurred_at>=%s')) return [(object) ['currency'=>'TOM','amount_minor'=>300000,'teachers'=>2]];
                 return [
                     (object) ['currency'=>'TOM','amount_minor'=>300000,'teachers'=>2,'payment_count'=>2],

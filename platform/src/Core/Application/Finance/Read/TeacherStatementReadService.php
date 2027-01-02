@@ -2,7 +2,8 @@
 namespace Delnavazan\Platform\Core\Application\Finance\Read;
 
 use Delnavazan\Platform\Core\Application\Finance\Integrity\{FinancePayabilityIntegrity,FinanceSnapshotIntegrity,FinanceStatementIntegrity};
-use Delnavazan\Platform\Core\Application\Finance\{FinanceSupport};
+use Delnavazan\Platform\Core\Application\Finance\{FinanceRule,FinanceSupport};
+use Delnavazan\Platform\Core\Application\Finance\Integrity\FinanceStatementLedger;
 use Delnavazan\Platform\Core\Infrastructure\Repository\{FinancePayabilityRepository,FinanceSnapshotRepository,FinanceStatementRepository};
 use Delnavazan\Platform\Portals\PortalPrincipalResolver;
 
@@ -36,6 +37,7 @@ final class TeacherStatementReadService {
         $statement=$this->statements->byId($statementId);
         if(!$statement)throw new \InvalidArgumentException('finance_statement_not_found');
         FinanceStatementIntegrity::assertTotals($statementId,$this->statements,$this->snapshots,$this->evaluations);
+        FinanceStatementIntegrity::assertLifecycle($statementId,$this->statements);
         return $this->shape($statement);
     }
     /**
@@ -137,7 +139,7 @@ final class TeacherStatementReadService {
     /** Current authenticated ready Teacher's own statements; no caller-supplied teacher ID. */
     public function ownStatements():array{
         $teacherId=$this->ownTeacherId();
-        $rows=array();foreach($this->statements->statementsFor($teacherId) as $statement){FinanceStatementIntegrity::assertTotals((int)$statement->id,$this->statements,$this->snapshots,$this->evaluations);$rows[]=$this->shape($statement);}return $rows;
+        $rows=array();foreach($this->statements->statementsFor($teacherId) as $statement){FinanceStatementIntegrity::assertTotals((int)$statement->id,$this->statements,$this->snapshots,$this->evaluations);FinanceStatementIntegrity::assertLifecycle((int)$statement->id,$this->statements);$rows[]=$this->shape($statement);}return $rows;
     }
     /**
      * One statement of the current authenticated ready Teacher, by id, without finance-admin authority.
@@ -152,6 +154,7 @@ final class TeacherStatementReadService {
         $statement=$this->statements->byId($statementId);
         if(!$statement||(int)$statement->teacher_id!==$teacherId)throw new \InvalidArgumentException('finance_statement_not_found');
         FinanceStatementIntegrity::assertTotals($statementId,$this->statements,$this->snapshots,$this->evaluations);
+        FinanceStatementIntegrity::assertLifecycle($statementId,$this->statements);
         return $this->shape($statement);
     }
     /** The authenticated Teacher principal that holds active teacher authority on this request. */
@@ -178,6 +181,7 @@ final class TeacherStatementReadService {
         $statement=$this->statements->byId($statementId);
         if(!$statement)throw new \InvalidArgumentException('finance_statement_not_found');
         $recomputed=FinanceStatementIntegrity::assertTotals($statementId,$this->statements,$this->snapshots,$this->evaluations);
+        FinanceStatementIntegrity::assertLifecycle($statementId,$this->statements);
         $differences=array();
         foreach($this->statements->lines($statementId) as $line){
             $effective=FinanceSnapshotIntegrity::effective((int)$line->lesson_id,$this->snapshots);
@@ -261,22 +265,74 @@ final class TeacherStatementReadService {
     }
     private function shape(object $statement):array{
         $golden=$this->goldenBonus((int)$statement->id);
-        $payment=$this->statements->paymentFor((int)$statement->id);
-        $reversal=$this->statements->reversalFor((int)$statement->id);
+        $statementId=(int)$statement->id;
+        FinanceStatementIntegrity::assertTotals($statementId,$this->statements,$this->snapshots,$this->evaluations);
+        FinanceStatementIntegrity::assertLifecycle($statementId,$this->statements);
+        $events=$this->statements->events($statementId);
+        $balances=FinanceStatementLedger::balances($statement,$events);
+        $payment=$this->statements->paymentFor($statementId);
+        $reversal=$this->statements->reversalFor($statementId);
         $paymentAmount=$payment===null?null:(property_exists($payment,'amount_minor')&&$payment->amount_minor!==null?(int)$payment->amount_minor:(int)$statement->payable_amount_minor);
         $paymentCurrency=$payment===null?null:(property_exists($payment,'currency')&&$payment->currency!==null?(string)$payment->currency:(string)$statement->currency);
         $reversalAmount=$reversal===null?null:(property_exists($reversal,'amount_minor')&&$reversal->amount_minor!==null?(int)$reversal->amount_minor:$paymentAmount);
         $reversalCurrency=$reversal===null?null:(property_exists($reversal,'currency')&&$reversal->currency!==null?(string)$reversal->currency:$paymentCurrency);
-        $paymentState=$reversal!==null||(string)$statement->state==='reversed'?'reversed':($payment===null?'unpaid':'paid');
+        $state=(string)$statement->state;
+        if($state==='reversed')$paymentState='reversed';
+        elseif($balances['outstanding_minor']===0&&($balances['net_paid_minor']>0||$state==='paid'||$balances['adjustment_count']>0))$paymentState='paid';
+        elseif($balances['net_paid_minor']>0)$paymentState='partially_paid';
+        else $paymentState='unpaid';
+        $paymentEvents=array();$reversedBy=array();
+        foreach($events as$event)if((string)$event->event_type==='payment_reversed'&&$event->reverses_event_id!==null)$reversedBy[(int)$event->reverses_event_id]=(int)$event->id;
+        foreach($events as$event){
+            if((string)$event->event_type!=='payment_recorded')continue;
+            $link=$this->statements->cashLinkForEvent((int)$event->id);
+            $paymentEvents[]=array(
+                'event_id'=>(int)$event->id,'event_uid'=>$event->event_uid===null?null:(string)$event->event_uid,
+                'amount_minor'=>(int)($event->amount_minor??$statement->payable_amount_minor),
+                'currency'=>(string)($event->currency??$statement->currency),
+                'paid_at'=>(string)$event->occurred_at,'evidence_at'=>$event->evidence_at===null?null:(string)$event->evidence_at,
+                'method_code'=>$event->method_code===null?null:(string)$event->method_code,
+                'account_label'=>$event->account_label===null?null:(string)$event->account_label,
+                'note'=>$event->note===null?null:(string)$event->note,
+                'reference_label'=>$event->reference_label===null?null:(string)$event->reference_label,
+                'reason_code'=>(string)$event->reason_code,
+                'reversed'=>isset($reversedBy[(int)$event->id]),
+                'reversed_by_event_id'=>$reversedBy[(int)$event->id]??null,
+                'cash_transaction_id'=>$link?(int)$link->cash_transaction_id:null,
+            );
+        }
+        $adjustments=array();
+        foreach($events as$event){
+            if((string)$event->event_type!=='adjustment_recorded')continue;
+            $adjustments[]=array(
+                'event_id'=>(int)$event->id,'event_uid'=>$event->event_uid===null?null:(string)$event->event_uid,
+                'adjustment_type'=>(string)$event->adjustment_type,'amount_minor'=>(int)$event->amount_minor,
+                'currency'=>(string)$event->currency,'effective_date'=>$event->adjustment_effective_date===null?null:(string)$event->adjustment_effective_date,
+                'reference_label'=>$event->reference_label===null?null:(string)$event->reference_label,
+                'note'=>$event->note===null?null:(string)$event->note,
+                'reason_code'=>(string)$event->reason_code,'evidence_channel'=>$event->evidence_channel===null?null:(string)$event->evidence_channel,
+                'evidence_reference_digest'=>$event->evidence_reference_digest===null?null:(string)$event->evidence_reference_digest,
+                'occurred_at'=>(string)$event->occurred_at,'recorded_at'=>(string)$event->recorded_at,'recorded_by'=>(int)$event->recorded_by,
+            );
+        }
+        $versions=array();
+        foreach($this->statements->versions($statementId) as$version)$versions[]=array(
+            'version_id'=>(int)$version->id,'version_number'=>(int)$version->version_number,'state'=>(string)$version->state,
+            'currency'=>(string)$version->currency,'payable_amount_minor'=>(int)$version->payable_amount_minor,
+            'adjustments_net_minor'=>(int)$version->adjustments_net_minor,'net_paid_minor'=>(int)$version->net_paid_minor,
+            'effective_payable_minor'=>(int)$version->effective_payable_minor,'outstanding_minor'=>(int)$version->outstanding_minor,
+            'credit_minor'=>(int)$version->credit_minor,'source_version_id'=>$version->source_version_id===null?null:(int)$version->source_version_id,
+            'event_id'=>(int)$version->event_id,'created_at'=>(string)$version->created_at,'version_digest'=>(string)$version->version_digest,
+        );
         return array(
-            'statement_id'=>(int)$statement->id,
+            'statement_id'=>$statementId,
             'teacher_id'=>(int)$statement->teacher_id,
             'period_start_utc'=>(string)$statement->period_start_utc,
             'period_end_utc'=>(string)$statement->period_end_utc,
             'period_timezone'=>$statement->period_timezone===null?null:(string)$statement->period_timezone,
             'period_label'=>$statement->period_label===null?null:(string)$statement->period_label,
             'currency'=>(string)$statement->currency,
-            'state'=>(string)$statement->state,
+            'state'=>$state,
             'payment_state'=>$paymentState,
             'payment_recorded'=>$payment!==null,
             'paid_at'=>$payment===null?null:(string)$payment->occurred_at,
@@ -307,6 +363,17 @@ final class TeacherStatementReadService {
             'issued_at'=>$statement->issued_at===null?null:(string)$statement->issued_at,
             'issued_by'=>$statement->issued_by===null?null:(int)$statement->issued_by,
             'superseded_by_statement_id'=>$statement->superseded_by_statement_id===null?null:(int)$statement->superseded_by_statement_id,
+            'adjustments_net_minor'=>(int)$balances['adjustments_net_minor'],
+            'net_paid_minor'=>(int)$balances['net_paid_minor'],
+            'effective_payable_minor'=>(int)$balances['effective_payable_minor'],
+            'outstanding_minor'=>(int)$balances['outstanding_minor'],
+            'credit_minor'=>(int)$balances['credit_minor'],
+            'payment_count'=>(int)$balances['payment_count'],
+            'reversal_count'=>(int)$balances['reversal_count'],
+            'adjustment_count'=>(int)$balances['adjustment_count'],
+            'payment_events'=>$paymentEvents,
+            'adjustments'=>$adjustments,
+            'versions'=>$versions,
         );
     }
 

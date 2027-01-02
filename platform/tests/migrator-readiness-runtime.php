@@ -68,7 +68,7 @@ dzn_mr_assert(!get_option($lock,false),'lock helper fixture cleanup must remove 
 
 // 1. A late failure during 099_booking_waiting_list must not advance the schema option, and a
 //    fresh request must resume from the recorded ledger without rerunning earlier migrations.
-$lateMarkers=array('099_booking_waiting_list','099_post_intro_recovery_diagnostics','100_portal_notification_buttons','101_configuration_centre','102_meet_recording_retention','103_notification_rule_engine','104_canonical_attendance_correction_authority','105_remuneration_agreements');
+$lateMarkers=array('099_booking_waiting_list','099_post_intro_recovery_diagnostics','100_portal_notification_buttons','101_configuration_centre','102_meet_recording_retention','103_notification_rule_engine','104_canonical_attendance_correction_authority','105_remuneration_agreements','106_statement_lifecycle_authority');
 $remaining=array_values(array_filter($markers(),static fn($id)=>!in_array($id,$lateMarkers,true)));
 $setMarkers($remaining);
 $wpdb->query("DROP TABLE IF EXISTS {$p}booking_request_waiting_entries");

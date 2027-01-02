@@ -16,6 +16,12 @@ namespace Delnavazan\Platform\Admin;
 final class OperatorRefusalCopy {
     /** @var array<string,string> code => one sentence naming the control and the next step */
     public const COPY = array(
+        'statement_reopen_conflict'                    => 'Only an unpaid issued statement with no payment or adjustment events can be reopened. Record the correction through a payment reversal or adjustment instead.',
+        'statement_adjustment_invalid'                 => 'Enter a valid debit or credit adjustment amount greater than zero and an effective date no later than today.',
+        'statement_adjustment_exceeds_effective_payable'=> 'A credit adjustment cannot reduce the statement effective payable below zero. Reduce the credit amount or record the correction another way.',
+        'statement_cashbook_link_missing'              => 'The original payment has no linked TOM cashbook transaction, so no reversal cashbook entry can be proved. Nothing was changed; review the cashbook source link.',
+        'statement_cashbook_currency_unsupported'      => 'Teacher statement payments and reversals post only to the TOM Iran cashbook account. Non-TOM statements cannot be settled or reversed here and are never converted.',
+        'statement_cashbook_posting_failed'            => 'The linked TOM cashbook entry could not be written, so the statement payment or reversal was rolled back. Check the Iran cashbook account and retry.',
         'sms_ir_template_unmapped'                     => 'This SMS event has no approved SMS.ir template, so the message was not sent. Map the event to a reviewed template in SMS.ir readiness before enabling SMS.',
         'bcp_suspension_active'                         => 'The occurrence is protected by the active emergency academy suspension, so this action was deferred. Reopen the suspension or record an individually authorised Teacher exemption before retrying.',
         'bcp_suspension_already_active'                 => 'An emergency academy suspension is already active. Reopen the current suspension before starting another.',

@@ -576,6 +576,9 @@ final class FinanceAdminController {
         if (in_array($operation, array('record_payment', 'reverse_payment'), true) && !TeacherStatementDisbursementAuthority::canDisburse()) {
             wp_die('Forbidden', 403);
         }
+        if ($operation === 'reverse_payment_event' && !TeacherStatementDisbursementAuthority::canDisburse()) {
+            wp_die('Forbidden', 403);
+        }
         $teacherId = absint($_POST['teacher_id'] ?? 0);
         $statementId = absint($_POST['statement_id'] ?? 0);
         $args = array('page' => self::MENU_SLUG, 'tab' => self::TAB_STATEMENTS);
@@ -598,6 +601,11 @@ final class FinanceAdminController {
                 $result = $service->draft($teacherId, $period['start_utc'], $period['end_utc'], $key, $binding);
                 $args['statement_id'] = (int) $result['statement_id'];
                 $args['finance_result'] = 'statement_drafted';
+            } elseif ($operation === 'regenerate_draft') {
+                if ($statementId < 1) throw new \InvalidArgumentException('statement_required');
+                $result = $service->regenerateDraft($statementId, $key);
+                $args['statement_id'] = (int) ($result['statement_id'] ?? $statementId);
+                $args['finance_result'] = 'statement_draft_regenerated';
             } elseif ($operation === 'issue') {
                 if ($statementId < 1) throw new \InvalidArgumentException('statement_required');
                 $service->issue($statementId, $key);
@@ -630,17 +638,22 @@ final class FinanceAdminController {
                         ? AdminCommandInput::instant($_POST, 'payment_at', $now)
                         : $paymentDate . ' 23:59:59';
                 }
-                (new \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementPaymentService())->record($statementId, array(
+                $paymentInput = array(
                     'paid_at' => $paidAt,
+                    'currency' => sanitize_text_field((string) ($_POST['payment_currency'] ?? '')),
                     'method_code' => sanitize_key((string) ($_POST['payment_method'] ?? 'manual_bank_transfer')),
                     'account_label' => sanitize_text_field((string) ($_POST['payment_account_label'] ?? '')),
                     'note' => sanitize_textarea_field((string) ($_POST['payment_note'] ?? '')),
+                    'reference_label' => sanitize_text_field((string) ($_POST['payment_reference_label'] ?? '')),
                     'evidence_channel' => 'authenticated_platform',
                     'evidence_reference' => sanitize_text_field((string) ($_POST['payment_reference'] ?? '')),
                     'reason' => 'operator_decision',
-                ), $key);
-                $args['finance_result'] = 'statement_paid';
-            } elseif ($operation === 'reverse_payment') {
+                );
+                $paymentAmount = trim((string) ($_POST['payment_amount'] ?? ''));
+                if ($paymentAmount !== '') $paymentInput['amount_minor'] = $paymentAmount;
+                $paymentResult = (new \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementPaymentService())->record($statementId, $paymentInput, $key);
+                $args['finance_result'] = ((string) ($paymentResult['state'] ?? '') === 'paid') ? 'statement_paid' : 'statement_partially_paid';
+            } elseif ($operation === 'reverse_payment' || $operation === 'reverse_payment_event') {
                 if ($statementId < 1) throw new \InvalidArgumentException('statement_required');
                 $reversalDate = trim((string) ($_POST['reversal_date'] ?? ''));
                 $reversedAt = $now;
@@ -649,16 +662,53 @@ final class FinanceAdminController {
                         ? AdminCommandInput::instant($_POST, 'reversal_at', $now)
                         : $reversalDate . ' 23:59:59';
                 }
-                (new \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementReversalService())->reverse($statementId, array(
+                $reversalInput = array(
                     'reversed_at' => $reversedAt,
                     'method_code' => sanitize_key((string) ($_POST['reversal_method'] ?? '')),
                     'account_label' => sanitize_text_field((string) ($_POST['reversal_account_label'] ?? '')),
                     'note' => sanitize_textarea_field((string) ($_POST['reversal_note'] ?? '')),
+                    'reference_label' => sanitize_text_field((string) ($_POST['reversal_reference_label'] ?? '')),
                     'evidence_channel' => 'authenticated_platform',
                     'evidence_reference' => sanitize_text_field((string) ($_POST['reversal_reference'] ?? '')),
                     'reason' => 'operator_decision',
+                );
+                $reversalService = new \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementReversalService();
+                if ($operation === 'reverse_payment_event') {
+                    $paymentEventId = absint($_POST['payment_event_id'] ?? 0);
+                    if ($paymentEventId < 1) throw new \InvalidArgumentException('statement_payment_event_required');
+                    $reversedEventResult = $reversalService->reverseEvent($statementId, $paymentEventId, $reversalInput, $key);
+                    $args['finance_result'] = (string) ($reversedEventResult['state'] ?? '') === 'reversed' ? 'statement_reversed' : 'statement_payment_reversed';
+                } else {
+                    $reversalService->reverse($statementId, $reversalInput, $key);
+                    $args['finance_result'] = 'statement_reversed';
+                }
+            } elseif ($operation === 'record_adjustment') {
+                if ($statementId < 1) throw new \InvalidArgumentException('statement_required');
+                $adjustmentInput = array(
+                    'adjustment_type' => sanitize_key((string) ($_POST['adjustment_type'] ?? '')),
+                    'amount_minor' => trim((string) ($_POST['adjustment_amount'] ?? '')),
+                    'currency' => sanitize_text_field((string) ($_POST['adjustment_currency'] ?? '')),
+                    'effective_date' => sanitize_text_field((string) ($_POST['adjustment_effective_date'] ?? '')),
+                    'reference_label' => sanitize_text_field((string) ($_POST['adjustment_reference_label'] ?? '')),
+                    'note' => sanitize_textarea_field((string) ($_POST['adjustment_note'] ?? '')),
+                    'evidence_channel' => 'authenticated_platform',
+                    'evidence_reference' => sanitize_text_field((string) ($_POST['adjustment_reference'] ?? '')),
+                    'evidence_at' => $now,
+                    'reason_code' => 'operator_decision',
+                );
+                (new \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementLifecycleService())->recordAdjustment($statementId, $adjustmentInput, $key);
+                $args['finance_result'] = 'statement_adjusted';
+            } elseif ($operation === 'reopen') {
+                if ($statementId < 1) throw new \InvalidArgumentException('statement_required');
+                (new \Delnavazan\Platform\Core\Application\Finance\Statements\TeacherStatementLifecycleService())->reopen($statementId, array(
+                    'reference_label' => sanitize_text_field((string) ($_POST['reopen_reference_label'] ?? '')),
+                    'note' => sanitize_textarea_field((string) ($_POST['reopen_note'] ?? '')),
+                    'evidence_channel' => 'authenticated_platform',
+                    'evidence_reference' => sanitize_text_field((string) ($_POST['reopen_reference'] ?? '')),
+                    'evidence_at' => $now,
+                    'reason_code' => 'operator_decision',
                 ), $key);
-                $args['finance_result'] = 'statement_reversed';
+                $args['finance_result'] = 'statement_reopened';
             } else {
                 throw new \InvalidArgumentException('statement_operation_invalid');
             }
@@ -2010,77 +2060,157 @@ final class FinanceAdminController {
         try {
             $statements = (new TeacherStatementReadService())->statements($teacherId);
         } catch (\Throwable) { $statements = array(); }
-        echo '<table class="widefat striped"><thead><tr><th>Statement</th><th>Period</th><th>State</th><th>Currency</th><th>Payable</th><th>Lines</th><th>Issued</th><th>Action</th></tr></thead><tbody>';
-        if (!$statements) echo '<tr><td colspan="8">No statement has been drafted for this Teacher.</td></tr>';
+        echo '<p class="description">Partial payments, audited debit/credit adjustments and controlled unpaid reopening are recorded against the same statement ledger. Every payment and reversal posts its own TOM Iran cashbook entry; outstanding liability and overpayment credit are explicit and never netted across statements. Fully paid statements are never destructively reopened.</p>';
+        echo '<div class="dzn-tw-table-scroll" role="region" aria-label="Individual teacher statements" tabindex="0"><table class="widefat striped"><thead><tr><th>Statement</th><th>Period</th><th>State</th><th>Currency</th><th>Payable</th><th>Balance</th><th>Lines</th><th>Issued</th><th>Action</th></tr></thead><tbody>';
+        if (!$statements) echo '<tr><td colspan="9">No statement has been drafted for this Teacher.</td></tr>';
         foreach ($statements as $statement) {
             $url = add_query_arg(array('page' => self::MENU_SLUG, 'tab' => self::TAB_STATEMENTS, 'teacher_id' => $teacherId, 'statement_id' => (int) $statement['statement_id']), admin_url('admin.php')) . '#individual-statement-review';
             $state = (string) $statement['state'];
-            $action = '—';
-            if ($canManage && in_array($state, array('draft', 'issued'), true)) {
-                $action = '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="display:inline">'
-                    . '<input type="hidden" name="action" value="dzn_finance_statement"><input type="hidden" name="teacher_id" value="' . (int) $teacherId . '"><input type="hidden" name="statement_id" value="' . (int) $statement['statement_id'] . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
-                    . wp_nonce_field('dzn_finance_statement', '_wpnonce', true, false);
-                if ($state === 'draft') {
-                    $action .= '<input type="hidden" name="statement_operation" value="issue"><button class="button button-small button-primary" onclick="return confirm(\'Issue this statement? The issuance gate must pass.\')">Issue</button>'
-                        . '</form><form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="display:inline">'
-                        . '<input type="hidden" name="action" value="dzn_finance_statement"><input type="hidden" name="teacher_id" value="' . (int) $teacherId . '"><input type="hidden" name="statement_id" value="' . (int) $statement['statement_id'] . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
-                        . wp_nonce_field('dzn_finance_statement', '_wpnonce', true, false)
-                        . '<input type="hidden" name="statement_operation" value="withdraw"><button class="button button-small" onclick="return confirm(\'Withdraw this draft? It becomes terminal and cannot be issued later.\')">Withdraw</button></form>';
+            $statementId = (int) $statement['statement_id'];
+            $currency = (string) $statement['currency'];
+            $versions = (array) ($statement['versions'] ?? array());
+            $paymentEvents = (array) ($statement['payment_events'] ?? array());
+            $adjustments = (array) ($statement['adjustments'] ?? array());
+            $action = '';
+            $statementAction = static function (string $operation, string $label, string $confirm, string $buttonClass = 'button button-small') use ($teacherId, $statementId): string {
+                return '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="display:inline">'
+                    . '<input type="hidden" name="action" value="dzn_finance_statement"><input type="hidden" name="teacher_id" value="' . (int) $teacherId . '"><input type="hidden" name="statement_id" value="' . (int) $statementId . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
+                    . wp_nonce_field('dzn_finance_statement', '_wpnonce', true, false)
+                    . '<input type="hidden" name="statement_operation" value="' . esc_attr($operation) . '">'
+                    . '<button class="' . esc_attr($buttonClass) . '"' . ($confirm !== '' ? ' onclick="return confirm(\'' . esc_attr(addslashes($confirm)) . '\')"' : '') . '>' . esc_html($label) . '</button></form>';
+            };
+            $reversalForm = static function (string $operation, string $label, int $paymentEventId = 0) use ($teacherId, $statementId): string {
+                $form = '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" style="margin-top:6px">'
+                    . '<input type="hidden" name="action" value="dzn_finance_statement"><input type="hidden" name="teacher_id" value="' . (int) $teacherId . '"><input type="hidden" name="statement_id" value="' . (int) $statementId . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '"><input type="hidden" name="reversal_at" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '">'
+                    . wp_nonce_field('dzn_finance_statement', '_wpnonce', true, false)
+                    . '<input type="hidden" name="statement_operation" value="' . esc_attr($operation) . '">'
+                    . ($paymentEventId > 0 ? '<input type="hidden" name="payment_event_id" value="' . (int) $paymentEventId . '">' : '')
+                    . '<label>Reversed on <input type="date" name="reversal_date" value="' . esc_attr(gmdate('Y-m-d')) . '" required></label>'
+                    . '<label>Method <select name="reversal_method"><option value="">Same as payment</option><option value="manual_bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="other">Other</option></select></label>'
+                    . '<label>Reference <input type="text" name="reversal_reference" maxlength="191" required></label>'
+                    . '<label>Reference label <input type="text" name="reversal_reference_label" maxlength="191"></label>'
+                    . '<label>Account label <input type="text" name="reversal_account_label" maxlength="191"></label>'
+                    . '<label>Note <input type="text" name="reversal_note" maxlength="190"></label>'
+                    . '<button class="button button-small" onclick="return confirm(\'Record an append-only reversal with its linked cashbook reversal? This does not move money.\')">' . esc_html($label) . '</button></form>';
+                return $form;
+            };
+            $adjustmentForm = static function () use ($teacherId, $statementId, $currency): string {
+                return '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" style="margin-top:6px">'
+                    . '<input type="hidden" name="action" value="dzn_finance_statement"><input type="hidden" name="teacher_id" value="' . (int) $teacherId . '"><input type="hidden" name="statement_id" value="' . (int) $statementId . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '"><input type="hidden" name="adjustment_currency" value="' . esc_attr($currency) . '">'
+                    . wp_nonce_field('dzn_finance_statement', '_wpnonce', true, false)
+                    . '<input type="hidden" name="statement_operation" value="record_adjustment">'
+                    . '<label>Adjustment <select name="adjustment_type"><option value="debit">Debit · increases amount owed</option><option value="credit">Credit · reduces amount owed</option></select></label>'
+                    . '<label>Amount (' . esc_html($currency) . ') <input type="text" name="adjustment_amount" inputmode="numeric" required></label>'
+                    . '<label>Effective date <input type="date" name="adjustment_effective_date" value="' . esc_attr(gmdate('Y-m-d')) . '" max="' . esc_attr(gmdate('Y-m-d')) . '" required></label>'
+                    . '<label>Reference <input type="text" name="adjustment_reference" maxlength="191" required></label>'
+                    . '<label>Reference label <input type="text" name="adjustment_reference_label" maxlength="191"></label>'
+                    . '<label>Note <input type="text" name="adjustment_note" maxlength="190"></label>'
+                    . '<button class="button button-small" onclick="return confirm(\'Record this audited adjustment? The original payable, payment events and prior version snapshots stay immutable.\')">Record adjustment</button></form>';
+            };
+            if ($state === 'draft') {
+                if ($canManage) {
+                    $action .= $statementAction('issue', 'Issue', 'Issue this statement? The issuance gate must pass.');
+                    $action .= ' ' . $statementAction('regenerate_draft', 'Regenerate draft', 'Regenerate this draft from current recorded facts? The old draft lines remain immutable history and the new draft is created in one audited command.');
+                    if ($versions !== array()) $action .= ' ' . $statementAction('supersede', 'Reissue as fresh draft', 'Create a fresh draft version from current recorded facts and mark this reopened draft superseded?');
+                    $action .= ' ' . $statementAction('withdraw', 'Withdraw', 'Withdraw this draft? It becomes terminal and cannot be issued later.');
                 } else {
-                    $action .= '<input type="hidden" name="statement_operation" value="supersede"><button class="button button-small" onclick="return confirm(\'Supersede this issued statement? A new draft version is created from current recorded facts.\')">Supersede</button></form>';
-                    if ($canDisburse) {
-                        $action .= '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" style="margin-top:6px">'
-                            . '<input type="hidden" name="action" value="dzn_finance_statement"><input type="hidden" name="teacher_id" value="' . (int) $teacherId . '"><input type="hidden" name="statement_id" value="' . (int) $statement['statement_id'] . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '"><input type="hidden" name="payment_at" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '">'
-                            . wp_nonce_field('dzn_finance_statement', '_wpnonce', true, false)
-                            . '<input type="hidden" name="statement_operation" value="record_payment">'
-                            . '<label>Paid on <input type="date" name="payment_date" value="' . esc_attr(gmdate('Y-m-d')) . '" required></label>'
-                            . '<label>Method <select name="payment_method"><option value="manual_bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="other">Other</option></select></label>'
-                            . '<label>Reference <input type="text" name="payment_reference" maxlength="191" required></label>'
-                            . '<label>Account label <input type="text" name="payment_account_label" maxlength="191" placeholder="Bank / account label"></label>'
-                            . '<label>Note <input type="text" name="payment_note" maxlength="190"></label>'
-                            . '<button class="button button-small" onclick="return confirm(\'Mark this statement as paid? This records an append-only settlement event.\')">Mark paid</button></form>';
-                    } else {
-                        $action .= '<div><small>Teacher statement disbursement authority is required to record a settlement.</small></div>';
-                    }
+                    $action = '—';
                 }
+            } elseif ($state === 'issued') {
+                if ($canManage && $paymentEvents === array() && $adjustments === array()) {
+                    $action .= $statementAction('supersede', 'Supersede', 'Supersede this issued statement? A new draft version is created from current recorded facts.');
+                    $action .= '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" style="margin-top:6px">'
+                        . '<input type="hidden" name="action" value="dzn_finance_statement"><input type="hidden" name="teacher_id" value="' . (int) $teacherId . '"><input type="hidden" name="statement_id" value="' . (int) $statementId . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">'
+                        . wp_nonce_field('dzn_finance_statement', '_wpnonce', true, false)
+                        . '<input type="hidden" name="statement_operation" value="reopen">'
+                        . '<label>Reopen reference <input type="text" name="reopen_reference" maxlength="191" required></label>'
+                        . '<label>Reference label <input type="text" name="reopen_reference_label" maxlength="191"></label>'
+                        . '<label>Note <input type="text" name="reopen_note" maxlength="190"></label>'
+                        . '<button class="button button-small" onclick="return confirm(\'Reopen this unpaid issued statement to draft? The prior issued version snapshot stays immutable.\')">Reopen unpaid statement</button></form>';
+                }
+                if ($canDisburse) {
+                    $outstanding = (int) ($statement['outstanding_minor'] ?? $statement['payable_amount_minor']);
+                    $action .= '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" style="margin-top:6px">'
+                        . '<input type="hidden" name="action" value="dzn_finance_statement"><input type="hidden" name="teacher_id" value="' . (int) $teacherId . '"><input type="hidden" name="statement_id" value="' . (int) $statementId . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '"><input type="hidden" name="payment_at" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '"><input type="hidden" name="payment_currency" value="' . esc_attr($currency) . '">'
+                        . wp_nonce_field('dzn_finance_statement', '_wpnonce', true, false)
+                        . '<input type="hidden" name="statement_operation" value="record_payment">'
+                        . '<label>Paid on <input type="date" name="payment_date" value="' . esc_attr(gmdate('Y-m-d')) . '" required></label>'
+                        . '<label>Amount (' . esc_html($currency) . ') <input type="text" name="payment_amount" inputmode="numeric" value="' . esc_attr((string) max(1, $outstanding)) . '" required></label>'
+                        . '<label>Method <select name="payment_method"><option value="manual_bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="other">Other</option></select></label>'
+                        . '<label>Reference <input type="text" name="payment_reference" maxlength="191" required></label>'
+                        . '<label>Reference label <input type="text" name="payment_reference_label" maxlength="191"></label>'
+                        . '<label>Account label <input type="text" name="payment_account_label" maxlength="191" placeholder="Bank / account label"></label>'
+                        . '<label>Note <input type="text" name="payment_note" maxlength="190"></label>'
+                        . '<button class="button button-small" onclick="return confirm(\'Mark paid in full or record this partial payment? Each payment posts its own TOM cashbook expense.\')">Record payment</button></form>';
+                } else {
+                    $action .= '<div><small>Teacher statement disbursement authority is required to record a settlement.</small></div>';
+                }
+                foreach ($paymentEvents as $paymentEvent) {
+                    if (!empty($paymentEvent['reversed'])) continue;
+                    if ($canDisburse) $action .= $reversalForm('reverse_payment_event', 'Reverse this payment', (int) $paymentEvent['event_id']);
+                }
+                if ($canManage) $action .= $adjustmentForm();
             } elseif ($state === 'paid') {
                 $paymentBits = array('Payment recorded');
                 if (!empty($statement['paid_at'])) $paymentBits[] = 'on ' . (string) $statement['paid_at'];
-                if ($statement['payment_amount_minor'] !== null) $paymentBits[] = PricingMoney::format((int) $statement['payment_amount_minor'], (string) ($statement['payment_currency'] ?: $statement['currency']));
-                if (!empty($statement['payment_method_code'])) $paymentBits[] = ucwords(str_replace('_', ' ', (string) $statement['payment_method_code']));
-                if (!empty($statement['payment_account_label'])) $paymentBits[] = (string) $statement['payment_account_label'];
+                if ($statement['payment_amount_minor'] !== null) $paymentBits[] = PricingMoney::format((int) $statement['payment_amount_minor'], (string) ($statement['payment_currency'] ?: $currency));
                 $action = '<div><small>' . esc_html(implode(' · ', $paymentBits)) . '</small></div>';
-                if (!empty($statement['payment_recorded'])) {
-                    $action .= $canDisburse
-                        ? '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" style="margin-top:6px">'
-                            . '<input type="hidden" name="action" value="dzn_finance_statement"><input type="hidden" name="teacher_id" value="' . (int) $teacherId . '"><input type="hidden" name="statement_id" value="' . (int) $statement['statement_id'] . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '"><input type="hidden" name="reversal_at" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '">'
-                            . wp_nonce_field('dzn_finance_statement', '_wpnonce', true, false)
-                            . '<input type="hidden" name="statement_operation" value="reverse_payment">'
-                            . '<label>Reversed on <input type="date" name="reversal_date" value="' . esc_attr(gmdate('Y-m-d')) . '" required></label>'
-                            . '<label>Method <select name="reversal_method"><option value="">Same as payment</option><option value="manual_bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="other">Other</option></select></label>'
-                            . '<label>Reference <input type="text" name="reversal_reference" maxlength="191" required></label>'
-                            . '<label>Account label <input type="text" name="reversal_account_label" maxlength="191"></label>'
-                            . '<label>Note <input type="text" name="reversal_note" maxlength="190"></label>'
-                            . '<button class="button button-small" onclick="return confirm(\'Record an append-only reversal of this payment? This does not move money.\')">Reverse payment</button></form>'
-                        : '<div><small>Teacher statement disbursement authority is required to reverse a settlement.</small></div>';
+                if ($canDisburse) {
+                    foreach ($paymentEvents as $paymentEvent) {
+                        if (!empty($paymentEvent['reversed'])) continue;
+                        $action .= $reversalForm('reverse_payment_event', 'Reverse this payment', (int) $paymentEvent['event_id']);
+                    }
+                    if ((int) ($statement['payment_count'] ?? 0) === 1 && (int) ($statement['reversal_count'] ?? 0) === 0) {
+                        $action .= $reversalForm('reverse_payment', 'Void statement (terminal reversal)');
+                    }
                 } else {
-                    $action .= '<div><small>No payment event is recorded; review Finance before reversing.</small></div>';
+                    $action .= '<div><small>Teacher statement disbursement authority is required to reverse a settlement.</small></div>';
                 }
+                if ($canManage) $action .= $adjustmentForm();
             } elseif ($state === 'reversed') {
                 $reversalBits = array('Payment reversed');
                 if (!empty($statement['reversed_at'])) $reversalBits[] = 'on ' . (string) $statement['reversed_at'];
-                if ($statement['reversal_amount_minor'] !== null) $reversalBits[] = PricingMoney::format((int) $statement['reversal_amount_minor'], (string) ($statement['reversal_currency'] ?: $statement['currency']));
-                if (!empty($statement['reversal_method_code'])) $reversalBits[] = ucwords(str_replace('_', ' ', (string) $statement['reversal_method_code']));
-                if (!empty($statement['reversal_account_label'])) $reversalBits[] = (string) $statement['reversal_account_label'];
-                if (!empty($statement['reversal_note'])) $reversalBits[] = (string) $statement['reversal_note'];
+                if ($statement['reversal_amount_minor'] !== null) $reversalBits[] = PricingMoney::format((int) $statement['reversal_amount_minor'], (string) ($statement['reversal_currency'] ?: $currency));
+                foreach (array('reversal_method_code' => 'Method', 'reversal_account_label' => 'Account', 'reversal_note' => 'Note') as $key => $label) {
+                    if (!empty($statement[$key])) $reversalBits[] = $label . ': ' . (string) $statement[$key];
+                }
                 $action = '<div><small>' . esc_html(implode(' · ', $reversalBits)) . '</small></div>';
+            }
+            if ($paymentEvents !== array()) {
+                $eventBits = array();
+                foreach ($paymentEvents as $paymentEvent) {
+                    $eventBits[] = '#' . (int) $paymentEvent['event_id'] . ' · ' . PricingMoney::format((int) $paymentEvent['amount_minor'], (string) $paymentEvent['currency']) . ' · ' . (string) $paymentEvent['paid_at'] . (empty($paymentEvent['reversed']) ? '' : ' · reversed');
+                }
+                $action .= '<div style="margin-top:6px"><small><strong>Payments:</strong> ' . esc_html(implode(' | ', $eventBits)) . '</small></div>';
+            }
+            if ($adjustments !== array()) {
+                $adjustmentBits = array();
+                foreach ($adjustments as $adjustment) {
+                    $adjustmentBits[] = (string) $adjustment['adjustment_type'] . ' ' . PricingMoney::format((int) $adjustment['amount_minor'], (string) $adjustment['currency']) . ' on ' . (string) $adjustment['effective_date'];
+                }
+                $action .= '<div><small><strong>Adjustments:</strong> ' . esc_html(implode(' | ', $adjustmentBits)) . '</small></div>';
             }
             $periodCell = '<td>' . esc_html((string) $statement['period_start_utc'] . ' → ' . (string) $statement['period_end_utc']) . ' UTC';
             if ((string) ($statement['period_label'] ?? '') !== '') $periodCell .= '<br><small>' . esc_html((string) $statement['period_label']) . '</small>';
             $periodCell .= '</td>';
-            echo '<tr><td><a href="' . esc_url($url) . '">' . esc_html((string) $statement['statement_id']) . '</a></td>' . $periodCell . '<td>' . esc_html($state) . '</td><td>' . esc_html((string) $statement['currency']) . '</td><td>' . esc_html(PricingMoney::format((int) $statement['payable_amount_minor'], (string) $statement['currency'])) . '</td><td>' . esc_html((string) $statement['total_line_count']) . '</td><td>' . esc_html((string) ($statement['issued_at'] ?? '—')) . '</td><td>' . $action . '</td></tr>';
+            $effective = (int) ($statement['effective_payable_minor'] ?? $statement['payable_amount_minor']);
+            $netPaid = (int) ($statement['net_paid_minor'] ?? 0);
+            $outstanding = (int) ($statement['outstanding_minor'] ?? 0);
+            $credit = (int) ($statement['credit_minor'] ?? 0);
+            $adjustmentsNet = (int) ($statement['adjustments_net_minor'] ?? 0);
+            $balanceCell = '<td>Effective ' . esc_html(PricingMoney::format($effective, $currency))
+                . '<br><small>Paid ' . esc_html(PricingMoney::format($netPaid, $currency))
+                . ' · Outstanding ' . esc_html(PricingMoney::format($outstanding, $currency))
+                . ($credit > 0 ? ' · Credit ' . esc_html(PricingMoney::format($credit, $currency)) : '')
+                . ($adjustmentsNet !== 0 ? ' · Adjustments ' . esc_html(($adjustmentsNet > 0 ? '+' : '−') . PricingMoney::format(abs($adjustmentsNet), $currency)) : '')
+                . '</small></td>';
+            $stateCell = '<td>' . esc_html($state);
+            if ($versions !== array()) $stateCell .= '<br><small>v' . (int) $statement['statement_version'] . ' · ' . count($versions) . ' immutable snapshot(s)</small>';
+            if ($state === 'draft' && $versions !== array()) $stateCell .= '<br><small>Reopened draft</small>';
+            $stateCell .= '</td>';
+            echo '<tr><td><a href="' . esc_url($url) . '">' . esc_html((string) $statementId) . '</a></td>' . $periodCell . $stateCell . '<td>' . esc_html($currency) . '</td><td>' . esc_html(PricingMoney::format((int) $statement['payable_amount_minor'], $currency)) . '</td>' . $balanceCell . '<td>' . esc_html((string) $statement['total_line_count']) . '</td><td>' . esc_html((string) ($statement['issued_at'] ?? '—')) . '</td><td>' . $action . '</td></tr>';
         }
-        echo '</tbody></table>';
+        echo '</tbody></table></div>';
         $statementId = absint($_GET['statement_id'] ?? 0);
         $selected = null;
         foreach ($statements as $statement) if ((int) $statement['statement_id'] === $statementId) { $selected = $statement; break; }
@@ -2122,7 +2252,6 @@ final class FinanceAdminController {
         echo '</details>';
     }
 
-    /** Recoverable monthly draft-only schedule and job history. */
     private static function renderStatementSchedule(): void {
         $canManage = current_user_can('dzn_manage_finance_statements');
         $schedule = new TeacherStatementScheduleService();
@@ -3182,6 +3311,11 @@ final class FinanceAdminController {
             'statement_withdrawn' => array('success', 'The draft statement was withdrawn. Its lines remain recorded and cannot be reused.'),
             'statement_superseded' => array('success', 'A new statement draft version was created and the previous issued version was superseded.'),
             'statement_paid' => array('success', 'The statement was recorded as paid. The append-only settlement event is now visible to the Teacher and the statement remains immutable.'),
+            'statement_partially_paid' => array('success', 'The partial payment was recorded with its own TOM cashbook entry. The statement remains issued with an explicit outstanding balance; a replay never duplicates it.'),
+            'statement_payment_reversed' => array('success', 'The selected payment event was reversed with a linked TOM cashbook reversal. The original payment stays recorded and the statement balance was recomputed.'),
+            'statement_adjusted' => array('success', 'The audited debit/credit adjustment was recorded in the statement currency. The effective payable, outstanding liability and explicit credit were recomputed and a new immutable version snapshot was appended.'),
+            'statement_reopened' => array('success', 'The unpaid issued statement was reopened to draft. Its prior issued version snapshot remains immutable; issue or supersede it to create a fresh version.'),
+            'statement_draft_regenerated' => array('success', 'A fresh draft was generated from current recorded facts in one audited command. The previous draft lines remain immutable history and the new draft names its predecessor.'),
             'statement_emailed' => array('success', 'The issued statement was emailed to the Teacher\'s recorded address.'),
             'statement_email_queued' => array('success', 'A durable statement-email intent was queued. The worker will record transport acceptance or a retryable failure; delivery is not yet confirmed.'),
             'statement_email_already_accepted' => array('info', 'This statement already has a transport-accepted email intent. No duplicate email was queued.'),
@@ -3288,6 +3422,7 @@ final class FinanceAdminController {
                     'statement_period_invalid' => 'Enter a valid inclusive start and end date in the statement timezone.',
                     'statement_period_timezone_invalid' => 'The statement timezone policy is not a valid IANA time zone. Record a valid zone in Finance → Settings → Finance policies, then draft the period again.',
                     'statement_required' => 'Choose a statement first.',
+                    'statement_payment_event_required' => 'Choose the exact recorded payment event to reverse.',
                     'statement_operation_invalid' => 'The statement operation was not recognised.',
                     'statement_operation_failed' => 'The statement operation failed. No financial record was changed.',
                     'statement_period_too_long' => 'A statement period may not exceed 62 days.',
@@ -3299,6 +3434,12 @@ final class FinanceAdminController {
                     'snapshot_missing_for_lesson' => 'At least one Lesson in the period has no Finance snapshot.',
                     'lesson_stated_twice' => 'A live statement already states one of these Lessons.',
                     'statement_state_transition_conflict' => 'The statement state changed. Refresh before retrying.',
+                    'statement_reopen_conflict' => 'Only an unpaid issued statement with no payment or adjustment events can be reopened. Record the correction through a payment reversal or adjustment instead.',
+                    'statement_adjustment_invalid' => 'Enter a valid debit or credit adjustment amount greater than zero and an effective date no later than today.',
+                    'statement_adjustment_exceeds_effective_payable' => 'A credit adjustment cannot reduce the statement effective payable below zero. Reduce the credit amount or record the correction another way.',
+                    'statement_cashbook_link_missing' => 'The original payment has no linked TOM cashbook transaction, so no reversal cashbook entry can be proved. Nothing was changed; review the cashbook source link.',
+                    'statement_cashbook_currency_unsupported' => 'Teacher statement payments and reversals post only to the TOM Iran cashbook account. Non-TOM statements cannot be settled or reversed here and are never converted.',
+                    'statement_cashbook_posting_failed' => 'The linked TOM cashbook entry could not be written, so the statement payment or reversal was rolled back. Check the Iran cashbook account and retry.',
                     'statement_derivation_mismatch' => 'The statement derivation no longer matches the period. Draft a fresh statement.',
                     'statement_owner_mismatch' => 'The statement lines do not name the recorded Teacher, so its totals cannot be proved. Nothing was changed; review the statement record.',
                     'statement_batch_month_invalid' => 'Choose a valid completed month in YYYY-MM form.',

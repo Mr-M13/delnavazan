@@ -1,6 +1,10 @@
 <?php
 namespace Delnavazan\Platform\Core\Infrastructure\Repository;
 
+use Delnavazan\Platform\Core\Application\Finance\FinanceRule;
+use Delnavazan\Platform\Core\Application\Finance\Integrity\FinanceStatementLedger;
+use Delnavazan\Platform\Core\Support\Identifier;
+
 /** Persistence boundary for the Phase 2A.2-U teacher compensation statements. */
 final class FinanceStatementRepository extends FinanceRepository {
     public function __construct(){parent::__construct();}
@@ -171,4 +175,112 @@ final class FinanceStatementRepository extends FinanceRepository {
         $marks=implode(',',$lessonIds);
         return $this->many("SELECT DISTINCT line.lesson_id FROM {$this->p}finance_statement_lines line INNER JOIN {$this->p}finance_statements statement ON statement.id=line.statement_id WHERE statement.teacher_id=%d AND statement.state IN ('draft','issued','paid') AND statement.id<>%d AND line.lesson_id IN ({$marks})",$teacherId,$excludeStatementId);
     }
+
+    /** FIN-014: all append-only settlement/lifecycle events of one statement in sequence order. */
+    public function paymentEvents(int $statementId):array{
+        return $this->many("SELECT * FROM {$this->p}finance_statement_events WHERE statement_id=%d AND event_type='payment_recorded' ORDER BY event_sequence,id",$statementId);
+    }
+    public function adjustmentEvents(int $statementId):array{
+        return $this->many("SELECT * FROM {$this->p}finance_statement_events WHERE statement_id=%d AND event_type='adjustment_recorded' ORDER BY event_sequence,id",$statementId);
+    }
+    public function paymentEventById(int $statementId,int $eventId):?object{
+        return $this->one("SELECT * FROM {$this->p}finance_statement_events WHERE statement_id=%d AND id=%d AND event_type='payment_recorded'",$statementId,$eventId);
+    }
+    /** Payment events of one statement that have no appended reversal event referencing them. */
+    public function unreversedPaymentEvents(int $statementId):array{
+        return $this->many("SELECT payment.* FROM {$this->p}finance_statement_events payment LEFT JOIN {$this->p}finance_statement_events reversal ON reversal.statement_id=payment.statement_id AND reversal.event_type='payment_reversed' AND reversal.reverses_event_id=payment.id WHERE payment.statement_id=%d AND payment.event_type='payment_recorded' AND reversal.id IS NULL ORDER BY payment.event_sequence,payment.id",$statementId);
+    }
+    /** FIN-014: total amount of the reversal-event group created by one locked reversal command. */
+    public function reversalGroupTotal(int $statementId,string $occurredAt,string $evidenceReferenceDigest):int{
+        return (int)$this->value("SELECT COALESCE(SUM(COALESCE(amount_minor,0)),0) FROM {$this->p}finance_statement_events WHERE statement_id=%d AND event_type='payment_reversed' AND occurred_at=%s AND evidence_reference_digest=%s",$statementId,$occurredAt,$evidenceReferenceDigest);
+    }
+    public function reversalForPayment(int $paymentEventId):?object{
+        return $this->one("SELECT * FROM {$this->p}finance_statement_events WHERE event_type='payment_reversed' AND reverses_event_id=%d",$paymentEventId);
+    }
+    public function eventForCommand(string $commandKeyDigest):?object{
+        return $this->one("SELECT * FROM {$this->p}finance_statement_events WHERE command_key_digest=%s",$commandKeyDigest);
+    }
+    public function hasPaymentEvents(int $statementId):bool{
+        return (int)$this->value("SELECT COUNT(*) FROM {$this->p}finance_statement_events WHERE statement_id=%d AND event_type='payment_recorded'",$statementId)>0;
+    }
+    public function hasAdjustmentEvents(int $statementId):bool{
+        return (int)$this->value("SELECT COUNT(*) FROM {$this->p}finance_statement_events WHERE statement_id=%d AND event_type='adjustment_recorded'",$statementId)>0;
+    }
+    /** FIN-014: conditional `issued -> draft` for the controlled unpaid reopening. */
+    public function reopenIssued(int $statementId,int $actor,string $now):int{
+        global $wpdb;$table=$this->declared('finance_statements');
+        $changed=$wpdb->query($wpdb->prepare("UPDATE {$table} SET state='draft',issued_at=NULL,issued_by=NULL,updated_at=%s,updated_by=%d WHERE id=%d AND state='issued'",$now,$actor,$statementId));
+        if($changed===false)throw new \RuntimeException('Statement reopen failed: '.$wpdb->last_error);
+        return (int)$changed;
+    }
+    /** FIN-014: conditional `paid -> issued` when a reversal or debit adjustment restores an outstanding liability. */
+    public function markIssuedFromPaid(int $statementId,int $actor,string $now):int{
+        global $wpdb;$table=$this->declared('finance_statements');
+        $changed=$wpdb->query($wpdb->prepare("UPDATE {$table} SET state='issued',updated_at=%s,updated_by=%d WHERE id=%d AND state='paid'",$now,$actor,$statementId));
+        if($changed===false)throw new \RuntimeException('Statement liability reopen failed: '.$wpdb->last_error);
+        return (int)$changed;
+    }
+    /** FIN-014: conditional `draft -> superseded` for a controlled reopened statement reissued as a new version. */
+    public function supersedeReopened(int $statementId,int $successorId,int $actor,string $now,string $issuedAt,int $issuedBy):int{
+        global $wpdb;$table=$this->declared('finance_statements');
+        $changed=$wpdb->query($wpdb->prepare("UPDATE {$table} SET state='superseded',issued_at=%s,issued_by=%d,superseded_at=%s,superseded_by_statement_id=%d,updated_at=%s,updated_by=%d WHERE id=%d AND state='draft'",$issuedAt,$issuedBy,$now,$successorId,$now,$actor,$statementId));
+        if($changed===false)throw new \RuntimeException('Statement reopened supersession failed: '.$wpdb->last_error);
+        return (int)$changed;
+    }
+    public function touchStatement(int $statementId,int $actor,string $now):void{
+        global $wpdb;$table=$this->declared('finance_statements');
+        if($wpdb->query($wpdb->prepare("UPDATE {$table} SET updated_at=%s,updated_by=%d WHERE id=%d",$now,$actor,$statementId))===false)throw new \RuntimeException('Statement touch failed: '.$wpdb->last_error);
+    }
+    public function hasEventType(int $statementId,string $eventType):bool{
+        return (int)$this->value("SELECT COUNT(*) FROM {$this->p}finance_statement_events WHERE statement_id=%d AND event_type=%s",$statementId,$eventType)>0;
+    }
+    /** FIN-014: immutable issued/adjusted/paid version snapshots of one statement. */
+    public function versions(int $statementId):array{
+        return $this->many("SELECT * FROM {$this->p}finance_statement_versions WHERE statement_id=%d ORDER BY version_number,id",$statementId);
+    }
+    public function latestVersion(int $statementId):?object{
+        return $this->one("SELECT * FROM {$this->p}finance_statement_versions WHERE statement_id=%d ORDER BY version_number DESC,id DESC LIMIT 1",$statementId);
+    }
+    public function versionById(int $id):?object{
+        return $this->one("SELECT * FROM {$this->p}finance_statement_versions WHERE id=%d",$id);
+    }
+    /** Append the next immutable version snapshot from the locked statement and its event ledger. */
+    public function appendVersion(int $statementId,int $eventId,int $actor,string $now,?int $sourceVersionId=null):int{
+        global $wpdb;
+        $statement=$this->byId($statementId,true);
+        if(!$statement)throw new \RuntimeException('statement_derivation_mismatch');
+        $events=$this->events($statementId,true);
+        $balances=FinanceStatementLedger::assertEvents($statement,$events);
+        $latest=$this->latestVersion($statementId);
+        $versionNumber=($latest? (int)$latest->version_number:0)+1;
+        $resolvedSource=$sourceVersionId!==null?$sourceVersionId:($latest? (int)$latest->id:null);
+        $values=array(
+            'uid'=>Identifier::uid(),
+            'statement_id'=>$statementId,
+            'version_number'=>$versionNumber,
+            'state'=>(string)$statement->state,
+            'currency'=>(string)$statement->currency,
+            'payable_amount_minor'=>(int)$balances['payable_amount_minor'],
+            'adjustments_net_minor'=>(int)$balances['adjustments_net_minor'],
+            'net_paid_minor'=>(int)$balances['net_paid_minor'],
+            'effective_payable_minor'=>(int)$balances['effective_payable_minor'],
+            'outstanding_minor'=>(int)$balances['outstanding_minor'],
+            'credit_minor'=>(int)$balances['credit_minor'],
+            'line_count'=>(int)$statement->total_line_count,
+            'lines_digest'=>(string)$statement->derivation_digest,
+            'derivation_digest'=>(string)$statement->derivation_digest,
+            'source_version_id'=>$resolvedSource,
+            'event_id'=>$eventId,
+            'issued_at'=>$statement->issued_at===null?null:(string)$statement->issued_at,
+            'created_at'=>$now,
+            'created_by'=>$actor,
+        );
+        $values['version_digest']=FinanceStatementLedger::versionDigest($values);
+        return $this->insert('finance_statement_versions',$values,'Statement version persistence failed');
+    }
+    /** FIN-014: immutable event-to-cashbook linkage for one payment/reversal event. */
+    public function cashLinkForEvent(int $eventId):?object{
+        return $this->one("SELECT * FROM {$this->p}finance_statement_event_cash_links WHERE event_id=%d",$eventId);
+    }
+    public function insertCashLink(array $data):int{return $this->insert('finance_statement_event_cash_links',$data,'Statement cashbook link persistence failed');}
 }

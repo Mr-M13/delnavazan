@@ -2,7 +2,7 @@
 /**
  * Disposable WordPress/MariaDB runtime proof for ORP-FIN-016 / ORP-REM-058.
  *
- * It exercises the real Schema 68 / migration 105 tables and production services: Student/Teacher
+ * It exercises the real Schema 69 / migration 105 tables and production services: Student/Teacher
  * (+Course) scoped agreement versioning, command persistence and replay, overlap/backdate refusals,
  * snapshot capture with an agreed base rate and suppressed/overridden golden-hour treatment,
  * statement line totals, correction preservation, close/withdraw history and historical immutability.
@@ -44,8 +44,8 @@ $cleanupGolden = static function () use ($wpdb, $p): void {
     $wpdb->query($wpdb->prepare("DELETE FROM {$p}finance_settings WHERE setting_key LIKE %s", GoldenHourRule::POLICY_KEY_PREFIX . '%'));
 };
 
-$assert((string) DZN_PLATFORM_SCHEMA_VERSION === '68', 'Remuneration runtime requires Schema 68');
-$assert((string) get_option('dzn_platform_schema_version') === '68', 'The current schema must be installed');
+$assert((string) DZN_PLATFORM_SCHEMA_VERSION === '69', 'Remuneration runtime requires Schema 69');
+$assert((string) get_option('dzn_platform_schema_version') === '69', 'The current schema must be installed');
 $assert(in_array('105_remuneration_agreements', (array) get_option('dzn_platform_completed_migrations', array()), true), 'Migration 105 must be recorded');
 foreach (array('finance_remuneration_agreements', 'finance_remuneration_agreement_events', 'finance_remuneration_agreement_commands') as $table) {
     $assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=%s", $p . $table)) === 1, 'Missing agreement table ' . $table);

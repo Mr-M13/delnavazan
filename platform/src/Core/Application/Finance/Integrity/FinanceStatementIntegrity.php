@@ -161,4 +161,45 @@ final class FinanceStatementIntegrity {
         if(!FinanceRule::timezone((string)$zone)||(int)$version<1)throw new \RuntimeException('statement_timezone_representation_invalid');
         return 'recorded';
     }
+
+    /**
+     * FIN-014: prove the statement's appended settlement ledger and its immutable version lineage.
+     *
+     * @return array<string,int> the current balances derived from the recorded events
+     */
+    public static function assertLifecycle(int $statementId,?FinanceStatementRepository $statements=null):array{
+        $statements??=new FinanceStatementRepository();
+        $statement=$statements->byId($statementId);
+        if(!$statement)throw new \InvalidArgumentException('finance_statement_not_found');
+        $events=$statements->events($statementId);
+        $balances=FinanceStatementLedger::assertEvents($statement,$events);
+        $versions=$statements->versions($statementId);
+        if((string)$statement->state!=='draft'||$statement->issued_at!==null){
+            if($versions===array()&&in_array((string)$statement->state,array('issued','paid','reversed','superseded'),true))throw new \RuntimeException('statement_derivation_mismatch');
+        }
+        if($versions!==array()){
+            $expected=1;$previousId=null;
+            foreach($versions as $version){
+                if((int)$version->version_number!==$expected)throw new \RuntimeException('statement_derivation_mismatch');
+                $row=get_object_vars($version);
+                if(!FinanceStatementLedger::versionDigestMatches($row))throw new \RuntimeException('statement_derivation_mismatch');
+                if((int)$version->statement_id!==$statementId)throw new \RuntimeException('statement_derivation_mismatch');
+                if((int)$version->payable_amount_minor!==(int)$statement->payable_amount_minor)throw new \RuntimeException('statement_totals_mismatch');
+                if((int)$version->line_count!==(int)$statement->total_line_count||!hash_equals((string)$version->lines_digest,(string)$statement->derivation_digest))throw new \RuntimeException('statement_derivation_mismatch');
+                if((int)$version->source_version_id>0){
+                    $source=$statements->versionById((int)$version->source_version_id);
+                    if(!$source)throw new \RuntimeException('statement_derivation_mismatch');
+                    if((int)$source->id!==$previousId&&(int)$source->statement_id===$statementId)throw new \RuntimeException('statement_derivation_mismatch');
+                }
+                $previousId=(int)$version->id;$expected++;
+            }
+            $latest=$versions[count($versions)-1];
+            if((string)$latest->state!==(string)$statement->state)throw new \RuntimeException('statement_derivation_mismatch');
+            foreach(array('adjustments_net_minor','net_paid_minor','effective_payable_minor','outstanding_minor','credit_minor') as $key){
+                if((int)$latest->{$key}!==(int)$balances[$key])throw new \RuntimeException('statement_totals_mismatch');
+            }
+            if((string)$statement->state==='issued'&&$statement->issued_at!==null&&(string)($latest->issued_at??'')!==(string)$statement->issued_at)throw new \RuntimeException('statement_derivation_mismatch');
+        }
+        return $balances;
+    }
 }

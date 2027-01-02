@@ -67,9 +67,9 @@ $contains($finance, array(
     'TeacherStatementBatchWorkflowService',
     'renderStatementWorkflow',
     'renderStatementHistory',
-    'name="statement_operation" value="issue"',
-    'name="statement_operation" value="withdraw"',
-    'name="statement_operation" value="supersede"',
+    "statementAction('issue'",
+    "statementAction('withdraw'",
+    "statementAction('supersede'",
     'statementTimezone',
 ), 'Finance must expose guarded offline payment completion and the reviewed statement lifecycle');
 

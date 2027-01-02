@@ -272,7 +272,9 @@ final class FinanceManagementReadService {
             );
             if ($wpdb->last_error !== '') throw new \RuntimeException('teacher_bonus_unavailable');
             $liabilityRows = $wpdb->get_results(
-                "SELECT UPPER(statement.currency) currency,COALESCE(SUM(statement.payable_amount_minor),0) amount_minor,COUNT(*) statement_count
+                "SELECT UPPER(statement.currency) currency,
+                        COALESCE(SUM(GREATEST(0,GREATEST(0,statement.payable_amount_minor+COALESCE((SELECT SUM(CASE WHEN adjustment.event_type='adjustment_recorded' THEN CASE WHEN adjustment.adjustment_type='debit' THEN COALESCE(adjustment.amount_minor,0) ELSE -COALESCE(adjustment.amount_minor,0) END ELSE 0 END) FROM {$this->p}finance_statement_events adjustment WHERE adjustment.statement_id=statement.id),0))-COALESCE((SELECT SUM(CASE WHEN payment.event_type='payment_recorded' THEN COALESCE(payment.amount_minor,statement.payable_amount_minor) WHEN payment.event_type='payment_reversed' THEN -COALESCE(payment.amount_minor,statement.payable_amount_minor) ELSE 0 END) FROM {$this->p}finance_statement_events payment WHERE payment.statement_id=statement.id),0))),0) amount_minor,
+                        COUNT(*) statement_count
                  FROM {$this->p}finance_statements statement
                  WHERE statement.state='issued'
                  GROUP BY statement.currency ORDER BY statement.currency"
@@ -287,7 +289,7 @@ final class FinanceManagementReadService {
                         SUM(CASE WHEN event.event_type='payment_recorded' THEN 1 ELSE 0 END) payment_count
                  FROM {$this->p}finance_statement_events event
                  INNER JOIN {$this->p}finance_statements statement ON statement.id=event.statement_id
-                 WHERE event.event_type IN ('payment_recorded','payment_reversed') AND event.to_state IN ('paid','reversed')
+                 WHERE event.event_type IN ('payment_recorded','payment_reversed')
                  GROUP BY COALESCE(event.currency,statement.currency)
                  ORDER BY COALESCE(event.currency,statement.currency)"
             );

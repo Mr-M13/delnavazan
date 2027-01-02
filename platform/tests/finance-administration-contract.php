@@ -25,19 +25,21 @@ $template = $read('src/Core/Application/Finance/Statements/StatementTemplateRule
 $catalogue = $read('src/Core/Application/CommercialCatalogueService.php');
 $themePricing = $read('../theme/inc/pricing.php');
 
-// Exactly four Finance tabs.
+// Exactly five Finance tabs: the four existing tabs plus the read-only Financial management view.
 $contains($finance, array(
     "const TAB_PAYMENTS = 'payments'", "const TAB_LEDGER = 'ledger'",
-    "const TAB_STATEMENTS = 'statements'", "const TAB_SETTINGS = 'settings'",
+    "const TAB_STATEMENTS = 'statements'", "const TAB_MANAGEMENT = 'management'", "const TAB_SETTINGS = 'settings'",
     "self::TAB_PAYMENTS => 'Student payments'", "self::TAB_STATEMENTS => 'Teacher payments'",
-    "self::TAB_LEDGER => 'Academy ledger'", "self::TAB_SETTINGS => 'Settings'",
+    "self::TAB_LEDGER => 'Academy ledger'", "self::TAB_MANAGEMENT => 'Financial management'", "self::TAB_SETTINGS => 'Settings'",
     "'student-payments' => self::TAB_PAYMENTS", "'teacher-payments' => self::TAB_STATEMENTS",
     "'manual-ledger' => self::TAB_LEDGER", "'central-ledger' => self::TAB_LEDGER",
-), 'Finance must expose exactly the four required visible tabs in order while preserving old tab parameters');
+    "'financial-management' => self::TAB_MANAGEMENT", "'finance-management' => self::TAB_MANAGEMENT",
+), 'Finance must expose exactly the five required visible tabs in order while preserving old tab parameters');
 $assert(strpos($finance, "self::TAB_PAYMENTS => 'Student payments'") < strpos($finance, "self::TAB_STATEMENTS => 'Teacher payments'")
     && strpos($finance, "self::TAB_STATEMENTS => 'Teacher payments'") < strpos($finance, "self::TAB_LEDGER => 'Academy ledger'")
-    && strpos($finance, "self::TAB_LEDGER => 'Academy ledger'") < strpos($finance, "self::TAB_SETTINGS => 'Settings'"), 'The four visible Finance tabs must be ordered Student payments, Teacher payments, Academy ledger, Settings');
-$assert(substr_count($finance, 'self::TAB_') >= 8, 'All four tabs must be reachable');
+    && strpos($finance, "self::TAB_LEDGER => 'Academy ledger'") < strpos($finance, "self::TAB_MANAGEMENT => 'Financial management'")
+    && strpos($finance, "self::TAB_MANAGEMENT => 'Financial management'") < strpos($finance, "self::TAB_SETTINGS => 'Settings'"), 'The five visible Finance tabs must be ordered Student payments, Teacher payments, Academy ledger, Financial management, Settings');
+$assert(substr_count($finance, 'self::TAB_') >= 10, 'All five tabs must be reachable');
 $assert(!str_contains($finance, 'dzn-commercial-catalogue'), 'Ordinary pricing must not navigate to a separate catalogue page');
 $contains($shell, array(
     "'finance' => ['Finance'",

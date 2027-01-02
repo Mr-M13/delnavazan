@@ -28,7 +28,7 @@ final class CanonicalOwedReplacementValidator {
         $lessonId=(int)($lesson->id??0);$originId=(int)($origin->id??0);
         if($lessonId<1||$originId<1||$lessonId===$originId)return false;
         if((int)($lesson->canonical_replacement_origin_lesson_id??0)!==$originId)return false;
-        if(!in_array((string)($origin->lesson_type??''),array('standard',self::LESSON_TYPE),true))return false;
+        if(!in_array((string)($origin->lesson_type??''),array('standard','replacement',self::LESSON_TYPE),true))return false;
         if((int)($origin->term_id??0)!==(int)($lesson->term_id??0))return false;
         if(isset(self::$activeOrigins[$originId]))return false;
         self::$activeOrigins[$originId]=true;

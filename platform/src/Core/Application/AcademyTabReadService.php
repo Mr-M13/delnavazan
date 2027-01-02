@@ -1809,6 +1809,7 @@ final class AcademyTabReadService {
                 'can_schedule_owed_replacement' => $canonical
                     && (int) ($row->academy_obligation_id ?? 0) > 0
                     && (int) ($row->replacement_lesson_id ?? 0) < 1
+                    && !EmergencySuspensionService::teacherSuspended((int) ($row->teacher_id ?? 0))
                     && AcademyClassCommandService::canScheduleOwedReplacement(),
             );
         }

@@ -1,6 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application\Finance;
 
+use Delnavazan\Platform\Core\Application\EmergencySuspensionService;
 use Delnavazan\Platform\Core\Application\Finance\Integrity\{FinancePayabilityIntegrity,FinanceSnapshotIntegrity};
 use Delnavazan\Platform\Core\Infrastructure\Repository\{FinancePayabilityRepository,FinanceSnapshotRepository,FinanceStatementRepository};
 
@@ -223,6 +224,9 @@ final class LessonPayabilityService {
                 if($existingEffective!==null)return array('evaluation_id'=>(int)$existingEffective->id,'lesson_id'=>$lessonId,'disposition'=>(string)$existingEffective->disposition,'basis_code'=>(string)$existingEffective->basis_code,'appended'=>false,'idempotent'=>true,'existing'=>true);
                 if((string)$context['kind']==='introductory'&&((string)$context['state']==='cancelled'||(string)$context['state']==='archived'||!empty($context['archived'])))return array('evaluation_id'=>null,'lesson_id'=>$lessonId,'disposition'=>'pending','basis_code'=>null,'appended'=>false,'skipped'=>'snapshot_lesson_not_finalised');
             }
+            // DZN-BCP-001: existing payability remains readable, but no new evaluation may be
+            // appended for a protected occurrence during active suspension.
+            if(EmergencySuspensionService::occurrenceSuspended((int)$context['teacher_id'],(string)$context['occurrence_starts_at_utc'],(string)$context['occurrence_ends_at_utc']))throw new \InvalidArgumentException('lesson_suspended_under_bcp_001');
             $effective=FinanceSnapshotIntegrity::effective($lessonId,$this->snapshots);
             $snapshot=$effective['snapshot'];
             $instant=(string)$snapshot->snapshot_instant_utc;
@@ -327,6 +331,7 @@ final class LessonPayabilityService {
             FinanceSupport::requireReason($reasonCode);
             if(!FinanceRule::operatorReason($reasonCode))throw new FinanceRefusalException('finance_vocabulary_member_not_allowed','An override reason is chosen from the declared operator set');
             $context=$this->facts->context($lessonId,true);
+            if(EmergencySuspensionService::occurrenceSuspended((int)$context['teacher_id'],(string)$context['occurrence_starts_at_utc'],(string)$context['occurrence_ends_at_utc']))throw new \InvalidArgumentException('lesson_suspended_under_bcp_001');
             $this->assertStatementGuard($lessonId,(int)$context['teacher_id']);
             $current=$this->evaluations->applicable($lessonId,true);
             if(!$current)throw new FinanceRefusalException('payability_override_target_invalid','An override names the exact prior evaluation it replaces',array('teacher_id'=>(int)$context['teacher_id'],'lesson_id'=>$lessonId));

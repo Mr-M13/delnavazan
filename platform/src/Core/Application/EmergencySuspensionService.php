@@ -60,6 +60,11 @@ final class EmergencySuspensionService {
         return EmergencySuspensionPolicy::occurrenceSuspended(self::state(), $teacherId, $startsAtUtc, $endsAtUtc);
     }
 
+    /** Teacher-wide active protection without inferring a fixed scheduling horizon. */
+    public static function teacherSuspended(?int $teacherId): bool {
+        return EmergencySuspensionPolicy::teacherSuspended(self::state(), $teacherId);
+    }
+
     public static function deadlinePassed(?string $deadlineUtc, ?string $nowUtc = null, bool $inclusive = true): bool {
         $now = $nowUtc ?? gmdate('Y-m-d H:i:s');
         return EmergencySuspensionPolicy::deadlinePassed(self::state(), $deadlineUtc, $now, $inclusive);

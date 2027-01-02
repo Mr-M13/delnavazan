@@ -75,6 +75,7 @@ $insideEnd = gmdate('Y-m-d H:i:s', strtotime($started['started_at_utc'] . ' UTC'
 $futureStart = gmdate('Y-m-d H:i:s', strtotime($started['started_at_utc'] . ' UTC') + 7200);
 $futureEnd = gmdate('Y-m-d H:i:s', strtotime($futureStart . ' UTC') + 1800);
 $assert(EmergencySuspensionService::occurrenceSuspended(15, $insideStart, $insideEnd), 'active suspension protects current occurrence');
+$assert(EmergencySuspensionService::teacherSuspended(15) && EmergencySuspensionService::teacherSuspended(16), 'active suspension protects every non-exempt Teacher');
 $assert(!EmergencySuspensionService::occurrenceSuspended(15, $before, $started['started_at_utc']), 'occurrence ending at suspension start is not protected');
 $assert(EmergencySuspensionService::occurrenceSuspended(16, $futureStart, $futureEnd), 'future occurrence during active suspension is protected');
 
@@ -108,6 +109,7 @@ $graceUntil = $reopened['grace_until_utc'];
 $assert(strtotime($graceUntil . ' UTC') - strtotime($reopenedAt . ' UTC') === 7 * 86400, 'reopen grace is exactly seven days when requested below minimum');
 $assert(EmergencySuspensionService::isActive() === false, 'suspension inactive after reopen');
 $assert(EmergencySuspensionService::occurrenceSuspended(15, $insideStart, $insideEnd) === false, 'exempt teacher remains exempt in closed window');
+$assert(EmergencySuspensionService::teacherSuspended(15) === false && EmergencySuspensionService::teacherSuspended(16) === false, 'reopened historical suspension no longer makes Teachers teacher-suspended');
 $assert(EmergencySuspensionService::occurrenceSuspended(16, $insideStart, $insideEnd), 'historical protected occurrence remains protected after reopen');
 $assert(!EmergencySuspensionService::occurrenceSuspended(16, $futureStart, $futureEnd), 'after reopening, an occurrence starting after reopened_at is not protected');
 $assert(!EmergencySuspensionService::occurrenceSuspended(16, $graceUntil, gmdate('Y-m-d H:i:s', strtotime($graceUntil . ' UTC') + 1800)), 'after reopening, an occurrence starting after reopened_at is not protected');
@@ -162,6 +164,7 @@ $assert($corruptStatus['active'] === true && $corruptStatus['fail_closed'] === t
 $assert(EmergencySuspensionService::deadlinesDeferred(), 'corrupt state defers deadlines');
 $assert(EmergencySuspensionService::notificationsPaused(), 'corrupt state pauses notices');
 $assert(EmergencySuspensionService::occurrenceSuspended(16, $insideStart, $insideEnd), 'corrupt state protects occurrences');
+$assert(EmergencySuspensionService::teacherSuspended(16), 'corrupt state treats every Teacher as suspended');
 $assert(EmergencySuspensionService::deadlinePassed('2020-01-01 00:00:00', gmdate('Y-m-d H:i:s')) === false, 'no deadline passes in corrupt state');
 $corruptExclusion = EmergencySuspensionService::sqlProtectedExclusion('l.teacher_id', 'v.starts_at_utc', 'v.ends_at_utc');
 $assert($corruptExclusion['sql'] === ' AND 1=0', 'corrupt state excludes every candidate');

@@ -319,6 +319,18 @@ $blockerRowAfter = $wpdb->get_row($wpdb->prepare("SELECT lifecycle_state FROM {$
 dzn_ic_assert($blockerRowAfter && (string) $blockerRowAfter->lifecycle_state === 'cancelled', 'The rollback blocker slot must be released through the canonical cancel authority');
 // Active emergency suspension protects the source occurrence and blocks issuing/scheduling an
 // academy-owed replacement for a non-exempt Teacher; nothing may be created before reopening.
+// Schedule protected fixtures while suspension is still inactive so they intersect the window.
+$protectedScheduled = array();
+foreach (array('protected' => 120, 'revise' => 240) as $label => $offset) {
+    $lessonId = (int) (new CanonicalLessonAuthorityService())->createStandard($owedTermId, $owedAssignmentId, dzn_ic_evidence('suspension-' . $label), dzn_ic_key('suspension-' . $label))['lesson_id'];
+    $epoch = $owedStart + $offset;
+    $scheduled = (new CanonicalLessonScheduleService())->schedule($lessonId, $owedAssignmentId, array(
+        'schedule_timezone' => 'UTC', 'local_wall_date' => gmdate('Y-m-d', $epoch), 'local_wall_time' => gmdate('H:i:s', $epoch),
+        'duration_minutes' => 1, 'reason_code' => 'synthetic_schedule',
+    ) + dzn_ic_evidence('suspension-' . $label . '-schedule'), dzn_ic_key('suspension-' . $label . '-schedule'));
+    $protectedScheduled[$label] = array('lesson_id' => $lessonId, 'version_id' => (int) $scheduled['schedule_version_id']);
+}
+$reopenLessonId = (int) (new CanonicalLessonAuthorityService())->createStandard($owedTermId, $owedAssignmentId, dzn_ic_evidence('suspension-reopen'), dzn_ic_key('suspension-reopen'))['lesson_id'];
 \Delnavazan\Platform\Core\Application\EmergencySuspensionService::start(1, 'Synthetic owed replacement suspension guard');
 try {
     $suspendedOwedPreview = $owedService->preview($owedObligationId);
@@ -329,6 +341,56 @@ try {
     dzn_ic_rejected(fn() => $owedService->issue($owedObligationId, $owedInput, dzn_ic_key('owed-suspended-slot')), 'lesson_suspended_under_bcp_001', 'issuing an owed replacement during active suspension');
     dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE canonical_replacement_origin_lesson_id=%d AND lesson_type='owed_replacement'", $sourceLessonId)) === 0, 'A suspended owed replacement refusal must leave no Lesson');
     dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_lifecycle_events ev INNER JOIN {$p}lessons l ON l.id=ev.lesson_id WHERE l.term_id=%d", $owedTermId)) === $suspendedEventsBefore && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_commands c INNER JOIN {$p}lessons l ON l.id=c.result_lesson_id WHERE l.term_id=%d", $owedTermId)) === $suspendedCommandsBefore && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions v INNER JOIN {$p}lessons l ON l.id=v.lesson_id WHERE l.term_id=%d", $owedTermId)) === $suspendedVersionsBefore, 'A suspended owed replacement refusal must leave no lifecycle event, command or schedule version');
+
+    // P1: administrator completion, direct/backfill Finance capture and payability initialization
+    // cannot bypass active suspension for a protected occurrence.
+    $protectedLessonId = (int) $protectedScheduled['protected']['lesson_id'];
+    $protectedEventsBefore = count($events($protectedLessonId));
+    dzn_ic_rejected(fn() => (new CanonicalLessonAuthorityService())->complete($protectedLessonId, 'authorised', dzn_ic_evidence('susp-admin-complete'), dzn_ic_key('susp-admin-complete')), 'lesson_suspended_under_bcp_001', 'administrator class completion during active suspension');
+    dzn_ic_assert($lessonState($protectedLessonId) === 'authorised' && count($events($protectedLessonId)) === $protectedEventsBefore, 'Refused administrator completion must leave no lifecycle transition or evidence');
+    $snapshotCountBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d", $protectedLessonId));
+    $evaluationCountBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_payability_evaluations WHERE lesson_id=%d", $protectedLessonId));
+    $financeExceptionBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE lesson_id=%d", $protectedLessonId));
+    dzn_ic_rejected(fn() => (new \Delnavazan\Platform\Core\Application\Finance\LessonFinanceSnapshotService())->capture($protectedLessonId, 'susp-snapshot-capture', 'suspension_probe'), 'lesson_suspended_under_bcp_001', 'direct Finance snapshot capture during active suspension');
+    dzn_ic_rejected(fn() => (new \Delnavazan\Platform\Core\Application\Finance\LessonFinanceOrchestrationService())->retryCapture($protectedLessonId), 'lesson_suspended_under_bcp_001', 'operator Finance backfill during active suspension');
+    $deferredSuspensionCapture = (new \Delnavazan\Platform\Core\Application\Finance\LessonFinanceOrchestrationService())->captureAfterCompletion($protectedLessonId, 'suspension_probe');
+    dzn_ic_assert(($deferredSuspensionCapture['state'] ?? '') === 'finance_pending' && ($deferredSuspensionCapture['reason'] ?? '') === 'lesson_suspended_under_bcp_001', 'Automatic Finance capture must defer a suspended protected occurrence with the explicit refusal reason');
+    dzn_ic_rejected(fn() => (new LessonPayabilityService())->initializeIfMissing($protectedLessonId, 'suspension-payability-probe'), 'lesson_suspended_under_bcp_001', 'Finance payability initialization during active suspension');
+    dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_lesson_snapshots WHERE lesson_id=%d", $protectedLessonId)) === $snapshotCountBefore && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_payability_evaluations WHERE lesson_id=%d", $protectedLessonId)) === $evaluationCountBefore && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}finance_exceptions WHERE lesson_id=%d", $protectedLessonId)) === $financeExceptionBefore, 'Suspended completion/Finance refusals must create no snapshot, payability evaluation or capture-debt exception');
+
+    // P1: schedule revision and new initial schedules cannot move/enter a protected window.
+    $reviseLessonId = (int) $protectedScheduled['revise']['lesson_id'];
+    $reviseVersionBefore = (int) $protectedScheduled['revise']['version_id'];
+    $reviseTarget = $owedStart + 360;
+    $reviseInput = array(
+        'expected_schedule_version_id' => $reviseVersionBefore, 'schedule_timezone' => 'UTC',
+        'local_wall_date' => gmdate('Y-m-d', $reviseTarget), 'local_wall_time' => gmdate('H:i:s', $reviseTarget),
+        'reason_code' => 'operator_reschedule',
+    ) + dzn_ic_evidence('suspension-revise');
+    dzn_ic_rejected(fn() => $schedules->revise($reviseLessonId, $owedAssignmentId, $reviseInput, dzn_ic_key('suspension-revise')), 'lesson_suspended_under_bcp_001', 'canonical schedule revision during active suspension');
+    dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d", $reviseLessonId)) === 1, 'A suspended schedule revision must not append a schedule version');
+
+    // Individually exempted Teacher is allowed to schedule; removing the exemption blocks again.
+    \Delnavazan\Platform\Core\Application\EmergencySuspensionService::exemptTeacher(1, $owedTeacherId, 'Synthetic runtime exemption');
+    $exemptPreview = $owedService->preview($owedObligationId);
+    dzn_ic_assert(!empty($exemptPreview['can_issue']) && !in_array('academy_suspension_active', $exemptPreview['blockers'], true), 'An exempt Teacher must preview the owed replacement as issuable during suspension');
+    $revisedExempt = $schedules->revise($reviseLessonId, $owedAssignmentId, $reviseInput, dzn_ic_key('suspension-revise-exempt'));
+    dzn_ic_assert((int) ($revisedExempt['schedule_version_id'] ?? 0) > 0 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d", $reviseLessonId)) === 2, 'An individually exempted Teacher must be able to revise a protected schedule');
+    \Delnavazan\Platform\Core\Application\EmergencySuspensionService::removeExemption(1, $owedTeacherId, 'Synthetic runtime exemption removal');
+    $blockedAgainPreview = $owedService->preview($owedObligationId);
+    dzn_ic_assert(empty($blockedAgainPreview['can_issue']) && in_array('academy_suspension_active', $blockedAgainPreview['blockers'], true), 'Removing the Teacher exemption must restore the suspension blocker');
+
+    // An actually reopened suspension allows new scheduling again.
+    \Delnavazan\Platform\Core\Application\EmergencySuspensionService::reopen(1, 'Synthetic runtime suspension reopen', 7);
+    dzn_ic_assert(!\Delnavazan\Platform\Core\Application\EmergencySuspensionService::isActive(), 'Reopening must end the active suspension');
+    $reopenedPreview = $owedService->preview($owedObligationId);
+    dzn_ic_assert(!empty($reopenedPreview['can_issue']) && !in_array('academy_suspension_active', $reopenedPreview['blockers'], true), 'A reopened suspension must allow owed replacement scheduling again');
+    $reopenTarget = $owedStart + 600;
+    $reopenedSchedule = $schedules->schedule($reopenLessonId, $owedAssignmentId, array(
+        'schedule_timezone' => 'UTC', 'local_wall_date' => gmdate('Y-m-d', $reopenTarget), 'local_wall_time' => gmdate('H:i:s', $reopenTarget),
+        'duration_minutes' => 1, 'reason_code' => 'synthetic_schedule',
+    ) + dzn_ic_evidence('suspension-reopen-schedule'), dzn_ic_key('suspension-reopen-schedule'));
+    dzn_ic_assert((int) ($reopenedSchedule['schedule_version_id'] ?? 0) > 0, 'A reopened suspension must allow a new canonical schedule');
 } finally {
     delete_option(\Delnavazan\Platform\Core\Application\EmergencySuspensionPolicy::OPTION);
 }
@@ -374,6 +436,35 @@ dzn_ic_rejected(fn() => $cancelStatus->applyStatus($owedReplacementId, (int) $ow
     'observed_at' => gmdate('Y-m-d H:i:s'),
 ), dzn_ic_key('owed-student-cancel')), 'owed_replacement_cancellation_requires_reobligation', 'a Student cancellation outcome on an owed replacement');
 dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_delivery_outcomes WHERE lesson_id=%d", $owedReplacementId)) === 0 && $lessonState($owedReplacementId) === 'authorised', 'The refused attendance cancellation must leave no outcome or lifecycle change');
+
+// P2: an academy-unavailable cancellation of a Student replacement Lesson yields an obligation
+// whose academy-owed replacement is issuable from the replacement origin; non-standard origins
+// remain excluded from Student replacement allocation and proposals.
+$phaseMOriginEpoch = $owedMidnight + 6 * 86400 + 5 * 3600;
+$phaseMOriginLessonId = (int) (new CanonicalLessonAuthorityService())->createStandard($owedTermId, $owedAssignmentId, dzn_ic_evidence('phase-m-origin'), dzn_ic_key('phase-m-origin'))['lesson_id'];
+$phaseMOriginSchedule = (new CanonicalLessonScheduleService())->schedule($phaseMOriginLessonId, $owedAssignmentId, array(
+    'schedule_timezone' => 'UTC', 'local_wall_date' => gmdate('Y-m-d', $phaseMOriginEpoch), 'local_wall_time' => gmdate('H:i:s', $phaseMOriginEpoch),
+    'duration_minutes' => 1, 'reason_code' => 'synthetic_schedule',
+) + dzn_ic_evidence('phase-m-origin-schedule'), dzn_ic_key('phase-m-origin-schedule'));
+(new \Delnavazan\Platform\Core\Application\AcademyClassCommandService())->cancelClass($phaseMOriginLessonId, (int) $phaseMOriginSchedule['schedule_version_id'], 'attested_non_delivery', 'Synthetic Student replacement origin');
+$phaseMReplacement = (new CanonicalLessonAuthorityService())->createReplacement($owedTermId, $owedAssignmentId, $phaseMOriginLessonId, dzn_ic_evidence('phase-m-replacement'), dzn_ic_key('phase-m-replacement'));
+$phaseMReplacementId = (int) $phaseMReplacement['lesson_id'];
+(new CanonicalLessonAuthorityService())->cancel($phaseMReplacementId, 'authorised', dzn_ic_evidence('phase-m-replacement-academy-cancel') + array('reason_code' => 'academy_unavailable'), dzn_ic_key('phase-m-replacement-academy-cancel'));
+$phaseMObligation = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_academy_obligations WHERE source_lesson_id=%d AND state='owed' LIMIT 1", $phaseMReplacementId));
+dzn_ic_assert($phaseMObligation && (string) $phaseMObligation->source_kind === 'academy_cancellation', 'Cancelling a Student replacement as academy-unavailable must create one academy obligation');
+$phaseMPreview = $owedService->preview((int) $phaseMObligation->id);
+dzn_ic_assert((string) ($phaseMPreview['source_lesson_type'] ?? '') === 'replacement' && !empty($phaseMPreview['can_issue']) && empty($phaseMPreview['blockers']), 'An obligation on a cancelled Student replacement must preview as issuable');
+$phaseMSlot = $owedMidnight + 7 * 86400 + 5 * 3600;
+$phaseMIssued = $owedService->issue((int) $phaseMObligation->id, array(
+    'schedule_timezone' => 'UTC', 'local_wall_date' => gmdate('Y-m-d', $phaseMSlot), 'local_wall_time' => gmdate('H:i:s', $phaseMSlot),
+    'duration_minutes' => 1, 'evidence_reference' => 'phase-m-owed-successor', 'evidence_at' => gmdate('Y-m-d H:i:s'), 'evidence_channel' => 'staff_record',
+), dzn_ic_key('phase-m-owed-successor'));
+$phaseMLesson = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}lessons WHERE id=%d", (int) $phaseMIssued['lesson_id']));
+dzn_ic_assert($phaseMLesson && (string) $phaseMLesson->lesson_type === 'owed_replacement' && (int) $phaseMLesson->canonical_replacement_origin_lesson_id === $phaseMReplacementId, 'The academy-owed replacement must link to the cancelled Student replacement origin');
+$phaseMContext = (new \Delnavazan\Platform\Core\Infrastructure\Repository\LessonRescheduleRepository())->lessonContext($owedReplacementId);
+dzn_ic_assert($phaseMContext && (string) ($phaseMContext->lesson_type ?? '') === 'owed_replacement', 'The reschedule store must expose the Lesson type for early non-standard refusal');
+$phaseMAllocation = (new \Delnavazan\Platform\Core\Infrastructure\Repository\LessonRescheduleRepository())->termReplacementAllocation($owedTermId);
+dzn_ic_assert((int) $phaseMAllocation['used'] === 0, 'Academy-owed and cancelled Student replacement Lessons must not consume or allocate the Student replacement allowance');
 
 // Two-connection concurrency + recursive owed origin proofs.
 $owedRaceRoot = rtrim(sys_get_temp_dir(), '/') . '/dzn-owed-race-' . bin2hex(random_bytes(6));

@@ -96,7 +96,7 @@ final class CanonicalLessonAuthorityValidator {
         if((int)($origin->term_id??0)!==(int)($lesson->term_id??0))return false;
         if($type==='owed_replacement'){
             // Explicit owed-replacement provenance is distinct from the Student allowance path.
-            if(!in_array((string)($origin->lesson_type??''),array('standard','owed_replacement'),true))return false;
+            if(!in_array((string)($origin->lesson_type??''),array('standard','replacement','owed_replacement'),true))return false;
             if(!PortalReadQuery::guard(fn()=>CanonicalOwedReplacementValidator::valid($lesson,$events,$origin,$originEvents,$repository)))return false;
             if(!self::provenance($origin,$originTerm,$originEnrolment,$originAssignment))return false;
             return true;

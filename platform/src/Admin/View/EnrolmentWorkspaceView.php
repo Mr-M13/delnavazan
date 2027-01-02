@@ -1132,7 +1132,18 @@ final class EnrolmentWorkspaceView {
             if (current_user_can('dzn_manage_teacher_assignments') && $class['enrolment_id'] > 0 && $class['assignment_id'] > 0) self::teacherChangeForm($class);
             if (current_user_can('dzn_manage_canonical_lessons') && $class['state'] === 'authorised' && (string) ($class['lesson_type'] ?? '') !== 'owed_replacement') self::cancelForm($class);
             if ((string) ($class['lesson_type'] ?? '') === 'owed_replacement' && $class['state'] === 'authorised') echo '<p class="dzn-inline-note">This is an academy-owed replacement class. Reschedule it instead of cancelling it so the restored Student entitlement is preserved.</p>';
-            if (current_user_can('dzn_manage_canonical_lessons') && $class['state'] === 'authorised') self::completeForm($class);
+            $suspensionProtected = \Delnavazan\Platform\Core\Application\EmergencySuspensionService::occurrenceSuspended(
+                (int) ($class['teacher_id'] ?? 0),
+                (string) ($class['starts_at_utc'] ?? ''),
+                (string) ($class['ends_at_utc'] ?? '')
+            );
+            if (current_user_can('dzn_manage_canonical_lessons') && $class['state'] === 'authorised') {
+                if ($suspensionProtected) {
+                    echo '<p class="dzn-inline-note"><strong>Completion deferred.</strong> This class is protected by the active emergency academy suspension, so completion and remuneration cannot be recorded until the suspension is reopened or an individually authorised Teacher exemption is recorded.</p>';
+                } else {
+                    self::completeForm($class);
+                }
+            }
             self::academyObligationsPanel($class);
         } else {
             if (current_user_can('dzn_manage_lessons')) self::legacyRescheduleForm($class);

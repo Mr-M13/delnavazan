@@ -54,6 +54,8 @@ final class TermDiagnosticsAssessor {
         $lessonIds = array_map(static fn(array $lesson): int => (int) ($lesson['id'] ?? 0), $standard);
         $lessonIds = array_values(array_filter($lessonIds, static fn(int $id): bool => $id > 0));
         $standardIdSet = array_fill_keys($lessonIds, true);
+        $owedReplacementIds = array_map(static fn(array $lesson): int => (int) ($lesson['id'] ?? 0), $owedReplacement);
+        $owedReplacementIdSet = array_fill_keys(array_values(array_filter($owedReplacementIds, static fn(int $id): bool => $id > 0)), true);
 
         $versionsByLesson = array();
         $applicableByLesson = array();
@@ -71,7 +73,7 @@ final class TermDiagnosticsAssessor {
         $scheduledIds = array_keys($applicableByLesson);
         $scheduledStandardIds = array_values(array_filter($scheduledIds, static fn(int $id): bool => isset($standardIdSet[$id])));
         $scheduledCount = count($scheduledStandardIds);
-        $owedScheduledCount = count(array_diff($scheduledIds, $scheduledStandardIds));
+        $owedScheduledCount = count(array_filter($scheduledIds, static fn(int $id): bool => isset($owedReplacementIdSet[$id])));
         $unscheduledIds = array_values(array_diff($lessonIds, $scheduledStandardIds));
 
         $byState = array();

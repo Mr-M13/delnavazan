@@ -1,6 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application\Finance;
 
+use Delnavazan\Platform\Core\Application\EmergencySuspensionService;
 use Delnavazan\Platform\Core\Application\Finance\Integrity\{FinanceRateIntegrity,FinanceSnapshotIntegrity};
 use Delnavazan\Platform\Core\Application\GodMode\GodModeRule;
 use Delnavazan\Platform\Core\Infrastructure\Repository\{FinanceSnapshotRepository,TeacherRateRepository};
@@ -83,6 +84,12 @@ final class LessonFinanceSnapshotService {
             if($withdrawn=$this->withdrawnCaptureResult($lessonId,true,$teacherId))return $withdrawn;
             if($existing=$this->snapshots->command($digest))return $this->replay($existing,$payload,'capture');
             $context=$this->facts->context($lessonId,true);
+            // DZN-BCP-001: a protected occurrence cannot create a new remuneration snapshot while
+            // suspension is active. Existing immutable snapshots remain readable and convergent.
+            if(EmergencySuspensionService::occurrenceSuspended((int)$context['teacher_id'],(string)$context['occurrence_starts_at_utc'],(string)$context['occurrence_ends_at_utc'])){
+                $existingForSuspension=$this->snapshots->byLesson($lessonId,true);
+                if(!$existingForSuspension)throw new \InvalidArgumentException('lesson_suspended_under_bcp_001');
+            }
             if(!$context['finalised'])throw new FinanceRefusalException('snapshot_lesson_not_finalised','A plan can still move under Phase N, so only a finalised Lesson is snapshotted',array('teacher_id'=>(int)$context['teacher_id'],'lesson_id'=>$lessonId));
             if(!FinanceRule::member((string)$context['kind'],array('standard','replacement','introductory')))throw new FinanceRefusalException('finance_lesson_kind_not_allowed','The Lesson kind is not one of the three canonical kinds',array('teacher_id'=>(int)$context['teacher_id'],'lesson_id'=>$lessonId));
             $instant=(string)$context['occurrence_starts_at_utc'];

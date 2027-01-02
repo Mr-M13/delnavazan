@@ -161,6 +161,15 @@ namespace {
     $threw = false; try { $owedCancelService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-replacement-0006'); } catch (Throwable $e) { $threw = $e->getMessage() === 'replacement_academy_owed'; }
     $fail('an academy obligation on a cancelled outcome refuses a Student replacement as academy-owed', $threw && end($owedExceptions)[1] === 'replacement_academy_owed');
 
+    // Non-standard origins (owed or Student replacement Lessons) cannot seed a Student replacement.
+    foreach (array('owed_replacement', 'replacement') as $nonStandardType) {
+        $nonStandard = new ReplacementFakeStore(); $nonStandard->context = $context('completed');
+        $nonStandard->context->lesson_type = $nonStandardType;
+        $nonStandardService = new LessonRescheduleService($nonStandard, static fn() => array(), $rescheduleCommit, static fn() => time(), static fn() => true, $replacementCommit, $exception);
+        $threw = false; try { $nonStandardService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-nonstandard-' . $nonStandardType); } catch (Throwable $e) { $threw = $e->getMessage() === 'replacement_origin_not_eligible'; }
+        $fail('a ' . $nonStandardType . ' origin refuses the Student replacement proposal early', $threw && !$nonStandard->proposals);
+    }
+
     // Rejection and a second proposal are first-class self-service behaviour.
     $rejectStore = new ReplacementFakeStore(); $rejectStore->context = $context('completed');
     $rejectService = new LessonRescheduleService($rejectStore, static fn() => array(), $rescheduleCommit, static fn() => time(), static fn() => true, $replacementCommit, $exception);

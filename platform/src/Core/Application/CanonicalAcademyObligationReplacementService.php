@@ -171,7 +171,7 @@ final class CanonicalAcademyObligationReplacementService {
         }
         $blockers=array();
         if($replacement)$blockers[]='owed_replacement_already_issued';
-        if(!in_array((string)($lesson->lesson_type??''),array('standard',CanonicalOwedReplacementValidator::LESSON_TYPE),true))$blockers[]='owed_replacement_origin_not_eligible';
+        if(!in_array((string)($lesson->lesson_type??''),array('standard','replacement',CanonicalOwedReplacementValidator::LESSON_TYPE),true))$blockers[]='owed_replacement_origin_not_eligible';
         $term=PortalReadQuery::guard(fn()=>$this->lessons->term((int)$lesson->term_id));
         if(!$term||(string)($term->record_model??'')!=='canonical_enrolment_term_v1'||(string)($term->lifecycle_state??'')!=='current'||(int)($term->applicable_slot??0)!==1||$term->archived_at!==null)$blockers[]='term_not_current';
         $enrolment=PortalReadQuery::guard(fn()=>$this->lessons->enrolment((int)$lesson->enrolment_id));
@@ -188,7 +188,7 @@ final class CanonicalAcademyObligationReplacementService {
         $availabilityTimezone=null;
         if($teacherId>0){
             try{$availabilityTimezone=$this->availability->profileTimezone($teacherId);}catch(\Throwable){$availabilityTimezone=null;}
-            if(EmergencySuspensionService::occurrenceSuspended($teacherId,gmdate('Y-m-d H:i:s'),gmdate('Y-m-d H:i:s',time()+86400)))$blockers[]='academy_suspension_active';
+            if(EmergencySuspensionService::teacherSuspended($teacherId))$blockers[]='academy_suspension_active';
         }
         $blockers=array_values(array_unique($blockers));
         return array(

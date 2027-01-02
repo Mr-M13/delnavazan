@@ -709,6 +709,9 @@ final class EnrolmentWorkspaceController {
                 }
                 return 'Standard class created and scheduled through the canonical lesson and schedule authorities.';
             case 'create_owed_replacement':
+                self::requireCap('dzn_manage_canonical_lessons');
+                self::requireCap('dzn_manage_canonical_lesson_schedules');
+                self::requireCap('dzn_manage_canonical_lesson_delivery');
                 $obligationId = absint($post['obligation_id'] ?? 0);
                 if ($obligationId < 1) throw new \InvalidArgumentException('academy_obligation_required');
                 $wallTime = sanitize_text_field((string) ($post['local_wall_time'] ?? ''));

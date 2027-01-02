@@ -134,6 +134,20 @@ final class EmergencySuspensionPolicy {
     }
 
     /**
+     * True while any non-reopened suspension protects this Teacher. Corrupt storage fails closed.
+     * Reopened historical suspensions no longer block new or future occurrences for that Teacher.
+     */
+    public static function teacherSuspended(array $state, ?int $teacherId): bool {
+        $normalized = self::normaliseState($state);
+        if (self::isCorrupt($normalized)) return true;
+        foreach ($normalized['suspensions'] as $suspension) {
+            if (self::isTeacherExempt($suspension, (int) $teacherId)) continue;
+            if ($suspension['reopened_at_utc'] === null) return true;
+        }
+        return false;
+    }
+
+    /**
      * An occurrence is protected when its interval intersects any suspension interval and its
      * Teacher was not individually exempted for that suspension.
      */

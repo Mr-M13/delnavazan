@@ -68,6 +68,7 @@ final class RenewalAutomationWorker {
         global $wpdb;
         if(!is_object($wpdb))return $result;
         $now??=time();
+        if(\Delnavazan\Platform\Core\Application\EmergencySuspensionService::notificationsPaused(gmdate('Y-m-d H:i:s',$now)))return $result;
         $service=new RenewalAutomationNotificationService();
         foreach(self::clockDrivenEvents() as $eventKey=>$lead){
             $window=self::dueWindow($eventKey,$now);

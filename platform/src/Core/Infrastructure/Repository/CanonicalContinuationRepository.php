@@ -114,7 +114,13 @@ final class CanonicalContinuationRepository {
     /** Batched active Phase-Q holds for one Teacher in a read-only UTC range. */
     public function effectiveReservationsInRange(int $teacherId,string $fromUtc,string $untilUtc,string $now):array{
         global $wpdb;
-        $rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}canonical_continuation_reservations WHERE teacher_id=%d AND state='active' AND expires_at>%s AND starts_at_utc<%s AND occupied_ends_at_utc>%s ORDER BY id",$teacherId,$now,$untilUtc,$fromUtc));
+        $cutoff=\Delnavazan\Platform\Core\Application\EmergencySuspensionService::reservationExpiryCutoff($now);
+        if($cutoff===null){
+            // Active suspension or grace period: stored reservation deadlines do not expire capacity.
+            $rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}canonical_continuation_reservations WHERE teacher_id=%d AND state='active' AND starts_at_utc<%s AND occupied_ends_at_utc>%s ORDER BY id",$teacherId,$untilUtc,$fromUtc));
+        }else{
+            $rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}canonical_continuation_reservations WHERE teacher_id=%d AND state='active' AND expires_at>%s AND starts_at_utc<%s AND occupied_ends_at_utc>%s ORDER BY id",$teacherId,$cutoff,$untilUtc,$fromUtc));
+        }
         if($wpdb->last_error!=='')throw new \RuntimeException('Continuation capacity read failed: '.$wpdb->last_error);
         return is_array($rows)?$rows:array();
     }

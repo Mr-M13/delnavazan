@@ -61,6 +61,9 @@ $assert(str_contains($controller, 'manual_window_expired'), 'A confirmation afte
 $assert(str_contains($controller, 'completion_not_allowed'), 'A refused confirmation must return a meaningful error');
 $assert(str_contains($controller, "wp_verify_nonce(\$nonce,'dzn_teacher_report_delivery')"), 'The controller must verify the Theme-issued delivery nonce action');
 $assert(str_contains($controller, 'completion_unavailable'), 'A failed confirmation must return a meaningful error');
+$assert(str_contains($confirmation, 'EmergencySuspensionService::occurrenceSuspended') && str_contains($confirmation, 'lesson_suspended_under_bcp_001'), 'Teacher confirmation must refuse a protected, non-exempt occurrence under DZN-BCP-001');
+$assert(str_contains($controller, 'completion_suspended_emergency'), 'The Teacher portal must map the emergency suspension refusal explicitly');
+$assert(str_contains($notices, 'completion_suspended_emergency'), 'The Teacher portal must explain the emergency suspension refusal');
 $assert(substr_count($controller, 'TeacherDeliveryConfirmationService') === 1, 'Delivered confirmation must use the canonical teacher-confirmation seam');
 
 $assert(str_contains($notices, "'class_completed'"), 'The Teacher Portal must show the successful completion status');

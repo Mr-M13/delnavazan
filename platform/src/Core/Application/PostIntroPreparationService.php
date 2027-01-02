@@ -49,6 +49,7 @@ final class PostIntroPreparationService {
         // action to the authenticated WordPress principal.
         $recordedBy = (int) get_current_user_id();
         if ($recordedBy < 1) throw new \RuntimeException('Unauthorized');
+        $this->assertConfirmationNotSuspended($confirmation);
         return $this->recordOutcome($confirmation, $outcome, $note, 'teacher_portal', $recordedBy);
     }
 
@@ -57,6 +58,9 @@ final class PostIntroPreparationService {
         if (!current_user_can('dzn_manage_post_intro_automation')) throw new \RuntimeException('Unauthorized');
         $confirmation = $this->repository->confirmationByUid($confirmationUid);
         if (!$confirmation) throw new \InvalidArgumentException('intro_booking_not_found');
+        // No implicit administrator override during DZN-BCP-001: a protected occurrence stays
+        // deferred unless the Teacher is individually exempted by the audited continuity control.
+        $this->assertConfirmationNotSuspended($confirmation);
         return $this->recordOutcome($confirmation, $outcome, $note, 'admin', $adminUserId);
     }
 
@@ -81,6 +85,7 @@ final class PostIntroPreparationService {
         if ((string) $confirmation->state !== 'confirmed') throw new \InvalidArgumentException('intro_booking_not_confirmed');
         if ($confirmation->privacy_erased_at !== null) throw new \InvalidArgumentException('intro_booking_unavailable');
         if ((int) ($confirmation->student_id ?? 0) < 1) throw new \InvalidArgumentException('student_identity_unresolved');
+        $this->assertConfirmationNotSuspended($confirmation);
 
         $lockStudentId = (int) $confirmation->student_id;
         PostIntroBookingLock::acquire($lockStudentId);
@@ -92,6 +97,7 @@ final class PostIntroPreparationService {
             if ($confirmation->privacy_erased_at !== null) throw new \InvalidArgumentException('intro_booking_unavailable');
             if ((string) $confirmation->state !== 'confirmed') throw new \InvalidArgumentException('intro_booking_not_confirmed');
             if ((int) ($confirmation->student_id ?? 0) < 1) throw new \InvalidArgumentException('student_identity_unresolved');
+            $this->assertConfirmationNotSuspended($confirmation);
 
             $existing = $this->repository->outcomeByBooking($requestId);
             if ($existing) {
@@ -326,6 +332,7 @@ final class PostIntroPreparationService {
         $roles = (array) ($evidence['participant_roles'] ?? array());
         if (!in_array('teacher', $roles, true) || !in_array('student', $roles, true)) throw new \InvalidArgumentException('intro_attendance_participant_roles_required');
         if ((int) ($evidence['session_count'] ?? 0) < 1) throw new \InvalidArgumentException('intro_attendance_evidence_missing');
+        $this->assertConfirmationNotSuspended($confirmation);
         $recorded = $this->recordOutcome($confirmation, self::OUTCOME_DELIVERED, '', self::SOURCE_PROVIDER, (int) get_current_user_id());
         return array_merge($recorded, array('source' => self::SOURCE_PROVIDER, 'provider_code' => 'google_meet'));
     }
@@ -350,10 +357,24 @@ final class PostIntroPreparationService {
         if ((int) get_current_user_id() < 1 || (int) get_current_user_id() !== PostIntroSystemActor::ensure()) throw new \RuntimeException('Unauthorized');
         $confirmation = $this->repository->confirmationByUid($confirmationUid);
         if (!$confirmation) throw new \InvalidArgumentException('intro_booking_not_found');
+        if (EmergencySuspensionService::occurrenceSuspended((int) ($confirmation->teacher_id ?? 0), (string) $confirmation->starts_at_utc, (string) $confirmation->ends_at_utc)) {
+            throw new \InvalidArgumentException('intro_suspended_under_bcp_001');
+        }
         $note = 'Automatically recorded as delivered: the class ended and no qualifying Google Meet participant evidence was available within the '
             . (self::AUTOMATIC_COMPLETION_GRACE_SECONDS / 60) . '-minute assessment deadline.';
         $recorded = $this->recordOutcome($confirmation, self::OUTCOME_DELIVERED, $note, self::SOURCE_AUTOMATIC, (int) get_current_user_id());
         return array_merge($recorded, array('source' => self::SOURCE_AUTOMATIC, 'provider_code' => 'google_meet'));
+    }
+
+    /** DZN-BCP-001 protected-occurrence gate shared by every manual/provider/admin entry point. */
+    private function assertConfirmationNotSuspended(object $confirmation): void {
+        if (EmergencySuspensionService::occurrenceSuspended(
+            (int) ($confirmation->teacher_id ?? 0),
+            (string) ($confirmation->starts_at_utc ?? ''),
+            (string) ($confirmation->ends_at_utc ?? '')
+        )) {
+            throw new \InvalidArgumentException('intro_suspended_under_bcp_001');
+        }
     }
 
     private function recordOutcome(object $confirmation, string $outcome, string $note, string $source, int $recordedBy): array {
@@ -366,6 +387,7 @@ final class PostIntroPreparationService {
         if ((string) $confirmation->ends_at_utc < self::ELIGIBLE_FROM) throw new \InvalidArgumentException('intro_outcome_outside_window');
         if ($source === 'teacher_portal' && !ManualAttendanceWindowRule::open((string) $confirmation->ends_at_utc)) throw new \InvalidArgumentException('manual_attendance_window_expired');
         if ((int) ($confirmation->student_id ?? 0) < 1) throw new \InvalidArgumentException('student_identity_unresolved');
+        $this->assertConfirmationNotSuspended($confirmation);
 
         $lockStudentId = (int) $confirmation->student_id;
         PostIntroBookingLock::acquire($lockStudentId);
@@ -376,6 +398,7 @@ final class PostIntroPreparationService {
             if ($freshConfirmation) $confirmation = $freshConfirmation;
             if ($confirmation->privacy_erased_at !== null) throw new \InvalidArgumentException('intro_booking_unavailable');
             if ((string) $confirmation->state !== 'confirmed') throw new \InvalidArgumentException('intro_booking_not_confirmed');
+            $this->assertConfirmationNotSuspended($confirmation);
 
             $existing = $this->repository->outcomeByBooking((int) $confirmation->booking_request_id);
             if ($existing) {

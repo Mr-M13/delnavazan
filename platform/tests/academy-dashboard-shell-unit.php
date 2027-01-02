@@ -8,6 +8,8 @@
  */
 require dirname(__DIR__) . '/src/Core/Application/BookingAvailabilityPolicy.php';
 require dirname(__DIR__) . '/src/Core/Application/AcademyClock.php';
+require dirname(__DIR__) . '/src/Core/Application/EmergencySuspensionPolicy.php';
+require dirname(__DIR__) . '/src/Core/Application/EmergencySuspensionService.php';
 require dirname(__DIR__) . '/src/Core/Application/CanonicalContinuationValidator.php';
 require dirname(__DIR__) . '/src/Core/Application/CanonicalContinuationRule.php';
 require dirname(__DIR__) . '/src/Core/Application/CanonicalAttendanceRule.php';

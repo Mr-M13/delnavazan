@@ -84,7 +84,7 @@ final class CommercialOfferService {
             $reservation=$this->continuations->reservationForCase($caseId,true);
             if(!$reservation)throw new \InvalidArgumentException('continuation_reservation_required');
             $now=CommercialSupport::now();
-            if(!CanonicalContinuationRule::proceedsToOffer((string)$reservation->state,(string)$reservation->expires_at,$now))throw new \InvalidArgumentException('continuation_reservation_expired');
+            if(!EmergencySuspensionService::proceedsToOffer((string)$reservation->state,(string)$reservation->expires_at,$now))throw new \InvalidArgumentException('continuation_reservation_expired');
             $slotAuthority=$this->continuations->slotAuthorityForIntro((int)$case->intro_lesson_id,true);
             if(!$slotAuthority)throw new \InvalidArgumentException('first_regular_slot_authority_required');
             $product=$this->repository->product($productId,true);
@@ -623,7 +623,7 @@ final class CommercialOfferService {
             // Only a genuinely unpaid, still-open offer may be re-planned. `accepted` means verified
             // settlement started, and any purchase row is money the snapshot must no longer move.
             if((string)$offer->state!=='issued')throw new \InvalidArgumentException('plan_change_unavailable');
-            if($offer->expires_at!==null&&(string)$offer->expires_at<=$now)throw new \InvalidArgumentException('plan_change_unavailable');
+            if($offer->expires_at!==null&&EmergencySuspensionService::deadlinePassed((string)$offer->expires_at,$now))throw new \InvalidArgumentException('plan_change_unavailable');
             if((int)$offer->amount_due_minor<1)throw new \InvalidArgumentException('plan_change_unavailable');
             if($this->repository->purchaseByOffer((int)$offer->id,true))throw new \InvalidArgumentException('plan_change_unavailable');
             CommercialLineageValidator::assertForOffer($offer,true,$this->repository,$this->continuations);
@@ -883,7 +883,7 @@ final class CommercialOfferService {
         if(($closed=$this->promotionOfferClosedReason($offer))!==null)throw new \InvalidArgumentException($closed);
         if($state!=='issued')throw new \InvalidArgumentException('promotion_offer_unavailable');
         $now=CommercialSupport::now();
-        if($offer->expires_at!==null&&(string)$offer->expires_at<=$now)throw new \InvalidArgumentException('promotion_offer_expired');
+        if($offer->expires_at!==null&&EmergencySuspensionService::deadlinePassed((string)$offer->expires_at,$now))throw new \InvalidArgumentException('promotion_offer_expired');
         if($this->repository->purchaseByOffer((int)$offer->id,$lock))throw new \InvalidArgumentException('promotion_offer_already_paid');
         $prior=$this->repository->purchasesForBeneficiary($studentId)!==array();
         $resolution=$this->promotions->resolveEligibility($promotion,$studentId,(int)$offer->product_id,$currency,$base,$now,$prior,$this->repository,$lock);

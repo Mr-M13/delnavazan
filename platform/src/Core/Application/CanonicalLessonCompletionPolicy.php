@@ -68,6 +68,7 @@ final class CanonicalLessonCompletionPolicy {
         if(!CanonicalLessonScheduleValidator::utc($now))throw new \InvalidArgumentException('canonical_completion_instant_required');
         if((string)$version->starts_at_utc>$now)throw new \InvalidArgumentException('occurrence_not_started');
         if((string)$version->ends_at_utc>$now)throw new \InvalidArgumentException('occurrence_not_ended');
+        if(EmergencySuspensionService::occurrenceSuspended((int)($lesson->teacher_id??0),(string)$version->starts_at_utc,(string)$version->ends_at_utc))throw new \InvalidArgumentException('bcp_suspension_active');
 
         $outcomes=$this->delivery->outcomesForLesson($lessonId,true);
         $commands=$this->delivery->commandsForLesson($lessonId,true);

@@ -65,6 +65,8 @@ namespace {
           return null;
        }
     }
+    require_once dirname(__DIR__) . '/src/Core/Application/EmergencySuspensionPolicy.php';
+    require_once dirname(__DIR__) . '/src/Core/Application/EmergencySuspensionService.php';
     require_once dirname(__DIR__) . '/src/Integrations/RenewalReminderWorker.php';
     use Delnavazan\Platform\Integrations\RenewalReminderWorker;
     $assert = static function(string $name,bool $ok):void{ if(!$ok) throw new RuntimeException('Renewal reminder scheduling unit failed: '.$name); };

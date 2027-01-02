@@ -25,7 +25,12 @@ final class PostIntroTeacherOutcomeController {
             (new PostIntroPreparationService())->recordTeacherOutcome($uid, (int) $principal['id'], $outcome, $note);
             self::redirect('recorded');
         } catch (\Throwable $error) {
-            self::redirect($error instanceof \InvalidArgumentException && $error->getMessage() === 'manual_attendance_window_expired' ? 'window_expired' : 'unavailable');
+            $reason = $error instanceof \InvalidArgumentException ? $error->getMessage() : '';
+            self::redirect(match ($reason) {
+                'manual_attendance_window_expired' => 'window_expired',
+                'intro_suspended_under_bcp_001' => 'suspended_emergency',
+                default => 'unavailable',
+            });
         }
     }
 

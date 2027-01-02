@@ -1,6 +1,8 @@
 <?php
 /** Pure unit coverage for the five-week post-introductory payment window and late-payment scheduling. */
 namespace {
+    require_once dirname(__DIR__) . '/src/Core/Application/EmergencySuspensionPolicy.php';
+    require_once dirname(__DIR__) . '/src/Core/Application/EmergencySuspensionService.php';
     require_once dirname(__DIR__) . '/src/Core/Application/CanonicalContinuationValidator.php';
     require_once dirname(__DIR__) . '/src/Core/Application/CanonicalContinuationRule.php';
     require_once dirname(__DIR__) . '/src/Core/Application/CommercialPatternService.php';

@@ -88,6 +88,61 @@ if ($mode === 'setup') {
     ), false);
     update_option('updraft_last_backup', 'runtime-secret-last-backup-value', false);
     echo json_encode(array('backup_recovery_fixture' => true)), "\n";
+} elseif ($mode === 'bcp_fixture') {
+    update_option('dzn_bcp_001_suspension', array(
+        'version' => 1,
+        'suspensions' => array(
+            array(
+                'id' => 'BCP-20270102T120000Z-abcdef12',
+                'started_at_utc' => '2027-01-02 12:00:00',
+                'started_by' => 1,
+                'start_note' => 'Synthetic release diagnostic continuity fixture',
+                'reopened_at_utc' => null,
+                'reopened_by' => null,
+                'reopen_note' => '',
+                'grace_days' => 7,
+                'grace_until_utc' => null,
+                'exemptions' => array(),
+            ),
+        ),
+    ), false);
+    $auditInserted = $wpdb->insert($p . 'platform_audit_events', array(
+        'aggregate_type' => 'bcp_suspension',
+        'aggregate_id' => 0,
+        'event_type' => 'bcp_suspension.started',
+        'actor_type' => 'administrator',
+        'actor_id' => 1,
+        'reason_code' => 'bcp_suspension_started',
+        'safe_detail' => json_encode(array('suspension_id' => 'BCP-20270102T120000Z-abcdef12', 'started_at_utc' => '2027-01-02 12:00:00', 'note' => 'Synthetic release diagnostic continuity fixture')),
+        'idempotency_key' => hash('sha256', 'release-diagnostic-bcp:' . bin2hex(random_bytes(16))),
+        'occurred_at' => '2027-01-02 12:00:00',
+    ));
+    dzn_release_diagnostic_runtime_assert($auditInserted !== false, 'bcp fixture audit insert failed: ' . $wpdb->last_error);
+    foreach (array(
+        array('booking_request_id' => 900001, 'confirmation_id' => 900002, 'source' => 'automatic_completion', 'recorded_at' => '2027-01-01 12:00:00'),
+        array('booking_request_id' => 900003, 'confirmation_id' => 900004, 'source' => 'teacher_portal', 'recorded_at' => '2027-01-01 13:00:00'),
+    ) as $outcomeRow) {
+        $outcomeInserted = $wpdb->insert($p . 'booking_request_intro_outcomes', array(
+            'uid' => strtoupper(substr(str_replace('-', '', wp_generate_uuid4()), 0, 26)),
+            'booking_request_id' => $outcomeRow['booking_request_id'],
+            'confirmation_id' => $outcomeRow['confirmation_id'],
+            'teacher_id' => 15,
+            'student_id' => 35,
+            'outcome' => 'delivered',
+            'note' => 'Synthetic release diagnostic intro outcome fixture',
+            'occurred_at' => $outcomeRow['recorded_at'],
+            'source' => $outcomeRow['source'],
+            'recorded_by' => 1,
+            'recorded_at' => $outcomeRow['recorded_at'],
+            'created_at' => $outcomeRow['recorded_at'],
+        ));
+        dzn_release_diagnostic_runtime_assert($outcomeInserted !== false, 'bcp fixture intro outcome insert failed: ' . $wpdb->last_error);
+    }
+    echo json_encode(array('bcp_fixture' => true, 'exposure_start_utc' => '2027-01-01 00:00:00', 'activation_started_at_utc' => '2027-01-02 12:00:00')), "\n";
+} elseif ($mode === 'bcp_cleanup') {
+    delete_option('dzn_bcp_001_suspension');
+    $wpdb->query("DELETE FROM {$p}booking_request_intro_outcomes WHERE booking_request_id IN (900001,900003)");
+    echo json_encode(array('bcp_cleanup' => true)), "\n";
 } elseif ($mode === 'provision_actors') {
     require_once dirname(__DIR__) . '/src/Core/Application/ProviderEvidenceSystemActor.php';
     require_once dirname(__DIR__) . '/src/Core/Application/CanonicalAttendanceSettlementSystemActor.php';

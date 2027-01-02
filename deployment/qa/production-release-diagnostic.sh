@@ -14,7 +14,7 @@ fail(){ printf 'FAIL  %s\n' "$1" >&2; exit 1; }
 [[ $# == 1 && "$1" =~ $SHA_RE ]] || fail 'usage: production-release-diagnostic.sh <full-current-main-sha>'
 [[ -z "$student_reference" || "$student_reference" =~ ^DZN-STU-[0-9]{6}$ ]] || fail 'DZN_DIAGNOSTIC_STUDENT_REFERENCE must be DZN-STU- followed by six digits'
 [[ -z "$operator_user_id" || "$operator_user_id" =~ ^[1-9][0-9]{0,11}$ ]] || fail 'DZN_DIAGNOSTIC_OPERATOR_USER_ID must be a positive numeric WordPress user id'
-[[ -z "$exposure_start_utc" || "$exposure_start_utc" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}[[:space:]][0-9]{2}:[0-9]{2}:[0-9]{2}$ ]] || fail 'DZN_DIAGNOSTIC_EXPOSURE_START_UTC must be UTC YYYY-MM-DD HH:MM:SS'
+[[ -z "$exposure_start_utc" || "$exposure_start_utc" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || fail 'DZN_DIAGNOSTIC_EXPOSURE_START_UTC must be UTC YYYY-MM-DDTHH:MM:SSZ'
 : "${PRODUCTION_SSH_USER:?Set the protected production SSH user}"
 [[ "$PRODUCTION_SSH_USER" =~ ^[A-Za-z0-9._-]+$ ]] || fail 'SSH username contains unsupported characters'
 [[ -f "$PHP_FILE" ]] || fail 'diagnostic PHP payload is missing'
@@ -39,7 +39,7 @@ exposure_start_utc="${4:-}"
 [[ "$exposure_start_utc" == "-" ]] && exposure_start_utc=""
 [[ -z "$student_reference" || "$student_reference" =~ ^DZN-STU-[0-9]{6}$ ]] || { echo 'FAIL invalid student reference' >&2; exit 1; }
 [[ -z "$operator_user_id" || "$operator_user_id" =~ ^[1-9][0-9]{0,11}$ ]] || { echo 'FAIL invalid operator user id' >&2; exit 1; }
-[[ -z "$exposure_start_utc" || "$exposure_start_utc" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}[[:space:]][0-9]{2}:[0-9]{2}:[0-9]{2}$ ]] || { echo 'FAIL invalid exposure start' >&2; exit 1; }
+[[ -z "$exposure_start_utc" || "$exposure_start_utc" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || { echo 'FAIL invalid exposure start' >&2; exit 1; }
 [[ "$root_rel" == domains/delnavazan.com/public_html ]] || { echo 'FAIL invalid diagnostic target' >&2; exit 1; }
 root="$HOME/$root_rel"
 [[ -f "$root/wp-load.php" ]] || { echo 'FAIL expected WordPress root is unavailable' >&2; exit 1; }

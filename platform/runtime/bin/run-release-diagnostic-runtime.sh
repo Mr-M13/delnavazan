@@ -158,9 +158,10 @@ assert_snapshot_equal "$state_dir/backup-recovery.before.json" "$state_dir/backu
 # activated suspension, audit event, wait-list preservation and protection surfaces without writing.
 helper_run bcp_fixture "$state_dir/bcp-fixture.json"
 helper_run snapshot "$state_dir/bcp_suspension.before.json"
-run_diagnostic bcp_suspension "" "" "2027-01-01 00:00:00"
+run_diagnostic bcp_suspension "" "" "2027-01-01T00:00:00Z"
 helper_run snapshot "$state_dir/bcp_suspension.after.json"
 assert_snapshot_equal "$state_dir/bcp_suspension.before.json" "$state_dir/bcp_suspension.after.json" bcp_suspension
+helper_run bcp_cleanup "$state_dir/bcp-cleanup.json"
 
 # Optional student payment/entitlement verification fixture. Runs before break_reads so every
 # new SELECT shape is parsed/executed against the real disposable schema and the snapshot proof
@@ -277,6 +278,12 @@ reconciliation = bcp_emergency.get('pre_activation_reconciliation') or {}
 check(reconciliation.get('window_status') == 'ready' and reconciliation.get('exposure_start_utc') == bcp_fixture.get('exposure_start_utc') and reconciliation.get('activation_started_at_utc') == bcp_fixture.get('activation_started_at_utc'), 'bcp_suspension: reconciliation window wrong')
 for fact_key, fact in (reconciliation.get('facts') or {}).items():
     check(fact.get('read_status') == 'ok', 'bcp_suspension: reconciliation fact read status wrong: ' + fact_key)
+intro_fact = (reconciliation.get('facts') or {}).get('intro_outcomes') or {}
+intro_items = intro_fact.get('items') or []
+check(intro_fact.get('total') == 2 and intro_fact.get('automatic_total') == 1 and len(intro_items) == 2, 'bcp_suspension: intro outcome reconciliation counts wrong')
+intro_by_source = {row.get('source'): row for row in intro_items}
+check(intro_by_source.get('automatic_completion', {}).get('recommended_safe_action') == 'review_and_reorganize_intro_without_second_payment', 'bcp_suspension: automatic completion action wrong')
+check(intro_by_source.get('teacher_portal', {}).get('recommended_safe_action') == 'reassess_attendance_under_canonical_authority', 'bcp_suspension: manual intro outcome action wrong')
 migration = stale.get('migration_readiness') or {}
 check(migration.get('schema_option') == '58', 'stale_unconfigured: schema_option')
 check(migration.get('completed_marker_count') == 1, 'stale_unconfigured: marker count')

@@ -18,7 +18,7 @@ on:
         required: false
         default: ''
       exposure_start_utc:
-        description: Optional UTC timestamp (YYYY-MM-DD HH:MM:SS) of actual incident onset for read-only pre-activation exposure reconciliation
+        description: Optional UTC timestamp (YYYY-MM-DDTHH:MM:SSZ) of actual incident onset for read-only pre-activation exposure reconciliation
         type: string
         required: false
         default: ''

@@ -3585,12 +3585,13 @@ $emergencyContinuity = (static function () use ($wpdb, $p, $diagnosticPluginDir,
         $decoded = json_decode($raw, true);
         if (!is_array($decoded)) return array('parse_status' => 'unparseable', 'keys_withheld' => true);
         $out = array();
-        if (isset($decoded['suspension_id'])) $out['suspension_id'] = $operationalSafeRef($decoded['suspension_id'], 64);
+        $scalarOrNull = static fn($value) => is_scalar($value) ? $value : null;
+        if (isset($decoded['suspension_id'])) $out['suspension_id'] = $operationalSafeRef($scalarOrNull($decoded['suspension_id']), 64);
         foreach (array('started_at_utc', 'reopened_at_utc', 'authorised_at_utc', 'grace_until_utc') as $key) {
-            if (array_key_exists($key, $decoded)) $out[$key] = $operationalSafeUtc($decoded[$key]);
+            if (array_key_exists($key, $decoded)) $out[$key] = $operationalSafeUtc($scalarOrNull($decoded[$key]));
         }
-        if (array_key_exists('teacher_id', $decoded)) $out['teacher_id'] = $operationalSafeInt($decoded['teacher_id']);
-        if (array_key_exists('grace_days', $decoded)) $out['grace_days'] = $operationalSafeInt($decoded['grace_days']);
+        if (array_key_exists('teacher_id', $decoded)) $out['teacher_id'] = $operationalSafeInt($scalarOrNull($decoded['teacher_id']));
+        if (array_key_exists('grace_days', $decoded)) $out['grace_days'] = $operationalSafeInt($scalarOrNull($decoded['grace_days']));
         if (array_key_exists('note', $decoded)) $out['note'] = $mapNote($decoded['note']);
         return $out;
     };
@@ -3877,9 +3878,9 @@ $emergencyContinuity = (static function () use ($wpdb, $p, $diagnosticPluginDir,
     $exposureStart = null;
     $exposureStartValid = null;
     if ($exposureStartRaw !== '') {
-        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $exposureStartRaw, new DateTimeZone('UTC'));
-        $exposureStartValid = $parsed !== false && $parsed->format('Y-m-d H:i:s') === $exposureStartRaw;
-        if ($exposureStartValid) $exposureStart = $exposureStartRaw;
+        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s\Z', $exposureStartRaw, new DateTimeZone('UTC'));
+        $exposureStartValid = $parsed !== false && $parsed->format('Y-m-d\TH:i:s\Z') === $exposureStartRaw;
+        if ($exposureStartValid) $exposureStart = $parsed->format('Y-m-d H:i:s');
     }
     $activationStart = $activeSuspension !== null ? $operationalSafeUtc($activeSuspension['started_at_utc'] ?? null) : null;
     $reconciliation = array(
@@ -3893,13 +3894,17 @@ $emergencyContinuity = (static function () use ($wpdb, $p, $diagnosticPluginDir,
             'reassess_attendance_under_canonical_authority' => 'Reassess affected canonical attendance cases through the attendance review authority without treating the interruption as student absence or teacher fault.',
             'correct_legacy_completion_via_canonical_recovery' => 'Inspect legacy completed lessons and use the guarded canonical correction/recovery path; do not edit records directly.',
             'restore_schedule_via_reschedule_authority' => 'Use the canonical reschedule/replacement authority without creating duplicate obligations or consuming student replacement allowance.',
-            'reopen_payment_window_via_resume_enrolment' => 'Use the shipment-free enrolment resume/continuation authority to restore a protected payment window.',
+            'review_schedule_outcome_under_canonical_authority' => 'Review the recorded continuation reservation state under the canonical schedule authority; do not revive a released or conflicted hold.',
+            'reopen_payment_window_via_resume_enrolment' => 'Use the enrolment resume/continuation authority to restore a protected payment window for an unpaid lapsed offer.',
+            'review_payment_outcome_under_canonical_authority' => 'Review the recorded offer or payment outcome under the canonical commercial authority; do not reopen or alter a completed, withdrawn or superseded offer.',
             'preserve_teacher_remuneration' => 'Previously earned teacher remuneration and issued Finance snapshots remain payable; no reversal from the interruption alone.',
         ),
     );
-    if ($state !== null && $corrupt === true) {
+    if ($state === null) {
+        $reconciliation['window_status'] = 'state_unavailable';
+    } elseif ($corrupt === true) {
         $reconciliation['window_status'] = 'state_corrupt_fail_closed';
-    } elseif ($state !== null && $activeSuspension === null) {
+    } elseif ($activeSuspension === null) {
         $reconciliation['window_status'] = 'suspension_not_active';
     } elseif ($exposureStart === null) {
         $reconciliation['window_status'] = 'exposure_start_not_configured';
@@ -4010,7 +4015,7 @@ $emergencyContinuity = (static function () use ($wpdb, $p, $diagnosticPluginDir,
                     'recorded_at' => $operationalSafeUtc($row['recorded_at'] ?? null),
                     'confirmation_starts_at_utc' => $operationalSafeUtc($row['confirmation_starts_at_utc'] ?? null),
                     'confirmation_ends_at_utc' => $operationalSafeUtc($row['confirmation_ends_at_utc'] ?? null),
-                    'recommended_safe_action' => $source === 'automatic' ? 'review_and_reorganize_intro_without_second_payment' : 'reassess_attendance_under_canonical_authority',
+                    'recommended_safe_action' => $source === 'automatic_completion' ? 'review_and_reorganize_intro_without_second_payment' : 'reassess_attendance_under_canonical_authority',
                     'admin_path' => 'admin.php?page=dzn-booking-requests&request_id=' . $requestId,
                     'student_admin_path' => 'admin.php?page=dzn-student&id=' . (int) ($row['student_id'] ?? 0),
                     'teacher_admin_path' => 'admin.php?page=dzn-teachers-menu&id=' . (int) ($row['teacher_id'] ?? 0),
@@ -4018,7 +4023,7 @@ $emergencyContinuity = (static function () use ($wpdb, $p, $diagnosticPluginDir,
             }
         }
         $introOutcomeTotal = $readOperationalCount("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE recorded_at>=%s AND recorded_at<%s", $windowArgs);
-        $introOutcomeAutomaticTotal = $readOperationalCount("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE recorded_at>=%s AND recorded_at<%s AND source='automatic'", $windowArgs);
+        $introOutcomeAutomaticTotal = $readOperationalCount("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE recorded_at>=%s AND recorded_at<%s AND source='automatic_completion'", $windowArgs);
         [$attendanceWindowRaw, $attendanceWindowOk] = $readOperationalRows(
             "SELECT c.id case_id,c.lesson_id,c.teacher_id,t.reference_code teacher_reference,c.state,c.occurrence_start_utc,c.occurrence_end_utc,c.updated_at"
             . " FROM {$p}canonical_attendance_cases c LEFT JOIN {$p}teachers t ON t.id=c.teacher_id"
@@ -4055,16 +4060,17 @@ $emergencyContinuity = (static function () use ($wpdb, $p, $diagnosticPluginDir,
             foreach (array_slice($offerWindowRaw, 0, 100) as $row) {
                 if (!is_array($row)) continue;
                 $studentId = (int) ($row['student_id'] ?? 0);
+                $offerState = $operationalSafeCode($row['state'] ?? null);
                 $offerWindowItems[] = array(
                     'offer_id' => $operationalSafeInt($row['offer_id'] ?? null),
                     'reference_code' => $operationalSafeRef($row['reference_code'] ?? null),
                     'student_id' => $operationalSafeInt($row['student_id'] ?? null),
                     'student_reference' => $operationalSafeRef($row['student_reference'] ?? null),
-                    'state' => $operationalSafeCode($row['state'] ?? null),
+                    'state' => $offerState,
                     'currency' => $operationalSafeCurrency($row['currency'] ?? null),
                     'amount_due_minor' => $operationalSafeInt($row['amount_due_minor'] ?? null),
                     'expires_at' => $operationalSafeUtc($row['expires_at'] ?? null),
-                    'recommended_safe_action' => 'reopen_payment_window_via_resume_enrolment',
+                    'recommended_safe_action' => in_array($offerState, array('issued', 'expired'), true) ? 'reopen_payment_window_via_resume_enrolment' : 'review_payment_outcome_under_canonical_authority',
                     'student_admin_path' => 'admin.php?page=dzn-student&id=' . $studentId,
                     'admin_path' => 'admin.php?page=dzn-academy',
                 );
@@ -4083,17 +4089,18 @@ $emergencyContinuity = (static function () use ($wpdb, $p, $diagnosticPluginDir,
             foreach (array_slice($reservationWindowRaw, 0, 100) as $row) {
                 if (!is_array($row)) continue;
                 $studentId = (int) ($row['student_id'] ?? 0);
+                $reservationState = $operationalSafeCode($row['state'] ?? null);
                 $reservationWindowItems[] = array(
                     'reservation_id' => $operationalSafeInt($row['reservation_id'] ?? null),
                     'student_id' => $operationalSafeInt($row['student_id'] ?? null),
                     'student_reference' => $operationalSafeRef($row['student_reference'] ?? null),
                     'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
                     'teacher_reference' => $operationalSafeRef($row['teacher_reference'] ?? null),
-                    'state' => $operationalSafeCode($row['state'] ?? null),
+                    'state' => $reservationState,
                     'starts_at_utc' => $operationalSafeUtc($row['starts_at_utc'] ?? null),
                     'ends_at_utc' => $operationalSafeUtc($row['ends_at_utc'] ?? null),
                     'expires_at' => $operationalSafeUtc($row['expires_at'] ?? null),
-                    'recommended_safe_action' => 'restore_schedule_via_reschedule_authority',
+                    'recommended_safe_action' => in_array($reservationState, array('active', 'expired'), true) ? 'restore_schedule_via_reschedule_authority' : 'review_schedule_outcome_under_canonical_authority',
                     'student_admin_path' => 'admin.php?page=dzn-student&id=' . $studentId,
                     'admin_path' => 'admin.php?page=dzn-academy',
                 );

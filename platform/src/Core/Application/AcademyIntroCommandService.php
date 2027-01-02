@@ -670,7 +670,7 @@ final class AcademyIntroCommandService {
             "SELECT state,expires_at FROM {$this->p}canonical_continuation_reservations WHERE continuation_case_id=%d",
             $caseId
         ));
-        if ($hold !== null && (string) $hold->state === 'active' && (string) $hold->expires_at > $now) {
+        if ($hold !== null && (string) $hold->state === 'active' && !EmergencySuspensionService::deadlinePassed((string) $hold->expires_at, $now)) {
             throw new \InvalidArgumentException('continuation_reopen_not_lapsed');
         }
         // Refuse before anything moves: a plan that already took money is never reopened.

@@ -115,13 +115,18 @@ final class IntroCompletionDeadlineWorker {
         }
 
         $actorId=0;
-        $recorded=PostIntroSystemActor::run(static function(int $systemActorId)use($confirmation,&$actorId):array{
-            $actorId=$systemActorId;
-            return (new PostIntroPreparationService())->recordAutomaticCompletion(
-                (string)$confirmation->uid,
-                'intro-automatic-completion-'.(string)$confirmation->uid
-            );
-        });
+        try{
+            $recorded=PostIntroSystemActor::run(static function(int $systemActorId)use($confirmation,&$actorId):array{
+                $actorId=$systemActorId;
+                return (new PostIntroPreparationService())->recordAutomaticCompletion(
+                    (string)$confirmation->uid,
+                    'intro-automatic-completion-'.(string)$confirmation->uid
+                );
+            });
+        }catch(\InvalidArgumentException $error){
+            if($error->getMessage()==='intro_suspended_under_bcp_001')return array('classroom_id'=>$classroomId,'state'=>'bcp_suspension_active');
+            throw $error;
+        }
         self::auditDefaulted($confirmation,$classroom,$evidence,$actorId);
         $preparation=$postIntro->preparationByBooking((int)$confirmation->booking_request_id);
         $preparationState=$preparation?(string)$preparation->state:'';

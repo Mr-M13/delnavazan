@@ -135,7 +135,7 @@ final class CanonicalAttendanceIntakeService {
         $this->repository->begin();
         try{
             [$case,$lesson,$version,$created]=$this->lockOccurrence($lessonId,$scheduleVersionId);
-            $this->assertOccurrenceNotSuspended($lesson,$version);
+            $suspended=EmergencySuspensionService::occurrenceSuspended((int)($lesson->teacher_id??0),(string)($version->starts_at_utc??''),(string)($version->ends_at_utc??''));
             $intent=$this->resolveIdentity($intent);
             // Role enrichment is decided inside the locked occurrence transaction from the exact
             // existing base evidence. Cross-occurrence, cross-schedule or changed-payload attempts
@@ -161,6 +161,7 @@ final class CanonicalAttendanceIntakeService {
                     $intent['provider_event_key_digest']=CanonicalAttendanceIdempotency::providerEventKey($rawEventKey.':role:'.$role);
                     $digest=CanonicalAttendanceIdempotency::key($key.':role:'.$role);
                 }else{
+                    if($suspended)throw new \InvalidArgumentException('lesson_suspended_under_bcp_001');
                     $this->recordConflict($case,$existingBase,$intent,$this->conflictKind($existingBase,$case));
                     $this->repository->commit();
                     throw new IdempotencyConflictException('Idempotency conflict');
@@ -171,6 +172,12 @@ final class CanonicalAttendanceIntakeService {
             if($replay!==null){
                 $this->repository->commit();
                 if(!empty($replay['converge'])){
+                    if($suspended){
+                        // An exact replay resolves to its recorded result during suspension/grace
+                        // without creating new settlement, completion or Finance consequences.
+                        unset($replay['converge']);
+                        return array_merge($replay,array('state'=>'settlement_pending','settlement'=>null,'settlement_pending'=>true));
+                    }
                     if(!$this->canSettleDirectly()){
                         unset($replay['converge']);
                         return array_merge($replay,array('state'=>'settlement_pending','settlement'=>null,'settlement_pending'=>true));
@@ -182,6 +189,9 @@ final class CanonicalAttendanceIntakeService {
                 $replay['settlement_pending']=false;
                 return $replay;
             }
+            // Mutable suspension guard is after exact replay resolution and before any new
+            // evidence, conflict receipt, command, assessment or settlement write.
+            $this->assertOccurrenceNotSuspended($lesson,$version);
             $evidenceId=null;
             $existing=$this->repository->evidenceByEventKey((string)$intent['provider_event_key_digest'],true);
             if($existing){
@@ -403,6 +413,7 @@ final class CanonicalAttendanceIntakeService {
                 $this->repository->commit();
                 return $this->resumeAdjudicationCommand($winner,$caseId,$outcome,$expected,$facts,$payload,$digest,true);
             }
+            $this->assertCaseNotSuspended($case);
             if((int)$case->case_version!==$expected)throw new \RuntimeException('stale_case_version');
             $now=gmdate('Y-m-d H:i:s');
             if($outcome==='record_no_change'){
@@ -478,6 +489,7 @@ final class CanonicalAttendanceIntakeService {
     private function continueAdministrativeSettleDelivered(int $caseId,object $intent,array $facts,string $payload,string $digest,int $expected,bool $replay):array{
         $case=$this->repository->caseById($caseId);
         if(!$case)throw new \InvalidArgumentException('canonical_attendance_case_required');
+        $this->assertCaseNotSuspended($case);
         $intentDecisionId=(int)$intent->id;
         $intentSeq=(int)$intent->decision_sequence;
         $decisions=$this->repository->decisionsForCase($caseId);
@@ -648,6 +660,7 @@ final class CanonicalAttendanceIntakeService {
     private function continueAdministrativeNonDelivery(int $caseId,object $intent,array $facts,string $payload,string $digest,int $expected,bool $replay):array{
         $case=$this->repository->caseById($caseId);
         if(!$case)throw new \InvalidArgumentException('canonical_attendance_case_required');
+        $this->assertCaseNotSuspended($case);
         $intentDecisionId=(int)$intent->id;
         $outcome=(string)substr((string)$intent->decision_basis,strlen('administrative_'));
         $outcomeCode=$outcome==='review_required'?'review_required':'teacher_non_delivery';
@@ -789,6 +802,7 @@ final class CanonicalAttendanceIntakeService {
             $facts=array('case_id'=>$caseId,'operation'=>'reassess','expected_case_version'=>$expected);
             $payload=CanonicalAttendanceIdempotency::payload($facts);
             if($winner=$this->repository->command($digest)){ $replay=$this->replayCommand($winner,$payload,'reassess'); $this->repository->commit(); return $replay; }
+            $this->assertCaseNotSuspended($case);
             if((int)$case->case_version!==$expected)throw new \RuntimeException('stale_case_version');
             $assessment=$this->assessAndDecide($case,$lesson);
             $this->insertCommand($digest,$payload,'reassess',$facts,$case,null,$assessment['state'],$assessment['decision_id'],gmdate('Y-m-d H:i:s'),$this->actor());
@@ -874,6 +888,10 @@ final class CanonicalAttendanceIntakeService {
      */
     private function assertOccurrenceNotSuspended(object $lesson,object $version):void{
         if(EmergencySuspensionService::occurrenceSuspended((int)($lesson->teacher_id??0),(string)($version->starts_at_utc??''),(string)($version->ends_at_utc??'')))throw new \InvalidArgumentException('lesson_suspended_under_bcp_001');
+    }
+
+    private function assertCaseNotSuspended(object $case):void{
+        if(EmergencySuspensionService::occurrenceSuspended((int)($case->teacher_id??0),(string)($case->occurrence_start_utc??''),(string)($case->occurrence_end_utc??'')))throw new \InvalidArgumentException('lesson_suspended_under_bcp_001');
     }
 
     private function assertStaffConfirmationOccurrence(object $lesson,object $version):void{
@@ -1019,6 +1037,9 @@ final class CanonicalAttendanceIntakeService {
         $state=(string)$case->state;
         if($state==='settled')return array('case_id'=>$caseId,'state'=>'settled','converged'=>false,'already_settled'=>true,'settlement'=>null,'decision_id'=>null);
         if($state!=='settlement_pending')throw new \InvalidArgumentException('attendance_settlement_not_pending');
+        if(EmergencySuspensionService::occurrenceSuspended((int)($case->teacher_id??0),(string)($case->occurrence_start_utc??''),(string)($case->occurrence_end_utc??''))){
+            return array('case_id'=>$caseId,'state'=>$state,'converged'=>false,'already_settled'=>false,'settlement'=>null,'decision_id'=>null,'requires_review'=>true,'suspended'=>true);
+        }
         $adminIntent=$this->isAdministrativeSettlementPending($caseId);
         $attemptedPinId=$adminIntent?$this->administrativePendingPinId($caseId):0;
         $automaticDecisionId=$adminIntent?0:(int)($case->latest_decision_id??0);
@@ -1038,6 +1059,9 @@ final class CanonicalAttendanceIntakeService {
                 return array('case_id'=>$caseId,'state'=>(string)($freshCase->state??$state),'converged'=>false,'already_settled'=>false,'settlement'=>null,'decision_id'=>null,'requires_review'=>true);
             }
             $message=$error->getMessage();
+            if($message==='lesson_suspended_under_bcp_001'){
+                return array('case_id'=>$caseId,'state'=>$state,'converged'=>false,'already_settled'=>false,'settlement'=>null,'decision_id'=>null,'requires_review'=>true,'suspended'=>true);
+            }
             $refused=in_array($message,array('attendance_settlement_review_required','lesson_delivery_review_required'),true)
                 ||($adminIntent&&$message==='attendance_settlement_not_pending');
             if($refused){
@@ -1076,6 +1100,7 @@ final class CanonicalAttendanceIntakeService {
                 $one=$this->settlePending((int)$case->id);
                 if(!empty($one['already_settled'])||!empty($one['requires_review']))$result['skipped']++;else $result['settled']++;
             }catch(\Throwable$error){
+                if($error->getMessage()==='lesson_suspended_under_bcp_001'){$result['skipped']++;continue;}
                 $fresh=$this->repository->caseById((int)$case->id);
                 if($fresh&&(string)$fresh->state==='settled'){$result['skipped']++;continue;}
                 $result['failed']++;
@@ -1208,6 +1233,7 @@ final class CanonicalAttendanceIntakeService {
             $decisionId=$this->recordSettlementResult((int)$case->id,(int)$settlement['outcome_id'],0,$assessmentDecisionId);
         }catch(\InvalidArgumentException $error){
             if($error instanceof CanonicalAttendanceSettlementPredecessorConflictException)return null;
+            if($error->getMessage()==='lesson_suspended_under_bcp_001')return null;
             if(in_array($error->getMessage(),array('attendance_settlement_review_required','lesson_delivery_review_required'),true)){
                 $this->reconcilePendingCaseAssessment((int)$case->id,$assessmentDecisionId>0?$assessmentDecisionId:null);
                 return null;
@@ -1227,6 +1253,9 @@ final class CanonicalAttendanceIntakeService {
         $fresh=$this->repository->caseById($caseId);
         if(!$fresh)throw new \InvalidArgumentException('canonical_attendance_case_required');
         if((string)$fresh->state!=='settlement_pending')return array_merge($result,array('state'=>(string)$fresh->state));
+        if(EmergencySuspensionService::occurrenceSuspended((int)($fresh->teacher_id??0),(string)($fresh->occurrence_start_utc??''),(string)($fresh->occurrence_end_utc??''))){
+            return array_merge($result,array('settlement'=>null,'state'=>'settlement_pending','settlement_pending'=>true,'requires_review'=>true,'suspended'=>true));
+        }
         if(!$this->canSettleDirectly())return array_merge($result,array('settlement'=>null,'state'=>'settlement_pending','settlement_pending'=>true));
         $adminIntent=$this->isAdministrativeSettlementPending($caseId);
         $attemptedPinId=$adminIntent?$this->administrativePendingPinId($caseId):0;
@@ -1247,6 +1276,9 @@ final class CanonicalAttendanceIntakeService {
                 return array_merge($result,array('settlement'=>null,'decision_id'=>null,'state'=>(string)($freshCase->state??$fresh->state),'converged'=>false,'requires_review'=>true));
             }
             $message=$error->getMessage();
+            if($message==='lesson_suspended_under_bcp_001'){
+                return array_merge($result,array('settlement'=>null,'state'=>'settlement_pending','settlement_pending'=>true,'converged'=>false,'requires_review'=>true,'suspended'=>true));
+            }
             $refused=in_array($message,array('attendance_settlement_review_required','lesson_delivery_review_required'),true)
                 ||($adminIntent&&$message==='attendance_settlement_not_pending');
             if($refused){

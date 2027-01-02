@@ -88,7 +88,9 @@ final class LessonCompletionAutomationWorker {
         if(!$versions)throw new \InvalidArgumentException('schedule_required_for_completion_presumption');
         $version=$versions[count($versions)-1];
         if((string)$version->ends_at_utc>$now)throw new \InvalidArgumentException('occurrence_not_ended');
-        if(EmergencySuspensionService::occurrenceSuspended((int)($lesson->teacher_id??0),(string)$version->starts_at_utc,(string)$version->ends_at_utc))throw new \InvalidArgumentException('bcp_suspension_active');
+        if(EmergencySuspensionService::occurrenceSuspended((int)($lesson->teacher_id??0),(string)$version->starts_at_utc,(string)$version->ends_at_utc)){
+            return array('lesson_id'=>$lessonId,'state'=>'skipped','reason'=>'bcp_suspension_active');
+        }
         $reference='presumed-completion:'.$lesson->uid.':'.$version->id;
         $evidence=array(
             'evidence_channel'=>'authenticated_platform',

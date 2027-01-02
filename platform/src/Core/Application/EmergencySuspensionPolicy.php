@@ -20,39 +20,68 @@ final class EmergencySuspensionPolicy {
         return array('version' => 0, 'suspensions' => array());
     }
 
-    /** Normalise persisted option data; malformed rows are ignored rather than inventing state. */
+    /** Fail-closed marker for unreadable or malformed suspension storage. */
+    public static function corruptState(): array {
+        return array('version' => 0, 'suspensions' => array(), 'corrupt' => true);
+    }
+
+    public static function isCorrupt(array $state): bool {
+        return !empty($state['corrupt']);
+    }
+
+    /**
+     * Normalise persisted option data. Missing storage is the normal inactive default. Any
+     * malformed stored structure marks the state corrupt so every protection fails closed instead
+     * of silently disabling protection.
+     */
     public static function normaliseState($raw): array {
         $state = self::emptyState();
-        if (!is_array($raw)) return $state;
+        if ($raw === null || $raw === array()) return $state;
+        if (!is_array($raw)) return self::corruptState();
+        $corrupt = !empty($raw['corrupt']);
+        if (!isset($raw['suspensions']) || !is_array($raw['suspensions'])) return self::corruptState();
+        if (isset($raw['version']) && !is_numeric($raw['version'])) $corrupt = true;
         $state['version'] = isset($raw['version']) && is_numeric($raw['version']) ? max(0, (int) $raw['version']) : 0;
-        $rows = isset($raw['suspensions']) && is_array($raw['suspensions']) ? $raw['suspensions'] : array();
+        $rows = $raw['suspensions'];
         foreach ($rows as $row) {
-            if (!is_array($row)) continue;
+            if (!is_array($row)) { $corrupt = true; continue; }
             $id = isset($row['id']) && is_scalar($row['id']) ? trim((string) $row['id']) : '';
             $started = isset($row['started_at_utc']) ? self::utc($row['started_at_utc']) : null;
-            if ($id === '' || $started === null) continue;
-            $reopened = isset($row['reopened_at_utc']) && $row['reopened_at_utc'] !== null && $row['reopened_at_utc'] !== ''
+            if ($id === '' || $started === null) { $corrupt = true; continue; }
+            $rawReopened = isset($row['reopened_at_utc']) && $row['reopened_at_utc'] !== null && $row['reopened_at_utc'] !== ''
                 ? self::utc($row['reopened_at_utc']) : null;
-            if (isset($row['reopened_at_utc']) && $row['reopened_at_utc'] !== null && $row['reopened_at_utc'] !== '' && $reopened === null) {
-                $reopened = null;
+            if (isset($row['reopened_at_utc']) && $row['reopened_at_utc'] !== null && $row['reopened_at_utc'] !== '' && $rawReopened === null) {
+                $corrupt = true;
             }
-            if ($reopened !== null && $reopened < $started) continue;
-            $graceDays = isset($row['grace_days']) && is_numeric($row['grace_days'])
-                ? max(self::MIN_GRACE_DAYS, min(self::MAX_GRACE_DAYS, (int) $row['grace_days']))
-                : self::DEFAULT_GRACE_DAYS;
+            $reopened = $rawReopened;
+            if ($reopened !== null && $reopened < $started) { $corrupt = true; continue; }
+            $graceDays = self::DEFAULT_GRACE_DAYS;
+            if (isset($row['grace_days'])) {
+                if (!is_numeric($row['grace_days'])) {
+                    $corrupt = true;
+                } else {
+                    $graceDays = max(self::MIN_GRACE_DAYS, min(self::MAX_GRACE_DAYS, (int) $row['grace_days']));
+                }
+            }
             $graceUntil = isset($row['grace_until_utc']) && $row['grace_until_utc'] !== null && $row['grace_until_utc'] !== ''
                 ? self::utc($row['grace_until_utc']) : null;
+            if (isset($row['grace_until_utc']) && $row['grace_until_utc'] !== null && $row['grace_until_utc'] !== '' && $graceUntil === null) {
+                $corrupt = true;
+            }
             if ($reopened === null) $graceUntil = null;
             $exemptions = array();
+            if (isset($row['exemptions']) && !is_array($row['exemptions'])) {
+                $corrupt = true;
+            }
             $rawExemptions = isset($row['exemptions']) && is_array($row['exemptions']) ? $row['exemptions'] : array();
             foreach ($rawExemptions as $key => $exemption) {
-                if (!is_array($exemption)) continue;
+                if (!is_array($exemption)) { $corrupt = true; continue; }
                 $teacherId = isset($exemption['teacher_id']) && is_numeric($exemption['teacher_id'])
                     ? (int) $exemption['teacher_id']
                     : (is_numeric($key) ? (int) $key : 0);
-                if ($teacherId < 1) continue;
+                if ($teacherId < 1) { $corrupt = true; continue; }
                 $authorisedAt = isset($exemption['authorised_at_utc']) ? self::utc($exemption['authorised_at_utc']) : null;
-                if ($authorisedAt === null) continue;
+                if ($authorisedAt === null) { $corrupt = true; continue; }
                 $exemptions[(string) $teacherId] = array(
                     'teacher_id' => $teacherId,
                     'authorised_by' => isset($exemption['authorised_by']) && is_numeric($exemption['authorised_by']) ? (int) $exemption['authorised_by'] : 0,
@@ -74,6 +103,7 @@ final class EmergencySuspensionPolicy {
                 'exemptions' => $exemptions,
             );
         }
+        if ($corrupt) $state['corrupt'] = true;
         return $state;
     }
 
@@ -111,7 +141,9 @@ final class EmergencySuspensionPolicy {
         $starts = self::utc($startsAtUtc);
         $ends = self::utc($endsAtUtc);
         if ($starts === null || $ends === null || $ends <= $starts) return false;
-        foreach (self::normaliseState($state)['suspensions'] as $suspension) {
+        $normalized = self::normaliseState($state);
+        if (self::isCorrupt($normalized)) return true;
+        foreach ($normalized['suspensions'] as $suspension) {
             if (self::isTeacherExempt($suspension, (int) $teacherId)) continue;
             if ($ends <= $suspension['started_at_utc']) continue;
             if ($suspension['reopened_at_utc'] !== null && $starts >= $suspension['reopened_at_utc']) continue;
@@ -128,25 +160,31 @@ final class EmergencySuspensionPolicy {
         $deadline = $deadlineUtc === null ? null : self::utc($deadlineUtc);
         $now = self::utc($nowUtc);
         if ($deadline === null || $now === null) return false;
-        if (self::activeSuspension($state) !== null) return false;
+        $normalized = self::normaliseState($state);
+        if (self::isCorrupt($normalized)) return false;
+        if (self::activeSuspension($normalized) !== null) return false;
         $effective = $deadline;
-        $grace = self::latestGraceUntil($state);
+        $grace = self::latestGraceUntil($normalized);
         if ($grace !== null && $grace > $effective) $effective = $grace;
         return $inclusive ? $now >= $effective : $now > $effective;
     }
 
     /** Payment/enrolment deadlines are deferred while active and until the latest grace boundary. */
     public static function deadlinesDeferred(array $state, string $nowUtc): bool {
-        if (self::activeSuspension($state) !== null) return true;
-        $grace = self::latestGraceUntil($state);
+        $normalized = self::normaliseState($state);
+        if (self::isCorrupt($normalized)) return true;
+        if (self::activeSuspension($normalized) !== null) return true;
+        $grace = self::latestGraceUntil($normalized);
         $now = self::utc($nowUtc);
         return $grace !== null && $now !== null && $now < $grace;
     }
 
     /** Renewal/deadline notices pause during an active suspension and through its grace period. */
     public static function notificationsPaused(array $state, string $nowUtc): bool {
-        if (self::activeSuspension($state) !== null) return true;
-        $grace = self::latestGraceUntil($state);
+        $normalized = self::normaliseState($state);
+        if (self::isCorrupt($normalized)) return true;
+        if (self::activeSuspension($normalized) !== null) return true;
+        $grace = self::latestGraceUntil($normalized);
         $now = self::utc($nowUtc);
         return $grace !== null && $now !== null && $now < $grace;
     }
@@ -163,9 +201,11 @@ final class EmergencySuspensionPolicy {
                 throw new \InvalidArgumentException('bcp_suspension_sql_identifier_invalid');
             }
         }
+        $normalized = self::normaliseState($state);
+        if (self::isCorrupt($normalized)) return array('sql' => ' AND 1=0', 'args' => array());
         $clauses = array();
         $args = array();
-        foreach (self::normaliseState($state)['suspensions'] as $suspension) {
+        foreach ($normalized['suspensions'] as $suspension) {
             $exemptIds = array();
             foreach ($suspension['exemptions'] as $teacherId => $unused) $exemptIds[] = (int) $teacherId;
             $teacherCondition = '1=1';

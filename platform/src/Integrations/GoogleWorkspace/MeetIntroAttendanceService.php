@@ -151,6 +151,7 @@ final class MeetIntroAttendanceService {
                     );
                 });
             }catch(\Throwable $error){
+                if($error->getMessage()==='intro_suspended_under_bcp_001')return array('state'=>'bcp_suspension_active','retry'=>false);
                 do_action('dzn_intro_attendance_auto_failed',(int)$classroom->id,get_class($error),(string)$error->getMessage());
                 $this->alerts->raise((int)$classroom->id,'attendance_intake_failed',get_class($error),$error->getMessage());
                 return array('state'=>'settlement_failed','retry'=>true,'assessment'=>$assessment,'error'=>get_class($error));

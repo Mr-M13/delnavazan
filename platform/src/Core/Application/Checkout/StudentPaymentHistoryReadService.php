@@ -78,7 +78,7 @@ final class StudentPaymentHistoryReadService {
                 $outstandingMinor += (int) $row->obligation_amount_minor;
                 $items[] = array(
                     'kind' => 'outstanding',
-                    'status' => $offerLapsed ? 'lapsed' : ($row->due_at !== null && (string) $row->due_at < $now ? 'overdue' : 'outstanding'),
+                    'status' => $offerLapsed ? 'lapsed' : ($row->due_at !== null && \Delnavazan\Platform\Core\Application\EmergencySuspensionService::deadlinePassed((string) $row->due_at, $now) ? 'overdue' : 'outstanding'),
                     'date' => $row->due_at === null ? '' : (string) $row->due_at,
                     'amount_minor' => (int) $row->obligation_amount_minor, 'currency' => $currency,
                     'course' => (string) $row->course_name, 'offer_reference' => (string) ($row->offer_reference ?: $row->offer_uid),

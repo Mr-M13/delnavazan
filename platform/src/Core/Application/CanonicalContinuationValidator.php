@@ -161,9 +161,10 @@ final class CanonicalContinuationValidator {
             if($reservationRule===CanonicalContinuationRule::REOPEN_RULE_VERSION){
                 // An operator re-open is not a recomputed five-week freeze: it is valid only while
                 // its own fresh window is genuinely live and active. A released or lapsed re-open
-                // hold stops holding capacity and stops validating the aggregate.
+                // hold stops holding capacity and stops validating the aggregate. Emergency
+                // suspension/grace deferral uses the same effective deadline predicate as capacity.
                 if((string)$reservation->state!=='active')return false;
-                if(!self::utc($expiry)||$expiry<=gmdate('Y-m-d H:i:s'))return false;
+                if(!self::utc($expiry)||EmergencySuspensionService::deadlinePassed($expiry,gmdate('Y-m-d H:i:s')))return false;
             }else{
                 // Already-frozen reservations keep their earlier six-day or thirty-day expiry; every
                 // new reservation must recompute exactly under the current five-week rule.

@@ -1,6 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Admin\Controller;
 
+use Delnavazan\Platform\Admin\OperatorRefusalCopy;
 use Delnavazan\Platform\Core\Application\EmergencySuspensionPolicy;
 use Delnavazan\Platform\Core\Application\EmergencySuspensionService;
 
@@ -75,7 +76,10 @@ final class EmergencyContinuityController {
         echo '<div class="wrap" dir="ltr"><h1>Emergency continuity — DZN-BCP-001</h1>';
         echo '<p>Academy-wide suspension control for the Iran internet blackout emergency. Starting the suspension pauses automatic intro/lesson completion, attendance intake and escalation for protected occurrences, new public intro intake, allocation churn, intro payment expiry and renewal deadline notices. Individually authorised Teacher exemptions are excluded from occurrence protection. Reopening never auto-reschedules; all deferred deadlines receive at least the configured grace period (minimum 7 days).</p>';
         $notice = sanitize_key((string) ($_GET['dzn_bcp'] ?? ''));
-        if ($notice !== '') echo '<div class="notice notice-info inline"><p><strong>Result:</strong> ' . esc_html($notice) . '</p></div>';
+        if ($notice !== '') echo '<div class="notice notice-info inline"><p><strong>Result:</strong> ' . esc_html(OperatorRefusalCopy::sentence($notice) ?? $notice) . '</p></div>';
+        if (!empty($status['corrupt'])) {
+            echo '<div class="notice notice-error inline"><p><strong>CORRUPT SUSPENSION STORAGE — FAIL-CLOSED.</strong> The stored option is malformed, so every automatic protection remains active and state changes are refused. An operator must inspect and repair the stored option before further changes.</p></div>';
+        }
         if ($active !== null) {
             echo '<div class="notice notice-warning inline"><p><strong>ACTIVE SUSPENSION</strong> ' . esc_html((string) $active['id']) . ' · started ' . esc_html((string) $active['started_at_utc']) . ' UTC · actor #' . (int) $active['started_by'] . ' · note: ' . esc_html((string) $active['start_note']) . '</p></div>';
             echo '<h2>Individually authorised Teacher exemptions</h2>';

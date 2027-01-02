@@ -345,11 +345,11 @@ final class AcademyTabReadService {
         // A reservation frozen under the earlier thirty-day rule closes on its own expiry; new
         // reservations and cases without one follow the current five-week rule.
         $frozen = trim((string) ($row['continuation_expires_at'] ?? ''));
-        if ($frozen !== '') return $frozen <= $now;
+        if ($frozen !== '') return EmergencySuspensionService::deadlinePassed($frozen, $now);
         $ends = trim((string) ($row['ends_at_utc'] ?? ''));
         if ($ends === '') return false;
         try {
-            return CanonicalContinuationRule::expiresAt($ends) <= $now;
+            return EmergencySuspensionService::deadlinePassed(CanonicalContinuationRule::expiresAt($ends), $now);
         } catch (\Throwable) {
             return false;
         }

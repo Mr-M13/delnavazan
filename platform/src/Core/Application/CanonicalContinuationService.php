@@ -656,6 +656,7 @@ final class CanonicalContinuationService {
             $capacity=$this->reopenCapacity($caseId,$now);
             $reservation=$this->repository->reservationForCase($caseId,true);
             if(!$reservation||!in_array((string)$reservation->state,array('active','expired'),true))throw new \InvalidArgumentException('continuation_reopen_not_eligible');
+            if((string)$reservation->state==='active'&&!EmergencySuspensionService::deadlinePassed((string)$reservation->expires_at,$now))throw new \InvalidArgumentException('continuation_reopen_not_lapsed');
             $previous=(string)$reservation->expires_at;
             $expires=CanonicalContinuationRule::reopenExpiresAt($now,$days);
             $this->repository->reopenReservation(

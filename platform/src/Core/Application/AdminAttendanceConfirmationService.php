@@ -43,7 +43,7 @@ final class AdminAttendanceConfirmationService {
         // changed after the original command committed.
         global $wpdb;
         $schedule = $wpdb->get_row($wpdb->prepare(
-            "SELECT v.ends_at_utc,l.record_model AS lesson_model
+            "SELECT v.starts_at_utc,v.ends_at_utc,l.teacher_id,l.record_model AS lesson_model
                FROM {$wpdb->prefix}dzn_canonical_lesson_schedule_versions v
                INNER JOIN {$wpdb->prefix}dzn_lessons l ON l.id=v.lesson_id
               WHERE v.id=%d AND v.lesson_id=%d
@@ -57,6 +57,9 @@ final class AdminAttendanceConfirmationService {
         }
         $endsAt = trim((string) ($schedule->ends_at_utc ?? ''));
         if ($endsAt === '') throw new \InvalidArgumentException('canonical_occurrence_required');
+        if (EmergencySuspensionService::occurrenceSuspended((int) ($schedule->teacher_id ?? 0), (string) ($schedule->starts_at_utc ?? ''), $endsAt)) {
+            throw new \InvalidArgumentException('lesson_suspended_under_bcp_001');
+        }
 
         // The default observation instant is the occurrence end, a stable canonical fact. A retry
         // after a lost response therefore sends the same canonical payload and replays the claim
@@ -138,6 +141,10 @@ final class AdminAttendanceConfirmationService {
 
         $this->assertStatusCapabilities($status);
         $occurrence = $this->canonicalOccurrence($lessonId, $scheduleVersionId);
+        // DZN-BCP-001: no implicit administrator override; a protected occurrence cannot receive
+        // an attendance/completion/Finance consequence. Individually authorised Teacher exemption
+        // or reopening is required before the normal corrective path resumes.
+        $this->assertOccurrenceNotSuspended($occurrence);
         $endsAt = trim((string) ($occurrence->ends_at_utc ?? ''));
         if ($endsAt === '') throw new \InvalidArgumentException('canonical_occurrence_required');
         $observedInput = trim((string) ($input['observed_at'] ?? ''));
@@ -491,7 +498,7 @@ final class AdminAttendanceConfirmationService {
     private function canonicalOccurrence(int $lessonId, int $scheduleVersionId): object {
         global $wpdb;
         $schedule = $wpdb->get_row($wpdb->prepare(
-            "SELECT v.starts_at_utc,v.ends_at_utc,l.record_model,l.lifecycle_state
+            "SELECT v.starts_at_utc,v.ends_at_utc,l.teacher_id,l.record_model,l.lifecycle_state
                FROM {$wpdb->prefix}dzn_canonical_lesson_schedule_versions v
                INNER JOIN {$wpdb->prefix}dzn_lessons l ON l.id=v.lesson_id
               WHERE v.id=%d AND v.lesson_id=%d AND v.applicable_slot=1 AND v.superseded_at IS NULL AND l.archived_at IS NULL
@@ -505,6 +512,16 @@ final class AdminAttendanceConfirmationService {
         if (!in_array((string) ($schedule->lifecycle_state ?? ''), array('authorised', 'completed'), true)) throw new \InvalidArgumentException('canonical_occurrence_required');
         if (trim((string) ($schedule->ends_at_utc ?? '')) === '') throw new \InvalidArgumentException('canonical_occurrence_required');
         return $schedule;
+    }
+
+    private function assertOccurrenceNotSuspended(object $occurrence): void {
+        if (EmergencySuspensionService::occurrenceSuspended(
+            (int) ($occurrence->teacher_id ?? 0),
+            (string) ($occurrence->starts_at_utc ?? ''),
+            (string) ($occurrence->ends_at_utc ?? '')
+        )) {
+            throw new \InvalidArgumentException('lesson_suspended_under_bcp_001');
+        }
     }
 
     /** True when the effective outcome carries or requires an academy obligation. */
@@ -652,6 +669,9 @@ final class AdminAttendanceConfirmationService {
         $effectiveCode = $effective ? (string) $effective->outcome_code : '';
         $effectiveCause = $effective && $effective->cause_code !== null ? (string) $effective->cause_code : '';
         $blockers = array();
+        if (EmergencySuspensionService::occurrenceSuspended((int) ($occurrence->teacher_id ?? 0), (string) ($occurrence->starts_at_utc ?? ''), (string) ($occurrence->ends_at_utc ?? ''))) {
+            $blockers[] = 'lesson_suspended_under_bcp_001';
+        }
         $obligations = (new \Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalAcademyObligationRepository());
         $obligationRows = $obligations->forLesson($lessonId);
         $existingObligation = $obligationRows !== array() ? $obligationRows[0] : null;

@@ -51,6 +51,7 @@ final class TeacherDeliveryClaimController {
             'attendance_settlement_in_progress'=>'attendance_settlement_in_progress',
             'attendance_conflict_review_required'=>'attendance_conflict_review_required',
             'attendance_outcome_final','lesson_cancelled','schedule_version_conflict','portal_object_not_owned'=>'completion_not_allowed',
+            'lesson_suspended_under_bcp_001'=>'completion_suspended_emergency',
             default=>'completion_unavailable',
         };
     }

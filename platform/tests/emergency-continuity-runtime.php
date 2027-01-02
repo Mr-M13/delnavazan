@@ -1,0 +1,136 @@
+<?php
+/**
+ * Disposable WordPress/MariaDB integration proof for DZN-BCP-001 emergency continuity.
+ *
+ * Run only inside the disposable runtime database:
+ *   DZN_EMERGENCY_CONTINUITY_RUNTIME=authority wp eval-file .../emergency-continuity-runtime.php --user=1
+ */
+if (getenv('DZN_EMERGENCY_CONTINUITY_RUNTIME') !== 'authority' || !defined('WP_CLI') || !WP_CLI || !in_array(wp_get_environment_type(), array('local', 'development'), true)) {
+    fwrite(STDERR, "Emergency continuity runtime refused.\n");
+    exit(1);
+}
+
+use Delnavazan\Platform\Core\Application\EmergencySuspensionPolicy;
+use Delnavazan\Platform\Core\Application\EmergencySuspensionService;
+use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalContinuationRepository;
+
+global $wpdb;
+$p = $wpdb->prefix . 'dzn_';
+function dzn_bcp_assert(bool $ok, string $message): void {
+    if (!$ok) throw new RuntimeException('Emergency continuity runtime failed: ' . $message);
+}
+
+wp_set_current_user(1);
+delete_option(EmergencySuspensionPolicy::OPTION);
+dzn_bcp_assert(!EmergencySuspensionService::isActive(), 'No suspension exists before start');
+
+$fixture = get_option('dzn_phase_2a2j_fixture');
+dzn_bcp_assert(is_array($fixture) && count($fixture['sources'] ?? array()) >= 1, 'Phase-J fixture required');
+$teacherId = (int) ($fixture['sources'][0]['teacher_id'] ?? 0);
+dzn_bcp_assert($teacherId > 0, 'Fixture teacher required');
+$auditTable = $p . 'platform_audit_events';
+$auditBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$auditTable} WHERE aggregate_type=%s", 'bcp_suspension'));
+
+$started = EmergencySuspensionService::start(1, 'Synthetic runtime emergency suspension');
+dzn_bcp_assert(EmergencySuspensionService::isActive(), 'Suspension is active after start');
+dzn_bcp_assert(EmergencySuspensionService::deadlinesDeferred(), 'Deadlines deferred while active');
+dzn_bcp_assert(EmergencySuspensionService::notificationsPaused(), 'Notices paused while active');
+dzn_bcp_assert(EmergencySuspensionService::intakePaused(), 'Public intake paused while active');
+dzn_bcp_assert(EmergencySuspensionService::deadlinePassed('2020-01-01 00:00:00', gmdate('Y-m-d H:i:s')) === false, 'Past deadline does not pass while active');
+$auditAfterStart = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$auditTable} WHERE aggregate_type=%s AND event_type=%s AND reason_code=%s", 'bcp_suspension', 'bcp_suspension.started', 'bcp_suspension_started'));
+dzn_bcp_assert($auditAfterStart === $auditBefore + 1, 'Start writes exactly one audit event');
+dzn_bcp_assert(str_starts_with($started['id'], 'BCP-'), 'Suspension id is generated');
+
+$now = gmdate('Y-m-d H:i:s');
+$startInterval = gmdate('Y-m-d H:i:s', strtotime($now) - 3600);
+$endInterval = gmdate('Y-m-d H:i:s', strtotime($now) + 3600);
+dzn_bcp_assert(EmergencySuspensionService::occurrenceSuspended($teacherId, $startInterval, $endInterval), 'Active suspension protects the occurrence');
+EmergencySuspensionService::exemptTeacher(1, $teacherId, 'Synthetic runtime exemption');
+dzn_bcp_assert(!EmergencySuspensionService::occurrenceSuspended($teacherId, $startInterval, $endInterval), 'Exempt teacher occurrence is not protected');
+dzn_bcp_assert(EmergencySuspensionService::occurrenceSuspended($teacherId + 900000, $startInterval, $endInterval), 'Non-exempt teacher remains protected');
+$exclusion = EmergencySuspensionService::sqlProtectedExclusion('l.teacher_id', 'v.starts_at_utc', 'v.ends_at_utc');
+dzn_bcp_assert(in_array($teacherId, $exclusion['args'], true) && str_contains($exclusion['sql'], 'NOT'), 'SQL exclusion binds the exempt teacher');
+$auditAfterExempt = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$auditTable} WHERE aggregate_type=%s AND event_type=%s", 'bcp_suspension', 'bcp_suspension.teacher_exempted'));
+dzn_bcp_assert($auditAfterExempt === $auditBefore + 1, 'Exemption writes exactly one audit event');
+
+// Real MariaDB reservation-capacity SQL: a stored expired hold remains effective during active
+// suspension and grace, then expires after the grace boundary.
+$reservationTeacherId = 900000 + (int) (microtime(true) % 90000);
+$reservationStarts = gmdate('Y-m-d H:i:s', strtotime($now) + 3600);
+$reservationEnds = gmdate('Y-m-d H:i:s', strtotime($now) + 5400);
+$reservationOccupiedEnd = gmdate('Y-m-d H:i:s', strtotime($now) + 6300);
+$inserted = $wpdb->insert($p . 'canonical_continuation_reservations', array(
+    'uid' => strtoupper(substr(str_replace('-', '', wp_generate_uuid4()), 0, 26)),
+    'continuation_case_id' => 999001,
+    'decision_id' => 999001,
+    'slot_authority_id' => null,
+    'teacher_id' => $reservationTeacherId,
+    'student_id' => 999001,
+    'course_id' => 999001,
+    'source_intro_lesson_id' => 999001,
+    'source_intro_schedule_version_id' => 999001,
+    'starts_at_utc' => $reservationStarts,
+    'ends_at_utc' => $reservationEnds,
+    'occupied_ends_at_utc' => $reservationOccupiedEnd,
+    'duration_minutes' => 30,
+    'buffer_minutes' => 15,
+    'schedule_timezone' => 'UTC',
+    'local_wall_date' => substr($reservationStarts, 0, 10),
+    'local_wall_time' => substr($reservationStarts, 11),
+    'reserved_at' => gmdate('Y-m-d H:i:s', strtotime($now) - 7200),
+    'expires_at' => gmdate('Y-m-d H:i:s', strtotime($now) - 3600),
+    'state' => 'active',
+    'conflict_detail' => null,
+    'rule_version' => 'canonical_continuation_reopen_v1',
+    'reservation_version' => 1,
+    'created_at' => gmdate('Y-m-d H:i:s', strtotime($now) - 7200),
+    'created_by' => 1,
+    'updated_at' => gmdate('Y-m-d H:i:s', strtotime($now) - 7200),
+    'updated_by' => 1,
+), array('%s','%d','%d','%s','%d','%d','%d','%d','%d','%s','%s','%s','%d','%d','%s','%s','%s','%s','%s','%s','%s','%s','%d','%s','%d','%s','%d'));
+dzn_bcp_assert($inserted !== false, 'Synthetic reservation row inserted');
+$reservationRow = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}canonical_continuation_reservations WHERE teacher_id=%d ORDER BY id DESC LIMIT 1", $reservationTeacherId));
+dzn_bcp_assert($reservationRow && (int) $reservationRow->id > 0, 'Synthetic reservation row readable');
+$reservationId = (int) $reservationRow->id;
+$repository = new CanonicalContinuationRepository();
+$rangeStart = gmdate('Y-m-d H:i:s', strtotime($now) - 3600);
+$rangeEnd = gmdate('Y-m-d H:i:s', strtotime($now) + 86400);
+$found = static function (string $at) use ($repository, $reservationTeacherId, $rangeStart, $rangeEnd, $reservationId): bool {
+    foreach ($repository->effectiveReservationsInRange($reservationTeacherId, $rangeStart, $rangeEnd, $at) as $row) {
+        if ((int) $row->id === $reservationId) return true;
+    }
+    return false;
+};
+dzn_bcp_assert($found($now), 'Expired stored reservation remains capacity-effective during active suspension');
+
+$reopened = EmergencySuspensionService::reopen(1, 'Synthetic runtime reopen', 7);
+dzn_bcp_assert(!EmergencySuspensionService::isActive(), 'Reopening ends the active suspension');
+$graceUntil = (string) $reopened['grace_until_utc'];
+$insideGrace = gmdate('Y-m-d H:i:s', strtotime($reopened['reopened_at_utc']) + 86400);
+$afterGrace = gmdate('Y-m-d H:i:s', strtotime($graceUntil) + 1);
+dzn_bcp_assert(EmergencySuspensionService::deadlinePassed('2020-01-01 00:00:00', $insideGrace) === false, 'Deadline remains deferred inside grace');
+dzn_bcp_assert(EmergencySuspensionService::deadlinePassed('2020-01-01 00:00:00', $graceUntil) === true, 'Deadline passes at the grace boundary');
+dzn_bcp_assert(EmergencySuspensionService::effectiveDeadlineUtc('2020-01-01 00:00:00') === $graceUntil, 'Effective deadline equals the grace boundary');
+dzn_bcp_assert($found($insideGrace), 'Expired stored reservation remains capacity-effective inside grace');
+dzn_bcp_assert(!$found($afterGrace), 'Expired stored reservation lapses after grace');
+dzn_bcp_assert(EmergencySuspensionService::occurrenceSuspended($teacherId + 900000, $startInterval, $endInterval), 'Historical protected occurrence remains protected after reopen');
+$auditAfterReopen = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$auditTable} WHERE aggregate_type=%s AND event_type=%s", 'bcp_suspension', 'bcp_suspension.reopened'));
+dzn_bcp_assert($auditAfterReopen === $auditBefore + 1, 'Reopen writes exactly one audit event');
+
+// Corrupt stored state fails closed and refuses further mutations.
+update_option(EmergencySuspensionPolicy::OPTION, 'corrupt-runtime-state', false);
+dzn_bcp_assert(EmergencySuspensionService::corrupt(), 'Corrupt option detected');
+dzn_bcp_assert(EmergencySuspensionService::isActive(), 'Corrupt state is fail-closed active');
+dzn_bcp_assert(EmergencySuspensionService::occurrenceSuspended($teacherId, $startInterval, $endInterval), 'Corrupt state protects every occurrence');
+dzn_bcp_assert(EmergencySuspensionService::deadlinePassed('2020-01-01 00:00:00', gmdate('Y-m-d H:i:s')) === false, 'Corrupt state does not let deadlines pass');
+$refused = false;
+try {
+    EmergencySuspensionService::start(1, 'Corrupt state mutation must fail');
+} catch (RuntimeException $error) {
+    $refused = $error->getMessage() === 'bcp_state_corrupt';
+}
+dzn_bcp_assert($refused, 'Corrupt state refuses mutation');
+
+$wpdb->delete($p . 'canonical_continuation_reservations', array('id' => $reservationId), array('%d'));
+delete_option(EmergencySuspensionPolicy::OPTION);
+echo "Emergency continuity runtime passed\n";

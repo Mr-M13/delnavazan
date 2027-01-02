@@ -111,7 +111,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          for tool in bash git python3 jq curl ssh ssh-keygen install tar base64 grep sed awk tail mktemp tr tee cat rm sleep; do
+          for tool in bash git python3 jq curl ssh ssh-keygen install tar base64 grep sed awk tail mktemp tr tee cat rm sleep wc date cut head; do
             command -v "$tool" >/dev/null 2>&1 || { echo "Required ubuntu-slim runner tool is unavailable: $tool" >&2; exit 1; }
           done
 

@@ -1438,12 +1438,16 @@ is optional strict parity. Docker is required only for the runtime suites.
   no confirm/attestation tokens. `ubuntu-slim` has no PHP, so PHP-dependent workflows keep their
   unchanged offline contracts/PHP unit checks in a bounded `ubuntu-24.04` `validate` job (or the
   existing `install-production-host-tooling/verify` job) checking out trusted dispatched main
-  (`github.sha`/`main`, never an input ref), with workflows that accept a `source_sha` input also
-  locking the exact wrapper/payload/guard/connectivity files executed by the slim job to trusted
-  main through `deployment/qa/diagnostic-source-lock.sh`; slim jobs retain inline
-  confirmation/regex/ancestry validation and execution from the reviewed source. The slim jobs
-  check out the exact reviewed `source_sha` first and then run inline ancestry validation before
-  any checked-out script execution, `bash -n`, connectivity evidence, SSH or secret use. Heavy CI,
+  (`github.sha`/`main`, never an input ref). The nine `source_sha`-input workflows whose PHP-dependent
+  validation moved to a validate job also lock the exact wrapper/payload/guard/connectivity files
+  executed by the slim job to trusted main through `deployment/qa/diagnostic-source-lock.sh`;
+  `reconcile-duplicate-students` keeps its PHP-free contract in the slim job on the same `source_sha`
+  checkout and needs no split or source lock. The four main-checkout split workflows check out
+  trusted dispatched main in both jobs and require `git rev-parse HEAD == COMMIT_SHA` in the slim
+  validation step. Slim jobs retain inline confirmation/regex/ancestry validation and execution
+  from the reviewed source; slim jobs that accept `source_sha` check it out first and then run
+  inline ancestry validation before any checked-out script execution, `bash -n`, connectivity
+  evidence, SSH or secret use. Heavy CI,
   Docker runtime tests, build jobs, `deploy-production.yml` (worst-case failure-path
   smoke/rollback exceeds the 15-minute margin) and `publish-articles.yml` (observed 858 s of the
   900 s limit) remain on `ubuntu-24.04`. The policy is enforced offline by

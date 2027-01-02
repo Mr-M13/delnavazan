@@ -28,22 +28,101 @@ final class FinanceCashAutomationService {
         return $this->postReceipt('intro_payment','intro_payment',$payment,array('account_key'=>'australia','currency'=>'AUD'));
     }
 
-    /** Post a Teacher statement payment as an Iran-account expense. */
+    /**
+     * Post one Teacher statement payment event as an Iran-account TOM expense.
+     *
+     * FIN-014: the cashbook identity is the payment event, never a statement-level key, so later
+     * partial payments are distinct entries. A replay converges through the source-link unique key.
+     * Non-TOM statements fail closed and never convert or silently skip the cashbook posting.
+     */
     public function postTeacherStatementPayment(array $payment):array{
-        $amount=$this->positive($payment['gross_minor']??$payment['amount_minor']??0,'Teacher statement amount');
-        $uid=(string)($payment['source_uid']??('statement:'.(int)($payment['statement_id']??0)));
-        return $this->postExpense('teacher_statement','teacher_statement',array(
-            'source_uid'=>$uid,
-            'account_key'=>'iran',
-            'currency'=>'TOM',
-            'amount_minor'=>$amount,
-            'transaction_date'=>$payment['transaction_date']??$payment['paid_at']??null,
-            'description'=>$payment['description']??'Teacher statement payment',
-            'category'=>$payment['category']??'Teacher statements',
-            'counterparty'=>$payment['counterparty']??null,
-            'invoice_reference'=>$payment['invoice_reference']??null,
-            'due_date'=>$payment['due_date']??null,
-        ));
+        $currency=strtoupper(trim((string)($payment['currency']??'TOM')));
+        if($currency!=='TOM')throw new FinanceRefusalException('statement_cashbook_currency_unsupported','Teacher statement cashbook entries are TOM on the Iran account only',array('statement_id'=>(int)($payment['statement_id']??0)));
+        $uid=trim((string)($payment['source_uid']??''));
+        if($uid==='')throw new FinanceRefusalException('statement_cashbook_posting_failed','A Teacher statement payment needs its event cashbook identity',array('statement_id'=>(int)($payment['statement_id']??0)));
+        try{
+            $amount=$this->positive($payment['gross_minor']??$payment['amount_minor']??0,'Teacher statement amount');
+            return $this->postExpense('teacher_statement','teacher_statement',array(
+                'source_uid'=>$uid,
+                'account_key'=>'iran',
+                'currency'=>'TOM',
+                'amount_minor'=>$amount,
+                'transaction_date'=>$payment['transaction_date']??$payment['paid_at']??null,
+                'description'=>$payment['description']??'Teacher statement payment',
+                'category'=>$payment['category']??'Teacher statements',
+                'counterparty'=>$payment['counterparty']??null,
+                'invoice_reference'=>$payment['invoice_reference']??null,
+                'due_date'=>$payment['due_date']??null,
+            ));
+        }catch(FinanceRefusalException $error){
+            throw $error;
+        }catch(\Throwable $error){
+            throw new FinanceRefusalException('statement_cashbook_posting_failed','The Teacher statement cashbook posting failed and the payment was rolled back',array('statement_id'=>(int)($payment['statement_id']??0)),$error);
+        }
+    }
+
+    /**
+     * Append the mandatory reversing cashbook entry for one reversed Teacher statement payment event.
+     *
+     * The original expense stays immutable; the reversal transaction references it through
+     * `reverses_transaction_id`, which the existing cashbook verifier and balance reads already own.
+     */
+    public function postTeacherStatementPaymentReversal(array $reversal):array{
+        $currency=strtoupper(trim((string)($reversal['currency']??'TOM')));
+        if($currency!=='TOM')throw new FinanceRefusalException('statement_cashbook_currency_unsupported','Teacher statement cashbook entries are TOM on the Iran account only',array('statement_id'=>(int)($reversal['statement_id']??0)));
+        $sourceUid=trim((string)($reversal['source_uid']??''));
+        if($sourceUid==='')throw new FinanceRefusalException('statement_cashbook_posting_failed','A Teacher statement reversal needs its event cashbook identity',array('statement_id'=>(int)($reversal['statement_id']??0)));
+        $originalId=(int)($reversal['original_transaction_id']??0);
+        if($originalId<1)throw new FinanceRefusalException('statement_cashbook_link_missing','The original Teacher statement payment cashbook entry is missing',array('statement_id'=>(int)($reversal['statement_id']??0)));
+        try{
+            global $wpdb;
+            $wpdb->last_error='';
+            $original=$this->repository->byId($originalId);
+            if($wpdb->last_error!=='')throw new FinanceRefusalException('statement_cashbook_posting_failed','The original Teacher statement payment cashbook entry could not be read',array('statement_id'=>(int)($reversal['statement_id']??0)));
+            if(!$original)throw new FinanceRefusalException('statement_cashbook_link_missing','The original Teacher statement payment cashbook entry is missing',array('statement_id'=>(int)($reversal['statement_id']??0)));
+            if((string)$original->account_key!=='iran'||(string)$original->currency!=='TOM'||(string)$original->transaction_kind!=='expense'||$original->transfer_id!==null)throw new FinanceRefusalException('statement_cashbook_posting_failed','The original Teacher statement cashbook entry is not an Iran TOM expense',array('statement_id'=>(int)($reversal['statement_id']??0)));
+            $amount=$this->positive($reversal['amount_minor']??0,'Teacher statement reversal amount');
+            if($amount!==(int)$original->amount_minor)throw new FinanceRefusalException('statement_cashbook_posting_failed','The reversal amount must equal the original Teacher statement cashbook entry',array('statement_id'=>(int)($reversal['statement_id']??0)));
+            if($this->repository->isReversed($originalId))throw new FinanceRefusalException('statement_cashbook_posting_failed','The original Teacher statement cashbook entry is already reversed',array('statement_id'=>(int)($reversal['statement_id']??0)));
+            $account=OperationalCashRule::account('iran');
+            $row=$this->repository->account('iran',true);
+            if(!$row)throw new FinanceRefusalException('statement_cashbook_posting_failed','The Iran cashbook account is not installed',array('statement_id'=>(int)($reversal['statement_id']??0)));
+            $account['id']=(int)$row->id;
+            $date=$this->transactionDate($reversal['transaction_date']??null);
+            $now=gmdate('Y-m-d H:i:s');
+            $description=trim((string)($reversal['description']??('Reversal of Teacher statement payment transaction #'.$originalId)));
+            $transactionId=$this->repository->insert('finance_cash_transactions',array(
+                'uid'=>Identifier::uid(),
+                'account_id'=>(int)$account['id'],
+                'account_key'=>$account['key'],
+                'currency'=>$account['currency'],
+                'transaction_date'=>$date,
+                'transaction_kind'=>'reversal',
+                'direction'=>-(int)$original->direction,
+                'amount_minor'=>$amount,
+                'category'=>$original->category===null?null:OperationalCashRule::optionalText($original->category,100),
+                'description'=>OperationalCashRule::text($description,500,'Describe the payment reversal in 500 characters or fewer'),
+                'transfer_id'=>null,
+                'transfer_leg'=>null,
+                'opening_slot'=>null,
+                'reverses_transaction_id'=>$originalId,
+                'reason_code'=>'data_entry_correction',
+                'evidence_channel'=>'document_reference',
+                'evidence_reference'=>OperationalCashRule::optionalText($sourceUid,191),
+                'evidence_reference_digest'=>FinanceIdempotency::evidence($sourceUid),
+                'evidence_at'=>$now,
+                'recorded_at'=>$now,
+                'recorded_by'=>0,
+                'rule_version'=>OperationalCashRule::RULE_VERSION,
+                'created_at'=>$now,
+                'created_by'=>0,
+            ));
+            return array('state'=>'recorded','transaction_id'=>$transactionId,'reversed_transaction_id'=>$originalId);
+        }catch(FinanceRefusalException $error){
+            throw $error;
+        }catch(\Throwable $error){
+            throw new FinanceRefusalException('statement_cashbook_posting_failed','The Teacher statement reversal cashbook posting failed and the reversal was rolled back',array('statement_id'=>(int)($reversal['statement_id']??0)),$error);
+        }
     }
 
     /** Post a manually entered invoice or payment in either operating account. */

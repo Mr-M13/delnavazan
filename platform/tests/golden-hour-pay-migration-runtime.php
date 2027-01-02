@@ -52,11 +52,11 @@ $assert($wpdb->insert($p . 'finance_settings', array(
     'created_at' => $now, 'created_by' => 1, 'updated_at' => $now, 'updated_by' => 1,
 )) === 1, 'Legacy unreadable-window fixture insert failed');
 $wpdb->query("DROP TABLE IF EXISTS {$p}finance_golden_hour_details");
-$done = array_values(array_filter((array) get_option('dzn_platform_completed_migrations', array()), static fn($id) => !in_array($id, array('058_golden_hour_pay_snapshot_details','059_golden_hour_iran_global','088_golden_hour_window_definition_repair','105_remuneration_agreements'), true)));
+$done = array_values(array_filter((array) get_option('dzn_platform_completed_migrations', array()), static fn($id) => !in_array($id, array('058_golden_hour_pay_snapshot_details','059_golden_hour_iran_global','088_golden_hour_window_definition_repair','105_remuneration_agreements','106_statement_lifecycle_authority'), true)));
 update_option('dzn_platform_completed_migrations', $done, false);
 update_option('dzn_platform_schema_version', '56', false);
 Migrator::maybe_upgrade();
-$assert((string) get_option('dzn_platform_schema_version') === '68', 'The migration must reach the current schema');
+$assert((string) get_option('dzn_platform_schema_version') === '69', 'The migration must reach the current schema');
 $detail = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_golden_hour_details WHERE snapshot_id=%d AND snapshot_correction_id=0", 9950001));
 $assert($detail !== null, 'The legacy lesson-level record must move into the dedicated detail table');
 $assert((int) $detail->base_amount_minor === 4000 && (int) $detail->total_bonus_minor === 800 && (int) $detail->committed_total_minor === 4800, 'The migration must preserve the committed amounts without recalculation.');

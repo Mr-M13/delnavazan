@@ -53,15 +53,15 @@ final class FinanceRule {
     public const COMMAND_SUCCESS_STATES=array(
         'record'=>'recorded','capture'=>'recorded','correct_snapshot'=>'recorded','evaluate'=>'recorded',
         'override'=>'recorded','draft'=>'recorded','resolve_exception'=>'recorded','run'=>'completed',
-        'close'=>'closed','issue'=>'issued','supersede'=>'superseded','withdraw'=>'withdrawn','record_payment'=>'paid',
-        'reverse_payment'=>'reversed',
+        'close'=>'closed','issue'=>'issued','supersede'=>'superseded','withdraw'=>'withdrawn','record_payment'=>'recorded',
+        'reverse_payment'=>'recorded','record_adjustment'=>'recorded','reopen'=>'draft','regenerate_draft'=>'recorded',
     );
     /** §15.8: the one declared state of a refused command row, with its `NULL` typed result and reason. */
     public const COMMAND_REFUSAL_STATE='refused';
     /** §15.8: a run that cannot hydrate its scope is recorded `failed` rather than silently skipped. */
     public const COMMAND_FAILED_STATE='failed';
     /** Every state a command table row may carry: the declared successes plus the two terminal states. */
-    public const COMMAND_RESULT_STATES=array('recorded','completed','closed','issued','paid','reversed','superseded','withdrawn','failed','refused');
+    public const COMMAND_RESULT_STATES=array('recorded','completed','closed','draft','issued','paid','reversed','superseded','withdrawn','failed','refused');
 
     /** §15.3: the declared success state of one mutating Finance operation. */
     public static function commandSuccessState(string $operation):string{
@@ -82,7 +82,12 @@ final class FinanceRule {
      */
     public static function commandOutcomeStates(string $operation):array{
         $success=self::commandSuccessState($operation);
-        return $operation==='run'?array($success,self::COMMAND_FAILED_STATE):array($success);
+        if($operation==='run')return array($success,self::COMMAND_FAILED_STATE);
+        // Pre-FIN-014 command rows recorded the statement terminal state as the payment/reversal
+        // outcome. New commands record the operation-level `recorded` state; both shapes replay.
+        if($operation==='record_payment')return array($success,'paid');
+        if($operation==='reverse_payment')return array($success,'reversed');
+        return array($success);
     }
 
     /**
@@ -130,6 +135,7 @@ final class FinanceRule {
         'finance_statement_commands'=>array(
             'draft'=>array('result_statement_id'),'issue'=>array('result_statement_id'),
             'withdraw'=>array('result_statement_id'),'supersede'=>array('result_statement_id'),'record_payment'=>array('result_statement_id'),
+            'reverse_payment'=>array('result_statement_id'),'record_adjustment'=>array('result_statement_id'),'reopen'=>array('result_statement_id'),'regenerate_draft'=>array('result_statement_id'),
         ),
         'finance_reconciliation_commands'=>array(
             'run'=>array('result_run_id'),
@@ -181,7 +187,11 @@ final class FinanceRule {
     /** §5.2 statement state. */
     public const STATEMENT_STATES=array('draft','issued','paid','reversed','superseded','withdrawn');
     /** §5.2 statement event type. Email events are delivery facts, so they never transition the statement. */
-    public const STATEMENT_EVENT_TYPES=array('drafted','issued','payment_recorded','payment_reversed','superseded','withdrawn','email_queued','email_transport_accepted','email_failed');
+    public const STATEMENT_EVENT_TYPES=array('drafted','issued','payment_recorded','payment_reversed','statement_reopened','adjustment_recorded','superseded','withdrawn','email_queued','email_transport_accepted','email_failed');
+    /** FIN-014: declared signed adjustment kinds. `debit` increases the effective payable; `credit` reduces it. */
+    public const STATEMENT_ADJUSTMENT_TYPES=array('debit','credit');
+    /** FIN-014: lifecycle event types that alter the recorded settlement balance and version lineage. */
+    public const STATEMENT_BALANCE_EVENT_TYPES=array('payment_recorded','payment_reversed','adjustment_recorded');
     /**
      * The statement-email facts recorded on `finance_statement_events`.
      *
@@ -218,7 +228,7 @@ final class FinanceRule {
     );
 
     /** §13.1: the declared Finance tables, including the later golden-hour snapshot-detail table. */
-    public const TABLES=array('finance_policy_roots','finance_teacher_roots','finance_policies','finance_policy_commands','finance_teacher_rates','finance_teacher_rate_events','finance_teacher_rate_commands','finance_lesson_snapshots','finance_snapshot_corrections','finance_snapshot_commands','finance_payability_evaluations','finance_payability_overrides','finance_payability_commands','finance_statements','finance_statement_lines','finance_statement_events','finance_statement_commands','finance_reconciliation_runs','finance_reconciliation_findings','finance_reconciliation_commands','finance_exceptions','finance_golden_hour_details','finance_manual_refund_reservations','finance_manual_refund_events','finance_statement_email_intents','finance_statement_email_attempts','finance_statement_batch_runs','finance_notification_intents','finance_remuneration_agreements','finance_remuneration_agreement_events','finance_remuneration_agreement_commands');
+    public const TABLES=array('finance_policy_roots','finance_teacher_roots','finance_policies','finance_policy_commands','finance_teacher_rates','finance_teacher_rate_events','finance_teacher_rate_commands','finance_lesson_snapshots','finance_snapshot_corrections','finance_snapshot_commands','finance_payability_evaluations','finance_payability_overrides','finance_payability_commands','finance_statements','finance_statement_lines','finance_statement_events','finance_statement_commands','finance_statement_versions','finance_statement_event_cash_links','finance_reconciliation_runs','finance_reconciliation_findings','finance_reconciliation_commands','finance_exceptions','finance_golden_hour_details','finance_manual_refund_reservations','finance_manual_refund_events','finance_statement_email_intents','finance_statement_email_attempts','finance_statement_batch_runs','finance_notification_intents','finance_remuneration_agreements','finance_remuneration_agreement_events','finance_remuneration_agreement_commands');
     /** §13.1: the five tables addressed by a stable public handle. */
     public const HANDLE_TABLES=array('finance_teacher_rates','finance_lesson_snapshots','finance_statements','finance_reconciliation_runs','finance_exceptions');
     /** §15.7: the two pre-existing infrastructure seams this phase may write, insert-only. */
@@ -250,6 +260,8 @@ final class FinanceRule {
      * re-proved from storage. It bound neither the owner nor the timezone representation, which is
      * exactly the gap v2 closes; a v1 row is never re-written into v2 by this change.
      */
+    /** FIN-014: immutable statement version snapshot digest fields. */
+    public const STATEMENT_VERSION_DIGEST_FIELDS=array('statement_id','version_number','state','currency','payable_amount_minor','adjustments_net_minor','net_paid_minor','effective_payable_minor','outstanding_minor','credit_minor','line_count','lines_digest','derivation_digest','source_version_id','event_id','issued_at');
     public const STATEMENT_LEGACY_DIGEST_FIELDS=array('period_start_utc','period_end_utc','currency','statement_version','rule_version','line_count','payable_amount_minor','excluded_archived_count','lines');
     /** §12.2: the declared digest field order of a snapshot correction. */
     public const CORRECTION_DIGEST_FIELDS=array('snapshot_id','lesson_id','corrected_rate_id','corrected_rate_version','corrected_rate_amount_minor','corrected_currency','corrected_derived_amount_minor','intro_policy_key','intro_policy_version','prior_snapshot_digest');
@@ -280,6 +292,8 @@ final class FinanceRule {
         'statement_owner_mismatch',
         'statement_timezone_representation_invalid','statement_payment_instant_invalid','statement_payment_evidence_invalid','lesson_stated_twice','lesson_not_finalised_in_period',
         'delivery_correction_propagation_failed','currency_mismatch_for_statement','upstream_aggregate_invalid','reconciliation_finding_open',
+        'statement_reopen_conflict','statement_adjustment_invalid','statement_adjustment_exceeds_effective_payable','statement_cashbook_link_missing',
+        'statement_cashbook_currency_unsupported','statement_cashbook_posting_failed',
     );
 
     /** Reconciliation finding codes written to `finance_reconciliation_findings.finding_code` (contract §5.2.1, 21 members). */

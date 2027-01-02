@@ -702,6 +702,8 @@ jobs:
           php platform/tests/finance-statement-template-unit.php
           php platform/tests/intro-payment-unit.php
           php platform/tests/finance-administration-contract.php
+          php platform/tests/statement-lifecycle-unit.php
+          php platform/tests/statement-lifecycle-contract.php
           php platform/tests/finance-management-view-unit.php
           php platform/tests/finance-management-view-contract.php
           php platform/tests/finance-payment-completion-contract.php
@@ -1620,6 +1622,12 @@ jobs:
           DZN_COMPOSE_PROJECT: dzn-finance-runtime
           DZN_WP_PORT: 18085
         run: platform/runtime/bin/run-teacher-statement-runtime.sh
+      - name: Run statement lifecycle, cashbook linkage and race lifecycle
+        env:
+          DZN_RUNTIME_STATE_DIR: /tmp/dzn-finance-runtime
+          DZN_COMPOSE_PROJECT: dzn-finance-runtime
+          DZN_WP_PORT: 18085
+        run: platform/runtime/bin/run-finance-statement-lifecycle-runtime.sh
       - name: Run finance introductory Lesson context lifecycle
         env:
           DZN_RUNTIME_STATE_DIR: /tmp/dzn-finance-runtime

@@ -124,7 +124,7 @@ $format_percentage = static function ( int $basis_points ): string {
 <section class="dzn-tp-section" aria-labelledby="teacher-finance">
 	<h2 id="teacher-finance">صورت‌حساب‌ها</h2>
 	<?php if ( 'available' === $state && $statements ) : ?>
-		<?php $payment_labels = array( 'paid' => 'پرداخت شده', 'unpaid' => 'در انتظار پرداخت' ); ?>
+		<?php $payment_labels = array( 'paid' => 'پرداخت شده', 'unpaid' => 'در انتظار پرداخت', 'partially_paid' => 'پرداخت جزئی', 'reversed' => 'برگشت داده شده' ); ?>
 		<?php if ( 'queued' === sanitize_key( (string) ( $_GET['statement_email'] ?? '' ) ) ) : ?><p class="dzn-tp-action-status" role="status">صورت‌حساب برای ارسال به ایمیل شما در صف قرار گرفت.</p><?php elseif ( 'failed' === sanitize_key( (string) ( $_GET['statement_email'] ?? '' ) ) ) : ?><p class="dzn-tp-action-status" role="alert">ارسال ایمیل صورت‌حساب در حال حاضر ممکن نشد.</p><?php endif; ?>
 		<ul class="dzn-tp-rule-list dzn-tp-statements">
 			<?php foreach ( $statements as $statement ) : ?>

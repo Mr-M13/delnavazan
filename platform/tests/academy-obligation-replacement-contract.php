@@ -32,10 +32,10 @@ $attendanceReview = $read('src/Core/Application/CanonicalAttendanceReviewQueueRe
 $refusalRead = $read('src/Core/Infrastructure/Repository/CanonicalAttendanceRepository.php');
 
 // Schema 67 is canonically deployed and verified in production. The current unreleased baseline is
-// Schema 68 (migration 105 for FIN-016 remuneration agreements); the owed replacement slice itself
+// Schema 69 (migration 105 for FIN-016 remuneration agreements); the owed replacement slice itself
 // still adds no schema migration beyond that baseline.
-$expect(str_contains($plugin, "DZN_PLATFORM_SCHEMA_VERSION', '68'"), 'The owed replacement slice must track the current Schema 68 baseline');
-$expect(!str_contains($read('src/Core/Infrastructure/Migration/Migrator.php'), '106_'), 'The owed replacement slice must not introduce a migration beyond the Schema 68 baseline');
+$expect(str_contains($plugin, "DZN_PLATFORM_SCHEMA_VERSION', '69'"), 'The owed replacement slice must track the current Schema 69 baseline');
+$expect(!str_contains($read('src/Core/Infrastructure/Migration/Migrator.php'), '107_'), 'The owed replacement slice must not introduce a migration beyond the Schema 69 baseline');
 
 // Distinct Phase-O provenance: never the Phase-M Student allowance path.
 $expect(str_contains($authorityValidator, "'owed_replacement'") && str_contains($authorityValidator, 'CanonicalOwedReplacementValidator::valid'), 'The canonical Lesson validator must own a distinct owed-replacement provenance branch');

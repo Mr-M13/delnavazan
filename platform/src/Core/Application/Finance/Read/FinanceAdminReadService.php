@@ -229,7 +229,7 @@ final class FinanceAdminReadService {
                     COUNT(DISTINCT CASE WHEN event.event_type='payment_recorded' THEN statement.teacher_id END) teachers
              FROM {$this->p}finance_statement_events event
              INNER JOIN {$this->p}finance_statements statement ON statement.id=event.statement_id
-             WHERE event.event_type IN ('payment_recorded','payment_reversed') AND event.to_state IN ('paid','reversed')
+             WHERE event.event_type IN ('payment_recorded','payment_reversed')
                AND event.occurred_at>=%s AND event.occurred_at<%s
              GROUP BY COALESCE(event.currency,statement.currency)",
             $start, $end

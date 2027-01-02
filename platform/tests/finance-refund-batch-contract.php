@@ -36,7 +36,7 @@ $contains($repository, array('teachersWithWork', 'hasEmailEvent', 'canonical_les
 
 // The declared vocabulary and the written ledger are one fact: every email event carries its real state.
 $contains($rule, array(
-    "STATEMENT_EVENT_TYPES=array('drafted','issued','payment_recorded','payment_reversed','superseded','withdrawn','email_queued','email_transport_accepted','email_failed')",
+    "STATEMENT_EVENT_TYPES=array('drafted','issued','payment_recorded','payment_reversed','statement_reopened','adjustment_recorded','superseded','withdrawn','email_queued','email_transport_accepted','email_failed')",
     "STATEMENT_EMAIL_EVENT_TYPES=array('email_queued','email_transport_accepted','email_failed')",
 ), 'The declared statement-event vocabulary must include the email facts the ledger actually records');
 $assert(!str_contains($repository, "event_type='emailed'") && !str_contains($readService, "'emailed'"), 'No statement-email query may name an event type the ledger never writes');

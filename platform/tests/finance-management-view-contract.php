@@ -114,7 +114,7 @@ $assert(str_contains($service, "WHERE statement.state='issued'") && !str_contain
 $assert(str_contains($receipts, "if (\$wpdb->last_error !== '') throw new \RuntimeException('student_receipts_unavailable');") && str_contains($receipts, "if (\$wpdb->last_error !== '') throw new \RuntimeException('student_refunds_unavailable');"), 'Student receipts report must fail closed on read errors so downstream views report read_failed instead of zeros');
 
 // No migration or schema change is required; existing four tabs are preserved.
-$assert(str_contains($platform, "DZN_PLATFORM_SCHEMA_VERSION', '68'"), 'The read-only view must track the current platform schema baseline (68) without adding its own migration');
+$assert(str_contains($platform, "DZN_PLATFORM_SCHEMA_VERSION', '69'"), 'The read-only view must track the current platform schema baseline (69) without adding its own migration');
 $assert(!str_contains($service, 'Migrator') && !str_contains($finance, 'install_finance_management'), 'The read-only view must not add a migration');
 $assert(str_contains($menu, 'One Finance page with five tabs'), 'Finance navigation comment must reflect the five tabs');
 foreach (array("self::TAB_PAYMENTS => 'Student payments'", "self::TAB_STATEMENTS => 'Teacher payments'", "self::TAB_LEDGER => 'Academy ledger'", "self::TAB_SETTINGS => 'Settings'") as $existingTab) {

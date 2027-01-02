@@ -106,6 +106,7 @@ final class TeacherStatementService {
             // Gate 1–2: the statement is a draft and its recorded totals still equal a fresh derivation.
             if((string)$statement->state!=='draft')throw new FinanceRefusalException('statement_state_transition_conflict','Only a draft statement can be issued (current state: '.(string)$statement->state.')',$scope);
             FinanceStatementIntegrity::assertTotals($statementId,$this->statements,$this->snapshots,$this->evaluations);
+            FinanceStatementIntegrity::assertLifecycle($statementId,$this->statements);
             // Gate 3: the period has elapsed.
             if((string)$statement->period_end_utc>$now)throw new FinanceRefusalException('statement_period_not_elapsed','A statement covers an interval that has already happened',$scope);
             // Gate 8: the recorded timezone triple is fully recorded and still in force.
@@ -146,7 +147,10 @@ final class TeacherStatementService {
             if($this->statements->statedElsewhere((int)$statement->teacher_id,array_keys($stated),$statementId)!==array())throw new FinanceRefusalException('lesson_stated_twice','A live statement of this Teacher already states one of these Lessons',$scope);
             if($this->statements->issue($statementId,$actor,$now)!==1)throw new FinanceRefusalException('statement_state_transition_conflict','The issuance lost its compare-and-swap against the current state',$scope);
             FinanceSupport::audit('finance_statements',$statementId,'issue',$actor,$digest,null,$now,null);
-            $this->statements->insertEvent(array('statement_id'=>$statementId,'event_sequence'=>$this->statements->nextEventSequence($statementId),'event_type'=>'issued','from_state'=>'draft','to_state'=>'issued','superseded_by_statement_id'=>null,'reason_code'=>'operator_decision','evidence_channel'=>'authenticated_platform','evidence_reference_digest'=>FinanceIdempotency::evidence('finance-issue-'.$digest),'evidence_at'=>$now,'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor));
+            $issueEventId=$this->statements->insertEvent(array('statement_id'=>$statementId,'event_sequence'=>$this->statements->nextEventSequence($statementId),'event_uid'=>Identifier::uid(),'event_type'=>'issued','from_state'=>'draft','to_state'=>'issued','superseded_by_statement_id'=>null,'reason_code'=>'operator_decision','evidence_channel'=>'authenticated_platform','evidence_reference_digest'=>FinanceIdempotency::evidence('finance-issue-'.$digest),'evidence_at'=>$now,'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor));
+            $predecessorVersionId=null;
+            if($statement->superseded_statement_id!==null){$predecessorVersion=$this->statements->latestVersion((int)$statement->superseded_statement_id);if($predecessorVersion)$predecessorVersionId=(int)$predecessorVersion->id;}
+            $this->statements->appendVersion($statementId,$issueEventId,$actor,$now,$predecessorVersionId);
             FinanceSupport::outboxIntent('finance_statements',$statementId,'TEACHER_STATEMENT_ISSUED',$now);
             $commandId=$this->statements->insertCommand($command);
             return array('statement_id'=>$statementId,'state'=>'issued','issued_at'=>$now,'issued_by'=>$actor,'command_id'=>$commandId);
@@ -172,10 +176,56 @@ final class TeacherStatementService {
             if((string)$statement->state!=='draft')throw new FinanceRefusalException('statement_state_transition_conflict','Only a draft statement can be withdrawn (current state: '.(string)$statement->state.')',$scope);
             $proof=FinanceSupport::evidence($input);
             if($this->statements->withdraw($statementId,$actor,$now)!==1)throw new FinanceRefusalException('statement_state_transition_conflict','The withdrawal lost its compare-and-swap against the current state',$scope);
-            $this->statements->insertEvent(array('statement_id'=>$statementId,'event_sequence'=>$this->statements->nextEventSequence($statementId),'event_type'=>'withdrawn','from_state'=>'draft','to_state'=>'withdrawn','superseded_by_statement_id'=>null,'reason_code'=>$reason,'evidence_channel'=>$proof['channel'],'evidence_reference_digest'=>$proof['digest'],'evidence_at'=>$proof['at'],'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor));
+            $withdrawEventId=$this->statements->insertEvent(array('statement_id'=>$statementId,'event_sequence'=>$this->statements->nextEventSequence($statementId),'event_uid'=>Identifier::uid(),'event_type'=>'withdrawn','from_state'=>'draft','to_state'=>'withdrawn','superseded_by_statement_id'=>null,'reason_code'=>$reason,'evidence_channel'=>$proof['channel'],'evidence_reference_digest'=>$proof['digest'],'evidence_at'=>$proof['at'],'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor));
+            if($this->statements->latestVersion($statementId)!==null)$this->statements->appendVersion($statementId,$withdrawEventId,$actor,$now);
             FinanceSupport::audit('finance_statements',$statementId,'withdraw',$actor,$digest,$reason,$now,null);
             $commandId=$this->statements->insertCommand($command);
             return array('statement_id'=>$statementId,'state'=>'withdrawn','command_id'=>$commandId);
+        });
+    }
+
+    /**
+     * FIN-014 controlled draft regeneration: create a fresh draft from current facts and withdraw
+     * the previous draft in one locked command, preserving every prior draft line and audit record.
+     *
+     * The old draft is never rewritten or deleted; its immutable lines stay historical evidence and
+     * the fresh draft names it as its predecessor so version lineage remains explicit.
+     */
+    public function regenerateDraft(int $statementId,string $rawKey):array{
+        FinanceSupport::requireCapability(self::CAPABILITY);
+        $actor=FinanceSupport::actor();$now=FinanceSupport::now();$digest=FinanceSupport::key($rawKey);
+        $hint=$this->statements->byId($statementId);
+        if(!$hint)throw new FinanceRefusalException('finance_parent_not_live','The statement does not exist');
+        $teacherId=(int)$hint->teacher_id;
+        $payload=FinanceSupport::payload(array('statement_id'=>$statementId,'operation'=>'regenerate_draft'));
+        $command=array('command_domain'=>FinanceRule::DOMAIN,'operation'=>'regenerate_draft','command_key_digest'=>$digest,'command_payload_digest'=>$payload,'teacher_id'=>$teacherId,'statement_id'=>$statementId,'result_state'=>FinanceRule::commandSuccessState('regenerate_draft'),'result_statement_id'=>null,'reason_code'=>'operator_decision','created_at'=>$now,'created_by'=>$actor);
+        $lock=static fn()=>FinanceSupport::lockPolicyRootThenTeacher($teacherId,$actor);
+        return FinanceSupport::runCommand($lock,'finance_statement_commands',$command,function()use($statementId,$teacherId,$actor,$now,$digest,$payload,$hint,&$command){
+            if($existing=$this->statements->command($digest)){
+                if(!hash_equals((string)$existing->command_payload_digest,$payload))throw new FinanceRefusalException('command_replay_conflict','The replay payload differs from the recorded draft regeneration command');
+                FinanceSupport::assertReplayState($existing,'regenerate_draft');
+                FinanceSupport::assertReplayResultShape($existing,'finance_statement_commands','regenerate_draft');
+                $newStatement=FinanceSupport::replayResultRow((int)$existing->result_statement_id,fn(int $id)=>$this->statements->byId($id,true),array('teacher_id'=>$teacherId,'state'=>'draft','superseded_statement_id'=>$statementId,'period_start_utc'=>(string)$hint->period_start_utc,'period_end_utc'=>(string)$hint->period_end_utc),'finance_statements');
+                $oldStatement=$this->statements->byId($statementId,true);
+                if(!$oldStatement||(string)$oldStatement->state!=='withdrawn')throw new FinanceRefusalException('command_replay_conflict','A replayed draft regeneration no longer names a withdrawn predecessor');
+                return array('statement_id'=>(int)$newStatement->id,'teacher_id'=>(int)$newStatement->teacher_id,'statement_version'=>(int)$newStatement->statement_version,'currency'=>(string)$newStatement->currency,'state'=>'draft','regenerated_from_statement_id'=>$statementId,'idempotent'=>true,'command_id'=>(int)$existing->id);
+            }
+            $predecessor=$this->statements->byId($statementId,true);
+            if(!$predecessor)throw new FinanceRefusalException('finance_parent_not_live','The statement does not exist');
+            $scope=array('teacher_id'=>(int)$predecessor->teacher_id,'statement_id'=>$statementId);
+            if((string)$predecessor->state!=='draft')throw new FinanceRefusalException('statement_state_transition_conflict','Only a draft statement can be regenerated (current state: '.(string)$predecessor->state.')',$scope);
+            if($this->statements->hasPaymentEvents($statementId)||$this->statements->hasAdjustmentEvents($statementId))throw new FinanceRefusalException('statement_state_transition_conflict','A draft statement with recorded settlement events cannot be regenerated',$scope);
+            FinanceStatementIntegrity::assertTotals($statementId,$this->statements,$this->snapshots,$this->evaluations);
+            FinanceStatementIntegrity::assertLifecycle($statementId,$this->statements);
+            $binding=$this->supersessionBinding($predecessor,$now);
+            $built=$this->buildDraft((int)$predecessor->teacher_id,(string)$predecessor->period_start_utc,(string)$predecessor->period_end_utc,$statementId,$actor,$now,$digest,$binding);
+            if($this->statements->withdraw($statementId,$actor,$now)!==1)throw new FinanceRefusalException('statement_state_transition_conflict','The draft regeneration lost its compare-and-swap against the predecessor state',$scope);
+            $withdrawEventId=$this->statements->insertEvent(array('statement_id'=>$statementId,'event_sequence'=>$this->statements->nextEventSequence($statementId),'event_uid'=>Identifier::uid(),'command_key_digest'=>$digest,'event_type'=>'withdrawn','from_state'=>'draft','to_state'=>'withdrawn','superseded_by_statement_id'=>null,'reason_code'=>'operator_decision','evidence_channel'=>'authenticated_platform','evidence_reference_digest'=>FinanceIdempotency::evidence('finance-regenerate-'.$digest),'evidence_at'=>$now,'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor));
+            if($this->statements->latestVersion($statementId)!==null)$this->statements->appendVersion($statementId,$withdrawEventId,$actor,$now);
+            FinanceSupport::audit('finance_statements',$statementId,'regenerate_draft',$actor,$digest,'operator_decision',$now,null);
+            $command['result_statement_id']=(int)$built['statement_id'];
+            $commandId=$this->statements->insertCommand($command);
+            return $built+array('regenerated_from_statement_id'=>$statementId,'command_id'=>$commandId);
         });
     }
 
@@ -195,7 +245,13 @@ final class TeacherStatementService {
             $predecessor=$this->statements->byId($statementId,true);
             if(!$predecessor)throw new FinanceRefusalException('finance_parent_not_live','The statement does not exist');
             $scope=array('teacher_id'=>(int)$predecessor->teacher_id,'statement_id'=>$statementId);
-            if((string)$predecessor->state!=='issued')throw new FinanceRefusalException('statement_state_transition_conflict','Only an issued statement can be superseded (current state: '.(string)$predecessor->state.')',$scope);
+            $predecessorState=(string)$predecessor->state;
+            $reopenedDraft=$predecessorState==='draft'&&$this->statements->hasEventType($statementId,'statement_reopened');
+            if($predecessorState!=='issued'&&!$reopenedDraft)throw new FinanceRefusalException('statement_state_transition_conflict','Only an issued statement or a controllably reopened draft can be superseded (current state: '.$predecessorState.')',$scope);
+            if($this->statements->hasPaymentEvents($statementId))throw new FinanceRefusalException('statement_state_transition_conflict','A statement with recorded payments cannot be superseded; reverse the exact payment event instead',$scope);
+            if($this->statements->hasAdjustmentEvents($statementId))throw new FinanceRefusalException('statement_state_transition_conflict','A statement with recorded adjustments cannot be superseded; preserve the adjustment evidence through the controlled lifecycle instead',$scope);
+            FinanceStatementIntegrity::assertTotals($statementId,$this->statements,$this->snapshots,$this->evaluations);
+            FinanceStatementIntegrity::assertLifecycle($statementId,$this->statements);
             // A committed attendance/delivery correction may have left an effective payability
             // evaluation naming the previous outcome because the issued statement guard blocked
             // its re-derivation. Superseding is the controlled lifecycle step that releases that
@@ -212,8 +268,18 @@ final class TeacherStatementService {
                 $this->payability->rederiveAfterDeliveryChangeWithinTransaction($lineLessonId,(int)$lineOutcome->id,$statementId);
             }
             $built=$this->buildDraft((int)$predecessor->teacher_id,(string)$predecessor->period_start_utc,(string)$predecessor->period_end_utc,$statementId,$actor,$now,$digest,$this->supersessionBinding($predecessor,$now));
-            if($this->statements->supersede($statementId,(int)$built['statement_id'],$actor,$now)!==1)throw new FinanceRefusalException('statement_state_transition_conflict','The supersession lost its compare-and-swap against the current state',$scope);
-            $this->statements->insertEvent(array('statement_id'=>$statementId,'event_sequence'=>$this->statements->nextEventSequence($statementId),'event_type'=>'superseded','from_state'=>'issued','to_state'=>'superseded','superseded_by_statement_id'=>(int)$built['statement_id'],'reason_code'=>$reason,'evidence_channel'=>'authenticated_platform','evidence_reference_digest'=>FinanceIdempotency::evidence('finance-supersede-'.$digest),'evidence_at'=>$now,'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor));
+            $superseded=(int)$built['statement_id'];
+            if($predecessorState==='issued'){
+                $moved=$this->statements->supersede($statementId,$superseded,$actor,$now);
+            }else{
+                $lastIssuedEvent=null;
+                foreach($this->statements->events($statementId,true) as $eventRow)if((string)$eventRow->event_type==='issued')$lastIssuedEvent=$eventRow;
+                if(!$lastIssuedEvent)throw new FinanceRefusalException('statement_derivation_mismatch','A reopened draft has no recorded issuance evidence to preserve',$scope);
+                $moved=$this->statements->supersedeReopened($statementId,$superseded,$actor,$now,(string)$lastIssuedEvent->occurred_at,(int)$lastIssuedEvent->recorded_by);
+            }
+            if($moved!==1)throw new FinanceRefusalException('statement_state_transition_conflict','The supersession lost its compare-and-swap against the current state',$scope);
+            $supersedeEventId=$this->statements->insertEvent(array('statement_id'=>$statementId,'event_sequence'=>$this->statements->nextEventSequence($statementId),'event_uid'=>Identifier::uid(),'event_type'=>'superseded','from_state'=>$predecessorState,'to_state'=>'superseded','superseded_by_statement_id'=>$superseded,'reason_code'=>$reason,'evidence_channel'=>'authenticated_platform','evidence_reference_digest'=>FinanceIdempotency::evidence('finance-supersede-'.$digest),'evidence_at'=>$now,'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor));
+            $this->statements->appendVersion($statementId,$supersedeEventId,$actor,$now);
             FinanceSupport::audit('finance_statements',$statementId,'supersede',$actor,$digest,$reason,$now,null);
             FinanceSupport::outboxIntent('finance_statements',$statementId,'TEACHER_STATEMENT_SUPERSEDED',$now);
             $command['result_statement_id']=(int)$built['statement_id'];
@@ -312,7 +378,7 @@ final class TeacherStatementService {
             ));
             FinanceSupport::audit('finance_statement_lines',$lineId,'drafted',$actor,$commandDigest,null,$now,null);
         }
-        $this->statements->insertEvent(array('statement_id'=>$statementId,'event_sequence'=>1,'event_type'=>'drafted','from_state'=>null,'to_state'=>'draft','superseded_by_statement_id'=>null,'reason_code'=>'operator_decision','evidence_channel'=>'authenticated_platform','evidence_reference_digest'=>FinanceIdempotency::evidence('finance-draft-'.$commandDigest),'evidence_at'=>$now,'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor));
+        $this->statements->insertEvent(array('statement_id'=>$statementId,'event_sequence'=>1,'event_uid'=>Identifier::uid(),'event_type'=>'drafted','from_state'=>null,'to_state'=>'draft','superseded_by_statement_id'=>null,'reason_code'=>'operator_decision','evidence_channel'=>'authenticated_platform','evidence_reference_digest'=>FinanceIdempotency::evidence('finance-draft-'.$commandDigest),'evidence_at'=>$now,'occurred_at'=>$now,'recorded_at'=>$now,'recorded_by'=>$actor,'created_at'=>$now,'created_by'=>$actor));
         return array('statement_id'=>$statementId,'teacher_id'=>$teacherId,'statement_version'=>$version,'currency'=>$currency,'totals'=>$totals,'timezone_recorded'=>$periodZone!==null,'state'=>'draft');
     }
 

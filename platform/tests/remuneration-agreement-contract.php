@@ -3,7 +3,7 @@
  * Source contract for ORP-FIN-016 / ORP-REM-058 effective-dated Student+Teacher (+Course)
  * remuneration agreements and golden-hour exceptions.
  *
- * It proves Schema 68 / migration 105, the Student+Teacher scope-only authority, append-only
+ * It proves Schema 69 / migration 105, the Student+Teacher scope-only authority, append-only
  * effective-dated history, capability gating, replay/audit evidence, snapshot/golden-hour/correction
  * integration with historical immutability, the administrator form, and preservation of the active
  * DZN-BCP-001 emergency suspension guards.
@@ -30,7 +30,7 @@ $contains = static function (string $source, array $needles, string $message) us
     foreach ($needles as $needle) if (!str_contains($source, $needle)) { $fail[] = $message . ': missing ' . $needle; return; }
 };
 
-$assert(str_contains($plugin, "DZN_PLATFORM_SCHEMA_VERSION', '68'"), 'Schema 68 must be published.');
+$assert(str_contains($plugin, "DZN_PLATFORM_SCHEMA_VERSION', '69'"), 'Schema 69 must be published.');
 $contains($migration, array(
     "'105_remuneration_agreements'", 'install_remuneration_agreements', 'verify_remuneration_agreements_schema',
     'finance_remuneration_agreements', 'finance_remuneration_agreement_events', 'finance_remuneration_agreement_commands',

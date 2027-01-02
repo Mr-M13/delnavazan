@@ -1,7 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Integrations\GoogleWorkspace;
 
-use Delnavazan\Platform\Core\Application\{CanonicalAttendanceIdentityService,CanonicalAttendanceRule,PostIntroPreparationService,ProviderEvidenceSystemActor};
+use Delnavazan\Platform\Core\Application\{CanonicalAttendanceIdentityService,CanonicalAttendanceRule,EmergencySuspensionService,PostIntroPreparationService,ProviderEvidenceSystemActor};
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CanonicalAttendanceRepository,PostIntroRepository};
 
 /**
@@ -68,6 +68,9 @@ final class MeetIntroAttendanceService {
             if(!in_array((string)($classroom->classroom_state??''),array('ready','rescheduled'),true))return array('state'=>'classroom_not_reconcilable','retry'=>false);
             if((string)$classroom->starts_at_utc!==(string)$confirmation->starts_at_utc||(string)$classroom->ends_at_utc!==(string)$confirmation->ends_at_utc){
                 return array('state'=>'classroom_schedule_stale','retry'=>false);
+            }
+            if(EmergencySuspensionService::occurrenceSuspended((int)($confirmation->teacher_id??0),(string)$confirmation->starts_at_utc,(string)$confirmation->ends_at_utc)){
+                return array('state'=>'bcp_suspension_active','retry'=>false);
             }
             $records=$this->evidence->recordsForOccurrence($classroom,$confirmation);
             if($records===array())return array('state'=>'conference_record_required','retry'=>false);

@@ -111,6 +111,7 @@ add_action( 'plugins_loaded', static function () {
 	Delnavazan\Platform\Admin\Controller\RecordingNoticeAdminController::register();
 	Delnavazan\Platform\Admin\Controller\PoliciesController::register();
 	Delnavazan\Platform\Admin\Controller\ConfigurationCentreController::register();
+	Delnavazan\Platform\Admin\Controller\EmergencyContinuityController::register();
 	Delnavazan\Platform\Core\Configuration\ConfigurationRuntime::register();
 	// Retired LiveKit recording operations no longer register an administration route. The
 	// control-plane service and RecordingOperationsReadService remain available to the existing

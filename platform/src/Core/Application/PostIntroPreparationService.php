@@ -350,6 +350,9 @@ final class PostIntroPreparationService {
         if ((int) get_current_user_id() < 1 || (int) get_current_user_id() !== PostIntroSystemActor::ensure()) throw new \RuntimeException('Unauthorized');
         $confirmation = $this->repository->confirmationByUid($confirmationUid);
         if (!$confirmation) throw new \InvalidArgumentException('intro_booking_not_found');
+        if (EmergencySuspensionService::occurrenceSuspended((int) ($confirmation->teacher_id ?? 0), (string) $confirmation->starts_at_utc, (string) $confirmation->ends_at_utc)) {
+            throw new \InvalidArgumentException('intro_suspended_under_bcp_001');
+        }
         $note = 'Automatically recorded as delivered: the class ended and no qualifying Google Meet participant evidence was available within the '
             . (self::AUTOMATIC_COMPLETION_GRACE_SECONDS / 60) . '-minute assessment deadline.';
         $recorded = $this->recordOutcome($confirmation, self::OUTCOME_DELIVERED, $note, self::SOURCE_AUTOMATIC, (int) get_current_user_id());

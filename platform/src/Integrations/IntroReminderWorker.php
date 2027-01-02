@@ -32,6 +32,7 @@ final class IntroReminderWorker {
         if(!is_object($wpdb))return $result;
         $p=$wpdb->prefix.'dzn_';
         $leadSeconds=\Delnavazan\Platform\Core\Configuration\ConfigurationRuntime::reminderLeadSeconds('intro',self::LEAD_SECONDS);
+        $exclusion=\Delnavazan\Platform\Core\Application\EmergencySuspensionService::sqlProtectedExclusion('c.teacher_id','c.starts_at_utc','c.ends_at_utc');
         $rows=$wpdb->get_results($wpdb->prepare(
             "SELECT c.id confirmation_id,c.delivery_id,c.booking_request_id
                FROM {$p}booking_request_confirmations c
@@ -43,8 +44,9 @@ final class IntroReminderWorker {
                 AND r.resolution_state='teacher_confirmed'
                 AND r.privacy_erased_at IS NULL
                 AND NOT EXISTS (SELECT 1 FROM {$p}booking_request_student_notifications n WHERE n.delivery_id=c.delivery_id AND n.notification_kind=%s)
+                {$exclusion['sql']}
               ORDER BY c.starts_at_utc ASC LIMIT %d",
-            $leadSeconds,self::KIND,self::BATCH
+            ...array_merge(array($leadSeconds,self::KIND),$exclusion['args'],array(self::BATCH))
         ));
         if(!is_array($rows))return $result;
         $now=gmdate('Y-m-d H:i:s');

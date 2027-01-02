@@ -12,6 +12,7 @@ use Delnavazan\Platform\Core\Application\BookingRequestSlotConflictException;
 use Delnavazan\Platform\Core\Application\BookingRequestInstrumentEnrolmentException;
 use Delnavazan\Platform\Core\Application\IdempotencyConflictException;
 use Delnavazan\Platform\Core\Application\BookingRequestRateLimitException;
+use Delnavazan\Platform\Core\Application\EmergencySuspensionService;
 
 final class BookingRequestRestController {
     private const CSRF_COOKIE = 'dzn_booking_csrf';
@@ -78,6 +79,9 @@ final class BookingRequestRestController {
             $password = isset( $payload['account_password'] ) && is_string( $payload['account_password'] ) ? $payload['account_password'] : '';
             $confirmation = isset( $payload['account_password_confirmation'] ) && is_string( $payload['account_password_confirmation'] ) ? $payload['account_password_confirmation'] : '';
             unset( $payload['account_password'], $payload['account_password_confirmation'] );
+            if ( EmergencySuspensionService::intakePaused() ) {
+                return new \WP_REST_Response( array( 'success' => false, 'code' => 'booking_intake_suspended', 'message' => 'درخواست کلاس آشنایی موقتاً متوقف شده است؛ لطفاً بعداً دوباره تلاش کنید.' ), 503 );
+            }
             $limiter = new BookingRequestRateLimiter();
             $result = ( new BookingStudentAccountService() )->submit(
                 $payload,

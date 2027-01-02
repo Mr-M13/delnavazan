@@ -38,6 +38,7 @@ final class AttendanceEscalationWorker {
     public function run( int $limit = 50 ): array {
         global $wpdb;
         $p    = $wpdb->prefix . 'dzn_';
+        $exclusion = EmergencySuspensionService::sqlProtectedExclusion('l.teacher_id','v.starts_at_utc','v.ends_at_utc');
         $rows = $wpdb->get_results( $wpdb->prepare(
             "SELECT c.id case_id,c.lesson_id,c.schedule_version_id,c.state,
                     v.starts_at_utc,v.ends_at_utc,v.schedule_timezone,
@@ -55,11 +56,10 @@ final class AttendanceEscalationWorker {
               WHERE c.state IN ('open','ready_for_review')
                 AND v.ends_at_utc <= UTC_TIMESTAMP() - INTERVAL %d HOUR
                 AND v.ends_at_utc >  UTC_TIMESTAMP() - INTERVAL %d DAY
+                {$exclusion['sql']}
               ORDER BY v.ends_at_utc ASC
               LIMIT %d",
-            self::TEACHER_AFTER_HOURS,
-            self::LOOKBACK_DAYS,
-            max( 1, min( 200, $limit ) )
+            ...array_merge(array(self::TEACHER_AFTER_HOURS, self::LOOKBACK_DAYS), $exclusion['args'], array(max( 1, min( 200, $limit ) )))
         ) );
         $out = array( 'teacher' => 0, 'admin' => 0, 'skipped' => 0 );
         if ( ! is_array( $rows ) ) {

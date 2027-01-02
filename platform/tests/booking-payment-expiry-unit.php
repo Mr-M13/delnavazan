@@ -14,6 +14,8 @@ namespace {
 
     require_once dirname(__DIR__) . '/src/Core/Support/Identifier.php';
     require_once dirname(__DIR__) . '/src/Core/Infrastructure/Repository/IntroPaymentRepository.php';
+    require_once dirname(__DIR__) . '/src/Core/Application/EmergencySuspensionPolicy.php';
+    require_once dirname(__DIR__) . '/src/Core/Application/EmergencySuspensionService.php';
     require_once dirname(__DIR__) . '/src/Core/Application/Finance/Intro/IntroPaymentService.php';
 
     final class IntroExpiryFakeRepository extends \Delnavazan\Platform\Core\Infrastructure\Repository\IntroPaymentRepository {

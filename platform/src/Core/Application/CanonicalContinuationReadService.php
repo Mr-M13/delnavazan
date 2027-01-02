@@ -57,7 +57,7 @@ final class CanonicalContinuationReadService {
             'buffer_minutes'=>(int)$reservation->buffer_minutes,
             'reserved_at'=>(string)$reservation->reserved_at,
             'expires_at'=>(string)$reservation->expires_at,
-            'capacity_effective'=>CanonicalContinuationRule::capacityEffective((string)$reservation->state,(string)$reservation->expires_at,$now),
+            'capacity_effective'=>EmergencySuspensionService::continuationCapacityEffective((string)$reservation->state,(string)$reservation->expires_at,$now),
             'rule_version'=>(string)$reservation->rule_version,
         );
         $reasons=array();

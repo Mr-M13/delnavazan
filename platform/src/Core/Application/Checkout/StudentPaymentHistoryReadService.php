@@ -55,7 +55,7 @@ final class StudentPaymentHistoryReadService {
             $refundedMinor += $refunded;
             $offerLapsed = (string) $row->offer_state === 'issued'
                 && $row->offer_expires_at !== null
-                && (string) $row->offer_expires_at <= $now
+                && \Delnavazan\Platform\Core\Application\EmergencySuspensionService::deadlinePassed((string) $row->offer_expires_at, $now)
                 && !isset($settledOffers[(int) $row->offer_id]);
             $receipt = '';
             if ($row->settlement_uid !== null) {

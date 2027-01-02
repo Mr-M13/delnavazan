@@ -135,6 +135,7 @@ final class CanonicalAttendanceIntakeService {
         $this->repository->begin();
         try{
             [$case,$lesson,$version,$created]=$this->lockOccurrence($lessonId,$scheduleVersionId);
+            $this->assertOccurrenceNotSuspended($lesson,$version);
             $intent=$this->resolveIdentity($intent);
             // Role enrichment is decided inside the locked occurrence transaction from the exact
             // existing base evidence. Cross-occurrence, cross-schedule or changed-payload attempts
@@ -244,6 +245,7 @@ final class CanonicalAttendanceIntakeService {
             $facts=$this->claimFacts($case,$intent);
             $payload=CanonicalAttendanceIdempotency::payload($facts);
             if($winner=$this->repository->command($digest)){ $replay=$this->replayCommand($winner,$payload,'submit_claim'); $this->repository->commit(); return $replay; }
+            $this->assertOccurrenceNotSuspended($lesson,$version);
             $late=$this->isAfterTermClosure((int)$case->term_id);
             $this->authoriseOwnership($kind,$case,$late);
             $now=gmdate('Y-m-d H:i:s');
@@ -285,6 +287,7 @@ final class CanonicalAttendanceIntakeService {
             $facts=$this->claimFacts($case,$intent);
             $payload=CanonicalAttendanceIdempotency::payload($facts);
             if($winner=$this->repository->command($digest)){ $replay=$this->replayClaimCommand($winner,$lessonId,$scheduleVersionId,$intent); $this->repository->commit(); return $replay; }
+            $this->assertOccurrenceNotSuspended($lesson,$version);
             if((int)$case->student_id!==$studentId)throw new \InvalidArgumentException('verified_reply_binding_mismatch');
             if((string)$case->state==='settled')throw new \InvalidArgumentException('verified_reply_outcome_final');
             if(gmdate('Y-m-d H:i:s')>=(string)$case->window_end_utc)throw new \InvalidArgumentException('verified_reply_window_closed');
@@ -323,6 +326,7 @@ final class CanonicalAttendanceIntakeService {
             if(!$studentLink)throw new \InvalidArgumentException('portal_capability_binding_mismatch');
             $capabilityAudit=array('capability_id'=>(int)$cap->id,'generation'=>(int)$cap->generation,'redemption_reference_digest'=>$redemptionDigest,'evidence_reference_digest'=>CanonicalAttendanceIdempotency::evidence($redemptionReference),'attribution'=>'public_capability_on_behalf');
             [$case,$lesson,$version,$created]=$this->lockOccurrence($subject->lessonId,$subject->scheduleVersionId,self::PUBLIC_CAPABILITY_AUDIT_ACTOR,$capabilityAudit);
+            $this->assertOccurrenceNotSuspended($lesson,$version);
             if((int)$case->student_id!==$subject->studentId)throw new \InvalidArgumentException('portal_capability_binding_mismatch');
             if((string)$case->state==='settled')throw new \InvalidArgumentException('portal_absence_outcome_final');
             if(gmdate('Y-m-d H:i:s')>=(string)$case->window_end_utc)throw new \InvalidArgumentException('portal_absence_window_closed');
@@ -356,6 +360,9 @@ final class CanonicalAttendanceIntakeService {
         if((int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}student_principal_links WHERE student_id=%d AND status='active' AND revoked_at IS NULL AND active_slot=1",$subject->studentId))!==1)throw new \InvalidArgumentException('portal_principal_required');
         // An existing case is read only; absence is valid and must not be materialised here.
         $case=$this->repository->caseFor($subject->lessonId,$subject->scheduleVersionId,false);
+        $hintLesson=$this->lessons->lesson($subject->lessonId);
+        $hintVersion=$this->schedules->version($subject->scheduleVersionId);
+        if($hintLesson&&$hintVersion)$this->assertOccurrenceNotSuspended($hintLesson,$hintVersion);
         if(!$case){
             // No case exists yet, so derive the owner occurrence directly. This is deliberately
             // read-only: Phase W must prove the mutable gates before it consumes the capability.
@@ -865,6 +872,10 @@ final class CanonicalAttendanceIntakeService {
      * under the occurrence locks. A cancelled or released occurrence, a future occurrence and an
      * in-progress occurrence are refused before any case or claim is inserted.
      */
+    private function assertOccurrenceNotSuspended(object $lesson,object $version):void{
+        if(EmergencySuspensionService::occurrenceSuspended((int)($lesson->teacher_id??0),(string)($version->starts_at_utc??''),(string)($version->ends_at_utc??'')))throw new \InvalidArgumentException('lesson_suspended_under_bcp_001');
+    }
+
     private function assertStaffConfirmationOccurrence(object $lesson,object $version):void{
         if((string)($lesson->record_model??'')!=='canonical_term_lesson_v1'||($lesson->archived_at??null)!==null)throw new \InvalidArgumentException('canonical_occurrence_required');
         if((int)($version->applicable_slot??0)!==1||($version->superseded_at??null)!==null)throw new \InvalidArgumentException('stale_schedule_version');

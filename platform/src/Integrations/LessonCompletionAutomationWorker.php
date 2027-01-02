@@ -2,6 +2,7 @@
 namespace Delnavazan\Platform\Integrations;
 
 use Delnavazan\Platform\Core\Application\CanonicalLessonAuthorityService;
+use Delnavazan\Platform\Core\Application\EmergencySuspensionService;
 use Delnavazan\Platform\Core\Application\PostIntroSystemActor;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonAuthorityRepository;
 
@@ -34,6 +35,7 @@ final class LessonCompletionAutomationWorker {
         'canonical_enrolment_required',
         'enrolment_not_lesson_terminalisable',
         'term_not_current',
+        'bcp_suspension_active',
     );
 
     public static function register():void{
@@ -55,7 +57,8 @@ final class LessonCompletionAutomationWorker {
     public static function run():array{
         $now=gmdate('Y-m-d H:i:s');
         $repository=new CanonicalLessonAuthorityRepository();
-        $ids=$repository->endedAuthorisedLessonIds($now,self::BATCH);
+        $exclusion=EmergencySuspensionService::sqlProtectedExclusion('l.teacher_id','v.starts_at_utc','v.ends_at_utc');
+        $ids=$repository->endedAuthorisedLessonIds($now,self::BATCH,$exclusion);
         $result=array('examined'=>count($ids),'presumed'=>0,'skipped'=>0,'errors'=>0);
         foreach($ids as $lessonId){
             try{
@@ -85,6 +88,7 @@ final class LessonCompletionAutomationWorker {
         if(!$versions)throw new \InvalidArgumentException('schedule_required_for_completion_presumption');
         $version=$versions[count($versions)-1];
         if((string)$version->ends_at_utc>$now)throw new \InvalidArgumentException('occurrence_not_ended');
+        if(EmergencySuspensionService::occurrenceSuspended((int)($lesson->teacher_id??0),(string)$version->starts_at_utc,(string)$version->ends_at_utc))throw new \InvalidArgumentException('bcp_suspension_active');
         $reference='presumed-completion:'.$lesson->uid.':'.$version->id;
         $evidence=array(
             'evidence_channel'=>'authenticated_platform',

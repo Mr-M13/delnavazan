@@ -689,7 +689,7 @@ final class CanonicalContinuationService {
         $existing=$this->repository->reservationForCase((int)$case->id,true);
         if($existing){
             if((string)$existing->starts_at_utc!==$slot['starts_at_utc']||!CanonicalContinuationRule::acceptsFrozenExpiry((string)$existing->expires_at,(string)$context->occurrence->ends_at_utc,$slot['starts_at_utc']))throw new \InvalidArgumentException('continuation_reservation_conflict');
-            return array('reservation_id'=>(int)$existing->id,'state'=>(string)$existing->state,'expires_at'=>(string)$existing->expires_at,'starts_at_utc'=>(string)$existing->starts_at_utc,'ends_at_utc'=>(string)$existing->ends_at_utc,'capacity_effective'=>CanonicalContinuationRule::capacityEffective((string)$existing->state,(string)$existing->expires_at,$now),'reused'=>true);
+            return array('reservation_id'=>(int)$existing->id,'state'=>(string)$existing->state,'expires_at'=>(string)$existing->expires_at,'starts_at_utc'=>(string)$existing->starts_at_utc,'ends_at_utc'=>(string)$existing->ends_at_utc,'capacity_effective'=>EmergencySuspensionService::continuationCapacityEffective((string)$existing->state,(string)$existing->expires_at,$now),'reused'=>true);
         }
         // Same per-Teacher serialization device and lock order as canonical Lesson scheduling.
         $this->schedules->ensureAndLockTeacherRoot((int)$case->teacher_id,$now,$actor);
@@ -699,7 +699,7 @@ final class CanonicalContinuationService {
         // An interval already protected by a paid commercial commitment is not available to a new hold.
         $claims=CommercialCapacityAuthority::conflictingClaims((int)$case->teacher_id,$slot['starts_at_utc'],$slot['occupied_ends_at_utc']);
         $conflictDetail=null;
-        $state=CanonicalContinuationRule::capacityEffective('active',$expires,$now)?'active':'expired';
+        $state=EmergencySuspensionService::continuationCapacityEffective('active',$expires,$now)?'active':'expired';
         if($occupancy||$reservations||$claims){
             // A deliberately attested slot fails closed on a genuine occupant: the operator names a
             // specific slot now and must see the clash. Only the automatically-derived post-intro
@@ -724,7 +724,7 @@ final class CanonicalContinuationService {
             'reservation_version'=>1,'created_at'=>$now,'created_by'=>$actor,'updated_at'=>$now,'updated_by'=>$actor,
         ));
         do_action('dzn_phase_2a2q_after_reservation_insert',(int)$case->id,$id);
-        return array('reservation_id'=>$id,'state'=>$state,'expires_at'=>$expires,'starts_at_utc'=>$slot['starts_at_utc'],'ends_at_utc'=>$slot['ends_at_utc'],'capacity_effective'=>CanonicalContinuationRule::capacityEffective($state,$expires,$now),'reused'=>false);
+        return array('reservation_id'=>$id,'state'=>$state,'expires_at'=>$expires,'starts_at_utc'=>$slot['starts_at_utc'],'ends_at_utc'=>$slot['ends_at_utc'],'capacity_effective'=>EmergencySuspensionService::continuationCapacityEffective($state,$expires,$now),'reused'=>false);
     }
 
     /**
@@ -812,7 +812,7 @@ final class CanonicalContinuationService {
             $reservations=array_values(array_filter($reservations,static function(object $row)use($case):bool{return(int)$row->continuation_case_id!==(int)$case->id;}));
             $claims=CommercialCapacityAuthority::conflictingClaims($teacherId,$clock['starts_at_utc'],$clock['occupied_ends_at_utc']);
             $conflictDetail=null;
-            $state=CanonicalContinuationRule::capacityEffective((string)$reservation->state,(string)$reservation->expires_at,$now)?'active':'expired';
+            $state=EmergencySuspensionService::continuationCapacityEffective((string)$reservation->state,(string)$reservation->expires_at,$now)?'active':'expired';
             if($occupancy||$reservations||$claims){
                 if((string)$slot->authority_basis==='confirmed_booking_recurrence'){
                     $conflictDetail=$this->conflictDetail($teacherId,$clock,$occupancy,$reservations,$claims);

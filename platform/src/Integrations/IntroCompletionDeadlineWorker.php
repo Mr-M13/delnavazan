@@ -1,6 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Integrations;
 
+use Delnavazan\Platform\Core\Application\EmergencySuspensionService;
 use Delnavazan\Platform\Core\Application\PostIntroPreparationService;
 use Delnavazan\Platform\Core\Application\PostIntroSystemActor;
 use Delnavazan\Platform\Core\Infrastructure\Repository\PostIntroRepository;
@@ -48,11 +49,13 @@ final class IntroCompletionDeadlineWorker {
     public static function run():array{
         $now=gmdate('Y-m-d H:i:s');
         $stamp=(int)strtotime($now.' UTC');
+        $exclusion=EmergencySuspensionService::sqlProtectedExclusion('c.teacher_id','m.starts_at_utc','m.ends_at_utc');
         $rows=(new GoogleWorkspaceRepository())->dueIntroCompletions(
             gmdate('Y-m-d H:i:s',$stamp-self::GRACE_SECONDS),
             gmdate('Y-m-d H:i:s',$stamp-self::LOOKBACK_DAYS*86400),
             PostIntroPreparationService::ELIGIBLE_FROM,
-            self::BATCH
+            self::BATCH,
+            $exclusion
         );
         $result=array('examined'=>count($rows),'delivered'=>0,'defaulted'=>0,'skipped'=>0,'errors'=>0);
         foreach($rows as $row){
@@ -99,6 +102,9 @@ final class IntroCompletionDeadlineWorker {
         if((string)$confirmation->ends_at_utc<PostIntroPreparationService::ELIGIBLE_FROM)return array('classroom_id'=>$classroomId,'state'=>'outside_eligible_from');
         $existing=$postIntro->outcomeByBooking((int)$confirmation->booking_request_id);
         if($existing)return array('classroom_id'=>$classroomId,'state'=>'already_recorded','outcome'=>(string)$existing->outcome);
+        if(EmergencySuspensionService::occurrenceSuspended((int)($confirmation->teacher_id??0),(string)$confirmation->starts_at_utc,(string)$confirmation->ends_at_utc)){
+            return array('classroom_id'=>$classroomId,'state'=>'bcp_suspension_active');
+        }
 
         // Evidence first: a class the provider can prove is recorded as provider-delivered so the
         // attendance ledger keeps its attribution. The deadline overrides only the "wait longer"

@@ -24,7 +24,7 @@ final class Menu {
     public const ENROLLED_CLASSES_CAP = 'dzn_access_enrolled_classes';
     public const CATALOGUE_WORKSPACE_CAP = 'dzn_access_catalogue_workspace';
     public const ATTENDANCE_WORKSPACE_CAP = 'dzn_access_attendance_workspace';
-    /** One Finance page with four tabs; individual tabs still enforce narrow capabilities. */
+    /** One Finance page with five tabs; individual tabs still enforce narrow capabilities. */
     public const FINANCE_WORKSPACE_CAP = 'dzn_access_finance_workspace';
     /** One visible entry for the existing canonical workflow command screen. */
     public const CORE_WORKFLOW_CAP = 'dzn_access_core_workflow';

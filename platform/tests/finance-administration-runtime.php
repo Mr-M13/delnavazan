@@ -629,7 +629,7 @@ dzn_fin_runtime_assert($importedExpenseLink !== null && (string) $importedExpens
 $importAgain = (new LedgerCsvImportService())->commit($importParsed['rows'], hash('sha256', $importCsv), 'runtime.csv');
 dzn_fin_runtime_assert((int) $importAgain['recorded'] === 0 && (int) $importAgain['skipped'] === 2, 'Re-importing the same rows must skip both as duplicates');
 
-/* ---------------------------------------------------------------- actual four-tab screen render */
+/* ---------------------------------------------------------------- actual five-tab screen render */
 $_GET = array('page' => 'dzn-finance', 'tab' => 'payments');
 ob_start();
 FinanceAdminController::screen();
@@ -640,9 +640,26 @@ $_GET = array('page' => 'dzn-finance', 'tab' => 'settings');
 ob_start();
 FinanceAdminController::screen();
 $screenHtml = (string) ob_get_clean();
-dzn_fin_runtime_assert(substr_count($screenHtml, 'class="nav-tab') >= 4, 'The actual Finance screen must render four tabs');
-foreach (array('Student payments', 'Teacher payments', 'Academy ledger', 'Settings') as $tabLabel) dzn_fin_runtime_assert(str_contains($screenHtml, '>' . $tabLabel . '<'), 'Rendered Finance tab missing: ' . $tabLabel);
+dzn_fin_runtime_assert(substr_count($screenHtml, 'class="nav-tab') >= 5, 'The actual Finance screen must render five tabs');
+foreach (array('Student payments', 'Teacher payments', 'Academy ledger', 'Financial management', 'Settings') as $tabLabel) dzn_fin_runtime_assert(str_contains($screenHtml, '>' . $tabLabel . '<'), 'Rendered Finance tab missing: ' . $tabLabel);
 dzn_fin_runtime_assert(str_contains($screenHtml, 'Regional student prices') && str_contains($screenHtml, 'save_regional_pricing_bundle') && str_contains($screenHtml, 'Teacher compensation') && str_contains($screenHtml, 'Finance policies') && !str_contains($screenHtml, 'Stripe integration and safeguards'), 'Settings tab must render pricing and compensation without duplicating Stripe integration');
+
+/* The read-only Financial management tab must render every section, its basis copy and read-only month selector. */
+$_GET = array('page' => 'dzn-finance', 'tab' => 'management');
+ob_start();
+FinanceAdminController::screen();
+$managementHtml = (string) ob_get_clean();
+dzn_fin_runtime_assert(str_contains($managementHtml, 'Financial management') && str_contains($managementHtml, 'Read health and completeness'), 'Financial management must render its heading and read-health summary');
+foreach (array('Tuition collected by currency', 'Outstanding receivables by currency', 'Teacher remuneration', 'Fees and recorded operating expenses', 'Monthly performance', 'Unavailable accounting distinctions', 'Reconciliation status', 'Prepaid tuition for undelivered classes', 'Profitability is not calculated') as $sectionLabel) {
+    dzn_fin_runtime_assert(str_contains($managementHtml, $sectionLabel), 'Financial management section missing: ' . $sectionLabel);
+}
+dzn_fin_runtime_assert(str_contains($managementHtml, 'method="get"') && str_contains($managementHtml, 'Read-only month selection.') && !str_contains($managementHtml, 'admin-post.php'), 'Financial management must be read-only with GET-only month selection and no write form');
+dzn_fin_runtime_assert(str_contains($managementHtml, 'Amounts are grouped by their recorded currency and are never summed across currencies.'), 'Financial management must state its currency-separation rule');
+dzn_fin_runtime_assert(str_contains($managementHtml, 'Recorded payment source links awaiting fee evidence (pending fee state; all-time, not limited to the selected month)'), 'Financial management must label all-time pending fee evidence accurately');
+dzn_fin_runtime_assert(str_contains($managementHtml, 'Student receipts in this monthly activity are online Stripe evidence only; recorded offline/manual student receipts are included in Tuition collected above.'), 'Financial management monthly activity must disclose its online Stripe population');
+dzn_fin_runtime_assert(str_contains($managementHtml, 'Recorded cashbook expense transactions dated by recorded transaction date') && str_contains($managementHtml, 'recorded transaction date'), 'Financial management expenses must disclose their recorded-cashbook basis');
+dzn_fin_runtime_assert(str_contains($managementHtml, 'Students with online Stripe receipts') && str_contains($managementHtml, 'Online Stripe student receipts and refunds by currency'), 'Financial management monthly activity headings must name online Stripe evidence');
+$_GET = array();
 
 /* The Teacher payments tab must expose the reviewed draft/issue/send workflow and the unset-timezone warning. */
 $_GET = array('page' => 'dzn-finance', 'tab' => 'statements', 'teacher_id' => $teacherId);

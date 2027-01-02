@@ -17,6 +17,7 @@ use Delnavazan\Platform\Core\Application\Finance\OperationalCashRule;
 use Delnavazan\Platform\Core\Application\Finance\Pricing\{PricingMoney,RegionalPricingRule,RegionalPricingService};
 use Delnavazan\Platform\Core\Application\Finance\Read\FinanceAdminReadService;
 use Delnavazan\Platform\Core\Application\Finance\Read\FinanceAdminRedesignReadService;
+use Delnavazan\Platform\Core\Application\Finance\Read\FinanceManagementReadService;
 use Delnavazan\Platform\Core\Application\Finance\Read\TeacherRateReadService;
 use Delnavazan\Platform\Core\Application\Finance\Read\TeacherStatementReadService;
 use Delnavazan\Platform\Core\Application\Finance\Reporting\{StripeRefundAssessmentService,StudentReceiptsReportService};
@@ -26,15 +27,18 @@ use Delnavazan\Platform\Core\Application\RefundReviewReadService;
 use Delnavazan\Platform\Core\Application\RefundReviewService;
 use Delnavazan\Platform\Core\Support\PersianCalendar;
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CommercialAuthorityRepository,CourseRepository};
+use Delnavazan\Platform\Admin\OperatorRefusalCopy;
 
 /**
- * One Finance administration page with exactly four top-level tabs.
+ * One Finance administration page with five top-level tabs.
  *
  * Existing routes remain protected direct routes for compatibility, but ordinary finance work
- * happens here: Student payments, Teacher payments, Academy ledger and Settings. The four tab
- * values (`payments`, `statements`, `ledger`, `settings`) remain the protected compatibility
- * parameters; only their visible labels and order changed. Each write keeps its own narrow
- * capability and nonce; the page capability is only a navigation gate.
+ * happens here: Student payments, Teacher payments, Academy ledger, Financial management and
+ * Settings. The tab values (`payments`, `statements`, `ledger`, `management`, `settings`) remain
+ * the protected compatibility parameters. Each write keeps its own narrow capability and nonce;
+ * the page capability is only a navigation gate. The Financial management tab is strictly
+ * read-only and reuses the existing finance read services and ledgers with explicit currency
+ * separation and unavailable states.
  */
 final class FinanceAdminController {
     public const MENU_SLUG = 'dzn-finance';
@@ -42,11 +46,13 @@ final class FinanceAdminController {
     public const TAB_PAYMENTS = 'payments';
     public const TAB_LEDGER = 'ledger';
     public const TAB_STATEMENTS = 'statements';
+    public const TAB_MANAGEMENT = 'management';
     public const TAB_SETTINGS = 'settings';
     public const TABS = array(
         self::TAB_PAYMENTS => 'Student payments',
         self::TAB_STATEMENTS => 'Teacher payments',
         self::TAB_LEDGER => 'Academy ledger',
+        self::TAB_MANAGEMENT => 'Financial management',
         self::TAB_SETTINGS => 'Settings',
     );
     /** Old and new human-readable tab parameters that must keep resolving. */
@@ -56,6 +62,8 @@ final class FinanceAdminController {
         'teacher-statements' => self::TAB_STATEMENTS, 'teacher_statements' => self::TAB_STATEMENTS,
         'manual-ledger' => self::TAB_LEDGER, 'manual_ledger' => self::TAB_LEDGER,
         'central-ledger' => self::TAB_LEDGER, 'central_ledger' => self::TAB_LEDGER,
+        'financial-management' => self::TAB_MANAGEMENT, 'financial_management' => self::TAB_MANAGEMENT,
+        'finance-management' => self::TAB_MANAGEMENT, 'finance_management' => self::TAB_MANAGEMENT,
     );
 
     public static function register(): void {
@@ -90,7 +98,7 @@ final class FinanceAdminController {
         $read = new FinanceAdminReadService();
         echo '<div class="wrap dzn-finance-admin" dir="' . (is_rtl() ? 'rtl' : 'ltr') . '">';
         self::styles();
-        echo '<h1>Finance</h1><p class="dzn-finance-admin__intro">Student payments, teacher compensation, the academy ledger and the settings behind them. The ledger combines source-linked automatic entries with manual invoice and cash entries; existing entries are never rewritten by a configuration change.</p>';
+        echo '<h1>Finance</h1><p class="dzn-finance-admin__intro">Student payments, teacher compensation, the academy ledger, consolidated financial management and the settings behind them. The ledger combines source-linked automatic entries with manual invoice and cash entries; existing entries are never rewritten by a configuration change. The Financial management tab is read-only and keeps every currency separate.</p>';
         self::notices();
         echo '<nav class="nav-tab-wrapper dzn-finance-admin__tabs" aria-label="Finance sections">';
         foreach (self::TABS as $key => $label) {
@@ -102,6 +110,7 @@ final class FinanceAdminController {
                 self::TAB_PAYMENTS => self::renderPayments($read),
                 self::TAB_LEDGER => self::renderLedger($read),
                 self::TAB_STATEMENTS => self::renderStatements($read),
+                self::TAB_MANAGEMENT => self::renderManagement(),
                 default => self::renderSettings($read),
             };
         } catch (\Throwable $error) {
@@ -1246,7 +1255,8 @@ final class FinanceAdminController {
             try {
                 $report = (new StudentReceiptsReportService())->report(array('month' => $month, 'start' => $start, 'end' => $end));
             } catch (\Throwable $exception) {
-                $error = trim($exception->getMessage());
+                $code = trim($exception->getMessage());
+                $error = OperatorRefusalCopy::sentence($code) ?? $code;
             }
         }
         echo '<section class="dzn-finance-settings-section" id="student-receipts-report"><h3>Student receipts report</h3>';
@@ -2253,6 +2263,233 @@ final class FinanceAdminController {
         echo '<a class="dzn-finance-card" href="' . esc_url(self::tabUrl(self::TAB_STATEMENTS)) . '"><strong>' . esc_html(number_format_i18n($statements)) . '</strong><span>Draft or issued statements</span></a>';
         echo '<a class="dzn-finance-card" href="' . esc_url(add_query_arg(array('page' => FinanceRateController::MENU_SLUG), admin_url('admin.php'))) . '"><strong>→</strong><span>Teacher rate timelines</span></a>';
         echo '</div></section>';
+    }
+
+    /** Read-only consolidated Financial Management view. Every amount stays in its recorded currency. */
+    private static function renderManagement(): void {
+        if (!current_user_can('dzn_view_finance_authority')) { self::denied('Finance authority view capability is required.'); return; }
+        $month = trim((string) self::query('month'));
+        try {
+            $overview = (new FinanceManagementReadService())->overview($month);
+        } catch (\Throwable $error) {
+            self::denied(self::safeError($error));
+            return;
+        }
+        $period = $overview['period'];
+        $stateBadge = static function (string $state): string {
+            return '<span class="dzn-finance-pill">' . esc_html(self::managementStateLabel($state)) . '</span>';
+        };
+        echo '<div class="dzn-finance-panel" id="finance-management">';
+        echo '<h2>Financial management</h2>';
+        echo '<p>One read-only consolidated view of authoritative Finance records: tuition collected, outstanding receivables, recorded teacher remuneration, recorded fees and operating expenses, monthly activity and reconciliation status. Amounts are grouped by their recorded currency and are never summed across currencies. This view does not calculate profitability, recognise revenue, allocate prepaid tuition or change any financial record.</p>';
+        echo '<form method="get" action="' . esc_url(admin_url('admin.php')) . '" class="dzn-finance-management-period"><input type="hidden" name="page" value="' . esc_attr(self::MENU_SLUG) . '"><input type="hidden" name="tab" value="' . esc_attr(self::TAB_MANAGEMENT) . '"><label for="finance-management-month"><strong>Reporting month</strong></label> <input type="month" id="finance-management-month" name="month" value="' . esc_attr($period['month']) . '"> <button class="button">View month</button> <p class="description">Period: ' . esc_html($period['label']) . ' · ' . esc_html($period['timezone']) . ' (' . esc_html($period['start_utc']) . ' to ' . esc_html($period['end_utc']) . ' UTC). Read-only month selection.</p></form>';
+
+        $health = $overview['read_health'];
+        echo '<section class="dzn-finance-settings-section" id="finance-management-health"><h3>Read health and completeness ' . $stateBadge((string) $health['state']) . '</h3><p class="description">' . esc_html((string) $health['detail']) . '</p>';
+        echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Section</th><th>State</th></tr></thead><tbody>';
+        foreach ((array) $health['sections'] as $section) {
+            echo '<tr><td>' . esc_html((string) $section['label']) . '</td><td>' . $stateBadge((string) $section['state']) . '</td></tr>';
+        }
+        echo '</tbody></table></section>';
+
+        $tuition = $overview['tuition_collected'];
+        echo '<section class="dzn-finance-settings-section" id="finance-management-tuition"><h3>Tuition collected by currency ' . $stateBadge((string) $tuition['state']) . '</h3><p class="description">' . esc_html((string) $tuition['detail']) . '</p>';
+        if ($tuition['state'] === 'available') {
+            if (!$tuition['refunds_included']) echo '<p class="dzn-finance-muted">Refunds are excluded from these totals because the recurring-refund view capability is not held.</p>';
+            if ($tuition['totals']) {
+                echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Currency</th><th>Gross receipts</th><th>Refunds</th><th>Net receipts</th></tr></thead><tbody>';
+                foreach ($tuition['totals'] as $row) {
+                    echo '<tr><td>' . esc_html($row['currency']) . '</td><td>' . esc_html(PricingMoney::format((int) $row['gross_minor'], $row['currency'])) . '</td><td>' . esc_html(PricingMoney::format((int) $row['refunds_minor'], $row['currency'])) . '</td><td>' . esc_html(PricingMoney::format((int) $row['net_minor'], $row['currency'])) . '</td></tr>';
+                }
+                echo '</tbody></table>';
+            } else {
+                echo '<p class="dzn-finance-muted">No accepted tuition receipts are recorded for this month.</p>';
+            }
+            if ($tuition['excluded_row_count'] > 0) {
+                echo '<p class="dzn-finance-muted">' . esc_html(number_format_i18n((int) $tuition['excluded_row_count'])) . ' non-live/test-provenance row(s) excluded from the totals above.</p>';
+            }
+            if ($tuition['sources']) {
+                echo '<p class="description">Sources: ';
+                $labels = array();
+                foreach ((array) $tuition['sources'] as $source) $labels[] = is_array($source) ? (string) ($source['source_label'] ?? $source['source_key'] ?? '') : (string) $source;
+                echo esc_html(implode(', ', array_filter($labels))) . '</p>';
+            }
+            echo '<p class="description">Period: ' . esc_html((string) $tuition['period_label']) . ' · ' . esc_html((string) $tuition['timezone']) . ' · ' . esc_html((string) $tuition['date_basis']) . '.</p>';
+        }
+        echo '</section>';
+
+        $receivables = $overview['outstanding_receivables'];
+        echo '<section class="dzn-finance-settings-section" id="finance-management-receivables"><h3>Outstanding receivables by currency ' . $stateBadge((string) $receivables['state']) . '</h3><p class="description">' . esc_html((string) $receivables['detail']) . '</p>';
+        if ($receivables['state'] === 'available') {
+            if ($receivables['rows']) {
+                echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Currency</th><th>Outstanding</th><th>Obligations</th><th>Overdue</th><th>Overdue count</th><th>Undated</th><th>Next due (UTC)</th></tr></thead><tbody>';
+                foreach ($receivables['rows'] as $row) {
+                    echo '<tr><td>' . esc_html($row['currency']) . '</td><td>' . esc_html(PricingMoney::format((int) $row['amount_minor'], $row['currency'])) . '</td><td>' . esc_html(number_format_i18n((int) $row['obligation_count'])) . '</td><td>' . esc_html(PricingMoney::format((int) $row['overdue_minor'], $row['currency'])) . '</td><td>' . esc_html(number_format_i18n((int) $row['overdue_count'])) . '</td><td>' . esc_html(PricingMoney::format((int) $row['undated_minor'], $row['currency'])) . '</td><td>' . esc_html((string) ($row['next_due_at'] ?? '—')) . '</td></tr>';
+                }
+                echo '</tbody></table>';
+            } else {
+                echo '<p class="dzn-finance-muted">No outstanding canonical student obligations are recorded.</p>';
+            }
+        }
+        echo '</section>';
+
+        $teacher = $overview['teacher_remuneration'];
+        echo '<section class="dzn-finance-settings-section" id="finance-management-teacher"><h3>Teacher remuneration ' . $stateBadge((string) $teacher['state']) . '</h3><p class="description">' . esc_html((string) $teacher['detail']) . '</p>';
+        if ($teacher['state'] === 'available') {
+            echo '<h4>Recorded earned compensation (all recorded lessons) · ' . esc_html((string) $teacher['earned_basis']) . ' basis · per currency · never summed</h4>';
+            if ($teacher['earned']) {
+                echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Currency</th><th>Base payable snapshots</th><th>Golden-hour bonus</th><th>Earned</th><th>Payable lessons</th></tr></thead><tbody>';
+                foreach ($teacher['earned'] as $row) {
+                    echo '<tr><td>' . esc_html($row['currency']) . '</td><td>' . esc_html(PricingMoney::format((int) $row['base_minor'], $row['currency'])) . '</td><td>' . esc_html(PricingMoney::format((int) $row['bonus_minor'], $row['currency'])) . '</td><td>' . esc_html(PricingMoney::format((int) $row['earned_minor'], $row['currency'])) . '</td><td>' . esc_html(number_format_i18n((int) $row['lesson_count'])) . '</td></tr>';
+                }
+                echo '</tbody></table>';
+            } else {
+                echo '<p class="dzn-finance-muted">No recorded payable Lesson snapshots.</p>';
+            }
+            echo '<h4>Recorded current liabilities (all-time position) · issued statements awaiting payment · per currency</h4>';
+            if ($teacher['liabilities']) {
+                echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Currency</th><th>Outstanding issued statements</th><th>Statements</th></tr></thead><tbody>';
+                foreach ($teacher['liabilities'] as $row) {
+                    echo '<tr><td>' . esc_html($row['currency']) . '</td><td>' . esc_html(PricingMoney::format((int) $row['amount_minor'], $row['currency'])) . '</td><td>' . esc_html(number_format_i18n((int) $row['statement_count'])) . '</td></tr>';
+                }
+                echo '</tbody></table>';
+            } else {
+                echo '<p class="dzn-finance-muted">No issued statements are currently awaiting payment.</p>';
+            }
+            echo '<h4>Recorded payments (all-time) · ' . esc_html((string) $teacher['paid_basis']) . ' basis · net of recorded reversals · per currency</h4>';
+            if ($teacher['payments']) {
+                echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Currency</th><th>Recorded net payments</th><th>Teachers paid</th><th>Payment records</th></tr></thead><tbody>';
+                foreach ($teacher['payments'] as $row) {
+                    echo '<tr><td>' . esc_html($row['currency']) . '</td><td>' . esc_html(PricingMoney::format((int) $row['amount_minor'], $row['currency'])) . '</td><td>' . esc_html(number_format_i18n((int) $row['teachers'])) . '</td><td>' . esc_html(number_format_i18n((int) $row['payment_count'])) . '</td></tr>';
+                }
+                echo '</tbody></table>';
+            } else {
+                echo '<p class="dzn-finance-muted">No recorded teacher statement payments.</p>';
+            }
+            echo '<h4>Statement balances by currency (current issued liability and recorded net payments shown side by side)</h4>';
+            if ($teacher['statement_balances']) {
+                echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Currency</th><th>Issued unpaid liability</th><th>Recorded net payments</th></tr></thead><tbody>';
+                foreach ($teacher['statement_balances'] as $row) {
+                    echo '<tr><td>' . esc_html($row['currency']) . '</td><td>' . esc_html(PricingMoney::format((int) $row['issued_unpaid_minor'], $row['currency'])) . '</td><td>' . esc_html(PricingMoney::format((int) $row['recorded_net_payments_minor'], $row['currency'])) . '</td></tr>';
+                }
+                echo '</tbody></table>';
+            }
+            echo '<p class="description">Occurrence-date earned compensation is never subtracted from payment-date paid amounts, and currencies are never combined.</p>';
+        }
+        echo '</section>';
+
+        $expenses = $overview['fees_and_expenses'];
+        echo '<section class="dzn-finance-settings-section" id="finance-management-expenses"><h3>Fees and recorded operating expenses · ' . esc_html((string) $period['label']) . ' ' . $stateBadge((string) $expenses['state']) . '</h3><p class="description">' . esc_html((string) $expenses['detail']) . '</p>';
+        if ($expenses['state'] === 'available') {
+            if ($expenses['pending_fee_payments'] !== null) {
+                echo '<p class="dzn-finance-muted">Recorded payment source links awaiting fee evidence (pending fee state; all-time, not limited to the selected month): ' . esc_html(number_format_i18n((int) $expenses['pending_fee_payments'])) . '. A pending fee is not estimated here.</p>';
+            }
+            if ($expenses['rows']) {
+                echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Currency</th><th>Recorded category</th><th>Recorded expense</th><th>Entries</th></tr></thead><tbody>';
+                foreach ($expenses['rows'] as $row) {
+                    echo '<tr><td>' . esc_html($row['currency']) . '</td><td>' . esc_html($row['category']) . ($row['is_payment_fees'] ? ' <span class="dzn-finance-pill">Payment fees</span>' : '') . '</td><td>' . esc_html(PricingMoney::format((int) $row['amount_minor'], $row['currency'])) . '</td><td>' . esc_html(number_format_i18n((int) $row['row_count'])) . '</td></tr>';
+                }
+                echo '</tbody></table>';
+            } else {
+                echo '<p class="dzn-finance-muted">No recorded cashbook expense transactions for this month.</p>';
+            }
+        }
+        echo '</section>';
+
+        $monthly = $overview['monthly_performance'];
+        echo '<section class="dzn-finance-settings-section" id="finance-management-monthly"><h3>Monthly performance ' . $stateBadge((string) $monthly['state']) . '</h3><p class="description">' . esc_html((string) $monthly['detail']) . '</p>';
+        if ($monthly['state'] === 'available') {
+            echo '<div class="dzn-finance-cards"><div class="dzn-finance-card"><span>Students with online Stripe receipts</span><strong>' . esc_html(number_format_i18n((int) $monthly['students_paid'])) . '</strong><small>' . esc_html((string) $monthly['period_label']) . ' · ' . esc_html((string) $monthly['timezone']) . '</small></div></div>';
+            echo '<p class="description">Student receipts in this monthly activity are online Stripe evidence only; recorded offline/manual student receipts are included in Tuition collected above.</p>';
+            if ($monthly['student_receipts']) {
+                echo '<h4>Online Stripe student receipts and refunds by currency</h4><table class="widefat striped dzn-finance-table"><thead><tr><th>Currency</th><th>Gross</th><th>Refunds</th><th>Net</th></tr></thead><tbody>';
+                foreach ($monthly['student_receipts'] as $row) {
+                    $currency = (string) ($row['currency'] ?? '');
+                    echo '<tr><td>' . esc_html($currency) . '</td><td>' . esc_html(PricingMoney::format((int) ($row['gross_minor'] ?? 0), $currency)) . '</td><td>' . esc_html(PricingMoney::format((int) ($row['refunds_minor'] ?? 0), $currency)) . '</td><td>' . esc_html(PricingMoney::format((int) ($row['net_minor'] ?? 0), $currency)) . '</td></tr>';
+                }
+                echo '</tbody></table>';
+            }
+            if ($monthly['teacher_payments_available']) {
+                if ($monthly['teacher_payments']) {
+                    echo '<h4>Teacher payments by currency · payment date basis</h4><table class="widefat striped dzn-finance-table"><thead><tr><th>Currency</th><th>Recorded net payments</th><th>Teachers paid</th></tr></thead><tbody>';
+                    foreach ($monthly['teacher_payments'] as $row) {
+                        $currency = (string) ($row['currency'] ?? '');
+                        echo '<tr><td>' . esc_html($currency) . '</td><td>' . esc_html(PricingMoney::format((int) ($row['amount_minor'] ?? 0), $currency)) . '</td><td>' . esc_html(number_format_i18n((int) ($row['teachers'] ?? 0))) . '</td></tr>';
+                    }
+                    echo '</tbody></table>';
+                } else {
+                    echo '<p class="dzn-finance-muted">No recorded teacher statement payments this month.</p>';
+                }
+            } else {
+                echo '<p class="dzn-finance-muted">Teacher payments are not available for this month.</p>';
+            }
+        }
+        echo '</section>';
+
+        $earned = $overview['earned_revenue'];
+        $prepaid = $overview['prepaid_tuition'];
+        $profit = $overview['projections']['profitability'];
+        echo '<section class="dzn-finance-settings-section" id="finance-management-unavailable"><h3>Unavailable accounting distinctions ' . $stateBadge('unavailable') . '</h3>';
+        foreach (array('Earned revenue' => $earned, 'Prepaid tuition for undelivered classes' => $prepaid, 'Profitability' => $profit) as $label => $item) {
+            echo '<h4>' . esc_html($label) . '</h4><p class="dzn-finance-muted">' . esc_html((string) $item['detail']) . '</p>';
+        }
+        echo '</section>';
+
+        $reconciliation = $overview['reconciliation'];
+        $finance = $reconciliation['finance'];
+        $cash = $reconciliation['cashbook'];
+        echo '<section class="dzn-finance-settings-section" id="finance-management-reconciliation"><h3>Reconciliation status ' . $stateBadge((string) $reconciliation['state']) . '</h3><p class="description">' . esc_html((string) $reconciliation['detail']) . '</p>';
+        echo '<h4>Finance exceptions and reconciliation runs ' . $stateBadge((string) $finance['state']) . '</h4><p class="description">' . esc_html((string) $finance['detail']) . '</p>';
+        if ($finance['state'] === 'available') {
+            if ($finance['open_exceptions']) {
+                echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Open exception reason</th><th>Severity</th><th>Count</th></tr></thead><tbody>';
+                foreach ($finance['open_exceptions'] as $row) {
+                    echo '<tr><td><code>' . esc_html((string) $row['reason_code']) . '</code></td><td>' . esc_html((string) $row['severity']) . '</td><td>' . esc_html(number_format_i18n((int) $row['count'])) . '</td></tr>';
+                }
+                echo '</tbody></table>';
+            } else {
+                echo '<p class="dzn-finance-muted">No open finance exceptions are recorded.</p>';
+            }
+            $run = $finance['latest_run'];
+            if ($run === null || (isset($run['state']) && $run['state'] === 'no_run_recorded')) {
+                echo '<p class="dzn-finance-muted">No finance reconciliation run has been recorded.</p>';
+            } else {
+                echo '<p><strong>Latest reconciliation run:</strong> ' . esc_html((string) ($run['reference_code'] ?? ('#' . (int) $run['id']))) . ' · state <code>' . esc_html((string) $run['state']) . '</code>' . (!empty($run['failure_reason_code']) ? ' · failure <code>' . esc_html((string) $run['failure_reason_code']) . '</code>' : '') . ' · lines ' . esc_html(number_format_i18n((int) $run['line_count'])) . ' · matched ' . esc_html(number_format_i18n((int) $run['matched_count'])) . ' · mismatches ' . esc_html(number_format_i18n((int) $run['mismatch_count'])) . ' · unresolved ' . esc_html(number_format_i18n((int) $run['unresolved_count'])) . ' · ' . esc_html((string) $run['created_at']) . ' UTC</p>';
+            }
+        }
+        echo '<h4>Cashbook reconciliation ' . $stateBadge((string) $cash['state']) . '</h4><p class="description">' . esc_html((string) $cash['detail']) . '</p>';
+        if ($cash['state'] === 'available') {
+            if ($cash['accounts']) {
+                echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Account</th><th>Currency</th><th>Current recorded balance</th><th>Latest statement date</th><th>Statement balance</th><th>Difference</th><th>Status</th></tr></thead><tbody>';
+                foreach ($cash['accounts'] as $row) {
+                    $currency = (string) $row['currency'];
+                    $status = array(
+                        'never_reconciled' => 'Never reconciled',
+                        'reported_without_difference' => 'Reconciliation recorded without a difference value',
+                        'reconciled_no_difference' => 'Reconciled · no difference',
+                        'statement_difference' => 'Statement difference recorded',
+                    )[(string) $row['reconciliation_state']] ?? (string) $row['reconciliation_state'];
+                    echo '<tr><td>' . esc_html((string) $row['label']) . '</td><td>' . esc_html($currency) . '</td><td>' . esc_html(PricingMoney::format((int) $row['recorded_balance_minor'], $currency)) . '</td><td>' . esc_html((string) ($row['latest_as_of_date'] ?? '—')) . '</td><td>' . ($row['statement_balance_minor'] !== null ? esc_html(PricingMoney::format((int) $row['statement_balance_minor'], $currency)) : '—') . '</td><td>' . ($row['difference_minor'] !== null ? esc_html(PricingMoney::format((int) $row['difference_minor'], $currency)) : '—') . '</td><td>' . esc_html($status) . '</td></tr>';
+                }
+                echo '</tbody></table>';
+            } else {
+                echo '<p class="dzn-finance-muted">No active cashbook accounts are recorded.</p>';
+            }
+        }
+        echo '</section>';
+        echo '</div>';
+    }
+
+    private static function managementStateLabel(string $state): string {
+        return array(
+            'available' => 'Available',
+            'restricted' => 'Restricted — capability required',
+            'unavailable' => 'Unavailable — not recorded',
+            'read_failed' => 'Unavailable — read failed',
+            'degraded' => 'Degraded — read failed',
+            'limited' => 'Limited — unavailable distinctions',
+            'ok' => 'All sources read',
+        )[$state] ?? $state;
     }
 
     private static function renderSettings(FinanceAdminReadService $read): void {

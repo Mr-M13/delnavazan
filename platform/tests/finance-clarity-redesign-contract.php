@@ -2,7 +2,7 @@
 /**
  * Source contract for the Finance clarity redesign.
  *
- * Proves the visible four-tab order and legacy aliases, the student/teacher page ordering, the
+ * Proves the visible five-tab order and legacy aliases, the student/teacher page ordering, the
  * separation of confirmed settlement from a checkout attempt, the auditable receipts report,
  * the Stripe-refund assessment boundary, the Persian-month draft workflow, the golden-hour row
  * editor and the moved booking-horizon rule.
@@ -39,14 +39,15 @@ $platform = $read('delnavazan-platform.php');
 // Visible tabs and compatibility aliases.
 $contains($finance, array(
     "self::TAB_PAYMENTS => 'Student payments'", "self::TAB_STATEMENTS => 'Teacher payments'",
-    "self::TAB_LEDGER => 'Academy ledger'", "self::TAB_SETTINGS => 'Settings'",
+    "self::TAB_LEDGER => 'Academy ledger'", "self::TAB_MANAGEMENT => 'Financial management'", "self::TAB_SETTINGS => 'Settings'",
     "'student-payments' => self::TAB_PAYMENTS", "'teacher-statements' => self::TAB_STATEMENTS",
     "'teacher-payments' => self::TAB_STATEMENTS", "'central-ledger' => self::TAB_LEDGER",
-    "'manual-ledger' => self::TAB_LEDGER",
-), 'Four visible tabs and legacy tab aliases must be present');
+    "'manual-ledger' => self::TAB_LEDGER", "'financial-management' => self::TAB_MANAGEMENT",
+), 'Five visible tabs and legacy tab aliases must be present');
 $before($finance, "self::TAB_PAYMENTS => 'Student payments'", "self::TAB_STATEMENTS => 'Teacher payments'", 'Student payments must precede Teacher payments');
 $before($finance, "self::TAB_STATEMENTS => 'Teacher payments'", "self::TAB_LEDGER => 'Academy ledger'", 'Teacher payments must precede the Academy ledger');
-$before($finance, "self::TAB_LEDGER => 'Academy ledger'", "self::TAB_SETTINGS => 'Settings'", 'The Academy ledger must precede Settings');
+$before($finance, "self::TAB_LEDGER => 'Academy ledger'", "self::TAB_MANAGEMENT => 'Financial management'", 'The Academy ledger must precede Financial management');
+$before($finance, "self::TAB_MANAGEMENT => 'Financial management'", "self::TAB_SETTINGS => 'Settings'", 'Financial management must precede Settings');
 
 // Student payments order and confirmed-settlement truth.
 $before($finance, 'renderFinanceSummaryStrip($summary', 'renderActiveStudentPayments($redesign', 'Summary must precede the active-student table');

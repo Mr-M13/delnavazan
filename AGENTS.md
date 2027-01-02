@@ -824,8 +824,15 @@ is optional strict parity. Docker is required only for the runtime suites.
   with `dzn_manage_finance_statements` can report or backfill one finalised Lesson's missing immutable
   snapshot through `wp dzn-finance backfill-snapshot <lesson-id> --user=<administrator>` (report-only
   default; `--confirm=BACKFILL_FINANCE_SNAPSHOT` executes the canonical
-  `LessonFinanceOrchestrationService::retryCapture()` seam, never a direct snapshot write). The
-  Finance introductory runtime (`platform/runtime/bin/run-finance-intro-context-runtime.sh`) and
+  `LessonFinanceOrchestrationService::retryCapture()` seam, never a direct snapshot write).
+  The read-only consolidated Financial management Finance tab (ORP-FIN-017 / ORP-REM-059) is
+  covered by `php platform/tests/finance-management-view-unit.php` and
+  `php platform/tests/finance-management-view-contract.php` in the `PHP source contracts` job:
+  `FinanceManagementReadService` reuses existing authoritative finance reads/ledgers, keeps every
+  currency separate, reports explicit unavailable/restricted/read-failed states for earned
+  revenue, prepaid tuition, completeness of recorded operating expenses and profitability rather
+  than inventing amounts, adds no migration or accounting authority, and the tab is read-only.
+  The Finance introductory runtime (`platform/runtime/bin/run-finance-intro-context-runtime.sh`) and
   `php platform/tests/finance-administration-contract.php` cover legacy context, capture, idempotency,
   automatic completion capture and the report-first CLI guard.
   The operator-surface gate also runs

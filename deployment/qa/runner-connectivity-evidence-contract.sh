@@ -40,105 +40,54 @@ for name in workflows:
     if evidence_at > min(configure_at): raise SystemExit(f'{name}: evidence step must run before SSH configuration')
 print(f'production workflow evidence wiring: {len(workflows)} workflows PASS')
 PY
-# ORP-INFRA-007 runner policy: only the read-only diagnostic SSH jobs may run on the
-# unprivileged ubuntu-slim pool; PHP-dependent offline contracts run in a bounded
-# ubuntu-24.04 validation job while the slim job keeps exact revision and read-only controls.
-"$python_bin" - "$root" <<'PY' || fail 'production workflow runner policy contract failed'
-import pathlib,re,sys
-root=pathlib.Path(sys.argv[1])
-workflows=[
- 'deactivate-production-maintenance','delete-test-student','deploy-production','diagnose-intro-preflight',
- 'diagnose-post-intro-enrolment','diagnose-production-google-oauth','diagnose-production-release',
- 'diagnose-production-static-serving','dispatch-production-calendar-projections','enr11-course-repair',
- 'install-production-host-tooling','provision-production-legal-pages','provision-production-projection-worker',
- 'provision-production-reschedule-actors','publish-articles','purge-production-test-data',
- 'reconcile-duplicate-students','record-intro-continuation-override','recover-production-calendar-job',
- 'recover-sms-provider-error-114','remove-introductory-enrolment','remove-stray-canonical-lessons',
- 'retire-imported-enrolment','reverse-intro-no-show']
-diagnostics=['diagnose-intro-preflight','diagnose-post-intro-enrolment','diagnose-production-google-oauth','diagnose-production-release','diagnose-production-static-serving']
-php_contracts={
- 'diagnose-intro-preflight':'intro-preflight-diagnostic-contract.sh',
- 'diagnose-post-intro-enrolment':'diagnose-post-intro-enrolment-contract.sh',
- 'diagnose-production-release':'production-release-diagnostic-contract.sh',
-}
-source_file_locks={
- 'diagnose-intro-preflight':['deployment/qa/intro-preflight-diagnostic.sh','deployment/qa/diagnose-intro-preflight.php','deployment/qa/runner-connectivity-evidence.py'],
- 'diagnose-post-intro-enrolment':['deployment/qa/diagnose-post-intro-enrolment.sh','deployment/qa/diagnose-post-intro-enrolment.php','deployment/qa/runner-connectivity-evidence.py'],
- 'diagnose-production-release':[],
-}
-def job_blocks(text):
-    lines=text.splitlines(); jobs={}; in_jobs=False; current=None; buf=[]
-    for line in lines:
-        if line.strip()=='jobs:' and line.startswith('jobs:'):
-            in_jobs=True; continue
-        if not in_jobs: continue
-        m=re.match(r'^  ([A-Za-z0-9_-]+):\s*$',line)
-        if m:
-            if current is not None: jobs[current]='\n'.join(buf)
-            current=m.group(1); buf=[]
-        elif current is not None:
-            buf.append(line)
-    if current is not None: jobs[current]='\n'.join(buf)
-    return jobs
-all_slim=[]
-for name in workflows:
-    text=(root/'.github/workflows'/f'{name}.yml').read_text()
-    jobs=job_blocks(text)
-    if not jobs: raise SystemExit(f'{name}: no jobs parsed')
-    for job,body in jobs.items():
-        m=re.search(r'^    runs-on:\s*(\S+)\s*$',body,re.M)
-        if not m: raise SystemExit(f'{name}/{job}: missing runs-on')
-        label=m.group(1)
-        if label not in ('ubuntu-24.04','ubuntu-slim'): raise SystemExit(f'{name}/{job}: unexpected runner label {label}')
-        if label=='ubuntu-slim':
-            all_slim.append(f'{name}/{job}')
-            if name not in diagnostics or job!='diagnose': raise SystemExit(f'{name}/{job}: ubuntu-slim is allowed only for read-only diagnostics in this phase')
-            for needle in ('environment: production','Verify ubuntu-slim diagnostic tooling','Collect runner connectivity evidence','StrictHostKeyChecking yes','BatchMode yes','ConnectTimeout 20','ServerAliveInterval 15','ServerAliveCountMax 3','persist-credentials: false','refs/heads/main','bash -n deployment/qa/','actions/upload-artifact@v4','for tool in bash git python3 jq curl ssh ssh-keygen install tar base64 grep sed awk tail mktemp tr tee cat rm sleep; do'):
-                if needle not in body: raise SystemExit(f'{name}/{job}: slim diagnostic missing control {needle}')
-            if 'git rev-parse HEAD' not in body and 'git merge-base --is-ancestor' not in body:
-                raise SystemExit(f'{name}/{job}: slim diagnostic missing exact-revision validation')
-            if re.search(r'^\s+confirm:',text,re.M) or re.search(r'ATTESTATION_TOKEN|DZN_MUTATION_ATTESTATION|PURGE_ATTESTATION',text):
-                raise SystemExit(f'{name}: read-only diagnostic must not carry confirm or attestation token')
-            tm=re.search(r'^    timeout-minutes:\s*(\d+)\s*$',body,re.M)
-            if not tm or int(tm.group(1))>15: raise SystemExit(f'{name}/{job}: ubuntu-slim job needs timeout-minutes <= 15')
-            if re.search(r'(^|\s)(docker|sudo|podman|apt-get)\s',body): raise SystemExit(f'{name}/{job}: slim diagnostic must not use privileged or container tooling')
-    if name in diagnostics:
-        if 'runs-on: ubuntu-slim' not in text: raise SystemExit(f'{name}: read-only diagnostic SSH job must run on ubuntu-slim')
-        candidates=[n for n in ('Configure pinned production SSH access','Configure pinned production SSH','Configure SSH') if f'- name: {n}' in text]
-        if not candidates: raise SystemExit(f'{name}: missing SSH configuration step')
-        if text.count('- name: Collect runner connectivity evidence')!=1: raise SystemExit(f'{name}: connectivity evidence step must be unique')
-        if text.index('- name: Collect runner connectivity evidence') > min(text.index(f'- name: {n}') for n in candidates):
-            raise SystemExit(f'{name}: connectivity evidence must precede SSH configuration')
-        if 'bash -n deployment/qa/' not in text and 'bash deployment/qa/' not in text: raise SystemExit(f'{name}: missing diagnostic validation')
-    contract=php_contracts.get(name)
-    if contract:
-        if 'validate' not in jobs: raise SystemExit(f'{name}: PHP-dependent diagnostic needs an ubuntu-24.04 validate job')
-        v=jobs['validate']; d=jobs['diagnose']
-        if not re.search(r'^    runs-on:\s*ubuntu-24\.04\s*$',v,re.M): raise SystemExit(f'{name}: validate job must stay on ubuntu-24.04')
-        if contract not in v: raise SystemExit(f'{name}: validate job must run existing offline contract {contract}')
-        vtm=re.search(r'^    timeout-minutes:\s*(\d+)\s*$',v,re.M)
-        if not vtm or int(vtm.group(1))>15: raise SystemExit(f'{name}: validate job needs bounded timeout-minutes <= 15')
-        for needle in ('refs/heads/main','persist-credentials: false','actions/checkout@v5'):
-            if needle not in v: raise SystemExit(f'{name}: validate job missing control {needle}')
-        if 'ref: ${{ github.sha }}' not in v and 'ref: main' not in v:
-            raise SystemExit(f'{name}: validate job must check out trusted dispatched main')
-        if re.search(r'ref:\s*\$\{\{\s*inputs\.',v):
-            raise SystemExit(f'{name}: validate job must not check out an input ref')
-        if 'git merge-base --is-ancestor' not in v and 'git rev-parse HEAD' not in v:
-            raise SystemExit(f'{name}: validate job missing exact-revision validation')
-        if source_file_locks[name]:
-            if 'bash deployment/qa/diagnostic-source-lock.sh "$SOURCE_SHA"' not in v:
-                raise SystemExit(f'{name}: validate job must require executed source_sha files to match trusted main via diagnostic-source-lock.sh')
-            for path in source_file_locks[name]:
-                if path not in v: raise SystemExit(f'{name}: source file equality check missing {path}')
-        if 'needs: validate' not in d: raise SystemExit(f'{name}: slim diagnose job must depend on validate')
-        if contract in d: raise SystemExit(f'{name}: PHP-dependent contract must not run on the slim job')
-    elif name in diagnostics:
-        if 'validate' in jobs: raise SystemExit(f'{name}: tooling-compatible diagnostic does not need a separate validate job')
-if sorted(all_slim)!=sorted(f'{name}/diagnose' for name in diagnostics):
-    raise SystemExit(f'unexpected ubuntu-slim job set: {sorted(all_slim)}')
-print(f'production workflow runner policy: {len(diagnostics)} read-only diagnostics on ubuntu-slim PASS')
-PY
+# ORP-INFRA-007 runner policy (Phase 1 + Phase 2): validated offline by the helper,
+# with negative self-tests on a temporary workflow copy proving violations are rejected.
+[[ -f "$root/deployment/qa/runner-workflow-policy-check.py" ]] || fail 'runner workflow policy checker is missing'
+"$python_bin" "$root/deployment/qa/runner-workflow-policy-check.py" "$root" || fail 'production workflow runner policy contract failed'
+"$python_bin" - "$root" <<'PY_POLICY_SELF_TEST' || fail 'runner policy negative self-test failed'
+import importlib.util, pathlib, shutil, sys, tempfile
+root = pathlib.Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location('runner_workflow_policy', root / 'deployment/qa/runner-workflow-policy-check.py')
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+with tempfile.TemporaryDirectory() as td:
+    tmp = pathlib.Path(td)
+    shutil.copytree(root / '.github/workflows', tmp / '.github/workflows')
+    (tmp / 'deployment/qa').mkdir(parents=True)
+    (tmp / 'deployment/qa/sms-provider-error-114-recovery.sh').write_text(
+        'StrictHostKeyChecking=yes BatchMode=yes ConnectTimeout=20 ServerAliveInterval=15 ServerAliveCountMax=3\n'
+    )
+    def must_fail(workflow, old, new, needle):
+        path = tmp / '.github/workflows' / f'{workflow}.yml'
+        original = path.read_text()
+        if old not in original:
+            raise AssertionError(f'negative self-test setup missing marker in {workflow}')
+        try:
+            path.write_text(original.replace(old, new, 1))
+            try:
+                module.check(tmp)
+            except SystemExit as error:
+                if needle not in str(error):
+                    raise AssertionError(f'negative self-test refused with unexpected error: {error}')
+                return
+            raise AssertionError(f'negative self-test expected rejection for {workflow}: {needle}')
+        finally:
+            path.write_text(original)
+    must_fail('publish-articles', '    runs-on: ubuntu-24.04', '    runs-on: ubuntu-slim', 'not in the approved migration set')
+    must_fail('deploy-production', '    runs-on: ubuntu-24.04', '    runs-on: ubuntu-slim', 'not in the approved migration set')
+    must_fail('deactivate-production-maintenance', '      - name: Verify ubuntu-slim runner tooling',
+              '      - name: Loop step\n        shell: bash\n        run: |\n          for i in 1 2; do ssh host true; done\n\n      - name: Verify ubuntu-slim runner tooling',
+              'loop/retry')
+    must_fail('delete-test-student', '    timeout-minutes: 12\n', '', 'timeout-minutes')
+    must_fail('delete-test-student', '          bash deployment/qa/diagnostic-source-lock.sh "$SOURCE_SHA" \\\n', '', 'source_sha files')
+    must_fail('delete-test-student', '      - name: Verify ubuntu-slim runner tooling',
+              '      - name: Leaked validation\n        shell: bash\n        run: |\n          bash deployment/qa/delete-test-student-contract.sh\n\n      - name: Verify ubuntu-slim runner tooling',
+              'moved validation')
+    must_fail('dispatch-production-calendar-projections',
+              '          [[ "$(git rev-parse HEAD)" == "$COMMIT_SHA" ]] || { echo \'Checked out source must match the requested exact main SHA.\' >&2; exit 1; }\n',
+              '', 'HEAD == COMMIT_SHA')
+print('production workflow runner policy negative self-tests: 7 PASS')
+PY_POLICY_SELF_TEST
 tmp="$(mktemp -d)"
 cleanup(){ [[ -n "${server_pid:-}" ]] && kill "$server_pid" 2>/dev/null || true; rm -rf "$tmp"; }
 trap cleanup EXIT

@@ -1416,29 +1416,41 @@ is optional strict parity. Docker is required only for the runtime suites.
   `bash deployment/qa/runner-connectivity-evidence-contract.sh` in the PR gate's
   production-tooling step; the contract also verifies all 24 production-SSH workflows wire the
   step before SSH configuration.
-- **ubuntu-slim runner policy (ORP-INFRA-007):** the five protected read-only diagnostic SSH jobs
-  (`diagnose-intro-preflight`, `diagnose-post-intro-enrolment`,
-  `diagnose-production-google-oauth`, `diagnose-production-release` and
-  `diagnose-production-static-serving`) run on `ubuntu-slim` (1 CPU, 5 GB RAM, unprivileged,
-  hard 15-minute job limit) with `environment: production`, timeout ≤ 15 minutes, an explicit
-  tooling-availability step, existing exact-revision validation, pinned SSH controls,
-  connectivity evidence, read-only restrictions and artifact retention preserved. `ubuntu-slim`
-  has no PHP, so the three diagnostics whose offline source contract invokes PHP keep that
-  contract in a `validate` job on `ubuntu-24.04` and the slim `diagnose` job depends on it while
-  retaining exact revision validation and `bash -n`. For the two diagnostics whose `source_sha` is
-  an input, the `validate` job checks out trusted dispatched main (`github.sha`), validates the
-  input ancestry, requires the slim-executed diagnostic wrapper/payload/connectivity files at
-  `source_sha` to be byte-identical to trusted main via `deployment/qa/diagnostic-source-lock.sh`,
-  and runs the unchanged contract there. The
-  slim job checks out the exact reviewed `source_sha` first and then runs inline ancestry
-  validation before any checked-out script execution, `bash -n`, connectivity evidence, SSH or
-  secret use. Heavy CI, Docker runtime tests, build jobs
-  and other incompatible production workflows remain on `ubuntu-24.04`; mutating production-SSH
-  migration is a later coordinated phase after the five-run read-only validation gate and
-  worst-case duration review (record `69`). The policy is enforced offline by
+- **ubuntu-slim runner policy (ORP-INFRA-007):** the five protected read-only diagnostic SSH
+  jobs (`diagnose-intro-preflight`, `diagnose-post-intro-enrolment`,
+  `diagnose-production-google-oauth`, `diagnose-production-release`,
+  `diagnose-production-static-serving`) and 17 compatible production-SSH jobs
+  (`deactivate-production-maintenance/restore`, `delete-test-student/delete-student`,
+  `dispatch-production-calendar-projections/dispatch`, `enr11-course-repair/repair`,
+  `install-production-host-tooling/install`, `provision-production-legal-pages/provision`,
+  `provision-production-projection-worker/provision`,
+  `provision-production-reschedule-actors/provision`, `purge-production-test-data/purge`,
+  `reconcile-duplicate-students/reconcile-students`,
+  `record-intro-continuation-override/override-preparation`,
+  `recover-production-calendar-job/recover`, `recover-sms-provider-error-114/sms-provider-error-114`,
+  `remove-introductory-enrolment/remove-introductory-enrolment`,
+  `remove-stray-canonical-lessons/remove-stray-lessons`, `retire-imported-enrolment/retire-enrolment`,
+  `reverse-intro-no-show/reverse-no-show`) run on `ubuntu-slim` (1 CPU, 5 GB RAM, unprivileged,
+  hard 15-minute job limit) with `environment: production`, explicit `timeout-minutes` ≤ 15, an
+  explicit tooling-availability step, connectivity evidence before SSH, pinned SSH controls,
+  `persist-credentials: false`, exact-revision validation, no privileged/container commands and no
+  automatic remote retry loops; read-only diagnostics retain read-only/artifact restrictions and
+  no confirm/attestation tokens. `ubuntu-slim` has no PHP, so PHP-dependent workflows keep their
+  unchanged offline contracts/PHP unit checks in a bounded `ubuntu-24.04` `validate` job (or the
+  existing `install-production-host-tooling/verify` job) checking out trusted dispatched main
+  (`github.sha`/`main`, never an input ref), with workflows that accept a `source_sha` input also
+  locking the exact wrapper/payload/guard/connectivity files executed by the slim job to trusted
+  main through `deployment/qa/diagnostic-source-lock.sh`; slim jobs retain inline
+  confirmation/regex/ancestry validation and execution from the reviewed source. The slim jobs
+  check out the exact reviewed `source_sha` first and then run inline ancestry validation before
+  any checked-out script execution, `bash -n`, connectivity evidence, SSH or secret use. Heavy CI,
+  Docker runtime tests, build jobs, `deploy-production.yml` (worst-case failure-path
+  smoke/rollback exceeds the 15-minute margin) and `publish-articles.yml` (observed 858 s of the
+  900 s limit) remain on `ubuntu-24.04`. The policy is enforced offline by
   `deployment/qa/runner-connectivity-evidence-contract.sh` in the PR gate's production-tooling
-  step. Never globally replace runner labels, shorten backup/migration/verification/rollback
-  operations to fit the hard limit, or weaken firewall/host-key/attestation controls.
+  step (including an offline source-lock mismatch/missing proof). Never globally replace runner
+  labels, shorten backup/migration/verification/rollback operations to fit the hard limit, add
+  blind retries, or weaken firewall/host-key/attestation controls.
 - **Calendar recovery and static-serving diagnostics:** `production-calendar-job-recovery.php`
   emits safe machine error codes only (no character-filtered error hint text), and
   `production-static-serving-diagnostic.sh` emits only `.htaccess` directive names and

@@ -20,16 +20,48 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate:
+    name: Validate dispatch-production-calendar-projections source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require dispatch from main
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo 'Run this workflow from main only.' >&2; exit 1; }
+      - name: Check out trusted main source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run offline source validation
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          bash deployment/qa/production-calendar-projection-dispatch-contract.sh
+
   dispatch:
     name: Dispatch pending calendar projections
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     environment: production
+    needs: validate
+    timeout-minutes: 12
     steps:
       - name: Require dispatch from main
         shell: bash
         run: |
           set -Eeuo pipefail
           [[ "$GITHUB_REF" == refs/heads/main ]] || { echo 'Run this dispatch workflow from main only.' >&2; exit 1; }
+      - name: Verify ubuntu-slim runner tooling
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for tool in bash git python3 jq curl ssh ssh-keygen install tar base64 grep sed awk tail mktemp tr tee cat rm sleep; do
+            command -v "$tool" >/dev/null 2>&1 || { echo "Required ubuntu-slim runner tool is unavailable: $tool" >&2; exit 1; }
+          done
+
       - name: Check out source
         uses: actions/checkout@v5
         with:
@@ -48,7 +80,6 @@ jobs:
           git fetch --no-tags origin main
           [[ "$(git rev-parse origin/main)" == "$COMMIT_SHA" ]] || { echo 'Requested SHA must still be current origin/main.' >&2; exit 1; }
           bash -n deployment/qa/production-calendar-projection-dispatch.sh
-          bash deployment/qa/production-calendar-projection-dispatch-contract.sh
       - name: Collect runner connectivity evidence
         shell: bash
         timeout-minutes: 2

@@ -57,9 +57,6 @@ final class AdminAttendanceConfirmationService {
         }
         $endsAt = trim((string) ($schedule->ends_at_utc ?? ''));
         if ($endsAt === '') throw new \InvalidArgumentException('canonical_occurrence_required');
-        if (EmergencySuspensionService::occurrenceSuspended((int) ($schedule->teacher_id ?? 0), (string) ($schedule->starts_at_utc ?? ''), $endsAt)) {
-            throw new \InvalidArgumentException('lesson_suspended_under_bcp_001');
-        }
 
         // The default observation instant is the occurrence end, a stable canonical fact. A retry
         // after a lost response therefore sends the same canonical payload and replays the claim

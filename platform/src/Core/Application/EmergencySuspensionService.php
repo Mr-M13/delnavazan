@@ -45,11 +45,13 @@ final class EmergencySuspensionService {
     public static function status(): array {
         $state = self::state();
         $active = EmergencySuspensionPolicy::activeSuspension($state);
+        $corrupt = EmergencySuspensionPolicy::isCorrupt($state);
         return array(
-            'active' => $active !== null,
+            'active' => $active !== null || $corrupt,
             'suspension' => $active,
             'grace_until_utc' => EmergencySuspensionPolicy::latestGraceUntil($state),
-            'corrupt' => EmergencySuspensionPolicy::isCorrupt($state),
+            'corrupt' => $corrupt,
+            'fail_closed' => $corrupt,
             'state' => $state,
         );
     }
@@ -226,6 +228,10 @@ final class EmergencySuspensionService {
             if ($result === false || $result === null) throw new \RuntimeException('bcp_storage_unavailable');
             if ((string) $result !== '1') throw new \RuntimeException('bcp_mutation_busy');
             $locked = true;
+        } elseif (function_exists('update_option')) {
+            // A live WordPress options environment without a database handle cannot serialise
+            // concurrent state mutations; fail closed instead of silently skipping the lock.
+            throw new \RuntimeException('bcp_storage_unavailable');
         }
         try {
             return $callback();

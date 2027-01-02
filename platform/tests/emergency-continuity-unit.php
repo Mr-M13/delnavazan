@@ -157,6 +157,8 @@ $assert(EmergencySuspensionService::reservationExpiryCutoff($afterGrace) === $af
 $GLOBALS['dzn_bcp_test_options'][EmergencySuspensionPolicy::OPTION] = 'not-an-array';
 $assert(EmergencySuspensionService::corrupt(), 'corrupt option is detected');
 $assert(EmergencySuspensionService::isActive(), 'corrupt state is treated as active');
+$corruptStatus = EmergencySuspensionService::status();
+$assert($corruptStatus['active'] === true && $corruptStatus['fail_closed'] === true && $corruptStatus['corrupt'] === true, 'status reports corrupt state as fail-closed active');
 $assert(EmergencySuspensionService::deadlinesDeferred(), 'corrupt state defers deadlines');
 $assert(EmergencySuspensionService::notificationsPaused(), 'corrupt state pauses notices');
 $assert(EmergencySuspensionService::occurrenceSuspended(16, $insideStart, $insideEnd), 'corrupt state protects occurrences');

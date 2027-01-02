@@ -115,6 +115,8 @@ final class EmergencyContinuityController {
             wp_nonce_field(self::ACTION_REOPEN);
             echo '<p><label>Reopen note<br><textarea name="note" rows="2" maxlength="500" required></textarea></label></p>';
             echo '<p><label>Grace days (minimum 7, maximum 90) <input type="number" name="grace_days" min="7" max="90" value="7" required></label></p><button class="button button-primary" type="submit">Reopen academy with grace period</button></form>';
+        } elseif (!empty($status['corrupt'])) {
+            echo '<div class="notice notice-error inline"><p><strong>No active suspension interval can be read.</strong> The stored emergency state is corrupt, so every automatic protection, deadline deferral and notice pause is active fail-closed. State changes are refused until an operator repairs the stored option.</p></div>';
         } else {
             $grace = $status['grace_until_utc'];
             echo '<div class="notice notice-success inline"><p><strong>No active suspension.</strong>' . ($grace !== null ? ' Latest deadline grace boundary: ' . esc_html((string) $grace) . ' UTC.' : '') . '</p></div>';

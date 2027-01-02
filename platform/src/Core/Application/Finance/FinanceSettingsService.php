@@ -30,10 +30,12 @@ final class FinanceSettingsService {
 
     public function __construct(
         private ?FinanceSettingsRepository $repository = null,
-        private ?TeacherRateService $rates = null
+        private ?TeacherRateService $rates = null,
+        private ?FinanceRemunerationAgreementService $agreements = null
     ) {
         $this->repository ??= new FinanceSettingsRepository();
         $this->rates ??= new TeacherRateService();
+        $this->agreements ??= new FinanceRemunerationAgreementService();
     }
 
     public function template(): array {
@@ -183,6 +185,59 @@ final class FinanceSettingsService {
         ), $rawKey);
         if ($scope === 'teacher') $this->markOverride($teacherId, 'explicit_teacher_rate');
         return $result;
+    }
+
+    /**
+     * ORP-FIN-016: record one effective-dated Student+Teacher (+Course) remuneration agreement.
+     *
+     * The UI amount is entered in Toman and converted to exact minor units; the scope always names
+     * one Student and one Teacher (optionally one Course). A teacher-wide exclusion is never built.
+     */
+    public function saveRemunerationAgreement(int $studentId, int $teacherId, array $input, string $rawKey): array {
+        FinanceSupport::requireCapability(self::MANAGE_TEACHER_RATE_CAPABILITY);
+        if ($studentId < 1 || $teacherId < 1) throw new \InvalidArgumentException('remuneration_agreement_scope_required');
+        $scope = (string) ($input['scope_kind'] ?? 'student_teacher');
+        $courseId = $scope === 'student_teacher_course' ? max(0, (int) ($input['course_scope_id'] ?? 0)) : 0;
+        $baseText = trim((string) ($input['base_rate_amount'] ?? ''));
+        $baseMinor = null;
+        if ($baseText !== '') $baseMinor = PricingMoney::toMinor($baseText, self::TEACHER_CURRENCY);
+        $treatment = (string) ($input['golden_hour_treatment'] ?? 'inherit');
+        $points = null;
+        if ($treatment === 'override') {
+            $percentage = trim((string) ($input['golden_hour_percentage'] ?? ''));
+            if ($percentage === '') throw new \InvalidArgumentException('golden_hour_percentage_invalid');
+            $points = GoldenHourRule::percentageToBasisPoints($percentage);
+        }
+        $effectiveFrom = trim((string) ($input['effective_from'] ?? ''));
+        if ($effectiveFrom === '') $effectiveFrom = gmdate('Y-m-d H:i:s');
+        $evidence = trim((string) ($input['evidence_reference'] ?? ''));
+        if ($evidence === '') throw new \InvalidArgumentException('agreement_evidence_required');
+        return $this->agreements->record($studentId, $teacherId, array(
+            'scope_kind' => $scope, 'course_scope_id' => $courseId,
+            'base_rate_amount_minor' => $baseMinor,
+            'base_rate_currency' => $baseMinor === null ? null : self::TEACHER_CURRENCY,
+            'golden_hour_treatment' => $treatment, 'golden_hour_basis_points' => $points,
+            'effective_from' => $effectiveFrom,
+            'evidence_channel' => 'staff_record', 'evidence_at' => gmdate('Y-m-d H:i:s'),
+            'evidence_reference' => $evidence,
+        ), $rawKey);
+    }
+
+    public function closeRemunerationAgreement(int $agreementId, string $effectiveUntil, array $input, string $rawKey): array {
+        FinanceSupport::requireCapability(self::MANAGE_TEACHER_RATE_CAPABILITY);
+        $input['evidence_channel'] = (string) ($input['evidence_channel'] ?? 'staff_record');
+        $input['evidence_at'] = (string) ($input['evidence_at'] ?? gmdate('Y-m-d H:i:s'));
+        if (trim((string) ($input['evidence_reference'] ?? '')) === '') $input['evidence_reference'] = 'finance-settings:remuneration-agreement-close:' . $agreementId . ':' . $effectiveUntil;
+        return $this->agreements->close($agreementId, $effectiveUntil, $input, $rawKey);
+    }
+
+    public function withdrawRemunerationAgreement(int $agreementId, array $input, string $rawKey): array {
+        FinanceSupport::requireCapability(self::MANAGE_TEACHER_RATE_CAPABILITY);
+        $input['evidence_channel'] = (string) ($input['evidence_channel'] ?? 'staff_record');
+        $input['evidence_at'] = (string) ($input['evidence_at'] ?? gmdate('Y-m-d H:i:s'));
+        if (trim((string) ($input['evidence_reference'] ?? '')) === '') $input['evidence_reference'] = 'finance-settings:remuneration-agreement-withdraw:' . $agreementId . ':' . gmdate('Y-m-d H:i:s');
+        if (!isset($input['reason_code']) || trim((string) $input['reason_code']) === '') $input['reason_code'] = 'operator_decision';
+        return $this->agreements->withdraw($agreementId, $input, $rawKey);
     }
 
     /** Clear an override marker and reapply the current global default (effective now). */

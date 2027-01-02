@@ -874,6 +874,13 @@ final class FinanceAdminReadService {
         return $wpdb->get_results("SELECT id,COALESCE(NULLIF(name_en,''),name_fa) name FROM {$this->p}courses WHERE status='active' AND archived_at IS NULL ORDER BY name") ?: array();
     }
 
+    /** @return list<object> */
+    public function activeStudents(): array {
+        $this->requireAny(array('dzn_view_finance_authority','dzn_manage_teacher_rates','dzn_manage_commercial_catalogue'));
+        global $wpdb;
+        return $wpdb->get_results("SELECT id,display_name,reference_code FROM {$this->p}students WHERE archived_at IS NULL ORDER BY display_name,id") ?: array();
+    }
+
     private function requireAny(array $capabilities): void {
         foreach ($capabilities as $capability) if (current_user_can($capability)) return;
         throw new \RuntimeException('Unauthorized');

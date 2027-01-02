@@ -5,6 +5,7 @@ use Delnavazan\Platform\Core\Application\CommercialPolicyService;
 use Delnavazan\Platform\Core\Application\CommercialPromotionService;
 use Delnavazan\Platform\Core\Application\CommercialRule;
 use Delnavazan\Platform\Core\Application\Finance\FinancePolicyService;
+use Delnavazan\Platform\Core\Application\Finance\FinanceRemunerationAgreementService;
 use Delnavazan\Platform\Core\Application\Finance\FinanceRule;
 use Delnavazan\Platform\Core\Application\Finance\FinanceExportService;
 use Delnavazan\Platform\Core\Application\Finance\FinanceSettingsService;
@@ -227,6 +228,40 @@ final class FinanceAdminController {
                     'evidence_reference' => (string) ($_POST['rate_evidence_reference'] ?? ''),
                 ));
                 $result = 'teacher_rate_saved';
+            } elseif ($operation === 'save_remuneration_agreement') {
+                (new FinanceSettingsService())->saveRemunerationAgreement(
+                    absint($_POST['student_id'] ?? 0),
+                    absint($_POST['teacher_id'] ?? 0),
+                    array(
+                        'scope_kind' => (string) ($_POST['scope_kind'] ?? 'student_teacher'),
+                        'course_scope_id' => absint($_POST['course_scope_id'] ?? 0),
+                        'base_rate_amount' => (string) ($_POST['base_rate_amount'] ?? ''),
+                        'golden_hour_treatment' => (string) ($_POST['golden_hour_treatment'] ?? 'inherit'),
+                        'golden_hour_percentage' => (string) ($_POST['golden_hour_percentage'] ?? ''),
+                        'effective_from' => (string) ($_POST['agreement_effective_from'] ?? ''),
+                        'evidence_reference' => (string) ($_POST['agreement_evidence_reference'] ?? ''),
+                    ),
+                    AdminCommandInput::key($_POST, 'finance-remuneration-agreement-')
+                );
+                $result = 'remuneration_agreement_saved';
+            } elseif ($operation === 'close_remuneration_agreement') {
+                (new FinanceSettingsService())->closeRemunerationAgreement(
+                    absint($_POST['agreement_id'] ?? 0),
+                    (string) ($_POST['agreement_effective_until'] ?? ''),
+                    array('evidence_reference' => (string) ($_POST['agreement_evidence_reference'] ?? '')),
+                    AdminCommandInput::key($_POST, 'finance-remuneration-agreement-close-')
+                );
+                $result = 'remuneration_agreement_closed';
+            } elseif ($operation === 'withdraw_remuneration_agreement') {
+                (new FinanceSettingsService())->withdrawRemunerationAgreement(
+                    absint($_POST['agreement_id'] ?? 0),
+                    array(
+                        'reason_code' => (string) ($_POST['reason_code'] ?? 'operator_decision'),
+                        'evidence_reference' => (string) ($_POST['agreement_evidence_reference'] ?? ''),
+                    ),
+                    AdminCommandInput::key($_POST, 'finance-remuneration-agreement-withdraw-')
+                );
+                $result = 'remuneration_agreement_withdrawn';
             } elseif ($operation === 'resume_global_teacher_rate') {
                 (new FinanceSettingsService())->resumeGlobalTeacherRate(absint($_POST['teacher_id'] ?? 0));
                 $result = 'teacher_default_resumed';
@@ -2623,6 +2658,7 @@ final class FinanceAdminController {
                 echo '<button class="button">Resume global default from now</button></form>';
             }
         }
+        self::renderRemunerationAgreements($read, $selectedTeacher, $teachers);
         echo '<section class="dzn-finance-subsection" id="intro-payability"><h3>Teacher payability for introductory lessons</h3><p>This controls whether an introductory lesson is compensable to the Teacher. It is separate from whether a Student is charged for an introductory lesson; changing either setting never changes the other.</p>';
         if (current_user_can('dzn_manage_finance_policies')) {
             echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" onsubmit="return confirm(\'Record a new introductory-lesson teacher-payability policy? Existing snapshots are not rewritten.\')"><input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="save_intro_payability"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
@@ -2634,6 +2670,74 @@ final class FinanceAdminController {
         }
         echo '</section>';
         self::renderGoldenHourSettings($global);
+        echo '</section>';
+    }
+
+    /**
+     * ORP-FIN-016 / ORP-REM-058: Student+Teacher (+Course) remuneration agreements.
+     *
+     * A recorded agreement is scoped to one Student and one Teacher (optionally one Course) and can
+     * set an agreed base rate and/or suppress or override the golden-hour bonus for matching future
+     * Lessons only. It is never a teacher-wide exclusion, and a saved/closed/withdrawn agreement never
+     * rewrites a historical snapshot, golden detail or paid statement.
+     */
+    private static function renderRemunerationAgreements(FinanceAdminReadService $read, int $selectedTeacher, array $teachers): void {
+        $canManage = current_user_can(FinanceSettingsService::MANAGE_TEACHER_RATE_CAPABILITY);
+        $currency = FinanceSettingsService::TEACHER_CURRENCY;
+        $students = array();
+        try { $students = $read->activeStudents(); } catch (\Throwable) { $students = array(); }
+        $courses = array();
+        try { $courses = $read->activeCourses(); } catch (\Throwable) { $courses = array(); }
+        echo '<section class="dzn-finance-subsection" id="remuneration-agreements"><h3>Student–Teacher remuneration agreements</h3>';
+        echo '<p>Record an effective-dated agreement for one exact <strong>Student and Teacher</strong> (optionally one Course). It may set an agreed base rate and/or suppress or override the golden-hour bonus for that Student’s Lessons with that Teacher only; a teacher-wide exclusion is never allowed. Agreements apply to matching future Lessons and never rewrite a historical snapshot, golden-hour detail or issued or paid statement. History is append-only and every change is audited.</p>';
+        if ($canManage) {
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-region-card" onsubmit="return confirm(\'Record this effective-dated Student–Teacher remuneration agreement? Existing snapshots and paid statements are not rewritten.\')">';
+            echo '<input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="save_remuneration_agreement"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">';
+            wp_nonce_field('dzn_finance_settings');
+            echo '<p><label>Student<select name="student_id" required>';
+            foreach ($students as $student) echo '<option value="' . (int) $student->id . '">' . esc_html((string) $student->display_name . ((string) ($student->reference_code ?? '') !== '' ? ' · ' . (string) $student->reference_code : '')) . '</option>';
+            echo '</select></label></p><p><label>Teacher<select name="teacher_id" required>';
+            foreach ($teachers as $teacher) echo '<option value="' . (int) $teacher->id . '"' . selected($selectedTeacher, (int) $teacher->id, false) . '>' . esc_html((string) $teacher->display_name) . '</option>';
+            echo '</select></label></p><p><label>Scope<select name="scope_kind"><option value="student_teacher">This Student and Teacher · all courses</option><option value="student_teacher_course">This Student, Teacher and one Course</option></select></label></p>';
+            echo '<p><label>Course (only for one-course scope)<select name="course_scope_id"><option value="0">—</option>';
+            foreach ($courses as $course) echo '<option value="' . (int) $course->id . '">' . esc_html((string) $course->name) . '</option>';
+            echo '</select></label></p><p><label>Agreed base rate per session (Toman, optional)<input name="base_rate_amount" inputmode="numeric" placeholder="Leave blank to keep the canonical teacher rate"></label></p>';
+            echo '<p><label>Golden-hour treatment<select name="golden_hour_treatment"><option value="inherit">Use the global golden-hour policy</option><option value="suppress">Suppress golden-hour bonus for this scope</option><option value="override">Override golden-hour bonus percentage for this scope</option></select></label></p>';
+            echo '<p><label>Golden-hour override percentage (only for override)<input type="number" name="golden_hour_percentage" min="0" max="100" step="0.01" placeholder="0 to 100"></label></p>';
+            echo '<p><label>Effective from (UTC)<input type="text" name="agreement_effective_from" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '" pattern="\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}" required></label></p>';
+            echo '<p><label>Agreement evidence reference<input name="agreement_evidence_reference" required placeholder="Signed agreement or owner instruction reference"></label></p>';
+            echo '<button class="button">Record remuneration agreement</button><p class="description">Amounts are recorded in ' . esc_html($currency) . ' minor units; the golden-hour override is stored as exact basis points. A backdated agreement is refused where a committed Lesson snapshot already locked the instant.</p></form>';
+        } else {
+            echo '<p class="description">Recording or changing a remuneration agreement requires teacher-rate authority.</p>';
+        }
+        if ($selectedTeacher > 0) {
+            try {
+                $timeline = (new FinanceRemunerationAgreementService())->timeline($selectedTeacher);
+                $studentNames = array();
+                foreach ($students as $student) $studentNames[(int) $student->id] = (string) $student->display_name;
+                echo '<h4>Agreement history · ' . esc_html(self::teacherName($teachers, $selectedTeacher)) . '</h4>';
+                echo '<table class="widefat striped"><thead><tr><th>Version</th><th>Student</th><th>Scope</th><th>Base rate</th><th>Golden-hour treatment</th><th>Effective from</th><th>Effective until</th><th>Status</th><th>Actions</th></tr></thead><tbody>';
+                if (!$timeline['agreements']) echo '<tr><td colspan="9">No Student–Teacher remuneration agreement recorded for this Teacher.</td></tr>';
+                foreach ($timeline['agreements'] as $agreement) {
+                    $studentLabel = $studentNames[(int) $agreement['student_id']] ?? ('Student #' . (int) $agreement['student_id']);
+                    $baseLabel = $agreement['base_rate_amount_minor'] === null ? 'Canonical teacher rate' : PricingMoney::format((int) $agreement['base_rate_amount_minor'], (string) $agreement['base_rate_currency']);
+                    $treatment = (string) $agreement['golden_hour_treatment'];
+                    if ($treatment === 'suppress') $treatmentLabel = 'Suppress golden-hour bonus';
+                    elseif ($treatment === 'override') $treatmentLabel = 'Override to ' . number_format(((int) $agreement['golden_hour_basis_points']) / 100, 2, '.', '') . '%';
+                    else $treatmentLabel = 'Inherit global policy';
+                    $scopeLabel = (string) $agreement['scope_kind'] === 'student_teacher_course' ? 'Student + Teacher + Course #' . (int) $agreement['course_scope_id'] : 'Student + Teacher (all courses)';
+                    echo '<tr><td>' . esc_html((string) $agreement['agreement_version']) . '</td><td>' . esc_html($studentLabel) . ' <small>#' . (int) $agreement['student_id'] . '</small></td><td>' . esc_html($scopeLabel) . '</td><td>' . esc_html($baseLabel) . '</td><td>' . esc_html($treatmentLabel) . '</td><td>' . esc_html((string) $agreement['effective_from']) . '</td><td>' . esc_html((string) ($agreement['effective_until'] ?? '—')) . '</td><td>' . esc_html((string) $agreement['status']) . '</td><td>';
+                    if ($canManage && (string) $agreement['status'] === 'active' && $agreement['effective_until'] === null) {
+                        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form"><input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="close_remuneration_agreement"><input type="hidden" name="agreement_id" value="' . (int) $agreement['agreement_id'] . '"><input type="hidden" name="teacher_id" value="' . $selectedTeacher . '"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '"><input name="agreement_effective_until" value="' . esc_attr(gmdate('Y-m-d H:i:s')) . '" pattern="\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}" required size="19">' . wp_nonce_field('dzn_finance_settings', '_wpnonce', true, false) . '<button class="button button-small">Close interval</button></form>';
+                    }
+                    if ($canManage && (string) $agreement['status'] !== 'withdrawn') {
+                        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="dzn-finance-inline-form" onsubmit="return confirm(\'Withdraw this remuneration agreement for future resolution? Recorded snapshots and paid statements stay untouched.\')"><input type="hidden" name="action" value="dzn_finance_settings"><input type="hidden" name="finance_operation" value="withdraw_remuneration_agreement"><input type="hidden" name="agreement_id" value="' . (int) $agreement['agreement_id'] . '"><input type="hidden" name="teacher_id" value="' . $selectedTeacher . '"><input type="hidden" name="reason_code" value="operator_decision"><input type="hidden" name="command_key" value="' . esc_attr(wp_generate_uuid4()) . '">' . wp_nonce_field('dzn_finance_settings', '_wpnonce', true, false) . '<button class="button button-small">Withdraw</button></form>';
+                    }
+                    echo '</td></tr>';
+                }
+                echo '</tbody></table>';
+            } catch (\Throwable) { echo '<p class="description">Agreement history is unavailable for this Teacher.</p>'; }
+        }
         echo '</section>';
     }
 
@@ -3062,6 +3166,9 @@ final class FinanceAdminController {
             'statement_staff_summary_failed' => array('error', 'The administrative batch summary was not sent. No statement or teacher email was changed.'),
             'teacher_default_saved' => array('success', 'The global Toman teacher-rate default was saved as a new effective version.'),
             'teacher_rate_saved' => array('success', 'The teacher-specific Toman rate was recorded and marked as an override.'),
+            'remuneration_agreement_saved' => array('success', 'The effective-dated Student–Teacher remuneration agreement was recorded as an append-only version. Historical snapshots and paid statements were not rewritten.'),
+            'remuneration_agreement_closed' => array('success', 'The remuneration agreement interval was closed. Recorded snapshots and paid statements were not rewritten.'),
+            'remuneration_agreement_withdrawn' => array('success', 'The remuneration agreement was withdrawn for future resolution. Recorded snapshots and paid statements were not rewritten.'),
             'teacher_default_resumed' => array('success', 'A new effective rate version now resumes the global teacher default.'),
             'golden_hour_saved' => array('success', 'The effective-dated Iran golden-hour policy was saved as a new version. Committed, completed and paid compensation was not rewritten.'),
             'template_saved' => array('success', 'The statement template was saved. Financial calculations were not changed.'),
@@ -3112,6 +3219,15 @@ final class FinanceAdminController {
                     'rate_scope_violation' => 'Choose a Course when the rate scope is one Course.',
                     'teacher_rate_timeline_overlap' => 'That rate interval shares time with an existing interval. A new period may start exactly when the previous one ends.',
                     'rate_effective_from_precedes_snapshot' => 'That effective date would change the rate a recorded lesson snapshot already locked. Choose a later date.',
+                    'agreement_evidence_required' => 'Enter the agreement evidence reference before recording a remuneration agreement.',
+                    'remuneration_agreement_scope_required' => 'Choose both a Student and a Teacher for the remuneration agreement. A teacher-wide agreement is not allowed.',
+                    'teacher_rate_state_not_resolvable' => 'That agreement is no longer in the state required for this action. Reload the Teacher and retry.',
+                    'ambiguous_teacher_rate' => 'Two effective agreement versions cover the same instant. Review the agreement history before retrying.',
+                    'command_replay_conflict' => 'This command key was already used for a different change. Reload the form and try again.',
+                    'finance_vocabulary_member_not_allowed' => 'Choose a valid agreement scope and golden-hour treatment.',
+                    'finance_amount_not_exact' => 'Enter a valid exact amount and ISO-4217 currency.',
+                    'finance_parent_not_live' => 'The selected Student, Teacher, Course or agreement is no longer available. Reload and retry.',
+                    'currency_mismatch_for_statement' => 'The agreed base-rate currency must match the Teacher rate currency for that Lesson.',
                     'golden_hour_percentage_invalid' => 'Enter a finite bonus percentage from 0 to 100 with at most two decimal places.',
                     'golden_hour_timezone_invalid' => 'Enter a valid IANA time zone such as Australia/Brisbane.',
                     'golden_hour_weekdays_invalid' => 'Choose at least one valid day of the week.',

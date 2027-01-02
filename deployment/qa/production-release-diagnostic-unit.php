@@ -425,6 +425,12 @@ namespace {
         }
         public function esc_like(string $text): string { return addcslashes($text, '_%\\'); }
         public function get_var(string $sql): mixed {
+            if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'bcp_failed_reads'
+                && (str_contains($sql, "s.status='active' AND s.archived_at IS NULL")
+                    || str_contains($sql, 'FROM wp_dzn_portal_notifications'))) {
+                $this->last_error = 'Simulated database error: raw SQL detail must never be printed';
+                return null;
+            }
             if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'failed_reads'
                 && (str_contains($sql, 'commercial_payment_evidence')
                     || str_contains($sql, 'commercial_exceptions')
@@ -485,6 +491,12 @@ namespace {
             return str_contains($sql, 'COUNT(*)') ? 0 : null;
         }
         public function get_row(string $sql, mixed $mode = null): ?array {
+            if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'bcp_failed_reads'
+                && str_contains($sql, 'booking_request_confirmations')
+                && str_contains($sql, 'pending_projection')) {
+                $this->last_error = 'Simulated database error: raw SQL detail must never be printed';
+                return null;
+            }
             if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'operational_verification'
                 && str_contains($sql, 'FROM wp_dzn_students WHERE reference_code')) {
                 return array(
@@ -547,6 +559,13 @@ namespace {
             return array();
         }
         public function get_results(string $sql, mixed $mode = null): array {
+            if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'bcp_failed_reads'
+                && (str_contains($sql, "s.status='active' AND s.archived_at IS NULL")
+                    || str_contains($sql, 'FROM wp_dzn_portal_notifications')
+                    || str_contains($sql, 'commercial_offer_obligations o'))) {
+                $this->last_error = 'Simulated database error: raw SQL detail must never be printed';
+                return array();
+            }
             if (($GLOBALS['dzn_diag_mode'] ?? 'default') === 'operational_verification') {
                 if (str_contains($sql, 'FROM wp_dzn_lessons l') && str_contains($sql, 'WHERE l.id=%d LIMIT 1')) {
                     $financeCase = getenv('DZN_DIAG_FINANCE_CASE') ?: 'default';
@@ -1013,6 +1032,17 @@ namespace {
     $out = json_decode($json, true);
     $mode = $GLOBALS['dzn_diag_mode'] ?? 'default';
     $assert(is_array($out), 'The diagnostic must emit valid JSON.');
+    $bcp = $out['business_continuity_impact'] ?? null;
+    $assert(is_array($bcp) && ($bcp['read_only'] ?? false) === true, 'Business continuity impact section must be present and explicitly read-only.');
+    foreach (array('windows', 'students', 'teachers', 'scheduled_classes', 'expiry_and_deadline_processes', 'outstanding_payments_and_renewals', 'notification_and_automation_queues') as $bcpKey) {
+        $assert(array_key_exists($bcpKey, $bcp), 'Business continuity impact section missing key: ' . $bcpKey);
+    }
+    $assert(($bcp['scheduled_classes']['active_intro_confirmation_states'] ?? array()) === array('confirmed', 'awaiting_payment', 'pending_projection', 'awaiting_conference', 'retryable'), 'Business continuity impact must cover all active introductory confirmation states.');
+    foreach (array('introductory_7d', 'introductory_14d', 'introductory_30d') as $bcpWindow) {
+        $assert(array_key_exists($bcpWindow, $bcp['scheduled_classes']), 'Business continuity impact missing introductory window: ' . $bcpWindow);
+    }
+    $payloadSourceBcp = (string) file_get_contents(__DIR__ . '/production-release-diagnostic.php');
+    $assert(strpos($payloadSourceBcp, "\$activeIntroStates = array('confirmed', 'awaiting_payment', 'pending_projection', 'awaiting_conference', 'retryable');") !== false, 'Business continuity impact active intro state list must be explicit in payload source.');
     $meet = $out['meet_operational'] ?? null;
     $assert(is_array($meet) && ($meet['read_only'] ?? false) === true, 'The Meet diagnostic section must be present and explicitly read-only.');
 
@@ -1475,6 +1505,14 @@ namespace {
         foreach (($financial['reconciliation_command_states'] ?? array()) as $row) $cmdMap[($row['operation'] ?? '') . '|' . ($row['result_state'] ?? '')] = $row['total'] ?? 0;
         $assert(($cmdMap['reconcile_financial_evidence|deferred'] ?? 0) === 3 && !isset($cmdMap['reconcile_financial_evidence|other']), 'Canonical deferred command state must be preserved.');
         $assert(($financial['read_status']['reconciliation_commands'] ?? '') === 'ok', 'Deferred command read must be ok.');
+    } elseif ($mode === 'bcp_failed_reads') {
+        $assert(($bcp['read_only'] ?? false) === true, 'Business continuity impact section must remain read-only on failed reads.');
+        $assert(array_key_exists('total_active', $bcp['students']) && $bcp['students']['total_active'] === null, 'Failed active student count must be null.');
+        $assert(array_key_exists('active_by_country_code', $bcp['students']) && $bcp['students']['active_by_country_code'] === null, 'Failed student country grouping must be null.');
+        $assert(array_key_exists('introductory_7d', $bcp['scheduled_classes']) && $bcp['scheduled_classes']['introductory_7d'] === null, 'Failed introductory window must be null.');
+        $assert(array_key_exists('unsettled_obligations_by_currency', $bcp['outstanding_payments_and_renewals']) && $bcp['outstanding_payments_and_renewals']['unsettled_obligations_by_currency'] === null, 'Failed unsettled obligation grouping must be null.');
+        $assert(array_key_exists('portal_notifications_total', $bcp['notification_and_automation_queues']) && $bcp['notification_and_automation_queues']['portal_notifications_total'] === null, 'Failed portal notification total must be null.');
+        $assert(strpos($json, 'Simulated database error') === false && strpos($json, 'raw SQL detail') === false, 'Business continuity failed reads must not print raw database error text.');
     } elseif ($mode === 'failed_reads') {
         $assert(array_key_exists('migration_lock_present', $migration) && $migration['migration_lock_present'] === null, 'Failed option probe must report null migration lock presence.');
         $assert(array_key_exists('intro_obligation_mapping_count', $rollback) && $rollback['intro_obligation_mapping_count'] === null && array_key_exists('pre_1390_code_compatible', $rollback) && $rollback['pre_1390_code_compatible'] === null && ($rollback['read_status'] ?? '') === 'read_failed', 'Failed intro mapping read must be null/read_failed (fail closed).');
@@ -1495,7 +1533,7 @@ namespace {
     }
 
     if ($mode === 'default') {
-        foreach (array('edges', 'options_absent', 'options_malformed', 'hardening', 'failed_reads', 'legacy_attendance_service', 'isolated_stub', 'legacy_cron', 'unknown_recurrence_cron', 'third_party_cron', 'malformed_cron', 'malformed_root_cron', 'malformed_structure_cron', 'legacy_booking_recovery', 'operational_verification') as $childMode) {
+        foreach (array('edges', 'options_absent', 'options_malformed', 'hardening', 'failed_reads', 'bcp_failed_reads', 'legacy_attendance_service', 'isolated_stub', 'legacy_cron', 'unknown_recurrence_cron', 'third_party_cron', 'malformed_cron', 'malformed_root_cron', 'malformed_structure_cron', 'legacy_booking_recovery', 'operational_verification') as $childMode) {
             $output = array();
             $exitCode = 0;
             exec('DZN_DIAG_UNIT_MODE=' . escapeshellarg($childMode) . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' 2>&1', $output, $exitCode);

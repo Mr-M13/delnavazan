@@ -3464,6 +3464,328 @@ $attendanceReviewPresentation = (static function () use ($wpdb): array {
     return $base;
 })();
 
+$businessContinuityImpact = (static function () use ($p, $readOperationalCount, $readOperationalRows, $readOperationalRow, $operationalSafeCode, $operationalSafeTimezone, $operationalSafeCurrency): array {
+    $now = gmdate('Y-m-d H:i:s');
+    $nowTs = time();
+    $end7 = gmdate('Y-m-d H:i:s', $nowTs + 7 * 86400);
+    $end14 = gmdate('Y-m-d H:i:s', $nowTs + 14 * 86400);
+    $end30 = gmdate('Y-m-d H:i:s', $nowTs + 30 * 86400);
+    $activeIntroStates = array('confirmed', 'awaiting_payment', 'pending_projection', 'awaiting_conference', 'retryable');
+    $activeIntroIn = "'confirmed','awaiting_payment','pending_projection','awaiting_conference','retryable'";
+    $count = static function (string $sql, array $args = array()) use ($readOperationalCount): ?int {
+        return $readOperationalCount($sql, $args);
+    };
+    $castRow = static function (array $row): array {
+        $result = array();
+        foreach ($row as $key => $value) {
+            if (is_string($value) && preg_match('/^-?[0-9]+$/D', $value) === 1) $result[(string) $key] = (int) $value;
+            else $result[(string) $key] = $value;
+        }
+        return $result;
+    };
+    $castRows = static function (array $rows) use ($castRow): array {
+        $out = array();
+        foreach ($rows as $row) if (is_array($row)) $out[] = $castRow($row);
+        return $out;
+    };
+    $safeGroupRows = static function (string $sql, array $args = array()) use ($readOperationalRows, $castRows, $operationalSafeCode): ?array {
+        [$rows, $ok] = $readOperationalRows($sql, $args);
+        if (!$ok) return null;
+        $out = array();
+        foreach ($castRows($rows) as $row) {
+            foreach (array('label', 'state', 'status', 'lifecycle_status', 'resolution_state') as $labelKey) {
+                if (isset($row[$labelKey]) && is_string($row[$labelKey])) $row[$labelKey] = $operationalSafeCode($row[$labelKey], 32) ?? 'other';
+            }
+            $out[] = $row;
+        }
+        return $out;
+    };
+    $boundedRows = static function (string $sql, array $args, int $limit) use ($readOperationalRows, $castRows): array {
+        [$rows, $ok] = $readOperationalRows($sql, $args);
+        if (!$ok) return array(null, null);
+        $truncated = count($rows) > $limit;
+        return array($castRows(array_slice($rows, 0, $limit)), $truncated);
+    };
+    $labelRows = static function (string $sql, array $args, callable $normalise, int $limit = 25) use ($readOperationalRows): array {
+        [$rows, $ok] = $readOperationalRows($sql, $args);
+        if (!$ok) return array(null, null);
+        $truncated = count($rows) > $limit;
+        $out = array();
+        foreach (array_slice($rows, 0, $limit) as $row) {
+            if (!is_array($row)) continue;
+            $out[] = array('label' => $normalise($row['label'] ?? null), 'total' => (int) ($row['total'] ?? 0));
+        }
+        return array($out, $truncated);
+    };
+    $rowCounts = static function (string $sql, array $args) use ($readOperationalRow): ?array {
+        [$row, $ok] = $readOperationalRow($sql, $args);
+        if (!$ok || !is_array($row)) return null;
+        $result = array();
+        foreach ($row as $key => $value) $result[(string) $key] = $value === null ? 0 : (int) $value;
+        return $result;
+    };
+    $safeCountry = static fn($value): string => $operationalSafeCode($value, 16) ?? 'unknown';
+    $safeTimezone = static fn($value): string => $operationalSafeTimezone($value) ?? 'unknown';
+    $safeCurrency = static fn($value): string => $operationalSafeCurrency($value) ?? 'other';
+    $studentActive = "s.status='active' AND s.archived_at IS NULL";
+    $teacherActive = "t.status='active' AND t.archived_at IS NULL";
+    $canonicalWindow = static function (string $end) use ($rowCounts, $p, $now): ?array {
+        return $rowCounts(
+            "SELECT COUNT(*) total,"
+            . " COALESCE(SUM(CASE WHEN c.course_type='introductory' THEN 1 ELSE 0 END),0) introductory,"
+            . " COALESCE(SUM(CASE WHEN c.course_type='standard' THEN 1 ELSE 0 END),0) standard,"
+            . " COALESCE(SUM(CASE WHEN l.lesson_type='replacement' THEN 1 ELSE 0 END),0) replacement,"
+            . " COALESCE(SUM(CASE WHEN l.canonical_sequence=1 THEN 1 ELSE 0 END),0) first_in_term"
+            . " FROM {$p}lessons l"
+            . " INNER JOIN {$p}canonical_lesson_schedule_versions v ON v.lesson_id=l.id AND v.applicable_slot=1 AND v.superseded_at IS NULL"
+            . " INNER JOIN {$p}courses c ON c.id=l.course_id"
+            . " WHERE l.record_model='canonical_term_lesson_v1' AND l.archived_at IS NULL AND l.lifecycle_state='authorised'"
+            . " AND v.starts_at_utc>=%s AND v.starts_at_utc<%s",
+            array($now, $end)
+        );
+    };
+    $legacyWindow = static function (string $end) use ($rowCounts, $p, $now): ?array {
+        return $rowCounts(
+            "SELECT COUNT(*) total,"
+            . " COALESCE(SUM(CASE WHEN c.course_type='introductory' THEN 1 ELSE 0 END),0) introductory,"
+            . " COALESCE(SUM(CASE WHEN c.course_type='standard' THEN 1 ELSE 0 END),0) standard"
+            . " FROM {$p}lessons l"
+            . " INNER JOIN {$p}lesson_schedule_versions v ON v.id=l.current_schedule_version_id AND v.lesson_id=l.id AND v.superseded_at IS NULL"
+            . " INNER JOIN {$p}courses c ON c.id=l.course_id"
+            . " WHERE l.record_model='legacy_phase1' AND l.status='scheduled' AND l.archived_at IS NULL"
+            . " AND v.starts_at_utc>=%s AND v.starts_at_utc<%s",
+            array($now, $end)
+        );
+    };
+    $confirmationWindow = static function (string $end) use ($rowCounts, $p, $now, $activeIntroIn): ?array {
+        return $rowCounts(
+            "SELECT COUNT(*) total,"
+            . " COALESCE(SUM(CASE WHEN state='confirmed' THEN 1 ELSE 0 END),0) confirmed,"
+            . " COALESCE(SUM(CASE WHEN state='awaiting_payment' THEN 1 ELSE 0 END),0) awaiting_payment,"
+            . " COALESCE(SUM(CASE WHEN state='pending_projection' THEN 1 ELSE 0 END),0) pending_projection,"
+            . " COALESCE(SUM(CASE WHEN state='awaiting_conference' THEN 1 ELSE 0 END),0) awaiting_conference,"
+            . " COALESCE(SUM(CASE WHEN state='retryable' THEN 1 ELSE 0 END),0) retryable"
+            . " FROM {$p}booking_request_confirmations"
+            . " WHERE state IN ({$activeIntroIn}) AND starts_at_utc>=%s AND starts_at_utc<%s",
+            array($now, $end)
+        );
+    };
+    $offerExpiryCount = static function (string $end) use ($count, $p, $now): ?int {
+        return $count("SELECT COUNT(*) FROM {$p}commercial_offers WHERE state='issued' AND expires_at IS NOT NULL AND expires_at>=%s AND expires_at<%s", array($now, $end));
+    };
+    $openRequestWhere = "lifecycle_status='submitted' AND resolution_state='unresolved' AND privacy_erased_at IS NULL";
+    $retentionCount = static function (string $end) use ($count, $p, $now, $openRequestWhere): ?int {
+        return $count("SELECT COUNT(*) FROM {$p}booking_requests WHERE {$openRequestWhere} AND retention_due_at>=%s AND retention_due_at<%s", array($now, $end));
+    };
+    $reservationExpiryCount = static function (string $end) use ($count, $p, $now): ?int {
+        return $count("SELECT COUNT(*) FROM {$p}canonical_continuation_reservations WHERE state='active' AND expires_at>=%s AND expires_at<%s", array($now, $end));
+    };
+    $allocationOfferWindow = static function (string $end) use ($rowCounts, $p, $now): ?array {
+        return $rowCounts(
+            "SELECT COUNT(*) active_total,"
+            . " COALESCE(SUM(CASE WHEN deadline_at<%s THEN 1 ELSE 0 END),0) due_or_overdue,"
+            . " COALESCE(SUM(CASE WHEN deadline_at>=%s AND deadline_at<%s THEN 1 ELSE 0 END),0) due_30d"
+            . " FROM {$p}booking_allocation_offers WHERE active_slot=1 AND state IN ('offered','pending','accepting')",
+            array($now, $now, $end)
+        );
+    };
+    $upcomingCanonicalStudentCount = static function (string $end) use ($count, $p, $studentActive, $now): ?int {
+        return $count(
+            "SELECT COUNT(DISTINCT s.id) FROM {$p}students s"
+            . " INNER JOIN {$p}lessons l ON l.student_id=s.id AND l.record_model='canonical_term_lesson_v1' AND l.archived_at IS NULL AND l.lifecycle_state='authorised'"
+            . " INNER JOIN {$p}canonical_lesson_schedule_versions v ON v.lesson_id=l.id AND v.applicable_slot=1 AND v.superseded_at IS NULL AND v.starts_at_utc>=%s AND v.starts_at_utc<%s"
+            . " WHERE {$studentActive}",
+            array($now, $end)
+        );
+    };
+    $upcomingCanonicalTeacherCount = static function (string $end) use ($count, $p, $teacherActive, $now): ?int {
+        return $count(
+            "SELECT COUNT(DISTINCT t.id) FROM {$p}teachers t"
+            . " INNER JOIN {$p}lessons l ON l.teacher_id=t.id AND l.record_model='canonical_term_lesson_v1' AND l.archived_at IS NULL AND l.lifecycle_state='authorised'"
+            . " INNER JOIN {$p}canonical_lesson_schedule_versions v ON v.lesson_id=l.id AND v.applicable_slot=1 AND v.superseded_at IS NULL AND v.starts_at_utc>=%s AND v.starts_at_utc<%s"
+            . " WHERE {$teacherActive}",
+            array($now, $end)
+        );
+    };
+    [$studentsByCountry, $studentsByCountryTruncated] = $labelRows(
+        "SELECT COALESCE(NULLIF(TRIM(s.country_code),''),'unknown') label,COUNT(*) total FROM {$p}students s WHERE {$studentActive} GROUP BY label ORDER BY total DESC,label LIMIT 26",
+        array(), $safeCountry, 25
+    );
+    [$studentsByTimezone, $studentsByTimezoneTruncated] = $labelRows(
+        "SELECT COALESCE(NULLIF(TRIM(s.timezone),''),'unknown') label,COUNT(*) total FROM {$p}students s WHERE {$studentActive} GROUP BY label ORDER BY total DESC,label LIMIT 26",
+        array(), $safeTimezone, 25
+    );
+    [$teacherAvailabilityTimezones, $teacherAvailabilityTimezonesTruncated] = $labelRows(
+        "SELECT COALESCE(NULLIF(TRIM(p.timezone),''),'unknown') label,COUNT(*) total FROM {$p}teachers t INNER JOIN {$p}teacher_availability_profiles p ON p.teacher_id=t.id AND p.status='active' WHERE {$teacherActive} GROUP BY label ORDER BY total DESC,label LIMIT 26",
+        array(), $safeTimezone, 25
+    );
+    [$canonicalByTeacher, $canonicalByTeacherTruncated] = $boundedRows(
+        "SELECT t.id teacher_id,COALESCE(p.timezone,t.timezone,'unknown') availability_timezone,"
+        . " COALESCE(SUM(CASE WHEN v.id IS NOT NULL AND v.starts_at_utc>=%s AND v.starts_at_utc<%s THEN 1 ELSE 0 END),0) upcoming_7d,"
+        . " COALESCE(SUM(CASE WHEN v.id IS NOT NULL AND v.starts_at_utc>=%s AND v.starts_at_utc<%s THEN 1 ELSE 0 END),0) upcoming_14d,"
+        . " COALESCE(SUM(CASE WHEN v.id IS NOT NULL AND v.starts_at_utc>=%s AND v.starts_at_utc<%s THEN 1 ELSE 0 END),0) upcoming_30d"
+        . " FROM {$p}teachers t"
+        . " LEFT JOIN {$p}teacher_availability_profiles p ON p.teacher_id=t.id AND p.status='active'"
+        . " LEFT JOIN {$p}lessons l ON l.teacher_id=t.id AND l.record_model='canonical_term_lesson_v1' AND l.archived_at IS NULL AND l.lifecycle_state='authorised'"
+        . " LEFT JOIN {$p}canonical_lesson_schedule_versions v ON v.lesson_id=l.id AND v.applicable_slot=1 AND v.superseded_at IS NULL"
+        . " WHERE {$teacherActive} GROUP BY t.id,p.timezone,t.timezone ORDER BY t.id LIMIT 201",
+        array($now, $end7, $now, $end14, $now, $end30), 200
+    );
+    if ($canonicalByTeacher !== null) {
+        foreach ($canonicalByTeacher as &$teacherRow) {
+            $teacherRow['availability_timezone'] = $safeTimezone($teacherRow['availability_timezone'] ?? null);
+        }
+        unset($teacherRow);
+    }
+    [$legacyByTeacher, $legacyByTeacherTruncated] = $boundedRows(
+        "SELECT t.id teacher_id,"
+        . " COALESCE(SUM(CASE WHEN v.id IS NOT NULL AND v.starts_at_utc>=%s AND v.starts_at_utc<%s THEN 1 ELSE 0 END),0) upcoming_7d,"
+        . " COALESCE(SUM(CASE WHEN v.id IS NOT NULL AND v.starts_at_utc>=%s AND v.starts_at_utc<%s THEN 1 ELSE 0 END),0) upcoming_14d,"
+        . " COALESCE(SUM(CASE WHEN v.id IS NOT NULL AND v.starts_at_utc>=%s AND v.starts_at_utc<%s THEN 1 ELSE 0 END),0) upcoming_30d"
+        . " FROM {$p}teachers t"
+        . " LEFT JOIN {$p}lessons l ON l.teacher_id=t.id AND l.record_model='legacy_phase1' AND l.status='scheduled' AND l.archived_at IS NULL"
+        . " LEFT JOIN {$p}lesson_schedule_versions v ON v.id=l.current_schedule_version_id AND v.lesson_id=l.id AND v.superseded_at IS NULL"
+        . " WHERE {$teacherActive} GROUP BY t.id ORDER BY t.id LIMIT 201",
+        array($now, $end7, $now, $end14, $now, $end30), 200
+    );
+    [$introByTeacher, $introByTeacherTruncated] = $boundedRows(
+        "SELECT c.teacher_id,COUNT(*) total,"
+        . " COALESCE(SUM(CASE WHEN c.starts_at_utc>=%s AND c.starts_at_utc<%s THEN 1 ELSE 0 END),0) upcoming_7d,"
+        . " COALESCE(SUM(CASE WHEN c.starts_at_utc>=%s AND c.starts_at_utc<%s THEN 1 ELSE 0 END),0) upcoming_14d,"
+        . " COALESCE(SUM(CASE WHEN c.starts_at_utc>=%s AND c.starts_at_utc<%s THEN 1 ELSE 0 END),0) upcoming_30d"
+        . " FROM {$p}booking_request_confirmations c"
+        . " WHERE c.state IN ({$activeIntroIn}) AND c.starts_at_utc>=%s"
+        . " GROUP BY c.teacher_id ORDER BY c.teacher_id LIMIT 201",
+        array($now, $end7, $now, $end14, $now, $end30, $now), 200
+    );
+    [$unsettledByCurrency, $unsettledReadOk] = $readOperationalRows(
+        "SELECT o.currency,COUNT(*) total,"
+        . " COALESCE(SUM(CASE WHEN o.due_at IS NOT NULL AND o.due_at<%s THEN 1 ELSE 0 END),0) overdue,"
+        . " COALESCE(SUM(CASE WHEN o.due_at>=%s AND o.due_at<%s THEN 1 ELSE 0 END),0) due_7d,"
+        . " COALESCE(SUM(CASE WHEN o.due_at>=%s AND o.due_at<%s THEN 1 ELSE 0 END),0) due_14d,"
+        . " COALESCE(SUM(CASE WHEN o.due_at>=%s AND o.due_at<%s THEN 1 ELSE 0 END),0) due_30d,"
+        . " COALESCE(SUM(o.amount_minor),0) amount_minor_total"
+        . " FROM {$p}commercial_offer_obligations o"
+        . " INNER JOIN {$p}commercial_offers f ON f.id=o.offer_id"
+        . " LEFT JOIN {$p}commercial_obligation_settlements s ON s.obligation_id=o.id"
+        . " WHERE s.id IS NULL AND f.state IN ('issued','accepted')"
+        . " GROUP BY o.currency ORDER BY o.currency",
+        array($now, $now, $end7, $now, $end14, $now, $end30)
+    );
+    $unsettledMapped = null;
+    if ($unsettledReadOk) {
+        $unsettledMapped = array();
+        foreach ($unsettledByCurrency as $row) {
+            if (!is_array($row)) continue;
+            $unsettledMapped[] = array(
+                'currency' => $safeCurrency($row['currency'] ?? null),
+                'total' => (int) ($row['total'] ?? 0),
+                'overdue' => (int) ($row['overdue'] ?? 0),
+                'due_7d' => (int) ($row['due_7d'] ?? 0),
+                'due_14d' => (int) ($row['due_14d'] ?? 0),
+                'due_30d' => (int) ($row['due_30d'] ?? 0),
+                'amount_minor_total' => (int) ($row['amount_minor_total'] ?? 0),
+            );
+        }
+    }
+    return array(
+        'read_only' => true,
+        'generated_at_utc' => $now,
+        'windows' => array('now_utc' => $now, 'plus_7_days_utc' => $end7, 'plus_14_days_utc' => $end14, 'plus_30_days_utc' => $end30),
+        'students' => array(
+            'total_active' => $count("SELECT COUNT(*) FROM {$p}students s WHERE {$studentActive}"),
+            'active_with_country_code_ir' => $count("SELECT COUNT(*) FROM {$p}students s WHERE {$studentActive} AND s.country_code='IR'"),
+            'active_with_timezone_asia_tehran' => $count("SELECT COUNT(*) FROM {$p}students s WHERE {$studentActive} AND s.timezone='Asia/Tehran'"),
+            'active_with_portal_principal' => $count("SELECT COUNT(*) FROM {$p}students s WHERE {$studentActive} AND EXISTS (SELECT 1 FROM {$p}student_principal_links l WHERE l.student_id=s.id AND l.status='active' AND l.active_slot=1 AND l.revoked_at IS NULL)"),
+            'active_with_upcoming_canonical_lessons_7d' => $upcomingCanonicalStudentCount($end7),
+            'active_with_upcoming_canonical_lessons_14d' => $upcomingCanonicalStudentCount($end14),
+            'active_with_upcoming_canonical_lessons_30d' => $upcomingCanonicalStudentCount($end30),
+            'active_by_country_code' => $studentsByCountry,
+            'active_by_country_code_truncated' => $studentsByCountryTruncated,
+            'active_by_timezone' => $studentsByTimezone,
+            'active_by_timezone_truncated' => $studentsByTimezoneTruncated,
+        ),
+        'teachers' => array(
+            'total_active' => $count("SELECT COUNT(*) FROM {$p}teachers t WHERE {$teacherActive}"),
+            'active_with_availability_profile' => $count("SELECT COUNT(*) FROM {$p}teachers t WHERE {$teacherActive} AND EXISTS (SELECT 1 FROM {$p}teacher_availability_profiles p WHERE p.teacher_id=t.id AND p.status='active')"),
+            'active_with_country_code_ir' => $count("SELECT COUNT(*) FROM {$p}teachers t WHERE {$teacherActive} AND t.country_code='IR'"),
+            'active_with_timezone_asia_tehran' => $count("SELECT COUNT(*) FROM {$p}teachers t WHERE {$teacherActive} AND t.timezone='Asia/Tehran'"),
+            'availability_timezone_counts' => $teacherAvailabilityTimezones,
+            'availability_timezone_counts_truncated' => $teacherAvailabilityTimezonesTruncated,
+            'active_with_upcoming_canonical_lessons_7d' => $upcomingCanonicalTeacherCount($end7),
+            'active_with_upcoming_canonical_lessons_14d' => $upcomingCanonicalTeacherCount($end14),
+            'active_with_upcoming_canonical_lessons_30d' => $upcomingCanonicalTeacherCount($end30),
+            'upcoming_canonical_lessons_by_teacher' => $canonicalByTeacher,
+            'upcoming_canonical_lessons_by_teacher_truncated' => $canonicalByTeacherTruncated,
+            'upcoming_legacy_lessons_by_teacher' => $legacyByTeacher,
+            'upcoming_legacy_lessons_by_teacher_truncated' => $legacyByTeacherTruncated,
+            'upcoming_intro_confirmations_by_teacher' => $introByTeacher,
+            'upcoming_intro_confirmations_by_teacher_truncated' => $introByTeacherTruncated,
+        ),
+        'scheduled_classes' => array(
+            'canonical_7d' => $canonicalWindow($end7),
+            'canonical_14d' => $canonicalWindow($end14),
+            'canonical_30d' => $canonicalWindow($end30),
+            'legacy_7d' => $legacyWindow($end7),
+            'legacy_14d' => $legacyWindow($end14),
+            'legacy_30d' => $legacyWindow($end30),
+            'introductory_7d' => $confirmationWindow($end7),
+            'introductory_14d' => $confirmationWindow($end14),
+            'introductory_30d' => $confirmationWindow($end30),
+            'active_intro_confirmation_states' => $activeIntroStates,
+            'intro_booking_confirmation_states' => $safeGroupRows("SELECT state label,COUNT(*) total FROM {$p}booking_request_confirmations GROUP BY state ORDER BY state"),
+            'intro_booking_request_states' => $safeGroupRows("SELECT lifecycle_status,resolution_state,COUNT(*) total FROM {$p}booking_requests GROUP BY lifecycle_status,resolution_state ORDER BY total DESC"),
+            'open_intro_requests' => $count("SELECT COUNT(*) FROM {$p}booking_requests WHERE {$openRequestWhere}"),
+        ),
+        'expiry_and_deadline_processes' => array(
+            'open_intro_requests_retention_due_7d' => $retentionCount($end7),
+            'open_intro_requests_retention_due_14d' => $retentionCount($end14),
+            'open_intro_requests_retention_due_30d' => $retentionCount($end30),
+            'booking_allocation_offers' => $safeGroupRows("SELECT state,active_slot,COUNT(*) total FROM {$p}booking_allocation_offers GROUP BY state,active_slot ORDER BY state,active_slot"),
+            'booking_allocation_offers_30d' => $allocationOfferWindow($end30),
+            'commercial_offers_by_state' => $safeGroupRows("SELECT state label,COUNT(*) total FROM {$p}commercial_offers GROUP BY state ORDER BY state"),
+            'commercial_offers_issued_expiring_7d' => $offerExpiryCount($end7),
+            'commercial_offers_issued_expiring_14d' => $offerExpiryCount($end14),
+            'commercial_offers_issued_expiring_30d' => $offerExpiryCount($end30),
+            'commercial_offers_issued_past_expiry' => $count("SELECT COUNT(*) FROM {$p}commercial_offers WHERE state='issued' AND expires_at IS NOT NULL AND expires_at<=%s", array($now)),
+            'continuation_reservations_by_state' => $safeGroupRows("SELECT state label,COUNT(*) total FROM {$p}canonical_continuation_reservations GROUP BY state ORDER BY state"),
+            'active_continuation_reservations_expiring_7d' => $reservationExpiryCount($end7),
+            'active_continuation_reservations_expiring_14d' => $reservationExpiryCount($end14),
+            'active_continuation_reservations_expiring_30d' => $reservationExpiryCount($end30),
+            'active_continuation_reservations_past_expiry' => $count("SELECT COUNT(*) FROM {$p}canonical_continuation_reservations WHERE state='active' AND expires_at<=%s", array($now)),
+            'intro_payment_obligations_by_state' => $safeGroupRows("SELECT state label,COUNT(*) total FROM {$p}intro_payment_obligations GROUP BY state ORDER BY state"),
+            'pending_intro_payment_obligations_past_due' => $count("SELECT COUNT(*) FROM {$p}intro_payment_obligations WHERE state='pending' AND payment_due_at IS NOT NULL AND payment_due_at<=%s", array($now)),
+            'pending_intro_payment_obligations_due_7d' => $count("SELECT COUNT(*) FROM {$p}intro_payment_obligations WHERE state='pending' AND payment_due_at IS NOT NULL AND payment_due_at>=%s AND payment_due_at<%s", array($now, $end7)),
+            'pending_intro_payment_obligations_due_14d' => $count("SELECT COUNT(*) FROM {$p}intro_payment_obligations WHERE state='pending' AND payment_due_at IS NOT NULL AND payment_due_at>=%s AND payment_due_at<%s", array($now, $end14)),
+            'pending_intro_payment_obligations_due_30d' => $count("SELECT COUNT(*) FROM {$p}intro_payment_obligations WHERE state='pending' AND payment_due_at IS NOT NULL AND payment_due_at>=%s AND payment_due_at<%s", array($now, $end30)),
+            'intro_checkout_sessions_by_state' => $safeGroupRows("SELECT state label,COUNT(*) total FROM {$p}intro_checkout_sessions GROUP BY state ORDER BY state"),
+            'commercial_entitlements_by_state' => $safeGroupRows("SELECT state label,COUNT(*) total FROM {$p}commercial_entitlements GROUP BY state ORDER BY state"),
+        ),
+        'outstanding_payments_and_renewals' => array(
+            'unsettled_obligations_by_currency' => $unsettledMapped,
+            'recurring_enrolments_by_state' => $safeGroupRows("SELECT state label,COUNT(*) total FROM {$p}recurring_enrolments GROUP BY state ORDER BY state"),
+            'renewal_cycles_by_state' => $safeGroupRows("SELECT state label,COUNT(*) total FROM {$p}renewal_cycles GROUP BY state ORDER BY state"),
+            'active_renewal_cycles_charge_and_guarantee_windows' => $safeGroupRows(
+                "SELECT state,COUNT(*) total,"
+                . " COALESCE(SUM(CASE WHEN automatic_charge_at IS NOT NULL AND automatic_charge_at<%s THEN 1 ELSE 0 END),0) charge_due_or_overdue,"
+                . " COALESCE(SUM(CASE WHEN automatic_charge_at>=%s AND automatic_charge_at<%s THEN 1 ELSE 0 END),0) charge_7d,"
+                . " COALESCE(SUM(CASE WHEN guarantee_deadline_at IS NOT NULL AND guarantee_deadline_at<%s THEN 1 ELSE 0 END),0) guarantee_due_or_overdue,"
+                . " COALESCE(SUM(CASE WHEN guarantee_deadline_at>=%s AND guarantee_deadline_at<%s THEN 1 ELSE 0 END),0) guarantee_7d"
+                . " FROM {$p}renewal_cycles WHERE state NOT IN ('closed','lapsed','cancelled','term_bound') GROUP BY state ORDER BY state",
+                array($now, $now, $end7, $now, $now, $end7)
+            ),
+        ),
+        'notification_and_automation_queues' => array(
+            'booking_request_student_notifications_by_state' => $safeGroupRows("SELECT state label,COUNT(*) total FROM {$p}booking_request_student_notifications GROUP BY state ORDER BY state"),
+            'booking_allocation_notifications_by_state' => $safeGroupRows("SELECT state label,COUNT(*) total FROM {$p}booking_allocation_notifications GROUP BY state ORDER BY state"),
+            'lesson_reschedule_notifications_by_state' => $safeGroupRows("SELECT state label,COUNT(*) total FROM {$p}lesson_reschedule_notifications GROUP BY state ORDER BY state"),
+            'notification_rule_events_by_state' => $safeGroupRows("SELECT state label,COUNT(*) total FROM {$p}notification_rule_events GROUP BY state ORDER BY state"),
+            'notification_rule_deliveries_by_state' => $safeGroupRows("SELECT state label,COUNT(*) total FROM {$p}notification_rule_deliveries GROUP BY state ORDER BY state"),
+            'platform_outbox_by_status' => $safeGroupRows("SELECT status label,COUNT(*) total FROM {$p}platform_outbox GROUP BY status ORDER BY status"),
+            'portal_notifications_total' => $count("SELECT COUNT(*) FROM {$p}portal_notifications"),
+        ),
+    );
+})();
 $out = array(
     'schema' => $schemaOptionValue,
     'schema_status' => $schemaOptionStatus,
@@ -3495,6 +3817,7 @@ $out = array(
     'rollback_compatibility' => $rollbackCompatibility,
     'financial_operational' => $financialOperational,
     'operational_verification' => $operationalVerification,
+    'business_continuity_impact' => $businessContinuityImpact,
     'admin_lesson_screen' => $adminLessonScreen,
     'replacement_actor' => $actorInfo($replacementActorId),
     'reschedule_actor' => $actorInfo($rescheduleActorId),

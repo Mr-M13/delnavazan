@@ -1121,7 +1121,11 @@ is optional strict parity. Docker is required only for the runtime suites.
   optional validated `operator_user_id` input `^[1-9][0-9]{0,11}$` is supplied (or finance-capable
   accounts are discovered) emits only sanitized numeric account ids, role slugs, allowlisted
   capability booleans, delegated-role/Staff Access projections and truncation/read status — never
-  login, email or display names; the same
+  login, email or display names; it also exposes a read-only `emergency_continuity` section for the
+  DZN-BCP-001 suspension option state/start/audit/exemptions/upcoming protection/waiting-list/
+  automation guard probes and, when the optional validated space-free `exposure_start_utc` input
+  (`YYYY-MM-DDTHH:MM:SSZ`) is supplied, bounded pre-activation reconciliation facts with sanitized
+  references/admin paths and safe action codes; the same
   fixture against a prior-plugin copy lacking the dedicated isolated booking method fails closed
   without invoking the decrypting path, a versionless legacy cron option is reported unparsed and
   left byte-for-byte unchanged (the runner installs a process-local WP-CLI `--exec` guard

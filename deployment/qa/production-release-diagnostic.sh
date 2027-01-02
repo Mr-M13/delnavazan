@@ -8,11 +8,13 @@ readonly SHA_RE='^[0-9a-f]{40}$'
 readonly PHP_FILE="$(cd "$(dirname "$BASH_SOURCE")" && pwd)/production-release-diagnostic.php"
 student_reference="${DZN_DIAGNOSTIC_STUDENT_REFERENCE:-}"
 operator_user_id="${DZN_DIAGNOSTIC_OPERATOR_USER_ID:-}"
+exposure_start_utc="${DZN_DIAGNOSTIC_EXPOSURE_START_UTC:-}"
 
 fail(){ printf 'FAIL  %s\n' "$1" >&2; exit 1; }
 [[ $# == 1 && "$1" =~ $SHA_RE ]] || fail 'usage: production-release-diagnostic.sh <full-current-main-sha>'
 [[ -z "$student_reference" || "$student_reference" =~ ^DZN-STU-[0-9]{6}$ ]] || fail 'DZN_DIAGNOSTIC_STUDENT_REFERENCE must be DZN-STU- followed by six digits'
 [[ -z "$operator_user_id" || "$operator_user_id" =~ ^[1-9][0-9]{0,11}$ ]] || fail 'DZN_DIAGNOSTIC_OPERATOR_USER_ID must be a positive numeric WordPress user id'
+[[ -z "$exposure_start_utc" || "$exposure_start_utc" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || fail 'DZN_DIAGNOSTIC_EXPOSURE_START_UTC must be UTC YYYY-MM-DDTHH:MM:SSZ'
 : "${PRODUCTION_SSH_USER:?Set the protected production SSH user}"
 [[ "$PRODUCTION_SSH_USER" =~ ^[A-Za-z0-9._-]+$ ]] || fail 'SSH username contains unsupported characters'
 [[ -f "$PHP_FILE" ]] || fail 'diagnostic PHP payload is missing'
@@ -31,10 +33,13 @@ set -Eeuo pipefail
 root_rel="$1"
 student_reference="${2:-}"
 operator_user_id="${3:-}"
+exposure_start_utc="${4:-}"
 [[ "$student_reference" == "-" ]] && student_reference=""
 [[ "$operator_user_id" == "-" ]] && operator_user_id=""
+[[ "$exposure_start_utc" == "-" ]] && exposure_start_utc=""
 [[ -z "$student_reference" || "$student_reference" =~ ^DZN-STU-[0-9]{6}$ ]] || { echo 'FAIL invalid student reference' >&2; exit 1; }
 [[ -z "$operator_user_id" || "$operator_user_id" =~ ^[1-9][0-9]{0,11}$ ]] || { echo 'FAIL invalid operator user id' >&2; exit 1; }
+[[ -z "$exposure_start_utc" || "$exposure_start_utc" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || { echo 'FAIL invalid exposure start' >&2; exit 1; }
 [[ "$root_rel" == domains/delnavazan.com/public_html ]] || { echo 'FAIL invalid diagnostic target' >&2; exit 1; }
 root="$HOME/$root_rel"
 [[ -f "$root/wp-load.php" ]] || { echo 'FAIL expected WordPress root is unavailable' >&2; exit 1; }
@@ -62,7 +67,7 @@ while (( offset < ${#code} )); do
 done
 export DZN_DIAGNOSTIC_CODE_COUNT="$code_count"
 eval_code='eval(base64_decode(implode("", array_map(static fn($i) => getenv("DZN_DIAGNOSTIC_CODE_" . $i), range(1, (int) getenv("DZN_DIAGNOSTIC_CODE_COUNT"))))));'
-state="$(DZN_DIAGNOSTIC_STUDENT_REFERENCE="$student_reference" DZN_DIAGNOSTIC_OPERATOR_USER_ID="$operator_user_id" wp --path="$root" --skip-plugins --skip-themes "$cron_guard" eval "$eval_code")"
+state="$(DZN_DIAGNOSTIC_STUDENT_REFERENCE="$student_reference" DZN_DIAGNOSTIC_OPERATOR_USER_ID="$operator_user_id" DZN_DIAGNOSTIC_EXPOSURE_START_UTC="$exposure_start_utc" wp --path="$root" --skip-plugins --skip-themes "$cron_guard" eval "$eval_code")"
 printf 'RELEASE_DIAGNOSTIC=%s\n' "$state"
 
 # BEGIN_RUNTIME_PROBE
@@ -769,7 +774,7 @@ printf 'BACKUP_PROBE={"read_only":true,"remote_query_authority":"administrator_a
   "$bp_disk_total" "$bp_disk_used" "$bp_disk_avail" "$bp_wp_tree_bytes" "$bp_backups_dir_bytes"
 # END_BACKUP_PROBE
 REMOTE_TAIL
-} | ssh -T "${PRODUCTION_SSH_USER}@${HOST}" bash -s -- "$ROOT_REL" "${student_reference:--}" "${operator_user_id:--}"
+} | ssh -T "${PRODUCTION_SSH_USER}@${HOST}" bash -s -- "$ROOT_REL" "${student_reference:--}" "${operator_user_id:--}" "${exposure_start_utc:--}"
 }
 
 attempt=1

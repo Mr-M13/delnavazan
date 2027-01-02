@@ -59,6 +59,10 @@ $expect(str_contains($owedService, 'canSchedule') && str_contains($owedService, 
 $expect(str_contains($capacity, "==='owed_replacement'") && substr_count($capacity, "==='replacement'") >= 3, 'An owed replacement must not bind, satisfy or reopen a protected standard capacity interval');
 $expect(str_contains($financeFacts, "'owed_replacement'") && str_contains($financeFacts, "owed_replacement'?'replacement'"), 'Finance must treat a delivered owed replacement as a remunerable replacement-class occurrence');
 $expect(str_contains($rescheduleService, "academy_obligation_id") && str_contains($rescheduleService, 'replacement_academy_owed'), 'The Student replacement path must surface an academy obligation as the distinct academy-owed refusal');
+$scheduleService = $read('src/Core/Application/CanonicalLessonScheduleService.php');
+$expect(str_contains($scheduleService, 'EmergencySuspensionService::occurrenceSuspended') && str_contains($scheduleService, "lesson_suspended_under_bcp_001"), 'New or moved canonical schedules (including owed replacements) must refuse protected suspension occurrences');
+$expect(str_contains($owedService, 'EmergencySuspensionService::occurrenceSuspended') && str_contains($owedService, "academy_suspension_active"), 'Owed replacement preview must expose the active suspension blocker');
+$expect(str_contains($refusalCopy, "'academy_suspension_active'"), 'Missing operator sentence for the active suspension owed-replacement blocker');
 $expect(str_contains($rescheduleRepo, "source_lesson_id=%d AND state='owed'"), 'Replacement eligibility facts must read the canonical open academy obligation');
 
 // Consistent class interfaces, no preselected date, failure sentences, review identity.

@@ -32,6 +32,7 @@ final class OperatorRefusalCopy {
         'bcp_state_corrupt'                             => 'The stored emergency suspension state is malformed. All automatic protections fail closed; an operator must repair the stored option before making further changes.',
         'intro_suspended_under_bcp_001'                 => 'This introductory class is protected by the active emergency academy suspension, so its outcome was deferred. Reopen the suspension or record an individually authorised Teacher exemption before retrying.',
         'lesson_suspended_under_bcp_001'                => 'This class is protected by the active emergency academy suspension, so its attendance consequence was deferred. Reopen the suspension or record an individually authorised Teacher exemption before retrying.',
+        'academy_suspension_active'                     => 'The academy emergency suspension is active for this Teacher, so academy-owed replacement scheduling is paused. Reopen the suspension or record an individually authorised Teacher exemption before retrying.',
         'reference_count_failed'                     => 'A related lesson count could not be read, so the reset stopped. Nothing was saved; reload the student profile and try again.',
         'request_already_erased'                        => 'This booking request was privacy-erased and cannot be part of a reset.',
         'request_not_closed'                            => 'Close the student\u2019s open booking request before resetting the account.',

@@ -317,6 +317,21 @@ dzn_ic_assert(!empty($owedPreviewAfterRollback['can_issue']) && $owedPreviewAfte
 $blockerCancelled = (new \Delnavazan\Platform\Core\Application\AcademyClassCommandService())->cancelClass($blockerLessonId, $blockerVersionId, 'student_cancelled', 'free owed rollback slot');
 $blockerRowAfter = $wpdb->get_row($wpdb->prepare("SELECT lifecycle_state FROM {$p}lessons WHERE id=%d", $blockerLessonId));
 dzn_ic_assert($blockerRowAfter && (string) $blockerRowAfter->lifecycle_state === 'cancelled', 'The rollback blocker slot must be released through the canonical cancel authority');
+// Active emergency suspension protects the source occurrence and blocks issuing/scheduling an
+// academy-owed replacement for a non-exempt Teacher; nothing may be created before reopening.
+\Delnavazan\Platform\Core\Application\EmergencySuspensionService::start(1, 'Synthetic owed replacement suspension guard');
+try {
+    $suspendedOwedPreview = $owedService->preview($owedObligationId);
+    dzn_ic_assert(empty($suspendedOwedPreview['can_issue']) && in_array('academy_suspension_active', $suspendedOwedPreview['blockers'], true), 'The owed replacement preview must expose the active suspension blocker');
+    $suspendedEventsBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_lifecycle_events ev INNER JOIN {$p}lessons l ON l.id=ev.lesson_id WHERE l.term_id=%d", $owedTermId));
+    $suspendedCommandsBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_commands c INNER JOIN {$p}lessons l ON l.id=c.result_lesson_id WHERE l.term_id=%d", $owedTermId));
+    $suspendedVersionsBefore = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions v INNER JOIN {$p}lessons l ON l.id=v.lesson_id WHERE l.term_id=%d", $owedTermId));
+    dzn_ic_rejected(fn() => $owedService->issue($owedObligationId, $owedInput, dzn_ic_key('owed-suspended-slot')), 'lesson_suspended_under_bcp_001', 'issuing an owed replacement during active suspension');
+    dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}lessons WHERE canonical_replacement_origin_lesson_id=%d AND lesson_type='owed_replacement'", $sourceLessonId)) === 0, 'A suspended owed replacement refusal must leave no Lesson');
+    dzn_ic_assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_lifecycle_events ev INNER JOIN {$p}lessons l ON l.id=ev.lesson_id WHERE l.term_id=%d", $owedTermId)) === $suspendedEventsBefore && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_commands c INNER JOIN {$p}lessons l ON l.id=c.result_lesson_id WHERE l.term_id=%d", $owedTermId)) === $suspendedCommandsBefore && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions v INNER JOIN {$p}lessons l ON l.id=v.lesson_id WHERE l.term_id=%d", $owedTermId)) === $suspendedVersionsBefore, 'A suspended owed replacement refusal must leave no lifecycle event, command or schedule version');
+} finally {
+    delete_option(\Delnavazan\Platform\Core\Application\EmergencySuspensionPolicy::OPTION);
+}
 $owedIssued = $owedService->issue($owedObligationId, $owedInput, $owedKey);
 dzn_ic_assert(!empty($owedIssued['created']) && empty($owedIssued['idempotent']) && (int) $owedIssued['lesson_id'] > 0 && (int) $owedIssued['schedule_version_id'] > 0, 'The academy-owed replacement must be created and scheduled atomically');
 $owedReplacementId = (int) $owedIssued['lesson_id'];

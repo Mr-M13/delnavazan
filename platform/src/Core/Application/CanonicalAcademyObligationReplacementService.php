@@ -188,6 +188,7 @@ final class CanonicalAcademyObligationReplacementService {
         $availabilityTimezone=null;
         if($teacherId>0){
             try{$availabilityTimezone=$this->availability->profileTimezone($teacherId);}catch(\Throwable){$availabilityTimezone=null;}
+            if(EmergencySuspensionService::occurrenceSuspended($teacherId,gmdate('Y-m-d H:i:s'),gmdate('Y-m-d H:i:s',time()+86400)))$blockers[]='academy_suspension_active';
         }
         $blockers=array_values(array_unique($blockers));
         return array(

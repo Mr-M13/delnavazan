@@ -92,6 +92,10 @@ final class CanonicalLessonScheduleService {
             $now=gmdate('Y-m-d H:i:s');
             $resolved=$this->resolvePolicy((int)$lesson->course_id,$intent);
             if($resolved['starts_at_utc']<=$now)throw new \InvalidArgumentException('schedule_start_not_future');
+            // DZN-BCP-001: a protected occurrence cannot be created or moved into the active
+            // suspension window (including academy-owed replacements); an individually
+            // authorised Teacher exemption or reopening is required first.
+            if(EmergencySuspensionService::occurrenceSuspended((int)$lesson->teacher_id,(string)$resolved['starts_at_utc'],(string)$resolved['ends_at_utc']))throw new \InvalidArgumentException('lesson_suspended_under_bcp_001');
             if($operation==='schedule_revise'&&$this->unchanged($applicable,$resolved))throw new \InvalidArgumentException('schedule_unchanged');
 
             $assignment=$this->assertApplicableAssignment($lesson,$expectedAssignmentId);

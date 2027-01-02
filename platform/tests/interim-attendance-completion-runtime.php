@@ -321,7 +321,7 @@ dzn_ic_assert($blockerRowAfter && (string) $blockerRowAfter->lifecycle_state ===
 // academy-owed replacement for a non-exempt Teacher; nothing may be created before reopening.
 // Schedule protected fixtures while suspension is still inactive so they intersect the window.
 $protectedScheduled = array();
-foreach (array('protected' => 120, 'revise' => 240) as $label => $offset) {
+foreach (array('protected' => 3600, 'revise' => 7200) as $label => $offset) {
     $lessonId = (int) (new CanonicalLessonAuthorityService())->createStandard($owedTermId, $owedAssignmentId, dzn_ic_evidence('suspension-' . $label), dzn_ic_key('suspension-' . $label))['lesson_id'];
     $epoch = $owedStart + $offset;
     $scheduled = (new CanonicalLessonScheduleService())->schedule($lessonId, $owedAssignmentId, array(
@@ -361,7 +361,7 @@ try {
     // P1: schedule revision and new initial schedules cannot move/enter a protected window.
     $reviseLessonId = (int) $protectedScheduled['revise']['lesson_id'];
     $reviseVersionBefore = (int) $protectedScheduled['revise']['version_id'];
-    $reviseTarget = $owedStart + 360;
+    $reviseTarget = $owedStart + 5400;
     $reviseInput = array(
         'expected_schedule_version_id' => $reviseVersionBefore, 'schedule_timezone' => 'UTC',
         'local_wall_date' => gmdate('Y-m-d', $reviseTarget), 'local_wall_time' => gmdate('H:i:s', $reviseTarget),
@@ -374,18 +374,32 @@ try {
     \Delnavazan\Platform\Core\Application\EmergencySuspensionService::exemptTeacher(1, $owedTeacherId, 'Synthetic runtime exemption');
     $exemptPreview = $owedService->preview($owedObligationId);
     dzn_ic_assert(!empty($exemptPreview['can_issue']) && !in_array('academy_suspension_active', $exemptPreview['blockers'], true), 'An exempt Teacher must preview the owed replacement as issuable during suspension');
+    $tabRead = new \Delnavazan\Platform\Core\Application\AcademyTabReadService();
+    $tabClass = static function (int $enrolmentId, int $lessonId) use ($tabRead): array {
+        foreach ($tabRead->enrolments(300) as $enrolmentRow) {
+            if ((int) ($enrolmentRow['enrolment_id'] ?? 0) !== $enrolmentId) continue;
+            foreach ((array) ($enrolmentRow['classes'] ?? array()) as $classRow) {
+                if ((int) ($classRow['lesson_id'] ?? 0) === $lessonId) return $classRow;
+            }
+        }
+        throw new RuntimeException('Academy tab row required for the suspension gate proof');
+    };
+    $exemptTabClass = $tabClass((int) $owedChain['enrolment_id'], $sourceLessonId);
+    dzn_ic_assert((int) ($exemptTabClass['teacher_id'] ?? 0) === $owedTeacherId && !empty($exemptTabClass['can_schedule_owed_replacement']), 'The Enrolments tab must expose owed replacement scheduling for an individually exempted Teacher');
     $revisedExempt = $schedules->revise($reviseLessonId, $owedAssignmentId, $reviseInput, dzn_ic_key('suspension-revise-exempt'));
     dzn_ic_assert((int) ($revisedExempt['schedule_version_id'] ?? 0) > 0 && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}canonical_lesson_schedule_versions WHERE lesson_id=%d", $reviseLessonId)) === 2, 'An individually exempted Teacher must be able to revise a protected schedule');
     \Delnavazan\Platform\Core\Application\EmergencySuspensionService::removeExemption(1, $owedTeacherId, 'Synthetic runtime exemption removal');
     $blockedAgainPreview = $owedService->preview($owedObligationId);
     dzn_ic_assert(empty($blockedAgainPreview['can_issue']) && in_array('academy_suspension_active', $blockedAgainPreview['blockers'], true), 'Removing the Teacher exemption must restore the suspension blocker');
+    $blockedTabClass = $tabClass((int) $owedChain['enrolment_id'], $sourceLessonId);
+    dzn_ic_assert((int) ($blockedTabClass['teacher_id'] ?? 0) === $owedTeacherId && empty($blockedTabClass['can_schedule_owed_replacement']), 'The Enrolments tab must hide owed replacement scheduling for a non-exempt Teacher during suspension');
 
     // An actually reopened suspension allows new scheduling again.
     \Delnavazan\Platform\Core\Application\EmergencySuspensionService::reopen(1, 'Synthetic runtime suspension reopen', 7);
     dzn_ic_assert(!\Delnavazan\Platform\Core\Application\EmergencySuspensionService::isActive(), 'Reopening must end the active suspension');
     $reopenedPreview = $owedService->preview($owedObligationId);
     dzn_ic_assert(!empty($reopenedPreview['can_issue']) && !in_array('academy_suspension_active', $reopenedPreview['blockers'], true), 'A reopened suspension must allow owed replacement scheduling again');
-    $reopenTarget = $owedStart + 600;
+    $reopenTarget = $owedStart + 10800;
     $reopenedSchedule = $schedules->schedule($reopenLessonId, $owedAssignmentId, array(
         'schedule_timezone' => 'UTC', 'local_wall_date' => gmdate('Y-m-d', $reopenTarget), 'local_wall_time' => gmdate('H:i:s', $reopenTarget),
         'duration_minutes' => 1, 'reason_code' => 'synthetic_schedule',

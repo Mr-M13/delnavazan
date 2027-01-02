@@ -1643,6 +1643,7 @@ final class AcademyTabReadService {
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT l.id,l.uid lesson_uid,l.enrolment_id,l.term_id,l.lesson_type,l.lifecycle_state,l.status,l.record_model,
                     l.canonical_sequence,l.sequence_number,l.teacher_assignment_id,l.current_schedule_version_id,
+                    COALESCE(ta.teacher_id,l.teacher_id) teacher_id,
                     t.sequence_number term_sequence,
                     sv.id schedule_version_id,sv.starts_at_utc,sv.ends_at_utc,sv.duration_minutes,
                     sv.local_wall_date,sv.local_wall_time,sv.schedule_timezone,
@@ -1662,6 +1663,7 @@ final class AcademyTabReadService {
                     (SELECT rl.id FROM {$p}lessons rl WHERE rl.canonical_replacement_origin_lesson_id=l.id AND rl.record_model='canonical_term_lesson_v1' ORDER BY rl.id ASC LIMIT 1) replacement_lesson_id
                FROM {$p}lessons l
                LEFT JOIN {$p}terms t ON t.id=l.term_id
+               LEFT JOIN {$p}teacher_assignments ta ON ta.enrolment_id=l.enrolment_id AND ta.applicable_slot=1
                LEFT JOIN {$p}canonical_lesson_schedule_versions sv
                       ON sv.lesson_id=l.id AND sv.applicable_slot=1 AND sv.superseded_at IS NULL
                LEFT JOIN {$p}canonical_lesson_schedule_versions latest

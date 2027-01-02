@@ -280,6 +280,7 @@ $expect(AcademyTableSort::sort($rows, 'student; DROP TABLE wp_users', 'asc', 'in
 
 // 8. A schedule refusal after Lesson creation is described precisely, never with raw driver detail.
 $expect(CanonicalStandardClassCreationService::scheduleRefusalSentence('teacher_slot_conflict') === 'the Teacher already has a class at that time.', 'A Teacher conflict must be named');
+$expect(CanonicalStandardClassCreationService::scheduleRefusalSentence('lesson_suspended_under_bcp_001') === 'the class is protected by the active emergency academy suspension; reopen the suspension or record an individually authorised Teacher exemption before scheduling.', 'A protected suspension occurrence must have a precise partial-success sentence');
 $expect(CanonicalStandardClassCreationService::scheduleRefusalSentence('schedule_start_not_future') === 'the requested time is not in the future.', 'A past time must be named');
 $expect(CanonicalStandardClassCreationService::scheduleRefusalSentence('schedule_start_not_future: SQLSTATE[HY000]') === 'the schedule authority refused the requested time.', 'Driver detail must never be echoed');
 

@@ -11,15 +11,15 @@
 | --- | --- |
 | PR #1500 / ORP-FIN-017 | Merged `98f5489d`; canonical deploy `53290083931` SUCCESS; diagnostic `53290879211`; Financial management tab read-only, schema 67; authenticated browser acceptance pending (`login/?reauth=1`) |
 | PR #1503 / accounting coverage | Merged `b0eeb9d9`; record `71` and linked `ORP-REM-062`; accounting gaps explicitly OPEN |
-| PR #1502 / ORP-FIN-016 | Merged `ae9cccd8ab357bc80c97c1823b09572513044924` after exact-head CI green and independent temporary-substitution review APPROVED exact `9610080a`; schema 68 / migration `105_remuneration_agreements` added |
+| PR #1502 / ORP-FIN-016 | Merged `ae9cccd8ab357bc80c97c1823b09572513044924` after exact-head CI green and **DeepSeek independent-session review (temporary substitution)** on `deepseek/deepseek-flash#max` (attempt 6, child session `ses_d299fc55bffeLvLdWA06QLUAKm`, exact reviewed head `9610080a`; not GPT-6.2 Sol approval); schema 68 / migration `105_remuneration_agreements` added |
 | Schema 68 deployment | Run `53300242757`: deploy job SUCCESS applied build `main-ae9cccd8ab35` and schema 68/migration 105 with verified backup/off-site cut-over; canonical verification failed because both smoke probes received HTTP 403 `Forbidden` from Cloudflare/LiteSpeed on all dynamic endpoints while static assets returned 200; auto-rollback skipped (`database_changed_or_unknown_requires_operator_restore`), maintenance enabled |
 | Recovery | Canonical availability-only workflow `deactivate-production-maintenance.yml` run `53301584815` SUCCESS (`MAINTENANCE_BEFORE=active` → `MAINTENANCE_AFTER=inactive`); no data mutation |
 | Post-recovery diagnostic | Run `53301360330` SUCCESS: build `main-ae9cccd8ab35`, schema 68 valid, plugin active, maintenance inactive; financial reads OK, 15 open `snapshot_missing_for_lesson` exceptions unchanged; notification cutover OFF; Teacher role 11/11/0; attendance 6 settled / 1 ready / 4 adjudicated / 0 conflicts; Cron 49 valid / 0 malformed |
 | Emergency protection | Active suspension `BCP-20270102T081730Z-156c6b23`: canonical lessons 30/30 protected, legacy 0, intro confirmations 12/12 protected, 0 exemptions, waiting-list 3 entries preserved; pre-activation reconciliation `exposure_start_not_configured` pending owner actual incident onset |
-| Smoke verification | Local `production-smoke.sh --confirm` CONFIRM PASS; full local smoke passes every check except `/enrol/ does not render any course choices`, which is the known expected result of active suspension intake pause and was also the primary-smoke failure in the previously verified deploy `53300283931` whose confirmation passed |
+| Smoke verification | Local `production-smoke.sh --confirm` CONFIRM PASS; full local smoke passes every check except `/enrol/ does not render any course choices`, which is the known expected result of active suspension intake pause and was also the primary-smoke failure in the previously verified deploy `53290083931` whose confirmation passed |
 | Recording | GitHub issue `#1504` remains OPEN for owner/ops edge/WAF follow-up; canonical deploy run `53300242757` remains a failed-verification record even though production is operationally healthy and serving the deployed schema 68 build |
 
-**Progress classification:** PR #1502 code is **implemented and merged**; Schema 68 is **deployed and operationally verified via protected diagnostic, confirm smoke and local smoke**; canonical release record remains **failed verification due to edge HTTP 403** with **operational recovery completed**; ORP-FIN-016 / ORP-REM-058 remain **OPEN/unwaived** pending formal operational acceptance, edge follow-up and owner Teacher 17 facts.
+**Progress classification:** PR #1502 code is **implemented and merged** under independent **DeepSeek independent-session review (temporary substitution)** on `deepseek/deepseek-flash#max` (attempt 6, child session `ses_d299fc55bffeLvLdWA06QLUAKm`, exact reviewed head `9610080a`; not GPT-6.2 Sol approval); Schema 68 is **deployed and operationally verified via protected diagnostic, confirm smoke and local smoke**; canonical release record remains **failed verification due to edge HTTP 403** with **operational recovery completed**; ORP-FIN-016 remains **OPEN/unwaived** pending formal operational acceptance, edge follow-up and owner Teacher 17 facts; **ORP-REM-058 lifecycle status is `DEPLOYED_FINDINGS_OPEN_PENDING_OPERATIONAL_VERIFICATION`**.
 
 ## 2. Consolidated owner/operator action package
 
@@ -27,10 +27,11 @@
 
 1. Owner supplies Nima's exact numeric WordPress user ID. Do not derive identity from names or existing administrator lists.
 2. Remove the WordPress Administrator role from Nima.
-3. Assign only the narrow delegated role `statement_disbursement_officer` (not broad `finance_officer` and not a custom administrator role).
-4. Required Finance read/disbursement capabilities are: `dzn_manage_finance_statements`, `dzn_manage_teacher_statement_disbursements`, plus the intended Finance read capabilities (`dzn_view_finance_authority`, `dzn_view_payment_execution_authority`, `dzn_view_cash_ledger`, `dzn_view_commercial_authority` as appropriate). No `manage_options`, Stripe/payment-execution, refund, rate-management or unrelated administrator capability may be added.
-5. Verify using protected read-only diagnostics with `operator_user_id=<Nima numeric ID>`; record before/after roles, capabilities, and no unrelated account changes.
-6. No AI or session performs the production role/user assignment.
+3. Assign a baseline non-administrator WordPress role (for example `subscriber`; do not use Teacher or Student portal roles) through Settings → Roles, and assign only the narrow delegated role `statement_disbursement_officer` (not broad `finance_officer`, not an administrator/custom administrator role).
+4. The deployed `statement_disbursement_officer` template projects exactly five capabilities: `dzn_view_payment_execution_authority`, `dzn_view_finance_authority`, `dzn_view_cash_ledger`, `dzn_manage_finance_statements`, `dzn_manage_teacher_statement_disbursements`. `dzn_view_commercial_authority` is **not** part of the template and must not be granted directly; leave all direct grants and denials empty.
+5. No `manage_options`, broad `dzn_manage_payment_execution`, refund, rate-management (`dzn_manage_teacher_rates`) or unrelated administrator capability may be added. Agreement recording/updating requires `dzn_manage_teacher_rates`, which the narrow Nima role does not include; a qualified Finance administrator/operator must perform that work.
+6. Verify using protected read-only diagnostics with `operator_user_id=<Nima numeric ID>`: expect `statement_disbursement_ready=true`, `broad_payment_execution=false`, `has_manage_options=false`, and prohibited capabilities false. Record before/after roles, capabilities and confirmation that no unrelated account changed. Reference record 65.
+7. No AI or session performs the production role/user assignment.
 
 ### 2.2 Fifteen outstanding Finance snapshot exceptions (ORP-FIN-008 / ORP-FIN-013)
 
@@ -57,7 +58,7 @@ Owner must provide, without AI invention:
 - The underlying agreement evidence (who/when/terms) and the approved accounting/remuneration treatment.
 - Whether to defer capture or capture at the recorded rate pending later controlled amendment/reversal (do not apply speculative corrections).
 
-The generic effective-dated Student+Teacher (+Course) agreement implementation is delivered by PR #1502 (Schema 68 / migration 105): exact Student+Teacher scope, optional Course, never teacher-wide; append-only versioned records; deterministic precedence; overlap/backdating refusal over committed snapshots; golden-hour suppress/override; historical snapshot/statement immutability; emergency suspension guards unchanged. After owner facts are supplied, an authorised Finance operator records the agreement through the deployed Finance remuneration-agreement control; historical corrections use append-only correction/supersede/reversal authority.
+The generic effective-dated Student+Teacher (+Course) agreement implementation is delivered by PR #1502 (Schema 68 / migration 105): exact Student+Teacher scope, optional Course, never teacher-wide; append-only versioned records; deterministic precedence; overlap/backdating refusal over committed snapshots; golden-hour suppress/override; historical snapshot/statement immutability; emergency suspension guards unchanged. After owner facts are supplied, an authorised Finance operator records the agreement through the deployed Finance remuneration-agreement control; historical corrections use append-only correction/supersede/reversal authority. Recording an agreement requires `dzn_manage_teacher_rates`, which the narrow `statement_disbursement_officer` template does not include; a qualified Finance administrator/operator holding that capability must record agreements.
 
 ### 2.4 Monthly statement readiness and controlled activation
 
@@ -108,56 +109,50 @@ Canonical deploy run `53300242757` verification failed because both primary and 
 - Statement currency is single (`FinanceRule::STATEMENT_CURRENCY_RULE`). Every payment, reversal and adjustment must carry the exact statement currency; mismatch is refused before any ledger write.
 - No external payment initiation, Stripe/banking action, payout or automatic settlement is added. Recording remains operator-attested with evidence reference digest and reference label.
 
-### 3.2 Proposed state and event model
+### 3.2 Balance identities, state×event transition matrix and lineage
 
-Extend the existing append-only `finance_statement_events` ledger rather than adding a competing ledger:
+Per statement currency only (no conversion, no cross-currency settlement), define signed adjustment types `debit` (increases amount owed) and `credit` (reduces amount owed):
 
-- Existing event types remain. Add controlled event types (exact final vocabulary in implementation review): `statement_reopened`, `statement_amended`, `payment_recorded` allowed as partial amount while state stays `issued`, `payment_reversed` referencing a specific payment event, `adjustment_recorded`, and `credit_applied`/`credit_refunded` only if owner approves a credit workflow; otherwise overpayment is shown as an explicit per-statement credit balance without spending it.
-- `finance_statements.state` remains single authoritative status:
-  - `draft`: regenerable/recalculable in place with audited draft commands; no payment events allowed.
-  - `issued`: no payments yet or partial payments; `outstanding_minor = payable_amount_minor - net_recorded_payments_minor`; `credit_minor = max(0, net_recorded_payments_minor - payable_amount_minor)`. Partial payment keeps `issued` with explicit paid/outstanding amounts; reaching full amount transitions `issued -> paid` with CAS and event.
-  - `paid`: fully paid; reopening is forbidden. Corrections require audited `adjustment_recorded` (e.g., approved adjustment/credit) or `payment_reversed`/`adjustment_recorded` reversal path; reversal of a payment event can move `paid -> issued` when net paid falls below payable, preserving all history, or stay within current reversal policy where a full statement reversal is required — choose the explicit transition and record both from/to and audit.
-  - `reversed`, `superseded`, `withdrawn`: historical terminal states remain; corrections use existing supersession/new-draft or explicit audited reversal/new statement; never reopen.
-- Approved unpaid statements (`issued` with zero net payments) may be reopened via `statement_reopened` (`issued -> draft`) with reason/evidence; the previously issued version must remain immutable in history (use existing supersession/version rows or a new immutable version snapshot; do not rewrite the issued row's line history). Reopened draft is recalculated/regenerated and reissued as a new version/supersession, with the prior issued version retained and referenced.
-- Partial payments: one `payment_recorded` event per actual disbursement, with unique idempotency key and unique evidence reference per statement; multiple partial payments accumulate by event sum. A duplicate replay returns the original event, never a second payment or cashbook posting. Underpayment remains an explicit outstanding liability; overpayment remains an explicit credit/recoverable balance, never silently hidden or auto-refunded.
-- Incorrect payments: `payment_reversed` must reference the exact `payment_recorded` event (`reverses_event_id`) and may be partial only if owner approves partial reversal allocation; at minimum full reversal of one wrong payment event, then corrected entry requires a new `payment_recorded` event with new evidence/reason. Preserve original event and reversal; no delete/update.
-- Adjustments: `adjustment_recorded` carries amount (signed or bounded credit/debit type), currency, effective date, reference, actor, reason, approval evidence; no adjustment may duplicate an existing adjustment reference/command; no cross-currency settlement. Adjustments do not erase historical payments.
-- Cashbook linkage: for each recorded actual payment, post the corresponding Teacher statement cashbook expense for that actual amount (existing `dzn_finance_cash_teacher_statement` automation), not the full statement payable; reversal/correction must post a reversing cashbook entry or preserve an explicit linked reversal/audit as approved. Never post twice for replay.
+- `payable_amount_minor`: recorded statement payable total for the current version.
+- `adjustments_net_minor`: sum of recorded `adjustment_recorded` events (`debit` positive, `credit` negative).
+- `effective_payable_minor = max(0, payable_amount_minor + adjustments_net_minor)`.
+- `net_paid_minor = sum(recorded payment_recorded amounts) - sum(recorded payment_reversed amounts)`.
+- `outstanding_minor = max(0, effective_payable_minor - net_paid_minor)`.
+- `credit_minor = max(0, net_paid_minor - effective_payable_minor)`.
 
-### 3.3 Schema changes (migration 106 / Schema 69, coordinated after Schema 68 deployment)
+`credit_minor` is an explicit recoverable/overpaid balance shown on the statement. Applying a credit to another statement or refunding a credit (`credit_applied` / `credit_refunded`) is **out of FIN-014 scope and must not be implemented**; no such events are added, no auto-refund/auto-application occurs, and any future credit application/refund requires separate owner approval and audit design.
 
-Additive only; migration number must follow deployed/merged migration 105 and be coordinated by the single release authority:
-- Extend `finance_statement_events` (or add a strictly linked event fact table) to retain safe reference label (bounded non-secret), payment/adjustment allocation identity, actor, reason, effective date (`occurred_at`), currency, amounts, and immutable reversal linkage; add uniqueness constraints for `(statement_id, event_type, reverses_event_id)` where appropriate and for evidence/reference dedupe per statement.
-- Add a version/lineage table or reuse existing statement version/superseded references so reopened/reissued statements preserve the exact previously issued lines and payable totals.
-- Add explicit statement balance projection or derived query for paid/outstanding/credit per currency; do not create a second general ledger account.
-- Extend `FinanceRule::STATEMENT_STATES/EVENT_TYPES`, integrity assertions, command/result states, Migrator verifier/handlers/ledger, purge classification, and God Mode/fixture schema expectations.
-- Update `TeacherStatementPaymentService`, `TeacherStatementReversalService`, add amendment/adjustment/reopen service, extend `FinanceStatementRepository` and `FinanceStatementIntegrity`, update Finance UI and operator refusal copy.
+| Current state | Allowed events | Result / invariant |
+| --- | --- | --- |
+| `draft` | audited draft recalculation/regeneration; `issued`; `withdrawn` | Draft lines/totals may be recalculated/regenerated in place with command/audit evidence. No payment, reversal, adjustment or reopening events allowed. Issuing creates immutable version snapshot (§ lineage below). |
+| `issued` (unpaid, `net_paid_minor = 0` and no payment events) | `payment_recorded` partial/full; `adjustment_recorded`; `statement_reopened`; supersession/withdrawal per existing authority | Partial payment keeps `issued` with explicit `outstanding_minor`; full payment transitions `issued -> paid`. `statement_reopened` only allowed with zero recorded payment events, reason/evidence and approval, transitions `issued -> draft`; the previously issued snapshot stays immutable and reissue creates a new version/statement superseding it. |
+| `issued` (partially paid, payment events exist) | `payment_recorded` partial; `payment_reversed` referencing a specific payment event; `adjustment_recorded` | Recompute balances. Remains `issued` when `outstanding_minor > 0`; transitions to `paid` when `outstanding_minor = 0`. Reopening is forbidden once any payment event exists. |
+| `paid` | `payment_reversed` referencing a specific payment event; `adjustment_recorded` audited | Never reopened to `draft` and never destructively edited. Recompute balances; if `outstanding_minor > 0` after a reversal/debit adjustment, transition `paid -> issued` with explicit outstanding liability; if credit remains, stay `paid` with `credit_minor > 0`. Terminal `reversed` is used only by the explicit whole-statement reversal path that voids the entitlement with reason/audit; partial payment reversal never enters terminal `reversed`. |
+| `reversed`, `superseded`, `withdrawn` | none | Terminal historical states; no payment/adjustment/reopen events. Corrections use a new draft version/statement or existing explicit reversal/supersession authority, preserving prior snapshots. |
 
-### 3.4 Required verification before FIN-014 can merge
+**Immutable version lineage:** Add `finance_statement_versions` (id, statement_id, version_number, state, payable_amount_minor, adjustments_net_minor, currency, lines snapshot/digest, source_version_id, event_id, created_at/by, immutable digest) written on issue and any supersession/version change. A reopened/amended statement is reissued as a new statement/version referencing its superseded version; prior versions and `finance_statement_payment` events are never rewritten. This extends the existing statement ledger; it is not a competing ledger.
 
-- Unit/contract tests: partial payment sequences, underpayment liability, overpayment credit, duplicate replay/no duplicate cashbook posting, cross-currency refusal, reversal of wrong payment then correction, paid-statement adjustment vs forbidden reopening, draft recalculation/regeneration, issued-unpaid reopen/amend/reissue preserving history, immutable prior lines/payment evidence, audit fields, capability denials.
-- Disposable MariaDB/WordPress runtime proof with two-connection/locking race and transactional rollback/retry, plus Finance runtime regression for existing full-payment/reversal/supersession flows.
-- Independent review of exact head, exact-head CI green, canonical deployment gates and post-deploy verification; no production payment data mutation in tests (synthetic only).
-- Until implementation and review complete, ORP-FIN-014 / ORP-REM-056 remain OPEN; this design does not authorise production data repair.
+**Event model:** Reuse `finance_statement_events`; add event types `statement_reopened` (`issued -> draft`, only unpaid with zero payment events), `adjustment_recorded` (immutable signed debit/credit with amount, currency, effective date, reference, actor, reason, evidence), and allow `payment_recorded` partial amounts with state remaining `issued` until fully paid. Existing `payment_reversed` events must reference the exact `payment_recorded` event (`reverses_event_id`) and never delete/rewrite the original payment. `credit_applied` / `credit_refunded` are not added.
 
-## 4. Formal progress classification
+### 3.3 Cashbook linkage and per-payment identity
 
-| Workstream | Implementation | Deployment | Operational verification | Formal finding closure |
-| --- | --- | --- | --- | --- |
-| FIN-016 / REM-058 | PR #1502 merged with generic agreement authority/tests | Schema 68 build `main-ae9cccd8ab35` deployed; canonical run `53300242757` failed edge smoke; maintenance recovered by canonical run `53301584815` | Diagnostic `53301360330` + confirm smoke + local smoke healthy; edge WAF issue `#1504` open | **OPEN/unwaived** — Teacher 17 owner facts and formal acceptance pending |
-| FIN-017 / REM-059 | PR #1500 merged | Deployed and verified build `main-98f5489d7d95` (schema 67) then new build schema 68 live | Diagnostic/read-only tests; authenticated browser acceptance pending (`reauth=1`) | **OPEN/unwaived** pending owner accounting policies and browser/operator acceptance |
-| Accounting coverage / REM-062 | Record 71 + this record 72 evidence/policy requirements | n/a | Read-only investigation complete | **OPEN/PROPOSED** — policy decisions and implementation pending; FIN-017 not closed |
-| FIN-014 / REM-056 | Technical design in §3; owner business-policy model recorded | Not implemented/deployed | Not yet applicable | **OPEN** — implementation and review required |
-| Emergency Continuity | Menu accessibility delivered PRs #1501/#1499; diagnosis protections active | Active suspension preserved through Schema 68 deploy/recovery | 30/30 lessons + 12/12 intro confirmations protected; diagnostic verified; pre-activation window awaits owner actual incident onset | Open pending owner exposure timestamp and ongoing emergency monitoring |
+- Every actual `payment_recorded` event posts its own cashbook expense for the event amount exactly once, in the same locked database transaction as the statement event/command/audit. Its unique cashbook source identity is tied to the payment event (`teacher_statement_payment:{payment_event_uid}`), **not** statement-level `statement:{id}` dedupe that would suppress later partial payments. Replays return the existing payment event/cashbook link and never post again.
+- Every `payment_reversed` event requires a mandatory linked reversing/corrected cashbook entry for that exact original payment cashbook transaction in the same locked transaction (source identity tied to the reversal event/payment event), preserving append-only history; failure to write/verify the reversing entry rolls back the reversal.
+- Teacher statement cashbook entries are TOM on the Iran cash account only; any non-TOM statement currency or missing/unknown account/cashbook configuration fails closed with an explicit refusal (`teacher_statement_cashbook_currency_unsupported` / controlled error) and never converts, substitutes currency, or silently skips posting. Existing `FinanceCashAutomationService`/cashbook authority is reused; no new cashbook or accounting ledger is added.
+- Tests must prove partial postings (one entry per payment event), reversal/corrected entry, replay/no duplicate, cross-currency refusal, rollback on cashbook failure, and compatibility with existing full-payment/reversal flows.
 
-## 5. Owner/operator decisions required (single consolidated list)
+### 3.4 Schema changes (migration 106 / Schema 69, coordinated after deployed Schema 68)
 
-1. Nima numeric WordPress user ID and approval to assign `statement_disbursement_officer` (narrow capabilities only) plus read-only verification evidence.
-2. Teacher 17 historical Student–Teacher agreement facts/evidence and decision on capture/correction.
-3. Authorisation to perform the 15-exception recovery steps in §2.2 (operator actions; no AI production mutation).
-4. Accounting policies and authoritative evidence for all rows in §2.5 (and Q-10/Q-9/Q-11 business-rule confirmations).
-5. Explicit approval for controlled monthly statement schedule activation after clean previews.
-6. Actual incident onset UTC (`YYYY-MM-DDTHH:MM:SSZ`, earlier than `2027-01-02 08:17:30 UTC`) for read-only pre-activation reconciliation.
-7. Owner/ops investigation of Cloudflare/LiteSpeed 403 blocking GitHub runner smoke probes (issue `#1504`).
+All schema changes are additive and must use migration number `106_` / Schema `69` in coordination with the single release authority after Schema 68 is deployed/verified:
 
-No finding is closed by this record; all holds and the emergency suspension remain in place.
+- Add immutable `finance_statement_versions` (and optionally normalized version line snapshot rows if JSON is not acceptable under existing persistence rules) to preserve exact issued lines/payable/adjustment/currency/derivation digest lineage; retain existing supersession columns/references.
+- Extend `finance_statement_events` fields/constraints as needed for safe reference labels (bounded non-secret), allocation/payment identity, effective date, actor, reason, adjustment type/amount/currency/evidence digest, reversal foreign key (`reverses_event_id`) uniqueness rules, idempotent command linkage and per-statement evidence-reference dedupe; extend command result states/views for partial payment/adjustment/reopen/reversal flows.
+- Add links/unique constraints from payment/reversal events to their cashbook transaction/source identity (via existing source links or an explicit immutable event link table) so one event posts exactly once.
+- Extend `FinanceRule::STATEMENT_STATES/EVENT_TYPES/COMMAND_RESULT_STATES`, `FinanceStatementIntegrity`, `Migrator` schema version/handlers/verifier/ledger, purge classification, God Mode/fixture schema expectations, operator refusal copy and AGENTS §2 contracts. Update `TeacherStatementPaymentService`, `TeacherStatementReversalService`, add a statement lifecycle/amendment service, extend `FinanceStatementRepository`, and update the Finance UI/read services for partial paid/outstanding/credit/adjustment/reopen/reissue presentation.
+- Migration rollback: additive tables/columns remain valid if code is rolled back, but schema-changing deploy follows guarded rollback rules; backup/restore is operator-controlled.
+
+### 3.5 Required verification before FIN-014 can merge
+
+- Unit/contract tests: partial payment sequences; underpayment explicit outstanding liability; overpayment explicit credit; duplicate replay/no duplicate cashbook posting; cross-currency refusal; reversal of a wrong payment then corrected entry; paid-statement adjustment vs forbidden destructive reopening; draft recalculation/regeneration; issued-unpaid controlled reopen/amend/reissue preserving immutable prior versions/evidence; reversal of paid moving to issued with outstanding liability; adjustment debit/credit balance identities; audit fields/capability denials; no credit_applied/credit_refunded events.
+- Disposable MariaDB/WordPress runtime proof with two-connection locking race, replay, transactional rollback/retry, cashbook posting/reversal consistency, and regression for existing full-payment/reversal/supersession flows.
+- Exact-head CI green, independent review of exact head, canonical deployment gates and post-deploy verification; synthetic test data only; no production data mutation.

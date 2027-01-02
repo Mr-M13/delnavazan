@@ -45,6 +45,33 @@ $auditAfterStart = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$a
 dzn_bcp_assert($auditAfterStart === $auditBefore + 1, 'Start writes exactly one audit event');
 dzn_bcp_assert(str_starts_with($started['id'], 'BCP-'), 'Suspension id is generated');
 
+// Visibility and truthful public/portal emergency presentation while suspension is active.
+ob_start();
+\Delnavazan\Platform\Admin\Controller\EmergencyContinuityController::render();
+$bcpAdminHtml = ob_get_clean();
+dzn_bcp_assert(str_contains($bcpAdminHtml, 'ACTIVE SUSPENSION') && str_contains($bcpAdminHtml, 'Emergency continuity — DZN-BCP-001'), 'Emergency Continuity page must render its active state');
+$indicator = new ReflectionMethod('Delnavazan\\Platform\\Admin\\Controller\\AcademyOperationsController', 'emergencySuspensionIndicator');
+$indicator->setAccessible(true);
+ob_start();
+$indicator->invoke(null);
+$indicatorHtml = ob_get_clean();
+dzn_bcp_assert(str_contains($indicatorHtml, 'data-dzn-emergency-indicator="active"') && str_contains($indicatorHtml, 'Open Emergency Continuity') && str_contains($indicatorHtml, 'page=dzn-emergency-continuity'), 'Academy dashboard indicator must show active suspension with direct link');
+$_GET['page'] = 'dzn-emergency-continuity';
+ob_start();
+\Delnavazan\Platform\Admin\Controller\AdminShellController::renderNavigation();
+$shellHtml = ob_get_clean();
+dzn_bcp_assert(str_contains($shellHtml, 'page=dzn-emergency-continuity') && str_contains($shellHtml, 'page=dzn-configuration') && str_contains($shellHtml, 'dzn-admin-shell__subtabs'), 'Admin shell must show Emergency Continuity under Configuration Centre');
+unset($_GET['page']);
+\Delnavazan\Platform\Core\Configuration\ConfigurationRuntime::reset();
+ob_start();
+\Delnavazan\Platform\Core\Configuration\ConfigurationRuntime::renderPublicAnnouncements();
+$publicAnnouncement = ob_get_clean();
+dzn_bcp_assert(str_contains($publicAnnouncement, 'data-dzn-emergency-announcement="public"') && str_contains($publicAnnouncement, 'ثبت درخواست کلاس آشنایی موقتاً متوقف شده است'), 'Public site must render the emergency suspension announcement');
+$studentAnnouncement = \Delnavazan\Platform\Core\Configuration\ConfigurationRuntime::portalAnnouncement('student');
+$teacherAnnouncement = \Delnavazan\Platform\Core\Configuration\ConfigurationRuntime::portalAnnouncement('teacher');
+dzn_bcp_assert(is_array($studentAnnouncement) && ($studentAnnouncement['id'] ?? '') === 'dzn-emergency-continuity-suspension' && str_contains((string) ($studentAnnouncement['title'] ?? ''), 'محافظت'), 'Student portal must render the emergency suspension announcement');
+dzn_bcp_assert(is_array($teacherAnnouncement) && ($teacherAnnouncement['id'] ?? '') === 'dzn-emergency-continuity-suspension' && str_contains((string) ($teacherAnnouncement['title'] ?? ''), 'تعلیق'), 'Teacher portal must render the emergency suspension announcement');
+
 $now = gmdate('Y-m-d H:i:s');
 $startInterval = gmdate('Y-m-d H:i:s', strtotime($now) - 3600);
 $endInterval = gmdate('Y-m-d H:i:s', strtotime($now) + 3600);
@@ -236,4 +263,10 @@ dzn_bcp_assert($refused, 'Corrupt state refuses mutation');
 
 $wpdb->delete($p . 'canonical_continuation_reservations', array('id' => $reservationId), array('%d'));
 delete_option(EmergencySuspensionPolicy::OPTION);
+ob_start();
+$indicator->invoke(null);
+dzn_bcp_assert(!str_contains((string) ob_get_clean(), 'data-dzn-emergency-indicator'), 'Inactive suspension must hide the dashboard indicator');
+\Delnavazan\Platform\Core\Configuration\ConfigurationRuntime::reset();
+$inactiveStudentAnnouncement = \Delnavazan\Platform\Core\Configuration\ConfigurationRuntime::portalAnnouncement('student');
+dzn_bcp_assert(!is_array($inactiveStudentAnnouncement) || ($inactiveStudentAnnouncement['id'] ?? '') !== 'dzn-emergency-continuity-suspension', 'Inactive suspension must not override normal portal announcements');
 echo "Emergency continuity runtime passed\n";

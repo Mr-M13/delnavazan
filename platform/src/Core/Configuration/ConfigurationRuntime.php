@@ -144,18 +144,59 @@ final class ConfigurationRuntime {
         $text = trim(self::text('content.admin.dashboard_instructions'));
         return $text === '' ? '' : '<div class="notice notice-info dzn-config-instructions"><p>' . esc_html($text) . '</p></div>';
     }
+    /** Mandatory factual continuity notice while the emergency suspension is active or corrupt. */
+    private static function emergencySuspensionAnnouncement(string $audience): ?array {
+        if (!in_array($audience, array('public', 'student', 'teacher'), true)) return null;
+        $class = '\\Delnavazan\\Platform\\Core\\Application\\EmergencySuspensionService';
+        if (!class_exists($class)) return null;
+        try {
+            if (!$class::isActive()) return null;
+        } catch (\Throwable $error) {
+            return null;
+        }
+        $copy = array(
+            'public' => array(
+                'title' => 'ثبت درخواست کلاس آشنایی موقتاً متوقف شده است',
+                'message' => 'به‌دلیل اختلال گستردهٔ اینترنت در ایران، ثبت درخواست جدید کلاس آشنایی موقتاً متوقف شده است. درخواست‌های ثبت‌شده و فهرست انتظار موجود محفوظ می‌ماند و حساب کاربری شما در دسترس است. برای هماهنگی با پشتیبانی دلنوازان تماس بگیرید.',
+            ),
+            'student' => array(
+                'title' => 'کلاس‌ها و مهلت‌های شما در دورهٔ اختلال اینترنت محافظت شده است',
+                'message' => 'تعلیق سراسری اضطراری آموزشگاه فعّال است. ثبت خودکار پایان کلاس‌ها و نتیجهٔ آشنایی‌های محافظت‌شده، ثبت حضور جلسات محافظت‌شده و مهلت‌های پرداخت مرتبط تا زمان بازگشایی متوقف شده است. جلسات و حساب شما حفظ می‌شود؛ برای هماهنگی با پشتیبانی دلنوازان تماس بگیرید.',
+            ),
+            'teacher' => array(
+                'title' => 'تعلیق سراسری اضطراری آموزشگاه فعّال است',
+                'message' => 'ثبت نتیجه و حضور برای کلاس‌های محافظت‌شده و ثبت خودکار پایان کلاس‌ها و آشنایی تا زمان بازگشایی یا مجوز استثنای مدرس متوقف شده است. کلاس‌ها و سابقهٔ شما حفظ می‌شود؛ برای هماهنگی با مدیر هنری تماس بگیرید.',
+            ),
+        );
+        return array(
+            'id' => 'dzn-emergency-continuity-suspension',
+            'eyebrow' => 'اطلاعیهٔ اضطراری',
+            'title' => $copy[$audience]['title'],
+            'message' => $copy[$audience]['message'],
+            'style' => 'warning',
+            'state' => 'reminder',
+        );
+    }
     public static function renderPublicAnnouncements(): void {
-        $items = self::activeAnnouncements('public');
-        if ($items) {
-            $item = $items[0];
-            $style = trim((string) ($item['style'] ?? '')); if ($style === '') $style = self::text('appearance.banner.style');
-            $style = in_array($style, array('notice', 'info', 'warning', 'maintenance'), true) ? $style : 'notice';
-            $label = self::translation('common.announcement_label', 'fa');
-            echo '<div class="dzn-public-announcement dzn-public-announcement--' . esc_attr($style) . '" role="status">';
-            echo '<strong>' . esc_html($label !== '' ? $label : 'اطلاعیه') . ': ' . esc_html((string) $item['title']) . '</strong> ';
-            echo '<span>' . esc_html((string) $item['message']) . '</span>';
-            if (!empty($item['link_url']) && function_exists('wp_kses_post')) echo ' ' . wp_kses_post('<a href="' . esc_url((string) $item['link_url']) . '">' . esc_html((string) ($item['link_label'] ?? '')) . '</a>');
+        $emergency = self::emergencySuspensionAnnouncement('public');
+        if ($emergency !== null) {
+            echo '<div class="dzn-public-announcement dzn-public-announcement--warning dzn-public-announcement--emergency" role="status" data-dzn-emergency-announcement="public">';
+            echo '<strong>' . esc_html($emergency['eyebrow']) . ': ' . esc_html($emergency['title']) . '</strong> ';
+            echo '<span>' . esc_html($emergency['message']) . '</span>';
             echo '</div>';
+        } else {
+            $items = self::activeAnnouncements('public');
+            if ($items) {
+                $item = $items[0];
+                $style = trim((string) ($item['style'] ?? '')); if ($style === '') $style = self::text('appearance.banner.style');
+                $style = in_array($style, array('notice', 'info', 'warning', 'maintenance'), true) ? $style : 'notice';
+                $label = self::translation('common.announcement_label', 'fa');
+                echo '<div class="dzn-public-announcement dzn-public-announcement--' . esc_attr($style) . '" role="status">';
+                echo '<strong>' . esc_html($label !== '' ? $label : 'اطلاعیه') . ': ' . esc_html((string) $item['title']) . '</strong> ';
+                echo '<span>' . esc_html((string) $item['message']) . '</span>';
+                if (!empty($item['link_url']) && function_exists('wp_kses_post')) echo ' ' . wp_kses_post('<a href="' . esc_url((string) $item['link_url']) . '">' . esc_html((string) ($item['link_label'] ?? '')) . '</a>');
+                echo '</div>';
+            }
         }
         $notice = self::publicNoticeHtml();
         if ($notice !== '' && (!function_exists('is_front_page') || is_front_page())) {
@@ -163,6 +204,8 @@ final class ConfigurationRuntime {
         }
     }
     public static function portalAnnouncement(string $audience): ?array {
+        $emergency = self::emergencySuspensionAnnouncement($audience);
+        if ($emergency !== null) return $emergency;
         $items = self::activeAnnouncements($audience);
         if (!$items) return null;
         $item = $items[0];

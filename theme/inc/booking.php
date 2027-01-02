@@ -4,6 +4,12 @@
  */
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
+function dzn_theme_booking_intake_suspended(): bool {
+    $class = '\Delnavazan\Platform\Core\Application\EmergencySuspensionService';
+    if ( ! class_exists( $class ) ) { return false; }
+    try { return (bool) $class::intakePaused(); } catch ( Throwable $e ) { return true; }
+}
+
 function dzn_theme_booking_options(): array {
     static $options = null;
     if ( is_array( $options ) ) { return $options; }
@@ -106,6 +112,10 @@ function dzn_theme_render_booking_route(): void {
     $iran_contact_label = (string) ( $iran_brand['teacher_contact_label'] ?? 'مدیر هنری دلنوازان (ایران)' );
     $iran_contact_display = (string) ( $iran_brand['teacher_contact_display'] ?? '09101401910' );
     $iran_contact_href = (string) ( $iran_brand['teacher_contact_href'] ?? 'tel:+989101401910' );
+    $support_email = (string) ( $iran_brand['support_email'] ?? 'admin@delnavazan.com' );
+    $support_phone_display = (string) ( $iran_brand['phone_display'] ?? '+61 413 413 004' );
+    $support_phone_href = (string) ( $iran_brand['phone_href'] ?? 'tel:+61413413004' );
+    $booking_intake_suspended = dzn_theme_booking_intake_suspended();
     $render_iran_warning = static function () use ( $booking_country, $iran_contact_label, $iran_contact_display, $iran_contact_href ): void {
         ?>
         <aside class="dzn-booking__notice dzn-booking__iran-warning" data-iran-warning role="note"<?php echo 'IR' === $booking_country ? '' : ' hidden'; ?>>
@@ -127,7 +137,14 @@ function dzn_theme_render_booking_route(): void {
                 <h1>درخواست کلاس آشنایی</h1>
                 <p class="dzn-booking__heading-note"><strong>رایگان</strong></p>
             </header>
-            <?php if ( ! $options ) : ?>
+            <?php if ( $booking_intake_suspended ) : ?>
+                <section class="dzn-booking__notice" role="status" data-intake-suspended="1">
+                    <h2>ثبت درخواست کلاس آشنایی موقتاً متوقف شده است</h2>
+                    <p>به‌دلیل اختلال گستردهٔ اینترنت در ایران، ثبت درخواست جدید کلاس آشنایی تا اطلاع بعدی موقتاً متوقف شده است. درخواست‌های ثبت‌شده و فهرست انتظار شما محفوظ می‌ماند و حساب کاربری و پرتال هنرجو در دسترس است.</p>
+                    <p>برای هماهنگی یا پیگیری با پشتیبانی تماس بگیرید: <a href="<?php echo esc_url( 'mailto:' . $support_email ); ?>" dir="ltr"><?php echo esc_html( $support_email ); ?></a> · <a href="<?php echo esc_url( $support_phone_href ); ?>" dir="ltr"><?php echo esc_html( $support_phone_display ); ?></a></p>
+                    <a href="<?php echo esc_url( home_url( '/' ) ); ?>">بازگشت به صفحهٔ اصلی</a>
+                </section>
+            <?php elseif ( ! $options ) : ?>
                 <section class="dzn-booking__notice" role="status">
                     <h2>ثبت درخواست موقتاً در دسترس نیست</h2>
                     <p>گزینه‌های فعال کلاس آشنایی از سامانهٔ آموزشی دریافت نشد. لطفاً کمی بعد دوباره تلاش کنید یا با دلنوازان تماس بگیرید.</p>

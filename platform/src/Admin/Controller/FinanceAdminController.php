@@ -2334,7 +2334,7 @@ final class FinanceAdminController {
         $teacher = $overview['teacher_remuneration'];
         echo '<section class="dzn-finance-settings-section" id="finance-management-teacher"><h3>Teacher remuneration ' . $stateBadge((string) $teacher['state']) . '</h3><p class="description">' . esc_html((string) $teacher['detail']) . '</p>';
         if ($teacher['state'] === 'available') {
-            echo '<h4>Recorded earned compensation · ' . esc_html((string) $teacher['earned_basis']) . ' basis · per currency · never summed</h4>';
+            echo '<h4>Recorded earned compensation (all recorded lessons) · ' . esc_html((string) $teacher['earned_basis']) . ' basis · per currency · never summed</h4>';
             if ($teacher['earned']) {
                 echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Currency</th><th>Base payable snapshots</th><th>Golden-hour bonus</th><th>Earned</th><th>Payable lessons</th></tr></thead><tbody>';
                 foreach ($teacher['earned'] as $row) {
@@ -2344,7 +2344,7 @@ final class FinanceAdminController {
             } else {
                 echo '<p class="dzn-finance-muted">No recorded payable Lesson snapshots.</p>';
             }
-            echo '<h4>Recorded liabilities · issued statements awaiting payment · per currency</h4>';
+            echo '<h4>Recorded current liabilities (all-time position) · issued statements awaiting payment · per currency</h4>';
             if ($teacher['liabilities']) {
                 echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Currency</th><th>Outstanding issued statements</th><th>Statements</th></tr></thead><tbody>';
                 foreach ($teacher['liabilities'] as $row) {
@@ -2354,7 +2354,7 @@ final class FinanceAdminController {
             } else {
                 echo '<p class="dzn-finance-muted">No issued statements are currently awaiting payment.</p>';
             }
-            echo '<h4>Recorded payments · ' . esc_html((string) $teacher['paid_basis']) . ' basis · net of recorded reversals · per currency</h4>';
+            echo '<h4>Recorded payments (all-time) · ' . esc_html((string) $teacher['paid_basis']) . ' basis · net of recorded reversals · per currency</h4>';
             if ($teacher['payments']) {
                 echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Currency</th><th>Recorded net payments</th><th>Teachers paid</th><th>Payment records</th></tr></thead><tbody>';
                 foreach ($teacher['payments'] as $row) {
@@ -2364,7 +2364,7 @@ final class FinanceAdminController {
             } else {
                 echo '<p class="dzn-finance-muted">No recorded teacher statement payments.</p>';
             }
-            echo '<h4>Statement balances by currency</h4>';
+            echo '<h4>Statement balances by currency (current issued liability and recorded net payments shown side by side)</h4>';
             if ($teacher['statement_balances']) {
                 echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Currency</th><th>Issued unpaid liability</th><th>Recorded net payments</th></tr></thead><tbody>';
                 foreach ($teacher['statement_balances'] as $row) {
@@ -2379,8 +2379,8 @@ final class FinanceAdminController {
         $expenses = $overview['fees_and_expenses'];
         echo '<section class="dzn-finance-settings-section" id="finance-management-expenses"><h3>Fees and recorded operating expenses · ' . esc_html((string) $period['label']) . ' ' . $stateBadge((string) $expenses['state']) . '</h3><p class="description">' . esc_html((string) $expenses['detail']) . '</p>';
         if ($expenses['state'] === 'available') {
-            if ($expenses['pending_fee_legs'] !== null) {
-                echo '<p class="dzn-finance-muted">Payment source links awaiting fee evidence (pending fee state): ' . esc_html(number_format_i18n((int) $expenses['pending_fee_legs'])) . '. A pending fee is not estimated here.</p>';
+            if ($expenses['pending_fee_payments'] !== null) {
+                echo '<p class="dzn-finance-muted">Recorded payment source links awaiting fee evidence (pending fee state; all-time, not limited to the selected month): ' . esc_html(number_format_i18n((int) $expenses['pending_fee_payments'])) . '. A pending fee is not estimated here.</p>';
             }
             if ($expenses['rows']) {
                 echo '<table class="widefat striped dzn-finance-table"><thead><tr><th>Currency</th><th>Recorded category</th><th>Recorded expense</th><th>Entries</th></tr></thead><tbody>';
@@ -2397,9 +2397,10 @@ final class FinanceAdminController {
         $monthly = $overview['monthly_performance'];
         echo '<section class="dzn-finance-settings-section" id="finance-management-monthly"><h3>Monthly performance ' . $stateBadge((string) $monthly['state']) . '</h3><p class="description">' . esc_html((string) $monthly['detail']) . '</p>';
         if ($monthly['state'] === 'available') {
-            echo '<div class="dzn-finance-cards"><div class="dzn-finance-card"><span>Students with live receipts</span><strong>' . esc_html(number_format_i18n((int) $monthly['students_paid'])) . '</strong><small>' . esc_html((string) $monthly['period_label']) . ' · ' . esc_html((string) $monthly['timezone']) . '</small></div></div>';
+            echo '<div class="dzn-finance-cards"><div class="dzn-finance-card"><span>Students with online Stripe receipts</span><strong>' . esc_html(number_format_i18n((int) $monthly['students_paid'])) . '</strong><small>' . esc_html((string) $monthly['period_label']) . ' · ' . esc_html((string) $monthly['timezone']) . '</small></div></div>';
+            echo '<p class="description">Student receipts in this monthly activity are online Stripe evidence only; recorded offline/manual student receipts are included in Tuition collected above.</p>';
             if ($monthly['student_receipts']) {
-                echo '<h4>Student receipts and refunds by currency</h4><table class="widefat striped dzn-finance-table"><thead><tr><th>Currency</th><th>Gross</th><th>Refunds</th><th>Net</th></tr></thead><tbody>';
+                echo '<h4>Online Stripe student receipts and refunds by currency</h4><table class="widefat striped dzn-finance-table"><thead><tr><th>Currency</th><th>Gross</th><th>Refunds</th><th>Net</th></tr></thead><tbody>';
                 foreach ($monthly['student_receipts'] as $row) {
                     $currency = (string) ($row['currency'] ?? '');
                     echo '<tr><td>' . esc_html($currency) . '</td><td>' . esc_html(PricingMoney::format((int) ($row['gross_minor'] ?? 0), $currency)) . '</td><td>' . esc_html(PricingMoney::format((int) ($row['refunds_minor'] ?? 0), $currency)) . '</td><td>' . esc_html(PricingMoney::format((int) ($row['net_minor'] ?? 0), $currency)) . '</td></tr>';

@@ -14,6 +14,7 @@ $contains = static function (string $source, array $needles, string $message) us
 };
 
 $finance = $read('src/Admin/Controller/FinanceAdminController.php');
+$receipts = $read('src/Core/Application/Finance/Reporting/StudentReceiptsReportService.php');
 $service = $read('src/Core/Application/Finance/Read/FinanceManagementReadService.php');
 $menu = $read('src/Admin/Controller/Menu.php');
 $platform = $read('delnavazan-platform.php');
@@ -70,8 +71,9 @@ $contains($service, array(
     "statement.state='issued'",
     "event.event_type IN ('payment_recorded','payment_reversed')",
     'finance_cash_transactions cash_tx',
-    'finance_cash_source_links',
-    "leg='fee' AND fee_state='pending'",
+    'finance_cash_source_links payment_link',
+    "payment_link.leg='payment' AND payment_link.fee_state='pending' AND fee_link.id IS NULL",
+    "fee_link.leg='fee'",
     'finance_exceptions exception',
     'finance_reconciliation_runs run',
     '->reconciliations($accountId)',
@@ -92,13 +94,24 @@ $contains($service, array(
     'never subtracted from payment-date paid',
     'not a complete accrual expense ledger',
     'never summed across currencies',
-), 'The view must expose explicit unavailable/restricted/read-failed states and labelled bases');
+    'Online Stripe student receipts/refunds',
+    'recorded offline/manual student receipts are shown in Tuition collected',
+    "'source_label' => " . '$label',
+    'finance_cash_source_links payment_link',
+), 'The view must expose explicit unavailable/restricted/read-failed states, labelled bases and truthful source/population copy');
+$contains($finance, array(
+    'Recorded payment source links awaiting fee evidence (pending fee state; all-time, not limited to the selected month)',
+    'Students with online Stripe receipts',
+    'Online Stripe student receipts and refunds by currency',
+    'recorded offline/manual student receipts are included in Tuition collected above',
+), 'The management tab must label online Stripe monthly activity and all-time pending fee evidence accurately');
 $assert(!str_contains($service, 'TuitionAllocationEstimator'), 'Illustrative tuition allocation estimates must not be used as an accounting source');
 foreach (array('INSERT INTO', 'UPDATE ', 'DELETE FROM', 'REPLACE INTO', 'ALTER TABLE', 'CREATE TABLE') as $writeSql) {
     $assert(stripos($service, $writeSql) === false, 'The read-only management service must not contain write SQL: ' . $writeSql);
 }
 $assert(!str_contains($service, "'profit_minor'") && !str_contains($service, "'net_financial_position'") && !str_contains($service, "'total_minor' =>"), 'The service must not invent a cross-currency total, profit or net financial position');
-$assert(!str_contains($service, "'draft'") || strpos($service, "WHERE statement.state='issued'") !== false, 'Teacher liabilities must come from issued statements only');
+$assert(str_contains($service, "WHERE statement.state='issued'") && !str_contains($service, "statement.state='draft'"), 'Teacher liabilities must come from issued statements only');
+$assert(str_contains($receipts, "if (\$wpdb->last_error !== '') throw new \RuntimeException('student_receipts_unavailable');") && str_contains($receipts, "if (\$wpdb->last_error !== '') throw new \RuntimeException('student_refunds_unavailable');"), 'Student receipts report must fail closed on read errors so downstream views report read_failed instead of zeros');
 
 // No migration or schema change is required; existing four tabs are preserved.
 $assert(str_contains($platform, "DZN_PLATFORM_SCHEMA_VERSION', '67'"), 'The read-only view must not change the platform schema version');

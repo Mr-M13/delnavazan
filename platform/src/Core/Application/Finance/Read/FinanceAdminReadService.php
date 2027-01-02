@@ -5,7 +5,7 @@ use Delnavazan\Platform\Core\Application\Finance\FinanceSupport;
 use Delnavazan\Platform\Core\Application\Finance\OperationalCashRule;
 
 /**
- * Consolidated read projections for the four-tab Finance workspace.
+ * Consolidated read projections for the five-tab Finance workspace.
  *
  * The projections are deliberately read-only. Amounts are exact stored minor units and are
  * formatted for display only; nothing here derives a new financial fact.

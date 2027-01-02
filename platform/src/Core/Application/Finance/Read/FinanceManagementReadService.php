@@ -142,6 +142,17 @@ final class FinanceManagementReadService {
                     'net_minor' => (int) ($row['net_minor'] ?? 0),
                 );
             }
+            $sources = array();
+            foreach ((array) ($report['sources'] ?? array()) as $group) {
+                foreach ((array) $group as $source) {
+                    if (!is_array($source)) continue;
+                    $key = (string) ($source['source_key'] ?? '');
+                    $label = (string) ($source['source_label'] ?? $key);
+                    if ($key === '' && $label === '') continue;
+                    $sources[$key !== '' ? $key : $label] = array('source_key' => $key, 'source_label' => $label);
+                }
+            }
+            ksort($sources);
             return array(
                 'state' => 'available',
                 'detail' => 'Accepted student settlement and refund evidence (Stripe and recorded offline), grouped by currency. Cash receipts are not earned revenue and this is not a tax invoice.',
@@ -149,7 +160,7 @@ final class FinanceManagementReadService {
                 'refunds_included' => (bool) ($report['include_refunds'] ?? false),
                 'excluded_totals' => $excluded,
                 'excluded_row_count' => (int) ($report['excluded_row_count'] ?? 0),
-                'sources' => (array) ($report['sources'] ?? array()),
+                'sources' => array_values($sources),
                 'date_basis' => (string) ($report['date_basis'] ?? ''),
                 'period_label' => (string) ($report['period_label'] ?? $period['label']),
                 'timezone' => (string) ($report['timezone'] ?? self::TIMEZONE),
@@ -359,7 +370,7 @@ final class FinanceManagementReadService {
                 'state' => 'restricted',
                 'detail' => 'Academy ledger view authority is required to read recorded cashbook fees and operating expenses.',
                 'rows' => array(),
-                'pending_fee_legs' => null,
+                'pending_fee_payments' => null,
             );
         }
         global $wpdb;
@@ -380,7 +391,14 @@ final class FinanceManagementReadService {
                 $period['start_date'], $period['end_date']
             ));
             if ($wpdb->last_error !== '') throw new \RuntimeException('expenses_unavailable');
-            $pending = $wpdb->get_var("SELECT COUNT(*) FROM {$this->p}finance_cash_source_links WHERE leg='fee' AND fee_state='pending'");
+            $pending = $wpdb->get_var(
+                "SELECT COUNT(*) FROM {$this->p}finance_cash_source_links payment_link
+                 LEFT JOIN {$this->p}finance_cash_source_links fee_link
+                   ON fee_link.source_domain=payment_link.source_domain
+                  AND fee_link.source_uid=payment_link.source_uid
+                  AND fee_link.leg='fee'
+                 WHERE payment_link.leg='payment' AND payment_link.fee_state='pending' AND fee_link.id IS NULL"
+            );
             if ($wpdb->last_error !== '') throw new \RuntimeException('fees_unavailable');
             $normalised = array();
             foreach ((array) $rows as $row) {
@@ -395,16 +413,16 @@ final class FinanceManagementReadService {
             }
             return array(
                 'state' => 'available',
-                'detail' => 'Recorded cashbook expense transactions for the selected month, including recorded payment-processing fees. This is not a complete accrual expense ledger: unrecorded or unreconciled operating expenses may exist. Originals and their reversals are netted by effective category and every currency stays separate.',
+                'detail' => 'Recorded cashbook expense transactions dated by recorded transaction date for the selected month, including recorded payment-processing fees. This is not a complete accrual expense ledger: unrecorded or unreconciled operating expenses may exist. It includes recorded Teacher statement payments, so it is not additive with the Teacher remuneration section. Originals and their reversals are netted by effective category and every currency stays separate.',
                 'rows' => $normalised,
-                'pending_fee_legs' => (int) $pending,
+                'pending_fee_payments' => (int) $pending,
             );
         } catch (\Throwable $error) {
             return array(
                 'state' => 'read_failed',
                 'detail' => 'Recorded cashbook fees and operating expenses could not be read. Missing values are shown as unavailable; no financial record was changed.',
                 'rows' => array(),
-                'pending_fee_legs' => null,
+                'pending_fee_payments' => null,
             );
         }
     }
@@ -421,7 +439,7 @@ final class FinanceManagementReadService {
             $activity = (new FinanceAdminReadService())->monthlyActivity($month);
             return array(
                 'state' => 'available',
-                'detail' => 'Live, manual and platform student receipts/refunds and recorded teacher payments (net of reversals) for the calendar month, grouped by currency. Activity months follow the WordPress timezone reported below; cash and accrual bases are not mixed.',
+                'detail' => 'Online Stripe student receipts/refunds and recorded teacher payments (net of reversals) for the calendar month; recorded offline/manual student receipts are shown in Tuition collected. Month boundaries follow the WordPress timezone reported below; cash and accrual bases are not mixed.',
                 'month' => (string) ($activity['month'] ?? $month),
                 'period_label' => (string) ($activity['period_label'] ?? $month),
                 'period_start_utc' => (string) ($activity['period_start_utc'] ?? ''),

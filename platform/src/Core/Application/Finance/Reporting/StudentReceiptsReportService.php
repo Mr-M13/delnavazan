@@ -152,8 +152,9 @@ final class StudentReceiptsReportService {
                AND evidence.processing_state='accepted'
              ORDER BY settlement.settled_at,settlement.id",
             $start, $end
-        )) ?: array();
-        foreach ($standard as $row) $out[] = $this->row('receipt', $row);
+        ));
+        if ($wpdb->last_error !== '') throw new \RuntimeException('student_receipts_unavailable');
+        foreach (($standard ?: array()) as $row) $out[] = $this->row('receipt', $row);
         $intro = $wpdb->get_results($wpdb->prepare(
             "SELECT obligation.paid_at transaction_at,obligation.amount_minor,obligation.currency,
                     obligation.provider_key,'accepted' processing_state,obligation.provider_mode,
@@ -168,8 +169,9 @@ final class StudentReceiptsReportService {
                AND obligation.state IN ('paid','refunded')
              ORDER BY obligation.paid_at,obligation.id",
             $start, $end
-        )) ?: array();
-        foreach ($intro as $row) $out[] = $this->row('receipt', $row);
+        ));
+        if ($wpdb->last_error !== '') throw new \RuntimeException('student_receipts_unavailable');
+        foreach (($intro ?: array()) as $row) $out[] = $this->row('receipt', $row);
         return $out;
     }
 
@@ -194,8 +196,9 @@ final class StudentReceiptsReportService {
                AND COALESCE(evidence.provider_occurred_at,evidence.ingested_at)<%s
              ORDER BY transaction_at,evidence.id",
             $start, $end
-        )) ?: array();
-        foreach ($standard as $row) $out[] = $this->row('refund', $row);
+        ));
+        if ($wpdb->last_error !== '') throw new \RuntimeException('student_refunds_unavailable');
+        foreach (($standard ?: array()) as $row) $out[] = $this->row('refund', $row);
         $intro = $wpdb->get_results($wpdb->prepare(
             "SELECT event.provider_occurred_at transaction_at,event.amount_minor,obligation.currency,
                     event.provider_key,event.provider_mode,event.result_state processing_state,
@@ -211,8 +214,9 @@ final class StudentReceiptsReportService {
                AND event.provider_occurred_at>=%s AND event.provider_occurred_at<%s
              ORDER BY event.provider_occurred_at,event.id",
             $start, $end
-        )) ?: array();
-        foreach ($intro as $row) $out[] = $this->row('refund', $row);
+        ));
+        if ($wpdb->last_error !== '') throw new \RuntimeException('student_refunds_unavailable');
+        foreach (($intro ?: array()) as $row) $out[] = $this->row('refund', $row);
         return $out;
     }
 

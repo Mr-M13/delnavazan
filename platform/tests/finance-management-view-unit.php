@@ -19,6 +19,7 @@ namespace {
         public string $prefix = 'wp_';
         public string $last_error = '';
         public string $failOn = '';
+        public bool $noReconciliationRun = false;
         /** @var list<string> */
         public array $queries = [];
         private function resetError(string $query): void { $this->queries[] = $query; $this->last_error = ($this->failOn !== '' && str_contains($query, $this->failOn)) ? 'simulated read failure' : ''; }
@@ -105,6 +106,7 @@ namespace {
             $this->resetError($query);
             if ($this->last_error !== '') return null;
             if (str_contains($query, 'finance_reconciliation_runs run')) {
+                if ($this->noReconciliationRun) return null;
                 return (object) ['id'=>9,'reference_code'=>'REC-9','state'=>'completed','failure_reason_code'=>null,'period_start_utc'=>'2026-11-01 00:00:00','period_end_utc'=>'2026-12-01 00:00:00','line_count'=>4,'matched_count'=>4,'mismatch_count'=>0,'unresolved_count'=>0,'created_at'=>'2026-12-01 00:00:00'];
             }
             return null;
@@ -113,7 +115,11 @@ namespace {
             $this->resetError($query);
             if ($this->last_error !== '') return null;
             if (str_contains($query, 'paid_students')) return 3;
-            if (str_contains($query, 'finance_cash_source_links')) return 2;
+            if (str_contains($query, 'finance_cash_source_links payment_link')) {
+                if (str_contains($query, "payment_link.leg='payment' AND payment_link.fee_state='pending' AND fee_link.id IS NULL") && str_contains($query, "fee_link.leg='fee'")) return 2;
+                return 999;
+            }
+            if (str_contains($query, 'finance_cash_source_links')) return 999;
             if (str_contains($query, 'SUM(CAST(amount_minor AS SIGNED)*direction)') && str_contains($query, 'account_id=%d')) return 1000000;
             return null;
         }
@@ -151,6 +157,8 @@ namespace {
 
     $assert($overview['period']['month'] === '2026-11' && $overview['period']['timezone'] === 'Asia/Tehran', 'The requested reporting month and timezone must be preserved.');
     $assert($overview['period']['start_utc'] === '2026-10-31 20:30:00' && $overview['period']['end_utc'] === '2026-11-30 20:30:00', 'The Asia/Tehran month must map to exact half-open UTC bounds.');
+    $currentMonth = (new DateTimeImmutable('now', new DateTimeZone('Asia/Tehran')))->format('Y-m');
+    $assert($service->period('not-a-month')['month'] === $currentMonth && $service->period('2026-13')['month'] === $currentMonth, 'An invalid or malformed month must fall back to the current Asia/Tehran month, never throw or invent bounds.');
 
     $tuition = $overview['tuition_collected'];
     $assert($tuition['state'] === 'available' && count($tuition['totals']) === 2, 'Tuition receipts must be available per currency.');
@@ -159,6 +167,14 @@ namespace {
     $assert($byCurrency['AUD']['gross_minor'] === 10000 && $byCurrency['AUD']['refunds_minor'] === 1000 && $byCurrency['AUD']['net_minor'] === 9000, 'AUD receipts must net only AUD evidence.');
     $assert($byCurrency['TOM']['gross_minor'] === 300000 && $byCurrency['TOM']['refunds_minor'] === 0 && $byCurrency['TOM']['net_minor'] === 300000, 'TOM receipts must remain separate from AUD.');
     $assert(!isset($tuition['total_minor']), 'Tuition receipts must not expose a cross-currency total.');
+    $assert(count($tuition['sources']) === 2, 'Tuition sources must be flattened and de-duplicated across currency groups.');
+    $sourceLabels = array();
+    foreach ($tuition['sources'] as $source) {
+        $assert(array_keys($source) === ['source_key', 'source_label'] && !isset($source[0]) && !isset($source['currency']), 'Each flattened tuition source must be a flat source key/label pair.');
+        $sourceLabels[] = $source['source_label'];
+    }
+    sort($sourceLabels);
+    $assert($sourceLabels === ['Recorded offline', 'Stripe'], 'Flattened tuition sources must name both Stripe and recorded offline evidence.');
 
     $receivables = $overview['outstanding_receivables'];
     $assert($receivables['state'] === 'available' && count($receivables['rows']) === 2, 'Receivables must remain per currency.');
@@ -179,7 +195,8 @@ namespace {
     $assert(!isset($teacher['net_balance_minor']) && !isset($teacher['total_minor']), 'Teacher remuneration must not expose a netted cross-currency balance.');
 
     $expenses = $overview['fees_and_expenses'];
-    $assert($expenses['state'] === 'available' && $expenses['pending_fee_legs'] === 2, 'Recorded expenses and pending fee evidence must be reported.');
+    $assert($expenses['state'] === 'available' && $expenses['pending_fee_payments'] === 2, 'Recorded expenses and all-time pending payment fee evidence must be reported.');
+    $assert(str_contains($expenses['detail'], 'recorded transaction date') && str_contains($expenses['detail'], 'not additive with the Teacher remuneration section'), 'Recorded expenses must disclose their date basis and overlap with Teacher statements.');
     $assert($expenses['rows'][0]['currency'] === 'AUD' && $expenses['rows'][0]['is_payment_fees'] === true && $expenses['rows'][0]['amount_minor'] === 1200, 'Recorded payment fees must be identifiable by currency.');
     $assert($expenses['rows'][1]['currency'] === 'TOM' && $expenses['rows'][1]['is_payment_fees'] === false && $expenses['rows'][1]['amount_minor'] === 300000, 'Recorded expenses must stay in their own currency.');
 
@@ -189,6 +206,7 @@ namespace {
 
     $monthly = $overview['monthly_performance'];
     $assert($monthly['state'] === 'available' && $monthly['students_paid'] === 3, 'Monthly performance must come from the existing monthly activity read.');
+    $assert(str_contains($monthly['detail'], 'Online Stripe student receipts/refunds') && str_contains($monthly['detail'], 'recorded offline/manual student receipts are shown in Tuition collected'), 'Monthly performance must state its Stripe-only population and point offline/manual receipts to Tuition collected.');
     $assert($monthly['teacher_payments_available'] === true && count($monthly['teacher_payments']) === 1 && $monthly['teacher_payments'][0]['currency'] === 'TOM', 'Monthly teacher payments must stay per currency.');
 
     $reconciliation = $overview['reconciliation'];
@@ -207,7 +225,19 @@ namespace {
     }
     $containsQuery($wpdb->queries, "settlement.provider_mode IN ('live','manual','platform')", 'Receivables must use the canonical live/manual/platform settlement predicate.');
     $containsQuery($wpdb->queries, 'finance_golden_hour_details golden', 'Teacher earned must use committed golden-hour details.');
+    $containsQuery($wpdb->queries, "golden.snapshot_version_reference=CONCAT('S',snapshot.id,':C',COALESCE(correction.id,0))", 'Golden-hour details must bind to the exact snapshot version reference.');
     $containsQuery($wpdb->queries, "WHERE ledger.effective_kind='expense'", 'Operating expenses must use reversal-aware cashbook expense records.');
+    $containsQuery($wpdb->queries, 'LEFT JOIN wp_dzn_finance_cash_transactions original ON original.id=cash_tx.reverses_transaction_id', 'Operating expenses must resolve reversal originals rather than counting reversals as positive expense.');
+    $containsQuery($wpdb->queries, "CASE WHEN cash_tx.transaction_kind='reversal' THEN original.category ELSE cash_tx.category END effective_category", 'Reversed expenses must net by their effective original category.');
+    $containsQuery($wpdb->queries, "payment_link.leg='payment' AND payment_link.fee_state='pending' AND fee_link.id IS NULL", 'Pending fee completeness must count payment links with pending fee state and no fee leg.');
+    foreach ($wpdb->queries as $query) $assert(!str_contains($query, "WHERE leg='fee' AND fee_state='pending'"), 'The incorrect fee-leg-only pending query must not be used.');
+
+    // A missing reconciliation run is honest state, not a healthy or fabricated run.
+    $noRunDb = new DznFinanceManagementFakeWpdb();
+    $noRunDb->noReconciliationRun = true;
+    $wpdb = $noRunDb;
+    $noRun = (new FinanceManagementReadService())->overview('2026-11');
+    $assert($noRun['reconciliation']['finance']['state'] === 'available' && $noRun['reconciliation']['finance']['latest_run']['state'] === 'no_run_recorded', 'A missing reconciliation run must be reported as no_run_recorded.');
 
     // Read failure honesty: a failing teacher query becomes an explicit read_failed section, not a page crash or invented zero.
     $GLOBALS['dzn_mgmt_caps'] = ['dzn_view_finance_authority' => true];
@@ -219,6 +249,20 @@ namespace {
     $assert($failed['tuition_collected']['state'] === 'restricted' && $failed['outstanding_receivables']['state'] === 'restricted', 'Missing payment authority must restrict tuition and receivables without leaking them.');
     $assert($failed['fees_and_expenses']['state'] === 'restricted' && $failed['reconciliation']['cashbook']['state'] === 'restricted', 'Missing cashbook authority must restrict expenses and cash reconciliation.');
     $assert($failed['read_health']['state'] === 'degraded', 'A source read failure must degrade read health.');
+
+    // Student receipt query failure must become read_failed for tuition, not available zeroes.
+    $GLOBALS['dzn_mgmt_caps'] = [
+        'dzn_view_finance_authority' => true,
+        'dzn_view_payment_execution_authority' => true,
+        'dzn_view_cash_ledger' => true,
+        'dzn_view_recurring_authority' => true,
+    ];
+    $receiptsDb = new DznFinanceManagementFakeWpdb();
+    $receiptsDb->failOn = 'FROM wp_dzn_intro_payment_obligations obligation';
+    $wpdb = $receiptsDb;
+    $tuitionFailed = (new FinanceManagementReadService())->overview('2026-11');
+    $assert($tuitionFailed['tuition_collected']['state'] === 'read_failed' && str_contains($tuitionFailed['tuition_collected']['detail'], 'No financial record was changed.'), 'A failing student receipts query must surface as read_failed with the no-change statement, never zero totals.');
+    $assert($tuitionFailed['read_health']['state'] === 'degraded', 'A tuition read failure must degrade read health.');
 
     echo "finance-management-view-unit: pass\n";
 }

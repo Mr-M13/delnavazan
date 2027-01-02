@@ -830,8 +830,8 @@ is optional strict parity. Docker is required only for the runtime suites.
   `php platform/tests/finance-management-view-contract.php` in the `PHP source contracts` job:
   `FinanceManagementReadService` reuses existing authoritative finance reads/ledgers, keeps every
   currency separate, reports explicit unavailable/restricted/read-failed states for earned
-  revenue, prepaid tuition, operating-expense completeness and profitability rather than
-  inventing amounts, adds no migration or accounting authority, and the tab is read-only.
+  revenue, prepaid tuition, completeness of recorded operating expenses and profitability rather
+  than inventing amounts, adds no migration or accounting authority, and the tab is read-only.
   The Finance introductory runtime (`platform/runtime/bin/run-finance-intro-context-runtime.sh`) and
   `php platform/tests/finance-administration-contract.php` cover legacy context, capture, idempotency,
   automatic completion capture and the report-first CLI guard.

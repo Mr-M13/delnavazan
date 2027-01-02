@@ -10,6 +10,8 @@
 $root = dirname(__DIR__);
 require_once $root . '/src/Core/Application/BookingAvailabilityPolicy.php';
 require_once $root . '/src/Core/Application/AcademyClock.php';
+require_once $root . '/src/Core/Application/EmergencySuspensionPolicy.php';
+require_once $root . '/src/Core/Application/EmergencySuspensionService.php';
 require_once $root . '/src/Core/Application/CanonicalContinuationValidator.php';
 require_once $root . '/src/Core/Application/CanonicalContinuationRule.php';
 require_once $root . '/src/Core/Application/Finance/FinanceRefusalException.php';

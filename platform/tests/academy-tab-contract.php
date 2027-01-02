@@ -11,6 +11,12 @@
 $root = dirname(__DIR__);
 $read = static fn(string $path): string => (string) file_get_contents($root . '/' . $path);
 $require = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
+if (!function_exists('get_option')) {
+    function get_option($key, $default = false) {
+        return array_key_exists($key, $GLOBALS['dzn_tab_test_options'] ?? array())
+            ? $GLOBALS['dzn_tab_test_options'][$key] : $default;
+    }
+}
 
 $shell = $read('src/Admin/Controller/AdminShellController.php');
 $menu = $read('src/Admin/Controller/Menu.php');
@@ -107,6 +113,8 @@ $require(str_contains($view, 'dzn-academy-badge--needs_teacher') && str_contains
 $require(str_contains($view, 'dzn-academy-badge--awaiting_teacher') && str_contains($view, 'Awaiting Teacher acceptance'), 'A row waiting for the Teacher must say so');
 $require(str_contains($css, '.dzn-academy-row--needs-teacher') && str_contains($css, '.dzn-academy-row--awaiting-teacher'), 'The two pre-booking waits need their own row styles');
 $require(str_contains($css, '#fdf1f1') && str_contains($css, '#fdf8e8'), 'The waits must use a light red and a light yellow row background');
+require_once $root . '/src/Core/Application/EmergencySuspensionPolicy.php';
+require_once $root . '/src/Core/Application/EmergencySuspensionService.php';
 require_once $root . '/src/Core/Application/CanonicalContinuationValidator.php';
 require_once $root . '/src/Core/Application/CanonicalContinuationRule.php';
 require_once $root . '/src/Core/Application/AcademyTabReadService.php';
@@ -386,6 +394,18 @@ $require($validAggregate($reservationRow(\Delnavazan\Platform\Core\Application\C
 $require(!$validAggregate($reservationRow(\Delnavazan\Platform\Core\Application\CanonicalContinuationRule::REOPEN_RULE_VERSION, 'released', $future)), 'A released re-open hold must never validate');
 $require(!$validAggregate($reservationRow(\Delnavazan\Platform\Core\Application\CanonicalContinuationRule::REOPEN_RULE_VERSION, 'active', $past)), 'A lapsed re-open hold must never validate');
 $require(!$validAggregate($reservationRow('canonical_continuation_other_v1', 'active', $future)), 'An unknown reservation rule must never validate');
+$GLOBALS['dzn_tab_test_options'] = array(\Delnavazan\Platform\Core\Application\EmergencySuspensionPolicy::OPTION => array(
+    'version' => 1,
+    'suspensions' => array(array(
+        'id' => 'BCP-CONTRACT-TEST', 'started_at_utc' => '2020-01-01 00:00:00', 'started_by' => 1,
+        'start_note' => 'Emergency suspension contract fixture', 'reopened_at_utc' => null,
+        'reopened_by' => null, 'reopen_note' => '', 'grace_days' => 7, 'grace_until_utc' => null,
+        'exemptions' => array(),
+    )),
+));
+$require($validAggregate($reservationRow(\Delnavazan\Platform\Core\Application\CanonicalContinuationRule::REOPEN_RULE_VERSION, 'active', $past)), 'A lapsed re-open hold remains capacity-effective during active emergency suspension');
+$require(\Delnavazan\Platform\Core\Application\EmergencySuspensionService::reservationExpiryCutoff(gmdate('Y-m-d H:i:s')) === null, 'Reservation SQL cutoff stays open during active suspension');
+unset($GLOBALS['dzn_tab_test_options']);
 $mismatchedReservation = $reservationRow(\Delnavazan\Platform\Core\Application\CanonicalContinuationRule::REOPEN_RULE_VERSION, 'active', $future);
 $mismatchedReservation->starts_at_utc = '2026-05-08 11:00:00';
 $require(!$validAggregate($mismatchedReservation), 'A re-open must keep the case\'s authorised slot interval');

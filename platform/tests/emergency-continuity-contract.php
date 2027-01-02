@@ -81,5 +81,46 @@ $contains($attendanceIntake, array('assertOccurrenceNotSuspended(', 'lesson_susp
 $contains($renewalReminder, array('EmergencySuspensionService::notificationsPaused'), 'renewal reminder pause');
 $contains($renewalAutomation, array('EmergencySuspensionService::notificationsPaused'), 'renewal automation pause');
 
+$reservationRepo = $read('src/Core/Infrastructure/Repository/CanonicalContinuationRepository.php');
+$continuationValidator = $read('src/Core/Application/CanonicalContinuationValidator.php');
+$contains($reservationRepo, array('EmergencySuspensionService::reservationExpiryCutoff', 'expires_at>%s'), 'reservation capacity is suspension/grace-aware');
+$contains($continuationValidator, array('EmergencySuspensionService::deadlinePassed'), 're-open reservation validation is suspension/grace-aware');
+
+$teacherDelivery = $read('src/Core/Application/TeacherDeliveryConfirmationService.php');
+$teacherDeliveryController = $read('src/Portals/TeacherDeliveryClaimController.php');
+$teacherPortal = $read('../theme/inc/teacher-portal.php');
+$contains($teacherDelivery, array('EmergencySuspensionService::occurrenceSuspended', 'lesson_suspended_under_bcp_001'), 'teacher delivery confirmation suspension guard');
+$contains($teacherDeliveryController, array('lesson_suspended_under_bcp_001', 'completion_suspended_emergency'), 'teacher delivery confirmation refusal mapping');
+$contains($teacherPortal, array('completion_suspended_emergency'), 'teacher portal suspension message');
+$contains($prep, array('assertConfirmationNotSuspended', 'recordTeacherOutcome', 'recordAdministrativeOutcome', 'recordProviderDelivered', 'recordAdministrativeCompletion'), 'intro manual/provider/admin outcome suspension guards');
+$teacherOutcomeController = $read('src/Portals/PostIntroTeacherOutcomeController.php');
+$teacherOutcomeTemplate = $read('../theme/template-parts/teacher-portal/post-intro-outcomes.php');
+$contains($teacherOutcomeController, array('intro_suspended_under_bcp_001', 'suspended_emergency'), 'teacher outcome refusal mapping');
+$contains($teacherOutcomeTemplate, array('suspended_emergency'), 'teacher outcome suspension message');
+
+$adminAttendance = $read('src/Core/Application/AdminAttendanceConfirmationService.php');
+$settlement = $read('src/Core/Application/CanonicalAttendanceSettlementService.php');
+$contains($adminAttendance, array('assertOccurrenceNotSuspended(', 'lesson_suspended_under_bcp_001', 'EmergencySuspensionService::occurrenceSuspended'), 'administrator attendance/status suspension guard');
+$contains($settlement, array('EmergencySuspensionService::occurrenceSuspended', 'lesson_suspended_under_bcp_001'), 'settlement service suspension guard');
+$contains($attendanceIntake, array('assertCaseNotSuspended(', 'suspended'=>true, 'lesson_suspended_under_bcp_001', 'ingestReplay('), 'pending settlement/replay suspension handling');
+$meet = $read('src/Integrations/GoogleWorkspace/MeetAttendanceService.php');
+$contains($meet, array('lesson_suspended_under_bcp_001', 'bcp_suspension_deferred'), 'provider intake suspension deferred without alert');
+$contains($meetIntro, array('intro_suspended_under_bcp_001'), 'intro provider suspension deferred without alert');
+
+$paymentHistory = $read('src/Core/Application/Checkout/StudentPaymentHistoryReadService.php');
+$contains($paymentHistory, array('EmergencySuspensionService::deadlinePassed((string) $row->due_at, $now)'), 'student overdue display uses deferred deadlines');
+
+$introCommands = $read('src/Core/Application/AcademyIntroCommandService.php');
+$tabRead = $read('src/Core/Application/AcademyTabReadService.php');
+$snapshot = $read('src/Core/Application/AcademySnapshotReadService.php');
+$contains($introCommands, array('EmergencySuspensionService::deadlinePassed', 'continuation_reopen_not_lapsed'), 'reopen command uses suspension-aware hold liveness');
+$contains($tabRead, array('EmergencySuspensionService::deadlinePassed'), 'reopen eligibility uses suspension-aware window closure');
+$contains($snapshot, array('EmergencySuspensionService::reservationExpiryCutoff'), 'snapshot count uses suspension-aware reservation cutoff');
+$contains($continuationService, array("if((string)\$reservation->state==='active'&&!EmergencySuspensionService::deadlinePassed"), 'reopen authority refuses a protected live hold');
+
+$contains($service, array('withMutationLock', 'GET_LOCK', 'RELEASE_LOCK', 'bcp_mutation_busy', 'bcp_state_corrupt', 'reservationExpiryCutoff', 'corruptState'), 'service concurrency and fail-closed state');
+$contains($policy, array('corruptState', 'isCorrupt', " AND 1=0"), 'policy fail-closed corruption handling');
+$contains($controller, array('CORRUPT SUSPENSION STORAGE', "'corrupt'"), 'controller surfaces corrupt state');
+
 require __DIR__ . '/emergency-continuity-unit.php';
 echo "Emergency continuity contract passed\n";

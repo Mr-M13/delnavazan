@@ -24,12 +24,28 @@ if (!function_exists('wp_json_encode')) {
 if (!isset($GLOBALS['wpdb']) || !is_object($GLOBALS['wpdb'])) {
     $GLOBALS['wpdb'] = new class {
         public string $prefix = 'wp_';
+        public $dbh = true;
         public array $audit = array();
-        public function insert($table, $data): int { $this->audit[] = array($table, $data); return 1; }
+        public string $lockResult = '1';
+        public string $last_error = '';
+        public string $last_query = '';
+        public array $results = array();
+        public bool $failAudit = false;
+        public function insert($table, $data) { if ($this->failAudit) return false; $this->audit[] = array($table, $data); return 1; }
+        public function prepare($query, ...$args): string { return (string) $query; }
+        public function get_var($query) {
+            if (stripos((string) $query, 'GET_LOCK') !== false) return $this->lockResult;
+            return '1';
+        }
+        public function get_results($query): array {
+            $this->last_query = (string) $query;
+            return $this->results;
+        }
     };
 }
 require_once __DIR__ . '/../../platform/src/Core/Application/EmergencySuspensionPolicy.php';
 require_once __DIR__ . '/../../platform/src/Core/Application/EmergencySuspensionService.php';
+require_once __DIR__ . '/../../platform/src/Core/Infrastructure/Repository/CanonicalContinuationRepository.php';
 
 use Delnavazan\Platform\Core\Application\EmergencySuspensionPolicy;
 use Delnavazan\Platform\Core\Application\EmergencySuspensionService;
@@ -44,8 +60,11 @@ $assert(str_starts_with($started['id'], 'BCP-'), 'suspension id prefix');
 $assert(count($GLOBALS['wpdb']->audit) === 1 && $GLOBALS['wpdb']->audit[0][1]['event_type'] === 'bcp_suspension.started', 'start must be audited');
 $assert($GLOBALS['wpdb']->audit[0][1]['aggregate_type'] === 'bcp_suspension', 'audit aggregate type');
 
-$throws = static function (callable $fn, string $message) use ($assert): void {
-    try { $fn(); } catch (\Throwable $e) { return; }
+$throws = static function (callable $fn, string $message, ?string $expectedCode = null) use ($assert): void {
+    try { $fn(); } catch (\Throwable $e) {
+        if ($expectedCode !== null) $assert($e->getMessage() === $expectedCode, $message . ' (got ' . $e->getMessage() . ')');
+        return;
+    }
     $assert(false, $message);
 };
 $throws(static fn() => EmergencySuspensionService::start(7, 'duplicate'), 'second active start must be refused');
@@ -117,6 +136,49 @@ $assert(count($state['suspensions']) === 2 && EmergencySuspensionPolicy::activeS
 $assert(EmergencySuspensionService::effectiveDeadlineUtc($started['started_at_utc']) === null, 'active suspension makes effective deadline unbounded');
 $assert(EmergencySuspensionService::deadlinePassed('2020-01-01 00:00:00', gmdate('Y-m-d H:i:s')) === false, 'no deadline passes while active');
 $stateBad = EmergencySuspensionPolicy::normaliseState(array('version' => 'x', 'suspensions' => array('bad', array('id' => 'x', 'started_at_utc' => 'bad'))));
-$assert($stateBad === EmergencySuspensionPolicy::emptyState(), 'malformed options are ignored safely');
+$assert(EmergencySuspensionPolicy::isCorrupt($stateBad), 'malformed options must mark state corrupt rather than inactive');
+
+// Reservation capacity SQL follows the suspension/grace effective deadline.
+$repo = new \Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalContinuationRepository();
+$query = static function(string $now) use ($repo): string {
+    $GLOBALS['wpdb']->last_query = '';
+    $repo->effectiveReservationsInRange(41, '2027-01-01 00:00:00', '2027-01-02 00:00:00', $now);
+    return $GLOBALS['wpdb']->last_query;
+};
+$reopen2 = EmergencySuspensionService::reopen(7, 'Reopen second suspension', 7);
+$insideGrace = gmdate('Y-m-d H:i:s', strtotime($reopen2['reopened_at_utc'] . ' UTC') + 86400);
+$afterGrace = gmdate('Y-m-d H:i:s', strtotime($reopen2['grace_until_utc'] . ' UTC') + 1);
+$assert($query($insideGrace) !== '' && !str_contains($query($insideGrace), 'expires_at>'), 'reservation capacity SQL must ignore stored expiry inside grace');
+$assert(str_contains($query($afterGrace), 'expires_at>'), 'reservation capacity SQL must apply stored expiry after grace');
+$assert(EmergencySuspensionService::reservationExpiryCutoff($insideGrace) === null, 'reservation expiry cutoff is open inside grace');
+$assert(EmergencySuspensionService::reservationExpiryCutoff($afterGrace) === $afterGrace, 'reservation expiry cutoff is the current instant after grace');
+
+// Corrupt stored state fails closed for every protection and refuses mutations.
+$GLOBALS['dzn_bcp_test_options'][EmergencySuspensionPolicy::OPTION] = 'not-an-array';
+$assert(EmergencySuspensionService::corrupt(), 'corrupt option is detected');
+$assert(EmergencySuspensionService::isActive(), 'corrupt state is treated as active');
+$assert(EmergencySuspensionService::deadlinesDeferred(), 'corrupt state defers deadlines');
+$assert(EmergencySuspensionService::notificationsPaused(), 'corrupt state pauses notices');
+$assert(EmergencySuspensionService::occurrenceSuspended(16, $insideStart, $insideEnd), 'corrupt state protects occurrences');
+$assert(EmergencySuspensionService::deadlinePassed('2020-01-01 00:00:00', gmdate('Y-m-d H:i:s')) === false, 'no deadline passes in corrupt state');
+$corruptExclusion = EmergencySuspensionService::sqlProtectedExclusion('l.teacher_id', 'v.starts_at_utc', 'v.ends_at_utc');
+$assert($corruptExclusion['sql'] === ' AND 1=0', 'corrupt state excludes every candidate');
+$throws(static fn() => EmergencySuspensionService::start(7, 'must fail on corrupt storage'), 'corrupt state refuses mutations', 'bcp_state_corrupt');
+unset($GLOBALS['dzn_bcp_test_options'][EmergencySuspensionPolicy::OPTION]);
+
+// Concurrent admin mutation lock failure is controlled and changes nothing.
+$GLOBALS['wpdb']->lockResult = '0';
+$throws(static fn() => EmergencySuspensionService::start(7, 'lock busy mutation'), 'busy mutation lock is refused', 'bcp_mutation_busy');
+$GLOBALS['wpdb']->lockResult = '1';
+
+// No-suspension reservation SQL keeps the stored expiry cutoff.
+$assert(str_contains($query(gmdate('Y-m-d H:i:s')), 'expires_at>'), 'normal reservation capacity SQL applies stored expiry');
+
+// Auditing failure rolls the stored option back to its previous state.
+unset($GLOBALS['dzn_bcp_test_options'][EmergencySuspensionPolicy::OPTION]);
+$GLOBALS['wpdb']->failAudit = true;
+$throws(static fn() => EmergencySuspensionService::start(7, 'audit failure rollback'), 'audit failure must refuse the mutation', 'bcp_audit_unavailable');
+$assert(!EmergencySuspensionService::isActive(), 'audit failure leaves the previous inactive state');
+$GLOBALS['wpdb']->failAudit = false;
 
 echo "Emergency continuity unit passed\n";

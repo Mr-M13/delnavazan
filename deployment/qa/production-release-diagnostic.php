@@ -3464,6 +3464,782 @@ $attendanceReviewPresentation = (static function () use ($wpdb): array {
     return $base;
 })();
 
+$emergencyContinuity = (static function () use ($wpdb, $p, $diagnosticPluginDir, $readOperationalCount, $readOperationalRows, $readOperationalRow, $operationalSafeCode, $operationalSafeCodeOrNull, $operationalSafeRef, $operationalSafeInt, $operationalSafeUtc, $operationalSafeTimezone, $operationalSafeText, $operationalSafeCurrency, $notificationOperational, $financialOperational, $backupRecovery, $operationalVerification, $attendanceActorOperational): array {
+    $now = gmdate('Y-m-d H:i:s');
+    $end30 = gmdate('Y-m-d H:i:s', time() + 30 * 86400);
+    $policyClass = 'Delnavazan\\Platform\\Core\\Application\\EmergencySuspensionPolicy';
+    $policyAvailable = class_exists($policyClass);
+    $optionName = 'dzn_bcp_001_suspension';
+    $optionReadStatus = 'ok';
+    $rawOption = null;
+    $optionPresent = false;
+    try {
+        if (function_exists('get_option')) {
+            $rawOption = get_option($optionName, null);
+            $optionPresent = $rawOption !== null;
+        } else {
+            $optionReadStatus = 'unavailable_get_option';
+        }
+    } catch (\Throwable $error) {
+        $optionReadStatus = 'read_failed';
+    }
+    $state = null;
+    $corrupt = null;
+    if ($optionReadStatus === 'ok' && $policyAvailable) {
+        $state = $policyClass::normaliseState($rawOption);
+        $corrupt = $policyClass::isCorrupt($state);
+    } elseif ($optionReadStatus === 'ok') {
+        $optionReadStatus = 'unavailable_policy_class';
+    }
+    $activeSuspension = ($state !== null && $corrupt !== true) ? $policyClass::activeSuspension($state) : null;
+    $active = $state !== null ? ($activeSuspension !== null || $corrupt === true) : null;
+    $deadlinesDeferred = $state !== null ? $policyClass::deadlinesDeferred($state, $now) : null;
+    $notificationsPaused = $state !== null ? $policyClass::notificationsPaused($state, $now) : null;
+    $latestGraceUntil = $state !== null ? $policyClass::latestGraceUntil($state) : null;
+    $actorIdentity = static function ($value) use ($operationalSafeInt, $operationalSafeCode): ?array {
+        $userId = $operationalSafeInt($value);
+        if ($userId === null || $userId < 1) return null;
+        $user = function_exists('get_userdata') ? get_userdata($userId) : false;
+        $roles = array();
+        if (is_object($user)) {
+            $rawRoles = isset($user->roles) && is_array($user->roles) ? $user->roles : array();
+            foreach ($rawRoles as $role) {
+                $code = $operationalSafeCode($role, 32);
+                if ($code !== null) $roles[] = $code;
+            }
+            $roles = array_values(array_unique($roles));
+            sort($roles);
+        }
+        $canManage = null;
+        if (is_object($user) && function_exists('user_can')) {
+            try { $canManage = (bool) user_can($user, 'manage_options'); }
+            catch (\Throwable $error) { $canManage = null; }
+        }
+        return array(
+            'user_id' => $userId,
+            'user_exists' => is_object($user),
+            'roles' => $roles,
+            'can_manage_options' => $canManage,
+        );
+    };
+    $mapNote = static function ($value) use ($operationalSafeText): array {
+        if (!is_scalar($value) && $value !== null) return array('present' => false, 'length_bytes' => 0, 'safe_text' => null, 'digest' => null);
+        $text = trim((string) ($value ?? ''));
+        if ($text === '') return array('present' => false, 'length_bytes' => 0, 'safe_text' => null, 'digest' => null);
+        return array(
+            'present' => true,
+            'length_bytes' => strlen($text),
+            'safe_text' => $operationalSafeText($text, 190),
+            'digest' => hash('sha256', $text),
+        );
+    };
+    $mapExemptions = static function ($rawExemptions) use ($actorIdentity, $mapNote, $operationalSafeInt, $operationalSafeUtc): array {
+        $out = array();
+        if (!is_array($rawExemptions)) return $out;
+        foreach ($rawExemptions as $key => $exemption) {
+            if (!is_array($exemption)) continue;
+            $teacherId = $operationalSafeInt($exemption['teacher_id'] ?? (is_numeric($key) ? $key : null));
+            if ($teacherId === null || $teacherId < 1) continue;
+            $out[] = array(
+                'teacher_id' => $teacherId,
+                'authorised_by' => $operationalSafeInt($exemption['authorised_by'] ?? null),
+                'authorised_by_actor' => $actorIdentity($exemption['authorised_by'] ?? null),
+                'authorised_at_utc' => $operationalSafeUtc($exemption['authorised_at_utc'] ?? null),
+                'note' => $mapNote($exemption['note'] ?? null),
+                'admin_path' => 'admin.php?page=dzn-teachers-menu&id=' . $teacherId,
+            );
+        }
+        return $out;
+    };
+    $mapSuspension = static function (array $row) use ($actorIdentity, $mapExemptions, $mapNote, $operationalSafeRef, $operationalSafeInt, $operationalSafeUtc): array {
+        $exemptions = $mapExemptions($row['exemptions'] ?? array());
+        return array(
+            'id' => $operationalSafeRef($row['id'] ?? null, 64),
+            'started_at_utc' => $operationalSafeUtc($row['started_at_utc'] ?? null),
+            'started_by' => $operationalSafeInt($row['started_by'] ?? null),
+            'started_by_actor' => $actorIdentity($row['started_by'] ?? null),
+            'start_note' => $mapNote($row['start_note'] ?? null),
+            'reopened_at_utc' => $operationalSafeUtc($row['reopened_at_utc'] ?? null),
+            'reopened_by' => $operationalSafeInt($row['reopened_by'] ?? null),
+            'reopened_by_actor' => $actorIdentity($row['reopened_by'] ?? null),
+            'reopen_note' => $mapNote($row['reopen_note'] ?? null),
+            'grace_days' => $operationalSafeInt($row['grace_days'] ?? null),
+            'grace_until_utc' => $operationalSafeUtc($row['grace_until_utc'] ?? null),
+            'exemption_count' => count($exemptions),
+            'exemptions' => $exemptions,
+        );
+    };
+    $history = null;
+    $historyTruncated = null;
+    if ($state !== null) {
+        $rows = $state['suspensions'];
+        $historyTruncated = count($rows) > 20;
+        if ($historyTruncated) $rows = array_slice($rows, -20);
+        $history = array();
+        foreach ($rows as $row) if (is_array($row)) $history[] = $mapSuspension($row);
+    }
+    $activeMapped = null;
+    if ($activeSuspension !== null) $activeMapped = $mapSuspension($activeSuspension);
+    $mapAuditDetail = static function ($raw) use ($operationalSafeRef, $operationalSafeInt, $operationalSafeUtc, $mapNote): ?array {
+        if (!is_string($raw) || trim($raw) === '') return null;
+        $decoded = json_decode($raw, true);
+        if (!is_array($decoded)) return array('parse_status' => 'unparseable', 'keys_withheld' => true);
+        $out = array();
+        if (isset($decoded['suspension_id'])) $out['suspension_id'] = $operationalSafeRef($decoded['suspension_id'], 64);
+        foreach (array('started_at_utc', 'reopened_at_utc', 'authorised_at_utc', 'grace_until_utc') as $key) {
+            if (array_key_exists($key, $decoded)) $out[$key] = $operationalSafeUtc($decoded[$key]);
+        }
+        if (array_key_exists('teacher_id', $decoded)) $out['teacher_id'] = $operationalSafeInt($decoded['teacher_id']);
+        if (array_key_exists('grace_days', $decoded)) $out['grace_days'] = $operationalSafeInt($decoded['grace_days']);
+        if (array_key_exists('note', $decoded)) $out['note'] = $mapNote($decoded['note']);
+        return $out;
+    };
+    [$auditCountRows, $auditCountsOk] = $readOperationalRows(
+        "SELECT event_type,COUNT(*) total,MAX(occurred_at) newest_utc FROM {$p}platform_audit_events WHERE aggregate_type='bcp_suspension' GROUP BY event_type ORDER BY event_type"
+    );
+    $auditEventCounts = null;
+    if ($auditCountsOk) {
+        $auditEventCounts = array();
+        foreach ($auditCountRows as $row) {
+            if (!is_array($row)) continue;
+            $eventType = (string) ($row['event_type'] ?? '');
+            $auditEventCounts[] = array(
+                'event_type' => str_starts_with($eventType, 'bcp_suspension.') ? ($operationalSafeCode($eventType, 64) ?? 'other') : 'other',
+                'total' => (int) ($row['total'] ?? 0),
+                'newest_utc' => $operationalSafeUtc($row['newest_utc'] ?? null),
+            );
+        }
+    }
+    [$auditEventRowsRaw, $auditEventsOk] = $readOperationalRows(
+        "SELECT id,aggregate_id,event_type,actor_type,actor_id,reason_code,safe_detail,occurred_at FROM {$p}platform_audit_events WHERE aggregate_type='bcp_suspension' ORDER BY id DESC LIMIT 51"
+    );
+    $auditEvents = null;
+    $auditEventsTruncated = null;
+    if ($auditEventsOk) {
+        $auditEventsTruncated = count($auditEventRowsRaw) > 50;
+        $auditEvents = array();
+        foreach (array_slice($auditEventRowsRaw, 0, 50) as $row) {
+            if (!is_array($row)) continue;
+            $eventType = (string) ($row['event_type'] ?? '');
+            $auditEvents[] = array(
+                'id' => $operationalSafeInt($row['id'] ?? null),
+                'event_type' => str_starts_with($eventType, 'bcp_suspension.') ? ($operationalSafeCode($eventType, 64) ?? 'other') : 'other',
+                'actor_type' => $operationalSafeCode($row['actor_type'] ?? null),
+                'actor_id' => $operationalSafeInt($row['actor_id'] ?? null),
+                'reason_code' => $operationalSafeCode($row['reason_code'] ?? null),
+                'occurred_at' => $operationalSafeUtc($row['occurred_at'] ?? null),
+                'detail' => $mapAuditDetail($row['safe_detail'] ?? null),
+            );
+        }
+    }
+    $classifyOccurrence = static function ($teacherIdValue, $startsValue, $endsValue) use ($state, $policyAvailable, $policyClass): array {
+        $base = array('protected' => null, 'classification' => 'unknown', 'in_suspension_interval' => null, 'teacher_exempt' => null);
+        if (!$policyAvailable || $state === null) return $base;
+        $teacherId = is_numeric($teacherIdValue) ? (int) $teacherIdValue : 0;
+        $starts = trim((string) ($startsValue ?? ''));
+        $ends = trim((string) ($endsValue ?? ''));
+        if (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $starts) !== 1 || preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $ends) !== 1 || $ends <= $starts) return $base;
+        if ($policyClass::isCorrupt($state)) {
+            return array('protected' => true, 'classification' => 'protected_fail_closed', 'in_suspension_interval' => true, 'teacher_exempt' => false);
+        }
+        $protected = $policyClass::occurrenceSuspended($state, $teacherId, $starts, $ends);
+        $intersects = false;
+        foreach ($state['suspensions'] as $suspension) {
+            if ($ends <= (string) $suspension['started_at_utc']) continue;
+            if ($suspension['reopened_at_utc'] !== null && $starts >= (string) $suspension['reopened_at_utc']) continue;
+            $intersects = true;
+            break;
+        }
+        return array(
+            'protected' => $protected,
+            'classification' => $protected ? 'protected' : ($intersects ? 'teacher_exempt' : 'outside_suspension'),
+            'in_suspension_interval' => $intersects,
+            'teacher_exempt' => $intersects && !$protected,
+        );
+    };
+    $summariseOccurrences = static function (array $items, bool $truncated, bool $readOk): array {
+        if (!$readOk) {
+            return array('read_status' => 'read_failed', 'total' => null, 'truncated' => null, 'counts_complete' => false, 'counts' => null, 'items' => null);
+        }
+        $counts = array('protected' => 0, 'teacher_exempt' => 0, 'outside_suspension' => 0, 'protected_fail_closed' => 0, 'unknown' => 0);
+        foreach ($items as $item) {
+            $key = (string) ($item['classification'] ?? 'unknown');
+            if (!isset($counts[$key])) $key = 'unknown';
+            $counts[$key]++;
+        }
+        return array(
+            'read_status' => 'ok',
+            'total' => $truncated ? null : count($items),
+            'truncated' => $truncated,
+            'counts_complete' => !$truncated,
+            'counts' => $counts,
+            'items' => $items,
+        );
+    };
+    $canonicalItems = array();
+    [$canonicalRaw, $canonicalOk] = $readOperationalRows(
+        "SELECT l.id lesson_id,l.reference_code lesson_reference,l.teacher_id,l.student_id,l.course_id,l.lesson_type,l.canonical_sequence,"
+        . " t.reference_code teacher_reference,s.reference_code student_reference,c.reference_code course_reference,"
+        . " v.starts_at_utc,v.ends_at_utc,v.schedule_timezone"
+        . " FROM {$p}lessons l"
+        . " INNER JOIN {$p}canonical_lesson_schedule_versions v ON v.lesson_id=l.id AND v.applicable_slot=1 AND v.superseded_at IS NULL"
+        . " LEFT JOIN {$p}teachers t ON t.id=l.teacher_id"
+        . " LEFT JOIN {$p}students s ON s.id=l.student_id"
+        . " LEFT JOIN {$p}courses c ON c.id=l.course_id"
+        . " WHERE l.record_model='canonical_term_lesson_v1' AND l.archived_at IS NULL AND l.lifecycle_state='authorised'"
+        . " AND v.ends_at_utc>%s AND v.starts_at_utc<%s ORDER BY v.starts_at_utc ASC,l.id ASC LIMIT 501",
+        array($now, $end30)
+    );
+    $canonicalTruncated = $canonicalOk && count($canonicalRaw) > 500;
+    foreach (array_slice($canonicalRaw, 0, 500) as $row) {
+        if (!is_array($row)) continue;
+        $lessonId = (int) ($row['lesson_id'] ?? 0);
+        $item = array(
+            'lesson_id' => $lessonId,
+            'lesson_reference' => $operationalSafeRef($row['lesson_reference'] ?? null),
+            'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
+            'teacher_reference' => $operationalSafeRef($row['teacher_reference'] ?? null),
+            'student_id' => $operationalSafeInt($row['student_id'] ?? null),
+            'student_reference' => $operationalSafeRef($row['student_reference'] ?? null),
+            'course_id' => $operationalSafeInt($row['course_id'] ?? null),
+            'course_reference' => $operationalSafeRef($row['course_reference'] ?? null),
+            'lesson_type' => $operationalSafeCode($row['lesson_type'] ?? null),
+            'canonical_sequence' => $operationalSafeInt($row['canonical_sequence'] ?? null),
+            'starts_at_utc' => $operationalSafeUtc($row['starts_at_utc'] ?? null),
+            'ends_at_utc' => $operationalSafeUtc($row['ends_at_utc'] ?? null),
+            'schedule_timezone' => $operationalSafeTimezone($row['schedule_timezone'] ?? null),
+            'admin_path' => 'admin.php?page=dzn-lesson&id=' . $lessonId,
+        );
+        $canonicalItems[] = $item + $classifyOccurrence($row['teacher_id'] ?? null, $row['starts_at_utc'] ?? null, $row['ends_at_utc'] ?? null);
+    }
+    $legacyItems = array();
+    [$legacyRaw, $legacyOk] = $readOperationalRows(
+        "SELECT l.id lesson_id,l.reference_code lesson_reference,l.teacher_id,l.student_id,l.course_id,l.lesson_type,"
+        . " t.reference_code teacher_reference,s.reference_code student_reference,c.reference_code course_reference,"
+        . " v.starts_at_utc,v.ends_at_utc,v.schedule_timezone"
+        . " FROM {$p}lessons l"
+        . " INNER JOIN {$p}lesson_schedule_versions v ON v.id=l.current_schedule_version_id AND v.lesson_id=l.id AND v.superseded_at IS NULL"
+        . " LEFT JOIN {$p}teachers t ON t.id=l.teacher_id"
+        . " LEFT JOIN {$p}students s ON s.id=l.student_id"
+        . " LEFT JOIN {$p}courses c ON c.id=l.course_id"
+        . " WHERE l.record_model='legacy_phase1' AND l.status='scheduled' AND l.archived_at IS NULL"
+        . " AND v.ends_at_utc>%s AND v.starts_at_utc<%s ORDER BY v.starts_at_utc ASC,l.id ASC LIMIT 501",
+        array($now, $end30)
+    );
+    $legacyTruncated = $legacyOk && count($legacyRaw) > 500;
+    foreach (array_slice($legacyRaw, 0, 500) as $row) {
+        if (!is_array($row)) continue;
+        $lessonId = (int) ($row['lesson_id'] ?? 0);
+        $item = array(
+            'lesson_id' => $lessonId,
+            'lesson_reference' => $operationalSafeRef($row['lesson_reference'] ?? null),
+            'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
+            'teacher_reference' => $operationalSafeRef($row['teacher_reference'] ?? null),
+            'student_id' => $operationalSafeInt($row['student_id'] ?? null),
+            'student_reference' => $operationalSafeRef($row['student_reference'] ?? null),
+            'course_id' => $operationalSafeInt($row['course_id'] ?? null),
+            'course_reference' => $operationalSafeRef($row['course_reference'] ?? null),
+            'lesson_type' => $operationalSafeCode($row['lesson_type'] ?? null),
+            'record_model' => 'legacy_phase1',
+            'starts_at_utc' => $operationalSafeUtc($row['starts_at_utc'] ?? null),
+            'ends_at_utc' => $operationalSafeUtc($row['ends_at_utc'] ?? null),
+            'schedule_timezone' => $operationalSafeTimezone($row['schedule_timezone'] ?? null),
+            'admin_path' => 'admin.php?page=dzn-lesson&id=' . $lessonId,
+        );
+        $legacyItems[] = $item + $classifyOccurrence($row['teacher_id'] ?? null, $row['starts_at_utc'] ?? null, $row['ends_at_utc'] ?? null);
+    }
+    $introItems = array();
+    $activeIntroIn = "'confirmed','awaiting_payment','pending_projection','awaiting_conference','retryable'";
+    [$introRaw, $introOk] = $readOperationalRows(
+        "SELECT c.id confirmation_id,c.booking_request_id,br.reference_code request_reference,c.teacher_id,t.reference_code teacher_reference,"
+        . " br.student_id,s.reference_code student_reference,c.state,c.starts_at_utc,c.ends_at_utc,c.schedule_timezone"
+        . " FROM {$p}booking_request_confirmations c"
+        . " INNER JOIN {$p}booking_requests br ON br.id=c.booking_request_id"
+        . " LEFT JOIN {$p}teachers t ON t.id=c.teacher_id"
+        . " LEFT JOIN {$p}students s ON s.id=br.student_id"
+        . " WHERE c.state IN ({$activeIntroIn}) AND br.privacy_erased_at IS NULL"
+        . " AND c.ends_at_utc>%s AND c.starts_at_utc<%s ORDER BY c.starts_at_utc ASC,c.id ASC LIMIT 501",
+        array($now, $end30)
+    );
+    $introTruncated = $introOk && count($introRaw) > 500;
+    foreach (array_slice($introRaw, 0, 500) as $row) {
+        if (!is_array($row)) continue;
+        $confirmationId = (int) ($row['confirmation_id'] ?? 0);
+        $bookingRequestId = (int) ($row['booking_request_id'] ?? 0);
+        $item = array(
+            'confirmation_id' => $confirmationId,
+            'booking_request_id' => $bookingRequestId,
+            'request_reference' => $operationalSafeRef($row['request_reference'] ?? null),
+            'state' => $operationalSafeCode($row['state'] ?? null),
+            'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
+            'teacher_reference' => $operationalSafeRef($row['teacher_reference'] ?? null),
+            'student_id' => $operationalSafeInt($row['student_id'] ?? null),
+            'student_reference' => $operationalSafeRef($row['student_reference'] ?? null),
+            'starts_at_utc' => $operationalSafeUtc($row['starts_at_utc'] ?? null),
+            'ends_at_utc' => $operationalSafeUtc($row['ends_at_utc'] ?? null),
+            'schedule_timezone' => $operationalSafeTimezone($row['schedule_timezone'] ?? null),
+            'admin_path' => 'admin.php?page=dzn-booking-requests&request_id=' . $bookingRequestId,
+        );
+        $introItems[] = $item + $classifyOccurrence($row['teacher_id'] ?? null, $row['starts_at_utc'] ?? null, $row['ends_at_utc'] ?? null);
+    }
+    $waitingByState = null;
+    [$waitingCountRows, $waitingCountsOk] = $readOperationalRows(
+        "SELECT state label,COUNT(*) total FROM {$p}booking_request_waiting_entries GROUP BY state ORDER BY state"
+    );
+    if ($waitingCountsOk) {
+        $waitingByState = array();
+        foreach ($waitingCountRows as $row) {
+            if (!is_array($row)) continue;
+            $waitingByState[] = array('state' => $operationalSafeCode($row['label'] ?? null) ?? 'other', 'total' => (int) ($row['total'] ?? 0));
+        }
+    }
+    [$waitingRowsRaw, $waitingReadOk] = $readOperationalRows(
+        "SELECT w.id,w.booking_request_id,br.reference_code request_reference,w.retired_reason_code,w.state,w.retired_at,w.reactivated_at,"
+        . " w.original_local_date,w.original_local_start_time,w.original_timezone"
+        . " FROM {$p}booking_request_waiting_entries w"
+        . " LEFT JOIN {$p}booking_requests br ON br.id=w.booking_request_id"
+        . " ORDER BY w.id DESC LIMIT 101"
+    );
+    $waitingItems = null;
+    $waitingTruncated = null;
+    if ($waitingReadOk) {
+        $waitingTruncated = count($waitingRowsRaw) > 100;
+        $waitingItems = array();
+        foreach (array_slice($waitingRowsRaw, 0, 100) as $row) {
+            if (!is_array($row)) continue;
+            $requestId = (int) ($row['booking_request_id'] ?? 0);
+            $waitingItems[] = array(
+                'entry_id' => $operationalSafeInt($row['id'] ?? null),
+                'booking_request_id' => $requestId,
+                'request_reference' => $operationalSafeRef($row['request_reference'] ?? null),
+                'retired_reason_code' => $operationalSafeCodeOrNull($row['retired_reason_code'] ?? null),
+                'state' => $operationalSafeCode($row['state'] ?? null),
+                'retired_at' => $operationalSafeUtc($row['retired_at'] ?? null),
+                'reactivated_at' => $operationalSafeUtc($row['reactivated_at'] ?? null),
+                'original_local_date' => preg_match('/^\d{4}-\d{2}-\d{2}$/D', (string) ($row['original_local_date'] ?? '')) === 1 ? (string) $row['original_local_date'] : null,
+                'original_local_start_time' => preg_match('/^\d{2}:\d{2}:\d{2}$/D', (string) ($row['original_local_start_time'] ?? '')) === 1 ? (string) $row['original_local_start_time'] : null,
+                'original_timezone' => $operationalSafeTimezone($row['original_timezone'] ?? null),
+                'admin_path' => 'admin.php?page=dzn-booking-requests&request_id=' . $requestId,
+            );
+        }
+    }
+    $guardProbes = array(
+        'emergency_suspension_policy' => array('Core/Application/EmergencySuspensionPolicy.php', 'dzn_bcp_001_suspension'),
+        'emergency_suspension_service' => array('Core/Application/EmergencySuspensionService.php', 'EmergencySuspensionPolicy'),
+        'lesson_completion_automation_worker' => array('Integrations/LessonCompletionAutomationWorker.php', 'EmergencySuspensionService'),
+        'intro_completion_deadline_worker' => array('Integrations/IntroCompletionDeadlineWorker.php', 'EmergencySuspensionService'),
+        'lesson_reminder_worker' => array('Integrations/LessonReminderWorker.php', 'EmergencySuspensionService'),
+        'intro_reminder_worker' => array('Integrations/IntroReminderWorker.php', 'EmergencySuspensionService'),
+        'renewal_reminder_worker' => array('Integrations/RenewalReminderWorker.php', 'EmergencySuspensionService'),
+        'renewal_automation_worker' => array('Integrations/RenewalAutomationWorker.php', 'EmergencySuspensionService'),
+        'attendance_escalation_worker' => array('Core/Application/AttendanceEscalationWorker.php', 'EmergencySuspensionService'),
+        'canonical_attendance_intake_service' => array('Core/Application/CanonicalAttendanceIntakeService.php', 'EmergencySuspensionService'),
+        'canonical_attendance_settlement_service' => array('Core/Application/CanonicalAttendanceSettlementService.php', 'EmergencySuspensionService'),
+        'admin_attendance_confirmation_service' => array('Core/Application/AdminAttendanceConfirmationService.php', 'EmergencySuspensionService'),
+        'teacher_delivery_confirmation_service' => array('Core/Application/TeacherDeliveryConfirmationService.php', 'EmergencySuspensionService'),
+        'post_intro_preparation_service' => array('Core/Application/PostIntroPreparationService.php', 'EmergencySuspensionService'),
+        'lesson_completion_policy' => array('Core/Application/CanonicalLessonCompletionPolicy.php', 'EmergencySuspensionService'),
+        'booking_request_rest_controller' => array('Public/BookingRequestRestController.php', 'intakePaused'),
+    );
+    $guardResults = array();
+    $checkedGuards = 0;
+    $presentGuards = 0;
+    $markerGuards = 0;
+    $markerMissing = array();
+    foreach ($guardProbes as $name => $probe) {
+        $path = $diagnosticPluginDir !== '' ? $diagnosticPluginDir . '/src/' . $probe[0] : '';
+        $present = $path !== '' && is_file($path) && is_readable($path);
+        $marker = null;
+        if ($path !== '' && $diagnosticPluginDir !== '') {
+            $checkedGuards++;
+            if ($present) $presentGuards++;
+            $source = $present ? @file_get_contents($path) : false;
+            if (is_string($source)) {
+                $marker = str_contains($source, $probe[1]);
+                if ($marker) $markerGuards++;
+                else $markerMissing[] = $name;
+            } else {
+                $markerMissing[] = $name;
+            }
+        }
+        $guardResults[$name] = array('present' => $diagnosticPluginDir !== '' ? $present : null, 'guard_marker_present' => $marker);
+    }
+    $unrelatedControls = array(
+        'backup_recovery_section_read_only' => is_array($backupRecovery) && ($backupRecovery['read_only'] ?? false) === true,
+        'financial_operational_section_read_only' => is_array($financialOperational) && ($financialOperational['read_only'] ?? false) === true,
+        'operational_verification_section_read_only' => is_array($operationalVerification) && ($operationalVerification['read_only'] ?? false) === true,
+        'notification_rule_cutover_enabled_count' => $notificationOperational['rule_engine']['cutover_enabled_count'] ?? null,
+        'attendance_pending_settlements_count' => $attendanceActorOperational['pending_settlements_count'] ?? null,
+        'attendance_provider_evidence_configured' => $attendanceActorOperational['provider_evidence_configured'] ?? null,
+        'attendance_settlement_configured' => $attendanceActorOperational['settlement_configured'] ?? null,
+    );
+    $exposureStartRaw = trim((string) (getenv('DZN_DIAGNOSTIC_EXPOSURE_START_UTC') ?: ''));
+    $exposureStart = null;
+    $exposureStartValid = null;
+    if ($exposureStartRaw !== '') {
+        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $exposureStartRaw, new DateTimeZone('UTC'));
+        $exposureStartValid = $parsed !== false && $parsed->format('Y-m-d H:i:s') === $exposureStartRaw;
+        if ($exposureStartValid) $exposureStart = $exposureStartRaw;
+    }
+    $activationStart = $activeSuspension !== null ? $operationalSafeUtc($activeSuspension['started_at_utc'] ?? null) : null;
+    $reconciliation = array(
+        'read_only' => true,
+        'window_status' => 'not_configured',
+        'exposure_start_utc' => $exposureStart,
+        'exposure_start_valid' => $exposureStartValid,
+        'activation_started_at_utc' => $activationStart,
+        'safe_corrective_actions' => array(
+            'review_and_reorganize_intro_without_second_payment' => 'Re-organize/reschedule an automatically delivered intro through canonical intro authority; never charge a second intro fee.',
+            'reassess_attendance_under_canonical_authority' => 'Reassess affected canonical attendance cases through the attendance review authority without treating the interruption as student absence or teacher fault.',
+            'correct_legacy_completion_via_canonical_recovery' => 'Inspect legacy completed lessons and use the guarded canonical correction/recovery path; do not edit records directly.',
+            'restore_schedule_via_reschedule_authority' => 'Use the canonical reschedule/replacement authority without creating duplicate obligations or consuming student replacement allowance.',
+            'reopen_payment_window_via_resume_enrolment' => 'Use the shipment-free enrolment resume/continuation authority to restore a protected payment window.',
+            'preserve_teacher_remuneration' => 'Previously earned teacher remuneration and issued Finance snapshots remain payable; no reversal from the interruption alone.',
+        ),
+    );
+    if ($state !== null && $corrupt === true) {
+        $reconciliation['window_status'] = 'state_corrupt_fail_closed';
+    } elseif ($state !== null && $activeSuspension === null) {
+        $reconciliation['window_status'] = 'suspension_not_active';
+    } elseif ($exposureStart === null) {
+        $reconciliation['window_status'] = 'exposure_start_not_configured';
+    } elseif ($activationStart === null || $exposureStart >= $activationStart) {
+        $reconciliation['window_status'] = 'invalid_window';
+    } else {
+        $reconciliation['window_status'] = 'ready';
+        $windowArgs = array($exposureStart, $activationStart);
+        $mapLessonWindowRow = static function (array $row, string $kind) use ($operationalSafeRef, $operationalSafeCode, $operationalSafeInt, $operationalSafeUtc): array {
+            $lessonId = (int) ($row['lesson_id'] ?? 0);
+            return array(
+                'lesson_id' => $lessonId,
+                'lesson_reference' => $operationalSafeRef($row['lesson_reference'] ?? null),
+                'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
+                'teacher_reference' => $operationalSafeRef($row['teacher_reference'] ?? null),
+                'student_id' => $operationalSafeInt($row['student_id'] ?? null),
+                'student_reference' => $operationalSafeRef($row['student_reference'] ?? null),
+                'course_id' => $operationalSafeInt($row['course_id'] ?? null),
+                'course_reference' => $operationalSafeRef($row['course_reference'] ?? null),
+                'lesson_type' => $operationalSafeCode($row['lesson_type'] ?? null),
+                'starts_at_utc' => $operationalSafeUtc($row['starts_at_utc'] ?? null),
+                'ends_at_utc' => $operationalSafeUtc($row['ends_at_utc'] ?? null),
+                'completed_at' => $operationalSafeUtc($row['completed_at'] ?? null),
+                'completion_reason' => $operationalSafeCode($row['completion_reason'] ?? null),
+                'source_kind' => $kind,
+                'recommended_safe_action' => $kind === 'canonical_presumed'
+                    ? 'restore_schedule_via_reschedule_authority'
+                    : ($kind === 'legacy_completed' ? 'correct_legacy_completion_via_canonical_recovery' : 'reassess_attendance_under_canonical_authority'),
+                'admin_path' => 'admin.php?page=dzn-lesson&id=' . $lessonId,
+                'student_admin_path' => 'admin.php?page=dzn-student&id=' . (int) ($row['student_id'] ?? 0),
+                'teacher_admin_path' => 'admin.php?page=dzn-teachers-menu&id=' . (int) ($row['teacher_id'] ?? 0),
+            );
+        };
+        [$presumedRowsRaw, $presumedOk] = $readOperationalRows(
+            "SELECT l.id lesson_id,l.reference_code lesson_reference,l.teacher_id,t.reference_code teacher_reference,l.student_id,s.reference_code student_reference,"
+            . " l.course_id,c.reference_code course_reference,l.lesson_type,l.completed_at,"
+            . " v.starts_at_utc,v.ends_at_utc,ev.reason_code completion_reason,ev.occurred_at"
+            . " FROM {$p}canonical_lesson_lifecycle_events ev"
+            . " INNER JOIN {$p}lessons l ON l.id=ev.lesson_id"
+            . " LEFT JOIN {$p}canonical_lesson_schedule_versions v ON v.lesson_id=l.id AND v.applicable_slot=1 AND v.superseded_at IS NULL"
+            . " LEFT JOIN {$p}teachers t ON t.id=l.teacher_id"
+            . " LEFT JOIN {$p}students s ON s.id=l.student_id"
+            . " LEFT JOIN {$p}courses c ON c.id=l.course_id"
+            . " WHERE ev.to_state='completed' AND ev.occurred_at>=%s AND ev.occurred_at<%s"
+            . " AND l.record_model='canonical_term_lesson_v1' AND l.archived_at IS NULL"
+            . " AND ev.reason_code='canonical_lesson_presumed_completed'"
+            . " ORDER BY ev.occurred_at DESC,ev.id DESC LIMIT 201",
+            $windowArgs
+        );
+        $presumedItems = array();
+        if ($presumedOk) foreach (array_slice($presumedRowsRaw, 0, 200) as $row) if (is_array($row)) $presumedItems[] = $mapLessonWindowRow($row, 'canonical_presumed');
+        $presumedTotal = $readOperationalCount(
+            "SELECT COUNT(DISTINCT ev.lesson_id) FROM {$p}canonical_lesson_lifecycle_events ev"
+            . " INNER JOIN {$p}lessons l ON l.id=ev.lesson_id"
+            . " WHERE ev.to_state='completed' AND ev.occurred_at>=%s AND ev.occurred_at<%s"
+            . " AND l.record_model='canonical_term_lesson_v1' AND l.archived_at IS NULL"
+            . " AND ev.reason_code='canonical_lesson_presumed_completed'",
+            $windowArgs
+        );
+        [$legacyCompletedRaw, $legacyCompletedOk] = $readOperationalRows(
+            "SELECT l.id lesson_id,l.reference_code lesson_reference,l.teacher_id,t.reference_code teacher_reference,l.student_id,s.reference_code student_reference,"
+            . " l.course_id,c.reference_code course_reference,l.lesson_type,l.completed_at,v.starts_at_utc,v.ends_at_utc"
+            . " FROM {$p}lessons l"
+            . " LEFT JOIN {$p}lesson_schedule_versions v ON v.id=l.current_schedule_version_id AND v.lesson_id=l.id AND v.superseded_at IS NULL"
+            . " LEFT JOIN {$p}teachers t ON t.id=l.teacher_id"
+            . " LEFT JOIN {$p}students s ON s.id=l.student_id"
+            . " LEFT JOIN {$p}courses c ON c.id=l.course_id"
+            . " WHERE l.record_model='legacy_phase1' AND l.status='completed' AND l.archived_at IS NULL"
+            . " AND l.completed_at>=%s AND l.completed_at<%s ORDER BY l.completed_at DESC,l.id DESC LIMIT 201",
+            $windowArgs
+        );
+        $legacyCompletedItems = array();
+        if ($legacyCompletedOk) foreach (array_slice($legacyCompletedRaw, 0, 200) as $row) if (is_array($row)) $legacyCompletedItems[] = $mapLessonWindowRow($row, 'legacy_completed');
+        $legacyCompletedTotal = $readOperationalCount(
+            "SELECT COUNT(*) FROM {$p}lessons l WHERE l.record_model='legacy_phase1' AND l.status='completed' AND l.archived_at IS NULL AND l.completed_at>=%s AND l.completed_at<%s",
+            $windowArgs
+        );
+        [$introOutcomeRowsRaw, $introOutcomesOk] = $readOperationalRows(
+            "SELECT o.id outcome_id,o.booking_request_id,br.reference_code request_reference,o.confirmation_id,o.teacher_id,t.reference_code teacher_reference,o.student_id,s.reference_code student_reference,"
+            . " o.outcome,o.source,o.occurred_at,o.recorded_at,c.starts_at_utc confirmation_starts_at_utc,c.ends_at_utc confirmation_ends_at_utc"
+            . " FROM {$p}booking_request_intro_outcomes o"
+            . " LEFT JOIN {$p}booking_requests br ON br.id=o.booking_request_id"
+            . " LEFT JOIN {$p}booking_request_confirmations c ON c.id=o.confirmation_id"
+            . " LEFT JOIN {$p}teachers t ON t.id=o.teacher_id"
+            . " LEFT JOIN {$p}students s ON s.id=o.student_id"
+            . " WHERE o.recorded_at>=%s AND o.recorded_at<%s ORDER BY o.recorded_at DESC,o.id DESC LIMIT 201",
+            $windowArgs
+        );
+        $introOutcomeItems = array();
+        if ($introOutcomesOk) {
+            foreach (array_slice($introOutcomeRowsRaw, 0, 200) as $row) {
+                if (!is_array($row)) continue;
+                $requestId = (int) ($row['booking_request_id'] ?? 0);
+                $outcome = $operationalSafeCode($row['outcome'] ?? null);
+                $source = $operationalSafeCode($row['source'] ?? null);
+                $introOutcomeItems[] = array(
+                    'outcome_id' => $operationalSafeInt($row['outcome_id'] ?? null),
+                    'booking_request_id' => $requestId,
+                    'request_reference' => $operationalSafeRef($row['request_reference'] ?? null),
+                    'confirmation_id' => $operationalSafeInt($row['confirmation_id'] ?? null),
+                    'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
+                    'teacher_reference' => $operationalSafeRef($row['teacher_reference'] ?? null),
+                    'student_id' => $operationalSafeInt($row['student_id'] ?? null),
+                    'student_reference' => $operationalSafeRef($row['student_reference'] ?? null),
+                    'outcome' => $outcome,
+                    'source' => $source,
+                    'occurred_at' => $operationalSafeUtc($row['occurred_at'] ?? null),
+                    'recorded_at' => $operationalSafeUtc($row['recorded_at'] ?? null),
+                    'confirmation_starts_at_utc' => $operationalSafeUtc($row['confirmation_starts_at_utc'] ?? null),
+                    'confirmation_ends_at_utc' => $operationalSafeUtc($row['confirmation_ends_at_utc'] ?? null),
+                    'recommended_safe_action' => $source === 'automatic' ? 'review_and_reorganize_intro_without_second_payment' : 'reassess_attendance_under_canonical_authority',
+                    'admin_path' => 'admin.php?page=dzn-booking-requests&request_id=' . $requestId,
+                    'student_admin_path' => 'admin.php?page=dzn-student&id=' . (int) ($row['student_id'] ?? 0),
+                    'teacher_admin_path' => 'admin.php?page=dzn-teachers-menu&id=' . (int) ($row['teacher_id'] ?? 0),
+                );
+            }
+        }
+        $introOutcomeTotal = $readOperationalCount("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE recorded_at>=%s AND recorded_at<%s", $windowArgs);
+        $introOutcomeAutomaticTotal = $readOperationalCount("SELECT COUNT(*) FROM {$p}booking_request_intro_outcomes WHERE recorded_at>=%s AND recorded_at<%s AND source='automatic'", $windowArgs);
+        [$attendanceWindowRaw, $attendanceWindowOk] = $readOperationalRows(
+            "SELECT c.id case_id,c.lesson_id,c.teacher_id,t.reference_code teacher_reference,c.state,c.occurrence_start_utc,c.occurrence_end_utc,c.updated_at"
+            . " FROM {$p}canonical_attendance_cases c LEFT JOIN {$p}teachers t ON t.id=c.teacher_id"
+            . " WHERE c.occurrence_end_utc>=%s AND c.occurrence_end_utc<%s ORDER BY c.occurrence_end_utc DESC,c.id DESC LIMIT 201",
+            $windowArgs
+        );
+        $attendanceWindowItems = array();
+        if ($attendanceWindowOk) {
+            foreach (array_slice($attendanceWindowRaw, 0, 200) as $row) {
+                if (!is_array($row)) continue;
+                $attendanceWindowItems[] = array(
+                    'case_id' => $operationalSafeInt($row['case_id'] ?? null),
+                    'lesson_id' => $operationalSafeInt($row['lesson_id'] ?? null),
+                    'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
+                    'teacher_reference' => $operationalSafeRef($row['teacher_reference'] ?? null),
+                    'state' => $operationalSafeCode($row['state'] ?? null),
+                    'occurrence_start_utc' => $operationalSafeUtc($row['occurrence_start_utc'] ?? null),
+                    'occurrence_end_utc' => $operationalSafeUtc($row['occurrence_end_utc'] ?? null),
+                    'updated_at' => $operationalSafeUtc($row['updated_at'] ?? null),
+                    'recommended_safe_action' => 'reassess_attendance_under_canonical_authority',
+                    'admin_path' => 'admin.php?page=dzn-attendance-review',
+                );
+            }
+        }
+        $attendanceWindowTotal = $readOperationalCount("SELECT COUNT(*) FROM {$p}canonical_attendance_cases WHERE occurrence_end_utc>=%s AND occurrence_end_utc<%s", $windowArgs);
+        [$offerWindowRaw, $offerWindowOk] = $readOperationalRows(
+            "SELECT o.id offer_id,o.reference_code,o.beneficiary_student_id student_id,s.reference_code student_reference,o.state,o.currency,o.amount_due_minor,o.expires_at"
+            . " FROM {$p}commercial_offers o LEFT JOIN {$p}students s ON s.id=o.beneficiary_student_id"
+            . " WHERE o.expires_at>=%s AND o.expires_at<%s ORDER BY o.expires_at DESC,o.id DESC LIMIT 101",
+            $windowArgs
+        );
+        $offerWindowItems = array();
+        if ($offerWindowOk) {
+            foreach (array_slice($offerWindowRaw, 0, 100) as $row) {
+                if (!is_array($row)) continue;
+                $studentId = (int) ($row['student_id'] ?? 0);
+                $offerWindowItems[] = array(
+                    'offer_id' => $operationalSafeInt($row['offer_id'] ?? null),
+                    'reference_code' => $operationalSafeRef($row['reference_code'] ?? null),
+                    'student_id' => $operationalSafeInt($row['student_id'] ?? null),
+                    'student_reference' => $operationalSafeRef($row['student_reference'] ?? null),
+                    'state' => $operationalSafeCode($row['state'] ?? null),
+                    'currency' => $operationalSafeCurrency($row['currency'] ?? null),
+                    'amount_due_minor' => $operationalSafeInt($row['amount_due_minor'] ?? null),
+                    'expires_at' => $operationalSafeUtc($row['expires_at'] ?? null),
+                    'recommended_safe_action' => 'reopen_payment_window_via_resume_enrolment',
+                    'student_admin_path' => 'admin.php?page=dzn-student&id=' . $studentId,
+                    'admin_path' => 'admin.php?page=dzn-academy',
+                );
+            }
+        }
+        $offerWindowTotal = $readOperationalCount("SELECT COUNT(*) FROM {$p}commercial_offers WHERE expires_at>=%s AND expires_at<%s", $windowArgs);
+        [$reservationWindowRaw, $reservationWindowOk] = $readOperationalRows(
+            "SELECT r.id reservation_id,r.student_id,s.reference_code student_reference,r.teacher_id,t.reference_code teacher_reference,r.state,r.starts_at_utc,r.ends_at_utc,r.expires_at"
+            . " FROM {$p}canonical_continuation_reservations r"
+            . " LEFT JOIN {$p}students s ON s.id=r.student_id LEFT JOIN {$p}teachers t ON t.id=r.teacher_id"
+            . " WHERE r.expires_at>=%s AND r.expires_at<%s ORDER BY r.expires_at DESC,r.id DESC LIMIT 101",
+            $windowArgs
+        );
+        $reservationWindowItems = array();
+        if ($reservationWindowOk) {
+            foreach (array_slice($reservationWindowRaw, 0, 100) as $row) {
+                if (!is_array($row)) continue;
+                $studentId = (int) ($row['student_id'] ?? 0);
+                $reservationWindowItems[] = array(
+                    'reservation_id' => $operationalSafeInt($row['reservation_id'] ?? null),
+                    'student_id' => $operationalSafeInt($row['student_id'] ?? null),
+                    'student_reference' => $operationalSafeRef($row['student_reference'] ?? null),
+                    'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
+                    'teacher_reference' => $operationalSafeRef($row['teacher_reference'] ?? null),
+                    'state' => $operationalSafeCode($row['state'] ?? null),
+                    'starts_at_utc' => $operationalSafeUtc($row['starts_at_utc'] ?? null),
+                    'ends_at_utc' => $operationalSafeUtc($row['ends_at_utc'] ?? null),
+                    'expires_at' => $operationalSafeUtc($row['expires_at'] ?? null),
+                    'recommended_safe_action' => 'restore_schedule_via_reschedule_authority',
+                    'student_admin_path' => 'admin.php?page=dzn-student&id=' . $studentId,
+                    'admin_path' => 'admin.php?page=dzn-academy',
+                );
+            }
+        }
+        $reservationWindowTotal = $readOperationalCount("SELECT COUNT(*) FROM {$p}canonical_continuation_reservations WHERE expires_at>=%s AND expires_at<%s", $windowArgs);
+        [$snapshotWindowRaw, $snapshotWindowOk] = $readOperationalRows(
+            "SELECT fs.id snapshot_id,fs.lesson_id,fs.teacher_id,fs.occurrence_starts_at_utc,fs.occurrence_ends_at_utc,fs.created_at,"
+            . " fs.payability_disposition_at_capture,fs.reference_code snapshot_reference,l.reference_code lesson_reference,"
+            . " l.student_id,s.reference_code student_reference"
+            . " FROM {$p}finance_lesson_snapshots fs"
+            . " LEFT JOIN {$p}lessons l ON l.id=fs.lesson_id"
+            . " LEFT JOIN {$p}students s ON s.id=l.student_id"
+            . " WHERE fs.created_at>=%s AND fs.created_at<%s ORDER BY fs.created_at DESC,fs.id DESC LIMIT 101",
+            $windowArgs
+        );
+        $snapshotWindowItems = array();
+        if ($snapshotWindowOk) {
+            foreach (array_slice($snapshotWindowRaw, 0, 100) as $row) {
+                if (!is_array($row)) continue;
+                $lessonId = (int) ($row['lesson_id'] ?? 0);
+                $snapshotWindowItems[] = array(
+                    'snapshot_id' => $operationalSafeInt($row['snapshot_id'] ?? null),
+                    'snapshot_reference' => $operationalSafeRef($row['snapshot_reference'] ?? null),
+                    'lesson_id' => $operationalSafeInt($row['lesson_id'] ?? null),
+                    'lesson_reference' => $operationalSafeRef($row['lesson_reference'] ?? null),
+                    'teacher_id' => $operationalSafeInt($row['teacher_id'] ?? null),
+                    'student_id' => $operationalSafeInt($row['student_id'] ?? null),
+                    'student_reference' => $operationalSafeRef($row['student_reference'] ?? null),
+                    'occurrence_starts_at_utc' => $operationalSafeUtc($row['occurrence_starts_at_utc'] ?? null),
+                    'occurrence_ends_at_utc' => $operationalSafeUtc($row['occurrence_ends_at_utc'] ?? null),
+                    'created_at' => $operationalSafeUtc($row['created_at'] ?? null),
+                    'payability_disposition_at_capture' => $operationalSafeCode($row['payability_disposition_at_capture'] ?? null),
+                    'recommended_safe_action' => 'preserve_teacher_remuneration',
+                    'admin_path' => 'admin.php?page=dzn-lesson&id=' . $lessonId,
+                );
+            }
+        }
+        $snapshotWindowTotal = $readOperationalCount("SELECT COUNT(*) FROM {$p}finance_lesson_snapshots WHERE created_at>=%s AND created_at<%s", $windowArgs);
+        $reconciliation['facts'] = array(
+            'canonical_presumed_completed_lessons' => array(
+                'read_status' => $presumedOk ? 'ok' : 'read_failed',
+                'total' => $presumedTotal,
+                'truncated' => $presumedOk ? count($presumedRowsRaw) > 200 : null,
+                'items' => $presumedOk ? $presumedItems : null,
+                'recommended_safe_action' => 'restore_schedule_via_reschedule_authority',
+            ),
+            'legacy_completed_lessons' => array(
+                'read_status' => $legacyCompletedOk ? 'ok' : 'read_failed',
+                'total' => $legacyCompletedTotal,
+                'truncated' => $legacyCompletedOk ? count($legacyCompletedRaw) > 200 : null,
+                'items' => $legacyCompletedOk ? $legacyCompletedItems : null,
+                'recommended_safe_action' => 'correct_legacy_completion_via_canonical_recovery',
+            ),
+            'intro_outcomes' => array(
+                'read_status' => $introOutcomesOk ? 'ok' : 'read_failed',
+                'total' => $introOutcomeTotal,
+                'automatic_total' => $introOutcomeAutomaticTotal,
+                'truncated' => $introOutcomesOk ? count($introOutcomeRowsRaw) > 200 : null,
+                'items' => $introOutcomesOk ? $introOutcomeItems : null,
+                'recommended_safe_action' => 'review_and_reorganize_intro_without_second_payment',
+            ),
+            'attendance_cases' => array(
+                'read_status' => $attendanceWindowOk ? 'ok' : 'read_failed',
+                'total' => $attendanceWindowTotal,
+                'truncated' => $attendanceWindowOk ? count($attendanceWindowRaw) > 200 : null,
+                'items' => $attendanceWindowOk ? $attendanceWindowItems : null,
+                'recommended_safe_action' => 'reassess_attendance_under_canonical_authority',
+            ),
+            'commercial_offer_deadlines' => array(
+                'read_status' => $offerWindowOk ? 'ok' : 'read_failed',
+                'total' => $offerWindowTotal,
+                'truncated' => $offerWindowOk ? count($offerWindowRaw) > 100 : null,
+                'items' => $offerWindowOk ? $offerWindowItems : null,
+                'recommended_safe_action' => 'reopen_payment_window_via_resume_enrolment',
+            ),
+            'continuation_reservation_deadlines' => array(
+                'read_status' => $reservationWindowOk ? 'ok' : 'read_failed',
+                'total' => $reservationWindowTotal,
+                'truncated' => $reservationWindowOk ? count($reservationWindowRaw) > 100 : null,
+                'items' => $reservationWindowOk ? $reservationWindowItems : null,
+                'recommended_safe_action' => 'restore_schedule_via_reschedule_authority',
+            ),
+            'finance_snapshots' => array(
+                'read_status' => $snapshotWindowOk ? 'ok' : 'read_failed',
+                'total' => $snapshotWindowTotal,
+                'truncated' => $snapshotWindowOk ? count($snapshotWindowRaw) > 100 : null,
+                'items' => $snapshotWindowOk ? $snapshotWindowItems : null,
+                'recommended_safe_action' => 'preserve_teacher_remuneration',
+            ),
+        );
+    }
+    return array(
+        'read_only' => true,
+        'generated_at_utc' => $now,
+        'option' => $optionName,
+        'option_present' => $optionPresent,
+        'read_status' => $optionReadStatus,
+        'policy_class_available' => $policyAvailable,
+        'corrupt' => $corrupt,
+        'fail_closed' => $corrupt === true,
+        'version' => $state !== null ? (int) ($state['version'] ?? 0) : null,
+        'suspension_count' => $state !== null ? count($state['suspensions']) : null,
+        'active' => $active,
+        'active_suspension_id' => $activeMapped['id'] ?? null,
+        'suspension' => $activeMapped,
+        'latest_grace_until_utc' => $operationalSafeUtc($latestGraceUntil),
+        'deadlines_deferred' => $deadlinesDeferred,
+        'notifications_paused' => $notificationsPaused,
+        'intake_paused' => $active,
+        'history' => $history,
+        'history_truncated' => $historyTruncated,
+        'audit' => array(
+            'read_status' => ($auditCountsOk && $auditEventsOk) ? 'ok' : 'read_failed',
+            'event_counts' => $auditEventCounts,
+            'events_truncated' => $auditEventsTruncated,
+            'events' => $auditEvents,
+        ),
+        'upcoming_protection' => array(
+            'window_ends_at_utc' => $end30,
+            'canonical_lessons' => $summariseOccurrences($canonicalItems, $canonicalTruncated, $canonicalOk),
+            'legacy_lessons' => $summariseOccurrences($legacyItems, $legacyTruncated, $legacyOk),
+            'intro_confirmations' => $summariseOccurrences($introItems, $introTruncated, $introOk),
+        ),
+        'waiting_list' => array(
+            'read_status' => ($waitingCountsOk && $waitingReadOk) ? 'ok' : 'read_failed',
+            'entries_by_state' => $waitingByState,
+            'entries_total' => $readOperationalCount("SELECT COUNT(*) FROM {$p}booking_request_waiting_entries"),
+            'requests_in_waiting_list_state' => $readOperationalCount("SELECT COUNT(*) FROM {$p}booking_requests WHERE resolution_state='waiting_list' AND privacy_erased_at IS NULL"),
+            'truncated' => $waitingTruncated,
+            'entries' => $waitingItems,
+            'admin_path' => 'admin.php?page=dzn-academy',
+        ),
+        'automation_guards' => array(
+            'checked' => $diagnosticPluginDir !== '',
+            'files_checked' => $checkedGuards,
+            'files_present' => $presentGuards,
+            'guard_markers_present' => $markerGuards,
+            'all_guard_markers_present' => $diagnosticPluginDir !== '' ? ($checkedGuards > 0 && $markerGuards === $checkedGuards) : null,
+            'missing_marker_files' => $markerMissing,
+            'files' => $guardResults,
+        ),
+        'unrelated_control_surfaces' => $unrelatedControls,
+        'pre_activation_reconciliation' => $reconciliation,
+    );
+})();
 $businessContinuityImpact = (static function () use ($p, $readOperationalCount, $readOperationalRows, $readOperationalRow, $operationalSafeCode, $operationalSafeTimezone, $operationalSafeCurrency): array {
     $now = gmdate('Y-m-d H:i:s');
     $nowTs = time();
@@ -3817,6 +4593,7 @@ $out = array(
     'rollback_compatibility' => $rollbackCompatibility,
     'financial_operational' => $financialOperational,
     'operational_verification' => $operationalVerification,
+    'emergency_continuity' => $emergencyContinuity,
     'business_continuity_impact' => $businessContinuityImpact,
     'admin_lesson_screen' => $adminLessonScreen,
     'replacement_actor' => $actorInfo($replacementActorId),

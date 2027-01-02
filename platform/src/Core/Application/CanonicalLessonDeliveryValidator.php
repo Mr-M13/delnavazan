@@ -186,7 +186,7 @@ final class CanonicalLessonDeliveryValidator {
     /** O-D4: an academy/Teacher-caused non-delivery owes the Student a funded occurrence. */
     public static function academyObligation(object $origin,array $outcomes):bool{
         if((string)($origin->record_model??'')!==self::MODEL)return false;
-        if((string)($origin->lesson_type??'')!=='standard')return false;
+        if(!in_array((string)($origin->lesson_type??''),array('standard','replacement','owed_replacement'),true))return false;
         if((string)($origin->lifecycle_state??'')==='completed')return false;
         $effective=null;
         foreach($outcomes as$outcome)if((int)($outcome->applicable_slot??0)===1)$effective=$outcome;

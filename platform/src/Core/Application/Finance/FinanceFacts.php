@@ -22,7 +22,7 @@ final class FinanceFacts {
     private const LESSON_MODEL='canonical_term_lesson_v1';
     private const INTRO_MODEL='legacy_phase1';
     private const INTRO_TYPE='introductory';
-    private const CANONICAL_TYPES=array('standard','replacement');
+    private const CANONICAL_TYPES=array('standard','replacement','owed_replacement');
     private const CANONICAL_STATES=array('authorised','completed','cancelled');
     private const LEGACY_STATES=array('draft','scheduled','cancelled','completed');
     private const FINAL_STATES=array('completed','cancelled');
@@ -54,11 +54,13 @@ final class FinanceFacts {
         $lessonId=FinanceSupport::positiveInt($lessonId,'Valid canonical Lesson required');
         $lesson=$this->lessons->lesson($lessonId,$lock);
         if(!$lesson)throw new \RuntimeException('finance_parent_not_live');
-        $kind=(string)($lesson->lesson_type??'');
-        if($kind===self::INTRO_TYPE&&(string)($lesson->record_model??'')===self::INTRO_MODEL&&$lesson->term_id===null){
+        $lessonType=(string)($lesson->lesson_type??'');
+        if($lessonType===self::INTRO_TYPE&&(string)($lesson->record_model??'')===self::INTRO_MODEL&&$lesson->term_id===null){
             return $this->introContext($lesson,$lock);
         }
-        if(!in_array($kind,self::CANONICAL_TYPES,true))throw new \RuntimeException('finance_lesson_kind_not_allowed');
+        if(!in_array($lessonType,self::CANONICAL_TYPES,true))throw new \RuntimeException('finance_lesson_kind_not_allowed');
+        // An academy-owed replacement is remunerated as a replacement-class occurrence.
+        $kind=$lessonType==='owed_replacement'?'replacement':$lessonType;
         if((string)($lesson->record_model??'')!==self::LESSON_MODEL||!in_array((string)($lesson->lifecycle_state??''),self::CANONICAL_STATES,true))throw new \RuntimeException('upstream_aggregate_invalid');
         $events=$this->lessons->events($lessonId,$lock);
         if(!CanonicalLessonAuthorityValidator::valid($lesson,$events,$this->lessons,$lock))throw new \RuntimeException('upstream_aggregate_invalid');

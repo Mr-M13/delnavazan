@@ -492,6 +492,9 @@ final class CanonicalLessonDeliveryService {
             $facts=$this->facts($operation,$lesson,$expectedOutcomeId,$intent);
             $payload=CanonicalLessonDeliveryIdempotency::payload($facts);
             if($winner=$this->repository->command($digest))return $this->replay($winner,$payload,$operation,$lessonId,$facts,$intent);
+            // An academy-owed replacement has no Student allowance path to re-issue its sole origin:
+            // a Student-requested cancellation outcome would strand the restored entitlement.
+            if((string)($lesson->lesson_type??'')===CanonicalOwedReplacementValidator::LESSON_TYPE&&(string)($intent['outcome_code']??'')==='cancelled'&&(string)($intent['cause_code']??'')==='student')throw new \InvalidArgumentException('owed_replacement_cancellation_requires_reobligation');
             if($beforeMutation!==null)$beforeMutation(CanonicalLessonDeliveryValidator::effective($outcomes),$lesson);
             $now=gmdate('Y-m-d H:i:s');
             $state=(string)$lesson->lifecycle_state;

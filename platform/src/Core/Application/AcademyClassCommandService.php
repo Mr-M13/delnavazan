@@ -39,6 +39,10 @@ final class AcademyClassCommandService {
         return current_user_can(self::ATTENDANCE_CAP);
     }
 
+    public static function canScheduleOwedReplacement(): bool {
+        return CanonicalAcademyObligationReplacementService::canSchedule();
+    }
+
     /**
      * Record that the Student did not attend the class through the unified canonical status path.
      *

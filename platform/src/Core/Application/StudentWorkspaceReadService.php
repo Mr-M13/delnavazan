@@ -1125,7 +1125,7 @@ final class StudentWorkspaceReadService {
             $when = $this->zonedDateTime($start, $schedule_zone);
         }
         $row->when_label = $when !== '' ? $when : 'Not scheduled';
-        $row->type_label = ucfirst(str_replace('_', ' ', (string) $row->lesson_type));
+        $row->type_label = (string) $row->lesson_type === 'owed_replacement' ? 'Replacement' : ucfirst(str_replace('_', ' ', (string) $row->lesson_type));
         $row->state_label = ucfirst(str_replace('_', ' ', $state));
         $row->attendance_label = $row->attendance_state !== null && (string) $row->attendance_state !== ''
             ? ucfirst(str_replace('_', ' ', (string) $row->attendance_state))
@@ -1145,7 +1145,7 @@ final class StudentWorkspaceReadService {
         $isCancelled = in_array($state, array('cancelled'), true);
         $isCompleted = $state === 'completed';
         $isUpcoming = $start !== '' && $start >= gmdate('Y-m-d H:i:s') && !$isCancelled && !$isCompleted;
-        $row->group = $row->lesson_type === 'introductory' ? 'introductory' : ($isCancelled ? 'cancelled' : ($isCompleted ? 'completed' : ($row->lesson_type === 'replacement' ? 'replacement' : ($isUpcoming ? 'upcoming' : 'other'))));
+        $row->group = $row->lesson_type === 'introductory' ? 'introductory' : ($isCancelled ? 'cancelled' : ($isCompleted ? 'completed' : (in_array($row->lesson_type, array('replacement', 'owed_replacement'), true) ? 'replacement' : ($isUpcoming ? 'upcoming' : 'other'))));
     }
 
     /** @return array<string,mixed> */

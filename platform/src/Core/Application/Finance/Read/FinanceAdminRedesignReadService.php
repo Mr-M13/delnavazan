@@ -131,7 +131,7 @@ final class FinanceAdminRedesignReadService {
                        offer_row.committed_sessions,offer_row.issued_at,offer_row.expires_at,
                        (COALESCE(offer_row.amount_due_minor,0)-COALESCE((SELECT SUM(outstanding_settlement.amount_minor) FROM {$this->p}commercial_obligation_settlements outstanding_settlement INNER JOIN {$this->p}commercial_offer_obligations outstanding_obligation ON outstanding_obligation.id=outstanding_settlement.obligation_id WHERE outstanding_obligation.offer_id=offer_row.id AND outstanding_settlement.provider_mode IN ('live','manual','platform')),0)) outstanding_minor,
                        (SELECT COUNT(*) FROM {$this->p}terms renewal WHERE renewal.enrolment_id=e.id AND renewal.sequence_number>1) renewals,
-                       (SELECT COUNT(*) FROM {$this->p}lessons replacement WHERE replacement.enrolment_id=e.id AND (replacement.replacement_for_lesson_id IS NOT NULL OR replacement.canonical_replacement_origin_lesson_id IS NOT NULL) AND replacement.lifecycle_state='completed') replacements_used,
+                       (SELECT COUNT(*) FROM {$this->p}lessons replacement WHERE replacement.enrolment_id=e.id AND (replacement.replacement_for_lesson_id IS NOT NULL OR (replacement.lesson_type='replacement' AND replacement.canonical_replacement_origin_lesson_id IS NOT NULL)) AND replacement.lifecycle_state='completed') replacements_used,
                        COALESCE((SELECT SUM(settlement.amount_minor) FROM {$this->p}commercial_obligation_settlements settlement INNER JOIN {$this->p}commercial_offer_obligations paid_obligation ON paid_obligation.id=settlement.obligation_id WHERE paid_obligation.offer_id=offer_row.id AND settlement.provider_mode IN ('live','manual','platform')),0) confirmed_paid_minor,
                        COALESCE((SELECT SUM(refund.amount_minor) FROM {$this->p}commercial_payment_evidence refund INNER JOIN {$this->p}commercial_offer_obligations refunded_obligation ON refunded_obligation.id=refund.obligation_id WHERE refunded_obligation.offer_id=offer_row.id AND refund.evidence_kind='refund' AND refund.processing_state='accepted' AND refund.provider_mode IN ('live','manual','platform')),0) refunded_minor,
                        (SELECT MIN(unpaid.due_at) FROM {$this->p}commercial_offer_obligations unpaid LEFT JOIN {$this->p}commercial_obligation_settlements unpaid_paid ON unpaid_paid.obligation_id=unpaid.id AND unpaid_paid.provider_mode IN ('live','manual','platform') WHERE unpaid.offer_id=offer_row.id AND unpaid_paid.id IS NULL) next_due_at,
@@ -269,7 +269,7 @@ final class FinanceAdminRedesignReadService {
             )) ?: array();
         }
         $replacements = $enrolment ? (int)$wpdb->get_var($wpdb->prepare(
-            "SELECT COUNT(*) FROM {$this->p}lessons WHERE enrolment_id=%d AND (replacement_for_lesson_id IS NOT NULL OR canonical_replacement_origin_lesson_id IS NOT NULL) AND lifecycle_state='completed'",
+            "SELECT COUNT(*) FROM {$this->p}lessons WHERE enrolment_id=%d AND (replacement_for_lesson_id IS NOT NULL OR (lesson_type='replacement' AND canonical_replacement_origin_lesson_id IS NOT NULL)) AND lifecycle_state='completed'",
             (int)$enrolment->id
         )) : 0;
         return array(

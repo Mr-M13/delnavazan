@@ -194,6 +194,7 @@ final class LessonRescheduleService {
             if((int)$context->teacher_id!==$teacherId)throw new \InvalidArgumentException('portal_object_not_owned');
             if((string)$context->schedule_version_uid!==$scheduleVersionUid)throw new \InvalidArgumentException('stale_schedule_version');
             $kind=$this->classifyRequest($context,$now);
+            if($kind==='replacement'&&(string)($context->lesson_type??'standard')==='owed_replacement')throw new \InvalidArgumentException('replacement_origin_not_eligible');
             $facts=$this->store->replacementFacts((int)$context->lesson_id,(int)$context->term_id);
             // An eligible Student absence must own a Term allocation before either lifecycle may
             // proceed. This includes an advance absence that revises a future occurrence, not only
@@ -312,12 +313,13 @@ final class LessonRescheduleService {
      * administrator instead of being silently converted into a Student replacement.
      */
     private function assertReplacementEligible(object $context,?array $facts=null):void{
+        if((string)($context->lesson_type??'standard')==='owed_replacement')throw new \InvalidArgumentException('replacement_origin_not_eligible');
         $facts=$facts??$this->store->replacementFacts((int)$context->lesson_id,(int)$context->term_id);
         if(($facts['replacement_lesson_id']??null)!==null)throw new \InvalidArgumentException('replacement_already_issued');
         if(in_array((string)($facts['replacement_proposal_state']??''),array(self::STATE_ACCEPTED,self::STATE_COMMITTING),true))throw new \InvalidArgumentException('replacement_already_confirmed');
         $outcome=(string)($facts['delivery_outcome']??'');
         if($outcome==='delivered')throw new \InvalidArgumentException('replacement_not_owed_delivered');
-        if($outcome==='teacher_non_delivery')throw new \InvalidArgumentException('replacement_academy_owed');
+        if(($facts['academy_obligation_id']??null)!==null||$outcome==='teacher_non_delivery')throw new \InvalidArgumentException('replacement_academy_owed');
         if($outcome==='review_required')throw new \InvalidArgumentException('attendance_outcome_disputed');
         if($outcome!=='')throw new \InvalidArgumentException('delivery_outcome_exists');
         $reason=(string)($facts['attendance_reason']??'');

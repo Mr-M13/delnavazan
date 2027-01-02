@@ -150,6 +150,24 @@ namespace {
     $threw = false; try { $deliveredService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-replacement-0005'); } catch (Throwable $e) { $threw = $e->getMessage() === 'replacement_not_owed_delivered'; }
     $fail('an authoritative delivered outcome refuses a replacement', $threw);
 
+    // An academy obligation on a cancelled outcome is the distinct academy-owed refusal,
+    // never a silent Student allowance consumption.
+    $owedCancel = new ReplacementFakeStore(); $owedCancel->context = $context('completed');
+    $owedCancel->facts['delivery_outcome'] = 'cancelled';
+    $owedCancel->facts['academy_obligation_id'] = 99;
+    $owedExceptions = array();
+    $owedException = static function (string $type, string $code, string $summary, int $lessonId) use (&$owedExceptions): void { $owedExceptions[] = array($type, $code, $lessonId); };
+    $owedCancelService = new LessonRescheduleService($owedCancel, static fn() => array(), $rescheduleCommit, static fn() => time(), static fn() => true, $replacementCommit, $owedException);
+    $threw = false; try { $owedCancelService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-replacement-0006'); } catch (Throwable $e) { $threw = $e->getMessage() === 'replacement_academy_owed'; }
+    $fail('an academy obligation on a cancelled outcome refuses a Student replacement as academy-owed', $threw && end($owedExceptions)[1] === 'replacement_academy_owed');
+
+    // An academy-owed replacement cannot seed a Student replacement proposal; a Student replacement Lesson keeps its existing reschedule path.
+    $owedReplacementOrigin = new ReplacementFakeStore(); $owedReplacementOrigin->context = $context('completed');
+    $owedReplacementOrigin->context->lesson_type = 'owed_replacement';
+    $owedReplacementOriginService = new LessonRescheduleService($owedReplacementOrigin, static fn() => array(), $rescheduleCommit, static fn() => time(), static fn() => true, $replacementCommit, $exception);
+    $threw = false; try { $owedReplacementOriginService->proposeForTeacher(5, 'Asia/Tehran', 'LESSON-41', 'SCH-71', $input, 'request-key-owed-origin'); } catch (Throwable $e) { $threw = $e->getMessage() === 'replacement_origin_not_eligible'; }
+    $fail('an owed_replacement origin refuses the Student replacement proposal early', $threw && !$owedReplacementOrigin->proposals);
+
     // Rejection and a second proposal are first-class self-service behaviour.
     $rejectStore = new ReplacementFakeStore(); $rejectStore->context = $context('completed');
     $rejectService = new LessonRescheduleService($rejectStore, static fn() => array(), $rescheduleCommit, static fn() => time(), static fn() => true, $replacementCommit, $exception);

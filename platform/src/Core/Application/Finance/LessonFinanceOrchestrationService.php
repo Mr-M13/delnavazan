@@ -1,6 +1,7 @@
 <?php
 namespace Delnavazan\Platform\Core\Application\Finance;
 
+use Delnavazan\Platform\Core\Application\EmergencySuspensionService;
 use Delnavazan\Platform\Core\Infrastructure\Repository\CanonicalLessonScheduleRepository;
 
 /**
@@ -156,6 +157,12 @@ final class LessonFinanceOrchestrationService {
                 do_action('dzn_lesson_finance_orchestration_failed', $lessonId, $trigger, $pending['reason'], get_class($error));
                 return $pending;
             }
+            if ($pending['reason'] === 'lesson_suspended_under_bcp_001') {
+                // DZN-BCP-001: a protected occurrence is not a capture debt. Refuse silently as a
+                // deferred consequence; reopening or a Teacher exemption resumes normal capture.
+                do_action('dzn_lesson_finance_orchestration_failed', $lessonId, $trigger, $pending['reason'], get_class($error));
+                return $pending;
+            }
             return $this->defer($lessonId, $trigger, $pending, $actor, $rawKey, $error);
         }
     }
@@ -174,6 +181,12 @@ final class LessonFinanceOrchestrationService {
     public function retryCapture(int $lessonId): array {
         FinanceSupport::requireCapability(self::CAPABILITY);
         $context = $this->facts->context($lessonId);
+        if (EmergencySuspensionService::occurrenceSuspended((int) $context['teacher_id'], (string) $context['occurrence_starts_at_utc'], (string) $context['occurrence_ends_at_utc'])) {
+            $snapshotId = $this->snapshots->existingSnapshotId($lessonId);
+            if ($snapshotId === null || $this->payability->effective($lessonId) === null) {
+                throw new \InvalidArgumentException('lesson_suspended_under_bcp_001');
+            }
+        }
         if (!$context['finalised']) {
             throw new FinanceRefusalException('snapshot_lesson_not_finalised', 'Only a finalised Lesson may be backfilled', array('teacher_id' => (int) $context['teacher_id'], 'lesson_id' => $lessonId));
         }

@@ -1643,6 +1643,7 @@ final class AcademyTabReadService {
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT l.id,l.uid lesson_uid,l.enrolment_id,l.term_id,l.lesson_type,l.lifecycle_state,l.status,l.record_model,
                     l.canonical_sequence,l.sequence_number,l.teacher_assignment_id,l.current_schedule_version_id,
+                    COALESCE(ta.teacher_id,l.teacher_id) teacher_id,
                     t.sequence_number term_sequence,
                     sv.id schedule_version_id,sv.starts_at_utc,sv.ends_at_utc,sv.duration_minutes,
                     sv.local_wall_date,sv.local_wall_time,sv.schedule_timezone,
@@ -1657,9 +1658,12 @@ final class AcademyTabReadService {
                     latest.id latest_schedule_version_id,latest.starts_at_utc latest_starts_at_utc,latest.ends_at_utc latest_ends_at_utc,
                     latest.local_wall_date latest_local_wall_date,latest.local_wall_time latest_local_wall_time,latest.schedule_timezone latest_schedule_timezone,
                     o.outcome_code,o.attendance_state,
-                    ac.id attendance_case_id,ac.state attendance_case_state,ac.case_version attendance_case_version
+                    ac.id attendance_case_id,ac.state attendance_case_state,ac.case_version attendance_case_version,
+                    (SELECT ob.id FROM {$p}canonical_academy_obligations ob WHERE ob.source_lesson_id=l.id AND ob.state='owed' ORDER BY ob.id ASC LIMIT 1) academy_obligation_id,
+                    (SELECT rl.id FROM {$p}lessons rl WHERE rl.canonical_replacement_origin_lesson_id=l.id AND rl.record_model='canonical_term_lesson_v1' ORDER BY rl.id ASC LIMIT 1) replacement_lesson_id
                FROM {$p}lessons l
                LEFT JOIN {$p}terms t ON t.id=l.term_id
+               LEFT JOIN {$p}teacher_assignments ta ON ta.enrolment_id=l.enrolment_id AND ta.applicable_slot=1
                LEFT JOIN {$p}canonical_lesson_schedule_versions sv
                       ON sv.lesson_id=l.id AND sv.applicable_slot=1 AND sv.superseded_at IS NULL
                LEFT JOIN {$p}canonical_lesson_schedule_versions latest
@@ -1782,6 +1786,7 @@ final class AcademyTabReadService {
                     ? (int) $row->canonical_version_count
                     : (int) ($row->legacy_version_count ?? 0),
                 'assignment_id' => (int) ($row->teacher_assignment_id ?? 0),
+                'teacher_id' => (int) ($row->teacher_id ?? 0),
                 'state' => $state,
                 'canonical' => $canonical,
                 'authorised' => $authorised,
@@ -1798,9 +1803,17 @@ final class AcademyTabReadService {
                         ? self::attendanceStatusText($outcome, $attendance, (string) ($row->attendance_case_state ?? ''), self::classStatusLabel($statusKey))
                         : self::classStatusLabel($statusKey)),
                 'can_absent' => $actions['absent'] && $occurrenceEnded,
-                'can_cancel' => $actions['cancel'],
+                'can_cancel' => $actions['cancel'] && (string) ($row->lesson_type ?? '') !== 'owed_replacement',
                 'can_reschedule' => $actions['reschedule'],
                 'can_change_attendance' => $canAttendance && in_array($state, array('authorised', 'completed'), true) && $occurrenceEnded && $scheduleVersionId > 0,
+                'owed_obligation_id' => (int) ($row->academy_obligation_id ?? 0),
+                'replacement_lesson_id' => (int) ($row->replacement_lesson_id ?? 0),
+                'is_owed_replacement' => (string) ($row->lesson_type ?? '') === 'owed_replacement',
+                'can_schedule_owed_replacement' => $canonical
+                    && (int) ($row->academy_obligation_id ?? 0) > 0
+                    && (int) ($row->replacement_lesson_id ?? 0) < 1
+                    && !EmergencySuspensionService::teacherSuspended((int) ($row->teacher_id ?? 0))
+                    && AcademyClassCommandService::canScheduleOwedReplacement(),
             );
         }
         return array('classes' => $classes, 'integrity' => $integrity);

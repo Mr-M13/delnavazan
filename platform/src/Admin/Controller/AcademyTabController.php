@@ -9,6 +9,7 @@ use Delnavazan\Platform\Core\Application\AcademySnapshotReadService;
 use Delnavazan\Platform\Core\Application\AcademyTabReadService;
 use Delnavazan\Platform\Core\Application\AcademyTableSort;
 use Delnavazan\Platform\Core\Application\CanonicalStandardClassCreationService;
+use Delnavazan\Platform\Core\Application\CanonicalAcademyObligationReplacementService;
 use Delnavazan\Platform\Core\Application\DirectTermContinuationService;
 use Delnavazan\Platform\Core\Application\EnrolmentWorkspaceReadService;
 
@@ -267,6 +268,7 @@ final class AcademyTabController {
                 'cancel' => AcademyClassCommandService::canCancelClass(),
                 'reschedule' => AcademyClassCommandService::canRescheduleClass(),
                 'attendance' => AcademyClassCommandService::canChangeAttendance(),
+                'owed_replacement' => AcademyClassCommandService::canScheduleOwedReplacement(),
             ),
             $snapshotRead->snapshot(),
             $quickActions,
@@ -413,7 +415,7 @@ final class AcademyTabController {
                         sanitize_textarea_field((string) ($_POST['note'] ?? ''))
                     );
                 }
-            } elseif (in_array($operation, array('class_absent', 'class_cancel_lesson', 'class_reschedule', 'class_attendance'), true)) {
+            } elseif (in_array($operation, array('class_absent', 'class_cancel_lesson', 'class_reschedule', 'class_attendance', 'class_owed_replacement'), true)) {
                 $classId = absint($_POST['class_id'] ?? 0);
                 if ($classId < 1) {
                     self::redirect('Choose a class first.');
@@ -444,6 +446,22 @@ final class AcademyTabController {
                         sanitize_textarea_field((string) wp_unslash($_POST['correction_reason'] ?? '')),
                         sanitize_key((string) ($_POST['cause_code'] ?? ''))
                     );
+                } elseif ($operation === 'class_owed_replacement') {
+                    $obligationId = absint($_POST['obligation_id'] ?? 0);
+                    if ($obligationId < 1) throw new \InvalidArgumentException('academy_obligation_required');
+                    $duration = trim(sanitize_text_field((string) ($_POST['duration_minutes'] ?? '')));
+                    $owed = (new CanonicalAcademyObligationReplacementService())->issue($obligationId, array(
+                        'schedule_timezone' => sanitize_text_field((string) ($_POST['schedule_timezone'] ?? '')),
+                        'local_wall_date' => sanitize_text_field((string) ($_POST['local_wall_date'] ?? '')),
+                        'local_wall_time' => sanitize_text_field((string) ($_POST['local_wall_time'] ?? '')),
+                        'duration_minutes' => $duration === '' ? null : $duration,
+                        'evidence_reference' => $reference,
+                        'evidence_at' => sanitize_text_field((string) ($_POST['evidence_at'] ?? '')),
+                        'evidence_channel' => 'staff_record',
+                    ), sanitize_text_field((string) ($_POST['idempotency_key'] ?? '')));
+                    $result = $owed + array('message' => !empty($owed['idempotent'])
+                        ? 'Academy-owed replacement class was already created and scheduled; no duplicate Lesson, schedule, entitlement or remuneration was created.'
+                        : 'Academy-owed replacement class created and scheduled. The source obligation is preserved, the Student replacement allowance was not consumed, and exactly one replacement exists.');
                 } else {
                     $result = $classes->rescheduleClass(
                         $classId,
@@ -558,6 +576,8 @@ final class AcademyTabController {
             if (str_contains($code, ': ')) return 'The Academy action could not be completed. Nothing was changed; retry in a moment.';
             return $code;
         }
+        $copy = \Delnavazan\Platform\Admin\OperatorRefusalCopy::sentence($code);
+        if ($copy !== null) return $copy;
         $words = str_replace(array('_', '-'), ' ', $code);
         return ucfirst($words) . '.';
     }

@@ -54,6 +54,7 @@ final class LessonRescheduleRepository implements LessonRescheduleStore {
             'replacement_lesson_id'=>null,'replacement_allowance'=>0,'replacement_used'=>0,
             'attendance_case_id'=>null,'attendance_state'=>null,'attendance_reason'=>null,
             'attendance_schedule_version_id'=>null,'delivery_outcome'=>null,'replacement_proposal_state'=>null,
+            'academy_obligation_id'=>null,
         );
         $allocation=$this->termReplacementAllocation($termId);
         $versionId=(int)$this->scalar("SELECT id FROM {$this->p}canonical_lesson_schedule_versions WHERE lesson_id=%d AND applicable_slot=1 LIMIT 1",$lessonId);
@@ -74,6 +75,8 @@ final class LessonRescheduleRepository implements LessonRescheduleStore {
             $lessonId
         );
         if($outcome)$facts['delivery_outcome']=(string)$outcome->outcome_code;
+        $obligation=$this->one("SELECT id FROM {$this->p}canonical_academy_obligations WHERE source_lesson_id=%d AND state='owed' LIMIT 1",$lessonId);
+        if($obligation)$facts['academy_obligation_id']=(int)$obligation->id;
         $case=$this->one(
             "SELECT c.id,c.state,c.schedule_version_id,e.reason_code
              FROM {$this->p}canonical_attendance_cases c
@@ -137,7 +140,7 @@ final class LessonRescheduleRepository implements LessonRescheduleStore {
                     (SELECT d.outcome_code FROM {$this->p}canonical_lesson_delivery_outcomes d WHERE d.lesson_id=c.lesson_id AND d.applicable_slot=1 LIMIT 1) delivery_outcome,
                     (SELECT dd.decision_basis FROM {$this->p}canonical_attendance_decisions dd WHERE dd.case_id=c.id ORDER BY dd.decision_sequence DESC,dd.id DESC LIMIT 1) latest_basis
              FROM {$this->p}canonical_attendance_cases c
-             INNER JOIN {$this->p}lessons l ON l.id=c.lesson_id AND l.term_id=%d AND l.record_model='canonical_term_lesson_v1' AND l.archived_at IS NULL AND l.lifecycle_state<>'cancelled'
+             INNER JOIN {$this->p}lessons l ON l.id=c.lesson_id AND l.term_id=%d AND l.record_model='canonical_term_lesson_v1' AND l.archived_at IS NULL AND l.lifecycle_state<>'cancelled' AND l.lesson_type<>'owed_replacement'
              INNER JOIN (
                  SELECT case_id,MAX(id) evidence_id
                  FROM {$this->p}canonical_attendance_evidence
@@ -201,7 +204,7 @@ final class LessonRescheduleRepository implements LessonRescheduleStore {
     /** One canonical Lesson and its current applicable schedule version, or null if not eligible. */
     public function lessonContext(int $lessonId):?object{
         return $this->one(
-            "SELECT l.id lesson_id,l.uid lesson_uid,l.reference_code lesson_reference,l.booking_request_id,l.teacher_id,l.student_id,l.enrolment_id,l.term_id,l.teacher_assignment_id,l.lifecycle_state,l.record_model,
+            "SELECT l.id lesson_id,l.uid lesson_uid,l.reference_code lesson_reference,l.booking_request_id,l.teacher_id,l.student_id,l.enrolment_id,l.term_id,l.teacher_assignment_id,l.lifecycle_state,l.record_model,l.lesson_type,
                     v.id schedule_version_id,v.uid schedule_version_uid,v.starts_at_utc,v.ends_at_utc,v.occupied_ends_at_utc,v.duration_minutes,v.buffer_minutes,v.schedule_timezone
              FROM {$this->p}lessons l
              INNER JOIN {$this->p}canonical_lesson_schedule_versions v ON v.lesson_id=l.id AND v.applicable_slot=1

@@ -63,6 +63,17 @@ final class CanonicalLessonAuthorityRepository {
         ));
         return $count>0;
     }
+    /** One issued replacement Lesson for an origin occurrence, including archived/cancelled history. */
+    public function replacementByOrigin(int $originLessonId,bool $lock=false):?object{
+        global $wpdb;$suffix=$lock?' FOR UPDATE':'';
+        return $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->p}lessons WHERE canonical_replacement_origin_lesson_id=%d AND record_model='canonical_term_lesson_v1' ORDER BY id ASC LIMIT 1{$suffix}",$originLessonId))?:null;
+    }
+    /** Durable creation command(s) of a replacement Lesson, used to distinguish the authority path. */
+    public function replacementCreationCommands(int $resultLessonId):array{
+        global $wpdb;
+        $rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM {$this->p}canonical_lesson_commands WHERE result_lesson_id=%d AND operation IN ('create_replacement','create_owed_replacement') ORDER BY id ASC",$resultLessonId));
+        return is_array($rows)?$rows:array();
+    }
     public function insertLesson(array $data):int{return $this->insert('lessons',$data,'Canonical Lesson persistence failed');}
     /**
      * Phase 2A.2-O reconciliation: the Phase-M replacement-eligible cancellation reason is an

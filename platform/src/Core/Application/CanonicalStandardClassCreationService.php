@@ -86,6 +86,7 @@ final class CanonicalStandardClassCreationService {
             'schedule_already_exists' => 'the class already has a schedule.',
             'schedule_unchanged' => 'the requested time is unchanged.',
             'term_not_current', 'enrolment_not_current' => 'the Term or enrolment is not current.',
+            'lesson_suspended_under_bcp_001' => 'the class is protected by the active emergency academy suspension; reopen the suspension or record an individually authorised Teacher exemption before scheduling.',
             default => 'the schedule authority refused the requested time.',
         };
     }

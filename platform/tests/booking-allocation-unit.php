@@ -124,6 +124,8 @@ namespace {
     function admin_url(string $path=''): string { return 'https://academy.example/wp-admin/'.$path; }
     function home_url(string $path=''): string { return 'https://academy.example'.$path; }
     function do_action(string $hook, mixed ...$args): void {}
+    require_once dirname(__DIR__).'/src/Core/Application/EmergencySuspensionPolicy.php';
+    require_once dirname(__DIR__).'/src/Core/Application/EmergencySuspensionService.php';
     require_once dirname(__DIR__).'/src/Core/Application/BookingLeadTimePolicy.php';
     require_once dirname(__DIR__).'/src/Core/Application/BookingLeadTimeException.php';
     require_once dirname(__DIR__).'/src/Core/Application/BookingContention.php';

@@ -294,6 +294,7 @@ function dzn_theme_teacher_portal_notices( $screen ) {
 		'class_auto_recorded'        => array( 'success', 'حضور این کلاس پیش‌تر به‌صورت خودکار از شواهد Google Meet ثبت شده است؛ نیازی به تأیید دوباره نیست.' ),
 		'completion_too_early'       => array( 'error', 'ثبت برگزاری پیش از پایان زمان برنامه‌ریزی‌شدهٔ کلاس امکان‌پذیر نیست.' ),
 		'completion_not_allowed'     => array( 'error', 'این کلاس در وضعیت فعلی قابل تأیید نیست؛ ممکن است حضور آن قبلاً ثبت شده یا نیازمند بررسی مدیر باشد.' ),
+		'completion_suspended_emergency' => array( 'error', 'این کلاس تحت تعلیق سراسری اضطراری آموزشگاه محافظت شده است؛ ثبت نتیجه موقتاً متوقف شده تا پس از بازگشایی یا مجوز استثنای مدرس دوباره بررسی شود.' ),
 		'manual_window_expired'      => array( 'error', 'مهلت ثبت دستی این کلاس (۷ روز پس از پایان) گذشته است؛ برای اصلاح با پشتیبانی تماس بگیرید.' ),
 		'attendance_settlement_in_progress' => array( 'error', 'شواهد خودکار حضور در حال نهایی‌شدن است؛ چند دقیقه بعد دوباره بررسی کنید.' ),
 		'attendance_conflict_review_required' => array( 'error', 'شواهد حضور این کلاس متناقض یا نیازمند بررسی مدیر است؛ تأیید مدرس آن را بازنویسی نمی‌کند.' ),

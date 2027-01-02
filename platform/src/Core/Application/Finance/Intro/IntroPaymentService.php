@@ -906,13 +906,13 @@ final class IntroPaymentService {
             // before the obligation row, because the acceptance path holds the roots
             // and then creates the obligation. Locking the row first would deadlock.
             $observed = $this->repository->obligation($obligationId);
-            if (!$observed || (string) $observed->state !== self::STATE_PENDING || $observed->payment_due_at === null || (string) $observed->payment_due_at > $now) {
+            if (!$observed || (string) $observed->state !== self::STATE_PENDING || $observed->payment_due_at === null || !\Delnavazan\Platform\Core\Application\EmergencySuspensionService::deadlinePassed((string) $observed->payment_due_at, $now)) {
                 $this->repository->commit();
                 return array('obligation_id' => $obligationId, 'state' => $observed ? (string) $observed->state : 'missing', 'expired' => false);
             }
             $this->repository->lockSchedulingRoots((int) $observed->student_id, (int) $observed->teacher_id, $now, $actor);
             $obligation = $this->repository->obligation($obligationId, true);
-            if (!$obligation || (string) $obligation->state !== self::STATE_PENDING || $obligation->payment_due_at === null || (string) $obligation->payment_due_at > $now) {
+            if (!$obligation || (string) $obligation->state !== self::STATE_PENDING || $obligation->payment_due_at === null || !\Delnavazan\Platform\Core\Application\EmergencySuspensionService::deadlinePassed((string) $obligation->payment_due_at, $now)) {
                 $this->repository->commit();
                 return array('obligation_id' => $obligationId, 'state' => $obligation ? (string) $obligation->state : 'missing', 'expired' => false);
             }

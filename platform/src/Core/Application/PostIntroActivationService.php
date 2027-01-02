@@ -76,7 +76,7 @@ final class PostIntroActivationService {
             if (!$postHandoff) {
                 $authorizedAt = $this->repository->paymentOccurredAt((int) $purchase->id);
                 if ($authorizedAt === null) throw new \RuntimeException('commercial_payment_time_required');
-                if ($authorizedAt > (string) $reservation->expires_at) throw new \RuntimeException('continuation_reservation_expired');
+                if (EmergencySuspensionService::deadlinePassed((string) $reservation->expires_at, $authorizedAt, false)) throw new \RuntimeException('continuation_reservation_expired');
             }
 
             $core = PostIntroSystemActor::run(function () use ($job, $preparation, $purchase, $entitlement, $effectiveSessions): array {

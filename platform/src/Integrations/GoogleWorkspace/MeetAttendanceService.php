@@ -307,6 +307,13 @@ final class MeetAttendanceService {
             $this->clearAlert($classroom,'attendance_settlement_actor_unconfigured');
             return 'ingested';
         }catch(\Throwable $error){
+            if($error->getMessage()==='lesson_suspended_under_bcp_001'){
+                // DZN-BCP-001: a protected occurrence is a controlled deferral, not an intake failure.
+                $this->repository->updateParticipantSession((int)$row->id,array(
+                    'mapping_state'=>'bcp_suspension_deferred','mapped_role'=>$verified?$role:null,'mapped_participant_id'=>$participantId,
+                ),array('id'=>(int)$row->id));
+                return 'deferred';
+            }
             $this->alert($classroom,'attendance_intake_failed',get_class($error),'lesson '.(string)($classroom->lesson_id??'').' · '.$error->getMessage());
             $this->repository->updateParticipantSession((int)$row->id,array(
                 'mapping_state'=>'intake_failed','mapped_role'=>$verified?$role:null,'mapped_participant_id'=>$participantId,
@@ -364,6 +371,7 @@ final class MeetAttendanceService {
             $this->clearAlert($classroom,'attendance_settlement_failed');
             return true;
         }catch(\Throwable $error){
+            if($error->getMessage()==='lesson_suspended_under_bcp_001')return false;
             if($error->getMessage()==='attendance_settlement_not_pending'){
                 $fresh=$this->identities->caseById($caseId);
                 if($fresh&&(string)$fresh->state==='settled'){

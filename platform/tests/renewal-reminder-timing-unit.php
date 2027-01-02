@@ -1,5 +1,7 @@
 <?php
 $root=dirname(__DIR__);
+require_once $root.'/src/Core/Application/EmergencySuspensionPolicy.php';
+require_once $root.'/src/Core/Application/EmergencySuspensionService.php';
 require_once $root.'/src/Integrations/RenewalReminderWorker.php';
 require_once $root.'/src/Core/Support/CalendarPreference.php';
 use Delnavazan\Platform\Integrations\RenewalReminderWorker;

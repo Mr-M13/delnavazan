@@ -177,24 +177,25 @@ final class FinanceRemunerationAgreementService {
         if($studentId<1||$teacherId<1)return array('resolved'=>false,'agreement'=>null,'reason'=>null);
         $rows=$this->agreements->covering($studentId,$teacherId,$courseId,$instantUtc,$lock);
         foreach($rows as $row)FinanceRemunerationAgreementIntegrity::validate($row);
-        $course=array_values(array_filter($rows,static fn($row)=>(string)$row->scope_kind==='student_teacher_course'&&(int)$row->course_scope_id===$courseId));
-        $student=array_values(array_filter($rows,static fn($row)=>(string)$row->scope_kind==='student_teacher'));
-        $winning=$course!==array()?$course:$student;
-        if($winning===array())return array('resolved'=>false,'agreement'=>null,'reason'=>null);
         // A withdrawal ends future resolution at its recorded withdrawal instant while preserving the
         // historical coverage before it. The agreement row's closed interval is never rewritten; the
-        // appended withdrawn event is the authority for the end of withdrawn coverage.
+        // appended withdrawn event is the authority for the end of withdrawn coverage. Eligibility is
+        // resolved before specificity so a withdrawn course exception cannot shadow an active
+        // Student+Teacher agreement at the same instant.
         $eligible=array();
-        foreach($winning as $row){
+        foreach($rows as $row){
             if((string)$row->status==='withdrawn'){
                 $withdrawnAt=$this->agreements->withdrawnAt((int)$row->id);
                 if($withdrawnAt===null||!FinanceRemunerationAgreementIntegrity::covers($row,$instantUtc,$withdrawnAt))continue;
             }
             $eligible[]=$row;
         }
-        if($eligible===array())return array('resolved'=>false,'agreement'=>null,'reason'=>null);
-        if(count($eligible)>1)throw new FinanceRefusalException('ambiguous_teacher_rate','Two eligible remuneration agreements cover one instant at the winning specificity',array('teacher_id'=>$teacherId));
-        return array('resolved'=>true,'agreement'=>$eligible[0],'reason'=>null);
+        $course=array_values(array_filter($eligible,static fn($row)=>(string)$row->scope_kind==='student_teacher_course'&&(int)$row->course_scope_id===$courseId));
+        $student=array_values(array_filter($eligible,static fn($row)=>(string)$row->scope_kind==='student_teacher'));
+        $winning=$course!==array()?$course:$student;
+        if($winning===array())return array('resolved'=>false,'agreement'=>null,'reason'=>null);
+        if(count($winning)>1)throw new FinanceRefusalException('ambiguous_teacher_rate','Two eligible remuneration agreements cover one instant at the winning specificity',array('teacher_id'=>$teacherId));
+        return array('resolved'=>true,'agreement'=>$winning[0],'reason'=>null);
     }
 
     /** Read-only timeline of every agreement version recorded for one Teacher. */

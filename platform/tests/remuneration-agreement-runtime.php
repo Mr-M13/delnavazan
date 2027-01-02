@@ -63,11 +63,12 @@ $periodStart = gmdate('Y-m-d H:i:s', $dayStart - 2 * 86400);
 $periodEnd = gmdate('Y-m-d H:i:s', $dayStart);
 // The fresh install seeds INTRO_PAYABILITY_POLICY from the migration instant; this disposable fixture
 // moves only that seeded version's effective instant earlier so the yesterday introductory occurrence
-// resolves a policy, then restores it after the proof. No policy version is added or rewritten in production.
+// resolves a policy. The stack is disposable and torn down/reset after this proof; the synthetic facts
+// keep the policy version covering their occurrence for Phase-U verifier consistency. No version is
+// added and no production policy is rewritten.
 $introSeed = $wpdb->get_row("SELECT id,effective_from FROM {$p}finance_policies WHERE policy_key='INTRO_PAYABILITY_POLICY' AND policy_version=1");
 $assert($introSeed !== null, 'The seeded INTRO_PAYABILITY_POLICY version must exist');
-$originalIntroEffectiveFrom = (string) $introSeed->effective_from;
-if ($originalIntroEffectiveFrom > $occurrenceStart) {
+if ((string) $introSeed->effective_from > $occurrenceStart) {
     $wpdb->update($p . 'finance_policies', array('effective_from' => '2026-01-01 00:00:00'), array('id' => (int) $introSeed->id));
 }
 $assert(!empty((new FinancePolicyService())->resolve('INTRO_PAYABILITY_POLICY', $occurrenceStart)['set']), 'The intro payability policy must resolve at the fixture occurrence before capture');
@@ -287,12 +288,19 @@ $notApplicable = $agreements->resolveFor($otherStudent, $teacherA, $courseA, $oc
 $assert(empty($notApplicable['resolved']), 'An agreement must never apply to another Student');
 
 // A future-dated closure followed by withdrawal ends future resolution at the withdrawal instant
-// without rewriting the recorded closure end, while retaining historical coverage before it.
+// without rewriting the recorded closure end, while retaining historical coverage before it. An active
+// broader Student+Teacher agreement remains eligible after a withdrawn course-scoped exception ends.
 $studentC = $makeStudent('D');
 $teacherC = $makeTeacher('D');
 $futureNow = gmdate('Y-m-d H:i:s');
 $futureStart = gmdate('Y-m-d H:i:s', strtotime($futureNow . ' UTC') - 3600);
 $futureEnd = gmdate('Y-m-d H:i:s', strtotime($futureNow . ' UTC') + 86400);
+$broadAgreement = $agreements->record($studentC, $teacherC, array(
+    'scope_kind' => 'student_teacher', 'course_scope_id' => 0,
+    'base_rate_amount_minor' => 6000, 'base_rate_currency' => 'AUD', 'golden_hour_treatment' => 'inherit',
+    'effective_from' => $futureStart, 'evidence_channel' => 'staff_record', 'evidence_reference' => 'ra-agreement-c-broad', 'evidence_at' => $futureNow,
+), $key('agreement-c-broad'));
+$agreementBroadC = (int) $broadAgreement['agreement_id'];
 $futureAgreement = $agreements->record($studentC, $teacherC, array(
     'scope_kind' => 'student_teacher_course', 'course_scope_id' => $courseA,
     'base_rate_amount_minor' => 5000, 'base_rate_currency' => 'AUD', 'golden_hour_treatment' => 'inherit',
@@ -302,16 +310,18 @@ $agreementC = (int) $futureAgreement['agreement_id'];
 $agreements->close($agreementC, $futureEnd, array('evidence_channel' => 'staff_record', 'evidence_reference' => 'ra-close-c', 'evidence_at' => $futureNow), $key('close-c'));
 $futureInstant = gmdate('Y-m-d H:i:s', strtotime($futureNow . ' UTC') + 3600);
 $beforeWithdraw = $agreements->resolveFor($studentC, $teacherC, $courseA, $futureInstant);
-$assert(!empty($beforeWithdraw['resolved']) && (int) $beforeWithdraw['agreement']->id === $agreementC, 'A future-closed agreement must still cover instants before its closure');
+$assert(!empty($beforeWithdraw['resolved']) && (int) $beforeWithdraw['agreement']->id === $agreementC, 'A future-closed course agreement outranks the broader active agreement before its closure');
 $agreements->withdraw($agreementC, array('reason_code' => 'operator_decision', 'evidence_channel' => 'staff_record', 'evidence_reference' => 'ra-withdraw-c', 'evidence_at' => $futureNow), $key('withdraw-c'));
 $afterWithdraw = $agreements->resolveFor($studentC, $teacherC, $courseA, $futureInstant);
-$assert(empty($afterWithdraw['resolved']), 'Withdrawal must end future resolution even when the recorded closure end is still in the future');
+$assert(!empty($afterWithdraw['resolved']) && (int) $afterWithdraw['agreement']->id === $agreementBroadC, 'A withdrawn course agreement must not shadow the active broader Student+Teacher agreement');
 $historicalBeforeWithdraw = $agreements->resolveFor($studentC, $teacherC, $courseA, $futureStart);
 $assert(!empty($historicalBeforeWithdraw['resolved']) && (int) $historicalBeforeWithdraw['agreement']->id === $agreementC, 'Withdrawal must preserve historical coverage before its recorded withdrawal instant');
 $withdrawnCRow = $repository->byId($agreementC);
 $assert($withdrawnCRow !== null && (string) $withdrawnCRow->status === 'withdrawn' && (string) $withdrawnCRow->effective_until === $futureEnd, 'Withdrawal must not rewrite the recorded future closure end');
 $withdrawnEventC = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_remuneration_agreement_events WHERE agreement_id=%d AND event_type='withdrawn' ORDER BY event_sequence DESC LIMIT 1", $agreementC));
 $assert($withdrawnEventC !== null && (string) $withdrawnEventC->occurred_at <= $futureInstant && (string) $withdrawnEventC->occurred_at > $futureStart, 'The withdrawal event records the exact withdrawal instant used to end future coverage');
+$noLaterCoverage = $agreements->resolveFor($studentC, $teacherC, $courseA, gmdate('Y-m-d H:i:s', strtotime($futureEnd . ' UTC') + 60));
+$assert(!empty($noLaterCoverage['resolved']) && (int) $noLaterCoverage['agreement']->id === $agreementBroadC, 'After the withdrawn course interval ends resolution must fall back to the active broader agreement');
 
 // Capability gating: an anonymous actor cannot record an agreement.
 wp_set_current_user(0);
@@ -319,5 +329,4 @@ $refused(fn() => $agreements->record($studentB, $teacherB, array('scope_kind' =>
 wp_set_current_user(1);
 
 $cleanupGolden();
-$wpdb->update($p . 'finance_policies', array('effective_from' => $originalIntroEffectiveFrom), array('id' => (int) $introSeed->id));
 echo "PASS remuneration-agreement-runtime\n";

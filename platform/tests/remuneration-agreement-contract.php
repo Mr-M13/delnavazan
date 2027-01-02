@@ -60,7 +60,8 @@ $contains($integrity, array(
     'function validate(', 'function timeline(', 'function covers(', '$withdrawnAt=null',
     'rate_scope_violation', 'student_id', 'teacher_id', 'teacher_rate_timeline_overlap',
 ), 'Agreement integrity must validate Student+Teacher scope, intervals and half-open coverage.');
-$assert(str_contains($service, 'withdrawnAt((int)$row->id)') && str_contains($repository, 'function withdrawnAt('), 'Withdrawal must end future resolution at the recorded withdrawal instant without rewriting the closure.');
+$assert(str_contains($service, 'withdrawnAt((int)$row->id)') && str_contains($repository, 'function withdrawnAt(') && str_contains($repository, 'manyChecked('), 'Withdrawal must end future resolution at the recorded withdrawal instant with a decisive read and without rewriting the closure.');
+$assert(str_contains($service, '$eligible=array();') && strpos($service, '$eligible=array();') < strpos($service, '$winning=$course!==array()?$course:$student;'), 'Withdrawal eligibility must be resolved before course/Student specificity selection.');
 $runScript = $read('runtime/bin/run-finance-runtime.sh');
 $assert(str_contains($runScript, 'DZN_REMUNERATION_AGREEMENT_RUNTIME_TEST=agreement') && str_contains($runScript, 'remuneration-agreement-runtime.php'), 'The Finance runtime job must execute the remuneration-agreement runtime fixture.');
 $assert(str_contains($integrity, "remunerationScopeValid(\$scope,\$courseId)"), 'Agreement integrity must use the Student-scoped scope rule.');

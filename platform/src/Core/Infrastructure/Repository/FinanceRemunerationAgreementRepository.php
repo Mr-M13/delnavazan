@@ -30,8 +30,8 @@ final class FinanceRemunerationAgreementRepository extends FinanceRepository {
     public function eventCount(int $agreementId):int{return (int)$this->value("SELECT COUNT(*) FROM {$this->p}finance_remuneration_agreement_events WHERE agreement_id=%d",$agreementId);}
     /** The recorded withdrawal instant of an agreement version, used to end future coverage without rewriting the interval. */
     public function withdrawnAt(int $agreementId):?string{
-        $value=$this->value("SELECT occurred_at FROM {$this->p}finance_remuneration_agreement_events WHERE agreement_id=%d AND event_type='withdrawn' ORDER BY event_sequence DESC,id DESC LIMIT 1",$agreementId);
-        return $value===null||$value===''?null:(string)$value;
+        $rows=$this->manyChecked("SELECT occurred_at FROM {$this->p}finance_remuneration_agreement_events WHERE agreement_id=%d AND event_type='withdrawn' ORDER BY event_sequence DESC,id DESC LIMIT 1",$agreementId);
+        return $rows===array()?null:(string)$rows[0]->occurred_at;
     }
     /** Only the one-way closure edge is mutable; a recorded amount, treatment or start is never rewritten. */
     public function closeInterval(int $agreementId,string $effectiveUntil,string $now):int{

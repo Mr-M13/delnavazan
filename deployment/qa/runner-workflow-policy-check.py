@@ -369,6 +369,7 @@ def check_deploy_split_job(name, job, body):
             'id: upload_release_package',
             'stage_upload_outcome',
             'release_upload_outcome',
+            'backup_path_sha256',
         ):
             require(needle in body, f'{name}/{job}: missing deploy split control {needle}')
     if job == 'recover':
@@ -386,6 +387,11 @@ def check_deploy_split_job(name, job, body):
             "if: always() && needs.verify.outputs.maintenance != 'yes'",
             "steps.validate.outcome == 'success'",
             "steps.configure_ssh.outcome == 'success'",
+            'id: download_record',
+            'actions/download-artifact@v4',
+            "steps.download_record.outcome == 'success'",
+            'DEPLOY_RECORD_DIGEST',
+            'deploy-stage',
         ):
             require(needle in body, f'{name}/{job}: missing recover split control {needle}')
 

@@ -730,7 +730,15 @@ need "$workflow" "needs.verify.result != 'success'"
 need "$workflow" "needs.verify.outputs.decision_outcome != 'success'"
 need "$workflow" "if: always() && needs.verify.outputs.maintenance != 'yes'"
 need "$workflow" "if: always() && (needs.verify.outputs.maintenance == 'yes' || needs.verify.result != 'success' || needs.verify.outputs.decision_outcome != 'success')"
-need "$workflow" "steps.validate.outcome == 'success' && steps.configure_ssh.outcome == 'success'"
+need "$workflow" "steps.validate.outcome == 'success' && steps.configure_ssh.outcome == 'success' && steps.download_record.outcome == 'success'"
+need "$workflow" 'id: download_record'
+need "$workflow" 'DEPLOY_RECORD_DIGEST'
+need "$workflow" 'backup_record="$(find deploy-stage'
+need "$workflow" 'bash deployment/qa/production-auto-rollback.sh "$COMMIT_SHA" "$BACKUP_PATH"'
+if grep -Fq 'BACKUP_PATH: ${{' "$workflow"; then
+  echo 'FAIL rollback must derive the backup path from the verified deploy-stage artifact, not a secret-derived job output' >&2
+  exit 1
+fi
 need "$workflow" 'production-deploy-stage-'
 need "$workflow" 'production-verify-stage-'
 need "$workflow" 'production-rollback-stage-'

@@ -118,7 +118,7 @@ $makeIntroLesson = static function (int $studentId, int $teacherId, int $courseI
     $wpdb->update($p . 'lessons', array('current_schedule_version_id' => $versionId), array('id' => $lessonId));
     return $lessonId;
 };
-$makeRate = static function (int $teacherId, int $amountMinor, string $effectiveFrom, string $label) use ($now): array {
+$makeRate = static function (int $teacherId, int $amountMinor, string $effectiveFrom, string $label) use ($now, $key): array {
     return (new TeacherRateService())->record($teacherId, array(
         'scope_kind' => 'teacher', 'course_scope_id' => 0, 'amount_minor' => $amountMinor, 'currency' => 'AUD',
         'effective_from' => $effectiveFrom, 'compensation_basis' => 'per_session',

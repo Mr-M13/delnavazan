@@ -148,16 +148,16 @@ final class FinanceRemunerationAgreementService {
             $row=$this->agreements->byId($agreementId,true);
             if(!$row||(string)$row->status!=='active'||(int)$row->active_slot!==1)throw new FinanceRefusalException('teacher_rate_state_not_resolvable','Only the active agreement version may be withdrawn');
             $proof=FinanceSupport::evidence($input);
-            if((int)$row->active_slot!==1&&$row->effective_until===null)throw new FinanceRefusalException('teacher_rate_state_not_resolvable','A withdrawn agreement always carries a closed interval');
             $closeAt=$row->effective_until===null?max($now,(string)$row->effective_from):(string)$row->effective_until;
             if($row->effective_until===null){
                 $this->assertNoLockedCoverageLoss($row,$closeAt);
                 $this->assertBoundFree((int)$row->student_id,(int)$row->teacher_id,(string)$row->scope_kind,(int)$row->course_scope_id,(string)$row->effective_from,$closeAt,$agreementId);
                 if($this->agreements->closeInterval($agreementId,$closeAt,$now)!==1)throw new FinanceRefusalException('teacher_rate_state_not_resolvable','The retraction closure lost its compare-and-swap');
             }
+            $cutoff=min($closeAt,max($now,(string)$row->effective_from));
             $from=(string)$row->status;
             if($this->agreements->moveStatus($agreementId,$from,'withdrawn',$now)!==1)throw new FinanceRefusalException('teacher_rate_state_not_resolvable','The withdrawal lost its compare-and-swap');
-            $this->insertEvent($agreementId,$this->agreements->eventCount($agreementId)+1,'withdrawn',$from,'withdrawn',$closeAt,$reason,$proof,$now,$actor);
+            $this->insertEvent($agreementId,$this->agreements->eventCount($agreementId)+1,'withdrawn',$from,'withdrawn',$cutoff,$reason,$proof,$now,$actor);
             FinanceSupport::audit('finance_remuneration_agreements',$agreementId,'withdraw',$actor,$digest,$reason,$now,null);
             $commandId=$this->agreements->insertCommand($command);
             return array('agreement_id'=>$agreementId,'withdrawn'=>true,'command_id'=>$commandId);
@@ -181,12 +181,20 @@ final class FinanceRemunerationAgreementService {
         $student=array_values(array_filter($rows,static fn($row)=>(string)$row->scope_kind==='student_teacher'));
         $winning=$course!==array()?$course:$student;
         if($winning===array())return array('resolved'=>false,'agreement'=>null,'reason'=>null);
-        // A withdrawal closes the agreement's interval at its own instant; the interval history
-        // before that closure remains the recorded authority for already-covered instants, so a
-        // committed snapshot replay resolves exactly the version it captured. The coverage query
-        // already excludes every withdrawn empty or ended interval.
-        if(count($winning)>1)throw new FinanceRefusalException('ambiguous_teacher_rate','Two eligible remuneration agreements cover one instant at the winning specificity',array('teacher_id'=>$teacherId));
-        return array('resolved'=>true,'agreement'=>$winning[0],'reason'=>null);
+        // A withdrawal ends future resolution at its recorded withdrawal instant while preserving the
+        // historical coverage before it. The agreement row's closed interval is never rewritten; the
+        // appended withdrawn event is the authority for the end of withdrawn coverage.
+        $eligible=array();
+        foreach($winning as $row){
+            if((string)$row->status==='withdrawn'){
+                $withdrawnAt=$this->agreements->withdrawnAt((int)$row->id);
+                if($withdrawnAt===null||!FinanceRemunerationAgreementIntegrity::covers($row,$instantUtc,$withdrawnAt))continue;
+            }
+            $eligible[]=$row;
+        }
+        if($eligible===array())return array('resolved'=>false,'agreement'=>null,'reason'=>null);
+        if(count($eligible)>1)throw new FinanceRefusalException('ambiguous_teacher_rate','Two eligible remuneration agreements cover one instant at the winning specificity',array('teacher_id'=>$teacherId));
+        return array('resolved'=>true,'agreement'=>$eligible[0],'reason'=>null);
     }
 
     /** Read-only timeline of every agreement version recorded for one Teacher. */

@@ -58,10 +58,19 @@ $cleanupGolden();
 $now = gmdate('Y-m-d H:i:s');
 $suffix = strtolower(substr(hash('sha256', (string) microtime(true) . wp_generate_uuid4()), 0, 8));
 $occurrenceStart = gmdate('Y-m-d H:i:s', strtotime('yesterday 12:30 UTC'));
-$occurrenceEnd = gmdate('Y-m-d H:i:s', strtotime($occurrenceStart . ' UTC') + 1800);
 $dayStart = strtotime(gmdate('Y-m-d') . ' 00:00:00 UTC');
 $periodStart = gmdate('Y-m-d H:i:s', $dayStart - 2 * 86400);
 $periodEnd = gmdate('Y-m-d H:i:s', $dayStart);
+// The fresh install seeds INTRO_PAYABILITY_POLICY from the migration instant; this disposable fixture
+// moves only that seeded version's effective instant earlier so the yesterday introductory occurrence
+// resolves a policy, then restores it after the proof. No policy version is added or rewritten in production.
+$introSeed = $wpdb->get_row("SELECT id,effective_from FROM {$p}finance_policies WHERE policy_key='INTRO_PAYABILITY_POLICY' AND policy_version=1");
+$assert($introSeed !== null, 'The seeded INTRO_PAYABILITY_POLICY version must exist');
+$originalIntroEffectiveFrom = (string) $introSeed->effective_from;
+if ($originalIntroEffectiveFrom > $occurrenceStart) {
+    $wpdb->update($p . 'finance_policies', array('effective_from' => '2026-01-01 00:00:00'), array('id' => (int) $introSeed->id));
+}
+$assert(!empty((new FinancePolicyService())->resolve('INTRO_PAYABILITY_POLICY', $occurrenceStart)['set']), 'The intro payability policy must resolve at the fixture occurrence before capture');
 
 $catalogue = new CatalogueService();
 $instrument = $catalogue->instrument(array('slug' => 'ra-instrument-' . $suffix, 'name_fa' => 'ساز آزمون ' . $suffix, 'name_en' => 'Agreement Test Instrument ' . $suffix, 'status' => 'active'));
@@ -157,6 +166,7 @@ $assert((int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->prefix
 $refused(fn() => $agreements->record($studentA, $teacherA, array('scope_kind' => 'teacher', 'course_scope_id' => 0, 'effective_from' => $effectiveA, 'evidence_channel' => 'staff_record', 'evidence_reference' => 'ra-teacher-wide', 'evidence_at' => $now), $key('teacher-wide')), 'finance_vocabulary_member_not_allowed', 'A teacher-wide agreement scope');
 $refused(fn() => $agreements->record($studentA, $teacherA, array('scope_kind' => 'student_teacher', 'course_scope_id' => $courseA, 'effective_from' => $effectiveA, 'evidence_channel' => 'staff_record', 'evidence_reference' => 'ra-bad-scope', 'evidence_at' => $now), $key('bad-scope')), 'rate_scope_violation', 'A Student+Teacher scope carrying a Course');
 $refused(fn() => $agreements->record($studentA, $teacherA, array('scope_kind' => 'student_teacher', 'course_scope_id' => 0, 'base_rate_amount_minor' => 0, 'base_rate_currency' => 'AUD', 'effective_from' => $effectiveA, 'evidence_channel' => 'staff_record', 'evidence_reference' => 'ra-zero-base', 'evidence_at' => $now), $key('zero-base')), 'finance_amount_not_exact', 'A zero agreed base rate');
+$refused(fn() => $agreements->record($studentA, $teacherA, array('scope_kind' => 'student_teacher', 'course_scope_id' => 0, 'base_rate_amount_minor' => -5, 'base_rate_currency' => 'AUD', 'effective_from' => $effectiveA, 'evidence_channel' => 'staff_record', 'evidence_reference' => 'ra-negative-base', 'evidence_at' => $now), $key('negative-base')), 'finance_amount_not_exact', 'A negative agreed base rate');
 $refused(fn() => $agreements->record($studentA, $teacherA, array('scope_kind' => 'student_teacher', 'course_scope_id' => 0, 'effective_from' => gmdate('Y-m-d H:i:s', strtotime($effectiveA . ' UTC') - 3600), 'evidence_channel' => 'staff_record', 'evidence_reference' => 'ra-overlap', 'evidence_at' => $now), $key('overlap')), 'teacher_rate_timeline_overlap', 'An overlapping agreement interval');
 $replay = $agreements->record($studentA, $teacherA, array(
     'scope_kind' => 'student_teacher', 'course_scope_id' => 0,
@@ -276,10 +286,38 @@ $otherStudent = $makeStudent('C');
 $notApplicable = $agreements->resolveFor($otherStudent, $teacherA, $courseA, $occurrenceStart);
 $assert(empty($notApplicable['resolved']), 'An agreement must never apply to another Student');
 
+// A future-dated closure followed by withdrawal ends future resolution at the withdrawal instant
+// without rewriting the recorded closure end, while retaining historical coverage before it.
+$studentC = $makeStudent('D');
+$teacherC = $makeTeacher('D');
+$futureNow = gmdate('Y-m-d H:i:s');
+$futureStart = gmdate('Y-m-d H:i:s', strtotime($futureNow . ' UTC') - 3600);
+$futureEnd = gmdate('Y-m-d H:i:s', strtotime($futureNow . ' UTC') + 86400);
+$futureAgreement = $agreements->record($studentC, $teacherC, array(
+    'scope_kind' => 'student_teacher_course', 'course_scope_id' => $courseA,
+    'base_rate_amount_minor' => 5000, 'base_rate_currency' => 'AUD', 'golden_hour_treatment' => 'inherit',
+    'effective_from' => $futureStart, 'evidence_channel' => 'staff_record', 'evidence_reference' => 'ra-agreement-c', 'evidence_at' => $futureNow,
+), $key('agreement-c'));
+$agreementC = (int) $futureAgreement['agreement_id'];
+$agreements->close($agreementC, $futureEnd, array('evidence_channel' => 'staff_record', 'evidence_reference' => 'ra-close-c', 'evidence_at' => $futureNow), $key('close-c'));
+$futureInstant = gmdate('Y-m-d H:i:s', strtotime($futureNow . ' UTC') + 3600);
+$beforeWithdraw = $agreements->resolveFor($studentC, $teacherC, $courseA, $futureInstant);
+$assert(!empty($beforeWithdraw['resolved']) && (int) $beforeWithdraw['agreement']->id === $agreementC, 'A future-closed agreement must still cover instants before its closure');
+$agreements->withdraw($agreementC, array('reason_code' => 'operator_decision', 'evidence_channel' => 'staff_record', 'evidence_reference' => 'ra-withdraw-c', 'evidence_at' => $futureNow), $key('withdraw-c'));
+$afterWithdraw = $agreements->resolveFor($studentC, $teacherC, $courseA, $futureInstant);
+$assert(empty($afterWithdraw['resolved']), 'Withdrawal must end future resolution even when the recorded closure end is still in the future');
+$historicalBeforeWithdraw = $agreements->resolveFor($studentC, $teacherC, $courseA, $futureStart);
+$assert(!empty($historicalBeforeWithdraw['resolved']) && (int) $historicalBeforeWithdraw['agreement']->id === $agreementC, 'Withdrawal must preserve historical coverage before its recorded withdrawal instant');
+$withdrawnCRow = $repository->byId($agreementC);
+$assert($withdrawnCRow !== null && (string) $withdrawnCRow->status === 'withdrawn' && (string) $withdrawnCRow->effective_until === $futureEnd, 'Withdrawal must not rewrite the recorded future closure end');
+$withdrawnEventC = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$p}finance_remuneration_agreement_events WHERE agreement_id=%d AND event_type='withdrawn' ORDER BY event_sequence DESC LIMIT 1", $agreementC));
+$assert($withdrawnEventC !== null && (string) $withdrawnEventC->occurred_at <= $futureInstant && (string) $withdrawnEventC->occurred_at > $futureStart, 'The withdrawal event records the exact withdrawal instant used to end future coverage');
+
 // Capability gating: an anonymous actor cannot record an agreement.
 wp_set_current_user(0);
 $refused(fn() => $agreements->record($studentB, $teacherB, array('scope_kind' => 'student_teacher', 'course_scope_id' => 0, 'effective_from' => $effectiveA, 'evidence_channel' => 'staff_record', 'evidence_reference' => 'ra-anon', 'evidence_at' => $now), $key('anon')), 'Unauthorized', 'An unauthorised agreement record');
 wp_set_current_user(1);
 
 $cleanupGolden();
+$wpdb->update($p . 'finance_policies', array('effective_from' => $originalIntroEffectiveFrom), array('id' => (int) $introSeed->id));
 echo "PASS remuneration-agreement-runtime\n";

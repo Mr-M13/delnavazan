@@ -46,8 +46,6 @@ $assert(!str_contains($migration, 'finance_remuneration_agreement_commands (id b
 $assert(str_contains($service, "if(\$baseAmount===null||\$baseAmount<1)throw new FinanceRefusalException('finance_amount_not_exact'"), 'An agreed base rate must be a positive exact amount.');
 $assert(str_contains($integrity, '(int)$amount<1'), 'Integrity must reject a zero or negative agreed base rate.');
 $assert(str_contains($readService, "function activeStudents(") && str_contains($readService, "\$this->requireAny(array('dzn_view_finance_authority','dzn_manage_teacher_rates'));"), 'The Student selector must require finance view or teacher-rate authority only.');
-$runScript = $read('runtime/bin/run-finance-runtime.sh');
-$assert(str_contains($runScript, 'DZN_REMUNERATION_AGREEMENT_RUNTIME_TEST=agreement') && str_contains($runScript, 'remuneration-agreement-runtime.php'), 'The required Finance runtime job must execute the remuneration-agreement runtime fixture.');
 
 $contains($rule, array(
     "REMUNERATION_AGREEMENT_SCOPE_KINDS=array('student_teacher','student_teacher_course')",
@@ -59,9 +57,12 @@ $contains($rule, array(
 ), 'FinanceRule must declare the Student-scoped vocabularies, tables and typed command results.');
 
 $contains($integrity, array(
-    'function validate(', 'function timeline(', 'function covers(',
+    'function validate(', 'function timeline(', 'function covers(', '$withdrawnAt=null',
     'rate_scope_violation', 'student_id', 'teacher_id', 'teacher_rate_timeline_overlap',
 ), 'Agreement integrity must validate Student+Teacher scope, intervals and half-open coverage.');
+$assert(str_contains($service, 'withdrawnAt((int)$row->id)') && str_contains($repository, 'function withdrawnAt('), 'Withdrawal must end future resolution at the recorded withdrawal instant without rewriting the closure.');
+$runScript = $read('runtime/bin/run-finance-runtime.sh');
+$assert(str_contains($runScript, 'DZN_REMUNERATION_AGREEMENT_RUNTIME_TEST=agreement') && str_contains($runScript, 'remuneration-agreement-runtime.php'), 'The Finance runtime job must execute the remuneration-agreement runtime fixture.');
 $assert(str_contains($integrity, "remunerationScopeValid(\$scope,\$courseId)"), 'Agreement integrity must use the Student-scoped scope rule.');
 
 $contains($service, array(

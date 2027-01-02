@@ -28,6 +28,11 @@ final class FinanceRemunerationAgreementRepository extends FinanceRepository {
         return $this->many("SELECT * FROM {$this->p}finance_remuneration_agreement_events WHERE agreement_id=%d ORDER BY event_sequence,id".($lock?' FOR UPDATE':''),$agreementId);
     }
     public function eventCount(int $agreementId):int{return (int)$this->value("SELECT COUNT(*) FROM {$this->p}finance_remuneration_agreement_events WHERE agreement_id=%d",$agreementId);}
+    /** The recorded withdrawal instant of an agreement version, used to end future coverage without rewriting the interval. */
+    public function withdrawnAt(int $agreementId):?string{
+        $value=$this->value("SELECT occurred_at FROM {$this->p}finance_remuneration_agreement_events WHERE agreement_id=%d AND event_type='withdrawn' ORDER BY event_sequence DESC,id DESC LIMIT 1",$agreementId);
+        return $value===null||$value===''?null:(string)$value;
+    }
     /** Only the one-way closure edge is mutable; a recorded amount, treatment or start is never rewritten. */
     public function closeInterval(int $agreementId,string $effectiveUntil,string $now):int{
         global $wpdb;$table=$this->declared('finance_remuneration_agreements');

@@ -68,6 +68,11 @@ $check(FinanceRemunerationAgreementIntegrity::covers($first, '2026-10-31 23:59:5
 $empty = $row(array('status' => 'withdrawn', 'active_slot' => null, 'effective_until' => '2026-10-01 00:00:00'));
 FinanceRemunerationAgreementIntegrity::validate($empty);
 $check(!FinanceRemunerationAgreementIntegrity::covers($empty, '2026-10-01 00:00:00'), 'A withdrawn future agreement covers no instant.');
+$futureClosed = $row(array('status' => 'withdrawn', 'active_slot' => null, 'effective_until' => '2026-12-01 00:00:00'));
+FinanceRemunerationAgreementIntegrity::validate($futureClosed);
+$check(FinanceRemunerationAgreementIntegrity::covers($futureClosed, '2026-10-20 00:00:00', '2026-11-15 00:00:00'), 'A withdrawn agreement still covers historical instants before the withdrawal instant.');
+$check(!FinanceRemunerationAgreementIntegrity::covers($futureClosed, '2026-11-20 00:00:00', '2026-11-15 00:00:00'), 'A withdrawn future-closed agreement must not cover instants after withdrawal.');
+$check(!FinanceRemunerationAgreementIntegrity::covers($futureClosed, '2026-11-15 00:00:00', '2026-11-15 00:00:00'), 'Withdrawal coverage is half-open at the withdrawal instant.');
 
 // Golden-hour recorded corrections honour the recorded agreement treatment and never resurrect a
 // suppressed bonus or lose an overridden percentage.

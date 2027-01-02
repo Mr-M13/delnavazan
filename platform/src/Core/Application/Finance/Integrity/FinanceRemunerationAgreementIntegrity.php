@@ -77,8 +77,9 @@ final class FinanceRemunerationAgreementIntegrity {
             if($live>1)throw new \RuntimeException('teacher_rate_state_not_resolvable');
         }
     }
-    /** Half-open containment: effective_from <= instant < COALESCE(effective_until, open end). */
-    public static function covers(object $agreement,string $instantUtc):bool{
+    /** Half-open containment: effective_from <= instant < COALESCE(effective_until, open end). A withdrawn row covers no instant at or after its recorded withdrawal instant. */
+    public static function covers(object $agreement,string $instantUtc,?string $withdrawnAt=null):bool{
+        if((string)($agreement->status??'')==='withdrawn'&&$withdrawnAt!==null&&$instantUtc>=$withdrawnAt)return false;
         if((string)$agreement->effective_from>$instantUtc)return false;
         $end=$agreement->effective_until===null?'9999-12-31 23:59:59':(string)$agreement->effective_until;
         return $end>$instantUtc;

@@ -27,6 +27,7 @@ use Delnavazan\Platform\Core\Application\RefundReviewReadService;
 use Delnavazan\Platform\Core\Application\RefundReviewService;
 use Delnavazan\Platform\Core\Support\PersianCalendar;
 use Delnavazan\Platform\Core\Infrastructure\Repository\{CommercialAuthorityRepository,CourseRepository};
+use Delnavazan\Platform\Admin\OperatorRefusalCopy;
 
 /**
  * One Finance administration page with five top-level tabs.
@@ -1254,7 +1255,8 @@ final class FinanceAdminController {
             try {
                 $report = (new StudentReceiptsReportService())->report(array('month' => $month, 'start' => $start, 'end' => $end));
             } catch (\Throwable $exception) {
-                $error = trim($exception->getMessage());
+                $code = trim($exception->getMessage());
+                $error = OperatorRefusalCopy::sentence($code) ?? $code;
             }
         }
         echo '<section class="dzn-finance-settings-section" id="student-receipts-report"><h3>Student receipts report</h3>';

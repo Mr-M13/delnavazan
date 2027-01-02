@@ -1786,6 +1786,7 @@ final class AcademyTabReadService {
                     ? (int) $row->canonical_version_count
                     : (int) ($row->legacy_version_count ?? 0),
                 'assignment_id' => (int) ($row->teacher_assignment_id ?? 0),
+                'teacher_id' => (int) ($row->teacher_id ?? 0),
                 'state' => $state,
                 'canonical' => $canonical,
                 'authorised' => $authorised,

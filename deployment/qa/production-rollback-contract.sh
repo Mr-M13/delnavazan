@@ -715,10 +715,26 @@ need "$workflow" 'auto-rollback.json'
 need "$workflow" 'DZN_RELEASE_ARTIFACT_DIR'
 need "$workflow" 'production-smoke-decision.sh'
 need "$workflow" 'deployment_script_failed_or_no_record'
-need "$workflow" 'if: always() && steps.decision.outputs.maintenance == '\''yes'\'''
+need "$workflow" 'if: always() && needs.verify.outputs.maintenance == '\''yes'\'''
 need "$workflow" '--skip-plugins --skip-themes'
 need "$workflow" 'production-auto-rollback.log'
 need "$workflow" 'rollback_script_failed_or_invalid_record'
+# Split deploy workflow: verification/recovery stay separate from transport, with
+# exact-revision jobs, unconditional artifact handoff and fail-closed decisions.
+need "$workflow" 'needs: source-gate'
+need "$workflow" 'needs: deploy'
+need "$workflow" 'needs: [deploy, verify]'
+need "$workflow" 'needs: [source-gate, deploy, verify, recover]'
+need "$workflow" 'needs.verify.outputs.maintenance'
+need "$workflow" 'needs.verify.outputs.smoke_outcome == '\''failure'\'''
+need "$workflow" 'needs.verify.outputs.decision_outcome != '\''success'\'''
+need "$workflow" 'production-deploy-stage-'
+need "$workflow" 'production-verify-stage-'
+need "$workflow" 'production-rollback-stage-'
+need "$workflow" 'production-deployment-${{ inputs.commit_sha }}'
+need "$workflow" 'handoff_status'
+need "$workflow" 'release_ok'
+[[ "$(grep -Fc "if: always() && needs.verify.outputs.maintenance == 'yes'" "$workflow")" -ge 2 ]] || fail 'rollback and fail-release steps must both follow the verified maintenance decision'
 # Deployment record artifact must upload unconditionally even when deploy
 # failed before emitting a record, so failure diagnostics are never lost.
 if grep -Fq "hashFiles('production-deployment.json')" "$workflow"; then

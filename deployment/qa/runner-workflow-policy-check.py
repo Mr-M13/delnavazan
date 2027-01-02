@@ -4,7 +4,7 @@
 Validates the approved ubuntu-slim job set, bounded timeouts, validation/source-lock
 separation for PHP-dependent workflows, preserved SSH/connectivity/production controls,
 absence of local PHP/privileged tooling/blind remote retries in slim mutating jobs,
-and that held workflows remain on ubuntu-24.04.
+deploy-production split slim jobs, and that publish-articles remains on ubuntu-24.04.
 """
 from pathlib import Path
 import re
@@ -54,6 +54,10 @@ INSTALL_TOOLING = (
     'for tool in bash git python3 jq ssh ssh-keygen install tar base64 grep sed awk '
     'tail mktemp tr tee cat rm sleep wc date cut head; do'
 )
+DEPLOY_SPLIT_SLIM_JOBS = {
+    'deploy-production': ('source-gate', 'deploy', 'verify', 'recover', 'finalize'),
+}
+DEPLOY_SPLIT_SLIM = {'deploy-production': {'deploy', 'recover'}}
 MUTATING_SLIM = {
     'deactivate-production-maintenance': 'restore',
     'delete-test-student': 'delete-student',
@@ -216,6 +220,156 @@ def require(ok, message):
         raise SystemExit(message)
 
 
+def step_blocks(job_body):
+    chunks = []
+    current = []
+    for line in job_body.splitlines():
+        if re.match(r'^      - name:\s*', line) and current:
+            chunks.append('\n'.join(current))
+            current = [line]
+        else:
+            current.append(line)
+    if current:
+        chunks.append('\n'.join(current))
+    return chunks
+
+
+def check_deploy_split_job(name, job, body):
+    labels = ('source-gate', 'deploy', 'verify', 'recover', 'finalize')
+    require(job in labels, f'{name}: unexpected job {job}')
+    expected_label = 'ubuntu-slim' if job in DEPLOY_SPLIT_SLIM['deploy-production'] else 'ubuntu-24.04'
+    require(
+        re.search(rf'^    runs-on:\s*{re.escape(expected_label)}\s*$', body, re.M) is not None,
+        f'{name}/{job}: split job must run on {expected_label}',
+    )
+    if job in ('source-gate', 'verify', 'finalize'):
+        require(
+            re.search(r'^    runs-on:\s*ubuntu-24\.04\s*$', body, re.M) is not None,
+            f'{name}/{job}: non-SSH validation/verification job must stay on ubuntu-24.04',
+        )
+        tm = re.search(r'^    timeout-minutes:\s*(\d+)\s*$', body, re.M)
+        require(
+            tm is not None and int(tm.group(1)) <= (35 if job == 'verify' else 15),
+            f'{name}/{job}: ubuntu-24.04 job needs bounded timeout-minutes',
+        )
+        if job == 'verify':
+            for needle in (
+                'production-smoke.sh https://delnavazan.com',
+                'production-smoke-decision.sh',
+                'needs: deploy',
+                'id: smoke',
+                'id: confirmation',
+                'handoff_status',
+                'production-deploy-stage-',
+                'actions/download-artifact@v4',
+            ):
+                require(needle in body, f'{name}/{job}: missing split verification control {needle}')
+        if job == 'source-gate':
+            for needle in (
+                'validated-commit-gate.sh',
+                'refs/heads/main',
+                'persist-credentials: false',
+                'deployment/qa/production-deployment-contract.sh',
+                'git rev-parse HEAD',
+            ):
+                require(needle in body, f'{name}/{job}: missing source gate control {needle}')
+        if job == 'finalize':
+            for needle in (
+                'needs: [source-gate, deploy, verify, recover]',
+                'actions/download-artifact@v4',
+                'actions/upload-artifact@v4',
+                'production-deployment-${{ inputs.commit_sha }}',
+                'production-deploy-stage-',
+                'production-verify-stage-',
+                'production-rollback-stage-',
+                'handoff_status',
+                'Notify maintainers of deployment failure',
+                'gh issue create',
+            ):
+                require(needle in body, f'{name}/{job}: missing finalize control {needle}')
+        return
+    tooling = DEFAULT_TOOLING
+    for needle in (
+        'environment: production', 'Verify ubuntu-slim runner tooling',
+        'Collect runner connectivity evidence', 'Configure pinned production SSH access',
+        'persist-credentials: false', 'refs/heads/main', tooling,
+        'StrictHostKeyChecking yes', 'BatchMode yes', 'ConnectTimeout 20',
+        'ServerAliveInterval 15', 'ServerAliveCountMax 3',
+        'python3 deployment/qa/runner-connectivity-evidence.py --host cp119.hosting-cloud.net --port 22 || true',
+    ):
+        require(needle in body, f'{name}/{job}: slim split job missing control {needle}')
+    require(
+        'git rev-parse HEAD' in body or 'git rev-parse origin/main' in body,
+        f'{name}/{job}: slim split job missing exact-revision validation',
+    )
+    evidence_at = body.index('- name: Collect runner connectivity evidence')
+    ssh_at = body.index('- name: Configure pinned production SSH access')
+    require(
+        evidence_at < ssh_at,
+        f'{name}/{job}: connectivity evidence must precede SSH configuration',
+    )
+    tm = re.search(r'^    timeout-minutes:\s*(\d+)\s*$', body, re.M)
+    require(
+        tm is not None and int(tm.group(1)) <= 15,
+        f'{name}/{job}: ubuntu-slim job needs timeout-minutes <= 15',
+    )
+    require(
+        re.search(r'(^|\s)(docker|sudo|podman|apt-get)\s', body) is None,
+        f'{name}/{job}: slim split job must not use privileged or container tooling',
+    )
+    require(
+        re.search(r'^\s*php(\s|$)', body, re.M) is None,
+        f'{name}/{job}: slim split job must not invoke local PHP',
+    )
+    for block in step_blocks(body):
+        if 'continue-on-error:' in block:
+            require(
+                job == 'deploy' and 'uses: actions/upload-artifact@v4' in block,
+                f'{name}/{job}: slim split job must not continue after remote failure outside artifact upload',
+            )
+    exec_lines = []
+    in_python_heredoc = False
+    for line in body.splitlines():
+        stripped = line.strip()
+        if in_python_heredoc:
+            if stripped == 'PY':
+                in_python_heredoc = False
+            continue
+        if stripped.endswith("<<'PY'"):
+            in_python_heredoc = True
+            continue
+        if not stripped.startswith('#'):
+            exec_lines.append(line)
+    allowed_loops = {tooling}
+    for line in exec_lines:
+        stripped = line.strip()
+        if re.search(r'\bretry\b', stripped, re.I) is not None:
+            raise SystemExit(f'{name}/{job}: slim split job must not introduce retry handling')
+        if re.match(r'^(for|while|until)\b', stripped) is not None and stripped not in allowed_loops:
+            raise SystemExit(f'{name}/{job}: slim split job must not introduce a loop/retry construct')
+        if re.search(r'\b(for\s+attempt|while\s+.*attempt|until\s+.*attempt)\b', stripped, re.I) is not None:
+            raise SystemExit(f'{name}/{job}: slim split job must not introduce automatic remote retry')
+    if job == 'deploy':
+        for needle in (
+            'needs: source-gate',
+            'production-deploy.sh "$TARGET" "$COMMIT_SHA"',
+            'DZN_CUTOVER_OFFSITE_BACKUP:',
+            'production-deploy-stage-',
+            'production-release-',
+        ):
+            require(needle in body, f'{name}/{job}: missing deploy split control {needle}')
+    if job == 'recover':
+        for needle in (
+            'needs: [deploy, verify]',
+            'needs.verify.outputs.maintenance',
+            'production-rollback-decision.sh',
+            'production-auto-rollback.sh',
+            'production-rollback-stage-',
+            'Fail closed when the smoke decision is unavailable',
+        ):
+            require(needle in body, f'{name}/{job}: missing recover split control {needle}')
+
+
 def check_validate_job(name, jobs, contracts, locks, require_exact=False, label='validate'):
     require(label in jobs, f'{name}: missing {label} job')
     v = jobs[label]
@@ -269,6 +423,11 @@ def check(root):
                 label in ('ubuntu-24.04', 'ubuntu-slim'),
                 f'{name}/{job}: unexpected runner label {label}',
             )
+            if name == 'deploy-production':
+                check_deploy_split_job(name, job, body)
+                if label == 'ubuntu-slim':
+                    all_slim_jobs.append(f'{name}/{job}')
+                continue
             if label != 'ubuntu-slim':
                 continue
             all_slim_jobs.append(f'{name}/{job}')
@@ -430,7 +589,7 @@ def check(root):
                 label='verify',
             )
         require(
-            name not in ('deploy-production', 'publish-articles') or 'runs-on: ubuntu-slim' not in text,
+            name != 'publish-articles' or 'runs-on: ubuntu-slim' not in text,
             f'{name}: held workflow must remain on ubuntu-24.04',
         )
         if name in ('deactivate-production-maintenance', 'reconcile-duplicate-students'):
@@ -438,6 +597,7 @@ def check(root):
     expected_slim = sorted(
         [f'{name}/diagnose' for name in DIAGNOSTICS]
         + [f'{name}/{job}' for name, job in MUTATING_SLIM.items()]
+        + [f'{name}/{job}' for name, jobs_set in DEPLOY_SPLIT_SLIM.items() for job in jobs_set]
     )
     require(sorted(all_slim_jobs) == expected_slim, f'unexpected ubuntu-slim job set: {sorted(all_slim_jobs)}')
     all_workflow_slim = []
@@ -452,7 +612,8 @@ def check(root):
     )
     return (
         f'production workflow runner policy: {len(DIAGNOSTICS)} read-only diagnostics + '
-        f'{len(MUTATING_SLIM)} compatible production jobs on ubuntu-slim PASS'
+        f'{len(MUTATING_SLIM)} compatible production jobs + '
+        f'{sum(len(jobs) for jobs in DEPLOY_SPLIT_SLIM.values())} deploy-production split jobs on ubuntu-slim PASS'
     )
 
 

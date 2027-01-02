@@ -1435,22 +1435,35 @@ is optional strict parity. Docker is required only for the runtime suites.
   explicit tooling-availability step, connectivity evidence before SSH, pinned SSH controls,
   `persist-credentials: false`, exact-revision validation, no privileged/container commands and no
   automatic remote retry loops; read-only diagnostics retain read-only/artifact restrictions and
-  no confirm/attestation tokens. `ubuntu-slim` has no PHP, so PHP-dependent workflows keep their
-  unchanged offline contracts/PHP unit checks in a bounded `ubuntu-24.04` `validate` job (or the
-  existing `install-production-host-tooling/verify` job) checking out trusted dispatched main
-  (`github.sha`/`main`, never an input ref). The nine `source_sha`-input workflows whose PHP-dependent
-  validation moved to a validate job also lock the exact wrapper/payload/guard/connectivity files
-  executed by the slim job to trusted main through `deployment/qa/diagnostic-source-lock.sh`;
-  `reconcile-duplicate-students` keeps its PHP-free contract in the slim job on the same `source_sha`
-  checkout and needs no split or source lock. The four main-checkout split workflows check out
-  trusted dispatched main in both jobs and require `git rev-parse HEAD == COMMIT_SHA` in the slim
-  validation step. Slim jobs retain inline confirmation/regex/ancestry validation and execution
-  from the reviewed source; slim jobs that accept `source_sha` check it out first and then run
-  inline ancestry validation before any checked-out script execution, `bash -n`, connectivity
-  evidence, SSH or secret use. Heavy CI,
-  Docker runtime tests, build jobs, `deploy-production.yml` (worst-case failure-path
-  smoke/rollback exceeds the 15-minute margin) and `publish-articles.yml` (observed 858 s of the
-  900 s limit) remain on `ubuntu-24.04`. The policy is enforced offline by
+  no confirm/attestation tokens. `deploy-production.yml` uses a reviewed split: `source-gate`
+  (bounded `ubuntu-24.04` validation, exact main SHA and validated-commit gate), `deploy`
+  (`ubuntu-slim`, timeout 14, transport and canonical mutation with the unreduced backup/off-site
+  cutover/migration safeguards), `verify` (bounded `ubuntu-24.04`, timeout 35, unreduced smoke
+  probes plus primary/independent confirmation decision), `recover` (`ubuntu-slim`, timeout 12,
+  maintenance activation and guarded automatic application rollback/fail-closed decision-unavailable
+  activation), and `finalize` (`ubuntu-24.04`, timeout 10, unconditional deployment-record artifact
+  assembly, verified stage-artifact digest handoff enforcement, failure issue notification and
+  final failure conclusion). Both slim deploy/recover jobs run from the exact trusted main SHA,
+  carry `environment: production`, verify tools and connectivity evidence before pinned SSH, have
+  no local PHP, no privileged/container tooling, no blind retry loops and no failure masking on the
+  remote mutation; artifact-stage uploads after a completed deploy are non-fatal evidence steps so
+  verification and recovery always run. Smoke/confirmation/rollback operations are not shortened;
+  the split keeps the failure-path decision and rollback out of the hard-limited runner and
+  preserves exact-revision and artifact-digest handoff. `ubuntu-slim` has no PHP, so PHP-dependent
+  workflows keep their unchanged offline contracts/PHP unit checks in a bounded `ubuntu-24.04`
+  `validate` job (or the existing `install-production-host-tooling/verify`/`source-gate` job)
+  checking out trusted dispatched main (`github.sha`/`main`, never an input ref). The nine
+  `source_sha`-input workflows whose PHP-dependent validation moved to a validate job also lock the
+  exact wrapper/payload/guard/connectivity files executed by the slim job to trusted main through
+  `deployment/qa/diagnostic-source-lock.sh`; `reconcile-duplicate-students` keeps its PHP-free
+  contract in the slim job on the same `source_sha` checkout and needs no split or source lock. The
+  four main-checkout split workflows check out trusted dispatched main in both jobs and require
+  `git rev-parse HEAD == COMMIT_SHA` in the slim validation step. Slim jobs retain inline
+  confirmation/regex/ancestry validation and execution from the reviewed source; slim jobs that
+  accept `source_sha` check it out first and then run inline ancestry validation before any
+  checked-out script execution, `bash -n`, connectivity evidence, SSH or secret use. Heavy CI,
+  Docker runtime tests, build jobs and `publish-articles.yml` (observed 858 s of the 900 s limit)
+  remain on `ubuntu-24.04`. The policy is enforced offline by
   `deployment/qa/runner-connectivity-evidence-contract.sh` in the PR gate's production-tooling
   step (including an offline source-lock mismatch/missing proof). Never globally replace runner
   labels, shorten backup/migration/verification/rollback operations to fit the hard limit, add

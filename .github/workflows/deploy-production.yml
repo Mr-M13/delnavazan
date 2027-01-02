@@ -26,11 +26,12 @@ jobs:
   source-gate:
     name: Verify previously validated commit
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Check out source
         uses: actions/checkout@v5
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -45,6 +46,7 @@ jobs:
           git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
           origin_main="$(git rev-parse origin/main)"
           [[ "$origin_main" == "$COMMIT_SHA" ]] || { echo "Requested SHA must still be current origin/main (origin/main=$origin_main requested=$COMMIT_SHA)." >&2; exit 1; }
+          [[ "$(git rev-parse HEAD)" == "$COMMIT_SHA" ]] || { echo 'Checked out source must match the requested exact main SHA.' >&2; exit 1; }
 
       - name: Require successful PR runtime gate for exact SHA
         env:
@@ -53,11 +55,31 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: bash deployment/qa/validated-commit-gate.sh "$COMMIT_SHA"
 
+      - name: Validate deployment source contracts
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -f platform/tests/phase-student-portal-state-contract.php
+          test -f platform/tests/admin-navigation-regression-contract.php
+          bash -n deployment/production-deploy.sh
+          bash -n deployment/qa/production-smoke.sh
+          bash -n deployment/qa/production-deployment-contract.sh
+          bash -n deployment/qa/validated-commit-gate.sh
+          bash deployment/qa/production-deployment-contract.sh
+
   deploy:
-    name: Deploy and verify production
-    runs-on: ubuntu-24.04
+    name: Deploy exact main SHA (transport and mutation)
+    runs-on: ubuntu-slim
     environment: production
     needs: source-gate
+    timeout-minutes: 14
+    outputs:
+      backup: ${{ steps.deploy.outputs.backup }}
+      db_compatibility: ${{ steps.deploy.outputs.db_compatibility }}
+      committed: ${{ steps.deploy.outputs.committed }}
+      status: ${{ steps.deploy.outputs.status }}
+      sha: ${{ steps.deploy.outputs.sha }}
+      deployment_record_sha256: ${{ steps.deploy.outputs.deployment_record_sha256 }}
     steps:
       - name: Require dispatch from main
         shell: bash
@@ -65,11 +87,21 @@ jobs:
           set -Eeuo pipefail
           [[ "$GITHUB_REF" == refs/heads/main ]] || { echo 'Run this workflow from the main branch only.' >&2; exit 1; }
 
+      - name: Verify ubuntu-slim runner tooling
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for tool in bash git python3 jq curl ssh ssh-keygen install tar base64 grep sed awk tail mktemp tr tee cat rm sleep wc date cut head; do
+            command -v "$tool" >/dev/null 2>&1 || { echo "Required ubuntu-slim runner tool is unavailable: $tool" >&2; exit 1; }
+          done
+          command -v sha256sum >/dev/null 2>&1 || { echo 'Required ubuntu-slim runner tool is unavailable: sha256sum' >&2; exit 1; }
+
       - name: Check out source
         uses: actions/checkout@v5
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Validate requested exact main SHA
         shell: bash
@@ -81,13 +113,8 @@ jobs:
           git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
           origin_main="$(git rev-parse origin/main)"
           [[ "$origin_main" == "$COMMIT_SHA" ]] || { echo "Requested SHA must still be current origin/main (origin/main=$origin_main requested=$COMMIT_SHA)." >&2; exit 1; }
-          test -f platform/tests/phase-student-portal-state-contract.php
-          test -f platform/tests/admin-navigation-regression-contract.php
+          [[ "$(git rev-parse HEAD)" == "$COMMIT_SHA" ]] || { echo 'Checked out source must match the requested exact main SHA.' >&2; exit 1; }
           bash -n deployment/production-deploy.sh
-          bash -n deployment/qa/production-smoke.sh
-          bash -n deployment/qa/production-deployment-contract.sh
-          bash -n deployment/qa/validated-commit-gate.sh
-          bash deployment/qa/production-deployment-contract.sh
 
       - name: Collect runner connectivity evidence
         shell: bash
@@ -171,13 +198,85 @@ jobs:
           cp "$RUNNER_TEMP/production-deployment.json" "$GITHUB_WORKSPACE/production-deployment.json"
           backup="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("backup",""))' "$RUNNER_TEMP/production-deployment.json")"
           db_compat="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("db_compatibility","unknown"))' "$RUNNER_TEMP/production-deployment.json")"
+          status="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status",""))' "$RUNNER_TEMP/production-deployment.json")"
+          record_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("sha",""))' "$RUNNER_TEMP/production-deployment.json")"
+          digest="$(sha256sum "$GITHUB_WORKSPACE/production-deployment.json" | awk '{print $1}')"
           echo "backup=$backup" >> "$GITHUB_OUTPUT"
           echo "db_compatibility=$db_compat" >> "$GITHUB_OUTPUT"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "sha=$record_sha" >> "$GITHUB_OUTPUT"
+          echo "deployment_record_sha256=$digest" >> "$GITHUB_OUTPUT"
           if (( deploy_rc != 0 )); then
             echo "committed=no" >> "$GITHUB_OUTPUT"
             exit "$deploy_rc"
           fi
           echo "committed=yes" >> "$GITHUB_OUTPUT"
+
+      - name: Preserve deploy stage evidence
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-deploy-stage-${{ inputs.commit_sha }}
+          path: |
+            production-deployment.json
+            ${{ runner.temp }}/production-deploy.log
+          if-no-files-found: warn
+
+      - name: Preserve immutable release package
+        if: always() && hashFiles('release-artifacts/**') != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-release-${{ inputs.commit_sha }}
+          path: release-artifacts
+          if-no-files-found: warn
+          retention-days: 90
+
+  verify:
+    name: Verify production release (unreduced smoke)
+    runs-on: ubuntu-24.04
+    needs: deploy
+    timeout-minutes: 35
+    outputs:
+      maintenance: ${{ steps.decision.outputs.maintenance }}
+      release_status: ${{ steps.decision.outputs.release_status }}
+      smoke_outcome: ${{ steps.smoke.outcome }}
+      confirmation_outcome: ${{ steps.confirmation.outcome }}
+      decision_outcome: ${{ steps.decision.outcome }}
+      handoff_status: ${{ steps.handoff.outputs.status }}
+    steps:
+      - name: Require dispatch from main
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo 'Run this workflow from the main branch only.' >&2; exit 1; }
+
+      - name: Check out source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate exact main SHA and committed deployment handoff
+        shell: bash
+        env:
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          DEPLOY_COMMITTED: ${{ needs.deploy.outputs.committed }}
+          DEPLOY_STATUS: ${{ needs.deploy.outputs.status }}
+          DEPLOY_SHA: ${{ needs.deploy.outputs.sha }}
+          DB_COMPAT: ${{ needs.deploy.outputs.db_compatibility }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Provide one full 40-character commit SHA.' >&2; exit 1; }
+          [[ "$(git rev-parse HEAD)" == "$COMMIT_SHA" ]] || { echo 'Checked out source must match the requested exact main SHA.' >&2; exit 1; }
+          [[ "$DEPLOY_COMMITTED" == 'yes' ]] || { echo 'Deployment did not report a committed exact-SHA deployment.' >&2; exit 1; }
+          [[ "$DEPLOY_STATUS" == 'deployed' ]] || { echo "Deployment record status is not deployed: $DEPLOY_STATUS" >&2; exit 1; }
+          [[ "$DEPLOY_SHA" == "$COMMIT_SHA" ]] || { echo 'Deployment record SHA does not match the requested exact main SHA.' >&2; exit 1; }
+          [[ "$DB_COMPAT" =~ ^(unchanged|migrated|unknown)$ ]] || { echo 'Deployment record database compatibility is invalid.' >&2; exit 1; }
+          bash -n deployment/qa/production-smoke.sh
+          bash -n deployment/qa/production-smoke-decision.sh
 
       - name: Run read-only production smoke checks
         id: smoke
@@ -193,6 +292,7 @@ jobs:
       - name: Decide maintenance and release status
         id: decision
         if: always() && steps.smoke.outcome != 'skipped'
+        continue-on-error: true
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -216,29 +316,173 @@ jobs:
           if [[ "$maintenance" == "yes" ]]; then maintenance_state="required"; else maintenance_state="not_required"; fi
           printf '%s\n' "{\"status\":\"$release_status\",\"primary_smoke\":\"$primary\",\"confirmation_smoke\":\"$confirmation\",\"maintenance_mode\":\"$maintenance_state\"}" > "$GITHUB_WORKSPACE/production-verification.json"
 
+      - name: Download deployment record handoff
+        id: download_deploy_stage
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: production-deploy-stage-${{ inputs.commit_sha }}
+          path: deploy-stage
+
+      - name: Verify deployment record artifact handoff
+        id: handoff
+        shell: bash
+        env:
+          DOWNLOAD_OUTCOME: ${{ steps.download_deploy_stage.outcome }}
+          EXPECTED_DIGEST: ${{ needs.deploy.outputs.deployment_record_sha256 }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          EXPECTED_BACKUP: ${{ needs.deploy.outputs.backup }}
+          EXPECTED_DB_COMPAT: ${{ needs.deploy.outputs.db_compatibility }}
+        run: |
+          set -Eeuo pipefail
+          status="invalid"
+          record=""
+          if [[ -d deploy-stage ]]; then
+            record="$(find deploy-stage -type f -name production-deployment.json -print -quit 2>/dev/null || true)"
+          fi
+          if [[ "$DOWNLOAD_OUTCOME" == 'success' && -n "$record" && -f "$record" ]]; then
+            actual="$(sha256sum "$record" | awk '{print $1}')"
+            if [[ -n "$EXPECTED_DIGEST" && "$actual" == "$EXPECTED_DIGEST" ]] && python3 - "$record" "$COMMIT_SHA" "$EXPECTED_BACKUP" "$EXPECTED_DB_COMPAT" <<'PY'
+          import json, pathlib, sys
+          record = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          ok = (
+              isinstance(record, dict)
+              and record.get("status") == "deployed"
+              and record.get("sha") == sys.argv[2]
+              and record.get("backup") == sys.argv[3]
+              and record.get("db_compatibility") == sys.argv[4]
+          )
+          raise SystemExit(0 if ok else 1)
+          PY
+            then
+              status="verified"
+            else
+              echo 'Deployment record artifact handoff could not be verified.' >&2
+            fi
+          else
+            echo 'Deployment record artifact was unavailable; release evidence handoff is incomplete.' >&2
+          fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+
+      - name: Preserve verify stage evidence
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-verify-stage-${{ inputs.commit_sha }}
+          path: production-verification.json
+          if-no-files-found: warn
+
+  recover:
+    name: Activate maintenance and guarded rollback
+    runs-on: ubuntu-slim
+    environment: production
+    needs: [deploy, verify]
+    if: always() && needs.deploy.result == 'success' && (needs.verify.outputs.maintenance == 'yes' || (needs.verify.outputs.smoke_outcome == 'failure' && needs.verify.outputs.decision_outcome != 'success'))
+    timeout-minutes: 12
+    steps:
+      - name: Require dispatch from main
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo 'Run this workflow from the main branch only.' >&2; exit 1; }
+
+      - name: Verify ubuntu-slim runner tooling
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for tool in bash git python3 jq curl ssh ssh-keygen install tar base64 grep sed awk tail mktemp tr tee cat rm sleep wc date cut head; do
+            command -v "$tool" >/dev/null 2>&1 || { echo "Required ubuntu-slim runner tool is unavailable: $tool" >&2; exit 1; }
+          done
+
+      - name: Check out source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate exact main SHA and rollback records
+        shell: bash
+        env:
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          DEPLOY_COMMITTED: ${{ needs.deploy.outputs.committed }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Provide one full 40-character commit SHA.' >&2; exit 1; }
+          [[ "$(git rev-parse HEAD)" == "$COMMIT_SHA" ]] || { echo 'Checked out source must match the requested exact main SHA.' >&2; exit 1; }
+          [[ "$DEPLOY_COMMITTED" == 'yes' ]] || { echo 'Deployment did not report a committed exact-SHA deployment.' >&2; exit 1; }
+          bash -n deployment/qa/production-rollback-decision.sh
+          bash -n deployment/qa/production-auto-rollback.sh
+          python3 - "$GITHUB_WORKSPACE/production-verification.json" "${{ needs.verify.outputs.release_status }}" "${{ needs.verify.outputs.smoke_outcome }}" "${{ needs.verify.outputs.confirmation_outcome }}" "${{ needs.verify.outputs.maintenance }}" <<'PY'
+          import json, pathlib, sys
+          release_status = sys.argv[2] or "failed"
+          primary = sys.argv[3]
+          confirmation = sys.argv[4] or "skipped"
+          maintenance = "required" if sys.argv[5] == "yes" else "not_required"
+          pathlib.Path(sys.argv[1]).write_text(json.dumps({
+              "status": release_status,
+              "primary_smoke": primary,
+              "confirmation_smoke": confirmation,
+              "maintenance_mode": maintenance,
+          }, sort_keys=True) + "\n")
+          PY
+
+      - name: Collect runner connectivity evidence
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          python3 deployment/qa/runner-connectivity-evidence.py --host cp119.hosting-cloud.net --port 22 || true
+
+      - name: Configure pinned production SSH access
+        shell: bash
+        env:
+          PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
+          PRODUCTION_KNOWN_HOSTS: ${{ secrets.PRODUCTION_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          [[ -n "$PRODUCTION_SSH_PRIVATE_KEY" && -n "$PRODUCTION_KNOWN_HOSTS" ]] || { echo 'Production SSH secrets are not configured in the protected production environment.' >&2; exit 1; }
+          grep -Eq '^cp119\.hosting-cloud\.net[[:space:]]+ssh-(ed25519|rsa|ecdsa)' <<<"$PRODUCTION_KNOWN_HOSTS" || { echo 'Known-hosts secret must pin cp119.hosting-cloud.net.' >&2; exit 1; }
+          install -m 700 -d "$HOME/.ssh"
+          install -m 600 /dev/null "$HOME/.ssh/id_production"
+          printf '%s\n' "$PRODUCTION_SSH_PRIVATE_KEY" > "$HOME/.ssh/id_production"
+          printf '%s\n' "$PRODUCTION_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          ssh-keygen -y -f "$HOME/.ssh/id_production" >/dev/null
+          cat >> "$HOME/.ssh/config" <<'EOF'
+          Host cp119.hosting-cloud.net
+            UserKnownHostsFile ~/.ssh/known_hosts
+            StrictHostKeyChecking yes
+            IdentityFile ~/.ssh/id_production
+            IdentitiesOnly yes
+            BatchMode yes
+            ConnectTimeout 20
+            ServerAliveInterval 15
+            ServerAliveCountMax 3
+          EOF
+          chmod 600 "$HOME/.ssh/config"
+
       - name: Activate maintenance after confirmed failure
-        if: steps.decision.outputs.maintenance == 'yes'
+        if: needs.verify.outputs.maintenance == 'yes'
         shell: bash
         env:
           PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
         run: |
           set -Eeuo pipefail
           ssh -T "${PRODUCTION_SSH_USER}@cp119.hosting-cloud.net" 'wp --skip-plugins --skip-themes --path="$HOME/domains/delnavazan.com/public_html" maintenance-mode activate'
-          printf '%s\n' '{"status":"smoke_failed","primary_smoke":"${{ steps.smoke.outcome }}","confirmation_smoke":"${{ steps.confirmation.outcome }}","maintenance_mode":"enabled"}' > "$GITHUB_WORKSPACE/production-verification.json"
+          printf '%s\n' '{"status":"smoke_failed","primary_smoke":"${{ needs.verify.outputs.smoke_outcome }}","confirmation_smoke":"${{ needs.verify.outputs.confirmation_outcome }}","maintenance_mode":"enabled"}' > "$GITHUB_WORKSPACE/production-verification.json"
 
       - name: Attempt guarded automatic application rollback
         id: rollback
-        if: always() && steps.decision.outputs.maintenance == 'yes'
-        continue-on-error: true
+        if: always() && needs.verify.outputs.maintenance == 'yes'
         shell: bash
         env:
           PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
           COMMIT_SHA: ${{ inputs.commit_sha }}
-          BACKUP_PATH: ${{ steps.deploy.outputs.backup }}
-          DB_COMPAT: ${{ steps.deploy.outputs.db_compatibility }}
-          DEPLOY_COMMITTED: ${{ steps.deploy.outputs.committed }}
-          PRIMARY_SMOKE: ${{ steps.smoke.outcome }}
-          CONFIRMATION_SMOKE: ${{ steps.confirmation.outcome }}
+          BACKUP_PATH: ${{ needs.deploy.outputs.backup }}
+          DB_COMPAT: ${{ needs.deploy.outputs.db_compatibility }}
+          DEPLOY_COMMITTED: ${{ needs.deploy.outputs.committed }}
+          PRIMARY_SMOKE: ${{ needs.verify.outputs.smoke_outcome }}
+          CONFIRMATION_SMOKE: ${{ needs.verify.outputs.confirmation_outcome }}
         run: |
           set -Eeuo pipefail
           confirmation="${CONFIRMATION_SMOKE:-skipped}"
@@ -316,14 +560,14 @@ jobs:
           exit 1
 
       - name: Fail release after confirmed smoke failure
-        if: steps.decision.outputs.maintenance == 'yes'
+        if: always() && needs.verify.outputs.maintenance == 'yes'
         shell: bash
         run: |
           echo 'The primary and independent confirmation probes both failed. Production remains in maintenance mode.' >&2
           exit 1
 
       - name: Fail closed when the smoke decision is unavailable
-        if: always() && steps.smoke.outcome == 'failure' && steps.decision.outcome != 'success'
+        if: always() && needs.verify.outputs.smoke_outcome == 'failure' && needs.verify.outputs.decision_outcome != 'success'
         shell: bash
         env:
           PRODUCTION_SSH_USER: ${{ secrets.PRODUCTION_SSH_USER }}
@@ -334,31 +578,102 @@ jobs:
           echo 'Smoke decision was unavailable; maintenance mode enabled and release failed.' >&2
           exit 1
 
+      - name: Preserve rollback stage evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-rollback-stage-${{ inputs.commit_sha }}
+          path: |
+            auto-rollback.json
+            production-verification.json
+            ${{ runner.temp }}/production-auto-rollback.log
+          if-no-files-found: warn
+
+  finalize:
+    name: Preserve deployment record and notify failure
+    runs-on: ubuntu-24.04
+    needs: [source-gate, deploy, verify, recover]
+    if: always() && needs.source-gate.result == 'success'
+    timeout-minutes: 10
+    steps:
+      - name: Download deploy stage evidence
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: production-deploy-stage-${{ inputs.commit_sha }}
+          path: stage-deploy
+
+      - name: Download verify stage evidence
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: production-verify-stage-${{ inputs.commit_sha }}
+          path: stage-verify
+
+      - name: Download rollback stage evidence
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: production-rollback-stage-${{ inputs.commit_sha }}
+          path: stage-rollback
+
+      - name: Assemble machine-readable deployment record
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          pick_file(){
+            local dir="$1" name="$2" target="$3" source=""
+            if [[ -d "$dir" ]]; then
+              source="$(find "$dir" -type f -name "$name" -print -quit 2>/dev/null || true)"
+            fi
+            if [[ -n "$source" && -f "$source" ]]; then cp "$source" "$target"; fi
+          }
+          pick_file stage-deploy production-deployment.json production-deployment.json
+          pick_file stage-deploy production-deploy.log production-deploy.log
+          pick_file stage-rollback auto-rollback.json auto-rollback.json
+          pick_file stage-rollback production-auto-rollback.log production-auto-rollback.log
+          pick_file stage-rollback production-verification.json production-verification.json
+          if [[ ! -f production-verification.json ]]; then
+            pick_file stage-verify production-verification.json production-verification.json
+          fi
+
       - name: Preserve machine-readable deployment record
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: production-deployment-${{ inputs.commit_sha }}
           path: |
-            ${{ runner.temp }}/production-deployment.json
             production-deployment.json
             production-verification.json
             auto-rollback.json
-            ${{ runner.temp }}/production-deploy.log
-            ${{ runner.temp }}/production-auto-rollback.log
+            production-deploy.log
+            production-auto-rollback.log
           if-no-files-found: warn
 
-      - name: Preserve immutable release package
-        if: always() && hashFiles('release-artifacts/**') != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: production-release-${{ inputs.commit_sha }}
-          path: release-artifacts
-          if-no-files-found: warn
-          retention-days: 90
+      - name: Determine release outcome
+        id: outcome
+        shell: bash
+        env:
+          SOURCE_GATE_RESULT: ${{ needs.source-gate.result }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          VERIFY_RESULT: ${{ needs.verify.result }}
+          RECOVER_RESULT: ${{ needs.recover.result }}
+          HANDOFF_STATUS: ${{ needs.verify.outputs.handoff_status }}
+          DECISION_OUTCOME: ${{ needs.verify.outputs.decision_outcome }}
+          SMOKE_OUTCOME: ${{ needs.verify.outputs.smoke_outcome }}
+        run: |
+          set -Eeuo pipefail
+          release_ok=true
+          if [[ "$SOURCE_GATE_RESULT" != 'success' || "$DEPLOY_RESULT" != 'success' || "$VERIFY_RESULT" != 'success' || "$RECOVER_RESULT" != 'skipped' || "$HANDOFF_STATUS" != 'verified' || "$DECISION_OUTCOME" != 'success' ]]; then
+            release_ok=false
+          fi
+          if [[ "$DECISION_OUTCOME" != 'success' && "$SMOKE_OUTCOME" == 'failure' && "$RECOVER_RESULT" == 'failure' ]]; then
+            release_ok=false
+          fi
+          echo "release_ok=$release_ok" >> "$GITHUB_OUTPUT"
 
       - name: Notify maintainers of deployment failure
-        if: failure()
+        if: steps.outcome.outputs.release_ok != 'true'
         continue-on-error: true
         shell: bash
         env:
@@ -381,3 +696,10 @@ jobs:
 
           If maintenance mode is enabled and automatic rollback did not complete, follow docs/BACKUP-ROLLBACK-RUNBOOK.md; never restore a database blindly across schema-changing migrations."
           gh issue create --repo "$REPO" --title "Production deployment failed for ${SHA:0:12} (${{ github.run_id }})" --body "$body" --assignee "${{ github.repository_owner }}" || echo '::warning::Could not create failure issue; deployment artifacts and run URL remain accessible.'
+
+      - name: Fail release when deployment was not verified
+        if: steps.outcome.outputs.release_ok != 'true'
+        shell: bash
+        run: |
+          echo 'Production deployment did not complete with verified smoke, rollback, and evidence handoff.' >&2
+          exit 1
